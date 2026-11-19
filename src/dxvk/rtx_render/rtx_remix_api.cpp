@@ -574,6 +574,7 @@ namespace {
           src.getMetallicConstant(),
           src.getEmissiveColorConstant(),
           src.getEnableEmission(),
+          src.getEnableEmissionAnimatedOnly(),
           src.getSkyLitParticle(), // Sky-lit particle flag rides through preload
           src.getSpriteSheetRows(),
           src.getSpriteSheetCols(),
@@ -634,6 +635,7 @@ namespace {
           src.getTransmittanceColor(),
           src.getTransmittanceMeasurementDistance(),
           src.getEnableEmission(),
+          src.getEnableEmissionAnimatedOnly(),
           src.getEmissiveIntensity(),
           src.getEmissiveColorConstant(),
           src.getSpriteSheetRows(),
@@ -750,6 +752,7 @@ namespace {
           extOpaque->metallicConstant,
           tovec3(info.emissiveColorConstant),
           info.emissiveIntensity > 0.f,
+          false, // OpaqueMaterial::EnableEmissionAnimatedOnly - not exposed via remixapi
           false, // OpaqueMaterial::SkyLitParticle - not exposed via remixapi
           info.spriteSheetRow,
           info.spriteSheetCol,
@@ -816,6 +819,7 @@ namespace {
           tovec3(extTranslucent->transmittanceColor),
           extTranslucent->transmittanceMeasurementDistance,
           info.emissiveIntensity > 0.f,
+          false, // TranslucentMaterial::EnableEmissionAnimatedOnly - not exposed via remixapi
           info.emissiveIntensity,
           tovec3(info.emissiveColorConstant),
           info.spriteSheetRow,

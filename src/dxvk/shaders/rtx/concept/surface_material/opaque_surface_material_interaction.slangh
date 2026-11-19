@@ -1409,7 +1409,8 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   if (opaqueSurfaceMaterial.emissiveIntensity != 0.0f)
   {
     vec4 emissiveColorSample;
-    const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.emissiveColorTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, emissiveColorSample, materialLodBias);
+    const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.emissiveColorTextureIndex, opaqueSurfaceMaterial.samplerIndex,
+      emissiveSurfaceInteraction(surface, surfaceInteraction, cb.timeSinceStartSeconds), emissiveColorSample, materialLodBias);
 
     vec3 emissiveColor = opaqueSurfaceMaterial.emissiveColorConstant;
 

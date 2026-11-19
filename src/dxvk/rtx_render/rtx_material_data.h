@@ -70,6 +70,8 @@
   X(MetallicConstant,                 metallic_constant,                      float,          0.f,                        1.f,                       0.f) \
   X(EmissiveColorConstant,            emissive_color_constant,                Vector3,        Vector3(0.f),               Vector3(1.f),              Vector3(1.0f, 0.1f, 0.1f)) \
   X(EnableEmission,                   enable_emission,                        bool,           false,                      true,                      false) \
+  /* Animates only the emissive texture with the sprite sheet; the other textures keep the whole UV range. */ \
+  X(EnableEmissionAnimatedOnly,       enable_emission_animated_only,          bool,           false,                      true,                      false) \
   X(SkyLitParticle,                   sky_lit_particle,                       bool,           false,                      true,                      false) \
   X(SpriteSheetRows,                  sprite_sheet_rows,                      uint8_t,        0,                          255,                       0) \
   X(SpriteSheetCols,                  sprite_sheet_cols,                      uint8_t,        0,                          255,                       0) \
@@ -135,6 +137,7 @@
   X(TransmittanceColor,               transmittance_color,                Vector3,  Vector3(0.f),               Vector3(1.f),              Vector3(0.97f, 0.97f, 0.97f)) \
   X(TransmittanceMeasurementDistance, transmittance_measurement_distance, float,    .001f,                      65504.0f,                  1.f) \
   X(EnableEmission,                   enable_emission,                    bool,     false,                      true,                      false) \
+  X(EnableEmissionAnimatedOnly,       enable_emission_animated_only,      bool,     false,                      true,                      false) \
   /* Note: Maximum clamped to float 16 max due to GPU encoding requirements. */ \
   X(EmissiveIntensity,                emissive_intensity,                 float,    0.f,                        65504.0f,                  40.f) \
   X(EmissiveColorConstant,            emissive_color_constant,            Vector3,  Vector3(0.f),               Vector3(1.f),              Vector3(1.0f, 0.1f, 0.1f)) \
