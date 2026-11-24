@@ -238,7 +238,8 @@ The automatic size is only as good as `rtx.sceneScale`, so set that correctly.
 
 `DrawRetainedInstances(origin)` subtracts the origin from every retained transform. A new origin moves every instance
 and dirties merged BLASes. Move it rarely, in large steps, and rebase your camera and lights to match. Do not send a
-new origin every frame.
+new origin every frame. For the precision side (why far coordinates shake, and how to pick and send an origin), see
+[LargeWorldPrecision.md](LargeWorldPrecision.md).
 
 On a test host, `rtx.scene.originShiftEvent` with `rtx.accel.originTranslation` rebuilt 1 bucket at a shift instead of
 42 plus 13 refits. Both are off by default because the translation still has an unexplained image mismatch, so test
