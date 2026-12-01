@@ -71,7 +71,13 @@ namespace dxvk {
     ULONG GetPrivateRefCount() {
       return m_refPrivate.load();
     }
-    
+
+    // Reads the public reference count without changing it. An AddRef and Release pair would destroy an object that
+    // holds no reference yet, such as one still in its constructor.
+    ULONG GetPublicRefCount() const {
+      return m_refCount.load();
+    }
+
   protected:
     
     std::atomic<uint32_t> m_refCount   = { 0ul };
