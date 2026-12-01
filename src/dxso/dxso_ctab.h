@@ -30,11 +30,26 @@ namespace dxvk {
 
     struct Constant {
       std::string name;
+      // D3DXREGISTER_SET: 0 bool, 1 int4, 2 float4, 3 sampler.
+      uint32_t registerSet;
       uint32_t registerIndex;
       uint32_t registerCount;
+      // Each register holds a column of the row-vector matrix.
+      bool transposed = false;
+      // Named by its first register by tracePositionMatrices, not declared by the shader's constant table.
+      bool traced = false;
+      bool matrix = false;
+
+      bool isMatrix() const {
+        return registerSet == 2 && (matrix || traced) && registerCount >= 3 && registerCount <= 4;
+      }
     };
 
     std::vector<Constant> m_constantData;
+
+  private:
+    void addStructMembers(const char* pStart, size_t dataSize, uint32_t typeOffset, const Constant& parent,
+                          const std::string& prefix, uint32_t depth = 0);
   };
 
 }
