@@ -1,0 +1,38 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// Holds the game's view of the cursor and keyboard still while the Remix menu is open, in games that load the runtime
+// in their own process instead of through the bridge, whose client does the same for 32-bit games. The game's
+// GetCursorPos, SetCursorPos, GetAsyncKeyState, GetKeyState and GetKeyboardState calls are answered as if nothing
+// moved or was pressed, while the runtime's own calls, the Remix menu's among them, get the real state.
+
+namespace dxvk {
+
+  // Hooks the cursor and key state functions once per process.
+  // Returns false when they could not be hooked.
+  bool installInputHooks();
+
+  // Holds or releases the game's input. Called with the menu's state, and safe to call every frame.
+  void holdGameInput(bool held);
+
+}

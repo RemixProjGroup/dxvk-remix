@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-11-30
 
+### Remix menu holds the game's input in games without the bridge
+Games that load the runtime in their own process now keep their cursor and keys still while the Remix menu is open, as the bridge client does for 32-bit games: the game's cursor and key state calls are hooked with Microsoft Detours and answered as if nothing moved, and its keyboard and mouse window messages are held, while the menu reads the real state. The overlay no longer registers raw keyboard input with `RIDEV_NOLEGACY` in the game's own process, which suppressed the game's keyboard messages even with the menu closed, and the menu hides the system cursor only while it is over the game window and undoes exactly its own `ShowCursor` calls, so other windows of the process keep their cursor.
+- Options: none. It follows `rtx.blockInputToGameInUI`.
+- Commits: the commit that adds this entry.
+
 ### Fix: window hook crashes at fullscreen start and window close
 The window hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
 - Options: none.
