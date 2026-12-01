@@ -60,6 +60,14 @@ namespace dxvk {
     }
     // NV-DXVK end
 
+    const DxsoSamplerRoles& GetSamplerRoles() const { return m_samplerRoles; }
+    const DxsoShaderMath* GetMath() const { return m_math.get(); }
+    const DxsoBaseColor& GetBaseColor(bool separateLighting = false) const {
+      return separateLighting && m_litBaseColor.valid ? m_litBaseColor : m_baseColor;
+    }
+
+    uint32_t GetTextureModulationScale() const { return m_textureModulationScale; }
+
     const DxsoShaderMetaInfo& GetMeta() const { return m_meta; }
     const DxsoDefinedConstants& GetConstants() const { return m_constants; }
 
@@ -68,6 +76,17 @@ namespace dxvk {
     const DxsoProgramInfo& GetInfo() const { return m_info; }
 
     uint32_t GetMaxDefinedConstant() const { return m_maxDefinedConst; }
+
+    // The named constants of the shader's constant table (CTAB), empty when the bytecode has none.
+    const std::vector<DxsoCtab::Constant>& GetCtabConstants() const { return m_ctabConstants; }
+
+    // The output the vertex capture takes the normal from.
+    // Returns false when it takes none.
+    bool GetCapturedNormal(DxsoUsage& usage, uint32_t& usageIndex) const {
+      usage = m_capturedNormalUsage;
+      usageIndex = m_capturedNormalUsageIndex;
+      return m_capturesNormal;
+    }
 
   private:
 
@@ -87,6 +106,16 @@ namespace dxvk {
 
     std::vector<uint8_t>  m_bytecode;
     uint64_t              m_bytecodeHash = 0;
+    uint32_t              m_textureModulationScale = 0;
+    DxsoSamplerRoles      m_samplerRoles;
+    DxsoBaseColor         m_baseColor;
+    DxsoBaseColor         m_litBaseColor;
+    std::shared_ptr<const DxsoShaderMath> m_math;
+
+    std::vector<DxsoCtab::Constant> m_ctabConstants;
+    bool m_capturesNormal = false;
+    DxsoUsage m_capturedNormalUsage = DxsoUsage::Normal;
+    uint32_t m_capturedNormalUsageIndex = 0;
 
   };
 
