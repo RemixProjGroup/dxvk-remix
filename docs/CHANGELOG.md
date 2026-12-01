@@ -30,6 +30,21 @@ Entry format:
 
 ## 2026-11-30
 
+### Fix: window hook crashes at fullscreen start and window close
+The window hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: crash polling a query from another thread
+Polling a query with `D3DGETDATA_FLUSH` now takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: crash after a failed swap chain recreation
+A swap chain that could not be recreated, as when an overlay such as the Xbox Game Bar holds the game's window, no longer crashes the game with a division by zero at the next present. The presenter clears the failed handle and tries again at the next present.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Fix: bridge window sizes under display scaling, DirectInput reads and output folders
 With display scaling, the bridge client became DPI aware only after the game had created its window, and the server not at all, so a game's window and swap chain took the scaled-down size; the client now becomes per-monitor DPI aware when it loads, the server follows `client.enableDpiAwareness`, and full-screen window placement measures in physical pixels. Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure read past their buffer), the window procedure no longer takes its map lock twice on one thread, and the default log, capture and mod folders resolve against the game executable's directory and are handed to the renderer, so a game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory.
 - Options: none.
