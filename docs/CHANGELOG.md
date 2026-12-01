@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-11-30
 
+### D3D9 textures in the memory diagnostics
+D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. The periodic acceleration-structure, heap and VRAM budget summaries use the status logger, so the repeat filter no longer hides them in short runs.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Remix menu holds the game's input in games without the bridge
 Games that load the runtime in their own process now keep their cursor and keys still while the Remix menu is open, as the bridge client does for 32-bit games: the game's cursor and key state calls are hooked with Microsoft Detours and answered as if nothing moved, and its keyboard and mouse window messages are held, while the menu reads the real state. The overlay no longer registers raw keyboard input with `RIDEV_NOLEGACY` in the game's own process, which suppressed the game's keyboard messages even with the menu closed, and the menu hides the system cursor only while it is over the game window and undoes exactly its own `ShowCursor` calls, so other windows of the process keep their cursor.
 - Options: none. It follows `rtx.blockInputToGameInUI`.
