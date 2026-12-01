@@ -2,6 +2,7 @@
 
 #include "../dxvk/dxvk_device.h"
 #include "../d3d9/d3d9_options.h"
+#include "dxso_enums.h"
 
 namespace dxvk {
 
@@ -57,6 +58,18 @@ namespace dxvk {
 
     /// Whether or not we can rely on robustness2 to handle oob constant access
     bool robustness2Supported;
+
+    /// rtx.worldSpaceCapture.normalOutput: the vertex shader output the vertex capture takes the world normal from.
+    bool captureOutputNormal = false;
+    DxsoUsage outputNormalUsage = DxsoUsage::Normal;
+    uint32_t outputNormalUsageIndex = 0;
+    /// rtx.worldSpaceCapture.autoDetect: each vertex shader's normal output is found by tracing its normal input.
+    bool autoOutputNormal = false;
+    bool removeVertexLighting = false;
   };
+
+  /// Parses a semantic such as texcoord3 or normal.
+  /// Returns false when the name is not a known semantic.
+  bool parseDxsoSemantic(const std::string& name, DxsoUsage& usage, uint32_t& usageIndex);
 
 }

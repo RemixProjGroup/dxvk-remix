@@ -45,6 +45,36 @@ namespace dxvk {
     alphaTestWiggleRoom = options.alphaTestWiggleRoom;
 
     robustness2Supported = devFeatures.extRobustness2.robustBufferAccess2;
+
+    captureOutputNormal = parseDxsoSemantic(D3D9Rtx::WorldSpaceCapture::normalOutput(), outputNormalUsage, outputNormalUsageIndex);
+    autoOutputNormal = !captureOutputNormal && D3D9Rtx::WorldSpaceCapture::autoDetect();
+    removeVertexLighting = D3D9Rtx::ShaderLights::vertexShaderLights();
+  }
+
+  bool parseDxsoSemantic(const std::string& name, DxsoUsage& usage, uint32_t& usageIndex) {
+    std::string lower;
+    for (const char c : name) {
+      if (c != ' ' && c != '	') {
+        lower += char(std::tolower(static_cast<unsigned char>(c)));
+      }
+    }
+    size_t digits = lower.size();
+    while (digits > 0 && std::isdigit(static_cast<unsigned char>(lower[digits - 1]))) {
+      --digits;
+    }
+    const std::string base = lower.substr(0, digits);
+    static const std::pair<const char*, DxsoUsage> kUsages[] = {
+      { "normal", DxsoUsage::Normal }, { "texcoord", DxsoUsage::Texcoord }, { "tangent", DxsoUsage::Tangent },
+      { "binormal", DxsoUsage::Binormal }, { "color", DxsoUsage::Color },
+    };
+    for (const auto& [usageName, usageValue] : kUsages) {
+      if (base == usageName) {
+        usage = usageValue;
+        usageIndex = digits < lower.size() ? uint32_t(std::stoul(lower.substr(digits))) : 0;
+        return true;
+      }
+    }
+    return false;
   }
 
 }

@@ -22,6 +22,7 @@
 #include "d3d9_frontend.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -175,6 +176,78 @@ namespace dxvk {
             RemixGui::Checkbox("Capture Texcoords from Shader", &D3D9Rtx::useVertexCapturedTexcoordsObject());
             RemixGui::Separator();
             RemixGui::Checkbox("Use World Transforms", &D3D9Rtx::useWorldMatricesForShadersObject());
+            RemixGui::Separator();
+            RemixGui::Checkbox("World-Space Capture", &D3D9Rtx::WorldSpaceCapture::enableObject());
+            RemixGui::Checkbox("Recover Material Colors from Lit Shaders", &D3D9Rtx::WorldSpaceCapture::recoverLitMaterialsObject());
+            RemixGui::InputText("Camera Constants", &D3D9Rtx::WorldSpaceCapture::cameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Substitute Constants", &D3D9Rtx::WorldSpaceCapture::substituteConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Shared Camera Constants", &D3D9Rtx::WorldSpaceCapture::sharedCameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Ignored Constants", &D3D9Rtx::WorldSpaceCapture::ignoredConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Checkbox("Skip Repeat Passes", &D3D9Rtx::WorldSpaceCapture::skipRepeatPassesObject());
+            RemixGui::Checkbox("Skip Unplanned Draws", &D3D9Rtx::WorldSpaceCapture::skipUnplannedDrawsObject());
+            RemixGui::Checkbox("Auto Categories", &D3D9Rtx::WorldSpaceCapture::autoCategoriesObject());
+            RemixGui::Checkbox("Auto Tag Textures", &D3D9Rtx::WorldSpaceCapture::autoTagTexturesObject());
+            RemixGui::InputText("Bool-Gated Constants", &D3D9Rtx::WorldSpaceCapture::boolGatedConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Checkbox("Camera Residuals", &D3D9Rtx::WorldSpaceCapture::cameraResidualsObject());
+            RemixGui::InputText("Object-to-World Constant", &D3D9Rtx::WorldSpaceCapture::objectToWorldConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Object-to-View Constants", &D3D9Rtx::WorldSpaceCapture::objectToViewConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Checkbox("Rasterize Blended Effects", &D3D9Rtx::WorldSpaceCapture::rasterizeBlendedEffectsObject());
+            RemixGui::Checkbox("Shadow Pass Keeps Objects", &D3D9Rtx::WorldSpaceCapture::shadowPassKeepsObjectsObject());
+            RemixGui::InputText("Unproject Constants", &D3D9Rtx::WorldSpaceCapture::unprojectConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Separator();
+            RemixGui::DragFloat("Glow Threshold", &D3D9Rtx::Glow::thresholdObject(), 0.01f, 0.f, 1.f);
+            RemixGui::DragFloat("Glow Softness", &D3D9Rtx::Glow::softnessObject(), 0.01f, 0.f, 1.f);
+            RemixGui::DragFloat("Glow Intensity", &D3D9Rtx::Glow::intensityObject(), 0.05f, 0.f, 100.f);
+            RemixGui::Checkbox("Glow Normalize Per Texture", &D3D9Rtx::Glow::normalizeObject());
+            RemixGui::DragFloat("Glow Curve Exponent", &D3D9Rtx::Glow::exponentObject(), 0.05f, 0.f, 16.f);
+            RemixGui::DragFloat("Glow Warmth", &D3D9Rtx::Glow::warmthObject(), 0.01f, 0.f, 1.f);
+            RemixGui::Separator();
+            RemixGui::Checkbox("Vertex Color Lights", &D3D9Rtx::VertexColorLights::enableObject());
+            RemixGui::DragFloat("Vertex Light Threshold", &D3D9Rtx::VertexColorLights::thresholdObject(), 0.01f, 0.f, 1.f);
+            RemixGui::DragFloat("Vertex Light Min Warmth", &D3D9Rtx::VertexColorLights::minWarmthObject(), 0.01f, 0.f, 1.f);
+            RemixGui::DragFloat("Vertex Light Cell Size", &D3D9Rtx::VertexColorLights::cellSizeObject(), 0.1f, 0.1f, 100.f);
+            RemixGui::DragFloat("Vertex Light Min Vertices", &D3D9Rtx::VertexColorLights::minVerticesObject(), 1.f, 1.f, 1000.f);
+            RemixGui::DragFloat("Vertex Light Range", &D3D9Rtx::VertexColorLights::rangeObject(), 0.1f, 0.1f, 1000.f);
+            RemixGui::DragFloat("Vertex Light Intensity", &D3D9Rtx::VertexColorLights::intensityObject(), 0.05f, 0.f, 100.f);
+            RemixGui::InputText("Vertex Light World Matrix", &D3D9Rtx::VertexColorLights::objectToWorldConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Vertex Light Color Scale", &D3D9Rtx::VertexColorLights::colorScaleConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Separator();
+            RemixGui::Checkbox("Shader Lights", &D3D9Rtx::ShaderLights::enableObject());
+            RemixGui::Checkbox("Recover Vertex Shader Point Lights (restart)", &D3D9Rtx::ShaderLights::vertexShaderLightsObject());
+            RemixGui::Checkbox("Recover Pixel Shader Point Lights", &D3D9Rtx::ShaderLights::pixelShaderLightsObject());
+            RemixGui::Checkbox("Convert Selected Shader Output to Emission", &D3D9Rtx::ShaderEmission::enableObject());
+            RemixGui::InputText("Emissive Pixel Shader Hashes", &D3D9Rtx::ShaderEmission::shadersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::DragFloat("Shader Emission Scale", &D3D9Rtx::ShaderEmission::intensityScaleObject(), 0.05f, 0.f, 10000.f);
+            RemixGui::Checkbox("Replace Lighting Passes", &D3D9Rtx::ShaderLights::replacePassesObject());
+            RemixGui::InputText("Lighting Pass Samplers", &D3D9Rtx::ShaderLights::passSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Light Volume Transform", &D3D9Rtx::ShaderLights::volumeTransformConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Light Volume Columns", &D3D9Rtx::ShaderLights::volumeTransformColumnsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Light Direction Constant", &D3D9Rtx::ShaderLights::directionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Checkbox("Lights in View Space", &D3D9Rtx::ShaderLights::viewSpaceObject());
+            RemixGui::InputText("Light Position Constant", &D3D9Rtx::ShaderLights::positionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Light Color Constant", &D3D9Rtx::ShaderLights::colorConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Light Falloff Constant", &D3D9Rtx::ShaderLights::falloffConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::DragFloat("Light Intensity Scale", &D3D9Rtx::ShaderLights::intensityScaleObject(), 0.05f, 0.f, 1000.f);
+            RemixGui::Checkbox("Auto-Detect Camera Constants", &D3D9Rtx::WorldSpaceCapture::autoDetectObject());
+            RemixGui::Checkbox("Ray Trace Offscreen Scene Targets", &D3D9Rtx::WorldSpaceCapture::offscreenSceneObject());
+            RemixGui::InputText("Albedo Samplers", &D3D9Rtx::WorldSpaceCapture::albedoSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Checkbox("Skip Albedo-less Draws", &D3D9Rtx::WorldSpaceCapture::skipAlbedoLessDrawsObject());
+            RemixGui::InputText("Material Color Constants", &D3D9Rtx::WorldSpaceCapture::materialColorConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Normal Output (restart)", &D3D9Rtx::WorldSpaceCapture::normalOutputObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Normal Map Samplers", &D3D9Rtx::WorldSpaceCapture::normalSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("Gloss Map Samplers", &D3D9Rtx::WorldSpaceCapture::glossSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::Checkbox("Gloss In Alpha (Specular Colour In RGB)", &D3D9Rtx::WorldSpaceCapture::glossInAlphaObject());
+            RemixGui::DragFloat("Specular Metal Strength", &D3D9Rtx::WorldSpaceCapture::specularMetalStrengthObject(), 0.01f, 0.f, 1.f);
+            RemixGui::Checkbox("Smooth Captured Normals", &D3D9Rtx::WorldSpaceCapture::smoothNormalsObject());
+            RemixGui::SliderInt("Normal Map Layout", &D3D9Rtx::WorldSpaceCapture::normalMapLayoutObject(), 0, 1);
+            RemixGui::InputText("Emissive Map Samplers", &D3D9Rtx::WorldSpaceCapture::emissiveSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::DragFloat("Emissive Map Intensity", &D3D9Rtx::WorldSpaceCapture::emissiveIntensityObject(), 0.05f, 0.f, 100.f);
+            RemixGui::Checkbox("Capture Vertex Color", &D3D9Rtx::WorldSpaceCapture::captureVertexColorObject());
+            RemixGui::Checkbox("Single Camera", &D3D9Rtx::WorldSpaceCapture::singleCameraObject());
+            RemixGui::Checkbox("Log Changing Constants", &D3D9Rtx::WorldSpaceCapture::logChangingConstantsObject());
+            RemixGui::InputText("World-to-View Constant", &D3D9Rtx::WorldSpaceCapture::worldToViewConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("View-to-Projection Constant", &D3D9Rtx::WorldSpaceCapture::viewToProjectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+            RemixGui::InputText("World-to-Projection Constant", &D3D9Rtx::WorldSpaceCapture::worldToProjectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::Unindent();
           }
         }
@@ -305,6 +378,9 @@ namespace dxvk {
       // ---- CS thread -------------------------------------------------------------------------------------------
 
       struct D3D9Frontend::Impl {
+        // Draws with a skipped capture that did not match the scene's copy (D3D9Frontend::skippedCaptureMismatches).
+        std::atomic<uint32_t> skippedCaptureMismatches { 0 };
+
         struct Object {
           XXH64_hash_t assetHash = 0;   // mesh hash for the hash checker / hash dumps (reportAssetUse)
           XXH64_hash_t legacyHash0 = 0; // the legacy asset hashes submitDrawState also tracks (0 = rule off)
@@ -922,11 +998,12 @@ namespace dxvk {
           DrawCallState kept = std::move(state);
 
           // An update that would describe the object as the scene already has it counts as seen, without the snapshot and
-          // the rebuild. Captured, 3D-skybox and baked-terrain draws are always described again, since their positions or
-          // transforms come from more than the geometry hash and the draw's own transforms show.
+          // the rebuild. Camera-dependent captures, 3D-skybox and baked-terrain draws are always described again, since
+          // their positions or transforms come from more than the geometry hash and the draw's own transforms show. A
+          // world-space capture replay depends only on what the geometry hash covers.
           const XXH64_hash_t described = descriptionKey(kept, material, replacement.version);
           const XXH64_hash_t fogHash = kept.getFogState().mode != frontend::FogMode::None ? kept.getFogState().getHash() : 0;
-          if (update && !kept.vertexCaptured && !skybox && !bakedTerrain) {
+          if (update && (!kept.vertexCaptured || kept.worldSpaceCaptured) && !skybox && !bakedTerrain) {
             const auto previous = objects.find(handle);
             const Matrix4& objectToWorld = kept.getTransformData().objectToWorld;
             const bool sameDescription = previous != objects.end() && previous->second.described == described &&
@@ -957,6 +1034,14 @@ namespace dxvk {
               totals.unchangedUpdates++;
               return;
             }
+          }
+
+          // A draw whose capture was skipped has no captured vertices, so only the unchanged path above can take it. The
+          // object is dropped for this frame, and the D3D9 side captures every draw again from the next one.
+          if (kept.worldSpaceCaptureSkipped) {
+            skippedCaptureMismatches.fetch_add(1, std::memory_order_relaxed);
+            eraseObject(scene, handle);
+            return;
           }
 
           // The draw's own geometry: the whole object, or the original a replacement keeps (includeOriginal).
@@ -1421,7 +1506,7 @@ namespace dxvk {
             }
             // objects / releasing / replaced / lights: now. The rest: totals over the interval. released and resets are
             // split by cause.
-            Logger::info(str::format(
+            Logger::status(str::format(
               "[D3D9v2] direct (totals over ", logFrames, " frames) objects=", objects.size(),
               " releasing=", releasing, " replaced=", replaced, " lights=", lights,
               " handovers=", totals.handovers, " accepted=", totals.accepted, " (replaced ", totals.replacedAccepted, ")",
@@ -1456,6 +1541,10 @@ namespace dxvk {
 
       D3D9Frontend::D3D9Frontend()
         : m_impl(std::make_shared<Impl>()) {
+      }
+
+      uint32_t D3D9Frontend::skippedCaptureMismatches() const {
+        return m_impl->skippedCaptureMismatches.load(std::memory_order_relaxed);
       }
 
       void D3D9Frontend::commit(RtxContext* ctx, const DrawParameters& params, DrawCallState& drawCallState,
@@ -1777,7 +1866,7 @@ namespace dxvk {
           const auto perFrame = [n](uint64_t v) { return uint64_t(double(v) / n + 0.5); };
           // live: the objects the scene owns at this moment. The per-frame values are rounded averages over the
           // interval, so the interval totals of skipped and handovers are printed too: a handful of skips rounds to 0.
-          Logger::info(str::format(
+          Logger::status(str::format(
             "[D3D9v2] inputs frames=", frames, " (per frame) draws=", perFrame(totals.draws),
             " versioned=", perFrame(totals.versioned), " up=", perFrame(totals.userPointer),
             " programmableVS=", perFrame(totals.programmableVS), " capture=", perFrame(totals.capture),
@@ -2852,6 +2941,12 @@ namespace dxvk {
 
       std::shared_ptr<translator::FrameBatch> D3D9FrontendApp::takeFrameBatch() {
         return m_impl->takeBatch();
+      }
+
+      void D3D9FrontendApp::keepAlive(uint64_t handle) {
+        if (handle != 0 && m_impl->byHandle.count(handle)) {
+          m_impl->batch->seen.push_back(handle);
+        }
       }
 
       void D3D9FrontendApp::onDeviceReset() {

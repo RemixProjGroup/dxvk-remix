@@ -5,6 +5,9 @@
 #include "d3d9_util.h"
 #include "../dxvk/dxvk_scoped_annotation.h"
 #include "../util/xxHash/xxhash.h"
+#include "d3d9_rtx.h"
+
+#include <algorithm>
 
 
 namespace dxvk {
@@ -79,8 +82,45 @@ namespace dxvk {
 
     m_info      = pModule->info();
     m_meta      = pModule->meta();
+    m_textureModulationScale = AnalysisInfo.textureModulationScale;
+    m_samplerRoles = AnalysisInfo.samplerRoles;
+    m_baseColor = AnalysisInfo.baseColor;
+    m_litBaseColor = AnalysisInfo.litBaseColor;
+    m_math = AnalysisInfo.math;
     m_constants = pModule->constants();
     m_maxDefinedConst = pModule->maxDefinedConstant();
+    m_ctabConstants = pModule->ctab().m_constantData;
+    m_capturesNormal = pModule->capturedNormalOutput(m_capturedNormalUsage, m_capturedNormalUsageIndex);
+    // rtx.worldSpaceCapture.autoDetect: matrices on the position's path that the constant table leaves unnamed, as
+    // in shaders whose table was stripped, are named by their first register.
+    if (ShaderStage == VK_SHADER_STAGE_VERTEX_BIT && D3D9Rtx::WorldSpaceCapture::autoDetect()) {
+      std::string traced;
+      for (const DxsoCtab::Constant& matrix : pModule->tracePositionMatrices()) {
+        const auto namedMatrix = std::find_if(m_ctabConstants.begin(), m_ctabConstants.end(), [&](const DxsoCtab::Constant& constant) {
+          return constant.isMatrix() && constant.registerSet == matrix.registerSet && constant.registerIndex == matrix.registerIndex &&
+                 constant.registerCount == matrix.registerCount;
+        });
+        const bool named = namedMatrix != m_ctabConstants.end();
+        const bool reoriented = named && namedMatrix->transposed != matrix.transposed;
+        traced += str::format(" ", matrix.name, matrix.transposed ? "(dp4)" : "(mad)", named ? "" : "+",
+                              reoriented ? str::format("[", namedMatrix->name, " reoriented]") : std::string());
+        if (reoriented) {
+          // The table's matrix class does not say how the code multiplies by the registers: a row-major matrix used
+          // with mul(matrix, position) is read with a dp4 per register like a column-major one used the other way.
+          // The instructions on the position's path decide, as they do for an unnamed matrix.
+          namedMatrix->transposed = matrix.transposed;
+        }
+        if (!named) {
+          m_ctabConstants.push_back(matrix);
+        }
+      }
+      static uint32_t s_traceLogs = 0;
+      if (s_traceLogs < 64) {
+        ++s_traceLogs;
+        Logger::info(str::format("[ShaderTrace] ", name, ": position <-", traced.empty() ? std::string(" no matrix found") : traced,
+                                 " (+ = named by register)"));
+      }
+    }
 
     m_shaders[0]->setShaderKey(Key);
 

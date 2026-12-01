@@ -116,6 +116,7 @@ namespace dxvk {
 
     // The draw's camera class
     translator::CameraClass cameraType = translator::CameraClass::Unknown;
+    float shaderMainFov = 0.f;
 
     // Fixed-function vertex blending is on (no vertex shader, D3DRS_VERTEXBLEND set), whatever bones the skinning keeps.
     bool vertexBlend = false;
@@ -162,6 +163,13 @@ namespace dxvk {
     // D3DUSAGE_DYNAMIC vertex buffer or user-pointer (DrawPrimitiveUP) data.
     bool vertexCaptured = false;
     bool dynamicSource = false;
+    // worldSpaceCaptured: positions come from a world-space capture replay that is not deferred, so they depend only on
+    // the inputs the geometry hash covers (vertex data, shader, and its constants with the camera removed and the
+    // rounded placement), and an update with an unchanged description can keep the scene's geometry.
+    bool worldSpaceCaptured = false;
+    // worldSpaceCaptureSkipped: the D3D9 side found the draw's capture inputs equal to the last frame's and skipped the
+    // capture and its replay, so the draw has no captured vertices and only an unchanged update can use it.
+    bool worldSpaceCaptureSkipped = false;
 
     // pCachedTextureListCategories: computeTextureListCategories() of the color texture hash, when the
     // caller has it cached (rtx.textureCategoryCache); nullptr = look the lists up now.

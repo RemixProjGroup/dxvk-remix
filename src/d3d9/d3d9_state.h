@@ -60,7 +60,11 @@ namespace dxvk {
     uint32_t baseVertex = 0;
     float jitterX;
     float jitterY;
-    uint32_t padding;
+    // Set only for the world-space capture replay, see documentation/WorldSpaceShaderCapture.md.
+    // The capture then stores oPos as the world position and moves the draw's vertices out of view.
+    uint32_t worldSpace = 0;
+    uint32_t texcoordSelector = 0;
+    uint32_t unlitVertexColor = 0;
   };
 
   enum class D3D9RtxVertexCaptureMembers {
@@ -72,6 +76,9 @@ namespace dxvk {
     BaseVertex,
     JitterX,
     JitterY,
+    WorldSpace,
+    TexcoordSelector,
+    UnlitVertexColor,
 
     MemberCount
   };

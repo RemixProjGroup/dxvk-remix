@@ -30,6 +30,32 @@ Entry format:
 
 ## 2026-11-30
 
+### World-space capture for D3D9 shader games
+D3D9 games that keep their transforms in vertex shader constants can now be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected; with auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
+- Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.
+- Scene-sized offscreen targets receive the ray traced image when the game draws its scene there, light prepass buffers are skipped, and repeated, blended, albedo-less and screen passes can stay raster.
+- Shadow-map draws keep the ray traced objects they cast, so walls behind the camera keep blocking sunlight.
+- Options: added `rtx.worldSpaceCapture.enable`, `autoDetect`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Materials from D3D9 pixel shaders
+World-space captured draws take their base color, normal, gloss and emissive textures from the roles their pixel shader gives each sampler, found by data-flow analysis of the shader's instructions, and recognize simple texture, tint and vertex-color products, so shader games get textured materials instead of the fixed-function stage state they never set. Specular maps with gloss in alpha are repacked once into the spec/gloss layout by a compute pass, and texture categories can be assigned automatically from the shader.
+- Options: added `rtx.worldSpaceCapture.albedoSamplers`, `materialColorConstants`, `normalSamplers`, `normalOutput`, `smoothNormals`, `normalMapLayout`, `emissiveSamplers`, `emissiveIntensity` (1), `glossSamplers`, `glossInAlpha`, `specularMetalStrength` (0), `captureVertexColor`, `recoverLitMaterials`, `autoCategories` and `autoTagTextures`, off or empty by default. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Lights from D3D9 shaders and baked vertex colors
+Point lights that a vertex or pixel shader computes from uniform light positions, colors and falloff are recovered as Remix lights after their coordinates are checked against the captured world positions, deferred light volumes can replace the game's lighting passes, a tagged pixel shader's output can become emission, and warm baked vertex lighting can place point lights where the game only baked its torches and lamps.
+- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `objectToWorldConstant`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLightingCapture.md](../documentation/ShaderLightingCapture.md), [ShaderLightingTools.md](../documentation/ShaderLightingTools.md)
+
+### Glow textures for light sources without emissive maps
+D3D9 draws whose color texture is tagged as a glow texture emit that texture's color where its brightest channel is above a threshold, so torches, lava and lamps light the scene while their dark parts stay unlit. A compute pass bakes each tagged texture's masked copy once, optionally normalized by its brightest part, shaped by a curve and weighted toward warm colors.
+- Options: added `rtx.glowTextures` (empty, "Glow Texture" in the texture tagging menu), `rtx.glow.threshold` (0.6), `softness` (0.15), `intensity` (1), `normalize` (off), `exponent` (0, off) and `warmth` (0, off). They do nothing until a texture is tagged. Preset-independent.
+- Commits: the commit that adds this entry.
+
 ### D3D9 textures in the memory diagnostics
 D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. The periodic acceleration-structure, heap and VRAM budget summaries use the status logger, so the repeat filter no longer hides them in short runs.
 - Options: none.

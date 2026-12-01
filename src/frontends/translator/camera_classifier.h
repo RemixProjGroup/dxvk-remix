@@ -55,6 +55,8 @@ namespace dxvk {
       Matrix4 viewToProjection;
       Matrix4 objectToWorld;
       Matrix4 objectToView;
+      // Validated shader-scene FOV, available before either camera is drawn this frame. Zero leaves vanilla rules in control.
+      float mainFovHint = 0.f;
       float maxZ = 1.f;                         // viewport max depth (view model detection)
       bool sky = false;                         // Sky category (texture lists and draw-order heuristics)
       bool drawingToRaytracedRenderTarget = false;
@@ -65,6 +67,8 @@ namespace dxvk {
       // geometry with the frame's camera (DrawCallState::finalizeSkinningData), so the draw sets up no Main camera.
       // A view model can consist of skinned draws only, so such a draw does set up the view-model camera.
       bool skinned = false;
+      // A captured draw can wait for the frame camera without establishing a camera of its own.
+      bool allowCameraUpdate = true;
     };
 
     // The frame's Main camera, which a draw with another field of view is compared with.

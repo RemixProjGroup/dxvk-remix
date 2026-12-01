@@ -1102,6 +1102,7 @@ namespace dxvk {
 
     Rc<DxvkImage> dstImage = dstTextureInfo->GetImage();
     Rc<DxvkImage> srcImage = srcTextureInfo->GetImage();
+    m_rtx.traceStretchRect(srcTextureInfo, dstTextureInfo);
 
     if (dstImage == nullptr || srcImage == nullptr)
         return D3DERR_INVALIDCALL;
@@ -5230,6 +5231,11 @@ namespace dxvk {
       if (!readOnly) {
         pResource->remixMemoization.invalidate(offset, size);
         pResource->remixContentVersion = D3D9CommonBuffer::nextRemixContentVersion();
+        const uint32_t frame = m_dxvkDevice->getCurrentFrameId();
+        if (pResource->remixLastRewriteFrame != frame) {
+          pResource->remixLastRewriteFrame = frame;
+          ++pResource->remixRewriteFrames;
+        }
       }
       // NV-DXVK end
     }
