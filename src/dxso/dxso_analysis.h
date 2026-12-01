@@ -1,18 +1,50 @@
 #pragma once
 
-#include "dxso_modinfo.h"
 #include "dxso_decoder.h"
+#include "dxso_shader_math.h"
+#include <memory>
 
 namespace dxvk {
+
+  struct DxsoSamplerRoles {
+    uint32_t normalMask = 0;
+    // Samplers whose channels reach the output color channel by channel. A sampled channel replicated across the
+    // color, such as an alpha mask or a shadow term, does not count.
+    uint32_t colorMask = 0;
+    // Set when the whole shader was followed. The masks are empty and meaningless otherwise.
+    bool analyzed = false;
+  };
+
+  struct DxsoBaseColor {
+    bool valid = false;
+    int sampler = -1;
+    int constant = -1;
+    bool vertexColor = false;
+    float gain = 1.f;
+    int texcoord = -1;
+    uint32_t texcoordSwizzle = 4;
+  };
+
+  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting = false);
 
   struct DxsoAnalysisInfo {
     uint32_t bytecodeByteLength;
 
+    // RGB multiplier for a single texture times diffuse color, or zero for other programs.
+    uint32_t textureModulationScale = 0;
+    DxsoSamplerRoles samplerRoles;
+    DxsoBaseColor baseColor;
+    DxsoBaseColor litBaseColor;
+    std::shared_ptr<const DxsoShaderMath> math;
     bool usesDerivatives = false;
     bool usesKill        = false;
 
     std::vector<DxsoInstructionContext> coissues;
   };
+
+  DxsoSamplerRoles analyzeSamplerRoles(const DxsoProgramInfo& info, DxsoCodeIter iter);
+
+  uint32_t analyzeTextureModulation(const DxsoProgramInfo& info, DxsoCodeIter iter);
 
   class DxsoAnalyzer {
 
