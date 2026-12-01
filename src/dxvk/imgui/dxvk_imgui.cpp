@@ -1053,6 +1053,16 @@ namespace dxvk {
     }
   }
 
+  void ImGUI::restoreSystemCursor() {
+    // Only the UI's own ShowCursor calls are undone, so a game that hides its cursor keeps it hidden.
+    for (; m_uiCursorHides > 0; --m_uiCursorHides) {
+      ShowCursor(TRUE);
+    }
+    for (; m_uiCursorShows > 0; --m_uiCursorShows) {
+      ShowCursor(FALSE);
+    }
+  }
+
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
     updateQuickActions(ctx);
@@ -1107,14 +1117,28 @@ namespace dxvk {
     if (showUI == UIType::None) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
+      restoreSystemCursor();
     } else {
-      if (RtxOptions::showUICursor()) {
+      // The software cursor replaces the system cursor only over the game window, so the process's other windows, such
+      // as a tool's control panel, keep their cursor.
+      POINT position {};
+      const HWND hovered = GetCursorPos(&position) ? WindowFromPoint(position) : nullptr;
+      const bool overGame = hovered != nullptr && (hovered == m_gameHwnd || GetAncestor(hovered, GA_ROOT) == m_gameHwnd);
+      if (RtxOptions::showUICursor() && overGame) {
         ImGui::GetIO().MouseDrawCursor = true;
         // Force display counter into invisible state
-        while (ShowCursor(FALSE) >= 0) { }
+        while (ShowCursor(FALSE) >= 0) {
+          ++m_uiCursorHides;
+        }
       } else {
-        // Force display counter into visible state
-        while (ShowCursor(TRUE) < 0) {  }
+        ImGui::GetIO().MouseDrawCursor = false;
+        restoreSystemCursor();
+        if (!RtxOptions::showUICursor()) {
+          // Force display counter into visible state
+          while (ShowCursor(TRUE) < 0) {
+            ++m_uiCursorShows;
+          }
+        }
       }
     }
 

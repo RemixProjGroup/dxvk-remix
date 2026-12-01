@@ -5,6 +5,7 @@
 #include "rtx_overlay_window.h"
 #include "../imgui/dxvk_imgui.h"
 #include "imgui/imgui_impl_win32.h"
+#include "../../util/util_env.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -504,12 +505,20 @@ void GameOverlay::windowThreadMain() {
   // Keyboard
   rid[1].usUsagePage = 0x01;
   rid[1].usUsage = 0x06;
-  rid[1].dwFlags = RIDEV_INPUTSINK | RIDEV_NOLEGACY;
+  rid[1].dwFlags = RIDEV_INPUTSINK;
+  // NOLEGACY suppresses keyboard messages for the whole process, including the native game's window.
+  // The bridge server has its own process, so its overlay can suppress legacy messages there.
+  if (env::isRemixBridgeActive()) {
+    rid[1].dwFlags |= RIDEV_NOLEGACY;
+  }
   rid[1].hwndTarget = m_hwnd;
 
   if (!RegisterRawInputDevices(rid, 2, sizeof(RAWINPUTDEVICE))) {
     Logger::err(str::format("Failed to register raw input for overlay window: ", m_className));
     return;
+  }
+  if (!env::isRemixBridgeActive()) {
+    Logger::info("[Input] Native overlay preserves legacy keyboard messages for the game.");
   }
 
   MSG msg {};

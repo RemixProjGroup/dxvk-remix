@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #include "d3d9_swapchain.h"
+#include "d3d9_input_hooks.h"
 #include "../dxvk/dxvk_perf_counters.h"
 #include "d3d9_surface.h"
 #include "d3d9_monitor.h"
@@ -266,6 +267,10 @@ namespace dxvk {
     windowData.swapchain = this;
     g_windowProcMap[window] = std::move(windowData);
 
+    if (!env::isRemixBridgeActive() && !installInputHooks()) {
+      ONCE(Logger::warn("[Input] The cursor and key state functions could not be hooked. The game keeps its input while the Remix menu is open."));
+    }
+
     // NV-DXVK start: App Controlled FSE
     if (windowData.proc == nullptr) {
       Logger::info(str::format("No winproc detected, initiating bridge message channel for: ", getWinProcHwnd()));
@@ -372,6 +377,17 @@ namespace dxvk {
           windowData.swapchain->ReleaseFullscreenExclusive();
         }
       }
+    }
+
+    // Without the bridge client, the game's keyboard and mouse messages are held here while the menu is open.
+    // The menu has read them above. Raw input still goes to DefWindowProc, which frees its data.
+    const bool inputMessage = (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
+                              (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
+    if (windowData.proc && inputMessage && !env::isRemixBridgeActive() && RtxOptions::blockInputToGameInUI() &&
+        RtxOptions::showUI() != UIType::None) {
+      return message == WM_INPUT
+        ? CallCharsetFunction(DefWindowProcW, DefWindowProcA, unicode, window, message, wParam, lParam)
+        : 0;
     }
 
     if (windowData.proc) {
@@ -578,6 +594,11 @@ namespace dxvk {
     const RGNDATA* pDirtyRegion,
           DWORD    dwFlags) {
     ScopedCpuProfileZone();
+
+    // A game that loads the runtime itself has no bridge client to hold its input while the menu is open.
+    if (!env::isRemixBridgeActive()) {
+      holdGameInput(RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None);
+    }
 
     // NV-DXVK start: Restart RTX capture on the new frame
     {
