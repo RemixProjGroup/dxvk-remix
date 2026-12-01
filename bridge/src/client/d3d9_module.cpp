@@ -19,6 +19,7 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
+#include "util_monitor.h"
 #include "d3d9_lss.h"
 
 #include "d3d9_device.h"
@@ -648,6 +649,7 @@ std::tuple<HRESULT, BaseDirect3DDevice9Ex_LSS*> Direct3D9Ex_LSS::createDevice(
   auto localPresParam = Direct3DSwapChain9_LSS::sanitizePresentationParameters(presParam, createParams);
 
   if (localPresParam.Windowed == FALSE) {
+    bridge_util::ScopedPhysicalPixels physicalPixels;
     RECT rect = { };
     ::GetClientRect(localPresParam.hDeviceWindow, &rect);
 

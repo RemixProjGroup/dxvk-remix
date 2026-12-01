@@ -157,6 +157,8 @@ void windowMsg(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
   if (msg == WM_DESTROY) {
     presentLock.lock();
   }
+  // The window calls below send messages to this window procedure on this thread before they return, so the map lock
+  // is released first: taking it again on the same thread throws.
   std::unique_lock lock(gSwapChainMapMutex);
   const auto window = gSwapChainMap.find(hWnd);
   if (window != gSwapChainMap.end()) {
@@ -172,11 +174,13 @@ void windowMsg(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       }
     } else if (!window->second.closing) {
       struct WindowDisplayData data = window->second;
+      lock.unlock();
       D3DPRESENT_PARAMETERS presParams = data.presParam;
       if (msg == WM_ACTIVATEAPP && !presParams.Windowed && !(msg == WM_NCCALCSIZE && wParam == TRUE)) {
         D3DDEVICE_CREATION_PARAMETERS create_parms = data.createParam;
         if (!(create_parms.BehaviorFlags & D3DCREATE_NOWINDOWCHANGES) && !g_suppressWindowManagement) {
           if (wParam && !g_bActivateProcessed) {
+            bridge_util::ScopedPhysicalPixels physicalPixels;
             RECT rect;
             GetMonitorRect(GetDefaultMonitor(), &rect);
             SetWindowPos(hWnd, HWND_TOP, rect.left, rect.top, presParams.BackBufferWidth, presParams.BackBufferHeight,
