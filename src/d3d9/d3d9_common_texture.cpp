@@ -86,6 +86,13 @@ namespace dxvk {
 
     if (m_desc.Usage & D3DUSAGE_AUTOGENMIPMAP)
       m_exposedMipLevels = 1;
+
+    if (m_image != nullptr) {
+      DxvkAppImageStats& stats = DxvkAppImageStats::get();
+      stats.textures += 1;
+      stats.textureBytes += int64_t(m_image->memSize());
+      stats.created += 1;
+    }
   }
 
 
@@ -95,6 +102,12 @@ namespace dxvk {
 
     // Release this texture from ImGUI 
     if (m_image != nullptr) {
+      DxvkAppImageStats& stats = DxvkAppImageStats::get();
+      stats.textures -= 1;
+      stats.textureBytes -= int64_t(m_image->memSize());
+      stats.destroyed += 1;
+      // The image removes this count when its remaining view and GPU references are released.
+      m_image->markHeldAfterAppRelease();
       if (m_image->getHash() != kEmptyHash) {
         ImGUI::ReleaseTexture(m_image->getHash());
       }

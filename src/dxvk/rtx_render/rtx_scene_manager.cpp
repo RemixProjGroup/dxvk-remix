@@ -4968,7 +4968,7 @@ namespace dxvk {
       retainedHidden += entry.visible ? 0 : 1;
     }
 
-    Logger::info(str::format(
+    Logger::status(str::format(
       "[AccelMem] frame ", frameId,
       " | geometry: ", entries, " BlasEntries (", shared, " shared, ", unlinked, " unlinked, ", linkedInstances, " instances), index ",
       mib(indexBytes), ", vertex ", mib(vertexBytes), ", history ", mib(historyBytes), " (", doubleBuffered, " double-buffered)",
@@ -4986,7 +4986,7 @@ namespace dxvk {
     // together, so the two do not match one to one).
     const AccelManager::BuildStats bs = m_accelManager.takeBuildStats();
     const uint32_t f = std::max(bs.frames, 1u);
-    Logger::info(str::format(
+    Logger::status(str::format(
       "[AccelMem] builds over ", bs.frames, " frames (", bs.unchangedFrames, " unchanged)",
       " | merged dirty: move ", bs.dirtyByMove, ", hide/show ", bs.dirtyByHide, ", destroy ", bs.dirtyByDestroy,
       ", geometry ", bs.dirtyByGeometry, ", OMM ", bs.dirtyByOmm, ", other ", bs.dirtyByOther, ", all-dirty frames ", bs.dirtyAll,
@@ -5019,7 +5019,7 @@ namespace dxvk {
       const DxvkMemoryAllocator::ChunkUsage chunks = allocator.getChunkUsage(heapId);
       const VkDeviceSize allocated = stats.totalAllocated();
       const VkDeviceSize dedicated = allocated > chunks.chunkBytes ? allocated - chunks.chunkBytes : 0;
-      Logger::info(str::format(
+      Logger::status(str::format(
         "[AccelMem] heap ", heapId, ": allocated ", mib(allocated), ", used ", mib(stats.totalUsed()),
         " | chunks ", chunks.chunkCount, " (", chunks.emptyChunkCount, " empty) ", mib(chunks.chunkBytes),
         ", free inside chunks ", mib(chunks.freeBytes), ", largest free slice ", mib(chunks.largestFreeSlice),
