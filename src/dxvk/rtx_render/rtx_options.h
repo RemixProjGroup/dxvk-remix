@@ -319,6 +319,10 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, raytracedRenderTargetTextures, {},
                     "DescriptorHashes for Render Targets. (Screens that should display the output of another camera).");
     RTX_OPTION("rtx", fast_unordered_set, particleEmitterTextures, {}, "Objects rendered with these textures will emit particles that inherit the material of the object itself.");
+    RTX_OPTION("rtx", fast_unordered_set, glowTextures, {},
+               "Textures of light sources that have no emissive map, such as torches, lava and lamps. A draw with one of them "
+               "emits the texture's color where its brightest channel is above rtx.glow.threshold, so the dark parts of the "
+               "texture, such as a torch's stick or a lamp's frame, do not glow. Applies to D3D9 draws.");
     RTX_OPTION("rtx", fast_unordered_set, smoothNormalsTextures, {},
                   "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\n"
                   "This is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\n"
@@ -731,6 +735,16 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx", bool, blockInputToGameInUI, true,
                     "If true, input will not be passed to the game when the UI is active.\n"
                     "Can be toggled with Alt + Backspace", args.onChangeCallback = &blockInputToGameInUIOnChange, args.flags = RtxOptionFlags::NoSave);
+
+    RTX_OPTION("rtx", bool, holdGameInputInNativeHosts, false,
+               "For games that load the runtime in their own process (64-bit games and Remix API hosts), which have no "
+               "bridge client to keep the game from reacting to the mouse and keys used in the Remix menu. "
+               "On: while the menu is open and rtx.blockInputToGameInUI is on, the game's cursor and key state reads "
+               "(GetCursorPos, SetCursorPos, GetAsyncKeyState, GetKeyState, GetKeyboardState, hooked with Detours) "
+               "answer as if nothing moved, its window procedure gets no keyboard or mouse messages, and the overlay "
+               "leaves the game its legacy keyboard messages (no RIDEV_NOLEGACY). "
+               "Off: none of this is installed, and input reaches the game as it did before this option existed. "
+               "Has no effect with the bridge. Read when the game starts.");
 
     RTX_OPTION_ARGS("rtx", bool, restoreCursorPosition, false,
                     "If true, the game's mouse cursor position will be restored when the Remix UI is closed.\n"

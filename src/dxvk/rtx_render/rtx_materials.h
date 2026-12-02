@@ -2508,6 +2508,20 @@ struct LegacyMaterialData {
   FixedFunctionMaterial fixedFunctionMaterial;
   bool isTextureFactorBlend = false;
   bool isVertexColorBakedLighting = true;
+  // Optional normal and roughness maps a frontend read from the game's own shaders. The roughness encoding is a
+  // HostTextureEncoding, such as a gloss map read as smoothness.
+  TextureRef normalTexture;
+  TextureRef roughnessTexture;
+  uint8_t roughnessEncoding = 0;
+  // With a SmoothnessInGreen roughness map whose red channel is a specular level, how strongly bright specular
+  // levels make the surface metallic, from 0 to 1. 0 leaves the surface dielectric.
+  float specularMetalStrength = 0.f;
+  // An optional self-illumination map, whose color times emissiveIntensity is the surface's emitted radiance.
+  TextureRef emissiveTexture;
+  float emissiveIntensity = 0.f;
+
+  Vector3 shaderEmissionColor = Vector3(1.f);
+  bool hasShaderEmission = false;
 
   void setHashOverride(XXH64_hash_t hash) {
     m_cachedHash = hash;

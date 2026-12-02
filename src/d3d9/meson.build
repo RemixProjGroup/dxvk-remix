@@ -43,6 +43,8 @@ d3d9_src = [
   'd3d9_include.h',
   'd3d9_initializer.cpp',
   'd3d9_initializer.h',
+  'd3d9_input_hooks.cpp',
+  'd3d9_input_hooks.h',
   'd3d9_interface.cpp',
   'd3d9_interface.h',
   'd3d9_main.cpp',
@@ -61,6 +63,12 @@ d3d9_src = [
   'd3d9_sampler.h',
   'd3d9_shader.cpp',
   'd3d9_shader.h',
+  'd3d9_shader_light.cpp',
+  'd3d9_shader_material.cpp',
+  'd3d9_shader_material.h',
+  'd3d9_shader_light.h',
+  'd3d9_shader_matrix.cpp',
+  'd3d9_shader_matrix.h',
   'd3d9_shader_permutations.h',
   'd3d9_shader_validator.h',
   'd3d9_shared_res.cpp',
@@ -127,7 +135,7 @@ d3d9_dll = shared_library('d3d9', unified_src, dxvk_version, unified_shaders, d3
   link_args           : [ usd_plugin_delay_load_args, fsr_delay_load_args ],
   cpp_args            : unified_args,
   dependencies        : unified_deps,
-  include_directories : [ dxvk_include_path, dxvk_shader_include_path, usd_include_paths, remix_api_include_path, include_directories('../dxvk'), include_directories('../dxgi') ],
+  include_directories : [ dxvk_include_path, dxvk_shader_include_path, usd_include_paths, remix_api_include_path, include_directories('../dxvk'), include_directories('../dxgi'), include_directories('../../submodules/Detours/src') ],
   objects             : not dxvk_is_msvc ? d3d9_def + def_spec_ext : [],
   vs_module_defs      : d3d9_def + def_spec_ext,
   override_options    : ['cpp_std='+dxvk_cpp_std],
@@ -149,4 +157,3 @@ endforeach
 d3d9_dep = declare_dependency(
   link_with           : [ d3d9_dll ],
   include_directories : [ dxvk_include_path ])
- 

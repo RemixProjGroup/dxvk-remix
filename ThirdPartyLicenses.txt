@@ -4829,7 +4829,7 @@ RobotoMonoRg.ttf is embedded in d3d9.dll as the font of the digits in the Remix 
 ###################################################################################
 #####                            Microsoft Detours                            #####
 #####                   https://github.com/microsoft/Detours                  #####
-#####                       submodules/Detours (bridge)                       #####
+#####                  submodules/Detours (bridge and runtime)                #####
 ###################################################################################
 # Copyright (c) Microsoft Corporation
 

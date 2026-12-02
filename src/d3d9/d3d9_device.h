@@ -920,6 +920,10 @@ namespace dxvk {
       return &m_d3d9Options;
     }
 
+    const DxsoOptions& GetDxsoOptions() const {
+      return m_dxsoOptions;
+    }
+
     Direct3DState9* GetRawState() {
       return &m_state;
     }

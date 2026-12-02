@@ -101,8 +101,9 @@ namespace dxvk::vk {
                                        ) {
     ScopedCpuProfileZone();
 
-    // A window with a zero-sized client area, such as a minimized one, has no swap chain and no semaphores.
-    if (!m_swapchain)
+    // A window with a zero-sized client area, such as a minimized one, has no swap chain and no semaphores. Neither
+    // does a presenter whose swap chain could not be created, which tries again at the next present.
+    if (!m_swapchain || m_acquireSemaphores.empty())
       return VK_ERROR_OUT_OF_DATE_KHR;
 
     // NV-DXVK start: DLFG integration
@@ -383,11 +384,14 @@ namespace dxvk::vk {
         if ((status = m_vkd->vkCreateSwapchainKHR(m_vkd->device(), &swapInfo, nullptr, &m_swapchain)) != VK_SUCCESS) {
           Logger::err(str::format("Presenter: vkCreateSwapchainKHR failed again, error code: ", status, ". Giving up."));
 
+          // A failed create can leave the handle set, and the presenter would then use a swap chain without images.
+          m_swapchain = VK_NULL_HANDLE;
           return status;
         }
       }
       else {
         Logger::err(errString);
+        m_swapchain = VK_NULL_HANDLE;
         return status;
       }
     }

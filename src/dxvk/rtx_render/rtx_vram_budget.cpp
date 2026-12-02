@@ -623,7 +623,7 @@ namespace dxvk {
         " | dxvk allocated ", mib(allocated), ", used ", mib(used), ", slack ", mib(allocated > used ? allocated - used : 0),
         " (free inside chunks ", mib(chunkFree), ", ", emptyChunks, " empty chunks, dedicated ", mib(allocated > chunkBytes ? allocated - chunkBytes : 0), ")",
         " | app buffers ", mib(appBuffers), ", app textures ", mib(appTextures),
-        " (D3D11 textures alive ", appImages.textures.load(), " / ", mib(uint64_t(std::max<int64_t>(appImages.textureBytes.load(), 0))),
+        " (game textures alive ", appImages.textures.load(), " / ", mib(uint64_t(std::max<int64_t>(appImages.textureBytes.load(), 0))),
         ", created ", appImages.created.load(), ", destroyed ", appImages.destroyed.load(),
         "; host import tokens ", tokenStats.tokens, " / ", mib(tokenStats.tokenBytes),
         ", of which only the token holds the texture ", tokenStats.onlyTokenHolds, " / ", mib(tokenStats.onlyTokenHoldsBytes),

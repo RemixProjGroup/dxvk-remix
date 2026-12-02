@@ -230,6 +230,7 @@ namespace dxvk {
     {"ignorealphaontextures","Ignore Alpha Channel of Textures (optional)", &RtxOptions::ignoreAlphaOnTexturesObject()},
     {"raytracedRenderTargetTextures","Raytraced Render Target Textures (optional)", &RtxOptions::raytracedRenderTargetTexturesObject(), ImGUI::kTextureFlagsRenderTarget},
     {"particleemittertextures","Particle Emitters (optional)", &RtxOptions::particleEmitterTexturesObject()},
+    {"glowtextures", "Glow Texture, bright parts emit (optional)", &RtxOptions::glowTexturesObject()},
     {"smoothnormalstextures","Smooth Normals (optional)", &RtxOptions::smoothNormalsTexturesObject()}
   };
 
@@ -1053,6 +1054,16 @@ namespace dxvk {
     }
   }
 
+  void ImGUI::restoreSystemCursor() {
+    // Only the UI's own ShowCursor calls are undone, so a game that hides its cursor keeps it hidden.
+    for (; m_uiCursorHides > 0; --m_uiCursorHides) {
+      ShowCursor(TRUE);
+    }
+    for (; m_uiCursorShows > 0; --m_uiCursorShows) {
+      ShowCursor(FALSE);
+    }
+  }
+
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
     updateQuickActions(ctx);
@@ -1107,14 +1118,28 @@ namespace dxvk {
     if (showUI == UIType::None) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
+      restoreSystemCursor();
     } else {
-      if (RtxOptions::showUICursor()) {
+      // The software cursor replaces the system cursor only over the game window, so the process's other windows, such
+      // as a tool's control panel, keep their cursor.
+      POINT position {};
+      const HWND hovered = GetCursorPos(&position) ? WindowFromPoint(position) : nullptr;
+      const bool overGame = hovered != nullptr && (hovered == m_gameHwnd || GetAncestor(hovered, GA_ROOT) == m_gameHwnd);
+      if (RtxOptions::showUICursor() && overGame) {
         ImGui::GetIO().MouseDrawCursor = true;
         // Force display counter into invisible state
-        while (ShowCursor(FALSE) >= 0) { }
+        while (ShowCursor(FALSE) >= 0) {
+          ++m_uiCursorHides;
+        }
       } else {
-        // Force display counter into visible state
-        while (ShowCursor(TRUE) < 0) {  }
+        ImGui::GetIO().MouseDrawCursor = false;
+        restoreSystemCursor();
+        if (!RtxOptions::showUICursor()) {
+          // Force display counter into visible state
+          while (ShowCursor(TRUE) < 0) {
+            ++m_uiCursorShows;
+          }
+        }
       }
     }
 
@@ -2151,6 +2176,7 @@ namespace dxvk {
       RemixGui::Checkbox("GPU Screen Overlay (D3D11 Hosts)", &RtxOptions::enableGpuScreenOverlayObject());
       RemixGui::Checkbox("Break into Debugger On Press of Key 'B'", &RtxOptions::enableBreakIntoDebuggerOnPressingBObject());
       RemixGui::Checkbox("Block Input to Game in UI", &RtxOptions::blockInputToGameInUIObject());
+      RemixGui::Checkbox("Hold Game Input in Native Hosts (restart)", &RtxOptions::holdGameInputInNativeHostsObject());
       RemixGui::Checkbox("Wait for Shader Compilation at Startup", &RtxOptions::Shader::blockUntilPrewarmedObject());
       RemixGui::Checkbox("Force Camera Jitter", &RtxOptions::forceCameraJitterObject());
       RemixGui::Checkbox("Force Static Scene Motion Vectors", &RtxOptions::forceStaticSceneMotionVectorsObject());

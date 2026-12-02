@@ -28,6 +28,74 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-02
+
+### D3D9 shader lab
+`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions.
+- Options: none. The tool is not part of the runtime.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLab.md](../documentation/ShaderLab.md)
+
+### World-space capture for D3D9 shader games
+D3D9 games that keep their transforms in vertex shader constants can now be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected; with auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
+- Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.
+- Scene-sized offscreen targets receive the ray traced image when the game draws its scene there, light prepass buffers are skipped, and repeated, blended, albedo-less and screen passes can stay raster.
+- Shadow-map draws keep the ray traced objects they cast, so walls behind the camera keep blocking sunlight.
+- `rtx.worldSpaceCapture.enable` is read when the game starts, because the capture's code is compiled into the game's vertex shaders. Turned on in the menu, it logs once and takes effect at the next start. While it is off, shader games run the path they had before: the vertex shaders are compiled as before, no shader is analyzed, buffers are classified as before, and draws are committed as before.
+- With `autoDetect` on, the camera constants it finds (and view-model handling, when it finds a second coincident camera) are written to `rtx.conf`. `saveDiscoveredBindings` off keeps them for the session only.
+- Options: added `rtx.worldSpaceCapture.enable`, `saveDiscoveredBindings` (on, only acts with `autoDetect`), `autoDetect`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Materials from D3D9 pixel shaders
+World-space captured draws take their base color, normal, gloss and emissive textures from the roles their pixel shader gives each sampler, found by data-flow analysis of the shader's instructions, and recognize simple texture, tint and vertex-color products, so shader games get textured materials instead of the fixed-function stage state they never set. Specular maps with gloss in alpha are repacked once into the spec/gloss layout by a compute pass, and texture categories can be assigned automatically from the shader.
+- Options: added `rtx.worldSpaceCapture.albedoSamplers`, `materialColorConstants`, `normalSamplers`, `normalOutput`, `smoothNormals`, `normalMapLayout`, `emissiveSamplers`, `emissiveIntensity` (1), `glossSamplers`, `glossInAlpha`, `specularMetalStrength` (0), `captureVertexColor`, `recoverLitMaterials`, `autoCategories` and `autoTagTextures`, off or empty by default. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Lights from D3D9 shaders and baked vertex colors
+Point lights that a vertex or pixel shader computes from uniform light positions, colors and falloff are recovered as Remix lights after their coordinates are checked against the captured world positions, deferred light volumes can replace the game's lighting passes, a tagged pixel shader's output can become emission, and warm baked vertex lighting can place point lights where the game only baked its torches and lamps.
+- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `worldMatrixRegister`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLightingCapture.md](../documentation/ShaderLightingCapture.md), [ShaderLightingTools.md](../documentation/ShaderLightingTools.md)
+
+### Glow textures for light sources without emissive maps
+D3D9 draws whose color texture is tagged as a glow texture emit that texture's color where its brightest channel is above a threshold, so torches, lava and lamps light the scene while their dark parts stay unlit. A compute pass bakes each tagged texture's masked copy once, optionally normalized by its brightest part, shaped by a curve and weighted toward warm colors.
+- Options: added `rtx.glowTextures` (empty, "Glow Texture" in the texture tagging menu), `rtx.glow.threshold` (0.6), `softness` (0.15), `intensity` (1), `normalize` (off), `exponent` (0, off) and `warmth` (0, off). They do nothing until a texture is tagged. Preset-independent.
+- Commits: the commit that adds this entry.
+
+### D3D9 textures in the memory diagnostics
+D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. Only the log line reads these counters.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Optional: the Remix menu holds the game's input in games without the bridge
+Games that load the runtime in their own process (64-bit games and Remix API hosts) have no bridge client to keep them from reacting to the mouse and keys used in the Remix menu. With `rtx.holdGameInputInNativeHosts` on, the game's cursor and key state calls are hooked with Microsoft Detours and answered as if nothing moved while the menu is open, its keyboard and mouse window messages are held, and the overlay registers raw keyboard input without `RIDEV_NOLEGACY`, so the game keeps its legacy keyboard messages. With the option off, which is the default, none of this is installed and input reaches the game as before. It is off by default because it has only been tried with the shader lab tool, not with a Remix API host.
+- The menu now hides the system cursor only while it is over the game window and undoes exactly its own `ShowCursor` calls when it closes, in every game. Before, it hid the cursor for the whole process and never showed it again.
+- Options: added `rtx.holdGameInputInNativeHosts` (off, read at start). It follows `rtx.blockInputToGameInUI`.
+- Commits: the commit that adds this entry.
+
+### Fix: window hook crashes at fullscreen start and window close
+The window hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: crash polling a query from another thread
+Polling a query with `D3DGETDATA_FLUSH` now takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: crash after a failed swap chain recreation
+A swap chain that could not be recreated, as when an overlay such as the Xbox Game Bar holds the game's window, no longer crashes the game with a division by zero at the next present. The presenter clears the failed handle and tries again at the next present.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: bridge DirectInput reads, window procedure lock and output folders
+Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure were read past their buffer) and bounds-check keyboard offsets, and the window procedure no longer takes its map lock twice on one thread.
+- Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and are handed to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ## 2026-11-22
 
 ### Fix: color grades could flicker black with DLSS-NR

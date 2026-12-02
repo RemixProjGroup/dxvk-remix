@@ -167,6 +167,11 @@ namespace dxvk {
     ImPlotContext*        m_plotContext;
 
     HWND                  m_gameHwnd;
+    // ShowCursor calls the UI made that it has not undone yet: hides of the system cursor while the software cursor
+    // replaces it, and shows that force it visible while rtx.showUICursor is off.
+    int                   m_uiCursorHides = 0;
+    int                   m_uiCursorShows = 0;
+    void restoreSystemCursor();
     bool                  m_init = false;
     bool                  m_prevCursorVisible = false;
 

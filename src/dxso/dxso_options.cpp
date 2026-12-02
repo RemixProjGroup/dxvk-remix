@@ -45,6 +45,45 @@ namespace dxvk {
     alphaTestWiggleRoom = options.alphaTestWiggleRoom;
 
     robustness2Supported = devFeatures.extRobustness2.robustBufferAccess2;
+
+    // All of these change the compiled vertex shaders, so they are read once, here. Without the capture a shader is
+    // compiled exactly as it was before the capture existed.
+    worldSpaceCapture = D3D9Rtx::WorldSpaceCapture::enable();
+    captureOutputNormal = worldSpaceCapture &&
+      parseDxsoSemantic(D3D9Rtx::WorldSpaceCapture::normalOutput(), outputNormalUsage, outputNormalUsageIndex);
+    autoOutputNormal = worldSpaceCapture && !captureOutputNormal && D3D9Rtx::WorldSpaceCapture::autoDetect();
+    removeVertexLighting = worldSpaceCapture && D3D9Rtx::ShaderLights::vertexShaderLights();
+  }
+
+  bool parseDxsoSemantic(const std::string& name, DxsoUsage& usage, uint32_t& usageIndex) {
+    std::string lower;
+    for (const char c : name) {
+      if (c != ' ' && c != '	') {
+        lower += char(std::tolower(static_cast<unsigned char>(c)));
+      }
+    }
+    size_t digits = lower.size();
+    while (digits > 0 && std::isdigit(static_cast<unsigned char>(lower[digits - 1]))) {
+      --digits;
+    }
+    const std::string base = lower.substr(0, digits);
+    static const std::pair<const char*, DxsoUsage> kUsages[] = {
+      { "normal", DxsoUsage::Normal }, { "texcoord", DxsoUsage::Texcoord }, { "tangent", DxsoUsage::Tangent },
+      { "binormal", DxsoUsage::Binormal }, { "color", DxsoUsage::Color },
+    };
+    for (const auto& [usageName, usageValue] : kUsages) {
+      if (base == usageName) {
+        usage = usageValue;
+        // A semantic index has at most two digits (D3D9 allows 0 to 15). A longer one is not a semantic.
+        const std::string index = lower.substr(digits);
+        if (index.size() > 2) {
+          return false;
+        }
+        usageIndex = index.empty() ? 0 : uint32_t(std::stoul(index));
+        return true;
+      }
+    }
+    return false;
   }
 
 }
