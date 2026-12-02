@@ -727,6 +727,7 @@ namespace {
         auto extSubsurface = pnext::find<remixapi_MaterialInfoOpaqueSubsurfaceEXT>(&info);
         auto extSpecGloss = pnext::find<remixapi_MaterialInfoOpaqueSpecGlossEXT>(&info);
         auto extAlbedoTint = pnext::find<remixapi_MaterialInfoOpaqueAlbedoTintEXT>(&info);
+        auto extSkyLitParticle = pnext::find<remixapi_MaterialInfoOpaqueSkyLitParticleEXT>(&info);
         // Upstream introduced these fields at 0.6.5; on the Remix Plus ABI line that is 0.1000.1.
         const bool hasDlssControlMask = s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 1000, 1);
         OpaqueMaterialData opaque {
@@ -750,7 +751,7 @@ namespace {
           extOpaque->metallicConstant,
           tovec3(info.emissiveColorConstant),
           info.emissiveIntensity > 0.f,
-          false, // OpaqueMaterial::SkyLitParticle - not exposed via remixapi
+          extSkyLitParticle && extSkyLitParticle->skyLitParticle, // OpaqueMaterial::SkyLitParticle
           info.spriteSheetRow,
           info.spriteSheetCol,
           info.spriteSheetFps,
@@ -1399,6 +1400,11 @@ namespace {
         pod(detailLayerWeights->detailNormalWeightChannel);
         pod(detailLayerWeights->layerMaskWeightChannel);
         pod(detailLayerWeights->layerMaskEdgeWidth);
+      }
+      // Only a true flag enters the key, as it only then changes the material.
+      if (auto skyLitParticle = pnext::find<remixapi_MaterialInfoOpaqueSkyLitParticleEXT>(&info);
+          skyLitParticle && skyLitParticle->skyLitParticle) {
+        pod(skyLitParticle->sType);
       }
       if (auto clearCoat = pnext::find<remixapi_MaterialInfoOpaqueClearCoatEXT>(&info)) {
         pod(clearCoat->sType);
@@ -3777,6 +3783,10 @@ extern "C"
   }
 
   REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetClearCoatMaterialVersion(void) {
+    return 1;
+  }
+
+  REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetSkyLitParticleMaterialVersion(void) {
     return 1;
   }
 

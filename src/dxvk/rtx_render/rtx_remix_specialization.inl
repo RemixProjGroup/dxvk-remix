@@ -84,6 +84,7 @@ namespace pnext::detail {
     remixapi_MaterialInfoOpaqueDetailLayersEXT,
     remixapi_MaterialInfoOpaqueClearCoatEXT,
     remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
+    remixapi_MaterialInfoOpaqueSkyLitParticleEXT,
     remixapi_LightInfoSphereEXT,
     remixapi_LightInfoRectEXT,
     remixapi_LightInfoDiskEXT,
@@ -123,6 +124,7 @@ namespace pnext::detail {
   template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayersEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT;
   template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueClearCoatEXT > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT;
   template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT;
+  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSkyLitParticleEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT;
   template<> constexpr auto ToEnum< remixapi_LightInfoSphereEXT             > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
   template<> constexpr auto ToEnum< remixapi_LightInfoRectEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT;
   template<> constexpr auto ToEnum< remixapi_LightInfoDiskEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT;
@@ -160,6 +162,7 @@ namespace pnext::detail {
   template<>           struct Root< remixapi_MaterialInfoOpaqueDetailLayersEXT>{ using Type = remixapi_MaterialInfo;            };
   template<>           struct Root< remixapi_MaterialInfoOpaqueClearCoatEXT >{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>{ using Type = remixapi_MaterialInfo;      };
+  template<>           struct Root< remixapi_MaterialInfoOpaqueSkyLitParticleEXT>{ using Type = remixapi_MaterialInfo;          };
   template<>           struct Root< remixapi_LightInfoSphereEXT             >{ using Type = remixapi_LightInfo;                 };
   template<>           struct Root< remixapi_LightInfoRectEXT               >{ using Type = remixapi_LightInfo;                 };
   template<>           struct Root< remixapi_LightInfoDiskEXT               >{ using Type = remixapi_LightInfo;                 };

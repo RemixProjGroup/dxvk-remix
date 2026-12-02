@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-01: `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT`, `0x4E56000C`) chains next to
+  `remixapi_MaterialInfoOpaqueEXT`. With `skyLitParticle` true, a particle drawn with the material also takes the sky
+  provider's light, scaled by `rtx.particles.skyAmbientScale`. Materials without it, or with it false, keep their
+  hash. The 32-bit bridge forwards it. The named export `remixapi_GetSkyLitParticleMaterialVersion` returns 1.
 - 2026-11-18: a second texture coordinate set for API meshes and two material layers that read it.
   `remixapi_MeshInfoSecondaryTexcoordEXT` (`REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT`, `0x4E560008`)
   chains on `remixapi_MeshInfo` with one `remixapi_MeshInfoSurfaceSecondaryTexcoord` per surface.

@@ -163,6 +163,13 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
           serializeAndSend<serialize::MaterialInfoPortal>(c, *pPortalMat);
           break;
         }
+        case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
+        {
+          auto* pSkyLitParticle = static_cast<const remixapi_MaterialInfoOpaqueSkyLitParticleEXT* const>(infoItr);
+          send(c, Bool::True);
+          serializeAndSend<serialize::MaterialInfoOpaqueSkyLitParticle>(c, *pSkyLitParticle);
+          break;
+        }
         default:
         {
           Logger::warn("[remixapi_CreateMaterial] Unknown sType. Skipping.");
