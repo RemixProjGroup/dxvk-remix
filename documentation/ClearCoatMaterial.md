@@ -1,6 +1,6 @@
 # Clear coat and pearlescent materials
 
-An opaque Remix API material can have a clear coat, a second specular lobe over the base material, and a pearlescent
+An opaque material, from the Remix API or from USD, can have a clear coat, a second specular lobe over the base material, and a pearlescent
 tint that shifts the albedo with the view angle. Together they describe layered materials such as lacquered or coated
 surfaces: varnished wood, glazed ceramics, coated plastics, or automotive and other lacquered finishes over a coloured or
 metallic base, with or without a colour flip.
@@ -36,6 +36,37 @@ coat.pearlescentExponent = 2.f;
 coat.pNext = opaque.pNext;
 opaque.pNext = &coat;
 ```
+
+### From USD
+
+An opaque material in a USD mod (an `AperturePBR_Opacity` shader) takes the same values as inputs on its shader:
+
+| Input | Type | Default |
+| --- | --- | --- |
+| `inputs:clear_coat_weight` | `float` | 0 (no coat) |
+| `inputs:clear_coat_roughness` | `float` | 0.05 |
+| `inputs:pearlescent_color` | `color3f` | (0, 0, 0) |
+| `inputs:pearlescent_weight` | `float` | 0 (no tint) |
+| `inputs:pearlescent_exponent` | `float` | 3 |
+
+The ranges are those of the table above, and a value outside them is clamped. An input the shader does not author keeps
+its default, so a material with none of them renders as before. Translucent and portal materials ignore the inputs.
+
+```
+def Shader "Shader"
+{
+    uniform token info:implementationSource = "sourceAsset"
+    uniform asset info:mdl:sourceAsset = @AperturePBR_Opacity.mdl@
+    uniform token info:mdl:sourceAsset:subIdentifier = "AperturePBR_Opacity"
+    float inputs:clear_coat_weight = 1
+    float inputs:clear_coat_roughness = 0.04
+    color3f inputs:pearlescent_color = (0.2, 0.35, 0.8)
+    float inputs:pearlescent_weight = 0.6
+    float inputs:pearlescent_exponent = 2
+}
+```
+
+`AperturePBR_Opacity.mdl` does not declare these inputs, so other MDL renderers ignore them.
 
 ## How it works
 
