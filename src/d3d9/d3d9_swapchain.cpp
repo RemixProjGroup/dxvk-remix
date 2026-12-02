@@ -234,6 +234,13 @@ namespace dxvk {
   }
 
 
+  // rtx.holdGameInputInNativeHosts, read once: the hooks and the overlay's raw input registration are set up at start.
+  static bool holdsNativeGameInput() {
+    static const bool s_holds = !env::isRemixBridgeActive() && RtxOptions::holdGameInputInNativeHosts();
+    return s_holds;
+  }
+
+
   // Unhooks every window still hooked for the swapchain. A swapchain that presented to more than one window, such as
   // a game that moves from its launcher window to its game window, keeps the earlier windows hooked, and a message
   // to one of them after the swapchain is gone would use the destroyed swapchain.
@@ -267,7 +274,7 @@ namespace dxvk {
     windowData.swapchain = this;
     g_windowProcMap[window] = std::move(windowData);
 
-    if (!env::isRemixBridgeActive() && !installInputHooks()) {
+    if (holdsNativeGameInput() && !installInputHooks()) {
       ONCE(Logger::warn("[Input] The cursor and key state functions could not be hooked. The game keeps its input while the Remix menu is open."));
     }
 
@@ -383,7 +390,7 @@ namespace dxvk {
     // The menu has read them above. Raw input still goes to DefWindowProc, which frees its data.
     const bool inputMessage = (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
                               (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
-    if (windowData.proc && inputMessage && !env::isRemixBridgeActive() && RtxOptions::blockInputToGameInUI() &&
+    if (windowData.proc && inputMessage && holdsNativeGameInput() && RtxOptions::blockInputToGameInUI() &&
         RtxOptions::showUI() != UIType::None) {
       return message == WM_INPUT
         ? CallCharsetFunction(DefWindowProcW, DefWindowProcA, unicode, window, message, wParam, lParam)
@@ -596,7 +603,7 @@ namespace dxvk {
     ScopedCpuProfileZone();
 
     // A game that loads the runtime itself has no bridge client to hold its input while the menu is open.
-    if (!env::isRemixBridgeActive()) {
+    if (holdsNativeGameInput()) {
       holdGameInput(RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None);
     }
 

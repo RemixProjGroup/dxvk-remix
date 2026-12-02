@@ -736,6 +736,16 @@ namespace dxvk {
                     "If true, input will not be passed to the game when the UI is active.\n"
                     "Can be toggled with Alt + Backspace", args.onChangeCallback = &blockInputToGameInUIOnChange, args.flags = RtxOptionFlags::NoSave);
 
+    RTX_OPTION("rtx", bool, holdGameInputInNativeHosts, false,
+               "For games that load the runtime in their own process (64-bit games and Remix API hosts), which have no "
+               "bridge client to keep the game from reacting to the mouse and keys used in the Remix menu. "
+               "On: while the menu is open and rtx.blockInputToGameInUI is on, the game's cursor and key state reads "
+               "(GetCursorPos, SetCursorPos, GetAsyncKeyState, GetKeyState, GetKeyboardState, hooked with Detours) "
+               "answer as if nothing moved, its window procedure gets no keyboard or mouse messages, and the overlay "
+               "leaves the game its legacy keyboard messages (no RIDEV_NOLEGACY). "
+               "Off: none of this is installed, and input reaches the game as it did before this option existed. "
+               "Has no effect with the bridge. Read when the game starts.");
+
     RTX_OPTION_ARGS("rtx", bool, restoreCursorPosition, false,
                     "If true, the game's mouse cursor position will be restored when the Remix UI is closed.\n"
                     "This should fix the issue where the game camera suddenly turns when closing the UI.\n",

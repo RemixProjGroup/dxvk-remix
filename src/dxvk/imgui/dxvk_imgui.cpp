@@ -2176,6 +2176,7 @@ namespace dxvk {
       RemixGui::Checkbox("GPU Screen Overlay (D3D11 Hosts)", &RtxOptions::enableGpuScreenOverlayObject());
       RemixGui::Checkbox("Break into Debugger On Press of Key 'B'", &RtxOptions::enableBreakIntoDebuggerOnPressingBObject());
       RemixGui::Checkbox("Block Input to Game in UI", &RtxOptions::blockInputToGameInUIObject());
+      RemixGui::Checkbox("Hold Game Input in Native Hosts (restart)", &RtxOptions::holdGameInputInNativeHostsObject());
       RemixGui::Checkbox("Wait for Shader Compilation at Startup", &RtxOptions::Shader::blockUntilPrewarmedObject());
       RemixGui::Checkbox("Force Camera Jitter", &RtxOptions::forceCameraJitterObject());
       RemixGui::Checkbox("Force Static Scene Motion Vectors", &RtxOptions::forceStaticSceneMotionVectorsObject());
