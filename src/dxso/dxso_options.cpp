@@ -46,9 +46,13 @@ namespace dxvk {
 
     robustness2Supported = devFeatures.extRobustness2.robustBufferAccess2;
 
-    captureOutputNormal = parseDxsoSemantic(D3D9Rtx::WorldSpaceCapture::normalOutput(), outputNormalUsage, outputNormalUsageIndex);
-    autoOutputNormal = !captureOutputNormal && D3D9Rtx::WorldSpaceCapture::autoDetect();
-    removeVertexLighting = D3D9Rtx::ShaderLights::vertexShaderLights();
+    // All of these change the compiled vertex shaders, so they are read once, here. Without the capture a shader is
+    // compiled exactly as it was before the capture existed.
+    worldSpaceCapture = D3D9Rtx::WorldSpaceCapture::enable();
+    captureOutputNormal = worldSpaceCapture &&
+      parseDxsoSemantic(D3D9Rtx::WorldSpaceCapture::normalOutput(), outputNormalUsage, outputNormalUsageIndex);
+    autoOutputNormal = worldSpaceCapture && !captureOutputNormal && D3D9Rtx::WorldSpaceCapture::autoDetect();
+    removeVertexLighting = worldSpaceCapture && D3D9Rtx::ShaderLights::vertexShaderLights();
   }
 
   bool parseDxsoSemantic(const std::string& name, DxsoUsage& usage, uint32_t& usageIndex) {
@@ -70,7 +74,12 @@ namespace dxvk {
     for (const auto& [usageName, usageValue] : kUsages) {
       if (base == usageName) {
         usage = usageValue;
-        usageIndex = digits < lower.size() ? uint32_t(std::stoul(lower.substr(digits))) : 0;
+        // A semantic index has at most two digits (D3D9 allows 0 to 15). A longer one is not a semantic.
+        const std::string index = lower.substr(digits);
+        if (index.size() > 2) {
+          return false;
+        }
+        usageIndex = index.empty() ? 0 : uint32_t(std::stoul(index));
         return true;
       }
     }

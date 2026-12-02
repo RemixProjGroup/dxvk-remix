@@ -48,6 +48,14 @@ namespace dxvk {
       const DxsoAnalysisInfo&   analysis,
       const D3D9ConstantLayout& layout);
 
+    /**
+     * \brief Analyzes the shader for the world-space capture
+     *
+     * Runs the sampler-role, base-color, texture-modulation and shader-math analyses. They are not part of
+     * \ref analyze, so that a shader no capture option asks about is never analyzed.
+     */
+    DxsoCaptureAnalysis analyzeCapture() const;
+
     const DxsoIsgn& isgn() {
       return m_isgn;
     }

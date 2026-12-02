@@ -81,6 +81,10 @@ namespace dxvk {
   namespace {
     constexpr uint16_t kClassMatrixRows = 2;
     constexpr uint16_t kClassStruct = 5;
+    // Bounds for walking a struct's members, so a damaged table whose types refer to each other cannot keep the
+    // walk going: HLSL structs in shader constants are a few levels deep with a few dozen members.
+    constexpr uint32_t kMaxStructDepth = 4;
+    constexpr uint32_t kMaxStructMembers = 64;
 
     struct CtabTypeInfo {
       uint16_t classId;
@@ -104,7 +108,8 @@ namespace dxvk {
     uint32_t registerSize(const char* pStart, size_t dataSize, const CtabTypeInfo& typeInfo, uint32_t depth) {
       const uint32_t elements = std::max<uint32_t>(typeInfo.elements, 1);
       if (typeInfo.classId == kClassStruct) {
-        if (depth > 8 || size_t(typeInfo.structMemberInfo) + typeInfo.structMembers * 8ull > dataSize) {
+        if (depth > kMaxStructDepth || typeInfo.structMembers > kMaxStructMembers ||
+            size_t(typeInfo.structMemberInfo) + typeInfo.structMembers * 8ull > dataSize) {
           return 0;
         }
         uint32_t size = 0;
@@ -127,8 +132,9 @@ namespace dxvk {
   void DxsoCtab::addStructMembers(const char* pStart, size_t dataSize, uint32_t typeOffset, const Constant& parent,
                                   const std::string& prefix, uint32_t depth) {
     CtabTypeInfo typeInfo;
-    if (depth > 8 || !readTypeInfo(pStart, dataSize, typeOffset, typeInfo) || typeInfo.classId != kClassStruct ||
-        typeInfo.elements > 1 || size_t(typeInfo.structMemberInfo) + typeInfo.structMembers * 8ull > dataSize) {
+    if (depth > kMaxStructDepth || !readTypeInfo(pStart, dataSize, typeOffset, typeInfo) || typeInfo.classId != kClassStruct ||
+        typeInfo.elements > 1 || typeInfo.structMembers > kMaxStructMembers ||
+        size_t(typeInfo.structMemberInfo) + typeInfo.structMembers * 8ull > dataSize) {
       return;
     }
     uint32_t offset = 0;

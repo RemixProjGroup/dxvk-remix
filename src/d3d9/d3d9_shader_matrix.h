@@ -121,8 +121,6 @@ namespace dxvk {
   bool shaderCameraCombinedCandidate(const Matrix4& matrix);
   bool splitShaderCamera(const Matrix4& combined, Matrix4& worldToView, Matrix4& viewToProjection);
   bool shaderObjectFollowsCamera(const Matrix4& objectToWorld, const Matrix4& worldToView);
-  // Removes a conventional perspective projection using clip X, Y and W, preserving an affine transform.
-  Matrix4 unprojectShaderMatrix(const Matrix4& clipTransform, const Matrix4& projection);
   Matrix4 loadShaderMatrix(const Vector4* pRegisters, uint32_t registerCount, bool transposed);
   bool shaderMatrixHasPerspective(const Matrix4& matrix);
   bool similarShaderProjection(const Matrix4& a, const Matrix4& b);

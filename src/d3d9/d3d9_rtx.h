@@ -97,7 +97,14 @@ namespace dxvk {
                  "Captures vertex shader draws in world space: each draw is replayed with its camera matrices replaced by identity, "
                  "so the game's own vertex shader writes world positions and nothing is un-projected. "
                  "Auto-detection discovers constant names; manual bindings remain available. "
-                 "Capture plans use shader constant tables and traced position matrices.");
+                 "Capture plans use shader constant tables and traced position matrices. "
+                 "Read when the game starts, because the capture's code is compiled into the game's vertex shaders: "
+                 "turning it on in the menu takes effect at the next start. While it is off, shader games run the "
+                 "path they had before this option existed.");
+      RTX_OPTION("rtx.worldSpaceCapture", bool, saveDiscoveredBindings, true,
+                 "Writes what rtx.worldSpaceCapture.autoDetect finds (camera constant names, and view-model handling when "
+                 "a second coincident camera is found) to rtx.conf, so the next start skips discovery. "
+                 "Off keeps the findings for the running session only and leaves rtx.conf untouched.");
       RTX_OPTION("rtx.worldSpaceCapture", std::string, cameraConstants, "",
                  "Comma-separated vertex shader constant names that hold camera matrices (world to view, view to projection or both "
                  "combined). The capture replay replaces each with identity.");
@@ -988,6 +995,9 @@ namespace dxvk {
 
     // Resolves the world-space capture of the current draw into m_worldSpaceDraw, and its camera into transformData.
     // Returns false when the draw keeps the regular vertex capture.
+    // rtx.worldSpaceCapture.enable, for a device whose vertex shaders were compiled with the capture's code. An option
+    // turned on after the device was created logs once and stays off until the next start.
+    bool worldSpaceCaptureEnabled() const;
     bool resolveWorldSpaceCapture(DrawCallTransforms& transformData, XXH64_hash_t meshKey);
 
     // True when every vertex element the draw reads lies inside its stream's buffer.

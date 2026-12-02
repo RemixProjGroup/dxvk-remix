@@ -59,6 +59,9 @@ namespace dxvk {
     /// Whether or not we can rely on robustness2 to handle oob constant access
     bool robustness2Supported;
 
+    /// rtx.worldSpaceCapture.enable when the device was created: vertex shaders are compiled with the capture's code
+    /// (world-space positions, texcoord selection, the hidden replay). The options below need it.
+    bool worldSpaceCapture = false;
     /// rtx.worldSpaceCapture.normalOutput: the vertex shader output the vertex capture takes the world normal from.
     bool captureOutputNormal = false;
     DxsoUsage outputNormalUsage = DxsoUsage::Normal;

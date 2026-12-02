@@ -506,10 +506,6 @@ namespace dxvk {
       length(objectToWorld[3].xyz() - cameraPosition) <= std::max(0.05f, 0.001f * scale);
   }
 
-  Matrix4 unprojectShaderMatrix(const Matrix4& clipTransform, const Matrix4& projection) {
-    return captureMatrix(unprojectPrecise(preciseMatrix(clipTransform), projection));
-  }
-
   Matrix4 shaderObjectToWorld(const Matrix4& objectToProjection, const Matrix4& worldToView,
                              const Matrix4& viewToProjection, const Matrix4* pWorldToProjection) {
     if (pWorldToProjection != nullptr && objectToProjection == *pWorldToProjection) {

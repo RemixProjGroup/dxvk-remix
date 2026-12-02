@@ -699,6 +699,8 @@ namespace dxvk {
     };
     const auto mostly = [](uint32_t count, const AutoCameraName& stats) { return count * 10 >= stats.draws * 9; };
     RtxOptionLayer* pRtxConf = RtxOptionLayer::getRtxConfLayer();
+    // rtx.worldSpaceCapture.saveDiscoveredBindings: off keeps the bindings for this session without writing rtx.conf.
+    const bool saveBindings = WorldSpaceCapture::saveDiscoveredBindings();
 
     if (m_autoCameraPhase == AutoCameraPhase::FindCamera) {
       const std::string* pView = nullptr;
@@ -748,7 +750,7 @@ namespace dxvk {
         WorldSpaceCapture::worldToViewConstantObject().setImmediately("", pRtxConf);
         WorldSpaceCapture::viewToProjectionConstantObject().setImmediately("", pRtxConf);
         WorldSpaceCapture::cameraConstantsObject().setImmediately(*pCombined, pRtxConf);
-        if (pRtxConf != nullptr) {
+        if (pRtxConf != nullptr && saveBindings) {
           pRtxConf->save();
         }
         m_autoCameraPhase = AutoCameraPhase::ClassifyConstants;
@@ -781,7 +783,7 @@ namespace dxvk {
       WorldSpaceCapture::viewToProjectionConstantObject().setImmediately(*pProjection, pRtxConf);
       WorldSpaceCapture::worldToProjectionConstantObject().setImmediately("", pRtxConf);
       WorldSpaceCapture::cameraConstantsObject().setImmediately(*pView + ", " + *pProjection, pRtxConf);
-      if (pRtxConf != nullptr) {
+      if (pRtxConf != nullptr && saveBindings) {
         pRtxConf->save();
       }
       m_autoCameraPhase = AutoCameraPhase::ClassifyConstants;
@@ -843,9 +845,23 @@ namespace dxvk {
     };
     WorldSpaceCapture::cameraConstantsObject().setImmediately(joinNames(camera), pRtxConf);
     WorldSpaceCapture::sharedCameraConstantsObject().setImmediately(joinNames(shared), pRtxConf);
-    const bool saved = pRtxConf != nullptr && pRtxConf->save();
+    const bool saved = pRtxConf != nullptr && saveBindings && pRtxConf->save();
     Logger::info(str::format("[AutoCamera] classified:", summary, " | cameraConstants = ", joinNames(camera),
                              " | sharedCameraConstants = ", joinNames(shared), saved ? " | saved to rtx.conf" : " | not saved"));
+  }
+
+  bool D3D9Rtx::worldSpaceCaptureEnabled() const {
+    if (!WorldSpaceCapture::enable()) {
+      return false;
+    }
+    // The capture's vertex shader code is compiled in when the device is created (DxsoOptions::worldSpaceCapture).
+    // Shaders compiled without it cannot be replayed, so an option turned on later waits for the next start.
+    if (!m_parent->GetDxsoOptions().worldSpaceCapture) {
+      ONCE(Logger::warn("[WorldSpaceCapture] rtx.worldSpaceCapture.enable was turned on after the device was created. "
+                        "The vertex shaders were compiled without the capture's code, so it takes effect at the next start."));
+      return false;
+    }
+    return true;
   }
 
   bool D3D9Rtx::resolveWorldSpaceCapture(DrawCallTransforms& transformData, XXH64_hash_t meshKey) {
@@ -857,7 +873,7 @@ namespace dxvk {
     m_worldSpaceDraw.patches.clear();
     m_worldSpaceDraw.unhashed.clear();
 
-    if (!WorldSpaceCapture::enable() || !m_parent->UseProgrammableVS() || !useVertexCapture() ||
+    if (!worldSpaceCaptureEnabled() || !m_parent->UseProgrammableVS() || !useVertexCapture() ||
         d3d9State().vertexShader == nullptr) {
       return false;
     }
@@ -1370,7 +1386,7 @@ namespace dxvk {
     }
     const auto eye = inverseAffine(m_worldSpaceMainCamera.worldToView)[3].xyz();
     const float angle = std::acos(std::clamp((motion.motion[0].x + motion.motion[1].y + motion.motion[2].z - 1.f) * 0.5f, -1.f, 1.f));
-    Logger::status(str::format("[SceneMotion] frame ", m_sceneMotionLogFrame, " camera eye=", eye,
+    Logger::info(str::format("[SceneMotion] frame ", m_sceneMotionLogFrame, " camera eye=", eye,
       " | sources=", motion.sources, " ambiguous=", motion.ambiguous, " matched=", motion.matched,
       " rigid=", motion.rigid, " common=", motion.commonMotion, " votes=", motion.motionVotes,
       " delta=", motion.motion[3].xyz(), " angleRadians=", angle,
@@ -1480,14 +1496,14 @@ namespace dxvk {
       if (projectionResult.changed || (WorldSpaceCapture::logChangingConstants() && m_d3d9FrameIndex % 60 == 0)) {
         const Matrix4* projection = m_sceneProjection.sceneProjection();
         const float fov = projection != nullptr ? 2.f * std::atan(1.f / std::abs((*projection)[1].y)) * 57.2957795f : 0.f;
-        Logger::status(str::format("[SceneProjection] validated=", projectionResult.validated,
+        Logger::info(str::format("[SceneProjection] validated=", projectionResult.validated,
           " matched=", projectionResult.matched, " support=", projectionResult.support,
           " runnerUp=", projectionResult.runnerUp, " candidates=", projectionResult.candidates, " fovY=", fov,
           " error=", projectionResult.error, " runnerError=", projectionResult.runnerError,
           " pending=", projectionResult.pendingFrames, " badFrames=", projectionResult.badFrames));
         for (uint32_t c = 0; c < projectionResult.candidates; ++c) {
           const auto& score = projectionResult.scores[c];
-          Logger::status(str::format("[SceneProjectionCandidate] fovY=", score.fov,
+          Logger::info(str::format("[SceneProjectionCandidate] fovY=", score.fov,
             " error=", score.error, " support=", score.support));
         }
       }
@@ -1567,8 +1583,10 @@ namespace dxvk {
               !similarShaderProjection(camera.viewToProjection, m_worldSpaceMainCamera.viewToProjection)) {
             if (RtxOptionLayer* profile = RtxOptionLayer::getRtxConfLayer()) {
               RtxOptions::ViewModel::enableObject().setDeferred(true, profile);
-              profile->save();
-              Logger::status("[SceneProjection] enabled view-model handling for a distinct coincident camera; authored settings take precedence.");
+              if (WorldSpaceCapture::saveDiscoveredBindings()) {
+                profile->save();
+              }
+              Logger::info("[SceneProjection] enabled view-model handling for a distinct coincident camera; authored settings take precedence.");
             }
             break;
           }
@@ -2301,7 +2319,7 @@ namespace dxvk {
       }
     }
 
-    if (WorldSpaceCapture::enable() && WorldSpaceCapture::rasterizeBlendedEffects() && m_parent->UseProgrammableVS() &&
+    if (worldSpaceCaptureEnabled() && WorldSpaceCapture::rasterizeBlendedEffects() && m_parent->UseProgrammableVS() &&
         d3d9State().vertexShader != nullptr && d3d9State().renderStates[D3DRS_ALPHABLENDENABLE] &&
         !d3d9State().renderStates[D3DRS_ZWRITEENABLE] && d3d9State().viewport.MinZ < RtxOptions::skyMinZThreshold() &&
         !checkBoundTextureCategory(RtxOptions::skyBoxTextures()) &&
@@ -2488,7 +2506,7 @@ namespace dxvk {
     ScopedCpuProfileZone();
 
     // Deferred lighting consumes scene buffers and must not trigger the HUD injection boundary.
-    if (ShaderLights::replacePasses() && WorldSpaceCapture::enable() && RtxOptions::enableRaytracing() &&
+    if (ShaderLights::replacePasses() && worldSpaceCaptureEnabled() && RtxOptions::enableRaytracing() &&
         m_worldSpaceHasCamera && isShaderLightPass()) {
       ++m_shaderLightPassesReplaced;
       flags = PrepareDrawFlag::Ignore;
@@ -2496,7 +2514,8 @@ namespace dxvk {
     }
 
     // rtx.worldSpaceCapture.logChangingConstants: draws into the offscreen scene target, before and after the injection.
-    if (d3d9State().renderTargets[kRenderTargetIndex] != nullptr) {
+    if ((m_injectedSceneTarget != nullptr || m_offscreenSceneTarget != nullptr) &&
+        d3d9State().renderTargets[kRenderTargetIndex] != nullptr) {
       const D3D9CommonTexture* pBound = d3d9State().renderTargets[kRenderTargetIndex]->GetCommonTexture();
       const DxvkImage* pBoundImage = pBound != nullptr ? pBound->GetImage().ptr() : nullptr;
       if (m_injectedSceneTarget != nullptr && pBoundImage == m_injectedSceneTarget.ptr()) {
@@ -2577,11 +2596,13 @@ namespace dxvk {
       // An offscreen scene target the game has drawn this frame and not read yet takes the ray traced image, also when
       // the boundary draw goes elsewhere, since the game copies that target to the screen later, over any earlier output.
       const bool drawsIntoScene = m_offscreenSceneTarget != nullptr;
-      const auto& renderStates = d3d9State().renderStates;
-      m_sceneInjectTrigger = str::format("UI boundary vs=", std::hex,
-        m_parent->UseProgrammableVS() ? d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash() : 0,
-        " ps=", m_parent->UseProgrammablePS() ? d3d9State().pixelShader->GetCommonShader()->GetBytecodeHash() : 0,
-        std::dec, " ztest=", renderStates[D3DRS_ZENABLE], " zwrite=", renderStates[D3DRS_ZWRITEENABLE]);
+      if (WorldSpaceCapture::logChangingConstants()) {
+        const auto& renderStates = d3d9State().renderStates;
+        m_sceneInjectTrigger = str::format("UI boundary vs=", std::hex,
+          m_parent->UseProgrammableVS() ? d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash() : 0,
+          " ps=", m_parent->UseProgrammablePS() ? d3d9State().pixelShader->GetCommonShader()->GetBytecodeHash() : 0,
+          std::dec, " ztest=", renderStates[D3DRS_ZENABLE], " zwrite=", renderStates[D3DRS_ZWRITEENABLE]);
+      }
       if (drawsIntoScene) {
         m_injectedSceneTarget = m_offscreenSceneTarget;
       }
@@ -2680,14 +2701,14 @@ namespace dxvk {
     // Fetch all the render state and send it to rtx context (textures, transforms, etc.)
     {
       const perf::ApiScope perfTexturesScope { perf::Api::D3D9Textures }; // [PerfApi] rtx.profile.detailedLogging
-      if (!processRenderState(meshRangeKey(vertexContext, drawContext))) {
+      if (!processRenderState(worldSpaceCaptureEnabled() ? meshRangeKey(vertexContext, drawContext) : kEmptyHash)) {
         return prepareFlagsForIgnoredDraws;
       }
     }
 
     // With world-space capture on, a shader draw without a world-space plan would be un-projected through fixed-function
     // transforms the game never set. D3D9 draws it, and it is not ray traced.
-    if (WorldSpaceCapture::enable() && m_parent->UseProgrammableVS() && !m_worldSpaceDraw.active) {
+    if (worldSpaceCaptureEnabled() && m_parent->UseProgrammableVS() && !m_worldSpaceDraw.active) {
       return WorldSpaceCapture::skipUnplannedDraws() ? prepareFlagsForIgnoredDraws : PrepareDrawFlag::PreserveDrawCallAndItsState;
     }
 
@@ -2859,7 +2880,8 @@ namespace dxvk {
     // A sampled render target is recreated by games at scene cuts with a texture hash equal to the old one, so an
     // unchanged description would keep a material that holds the released target, and its memory, alive.
     bool samplesRenderTarget = false;
-    const uint32_t sampled = (m_parent->m_psShaderMasks.samplerMask | m_parent->m_vsShaderMasks.samplerMask) & m_parent->m_activeTextures;
+    const uint32_t sampled = !m_worldSpaceDraw.active ? 0u
+      : (m_parent->m_psShaderMasks.samplerMask | m_parent->m_vsShaderMasks.samplerMask) & m_parent->m_activeTextures;
     for (uint32_t stage : bit::BitMask(sampled)) {
       const D3D9CommonTexture* pTexture = d3d9State().textures[stage] != nullptr ? GetCommonTexture(d3d9State().textures[stage]) : nullptr;
       if (pTexture != nullptr && (pTexture->IsRenderTarget() || pTexture->IsDepthStencil())) {
@@ -3149,6 +3171,19 @@ namespace dxvk {
     }
 
     submitActiveDrawCallState();
+
+    // Without the world-space capture the draw is committed as it always was: nothing is replayed, and the vertex
+    // capture slot keeps its binding.
+    if (!worldSpaceCaptureEnabled()) {
+      m_parent->EmitCs([params, this, mode = decision.mode, handle = decision.handle](DxvkContext* ctx) {
+        assert(dynamic_cast<RtxContext*>(ctx));
+        DrawCallState drawCallState;
+        if (m_drawCallStateQueue.pop(drawCallState)) {
+          m_frontend.commit(static_cast<RtxContext*>(ctx), params, drawCallState, mode, handle);
+        }
+      });
+      return;
+    }
 
     const bool deferWorldCapture = m_worldSpaceDraw.active && m_worldSpaceDraw.deferSubmission;
     const auto captureReference = m_worldSpaceDraw.reference;
@@ -5031,7 +5066,10 @@ namespace dxvk {
     // Rings and CPU-refilled buffers. Their draws move through the buffer, so they are identified by the coarse key,
     // or for an index ring by the content of the drawn range.
     bool dynamicBuffer(const D3D9CommonBuffer& buffer) {
-      return (buffer.Desc()->Usage & D3DUSAGE_DYNAMIC) != 0 || buffer.remixDiscards > 1 || buffer.remixRewriteFrames > 2;
+      // Buffers refilled in place without a discard count only for the world-space capture, whose unchanged-capture
+      // test needs them. Without it a buffer is classified as it always was.
+      return (buffer.Desc()->Usage & D3DUSAGE_DYNAMIC) != 0 || buffer.remixDiscards > 1 ||
+             (buffer.remixRewriteFrames > 2 && D3D9Rtx::WorldSpaceCapture::enable());
     }
   }
 
@@ -5461,7 +5499,7 @@ namespace dxvk {
       return false;
     }
     // The pre-key holds the fixed-function transforms, which a world-space captured draw does not use.
-    if (programmableVS && WorldSpaceCapture::enable()) {
+    if (programmableVS && worldSpaceCaptureEnabled()) {
       return false;
     }
     const perf::ApiScope perfPreKeyScope { perf::Api::D3D9PreKey }; // [PerfApi] rtx.profile.detailedLogging

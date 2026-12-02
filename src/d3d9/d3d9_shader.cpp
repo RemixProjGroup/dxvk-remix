@@ -8,12 +8,70 @@
 #include "d3d9_rtx.h"
 
 #include <algorithm>
+#include <atomic>
 
 
 namespace dxvk {
 
   D3D9CommonShader::D3D9CommonShader()
     : m_bytecodeHash(XXH3_64bits(nullptr, 0)) {}
+
+
+  const D3D9ShaderCaptureInfo& D3D9CommonShader::GetCaptureInfo() const {
+    // A null shader has no bytecode to analyze.
+    static const D3D9ShaderCaptureInfo s_empty;
+    if (m_captureInfo == nullptr || m_bytecode.empty()) {
+      return s_empty;
+    }
+    std::call_once(m_captureInfo->once, [this] {
+      D3D9ShaderCaptureInfo& info = m_captureInfo->info;
+      DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+      DxsoModule module(reader);
+      // The constant table is read while the instructions are walked.
+      module.analyze();
+      info.analysis = module.analyzeCapture();
+      info.ctab = module.ctab().m_constantData;
+      if (!m_vertexShader) {
+        return;
+      }
+
+      // Matrices on the position's path that the constant table leaves unnamed, as in shaders whose table was
+      // stripped, are named by their first register.
+      info.tracedCtab = info.ctab;
+      std::string traced;
+      for (const DxsoCtab::Constant& matrix : module.tracePositionMatrices()) {
+        const auto namedMatrix = std::find_if(info.tracedCtab.begin(), info.tracedCtab.end(), [&](const DxsoCtab::Constant& constant) {
+          return constant.isMatrix() && constant.registerSet == matrix.registerSet && constant.registerIndex == matrix.registerIndex &&
+                 constant.registerCount == matrix.registerCount;
+        });
+        const bool named = namedMatrix != info.tracedCtab.end();
+        const bool reoriented = named && namedMatrix->transposed != matrix.transposed;
+        traced += str::format(" ", matrix.name, matrix.transposed ? "(dp4)" : "(mad)", named ? "" : "+",
+                              reoriented ? str::format("[", namedMatrix->name, " reoriented]") : std::string());
+        if (reoriented) {
+          // The table's matrix class does not say how the code multiplies by the registers: a row-major matrix used
+          // with mul(matrix, position) is read with a dp4 per register like a column-major one used the other way.
+          // The instructions on the position's path decide, as they do for an unnamed matrix.
+          namedMatrix->transposed = matrix.transposed;
+        }
+        if (!named) {
+          info.tracedCtab.push_back(matrix);
+        }
+      }
+      static std::atomic<uint32_t> s_traceLogs { 0 };
+      if (D3D9Rtx::WorldSpaceCapture::autoDetect() && s_traceLogs.fetch_add(1) < 64) {
+        Logger::info(str::format("[ShaderTrace] ", GetName(), ": position <-", traced.empty() ? std::string(" no matrix found") : traced,
+                                 " (+ = named by register)"));
+      }
+    });
+    return m_captureInfo->info;
+  }
+
+
+  const std::vector<DxsoCtab::Constant>& D3D9CommonShader::GetCtabConstants() const {
+    const D3D9ShaderCaptureInfo& info = GetCaptureInfo();
+    return m_vertexShader && D3D9Rtx::WorldSpaceCapture::autoDetect() ? info.tracedCtab : info.ctab;
+  }
 
   D3D9CommonShader::D3D9CommonShader(
             D3D9DeviceEx*         pDevice,
@@ -82,45 +140,11 @@ namespace dxvk {
 
     m_info      = pModule->info();
     m_meta      = pModule->meta();
-    m_textureModulationScale = AnalysisInfo.textureModulationScale;
-    m_samplerRoles = AnalysisInfo.samplerRoles;
-    m_baseColor = AnalysisInfo.baseColor;
-    m_litBaseColor = AnalysisInfo.litBaseColor;
-    m_math = AnalysisInfo.math;
     m_constants = pModule->constants();
     m_maxDefinedConst = pModule->maxDefinedConstant();
-    m_ctabConstants = pModule->ctab().m_constantData;
     m_capturesNormal = pModule->capturedNormalOutput(m_capturedNormalUsage, m_capturedNormalUsageIndex);
-    // rtx.worldSpaceCapture.autoDetect: matrices on the position's path that the constant table leaves unnamed, as
-    // in shaders whose table was stripped, are named by their first register.
-    if (ShaderStage == VK_SHADER_STAGE_VERTEX_BIT && D3D9Rtx::WorldSpaceCapture::autoDetect()) {
-      std::string traced;
-      for (const DxsoCtab::Constant& matrix : pModule->tracePositionMatrices()) {
-        const auto namedMatrix = std::find_if(m_ctabConstants.begin(), m_ctabConstants.end(), [&](const DxsoCtab::Constant& constant) {
-          return constant.isMatrix() && constant.registerSet == matrix.registerSet && constant.registerIndex == matrix.registerIndex &&
-                 constant.registerCount == matrix.registerCount;
-        });
-        const bool named = namedMatrix != m_ctabConstants.end();
-        const bool reoriented = named && namedMatrix->transposed != matrix.transposed;
-        traced += str::format(" ", matrix.name, matrix.transposed ? "(dp4)" : "(mad)", named ? "" : "+",
-                              reoriented ? str::format("[", namedMatrix->name, " reoriented]") : std::string());
-        if (reoriented) {
-          // The table's matrix class does not say how the code multiplies by the registers: a row-major matrix used
-          // with mul(matrix, position) is read with a dp4 per register like a column-major one used the other way.
-          // The instructions on the position's path decide, as they do for an unnamed matrix.
-          namedMatrix->transposed = matrix.transposed;
-        }
-        if (!named) {
-          m_ctabConstants.push_back(matrix);
-        }
-      }
-      static uint32_t s_traceLogs = 0;
-      if (s_traceLogs < 64) {
-        ++s_traceLogs;
-        Logger::info(str::format("[ShaderTrace] ", name, ": position <-", traced.empty() ? std::string(" no matrix found") : traced,
-                                 " (+ = named by register)"));
-      }
-    }
+    m_vertexShader = ShaderStage == VK_SHADER_STAGE_VERTEX_BIT;
+    m_captureInfo = std::make_shared<LazyCaptureInfo>();
 
     m_shaders[0]->setShaderKey(Key);
 

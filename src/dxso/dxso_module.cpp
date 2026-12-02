@@ -16,11 +16,6 @@ namespace dxvk {
 
   DxsoAnalysisInfo DxsoModule::analyze() {
     DxsoAnalysisInfo info;
-    info.textureModulationScale = analyzeTextureModulation(m_header.info(), m_code.iter());
-    info.samplerRoles = analyzeSamplerRoles(m_header.info(), m_code.iter());
-    info.baseColor = analyzeBaseColor(m_header.info(), m_code.iter());
-    info.litBaseColor = analyzeBaseColor(m_header.info(), m_code.iter(), true);
-    info.math = std::make_shared<DxsoShaderMath>(analyzeShaderMath(m_header.info(), m_code.iter()));
 
     DxsoAnalyzer analyzer(info);
 
@@ -31,11 +26,32 @@ namespace dxvk {
     return info;
   }
 
+  DxsoCaptureAnalysis DxsoModule::analyzeCapture() const {
+    DxsoCaptureAnalysis capture;
+    capture.textureModulationScale = analyzeTextureModulation(m_header.info(), m_code.iter());
+    capture.samplerRoles = analyzeSamplerRoles(m_header.info(), m_code.iter());
+    capture.baseColor = analyzeBaseColor(m_header.info(), m_code.iter());
+    capture.litBaseColor = analyzeBaseColor(m_header.info(), m_code.iter(), true);
+    capture.math = analyzeShaderMath(m_header.info(), m_code.iter());
+    return capture;
+  }
+
   DxsoPermutations DxsoModule::compile(
     const DxsoModuleInfo&     moduleInfo,
     const std::string&        fileName,
-    const DxsoAnalysisInfo&   analysis,
+    const DxsoAnalysisInfo&   sharedAnalysis,
     const D3D9ConstantLayout& layout) {
+    // rtx.shaderLights.vertexShaderLights: the compiler takes the unlit color input from the shader's math, which
+    // only such a compile needs.
+    const DxsoAnalysisInfo* pAnalysis = &sharedAnalysis;
+    DxsoAnalysisInfo analysisWithMath;
+    if (m_header.info().type() == DxsoProgramType::VertexShader && moduleInfo.options.removeVertexLighting) {
+      analysisWithMath = sharedAnalysis;
+      analysisWithMath.math = std::make_shared<DxsoShaderMath>(analyzeShaderMath(m_header.info(), m_code.iter()));
+      pAnalysis = &analysisWithMath;
+    }
+    const DxsoAnalysisInfo& analysis = *pAnalysis;
+
     // A vertex shader whose normal output is traced captures it as rtx.worldSpaceCapture.normalOutput would.
     DxsoModuleInfo info = moduleInfo;
     if (m_header.info().type() == DxsoProgramType::VertexShader && info.options.autoOutputNormal && !info.options.captureOutputNormal) {

@@ -30,11 +30,7 @@ namespace dxvk {
   struct DxsoAnalysisInfo {
     uint32_t bytecodeByteLength;
 
-    // RGB multiplier for a single texture times diffuse color, or zero for other programs.
-    uint32_t textureModulationScale = 0;
-    DxsoSamplerRoles samplerRoles;
-    DxsoBaseColor baseColor;
-    DxsoBaseColor litBaseColor;
+    // Set by DxsoModule::compile for a vertex shader compiled with DxsoOptions::removeVertexLighting, null otherwise.
     std::shared_ptr<const DxsoShaderMath> math;
     bool usesDerivatives = false;
     bool usesKill        = false;
@@ -45,6 +41,17 @@ namespace dxvk {
   DxsoSamplerRoles analyzeSamplerRoles(const DxsoProgramInfo& info, DxsoCodeIter iter);
 
   uint32_t analyzeTextureModulation(const DxsoProgramInfo& info, DxsoCodeIter iter);
+
+  // What the world-space capture reads from a shader's instructions (DxsoModule::analyzeCapture). It is not part of
+  // DxsoAnalysisInfo, which every shader creation fills: only a shader that a capture option asks about is analyzed.
+  struct DxsoCaptureAnalysis {
+    // RGB multiplier for a single texture times diffuse color, or zero for other programs.
+    uint32_t textureModulationScale = 0;
+    DxsoSamplerRoles samplerRoles;
+    DxsoBaseColor baseColor;
+    DxsoBaseColor litBaseColor;
+    DxsoShaderMath math;
+  };
 
   class DxsoAnalyzer {
 
