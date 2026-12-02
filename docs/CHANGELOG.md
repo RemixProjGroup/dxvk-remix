@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-01
 
+### Remix API: sky-lit particle materials
+API particles could not take the sky provider's light, because the API always created materials without the sky-lit particle flag. A material that chains `remixapi_MaterialInfoOpaqueSkyLitParticleEXT` with `skyLitParticle` true now carries it, so particles drawn with it are lit by the sky, scaled by `rtx.particles.skyAmbientScale`. It is opt-in per material, so existing API materials keep their hash, and indoor particles stay unlit by the sky. The 32-bit bridge forwards the struct.
+- Options: none. The named export `remixapi_GetSkyLitParticleMaterialVersion` returns 1.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Fix: sky light on particles
 `resolve.slangh` adds the sky provider's light to sky-lit particle materials only under `RESOLVE_SKY_LIT_PARTICLES`, and nothing defined it, so such particles took only the froxel radiance cache and rendered dark against a bright sky. The geometry resolver defines it again.
 - Options: added `rtx.particles.skyAmbientScale` (default 1, the sky's own light; 0 turns it off), in place of a fixed 1.0. Preset-independent: it scales an existing term and costs nothing.
