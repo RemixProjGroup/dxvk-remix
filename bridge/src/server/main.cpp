@@ -3876,6 +3876,21 @@ int WINAPI wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, 
   // Always setup exception handler on server
   ExceptionHandler::get().init();
 
+  // The server presents into the game's window, so it measures that window in the units the client does. With the
+  // client per-monitor DPI aware and the server not, the swapchain takes the scaled-down size of the window.
+  if (Config::getOption<bool>("client.enableDpiAwareness", true)) {
+    if (HMODULE shcore = ::LoadLibraryA("shcore.dll")) {
+      typedef HRESULT(WINAPI* PFN_SetProcessDpiAwareness)(int);
+      if (auto setProcessDpiAwareness = (PFN_SetProcessDpiAwareness) ::GetProcAddress(shcore, "SetProcessDpiAwareness")) {
+        constexpr int kProcessPerMonitorDpiAware = 2;
+        setProcessDpiAwareness(kProcessPerMonitorDpiAware);
+      } else {
+        SetProcessDPIAware();
+      }
+    }
+    Logger::info("Server process set as DPI aware");
+  }
+
   // Identify yourself
   Logger::info("==================\nNVIDIA RTX Remix Bridge Server\n==================");
   Logger::info(std::string("Version: ") + std::string(BRIDGE_VERSION));

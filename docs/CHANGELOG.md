@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-02
+
+### Fix: bridge window sizes under display scaling
+With display scaling, the bridge client became DPI aware only when it started the server, after many games had created their window, and the server not at all. A window keeps the awareness its thread had when it was created, so the game's window and the server's swap chain took the scaled-down size. The client now becomes per-monitor DPI aware when it loads, the server follows `client.enableDpiAwareness`, and full-screen window placement measures in physical pixels.
+- Behavior change: under display scaling, every bridge game's window and swap chain size can change. `client.enableDpiAwareness = False` in `bridge.conf` turns it off for the client and the server.
+- Options: none added. It follows the existing `client.enableDpiAwareness` (default on).
+- Commits: the commit that adds this entry.
+
 ## 2026-11-22
 
 ### Fix: color grades could flicker black with DLSS-NR

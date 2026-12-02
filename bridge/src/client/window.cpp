@@ -177,6 +177,7 @@ void windowMsg(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         D3DDEVICE_CREATION_PARAMETERS create_parms = data.createParam;
         if (!(create_parms.BehaviorFlags & D3DCREATE_NOWINDOWCHANGES) && !g_suppressWindowManagement) {
           if (wParam && !g_bActivateProcessed) {
+            bridge_util::ScopedPhysicalPixels physicalPixels;
             RECT rect;
             GetMonitorRect(GetDefaultMonitor(), &rect);
             SetWindowPos(hWnd, HWND_TOP, rect.left, rect.top, presParams.BackBufferWidth, presParams.BackBufferHeight,
