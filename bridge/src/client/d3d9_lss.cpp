@@ -245,6 +245,8 @@ void OnServerExited(Process const*, DWORD exitCode) {
   Logger::info(uptimeSS.str());
 }
 
+static void setProcessDpiAware();
+
 void InitServer() {
   std::lock_guard<std::mutex> guard(serverStartMutex);
   if (gpServer != nullptr) {
@@ -263,22 +265,7 @@ void InitServer() {
     showServerLaunchErrorAndExit(serverPath, gpServer->getLaunchError());
   }
 
-  if (ClientOptions::getEnableDpiAwareness()) {
-    Logger::info("Process set as DPI aware");
-    static HINSTANCE shcore_dll = ::LoadLibraryA("shcore.dll");
-    if (shcore_dll != NULL) {
-      typedef HRESULT(WINAPI* PFN_SetProcessDpiAwareness)(int);
-      if (PFN_SetProcessDpiAwareness SetProcessDpiAwarenessFn = (PFN_SetProcessDpiAwareness)::GetProcAddress(shcore_dll, "SetProcessDpiAwareness")) {
-        constexpr int PROCESS_PER_MONITOR_DPI_AWARE = 2;
-        SetProcessDpiAwarenessFn(PROCESS_PER_MONITOR_DPI_AWARE);
-      } else {
-        SetProcessDPIAware();
-      }
-    } else {
-      DWORD errorCode = GetLastError();
-      Logger::err("Fail shcore.dll, error code: " + std::to_string(errorCode));
-    }
-  }
+  setProcessDpiAware();
 
   BridgeState::setServerState(BridgeState::ProcessState::Init);
 
@@ -454,6 +441,29 @@ extern "C" {
   }
 }
 
+// Makes the process per-monitor DPI aware (client.enableDpiAwareness). A window keeps the DPI awareness its thread had
+// when the window was created, so this runs when the client loads, before the game creates its window. Otherwise the
+// window reports its size scaled down by the display scaling, to this process and to the server alike.
+// Only user32, which is already loaded, is used, since this can run under the loader lock.
+static void setProcessDpiAware() {
+  static bool done = false;
+  if (done || !ClientOptions::getEnableDpiAwareness()) {
+    return;
+  }
+  done = true;
+  typedef BOOL(WINAPI* PFN_SetProcessDpiAwarenessContext)(HANDLE);
+  const HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+  const auto setContext = user32 != nullptr
+    ? (PFN_SetProcessDpiAwarenessContext) ::GetProcAddress(user32, "SetProcessDpiAwarenessContext")
+    : nullptr;
+  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE
+  const HANDLE kPerMonitorAware = (HANDLE) (LONG_PTR) -3;
+  if (setContext == nullptr || !setContext(kPerMonitorAware)) {
+    SetProcessDPIAware();
+  }
+  Logger::info("Process set as DPI aware");
+}
+
 bool RemixAttach(HMODULE hModule) {
   if (!gIsAttached) {
     // Sort out module/library handles
@@ -476,6 +486,8 @@ bool RemixAttach(HMODULE hModule) {
 
     // Initialize logger
     Logger::init();
+
+    setProcessDpiAware();
 
     // Setup Remix folder first hand
     if (!InitRemixFolder(hModule)) {

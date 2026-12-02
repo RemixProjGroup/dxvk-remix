@@ -19,6 +19,7 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
  */
+#include "util_monitor.h"
 #include "pch.h"
 #include "d3d9_lss.h"
 #include "d3d9_swapchain.h"
@@ -113,6 +114,7 @@ HRESULT Direct3DSwapChain9_LSS::reset(const D3DPRESENT_PARAMETERS &pPresentParam
         m_monitor = bridge_util::GetDefaultMonitor();
       }
       // Move the window so that it covers the entire output
+      bridge_util::ScopedPhysicalPixels physicalPixels;
       RECT rect;
       bridge_util::GetMonitorRect(bridge_util::GetDefaultMonitor(), &rect);
 
