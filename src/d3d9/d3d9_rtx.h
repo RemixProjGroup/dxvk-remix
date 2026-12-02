@@ -314,7 +314,7 @@ namespace dxvk {
                  "The range of the placed lights, in world units.");
       RTX_OPTION("rtx.vertexColorLights", float, intensity, 1.f,
                  "Scales the color of the placed lights.");
-      RTX_OPTION("rtx.vertexColorLights", std::string, objectToWorldConstant, "",
+      RTX_OPTION("rtx.vertexColorLights", std::string, worldMatrixRegister, "",
                  "The vertex shader register, such as c15, whose 3 rows hold the object-to-world matrix that the vertex "
                  "shader multiplies input positions by, row by row. Draws use the object placement the capture found when "
                  "this is empty. Set it for games whose world meshes are placed by a matrix the camera constants do not cover.");

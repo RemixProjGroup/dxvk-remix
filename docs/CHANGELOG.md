@@ -30,11 +30,11 @@ Entry format:
 
 ## 2026-12-02
 
-### D3D9 shader lab and delayed game screenshots
-`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. `scripts/capture-game.ps1` captures a game's presented image after a configurable warm-up with an isolated configuration, and `scripts/inspect-game-capture.py` summarizes the result.
-- Options: none. Neither tool is part of the runtime.
+### D3D9 shader lab
+`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions.
+- Options: none. The tool is not part of the runtime.
 - Commits: the commit that adds this entry.
-- Docs: [ShaderLab.md](../documentation/ShaderLab.md), [GameScreenshotTool.md](../documentation/GameScreenshotTool.md)
+- Docs: [ShaderLab.md](../documentation/ShaderLab.md)
 
 ### World-space capture for D3D9 shader games
 D3D9 games that keep their transforms in vertex shader constants can now be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected; with auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
@@ -55,7 +55,7 @@ World-space captured draws take their base color, normal, gloss and emissive tex
 
 ### Lights from D3D9 shaders and baked vertex colors
 Point lights that a vertex or pixel shader computes from uniform light positions, colors and falloff are recovered as Remix lights after their coordinates are checked against the captured world positions, deferred light volumes can replace the game's lighting passes, a tagged pixel shader's output can become emission, and warm baked vertex lighting can place point lights where the game only baked its torches and lamps.
-- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `objectToWorldConstant`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
+- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `worldMatrixRegister`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
 - Commits: the commit that adds this entry.
 - Docs: [ShaderLightingCapture.md](../documentation/ShaderLightingCapture.md), [ShaderLightingTools.md](../documentation/ShaderLightingTools.md)
 

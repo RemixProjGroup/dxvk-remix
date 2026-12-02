@@ -264,7 +264,7 @@ namespace dxvk {
               RemixGui::DragFloat("Vertex Light Min Vertices", &D3D9Rtx::VertexColorLights::minVerticesObject(), 1.f, 1.f, 1000.f);
               RemixGui::DragFloat("Vertex Light Range", &D3D9Rtx::VertexColorLights::rangeObject(), 0.1f, 0.1f, 1000.f);
               RemixGui::DragFloat("Vertex Light Intensity", &D3D9Rtx::VertexColorLights::intensityObject(), 0.05f, 0.f, 100.f);
-              RemixGui::InputText("Vertex Light World Matrix", &D3D9Rtx::VertexColorLights::objectToWorldConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Vertex Light World Matrix Register", &D3D9Rtx::VertexColorLights::worldMatrixRegisterObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Vertex Light Color Scale", &D3D9Rtx::VertexColorLights::colorScaleConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               ImGui::Unindent();
             }

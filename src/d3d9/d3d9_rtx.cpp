@@ -3568,7 +3568,7 @@ namespace dxvk {
     const float threshold = VertexColorLights::threshold();
     const float minWarmth = VertexColorLights::minWarmth();
     const float cellSize = std::max(VertexColorLights::cellSize(), 0.01f);
-    const std::string& worldConstant = VertexColorLights::objectToWorldConstant();
+    const std::string& worldConstant = VertexColorLights::worldMatrixRegister();
     const float settingParts[3] = { threshold, minWarmth, cellSize };
     const XXH64_hash_t settings = XXH3_64bits_withSeed(worldConstant.data(), worldConstant.size(),
                                                        XXH3_64bits(settingParts, sizeof(settingParts)));
