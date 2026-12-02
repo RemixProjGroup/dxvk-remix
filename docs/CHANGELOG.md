@@ -28,7 +28,7 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-11-30
+## 2026-12-02
 
 ### D3D9 shader lab and delayed game screenshots
 `tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. `scripts/capture-game.ps1` captures a game's presented image after a configurable warm-up with an isolated configuration, and `scripts/inspect-game-capture.py` summarizes the result.
@@ -41,7 +41,9 @@ D3D9 games that keep their transforms in vertex shader constants can now be path
 - Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.
 - Scene-sized offscreen targets receive the ray traced image when the game draws its scene there, light prepass buffers are skipped, and repeated, blended, albedo-less and screen passes can stay raster.
 - Shadow-map draws keep the ray traced objects they cast, so walls behind the camera keep blocking sunlight.
-- Options: added `rtx.worldSpaceCapture.enable`, `autoDetect`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
+- `rtx.worldSpaceCapture.enable` is read when the game starts, because the capture's code is compiled into the game's vertex shaders. Turned on in the menu, it logs once and takes effect at the next start. While it is off, shader games run the path they had before: the vertex shaders are compiled as before, no shader is analyzed, buffers are classified as before, and draws are committed as before.
+- With `autoDetect` on, the camera constants it finds (and view-model handling, when it finds a second coincident camera) are written to `rtx.conf`. `saveDiscoveredBindings` off keeps them for the session only.
+- Options: added `rtx.worldSpaceCapture.enable`, `saveDiscoveredBindings` (on, only acts with `autoDetect`), `autoDetect`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
 - Commits: the commit that adds this entry.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
 
@@ -63,13 +65,14 @@ D3D9 draws whose color texture is tagged as a glow texture emit that texture's c
 - Commits: the commit that adds this entry.
 
 ### D3D9 textures in the memory diagnostics
-D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. The periodic acceleration-structure, heap and VRAM budget summaries use the status logger, so the repeat filter no longer hides them in short runs.
+D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. Only the log line reads these counters.
 - Options: none.
 - Commits: the commit that adds this entry.
 
-### Remix menu holds the game's input in games without the bridge
-Games that load the runtime in their own process now keep their cursor and keys still while the Remix menu is open, as the bridge client does for 32-bit games: the game's cursor and key state calls are hooked with Microsoft Detours and answered as if nothing moved, and its keyboard and mouse window messages are held, while the menu reads the real state. The overlay no longer registers raw keyboard input with `RIDEV_NOLEGACY` in the game's own process, which suppressed the game's keyboard messages even with the menu closed, and the menu hides the system cursor only while it is over the game window and undoes exactly its own `ShowCursor` calls, so other windows of the process keep their cursor.
-- Options: none. It follows `rtx.blockInputToGameInUI`.
+### Optional: the Remix menu holds the game's input in games without the bridge
+Games that load the runtime in their own process (64-bit games and Remix API hosts) have no bridge client to keep them from reacting to the mouse and keys used in the Remix menu. With `rtx.holdGameInputInNativeHosts` on, the game's cursor and key state calls are hooked with Microsoft Detours and answered as if nothing moved while the menu is open, its keyboard and mouse window messages are held, and the overlay registers raw keyboard input without `RIDEV_NOLEGACY`, so the game keeps its legacy keyboard messages. With the option off, which is the default, none of this is installed and input reaches the game as before. It is off by default because it has only been tried with the shader lab tool, not with a Remix API host.
+- The menu now hides the system cursor only while it is over the game window and undoes exactly its own `ShowCursor` calls when it closes, in every game. Before, it hid the cursor for the whole process and never showed it again.
+- Options: added `rtx.holdGameInputInNativeHosts` (off, read at start). It follows `rtx.blockInputToGameInUI`.
 - Commits: the commit that adds this entry.
 
 ### Fix: window hook crashes at fullscreen start and window close
@@ -87,8 +90,9 @@ A swap chain that could not be recreated, as when an overlay such as the Xbox Ga
 - Options: none.
 - Commits: the commit that adds this entry.
 
-### Fix: bridge window sizes under display scaling, DirectInput reads and output folders
-With display scaling, the bridge client became DPI aware only after the game had created its window, and the server not at all, so a game's window and swap chain took the scaled-down size; the client now becomes per-monitor DPI aware when it loads, the server follows `client.enableDpiAwareness`, and full-screen window placement measures in physical pixels. Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure read past their buffer), the window procedure no longer takes its map lock twice on one thread, and the default log, capture and mod folders resolve against the game executable's directory and are handed to the renderer, so a game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory.
+### Fix: bridge DirectInput reads, window procedure lock and output folders
+Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure were read past their buffer) and bounds-check keyboard offsets, and the window procedure no longer takes its map lock twice on one thread.
+- Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and are handed to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set.
 - Options: none.
 - Commits: the commit that adds this entry.
 

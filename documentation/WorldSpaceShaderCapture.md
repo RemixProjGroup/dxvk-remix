@@ -2,7 +2,13 @@
 
 The custom D3D9 shader-game path replays a draw with its camera constants removed. The game's vertex shader then writes world positions into the capture buffer. The renderer receives those positions through the established D3D9 frontend. There is no separate temporal camera tracker or deferred view-space scene-placement system.
 
-`rtx.worldSpaceCapture.enable` enables capture. With `autoDetect` enabled, `observeAutoCamera` collects matrix values and `advanceAutoCamera` runs the original discovery and classification phases. A valid saved camera binding can skip discovery. A saved combined binding containing only projection cannot establish a world camera, so discovery continues automatically.
+`rtx.worldSpaceCapture.enable` enables capture. It is read when the device is created, because the capture's code (the world-space position, the texcoord selector and the hidden replay) is compiled into the game's vertex shaders. Turning it on in the menu logs one warning and takes effect at the next start. `normalOutput`, the automatic normal output of `autoDetect` and `rtx.shaderLights.vertexShaderLights` change the compiled shaders too and are read at the same time. Every other option acts while the game runs. With the option off, a shader game runs the path it had before the capture existed: shaders compile as before, buffers are classified as before and draws are committed as before.
+
+The capture's shader analyses (sampler roles, base color, shader math, traced position matrices and the constant table's names) run the first time a capture option asks about a shader, from the bytecode the shader object keeps (`D3D9CommonShader::GetCaptureInfo`). A shader no capture option asks about is never analyzed.
+
+With `autoDetect`, discovered bindings are written to `rtx.conf` unless `saveDiscoveredBindings` is off, which keeps them for the running session only.
+
+Discovery: With `autoDetect` enabled, `observeAutoCamera` collects matrix values and `advanceAutoCamera` runs the original discovery and classification phases. A valid saved camera binding can skip discovery. A saved combined binding containing only projection cannot establish a world camera, so discovery continues automatically.
 
 Discovery considers shared rigid view transforms, pure projections, and combined view/projection candidates. Identity placeholders do not qualify as discovered views, and a pure projection does not qualify as a combined camera. Matrix loading respects the constant table's row/column layout. Traced register matrices remain available when constant names are missing.
 
