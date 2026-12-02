@@ -614,7 +614,7 @@ namespace dxvk {
       const ImportTokenStats tokenStats = importTokenStats();
       const DxvkAppImageStats& appImages = DxvkAppImageStats::get();
 
-      Logger::status(str::format(
+      Logger::info(str::format(
         "[VramBudget] frame ", frame, " level ", s.level, " (", kLevelNames[s.level], ")",
         s.level != prevLevel ? str::format(" changed from ", prevLevel) : std::string(),
         " | demand ", mib(demand), " / budget ", mib(budget), " (", uint32_t(frac * 1000.0) / 10.0, "%): driver usage ",
