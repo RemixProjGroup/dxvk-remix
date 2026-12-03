@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-02: `remixapi_MaterialInfoSpriteSheetEXT` (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT`, `0x4E56000C`)
+  chains on `remixapi_MaterialInfo` and carries `emissionAnimatedOnly`: the sprite sheet plays on the emissive
+  texture only, as a USD material's `inputs:enable_emission_animated_only` does. API materials could not set it.
 - 2026-11-18: a second texture coordinate set for API meshes and two material layers that read it.
   `remixapi_MeshInfoSecondaryTexcoordEXT` (`REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT`, `0x4E560008`)
   chains on `remixapi_MeshInfo` with one `remixapi_MeshInfoSurfaceSecondaryTexcoord` per surface.

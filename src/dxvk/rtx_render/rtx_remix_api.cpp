@@ -724,6 +724,8 @@ namespace {
         ? Vector2(extTextureTransform->textureOffset.x, extTextureTransform->textureOffset.y)
         : Vector2(0.f);
       const float textureRotation = extTextureTransform ? extTextureTransform->textureRotation : 0.f;
+      auto extSpriteSheet = pnext::find<remixapi_MaterialInfoSpriteSheetEXT>(&info);
+      const bool emissionAnimatedOnly = extSpriteSheet && tobool(extSpriteSheet->emissionAnimatedOnly);
 
       if (auto extOpaque = pnext::find<remixapi_MaterialInfoOpaqueEXT>(&info)) {
         auto extSubsurface = pnext::find<remixapi_MaterialInfoOpaqueSubsurfaceEXT>(&info);
@@ -752,7 +754,7 @@ namespace {
           extOpaque->metallicConstant,
           tovec3(info.emissiveColorConstant),
           info.emissiveIntensity > 0.f,
-          false, // OpaqueMaterial::EnableEmissionAnimatedOnly - not exposed via remixapi
+          emissionAnimatedOnly, // OpaqueMaterial::EnableEmissionAnimatedOnly (remixapi_MaterialInfoSpriteSheetEXT)
           false, // OpaqueMaterial::SkyLitParticle - not exposed via remixapi
           info.spriteSheetRow,
           info.spriteSheetCol,
@@ -819,7 +821,7 @@ namespace {
           tovec3(extTranslucent->transmittanceColor),
           extTranslucent->transmittanceMeasurementDistance,
           info.emissiveIntensity > 0.f,
-          false, // TranslucentMaterial::EnableEmissionAnimatedOnly - not exposed via remixapi
+          emissionAnimatedOnly, // TranslucentMaterial::EnableEmissionAnimatedOnly (remixapi_MaterialInfoSpriteSheetEXT)
           info.emissiveIntensity,
           tovec3(info.emissiveColorConstant),
           info.spriteSheetRow,

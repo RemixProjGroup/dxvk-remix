@@ -134,6 +134,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT` | `0x4E560009` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT` | `0x4E56000A` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT` | `0x4E56000B` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |  |
 
 ### `remixapi_ErrorCode`
 
@@ -512,6 +513,19 @@ the struct ignores it and renders the textures untransformed. See documentation/
 | `remixapi_Float2D` | `textureScale_value` | Per-axis scale applied before rotation. Default: (1, 1). |
 | `remixapi_Float2D` | `textureOffset` | UV units, added after scale and rotation. |
 | `float` | `textureRotation` | Degrees around the UV origin, after scale and before offset. |
+
+### `remixapi_MaterialInfoSpriteSheetEXT`
+
+Chained onto remixapi_MaterialInfo, next to remixapi_MaterialInfoOpaqueEXT or
+remixapi_MaterialInfoTranslucentEXT: how the material's sprite sheet (spriteSheetRow, spriteSheetCol,
+spriteSheetFps) plays, as a USD material's inputs:enable_emission_animated_only does. A runtime that
+predates the struct ignores it and animates every texture.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT |
+| `void*` | `pNext` |  |
+| `remixapi_Bool` | `emissionAnimatedOnly` | Play the sheet on the emissive texture only; the others keep the whole UV range. |
 
 ### `remixapi_MaterialInfoTranslucentEXT`
 
