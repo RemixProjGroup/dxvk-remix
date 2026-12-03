@@ -159,6 +159,7 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT = 0x4E560009,
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT  = 0x4E56000A,
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT = 0x4E56000B,
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT       = 0x4E56000C,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -461,6 +462,16 @@ extern "C" {
     remixapi_Float2D    textureOffset;      // UV units, added after scale and rotation.
     float               textureRotation;    // Degrees around the UV origin, after scale and before offset.
   } remixapi_MaterialInfoTextureTransformEXT;
+
+  // Chained onto remixapi_MaterialInfo, next to remixapi_MaterialInfoOpaqueEXT or
+  // remixapi_MaterialInfoTranslucentEXT: how the material's sprite sheet (spriteSheetRow, spriteSheetCol,
+  // spriteSheetFps) plays, as a USD material's inputs:enable_emission_animated_only does. A runtime that
+  // predates the struct ignores it and animates every texture.
+  typedef struct remixapi_MaterialInfoSpriteSheetEXT {
+    remixapi_StructType sType;                // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT
+    void*               pNext;
+    remixapi_Bool       emissionAnimatedOnly; // Play the sheet on the emissive texture only; the others keep the whole UV range.
+  } remixapi_MaterialInfoSpriteSheetEXT;
 
   typedef struct remixapi_MaterialInfoTranslucentEXT {
     remixapi_StructType sType;
