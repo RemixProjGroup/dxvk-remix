@@ -3205,14 +3205,15 @@ namespace dxvk {
     const bool dlfg = isDLFGEnabled();
     const bool fsrfg = !dlfg && isFSRFGEnabled();
     if (!dlfg && !fsrfg) {
+      // Restores the saved V-Sync choice after frame generation is turned off.
+      if (RtxOptions::enableVsync() != EnableVsync::WaitingForImplicitSwapchain) {
+        RtxOptions::enableVsyncState = RtxOptions::enableVsync();
+      }
       return;
     }
 
-    // force vsync off if frame generation is enabled, as we don't properly support FG + vsync
-    if (RtxOptions::enableVsyncState != EnableVsync::Off) {
-      RtxOptions::enableVsync.setDeferred(EnableVsync::Off);
-      RtxOptions::enableVsyncState = EnableVsync::Off;
-    }
+    // Frame generation does not support V-Sync, so it is off while frame generation runs. The saved choice is kept.
+    RtxOptions::enableVsyncState = EnableVsync::Off;
 
     Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 

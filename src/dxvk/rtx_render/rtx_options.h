@@ -1682,7 +1682,7 @@ namespace dxvk {
       // If the option is changed to WaitingForImplicitSwapchain, just leave the computed state as it was.
     }
     RTX_OPTION_ARGS("rtx", EnableVsync, enableVsync, EnableVsync::WaitingForImplicitSwapchain, "Controls the game's V-Sync setting. Native game's V-Sync settings are ignored.", 
-                    args.flags = RtxOptionFlags::NoSave | RtxOptionFlags::UserSetting,
+                    args.flags = RtxOptionFlags::UserSetting,
                     args.onChangeCallback = &EnableVsyncOnChange);
 
     // Replacement options

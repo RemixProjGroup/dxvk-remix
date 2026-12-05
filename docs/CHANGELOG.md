@@ -53,6 +53,37 @@ Entry format:
   | No-op, including `meson install` | 21 s |
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
+
+### The problem notice names the one file to upload
+The game integration can name the one file to attach to a bug report, such as a zip of the previous session's logs. The problem notice then shows "Upload this file: <path>" in place of the log and crash dump folders, and the problem section of the user menu gets "Show File to Upload", which opens Explorer with the file selected, and a Copy Path button.
+- Options: added `rtx.faultNotice.uploadFile` (default empty, not saved, set by the game integration through SetConfigVariable; no menu control). Preset-independent: it is a diagnostic path, not a quality setting.
+- Commits: the commit that adds this entry.
+
+### The user menu's problem section is short and plain
+The Problems and Logs sections of the user menu General tab are now one Help section. With no problem it is a Report a problem button (opens the newest report file's folder with the file selected, or the log folder when the game integration names no report file) and, when `rtx.faultNotice.supportUrl` is set, a Get Help button. After a crash in the previous session it says in one sentence what happened, then which file to send, with Show file, Get Help and one Dismiss. Exception details, the log and crash dump folders and the virtual file system note moved into a Details section that is closed by default. A dismissal now belongs to that crash's report, so a later crash shows again. The on-screen toast shows only the short sentences. The problem list accepts an optional third field, `id|text|details`.
+- Options: added `rtx.faultNotice.supportChannel` (default empty, set by the game integration); removed `rtx.faultNotice.supportText`. Both only change menu text, so the graphics presets do not set them.
+- Commits: the commit that adds this entry.
+
+### Startup log: the effective option values cut long values
+The effective RtxOption dump at startup wrote long values, such as a texture hash list of 147 KB, in full. It now writes the first 160 characters and the entry count, as the merged config dump already does; rtx.conf keeps them in full.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### DLSS render size line and override warning
+When DLSS or DLSS-RR picks a quality profile, the log names the render size NGX returned and the range it allows. A size far above the profile's usual scale gets a warning naming a driver-level DLSS override, which renders at native resolution whatever the Remix menu says.
+- Logs: `[DLSS] <upscaler> <profile> for WxH: NGX render size WxH (allowed WxH to WxH)`, a warning when overridden.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### V-Sync choice is saved
+The "Enable V-Sync" checkbox was never saved, so every launch fell back to the game's own V-Sync setting, which caps 60 Hz screens at 60, 30 or 20 fps. The choice is now saved with the other user settings and wins over the game's setting. Frame generation still runs with V-Sync off and leaves the saved choice unchanged. The 60 s `[Session]` status line also names the V-Sync state.
+- Options: `rtx.enableVsync` is now saved (user setting; not part of the presets).
+- Commits: the commit that adds this entry.
+
+### Fix: a pipeline cache from another runtime build is discarded, and a crash while using it drops it
+A new runtime build loaded the 140 MB `.remix-pipeline-cache` the previous build had saved, and the driver's shader compiler then crashed at startup on two G-buffer pipelines; the same SPIR-V compiled cleanly with the cache moved aside. The file was checked against the GPU and driver only. Its header now also holds the runtime build (version, build tag, and the module's size and write time), and a file from another build is discarded with a `[PipelineCache] discarding the saved pipeline cache (another runtime build: saved by ..., this is ...)` line. Files saved before this change carry no build stamp and are discarded once. While loaded data is in use, `<exe>.remix-pipeline-cache.loading` marks the run; it is removed when the startup prewarm finishes, after a minute without compiles, or when the device is destroyed. A marker that another process left behind means that run ended while it compiled against the cache, so the next start discards the cache instead of loading it again.
+- Cost: every runtime update compiles every Remix pipeline again (minutes on NVIDIA, much longer on some AMD drivers). `rtx.pipelineCache.keepAcrossBuilds` restores the old behavior for players who update often on a stable driver; the load marker still protects them.
+- Options: added `rtx.pipelineCache.keepAcrossBuilds` (default off; Dev Settings checkbox "Keep Compiled Pipelines Across Runtime Updates"). Not part of the graphics presets: it is cache policy, not quality or performance.
 - Commits: the commit that adds this entry.
 
 ## 2026-11-22

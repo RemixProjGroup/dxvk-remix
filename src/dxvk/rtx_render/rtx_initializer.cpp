@@ -222,7 +222,8 @@ namespace dxvk {
     AutoShaderPipelinePrewarmer::prewarmComputePipelines(pipelineManager);
 
     // The prewarm always registers every pipeline the active settings use. The pipeline cache decides whether they
-    // load or compile. It is keyed on the GPU and the driver, so an update compiles only the shaders it changed.
+    // load or compile. It is keyed on the GPU, the driver and, unless rtx.pipelineCache.keepAcrossBuilds is on, the
+    // runtime build.
     const DxvkPipelineCache::LoadResult cacheResult = pipelineManager.pipelineCache()->loadResult();
     const char* expectation =
       cacheResult == DxvkPipelineCache::LoadResult::Loaded ? "they should load from the caches" :
