@@ -134,7 +134,12 @@ namespace dxvk {
     __m128 val = _mm_set_ps(0.f, in[2], in[1], in[0]);
     // Calculate: round(val * invStepSize) * stepSize
     val = _mm_mul_ps(val, invStepSize);
-#if !defined(_M_ARM64EC)
+#if defined(__clang__) && !defined(_M_ARM64EC) && !defined(__SSE4_1__)
+    // Clang's _mm_round_ps is a macro, so it is kept rather than undefined. Without SSE4.1, MathLib replaces it with an
+    // emulation that floors -0.0 and some values above 2^23 differently, which would change geometry hashes.
+#error "Clang builds need SSE4.1 (-msse4.1) so that geometry hashes match MSVC builds."
+#endif
+#if !defined(_M_ARM64EC) && !defined(__clang__)
     // NOTE: On arm64ec _mm_round_ps() is only available in software
     // NOTE: MathLib is polluting our usage of mm here, undef and use actual intrinsic
 #undef _mm_round_ps

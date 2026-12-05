@@ -268,6 +268,47 @@ git submodule update --init --recursive   # if you cloned without --recursive
 .\bridge\scripts\build.ps1
 ```
 
+**Linux cross-build with clang-cl.** Linux can build the x64 Windows runtime directly with clang-cl. This is a
+cross-build: the output is still `d3d9.dll`, not a native Linux library. Only the x64 target is supported.
+
+Install Git, LLVM/clang 19 or newer (including `clang-cl`, `lld-link`, `llvm-lib` and `llvm-rc`), a native C++ compiler, Meson,
+Ninja, CMake 3.30+, Python 3, Wine, curl or wget, and Rust/Cargo. CMake builds NRD, whose shader tool and DXC run
+natively. If the distribution's CMake is older, `pip install --user cmake` has a current one. For example:
+
+```bash
+# Arch Linux
+sudo pacman -S --needed base-devel git clang lld llvm meson ninja cmake python wine rust curl
+
+# Ubuntu/Debian (Ubuntu 24.04 ships Clang 18, so install the -19 packages and link the unversioned tool names)
+sudo apt install build-essential git clang-19 lld-19 llvm-19 meson ninja-build cmake python3 wine64 cargo curl
+sudo ln -sf /usr/lib/llvm-19/bin/clang /usr/bin/clang-cl
+sudo ln -sf /usr/lib/llvm-19/bin/lld /usr/bin/lld-link
+sudo ln -sf /usr/lib/llvm-19/bin/llvm-ar /usr/bin/llvm-lib
+sudo ln -sf /usr/lib/llvm-19/bin/llvm-rc /usr/bin/llvm-rc
+```
+
+Install [xwin](https://github.com/Jake-Shadle/xwin) (`cargo install xwin`, or its prebuilt release binary) and use it
+to get the Microsoft CRT and Windows SDK files. Passing `--accept-license` accepts Microsoft's license terms for those
+downloads (https://go.microsoft.com/fwlink/?LinkId=2086102), so read them first.
+
+```bash
+xwin --accept-license splat --output "${XDG_CACHE_HOME:-$HOME/.cache}/xwin/dxvk-remix"
+```
+
+Build from the cloned repository with `scripts/build-linux.sh`, the counterpart of `scripts/build.ps1`. It runs meson
+setup with the `build-win64-clang.txt` cross file, compiles, and installs into `_output/` and the configured game
+targets. Wine runs the Windows-only shader and embedding tools (slangc, glslangValidator, spirv-val, spirv-opt and
+nv_xxd) in their own prefix, which the script creates on the first run.
+
+```bash
+scripts/build-linux.sh                     # release, in _Comp64ClangRelease
+scripts/build-linux.sh -f debugoptimized   # in _Comp64ClangDebugOptimized
+scripts/build-linux.sh -c -j 16            # clean build with 16 jobs
+```
+
+Set `DXVK_XWIN_ROOT` if the xwin files are somewhere other than the default cache path, `WINEPREFIX` to choose the
+Wine prefix, and `PM_PACKAGES_ROOT` to choose the packman cache. Deploy the whole `_output/` folder, as on Windows.
+
 To deploy builds to games automatically, copy `gametargets.example.conf` to `gametargets.conf` and edit the paths.
 [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) has the full walkthrough. Contributors should also read
 [AGENTS.md](AGENTS.md) (the repository rules), [branch names](docs/BRANCHING.md), the

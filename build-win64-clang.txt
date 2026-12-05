@@ -1,0 +1,25 @@
+[binaries]
+c = '@GLOBAL_SOURCE_ROOT@/scripts-common/xwin/clang-cl'
+cpp = '@GLOBAL_SOURCE_ROOT@/scripts-common/xwin/clang-cl'
+ar = 'llvm-lib'
+strip = 'llvm-strip'
+windres = 'llvm-rc'
+c_ld = '@GLOBAL_SOURCE_ROOT@/scripts-common/xwin/lld-link'
+cpp_ld = '@GLOBAL_SOURCE_ROOT@/scripts-common/xwin/lld-link'
+
+[built-in options]
+# clang-cl reports many warnings that MSVC's default warning level does not, so they stay warnings here;
+# MSVC builds keep werror.
+werror = false
+c_args = ['/clang:-fuse-ld=lld']
+# MSVC's default warning level leaves deprecation warnings (C4996) off, so they are off here too.
+cpp_args = ['/clang:-fuse-ld=lld', '/clang:-msse4.1', '/clang:-Wno-deprecated-declarations']
+
+[properties]
+needs_exe_wrapper = true
+
+[host_machine]
+system = 'windows'
+cpu_family = 'x86_64'
+cpu = 'x86_64'
+endian = 'little'

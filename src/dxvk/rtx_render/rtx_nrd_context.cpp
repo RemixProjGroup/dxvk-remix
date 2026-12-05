@@ -30,7 +30,7 @@
 #include "../../util/util_string.h"
 #include "../../util/util_global_time.h"
 #include "../../util/util_aftermath.h"
-#include <Shlwapi.h>
+#include <shlwapi.h>
 #include <chrono>
 #include <filesystem>
 #include "rtx_pipeline_stats.h"
@@ -1106,7 +1106,7 @@ namespace dxvk {
     static_assert(nrd::CommonSettings{}.denoisingRange == 500000.0f, "NRD's default settings has changed, denoisingRange must be re-evaluated");
     constexpr float denoisingRangeLimit = nrd::CommonSettings{}.denoisingRange;
 
-    const float missLinearViewZ = denoisingRangeLimit + 1.0f;
+    constexpr float missLinearViewZ = denoisingRangeLimit + 1.0f;
     static_assert(missLinearViewZ > denoisingRangeLimit && missLinearViewZ - denoisingRangeLimit > 0.01f);
 
     // Note: Ensure the denoising range is at least 1 ulp less than the miss linear view Z value, otherwise it will not
