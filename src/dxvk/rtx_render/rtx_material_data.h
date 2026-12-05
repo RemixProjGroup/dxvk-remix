@@ -28,7 +28,9 @@
 #include "../../lssusd/mdl_helpers.h"
 
 #include "../../lssusd/usd_include_begin.h"
+#include <pxr/base/gf/vec3f.h>
 #include <pxr/base/vt/value.h>
+#include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usd/tokens.h>
 #include <pxr/usd/usd/prim.h>
 #include "../../lssusd/usd_include_end.h"
@@ -280,6 +282,7 @@ struct name##Data {                                                             
     name##Data target;                                                                               \
     X_CONSTANTS(WRITE_CONSTANT_DESERIALIZER)                                                         \
     X_TEXTURES(WRITE_TEXTURE_DESERIALIZER)                                                           \
+    target.m_layers = LAYERS::deserialize(shader);                                                   \
     target.sanitizeData();                                                                           \
     /* Note: Called after data is sanitized to have the hashed value reflect the adjusted values. */ \
     target.updateCachedHash();                                                                       \
@@ -369,9 +372,32 @@ private:                                                                        
 };
 
 namespace dxvk {
-  // Layers of a material that only the Remix API sets. They are not USD parameters, and a material without them hashes
-  // as before. merge keeps a material's own layers and takes the input's when it has none.
+  // Reads a scalar input of a USD shader into target, casting from any numeric type. An input that is not authored, or
+  // that does not cast, leaves target unchanged.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, float& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<float>()) {
+      target = value.Cast<float>().UncheckedGet<float>();
+    }
+  }
+
+  // Reads a three-component input of a USD shader (color3f, float3 or their double forms) into target.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, Vector3& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<pxr::GfVec3f>()) {
+      const pxr::GfVec3f v = value.Cast<pxr::GfVec3f>().UncheckedGet<pxr::GfVec3f>();
+      target = Vector3(v[0], v[1], v[2]);
+    }
+  }
+
+  // Layers of a material beyond its USD constants and textures, set by the Remix API or by USD inputs that only some
+  // material types read. A material without them hashes as before. merge keeps a material's own layers and takes the
+  // input's when it has none.
   struct NoMaterialLayers {
+    static NoMaterialLayers deserialize(const pxr::UsdPrim&) {
+      return {};
+    }
+
     bool isSet() const {
       return false;
     }
@@ -383,8 +409,21 @@ namespace dxvk {
 
   // The opaque material's layers: the detail normal and the masked layer read with the second texture coordinate set
   // (remixapi_MaterialInfoOpaqueDetailLayersEXT, documentation/SecondaryTexcoordLayers.md), and the clear coat and the
-  // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md).
+  // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md). The clear coat and
+  // the pearlescent tint can also come from USD inputs; the detail layers come only from the Remix API.
   struct OpaqueMaterialLayers {
+    // Reads the clear coat and pearlescent inputs of a USD shader. An input the shader does not author keeps its default.
+    static OpaqueMaterialLayers deserialize(const pxr::UsdPrim& shader) {
+      OpaqueMaterialLayers layers;
+      readUsdInput(shader, "inputs:clear_coat_weight", layers.clearCoatWeight);
+      readUsdInput(shader, "inputs:clear_coat_roughness", layers.clearCoatRoughness);
+      readUsdInput(shader, "inputs:pearlescent_color", layers.pearlescentColor);
+      readUsdInput(shader, "inputs:pearlescent_weight", layers.pearlescentWeight);
+      readUsdInput(shader, "inputs:pearlescent_exponent", layers.pearlescentExponent);
+      layers.sanitize();
+      return layers;
+    }
+
     TextureRef detailNormalTexture;
     float detailNormalStrength = 0.f;
     Vector2 detailNormalTexcoordScale = Vector2(1.f);
