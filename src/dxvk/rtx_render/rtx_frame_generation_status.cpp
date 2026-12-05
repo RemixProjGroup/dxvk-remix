@@ -40,10 +40,11 @@ namespace dxvk {
     : CommonDeviceObject(device) {
   }
 
-  void FrameGenerationStatus::setPresenter(FrameGenerationPresenter presenter, const char* swapChainApi) {
+  void FrameGenerationStatus::setPresenter(FrameGenerationPresenter presenter, const char* swapChainApi, const std::string& failureReason) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_presenter = presenter;
     m_swapChainApi = swapChainApi != nullptr ? swapChainApi : "";
+    m_presenterFailure = failureReason;
   }
 
   FrameGenerationStatus::Info FrameGenerationStatus::update() {
@@ -73,27 +74,27 @@ namespace dxvk {
   bool FrameGenerationStatus::checkPresenter(FrameGenerationPresenter wanted, Info& info) const {
     FrameGenerationPresenter presenter = FrameGenerationPresenter::None;
     std::string swapChainApi;
+    std::string presenterFailure;
     {
       std::lock_guard<std::mutex> lock(m_mutex);
       presenter = m_presenter;
       swapChainApi = m_swapChainApi;
+      presenterFailure = m_presenterFailure;
     }
 
     if (presenter == wanted) {
       return false;
     }
 
-    switch (presenter) {
-    case FrameGenerationPresenter::None:
-      info = { State::Starting, "starting.", "No swap chain has been created yet." };
-      break;
-    case FrameGenerationPresenter::Unsupported:
-      info = { State::Unavailable, "unavailable - rendering every frame.",
-        str::format("The ", swapChainApi, " swap chain cannot present generated frames. Frame generation needs a D3D9 swap chain.") };
-      break;
-    default:
-      info = { State::Starting, "starting.", "The swap chain has not switched to the frame generation presenter yet." };
-      break;
+    if (presenter == FrameGenerationPresenter::None) {
+      info = { State::Starting, "starting.", "No swap chain has shown a Remix frame yet." };
+    } else if (!presenterFailure.empty()) {
+      info = { State::Failed, "failed - rendering every frame.",
+        str::format("The ", swapChainApi, " swap chain presents without frame generation. ", presenterFailure,
+          " Selecting another frame generation type and then this one again retries it.") };
+    } else {
+      info = { State::Starting, "starting.",
+        str::format("The ", swapChainApi, " swap chain has not switched to the frame generation presenter yet.") };
     }
     return true;
   }

@@ -54,6 +54,11 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Frame generation on the D3D11 host path
+DLSS Frame Generation and FSR Frame Generation now work for D3D11 hosts, which presented only through a normal presenter, so selecting frame generation in the menu did nothing there and the status said the D3D11 swap chain cannot present generated frames. The D3D11 swapchain that presents Remix's output switches to the DLSS or FSR frame generation presenter when that type is selected and supported, and back when it is turned off; it presents without V-Sync while frame generation runs, keeps the Reflex present markers on the submission queue as the D3D9 path does, and presents normally if the frame generation presenter fails to start. A frame generation presenter that cannot start or cannot recreate its swap chain reports that error in the frame generation status, and the D3D11 swap chain drains and releases the FSR presenter before it idles the device at shutdown, as the D3D9 one does.
+- Options: none. `rtx.frameGenerationType` now also applies to D3D11 hosts.
+- Commits: the commit that adds this entry.
+
 ### DLSS under Proton for games that load our DXGI
 Games that load our `dxgi.dll` (D3D11 games through the D3D11/DXGI forwarders) had no DLSS or Ray Reconstruction under Proton: Proton's NVAPI (DXVK-NVAPI) needs DXVK 2.1's `IDXGIVkInteropFactory` to find the Vulkan instance, our DXGI factory lacked it, `NvAPI_Initialize` failed, and NGX reported `NVSDK_NGX_Result_FAIL_PlatformError`, so the upscaler fell back to FSR. The factory now answers that interface with the runtime's Vulkan instance. Windows is unaffected (its NVAPI never asks for it).
 - Options: none.

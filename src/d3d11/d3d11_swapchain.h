@@ -12,6 +12,8 @@ namespace dxvk {
   
   class D3D11Device;
   class D3D11DXGIDevice;
+  class DxvkDLFGPresenter;
+  class DxvkFSRFGPresenter;
 
   class D3D11SwapChain : public ComObject<IDXGIVkSwapChain> {
     constexpr static uint32_t DefaultFrameLatency = 1;
@@ -87,6 +89,20 @@ namespace dxvk {
     uint32_t m_loggedFrameLatency = 0;
     // NV-DXVK end
 
+    // The presenter kinds a swapchain can hold. Exactly one presenter exists once the first one is created.
+    enum class PresenterType : uint32_t {
+      Normal,
+      Dlfg,
+      Fsrfg,
+    };
+
+    // Set once this swapchain has presented a Remix frame. Only such a swapchain gets a frame generation presenter.
+    bool m_remixOutput = false;
+    // The frame generation presenter that failed to start. It is not tried again until another type is selected.
+    PresenterType m_failedPresenterType = PresenterType::Normal;
+    // The error that made m_failedPresenterType fail. The frame generation status shows it.
+    std::string m_failedPresenterReason;
+
 
     enum BindingIds : uint32_t {
       Image = 0,
@@ -104,6 +120,8 @@ namespace dxvk {
     Rc<DxvkContext>           m_context;
 
     Rc<vk::Presenter>         m_presenter;
+    Rc<DxvkDLFGPresenter>     m_dlfgPresenter;
+    Rc<DxvkFSRFGPresenter>    m_fsrfgPresenter;
 
     Rc<DxvkImage>             m_swapImage;
     Rc<DxvkImageView>         m_swapImageView;
@@ -143,6 +161,14 @@ namespace dxvk {
     void CreateFrameLatencyEvent();
 
     void CreatePresenter();
+
+    PresenterType PickPresenterType();
+
+    PresenterType ActivePresenterType() const;
+
+    vk::Presenter* GetActivePresenterOrNull() const;
+
+    vk::Presenter* GetPresenter() const;
 
     void CreateRenderTargetViews();
 
