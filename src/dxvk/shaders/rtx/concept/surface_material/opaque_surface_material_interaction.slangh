@@ -1240,7 +1240,9 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
         ? unsignedTangentXYToHemisphereDirection(vec2(secondNormalSample.xy), cb.opaqueMaterialArgs.normalIntensity)
         : unsignedOctahedralToHemisphereDirection(vec2(secondNormalSample.xy), cb.opaqueMaterialArgs.normalIntensity);
       
+      // Keep the blend of two steep samples in the upper hemisphere.
       tangentNormal2 = normalBlendRNM(tangentNormal2, tangentNormal);
+      tangentNormal2 = normalize(vec3(tangentNormal2.xy, max(tangentNormal2.z, 1e-3f)));
       normal = normalize(mul(tangentToWorld, tangentNormal2));
 
     }

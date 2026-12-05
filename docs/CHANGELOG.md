@@ -54,6 +54,11 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Animated water no longer renders black facing the camera
+Blending the two animated water normal samples could tilt the normal below the surface, so every translucent lobe rejected the ray and the pixel was black; the dark water then drove auto exposure up. The blend is now kept in the upper hemisphere (translucent and layered opaque water), and a translucent shading normal facing away from the viewer falls back to the geometry normal.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### The problem notice names the one file to upload
 The game integration can name the one file to attach to a bug report, such as a zip of the previous session's logs. The problem notice then shows "Upload this file: <path>" in place of the log and crash dump folders, and the problem section of the user menu gets "Show File to Upload", which opens Explorer with the file selected, and a Copy Path button.
 - Options: added `rtx.faultNotice.uploadFile` (default empty, not saved, set by the game integration through SetConfigVariable; no menu control). Preset-independent: it is a diagnostic path, not a quality setting.
