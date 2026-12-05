@@ -1703,6 +1703,10 @@ namespace dxvk {
     RTX_OPTION("rtx", bool, enableReplacementInstancerMeshRendering, true,
                "Enables or disables rendering GeomPointInstancer meshes using an optimized path.\n"
                "Requires reloading replacement assets.");
+    RTX_OPTION("rtx", uint32_t, maxReplacementLightsPerInstancedDraw, 256,
+               "The most lights a mesh replacement places on one draw that the host GPU-instances through the Remix API. "
+               "Each placement of such a draw gets the replacement's lights. When there are more placements than this "
+               "allows, the placements nearest the camera get them. 0 lights every placement.");
     RTX_OPTION("rtx", uint, adaptiveResolutionReservedGPUMemoryGiB, 2,
                "The amount of GPU memory in gibibytes to reserve away from consideration for adaptive resolution replacement textures.\n"
                "This value should only be changed to reflect the estimated amount of memory Remix itself consumes on the GPU (aside from texture loading, mostly from rendering-related buffers) and should not be changed otherwise.\n"

@@ -54,6 +54,47 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Fix: game render targets stayed in VRAM after every pause-menu opening
+The D3D9 frontend's queue of draw-call states kept a full copy of each draw it passed on, because `DrawCallState` has copy operations and no move operations, so `std::move` out of the ring copied. Each slot held its draw's textures and buffers until the ring of 6144 slots wrapped around to it, which takes thousands of frames when an API host sends most draws through the Remix API. The game's screen-sized and half-sized menu render targets that a draw had sampled (16 MiB and 4 MiB each at 2560x1600, 63 MiB at 7680x2160) therefore stayed alive after the game released them, one set per pause-menu opening. The queue's consumer now clears the slot it pops.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: ray reconstruction gets the bias-current-color mask
+DLSS ray reconstruction was never given the bias-current-color mask, so its Anti-Ghost toggle (on by default) and NUMOS's sky-layer share had no effect with ray reconstruction, and emissive blended surfaces that change in place, such as an in-world UI screen, a menu cursor or a flickering sprite, left trails. Ray reconstruction now takes the mask whenever DLSS already would: with Anti-Ghost on, or while NUMOS writes the mask.
+- Options: none. The ray reconstruction Anti-Ghost toggle in the developer menu now applies.
+- Commits: the commit that adds this entry.
+
+### Fix: emissive surfaces fade in volumetric fog
+The composite multiplies a surface's lit radiance by the volumetric fog's transmittance, but a surface's own emission reaches the composite in the shared radiance, which it adds unfogged, so glowing signs and lamps shone through `rtx.volumetrics` fog at full strength. The primary G-buffer pass now fogs the emission of the surface a camera ray hits by the volumetric transmittance up to it, as it already did for particles in front of the surface. NUMOS haze and the depth-based fallback fog already covered emission, so neither changes.
+- Options: added `rtx.volumetrics.emissionIgnoresFog` (default off), the earlier behavior, under Volumetrics, Show Advanced Material Options. The presets do not set it: it is a correctness fix with no cost.
+- Commits: the commit that adds this entry.
+
+### Post-processing: bloom follows depth of field and motion blur
+The default stack order is now Depth of Field, Motion Blur, Bloom, then tonemapping, the order of common engines. Bloom ran first, so the two lens blurs blurred its halos a second time and spread them by the depth and motion of whatever lay under each halo. Bloom still runs in linear HDR on the upscaled image, before tonemapping and after the exposure meter. It does not depend on exposure, because it blends the image towards its own blur without a threshold.
+- Options: default changed `rtx.postfx.stackOrder` → `depth_of_field,motion_blur,bloom,tonemapping,ntsc_vhs,lens_effects,srgb_dither`. A saved order keeps its own sequence, and Reset to Default Order in the stack panel applies the new one. The presets do not set it.
+- Docs: [PostProcessingStack.md](PostProcessingStack.md)
+- Commits: the commit that adds this entry.
+
+### Fix: merged BLASes that cached buckets use stay in the pool
+Frames without ray tracing, such as menus, aged the merged BLASes out of the pool while cached buckets still traced them. Such a BLAS was not kept alive for frames in flight, so it was freed under the GPU when its bucket changed, which can lose the device. Pool garbage collection and the VRAM trim now leave those BLASes in the pool.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: window glass turned opaque on the Medium and Low presets
+Medium and Low turned stochastic alpha blending off, so alpha-blended surfaces such as window glass resolved as opaque primary hits and hid everything behind them. Every preset now keeps it on, as the other presets and New Vegas RTX already did.
+- Options: default changed `rtx.enableStochasticAlphaBlend` → true on the Medium and Low presets.
+- Commits: the commit that adds this entry.
+
+### Fix: the RTXDI notice names the pinned commit
+ThirdPartyLicenses.txt named an older RTXDI commit after the submodule moved to c04c1de. The SDK's LICENSE.txt is the same at both commits.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: mesh replacement lights on GPU-instanced draws light every placement
+When an API host GPU-instances a draw (one draw, many placements) and a mod's mesh replacement for it carries lights, only the first placement got the lights. Each placement now gets its own lights. A placement keeps its light while it stays put or moves, so lights do not flicker when the host's list changes, and an unchanged list costs nothing per frame. The anti-culling light bounds cover all lit placements. Past the cap, the placements nearest the camera are lit.
+- Options: added `rtx.maxReplacementLightsPerInstancedDraw` (default 256, 0 = no limit).
+- Commits: the commit that adds this entry.
+
 ### Animated water no longer renders black facing the camera
 Blending the two animated water normal samples could tilt the normal below the surface, so every translucent lobe rejected the ray and the pixel was black; the dark water then drove auto exposure up. The blend is now kept in the upper hemisphere (translucent and layered opaque water), and a translucent shading normal facing away from the viewer falls back to the geometry normal.
 - Options: none.

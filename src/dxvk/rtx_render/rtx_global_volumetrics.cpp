@@ -398,6 +398,7 @@ namespace dxvk {
         RemixGui::Checkbox("Show Advanced Material Options", &showAdvanced);
 
         if (showAdvanced) {
+          RemixGui::Checkbox("Emission Ignores Fog", &emissionIgnoresFogObject());
           RemixGui::Checkbox("Enable Translucent Shadows", &enableTranslucentShadowsObject());
           RemixGui::ColorEdit3("Transmittance Color", &transmittanceColorObject());
           RemixGui::DragFloat("Transmittance Measurement Distance", &transmittanceMeasurementDistanceMetersObject(), 0.25f, 0.0f, FLT_MAX, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -666,6 +667,7 @@ namespace dxvk {
     volumeArgs.attenuationCoefficient = volumetricAttenuationCoefficient;
     volumeArgs.enable = enable() && canUsePhysicalFog;
     volumeArgs.enableTranslucentShadows = volumeArgs.enable && enableTranslucentShadows();
+    volumeArgs.attenuateSurfaceEmission = !emissionIgnoresFog();
     // The fog integral (RTXDI's integrateVolumetricNEE) adds multiScatteringEstimate to the cached radiance and scales the sum
     // by scatteringCoefficient, and nothing else reads either term. Scaling one by the fog sun gain and dividing the other by it
     // applies the gain to the cached radiance alone. The floor keeps the division finite.

@@ -3182,6 +3182,7 @@ namespace dxvk {
       RemixGui::Checkbox("Enable Enhanced Materials", &RtxOptions::enableReplacementMaterialsObject());
       RemixGui::Checkbox("Enable Enhanced Meshes", &RtxOptions::enableReplacementMeshesObject());
       RemixGui::Checkbox("Enable Enhanced Lights", &RtxOptions::enableReplacementLightsObject());
+      RemixGui::DragInt("Max Lights per Instanced Draw (0 = all)", &RtxOptions::maxReplacementLightsPerInstancedDrawObject(), 4.f, 0, 65536);
 
       ImGui::EndDisabled();
       ImGui::Unindent();

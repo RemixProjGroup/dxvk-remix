@@ -220,6 +220,22 @@ namespace dxvk {
     m_lastProcessedGeneration = UINT64_MAX;
   }
 
+  // Frames without ray tracing age the touch stamps of cached buckets' BLASes, which can be traced again later.
+  // They stay in the pool, because buildTlas only keeps pooled BLASes alive for the frames in flight.
+  void AccelManager::collectBucketCacheBlases() {
+    m_bucketCacheBlases.clear();
+    for (const CachedBucketState& bucket : m_cachedBuckets) {
+      if (bucket.assignedBlas.ptr()) {
+        m_bucketCacheBlases.push_back(bucket.assignedBlas.ptr());
+      }
+    }
+    std::sort(m_bucketCacheBlases.begin(), m_bucketCacheBlases.end());
+  }
+
+  bool AccelManager::isHeldByBucketCache(const PooledBlas* pBlas) const {
+    return std::binary_search(m_bucketCacheBlases.begin(), m_bucketCacheBlases.end(), pBlas);
+  }
+
   void AccelManager::garbageCollection() {
     // Can be configured per game: 'rtx.numFramesToKeepBLAS'
     // Note: keep the BLAS for at least two frames so that they're alive for previous-frame TLAS access.
@@ -233,11 +249,13 @@ namespace dxvk {
     // Remove instances past their lifetime or marked for GC explicitly
     const uint32_t currentFrame = m_device->getCurrentFrameId();
 
-    // Remove all pooled BLAS that haven't been used for a few frames
+    collectBucketCacheBlases();
+
+    // Remove all pooled BLAS that haven't been used for a few frames and that no cached bucket holds.
     for (uint32_t i = 0; i < m_blasPool.size();) {
       Rc<PooledBlas>& blas = m_blasPool[i];
 
-      if (blas->frameLastTouched + numFramesToKeepBLAS < currentFrame) {
+      if (blas->frameLastTouched + numFramesToKeepBLAS < currentFrame && !isHeldByBucketCache(blas.ptr())) {
         queueBoundOmmsForRetirement(*blas);
         // Put this BLAS to the end of the vector
         std::swap(blas, m_blasPool.back());
@@ -255,9 +273,11 @@ namespace dxvk {
     const uint32_t keepFrames = RtxOptions::enablePreviousTLAS() ? 3u : 2u;
     const uint32_t currentFrame = m_device->getCurrentFrameId();
     VkDeviceSize released = 0;
+    collectBucketCacheBlases();
     for (uint32_t i = 0; i < m_blasPool.size();) {
       Rc<PooledBlas>& blas = m_blasPool[i];
-      if (blas->frameLastTouched != kInvalidFrameIndex && blas->frameLastTouched + keepFrames < currentFrame) {
+      if (blas->frameLastTouched != kInvalidFrameIndex && blas->frameLastTouched + keepFrames < currentFrame &&
+          !isHeldByBucketCache(blas.ptr())) {
         released += blas->accelStructure != nullptr ? blas->accelStructure->info().size : 0;
         queueBoundOmmsForRetirement(*blas);
         std::swap(blas, m_blasPool.back());

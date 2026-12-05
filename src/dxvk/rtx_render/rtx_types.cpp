@@ -113,6 +113,7 @@ namespace dxvk {
     // the prim/root slots, the active-replacements tracking pointer, and the
     // cached aggregate bounding boxes so the RI is in a clean "no replacement
     // attached" state. setup() is the matching re-init.
+    releasePlacementLights();
     for (size_t i = 0; i < prims.size(); i++) {
       RtInstance* subInstance = prims[i].getInstance();
       if (subInstance) {
@@ -136,6 +137,17 @@ namespace dxvk {
     lightBoundingBox.invalidate();
     boundingBoxDirty = true;
     dirtyFlags = kAllDirtyFlags;
+  }
+
+  void ReplacementInstance::releasePlacementLights() {
+    for (const PlacementLight& slot : placementLights) {
+      slot.light->getPrimInstanceOwner().setReplacementInstance(nullptr, kInvalidReplacementIndex, slot.light, PrimInstance::Type::Light);
+      slot.light->markForGarbageCollection();
+    }
+    placementLights.clear();
+    placementLightSource.reset();
+    placementLightsCapped = false;
+    placementLightBoundingBox.invalidate();
   }
 
   ReplacementInstance::ReplacementInstance(const LookupKey& key, uint32_t newId, uint32_t frameId)
@@ -214,6 +226,9 @@ namespace dxvk {
       }
     }
 
+    if (placementLightBoundingBox.isValid()) {
+      litBBox = placementLightBoundingBox;
+    }
     if (geoBBox.isValid()) {
       geometryBoundingBox = geoBBox;
     }
