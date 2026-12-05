@@ -155,6 +155,15 @@ namespace dxvk {
     RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.lightsEv: converts the game's light units to physical.");
     RemixGui::DragFloat("Host emissives vs lights (stops)", &HostCalibration::emissiveOffsetEvObject(), 0.05f, -24.0f, 24.0f, "%.2f");
     RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.emissiveOffsetEv: emissives are scaled by 2^(lightsEv + this).");
+    RemixGui::Checkbox("Effects glow relative to exposure", &HostCalibration::exposureRelativeEmissiveBlendsObject());
+    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.exposureRelativeEmissiveBlends: additive and other emissive-blend "
+                                            "effects emit relative to the exposure, as the game drew them after its own.");
+    RemixGui::Checkbox("Alpha-blended glow follows opacity", &HostCalibration::emissiveFollowsAlphaBlendObject());
+    RemixGui::SetTooltipToLastWidgetOnHover("rtx.emissiveFollowsAlphaBlend: an alpha-blended surface emits in proportion to its "
+                                            "opacity, so transparent texels of a glowing card do not glow.");
+    RemixGui::DragFloat("Effect glow display level", &HostCalibration::emissiveBlendDisplayLevelObject(), 0.01f, 0.0f, 16.0f, "%.2f");
+    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.emissiveBlendDisplayLevel: the exposed level of such an effect "
+                                            "at emissive intensity 1.");
   }
 
 }

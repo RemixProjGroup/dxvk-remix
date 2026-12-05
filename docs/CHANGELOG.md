@@ -54,6 +54,16 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Over-driven game effects keep their colour
+A game draws its blended effects (fire, explosions, muzzle flashes, sparks) after its own exposure, so on the physical emissive scale an over-driven coloured effect (an explosion fireball whose palette orange is scaled up 39 times) blew out to white in the tone mapper. With the new option, the brightest channel of a blended surface that emits (every blend type but the multiplicative ones) is capped at a display level for the current exposure and the other channels are scaled with it, so the fireball stays orange; effects below the cap keep their physical emission.
+- Options: added `rtx.hostCalibration.exposureRelativeEmissiveBlends` (default off) and `rtx.hostCalibration.emissiveBlendDisplayLevel` (default 0.5; 1.0 is display white), in the photometer's calibration section. Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+
+### Alpha-blended particles glow only where they are opaque
+A particle with standard (or reverse) alpha blending and emission glowed over its whole card, transparent texels included, because the particle opacity approximation added the emission in full, so flaming debris showed as glowing rectangles. The game adds source x alpha, and with the new option the approximation does too. Surfaces that are hit stochastically already weight their emission by the hit chance and are unchanged.
+- Options: added `rtx.emissiveFollowsAlphaBlend` (default off), a checkbox in the photometer's calibration section. Preset-independent.
+- Commits: the commit that adds this entry.
+
 ### Lightning strikes from the game
 A game can now trigger the sky's lightning: each new `__sky.lightningStrike` game value is one strike, optionally at a render-space position, and `__sky.lightningFromGame = 1` stops the random automatic strikes. Before, the clouds flashed at random times of their own, never with the game's own lightning. NUMOS already took a strike per frame (`FrameInputs::lightningStrike`), but the runtime set it only from the Test Strike button. Game strikes and their flashes are logged, and the first game strike counts.
 - Options: none (game values).

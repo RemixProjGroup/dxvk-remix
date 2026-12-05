@@ -35,6 +35,7 @@
 #include "rtx_asset_exporter.h"
 #include "rtx_options.h"
 #include "rtx_pre_exposure.h"
+#include "rtx_host_calibration.h"
 #include "rtx_bindless_resource_manager.h"
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_asset_replacer.h"
@@ -2020,6 +2021,16 @@ namespace dxvk {
     constants.skyBrightness = RtxOptions::skyBrightness() * PreExposure::get();
     constants.preExposure = PreExposure::get();
     constants.preExposureHistoryRatio = PreExposure::historyRatio();
+    // Emissive-blend surfaces are capped at a display level for the exposure of the last metered frames
+    // (rtx_host_calibration.h).
+    constants.emissiveFollowsAlphaBlend = HostCalibration::emissiveFollowsAlphaBlend() ? 1u : 0u;
+    constants.emissiveBlendExposureScale = 0.0f;
+    if (HostCalibration::exposureRelativeEmissiveBlends()) {
+      const float exposure = PreExposure::trackedExposure();
+      if (std::isfinite(exposure) && exposure > 0.0f) {
+        constants.emissiveBlendExposureScale = HostCalibration::emissiveBlendDisplayLevel() / exposure;
+      }
+    }
 
     constants.skyMode = static_cast<uint32_t>(RtxOptions::skyMode());
     // Sky light on particle materials flagged OPAQUE_SURFACE_MATERIAL_FLAG_SKY_LIT_PARTICLE, at full

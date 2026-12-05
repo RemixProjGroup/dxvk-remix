@@ -600,6 +600,13 @@ struct RaytraceArgs {
   // light (integrator_direct.slangh).
   float lightBvhLocalShadowCullRatio;
 
+  // rtx.hostCalibration.exposureRelativeEmissiveBlends: the brightest channel of a blended, non-multiplicative surface's
+  // emission is capped at emissiveBlendExposureScale (emissiveBlendDisplayLevel / exposure) times the pre-exposure, the
+  // other channels scaled with it. 0 = off.
+  float emissiveBlendExposureScale;
+  // rtx.emissiveFollowsAlphaBlend: 1 makes a standard or reverse alpha-blended surface's emission follow its opacity.
+  uint emissiveFollowsAlphaBlend;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

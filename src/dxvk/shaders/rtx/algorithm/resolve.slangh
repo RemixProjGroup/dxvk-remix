@@ -213,9 +213,16 @@ bool evaluateOpaqueApproximations(
   {
     // Note: Accumulate the material's emission into the radiance approximation as this can be calculated on any hit arbitarily. This factors the
     // attenuation across the resolve iterations in before emissive (to not cause self-attenuation) similar to any other path tracing loop in the project.
-    emissiveRadiance +=
-      opaqueSurfaceMaterialInteractionEvalEmissiveRadiance(opaqueSurfaceMaterialInteraction) *
-      incomingRadianceAttenuation;
+    vec3 approximatedEmission = opaqueSurfaceMaterialInteractionEvalEmissiveRadiance(opaqueSurfaceMaterialInteraction);
+    // rtx.emissiveFollowsAlphaBlend: a standard or reverse alpha blend adds source x alpha, and the approximation is
+    // the only time this surface emits (it is never hit), so its emission takes the opacity here. The emissive blend
+    // types carry it in their emission already, and a surface that is hit stochastically gets it from the hit chance.
+    if (cb.emissiveFollowsAlphaBlend != 0 && !surface.isBlendingDisabled &&
+        (uint(surface.blendType) == uint(BlendType::kAlpha) || uint(surface.blendType) == uint(BlendType::kReverseAlpha)))
+    {
+      approximatedEmission *= opacity;
+    }
+    emissiveRadiance += approximatedEmission * incomingRadianceAttenuation;
     // Note: Accumulate opacity into the radiance approximation, actually a perfect representation of the effects of
     // opacity on visibility rays. This is done for both approximation modes as this resolve hit is being skipped in either
     // case and this attenuation should give a more proper approximation for more complex emissive blending modes.
