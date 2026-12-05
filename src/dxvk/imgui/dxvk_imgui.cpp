@@ -1209,6 +1209,10 @@ namespace dxvk {
     }
   }
 
+  std::string ImGUI::reportFilePath() {
+    return reportFile();
+  }
+
   void ImGUI::showLogFolder(bool withReportHelp) {
     if (withReportHelp) {
       if (logHelpText().empty()) {
@@ -2175,6 +2179,11 @@ namespace dxvk {
         "rtx.pipelineCache.persist. Restart required: the cache file is opened at device creation, so a change takes effect\n"
         "at the next launch (save rtx.conf first). When on, the compiled compute and ray tracing pipelines are saved to\n"
         "<exe>.remix-pipeline-cache next to the DXVK state cache and loaded at the next start.");
+      RemixGui::Checkbox("Keep Compiled Pipelines Across Runtime Updates (restart required)", &DxvkPipelineCache::keepAcrossBuildsObject());
+      RemixGui::SetTooltipToLastWidgetOnHover(
+        "rtx.pipelineCache.keepAcrossBuilds. Off: a pipeline cache saved by another runtime build is discarded and every\n"
+        "pipeline compiles again. On: it loads as long as the GPU and driver match, so an update compiles only the shaders\n"
+        "it changed. Read when the device is created.");
       RemixGui::DragInt("Pipeline Cache Max Size (MB)", &DxvkPipelineCache::maxSizeMBObject(), 16.f, 64, 65536);
       RemixGui::SetTooltipToLastWidgetOnHover(
         "rtx.pipelineCache.maxSizeMB. A cache larger than this is not saved, and the old file is removed so the next run\n"
@@ -2459,7 +2468,7 @@ namespace dxvk {
 
       RemixGui::Checkbox("Problem Notice", &FaultNotice::enableObject());
       ImGui::BeginDisabled(!FaultNotice::enable());
-      RemixGui::InputText("Problem Notice Help Text", &FaultNotice::supportTextObject());
+      RemixGui::InputText("Problem Notice Report Channel", &FaultNotice::supportChannelObject());
       RemixGui::InputText("Problem Notice Help Link", &FaultNotice::supportUrlObject());
       ImGui::EndDisabled();
 

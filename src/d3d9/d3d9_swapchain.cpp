@@ -407,6 +407,9 @@ namespace dxvk {
     if (RtxOptions::enableVsync() == EnableVsync::WaitingForImplicitSwapchain) {
       // save the vsync state when the first swapchain is created, to act as the default
       RtxOptions::enableVsyncState = m_presentParams.PresentationInterval ? EnableVsync::On : EnableVsync::Off;
+    } else {
+      // A saved choice wins over the game's setting.
+      RtxOptions::enableVsyncState = RtxOptions::enableVsync();
     }
     // NV-DXVK end
 

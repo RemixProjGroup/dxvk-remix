@@ -5,7 +5,10 @@
 #include <cstdio>
 #include <cstring>
 
+#include <version.h>
+
 #include "dxvk_device.h"
+#include "dxvk_instance.h"
 #include "../util/log/log.h"
 #include "../util/util_string.h"
 #include "../util/xxHash/xxhash.h"
@@ -24,9 +27,64 @@ namespace dxvk {
   namespace {
     constexpr char kMagic[8] = { 'R', 'M', 'X', 'P', 'S', 'O', '0', '1' };
 
-    // The identity: vendor, device and driver version, then the pipelineCacheUUID. A saved file may carry more
-    // identity bytes after these, such as the runtime build. They are ignored.
+    // The identity starts with the device part: vendor, device and driver version, then the pipelineCacheUUID.
+    // The build text follows it.
     constexpr size_t kDeviceIdentitySize = 3 * sizeof(uint32_t) + VK_UUID_SIZE;
+
+    // Returns the runtime build as text: the version, the build tag, and this module's size and last write time.
+    // The module part tells apart two builds of one commit, such as development builds with local changes.
+    std::string buildText() {
+      std::string text = DXVK_VERSION;
+      const std::string tag = remixBuildTag();
+      if (!tag.empty()) {
+        text += " \"" + tag + "\"";
+      }
+#ifdef _WIN32
+      HMODULE module = nullptr;
+      if (::GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(&buildText), &module)) {
+        wchar_t path[MAX_PATH + 1] = {};
+        const DWORD len = ::GetModuleFileNameW(module, path, MAX_PATH);
+        WIN32_FILE_ATTRIBUTE_DATA attributes = {};
+        if (len > 0 && ::GetFileAttributesExW(path, GetFileExInfoStandard, &attributes)) {
+          const uint64_t size = (uint64_t(attributes.nFileSizeHigh) << 32) | attributes.nFileSizeLow;
+          const uint64_t written = (uint64_t(attributes.ftLastWriteTime.dwHighDateTime) << 32) | attributes.ftLastWriteTime.dwLowDateTime;
+          text += str::format(", module ", size, " bytes, written ", written);
+        }
+      }
+#endif
+      return text;
+    }
+
+    // Returns the build text saved in a file for the log, or a placeholder when it is empty or not text.
+    std::string describeSavedBuild(const std::vector<uint8_t>& identity) {
+      if (identity.size() <= kDeviceIdentitySize) {
+        return "a build that saved no build stamp";
+      }
+      const std::string text(identity.begin() + kDeviceIdentitySize, identity.end());
+      const bool printable = std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c < 0x7f; });
+      return printable ? text : std::string("an older build");
+    }
+
+    uint32_t currentProcessId() {
+#ifdef _WIN32
+      return uint32_t(::GetCurrentProcessId());
+#else
+      return 0;
+#endif
+    }
+
+    // How long no compile may run before a run that loaded the cache counts as having survived it, for runs whose
+    // startup prewarm does not report its end.
+    constexpr double kMarkerFallbackSeconds = 60.0;
+
+    void removeFile(const std::wstring& path) {
+#ifdef _WIN32
+      ::DeleteFileW(path.c_str());
+#else
+      std::remove(str::fromws(path.c_str()).c_str());
+#endif
+    }
   }
 
   DxvkPipelineCache::DxvkPipelineCache(DxvkDevice* device)
@@ -39,8 +97,14 @@ namespace dxvk {
       if (!dir.empty() && *dir.rbegin() != '/' && *dir.rbegin() != '\\')
         dir += '/';
       m_path = str::tows((dir + env::getExeBaseName() + ".remix-pipeline-cache").c_str());
+      m_markerPath = m_path + L".loading";
       computeIdentity(device);
       initialData = load();
+      // The marker stays while the driver reads the data and the startup prewarm compiles against it, so a crash
+      // there discards the cache at the next start.
+      if (!initialData.empty()) {
+        createLoadMarker();
+      }
     }
 
     VkPipelineCacheCreateInfo info;
@@ -70,6 +134,7 @@ namespace dxvk {
       m_saveThread.join();
     if (!m_path.empty() && m_created.load() != m_createdAtLastSave)
       save();
+    clearLoadMarker();
     logSummary();
     m_vkd->vkDestroyPipelineCache(
       m_vkd->device(), m_handle, nullptr);
@@ -82,10 +147,47 @@ namespace dxvk {
     const uint8_t* bytes = reinterpret_cast<const uint8_t*>(fields);
     m_identity.assign(bytes, bytes + sizeof(fields));
     m_identity.insert(m_identity.end(), p.pipelineCacheUUID, p.pipelineCacheUUID + VK_UUID_SIZE);
+    m_build = buildText();
+    m_identity.insert(m_identity.end(), m_build.begin(), m_build.end());
+  }
+
+
+  void DxvkPipelineCache::createLoadMarker() {
+    std::ofstream marker(m_markerPath.c_str(), std::ios_base::binary | std::ios_base::trunc);
+    marker << currentProcessId() << ' ' << m_build << '\n';
+    m_markerActive.store(bool(marker));
+  }
+
+
+  void DxvkPipelineCache::clearLoadMarker() {
+    if (m_markerActive.exchange(false))
+      removeFile(m_markerPath);
+  }
+
+
+  void DxvkPipelineCache::setStartupPrewarmDone() {
+    m_startupPrewarmDone.store(true);
+    clearLoadMarker();
   }
 
 
   std::vector<uint8_t> DxvkPipelineCache::load() {
+    // A marker left behind means that a run which loaded the saved cache ended before its startup prewarm finished,
+    // such as in a driver crash while it compiled against the loaded data. A marker of this process belongs to an
+    // earlier device of the same run.
+    uint32_t markerProcess = 0;
+    std::ifstream marker(m_markerPath.c_str());
+    const bool markerFound = marker.good();
+    marker >> markerProcess;
+    marker.close();
+    if (markerFound && markerProcess != currentProcessId()) {
+      removeFile(m_markerPath);
+      Logger::warn("[PipelineCache] discarding the saved pipeline cache (an earlier run that loaded it ended before its "
+                   "startup shader compiles finished); it will be rebuilt");
+      m_loadResult = LoadResult::Abandoned;
+      return {};
+    }
+
     std::ifstream file(m_path.c_str(), std::ios_base::binary | std::ios_base::ate);
     if (!file) {
       Logger::info("[PipelineCache] no saved pipeline cache yet; it will be created");
@@ -97,7 +199,7 @@ namespace dxvk {
     Header header = {};
     std::vector<uint8_t> identity;
     std::vector<uint8_t> data;
-    const char* reason = nullptr;
+    std::string reason;
     m_loadResult = LoadResult::Damaged;
     if (fileSize < std::streamoff(sizeof(Header)) || !file.read(reinterpret_cast<char*>(&header), sizeof(header))) {
       reason = "short file";
@@ -112,14 +214,19 @@ namespace dxvk {
       if (!file.read(reinterpret_cast<char*>(identity.data()), std::streamsize(identity.size()))
        || !file.read(reinterpret_cast<char*>(data.data()), std::streamsize(data.size()))) {
         reason = "read failed";
-      } else if (!std::equal(m_identity.begin(), m_identity.end(), identity.begin())) {
+      } else if (!std::equal(m_identity.begin(), m_identity.begin() + kDeviceIdentitySize, identity.begin())) {
         reason = "another GPU or driver";
         m_loadResult = LoadResult::DeviceChanged;
+      } else if (!keepAcrossBuilds()
+              && !std::equal(identity.begin() + kDeviceIdentitySize, identity.end(),
+                             m_identity.begin() + kDeviceIdentitySize, m_identity.end())) {
+        reason = str::format("another runtime build: saved by ", describeSavedBuild(identity), ", this is ", m_build);
+        m_loadResult = LoadResult::BuildChanged;
       } else if (XXH3_64bits(data.data(), data.size()) != header.dataHash) {
         reason = "checksum mismatch";
       }
     }
-    if (reason != nullptr) {
+    if (!reason.empty()) {
       Logger::info(str::format("[PipelineCache] discarding the saved pipeline cache (", reason, "); it will be rebuilt"));
       return {};
     }
@@ -199,7 +306,9 @@ namespace dxvk {
     case LoadResult::Missing: return "cache missing";
     case LoadResult::Loaded: return "cache current";
     case LoadResult::DeviceChanged: return "GPU or driver changed";
+    case LoadResult::BuildChanged: return "runtime build changed";
     case LoadResult::Damaged: return "cache damaged";
+    case LoadResult::Abandoned: return "cache discarded after an unfinished run";
     }
     return "unknown";
   }
@@ -289,7 +398,20 @@ namespace dxvk {
 
 
   void DxvkPipelineCache::onFrame(uint32_t compilesInFlight) {
-    if (compilesInFlight != 0 || m_saving.load())
+    if (compilesInFlight != 0) {
+      m_settled = false;
+      return;
+    }
+    if (m_markerActive.load()) {
+      const auto now = dxvk::high_resolution_clock::now();
+      if (!m_settled) {
+        m_settled = true;
+        m_settledSince = now;
+      } else if (std::chrono::duration<double>(now - m_settledSince).count() > kMarkerFallbackSeconds) {
+        clearLoadMarker();
+      }
+    }
+    if (m_saving.load())
       return;
     const uint32_t created = m_created.load();
     if (created == m_createdAtLastSave)
