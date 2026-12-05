@@ -78,6 +78,9 @@ namespace dxvk {
     // present blit encodes PQ with 1.0 = hdrUiNits.
     static float hdrUiNitsClamped();
     static float hdrSceneToBackBufferScale();
+    // rtx.tonemap.exposureBias plus the game's own exposure bias (__sky.exposureBias, docs/RemixSkyAPI.md) while
+    // rtx.weather.gameSky is on: what the tonemappers and pre-exposure apply.
+    static float effectiveExposureBias();
 
     // Async shader prewarming (upstream initializer path). Operator-only pipeline,
     // so only the apply-tonemapping shader needs prewarming.

@@ -155,10 +155,37 @@ The log names the keys a section had that were not converted.
 5. `rtx.weather.preset` (the dev menu's chooser; saved in the config).
 6. Otherwise the settings alone.
 
+Over whichever of 3 to 6 shows, the game's live sky settings (`__sky.settings`, below) apply while
+`rtx.weather.gameSky` is on.
+
 Changes blend over the target preset's `weather.transitionSeconds`, else `rtx.weather.transitionSeconds`
 (default 10). Weather fields blend by NUMOS's rules (visibilities as extinction, angles the short way round,
 the second cloud layer as a unit); other numbers and colours interpolate; switches and integers change halfway.
 Starting or ending a tuning session switches at once.
+
+## Live sky settings from the game: `__sky.settings`
+
+A game whose own weather system computes the look every frame (fog distances and colors, sunlight color,
+blended through its weather transitions) can report the NUMOS settings that follow from it, through
+`SetGameValue`, instead of authoring a preset per weather.
+
+| Key | Value |
+| :-- | :-- |
+| `__sky.settings` | `"key=value;key=value;..."`: NUMOS setting names (section 1, with or without `rtx.atmosphere.`) and values in config syntax, such as `"fogVisibilityMeters=420;fogAlbedo=0.8;sunIlluminance=1.1, 0.8, 0.6"`. `key=base` takes the user's own value back from the presets (for a preset look the game's values replace). `key*=value` (one factor, or one per channel for a color) multiplies what the presets show instead, for a game quantity that is relative, such as how the sunlight's color shifts through the day. Set it whenever a value changes (every frame is fine); an empty value reports nothing. |
+
+While `rtx.weather.gameSky` is on (default off; a game's `rtx.conf` turns it on), the reported settings are laid
+over what the weather presets show, every frame, and the presets fill in only the settings the game does not
+report. The game's values are not blended by the runtime: the game reports them already blended. They are
+not applied while a preset is previewed or tuned in the Weather Presets window, and the window lists the
+settings the game set. Unknown keys and unparsable values are ignored.
+
+The game's light level can also set the exposure:
+
+| Key | Value |
+| :-- | :-- |
+| `__sky.exposureBias` | `"<stops>"`: an exposure bias on top of `rtx.tonemap.exposureBias` while `rtx.weather.gameSky` is on, clamped to +-8. Auto exposure meters every weather to about the same brightness, while a game's own image is darker under an overcast sky than in sunshine; the game reports by how much, for example log2 of its light over a clear day's. |
+
+The mapping from a game's quantities to NUMOS settings is the integration's.
 
 ## Lightning from the game: `__sky.*`
 

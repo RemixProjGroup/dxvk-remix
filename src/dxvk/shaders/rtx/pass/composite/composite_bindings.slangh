@@ -66,6 +66,9 @@ Texture3D<float4> SkyApFarTransmittance;
 layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
 Texture3D<float4> SkyApFroxelAux;
 
+layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
+Texture2D<float> SkyApTileDepth;
+
 layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
 StructuredBuffer<AerialPerspectiveLight> SkyApLights;
 

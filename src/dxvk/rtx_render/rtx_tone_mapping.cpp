@@ -29,6 +29,8 @@
 #include "rtx/pass/tonemap/tonemapping.h"
 #include "rtx_fork_hooks.h"
 #include "rtx_color_grade.h"
+#include "rtx_fork_game_state.h"
+#include "rtx_numos_weather.h"
 #include "../../util/util_global_time.h"
 
 #include <rtx_shaders/tonemapping_apply_tonemapping.h>
@@ -658,6 +660,19 @@ namespace dxvk {
     return std::clamp(hdrPaperWhiteNits(), 80.0f, 1000.0f) / hdrUiNitsClamped();
   }
 
+  float DxvkToneMapping::effectiveExposureBias() {
+    float bias = exposureBias();
+    std::string text;
+    if (NumosWeather::gameSky() && fork_game_state::GameStateStore::get().tryGet("__sky.exposureBias", text)) {
+      char* end = nullptr;
+      const float game = std::strtof(text.c_str(), &end);
+      if (end != text.c_str() && std::isfinite(game)) {
+        bias += std::clamp(game, -8.0f, 8.0f);
+      }
+    }
+    return bias;
+  }
+
   DxvkToneMapping::DxvkToneMapping(DxvkDevice* device)
   : CommonDeviceObject(device), m_vkd(device->vkd()) { }
 
@@ -716,7 +731,7 @@ namespace dxvk {
     pushArgs.performSRGBConversion = performSRGBConversion;
     pushArgs.enableAutoExposure    = autoExposureEnabled;
     // / P: the image is pre-exposed (rtx_pre_exposure.h); the exposure texture stays physical.
-    pushArgs.exposureFactor        = exp2f(exposureBias()) * PreExposure::inverse(); // ev100
+    pushArgs.exposureFactor        = exp2f(effectiveExposureBias()) * PreExposure::inverse(); // ev100
     pushArgs.tonemapPeak           = tonemapPeak();
     pushArgs.hdrOutput             = hdrOutputActive() ? 1u : 0u;
     pushArgs.tonemapPrimaries      = static_cast<uint32_t>(primaries());
@@ -778,7 +793,7 @@ namespace dxvk {
     // Prepare shader arguments
     FastToneMappingArgs pushArgs = {};
     pushArgs.enableAutoExposure = autoExposureEnabled;
-    pushArgs.exposureFactor = exp2f(exposureBias()) * PreExposure::inverse(); // ev100, / P
+    pushArgs.exposureFactor = exp2f(effectiveExposureBias()) * PreExposure::inverse(); // ev100, / P
     pushArgs.tonemapPrimaries = static_cast<uint32_t>(primaries());
     pushArgs.grade = gradeArgs(ctx);
 
@@ -804,7 +819,7 @@ namespace dxvk {
     // Prepare shader arguments
     FastToneMappingArgs pushArgs = {};
     pushArgs.enableAutoExposure = autoExposureEnabled;
-    pushArgs.exposureFactor = exp2f(exposureBias()) * PreExposure::inverse(); // ev100, / P
+    pushArgs.exposureFactor = exp2f(effectiveExposureBias()) * PreExposure::inverse(); // ev100, / P
     pushArgs.tonemapPrimaries = static_cast<uint32_t>(primaries());
     pushArgs.grade = gradeArgs(ctx);
     // Highlight recovery (inverse-tonemap only path)

@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-04: `__sky.exposureBias` (`SetGameValue`): an exposure bias in stops from the
+  game's own light level, added to `rtx.tonemap.exposureBias` while `rtx.weather.gameSky`
+  is on. No interface change. See `docs/RemixSkyAPI.md`.
+- 2026-12-04: `__sky.settings` (`SetGameValue`): a game reports NUMOS settings from its own
+  live weather (`"key=value;..."`), laid over the weather presets while
+  `rtx.weather.gameSky` is on. No interface change. See `docs/RemixSkyAPI.md`,
+  "Live sky settings from the game".
 - 2026-12-04: the `__sky.lightningStrike` and `__sky.lightningFromGame` game
   values (`SetGameValue`). No struct, slot or version change. A new
   `__sky.lightningStrike` value triggers one lightning strike, at an optional
