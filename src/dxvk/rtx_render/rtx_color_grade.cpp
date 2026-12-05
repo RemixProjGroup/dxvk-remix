@@ -11,6 +11,7 @@
 
 #include "imgui/imgui.h"
 #include "rtx_imgui.h"
+#include "rtx_fork_game_state.h"
 #include "../../util/util_env.h"
 #include "../../util/util_string.h"
 #include "../../util/log/log.h"
@@ -361,8 +362,38 @@ namespace dxvk {
     }
     s.lastFrameId = frameId;
     followOptionLocked(s);
-    s.frame = color_grade::toGpu(s.blend.step(targetLocked(s), deltaSeconds));
+    const color_grade::Params stepped = s.blend.step(targetLocked(s), deltaSeconds);
+    s.frame = color_grade::toGpu(gameGrade() ? color_grade::withGameGrade(stepped, gameGradeValues()) : stepped);
     return s.frame;
+  }
+
+  color_grade::GameGrade ColorGrade::gameGradeValues() {
+    auto& store = fork_game_state::GameStateStore::get();
+    color_grade::GameGrade g;
+    std::string text;
+    const auto readFloats = [&](const char* key, float* out, int count) {
+      if (!store.tryGet(key, text)) {
+        return false;
+      }
+      std::istringstream in(text);
+      float v[4] = {};
+      for (int i = 0; i < count; ++i) {
+        if (!(in >> v[i]) || !std::isfinite(v[i])) {
+          return false;
+        }
+      }
+      std::copy(v, v + count, out);
+      return true;
+    };
+    readFloats("__grade.saturation", &g.saturation, 1);
+    readFloats("__grade.contrast", &g.contrast, 1);
+    readFloats("__grade.brightness", &g.brightness, 1);
+    float tint[4];
+    if (readFloats("__grade.tint", tint, 4)) {
+      g.tint = { tint[0], tint[1], tint[2] };
+      g.tintAmount = tint[3];
+    }
+    return g;
   }
 
   bool ColorGrade::setPreset(const std::string& name, float blendSeconds) {
@@ -456,6 +487,15 @@ namespace dxvk {
 
     const std::string selected = gradePreset();
     Preset* edited = findLocked(s, selected);
+
+    RemixGui::Checkbox("Apply the Game's Grade", &gameGradeObject());
+    RemixGui::SetTooltipToLastWidgetOnHover(
+      "Applies the grade a game sets through the __grade.* game values on top of the preset (rtx.tonemap.gameGrade).");
+    if (gameGrade()) {
+      const color_grade::GameGrade g = gameGradeValues();
+      ImGui::TextDisabled("  Game grade: saturation %.2f, contrast %.2f, brightness %.2f, tint %.2f %.2f %.2f x %.2f",
+                          g.saturation, g.contrast, g.brightness, g.tint[0], g.tint[1], g.tint[2], g.tintAmount);
+    }
 
     if (ImGui::BeginCombo("Grade Preset", selected.c_str())) {
       for (const Preset& p : s.presets) {

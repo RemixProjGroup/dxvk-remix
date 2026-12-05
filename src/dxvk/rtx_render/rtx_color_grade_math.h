@@ -173,6 +173,48 @@ namespace color_grade {
     float m_elapsed = 0.0f;
   };
 
+  // A game's own grade on top of the preset (the __grade.* game values, documentation/RemixGradeAPI.md):
+  // brightness scales the balance, saturation and contrast multiply the preset's, and the tint pulls the
+  // color toward its luminance times the tint color by tintAmount, ahead of the preset's matrix.
+  struct GameGrade {
+    float saturation = 1.0f;
+    float contrast   = 1.0f;
+    float brightness = 1.0f;
+    Vec3  tint       { 1.0f, 1.0f, 1.0f };
+    float tintAmount = 0.0f;
+  };
+
+  // Returns the preset's parameters with the game's grade folded in, clamped to the ranges.
+  // The neutral GameGrade leaves the parameters unchanged.
+  inline Params withGameGrade(const Params& p, const GameGrade& g) {
+    Params r = p;
+    const float brightness = std::isfinite(g.brightness) ? std::max(g.brightness, 0.0f) : 1.0f;
+    for (float& v : r.balance) {
+      v *= brightness;
+    }
+    r.saturation *= std::isfinite(g.saturation) ? g.saturation : 1.0f;
+    r.contrast *= std::isfinite(g.contrast) ? g.contrast : 1.0f;
+    const float a = std::isfinite(g.tintAmount) ? std::clamp(g.tintAmount, 0.0f, 1.0f) : 0.0f;
+    if (a > 0.0f) {
+      // tint = (1 - a) * I + a * (tint column times the luminance row), applied before the preset's matrix.
+      Mat3 tint {};
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          const float t = std::isfinite(g.tint[i]) ? std::max(g.tint[i], 0.0f) : 1.0f;
+          tint[i][j] = (i == j ? 1.0f - a : 0.0f) + a * t * kLuminance[j];
+        }
+      }
+      Mat3 m {};
+      for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+          m[i][j] = p.matrix[i][0] * tint[0][j] + p.matrix[i][1] * tint[1][j] + p.matrix[i][2] * tint[2][j];
+        }
+      }
+      r.matrix = m;
+    }
+    return clamped(r);
+  }
+
   // The constants the tone map shaders read: the matrix, balance and saturation folded into one matrix (rows),
   // the contrast, and the tone curve's anchor and shoulder. With balance 1 and saturation 1 the folded matrix is
   // exactly `matrix`.

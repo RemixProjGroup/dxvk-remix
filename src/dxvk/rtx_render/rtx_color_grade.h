@@ -38,6 +38,10 @@ namespace dxvk {
     RTX_OPTION("rtx.tonemap", float, gradeBlendSeconds, 0.0f,
                "How long the grade takes to blend to a newly picked rtx.tonemap.gradePreset, in seconds. 0 = at once. "
                "Remix API calls give their own blend time.");
+    RTX_OPTION("rtx.tonemap", bool, gameGrade, false,
+               "Applies the grade a game sets through the __grade.* game values (saturation, contrast, brightness, tint; "
+               "documentation/RemixGradeAPI.md) on top of the grade preset, every frame. Turn it on for a game whose plugin "
+               "publishes its own color grading (for example the weather's and location's look). Off, the game values are ignored.");
     RTX_OPTION("rtx.tonemap", std::string, gradePresetDirectory, std::string("rtx-remix/colorgrade"),
                "Folder of the color grade preset files (<name>.conf), relative to the game's folder unless absolute.");
 
@@ -50,6 +54,8 @@ namespace dxvk {
     static void setGrade(const color_grade::Params& params, float blendSeconds);
     static bool mixPresets(const std::string& nameA, const std::string& nameB, float weight);
     static color_grade::Params current();
+    // The game's grade from the __grade.* game values; neutral for keys that are not set or do not parse.
+    static color_grade::GameGrade gameGradeValues();
 
     enum class SaveResult { Saved, InvalidName, WriteFailed };
     static SaveResult savePreset(const std::string& name, const color_grade::Params& params);

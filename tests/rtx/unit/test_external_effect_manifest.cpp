@@ -185,6 +185,46 @@ void main() {}
 )", "cannot be empty", "An empty item entry was accepted.");
   }
 
+  void testGameValueBinding() {
+    dxvk::RtxExternalEffectManifest manifest;
+    std::string error;
+    require(parse(R"(
+//! remixfx effect.id = game_values
+//! remixfx param.strength = float 0 [0..2]
+//! remixfx param.strength.gameValue = __test.fx.strength
+//! remixfx param.tint = color3 1 1 1
+//! remixfx param.tint.gameValue = __test.fx.tint
+//! remixfx param.mode = int 0 [0..3]
+//! remixfx param.mode.gameValue = __test.fx.mode
+)", manifest, error), error.c_str());
+    require(manifest.parameters[0].gameValue == "__test.fx.strength", "A game value key was not parsed.");
+
+    float values[3] = { -1.0f, -1.0f, -1.0f };
+    require(dxvk::parseRtxExternalEffectGameValue("0.75", manifest.parameters[0], values), "A scalar game value was rejected.");
+    require(values[0] == 0.75f, "A scalar game value was not read.");
+    require(dxvk::parseRtxExternalEffectGameValue("5", manifest.parameters[0], values), "An out-of-range game value was rejected.");
+    require(values[0] == 2.0f, "A game value was not clamped to the range.");
+    require(dxvk::parseRtxExternalEffectGameValue("0.5 0.25 2", manifest.parameters[1], values), "A colour game value was rejected.");
+    require(values[0] == 0.5f && values[1] == 0.25f && values[2] == 1.0f, "A colour game value was not read per component.");
+    require(dxvk::parseRtxExternalEffectGameValue("0.5", manifest.parameters[1], values), "A broadcast game value was rejected.");
+    require(values[2] == 0.5f, "A single number was not applied to every component.");
+    require(dxvk::parseRtxExternalEffectGameValue("2.6", manifest.parameters[2], values), "An int game value was rejected.");
+    require(values[0] == 3.0f, "An int game value was not rounded.");
+
+    values[0] = 9.0f;
+    require(!dxvk::parseRtxExternalEffectGameValue("", manifest.parameters[0], values), "An empty game value was accepted.");
+    require(!dxvk::parseRtxExternalEffectGameValue("0.5 0.5", manifest.parameters[1], values), "A short colour game value was accepted.");
+    require(!dxvk::parseRtxExternalEffectGameValue("abc", manifest.parameters[0], values), "Text was accepted as a game value.");
+    require(!dxvk::parseRtxExternalEffectGameValue("nan", manifest.parameters[0], values), "A non-finite game value was accepted.");
+    require(values[0] == 9.0f, "A rejected game value changed the output.");
+
+    requireRejected(R"(
+//! remixfx effect.id = game_value_spaces
+//! remixfx param.strength = float 0 [0..1]
+//! remixfx param.strength.gameValue = two keys
+)", "one key", "A game value key with a space was accepted.");
+  }
+
   // An annotation whose parameter does not exist is a typo in one of two ids,
   // and skipping it silently leaves an unlabelled widget and no explanation.
   void testRejectsOrphanAnnotations() {
@@ -674,6 +714,7 @@ int main(int argc, char** argv) {
     testUnknownDirectivesWarnAndSkip();
     testStickyCategory();
     testItemsValidation();
+    testGameValueBinding();
     testRejectsOrphanAnnotations();
     testRejectsMalformedRanges();
     testBoolAndIntDefaults();

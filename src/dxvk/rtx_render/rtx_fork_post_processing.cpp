@@ -348,9 +348,13 @@ namespace dxvk {
     // conversion always run, because skipping either would change the output format.
     const bool optionalEffectsEnabled = ctx->getCommonObjects()->metaPostFx().enable();
 
+    if (!optionalEffectsEnabled) {
+      RtxExternalEffects::instance().noteBlockedByPostFx();
+    }
+
     for (const EffectEntry& entry : resolvedOrder()) {
       if (entry.external) {
-        if (optionalEffectsEnabled) {
+        if (optionalEffectsEnabled || RtxExternalEffects::instance().runsWithPostFxOff(entry.externalId)) {
           RtxExternalEffects::instance().dispatch(ctx, rtOutput, entry.externalId);
         }
         continue;

@@ -54,6 +54,24 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### RemixFx parameters follow game values
+A RemixFx effect can now bind a parameter to a game value: `param.<id>.gameValue = <key>` in the effect file, and while a plugin sets that key with `SetGameValue`, its value replaces the parameter (clamped to the declared range; the panel shows it greyed out). Post effects had no input from the game, so a game's own screen effects (an explosion's flash and radial blur, damage blur and tint) could only be tuned by hand. The game specifics stay in the effect file and the plugin; the runtime only reads the key the file names. The log names each effect switch, each parameter that starts following its game value, and, once, why an enabled effect does not run (post effects off, no passes).
+- Options: none (an effect-file directive).
+- Commits: the commit that adds this entry.
+- Docs: [RemixFx.md](RemixFx.md#binding-a-parameter-to-a-game-value)
+
+### A game's grade on top of the color grade
+A game integration can hand its own color grading (a weather's or a location's look) to the tone mapper's grade through the `__grade.saturation`, `__grade.contrast`, `__grade.brightness` and `__grade.tint` game values, applied on top of whatever grade shows, every frame. `SetColorGrade` replaces the grade, which would override the user's preset; the game grade combines with it.
+- Options: added `rtx.tonemap.gameGrade` (default off), a checkbox next to the grade preset. Preset-independent: it changes the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixGradeAPI.md](../documentation/RemixGradeAPI.md)
+
+### Game-driven RemixFx effects run on every preset
+The Medium and Low graphics presets turn `rtx.postfx.enable` off, which also skipped every external effect, including effects that stand in for a game's own screen effects (an explosion's flash). With the new option, an enabled effect that follows a game value the game currently sets runs even while post effects are off; the other optional effects still follow `rtx.postfx.enable`.
+- Options: added `rtx.postfx.external.runGameDrivenWithPostFxOff` (default off), a checkbox in External Effect Files. Preset-independent: it is about which effects a game needs, not a quality trade.
+- Commits: the commit that adds this entry.
+- Docs: [RemixFx.md](RemixFx.md#binding-a-parameter-to-a-game-value)
+
 ### Frame generation on the D3D11 host path
 DLSS Frame Generation and FSR Frame Generation now work for D3D11 hosts, which presented only through a normal presenter, so selecting frame generation in the menu did nothing there and the status said the D3D11 swap chain cannot present generated frames. The D3D11 swapchain that presents Remix's output switches to the DLSS or FSR frame generation presenter when that type is selected and supported, and back when it is turned off; it presents without V-Sync while frame generation runs, keeps the Reflex present markers on the submission queue as the D3D9 path does, and presents normally if the frame generation presenter fails to start. A frame generation presenter that cannot start or cannot recreate its swap chain reports that error in the frame generation status, and the D3D11 swap chain drains and releases the FSR presenter before it idles the device at shutdown, as the D3D9 one does.
 - Options: none. `rtx.frameGenerationType` now also applies to D3D11 hosts.

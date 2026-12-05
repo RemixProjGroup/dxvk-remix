@@ -134,7 +134,40 @@ namespace {
   }
 }
 
+namespace {
+  void checkGameGrade() {
+    const Params base = warmAmber();
+    check(withGameGrade(base, GameGrade {}) == clamped(base), "the neutral game grade leaves the preset unchanged");
+
+    GameGrade g;
+    g.saturation = 0.5f;
+    g.contrast = 2.0f;
+    g.brightness = 1.5f;
+    const Params r = withGameGrade(Params {}, g);
+    check(r.saturation == 0.5f && r.contrast == 2.0f, "the game's saturation and contrast multiply the preset's");
+    check(r.balance[0] == 1.5f && r.balance[1] == 1.5f && r.balance[2] == 1.5f, "brightness scales the balance");
+
+    // A full tint maps any color to its luminance times the tint color.
+    GameGrade t;
+    t.tint = { 1.0f, 0.5f, 0.25f };
+    t.tintAmount = 1.0f;
+    const Params tinted = withGameGrade(Params {}, t);
+    const Vec3 c { 0.2f, 0.6f, 0.9f };
+    const float lum = kLuminance[0] * c[0] + kLuminance[1] * c[1] + kLuminance[2] * c[2];
+    for (int i = 0; i < 3; ++i) {
+      const float out = tinted.matrix[i][0] * c[0] + tinted.matrix[i][1] * c[1] + tinted.matrix[i][2] * c[2];
+      check(std::fabs(out - lum * t.tint[i]) < 1e-5f, "a full tint gives the luminance times the tint");
+    }
+
+    GameGrade bad;
+    bad.saturation = NAN;
+    bad.tintAmount = NAN;
+    check(withGameGrade(Params {}, bad) == Params {}, "non-finite game values are ignored");
+  }
+}
+
 int main() {
+  checkGameGrade();
   // Built-ins: the folded constants are bit for bit the reference matrices, with no contrast.
   const auto& presets = builtIns();
   check(presets.size() == 3, "three built-in presets");

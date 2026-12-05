@@ -451,6 +451,38 @@ namespace dxvk {
     }
   }
 
+  bool parseRtxExternalEffectGameValue(
+    const std::string& text,
+    const RtxExternalEffectParameter& parameter,
+    float* out) {
+    const std::vector<std::string> tokens = splitTokens(text);
+    if (tokens.size() != 1 && tokens.size() != parameter.valueCount) {
+      return false;
+    }
+
+    float parsed[4] = {};
+    for (size_t i = 0; i < tokens.size() && i < 4; i++) {
+      char* end = nullptr;
+      parsed[i] = std::strtof(tokens[i].c_str(), &end);
+      if (end == tokens[i].c_str() || *end != '\0' || !std::isfinite(parsed[i])) {
+        return false;
+      }
+    }
+
+    const bool rounded = parameter.type == RtxExternalEffectParameterType::Int
+                      || parameter.type == RtxExternalEffectParameterType::Bool;
+    for (uint32_t i = 0; i < parameter.valueCount; i++) {
+      float value = parsed[tokens.size() == 1 ? 0 : i];
+      if (parameter.type == RtxExternalEffectParameterType::Bool) {
+        value = value >= 0.5f ? 1.0f : 0.0f;
+      } else if (rounded) {
+        value = std::round(value);
+      }
+      out[i] = std::clamp(value, parameter.minValues[i], parameter.maxValues[i]);
+    }
+    return true;
+  }
+
   bool isValidRtxExternalEffectId(const std::string& value) {
     if (value.empty()) {
       return false;
@@ -720,7 +752,7 @@ namespace dxvk {
       if (group == "param" && keyParts.size() == 3) {
         const std::string field = toLower(keyParts[2]);
         const auto index = parameterIndices.find(keyParts[1]);
-        if (field != "label" && field != "tooltip" && field != "items") {
+        if (field != "label" && field != "tooltip" && field != "items" && field != "gamevalue") {
           manifest.warnings.push_back(location + "unknown directive '" + key + "'; ignored");
           continue;
         }
@@ -742,6 +774,15 @@ namespace dxvk {
         }
         if (field == "tooltip") {
           parameter.tooltip = value;
+          continue;
+        }
+        if (field == "gamevalue") {
+          // A key is one token: GameStateStore keys are dotted names such as '__game.fx.blur'.
+          if (value.empty() || splitTokens(value).size() != 1) {
+            error = location + "gameValue must be one key with no spaces";
+            return false;
+          }
+          parameter.gameValue = value;
           continue;
         }
 
