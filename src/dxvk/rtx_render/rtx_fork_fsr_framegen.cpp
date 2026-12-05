@@ -786,8 +786,8 @@ namespace dxvk {
     }
     m_proxyActive = true;
 
-    // The views of the real swapchain images are replaced by views of the proxy's images. The D3D9 swapchain
-    // wraps them right after the presenter is created or recreated.
+    // The views of the real swapchain images are replaced by views of the proxy's images. The D3D9 and D3D11
+    // swapchains wrap them right after the presenter is created or recreated.
     for (auto& img : m_images) {
       m_vkd->vkDestroyImageView(m_vkd->device(), img.view, nullptr);
     }
@@ -944,7 +944,7 @@ namespace dxvk {
     }
     m_cachedDesc = desc;
 
-    // The D3D9 swapchain wraps the presenter's images right after this call, so the proxy has to exist by then.
+    // The D3D9 and D3D11 swapchains wrap the presenter's images right after this call, so the proxy has to exist by then.
     if (!m_disableForSession) {
       createProxy();
     }
