@@ -54,6 +54,16 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### First hit Auto traces on NVIDIA GPUs without measuring
+Auto no longer runs its raster measuring windows on NVIDIA GPUs, where it already started on Trace and Trace measured cheaper. One user's GPU hung inside the raster first hit draw at the start of a 5-minute re-measurement (device lost, VK_EXT_device_fault instruction pointer fault). The raster path still runs when `rtx.ptPerformance.firstHit` is set to Raster, and other vendors still measure.
+- Options: the meaning of `rtx.ptPerformance.firstHit = 2` (Auto) changes on NVIDIA GPUs; no option added or flipped.
+- Commits: the commit that adds this entry.
+
+### Fix: the raster first hit's shaders are part of the prewarm
+With Path Tracing: Performance and First Hit on Auto, NVIDIA GPUs prewarmed only the traced path, so the first frame of Auto's raster measurement waited for a shader compile (7.3 s in one session). The startup prewarm now covers the visibility buffer kernels whenever First Hit can pick raster.
+- Options: none. Preset-independent: it follows the mode the presets already set.
+- Commits: the commit that adds this entry.
+
 ### Fix: game render targets stayed in VRAM after every pause-menu opening
 The D3D9 frontend's queue of draw-call states kept a full copy of each draw it passed on, because `DrawCallState` has copy operations and no move operations, so `std::move` out of the ring copied. Each slot held its draw's textures and buffers until the ring of 6144 slots wrapped around to it, which takes thousands of frames when an API host sends most draws through the Remix API. The game's screen-sized and half-sized menu render targets that a draw had sampled (16 MiB and 4 MiB each at 2560x1600, 63 MiB at 7680x2160) therefore stayed alive after the game released them, one set per pause-menu opening. The queue's consumer now clears the slot it pops.
 - Options: none.

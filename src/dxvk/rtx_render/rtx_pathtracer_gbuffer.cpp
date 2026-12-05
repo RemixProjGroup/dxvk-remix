@@ -966,8 +966,8 @@ namespace dxvk {
         // above already request these (they warm every level of the configured feature set); this adds the Full PSR
         // Prepare kernel with portals configured and follows the table when entries are added.
         prewarmGbufferVariantTable(nrcEnabled, CompositePass::enableStochasticAlphaBlend(), wboitEnabled);
-        // The raster first hit kernels, when the option is set at startup.
-        if (PtPerformance::firstHitRaster() && wboitEnabled && !nrcEnabled) {
+        // The raster first hit kernels, which Auto can bind in any frame.
+        if (PtPerformance::firstHitMayRaster() && wboitEnabled && !nrcEnabled) {
           prewarmGbufferVisibilityComputeShaders(CompositePass::enableStochasticAlphaBlend());
         }
         break;

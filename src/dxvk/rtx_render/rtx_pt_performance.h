@@ -58,11 +58,11 @@ namespace dxvk {
     RTX_OPTION("rtx.ptPerformance", PtPerformanceFirstHit, firstHit, PtPerformanceFirstHit::Auto,
                "How performance mode finds the first surface of each camera ray. 0: Trace, camera rays are traced. 1: Raster, the "
                "scene is rasterized into a visibility buffer and the G-buffer pass evaluates the materials of the "
-               "surfaces it holds, so surfaces look the same. 2: Auto, which measures the GPU time of both for about "
-               "two seconds and keeps the cheaper one. It measures again after performance mode or Auto is turned on, after the "
-               "render resolution changes and every five minutes, and then switches only to a path at least 10% "
-               "cheaper. Until a measurement decides, and without GPU timestamps, Auto traces on NVIDIA GPUs and "
-               "rasterizes on others. Pixels the visibility buffer "
+               "surfaces it holds, so surfaces look the same. 2: Auto, which traces on NVIDIA GPUs. On other GPUs it "
+               "measures the GPU time of both for about two seconds and keeps the cheaper one. It measures again after "
+               "performance mode or Auto is turned on, after the render resolution changes and every five minutes, and "
+               "then switches only to a path at least 10% cheaper. Until a measurement decides, and without GPU "
+               "timestamps, it rasterizes. Pixels the visibility buffer "
                "cannot settle, and everything past the first surface (glass, mirrors, portals, decals), trace rays in "
                "every mode. Alpha-tested edges can differ slightly from traced ones, because the rasterized alpha test "
                "takes its texture level from screen space derivatives.");
@@ -278,6 +278,12 @@ namespace dxvk {
       case PtPerformanceFirstHit::Raster: return true;
       default: return s_autoPicksRaster;
       }
+    }
+
+    // Returns true while firstHitRaster can return true without an option change.
+    // Auto switches paths to measure them, so shader prewarming must not follow its current pick.
+    static bool firstHitMayRaster() {
+      return active() && firstHit() != PtPerformanceFirstHit::Trace;
     }
 
     // The path Auto runs, written only at frame begin so every pass of a frame sees the same path.
