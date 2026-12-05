@@ -46,6 +46,10 @@ struct OpaqueMaterialArgs {
   float legacySpecularLevel = 1.f;
   float legacyFresnelGrazing = 1.f;
   // NV-DXVK end
+  uint grazingFollowsBaseReflectivity = 0;
+  uint pad0 = 0;
+  uint pad1 = 0;
+  uint pad2 = 0;
 };
 
 struct TranslucentMaterialArgs {
@@ -109,6 +113,11 @@ struct OpaqueMaterialOptions {
              "The thin-film layer's thickness in nanometers for the opaque material when the thin-film override is enabled.\n"
              "Should be any value larger than 0, typically within the wavelength of light, but must be less than or equal to OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS (" STRINGIFY(OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS) " nm).\n"
              "Should only be used for debugging or development.");
+  RTX_OPTION("rtx.opaqueMaterial", bool, grazingFollowsBaseReflectivity, false,
+             "Scales the grazing-angle Fresnel reflectance of opaque materials by their base reflectivity (F0): 1 at the standard non-metal F0 of 0.04 and above, proportionally less below it, and none at an F0 of zero.\n"
+             "Without it every non-metal reflects its surroundings fully at grazing angles whatever its F0, so a dark rough ground seen from standing height gets a grey sky sheen even when the content gives it almost no specular.\n"
+             "Materials with an F0 of 0.04 or more, and metals with a bright base color, are unchanged. Near-black metals lose part of their grazing reflection.\n"
+             "Also applies to the specular albedo given to the denoisers. Leave rtx.legacyMaterial.fresnelGrazing at 1 when this is on, as both multiply.");
 
 public:
   static void fillShaderParams(OpaqueMaterialArgs& args) {
@@ -127,6 +136,7 @@ public:
     args.enableThinFilmOverride = enableThinFilmOverride();
     // Note: GPU expects the thin film thickness override to be normalized on the maximum range.
     args.thinFilmNormalizedThicknessOverride = std::clamp(thinFilmThicknessOverride() / OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS, 0.0f, 1.0f);
+    args.grazingFollowsBaseReflectivity = grazingFollowsBaseReflectivity();
   }
 };
 

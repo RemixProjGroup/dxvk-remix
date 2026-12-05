@@ -700,7 +700,8 @@ vec3 evalThinFilmFresnel(
 // Schlick's approximation for Fresnel reflectance, not a perfect match to our material model, but works better
 // than only using base reflectivity. Additionally, the normal should be the shading normal used in lighting.
 // [Ray Tracing Gems, Chapter 32]
-float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal)
+// The grazing reflectance (f90) scales the part of the albedo that does not follow the base reflectivity.
+float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal, in float grazingReflectance)
 {
   outputDirectionDotNormal = abs(outputDirectionDotNormal);
 
@@ -725,10 +726,27 @@ float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotrop
   float bias = dot(mul(M1, X.xy), Y.xy) * rcp(dot(mul(M2, X.xyw), Y.xyw));
   float scale = dot(mul(M3, X.xy), Y.xy) * rcp(dot(mul(M4, X.xzw), Y.xyw));
 
-  // This is a hack for specular reflectance of 0
-  bias *= saturate(baseReflectivity.g * 50);
+  bias *= grazingReflectance;
 
   return mad(baseReflectivity, max(0, scale), max(0, bias));
+}
+
+// The grazing reflectance (f90) for a base reflectivity when the grazing reflection follows it: 1 at
+// GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE times the opacity and above, proportional below. The opacity
+// is in the rule because the stored base reflectivity is already multiplied by it.
+float calcGrazingReflectanceFromBaseReflectivity(float3 baseReflectivity, float opacity)
+{
+  const float maxBaseReflectivity = max(baseReflectivity.r, max(baseReflectivity.g, baseReflectivity.b));
+  return saturate(maxBaseReflectivity / max(GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE * opacity, 1e-6f));
+}
+
+// The grazing reflectance the denoiser specular albedo guide uses: the legacy ramp that reaches 1 at an F0 of
+// 0.02 in its green channel, or the base-reflectivity rule when rtx.opaqueMaterial.grazingFollowsBaseReflectivity is on.
+float calcSpecularAlbedoGrazingReflectance(float3 baseReflectivity, bool grazingFollowsBaseReflectivity)
+{
+  return grazingFollowsBaseReflectivity ?
+    calcGrazingReflectanceFromBaseReflectivity(baseReflectivity, 1.0f) :
+    saturate(baseReflectivity.g * 50);
 }
 
 // Blends two normal vectors (which need not be normalized) together

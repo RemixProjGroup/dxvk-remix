@@ -617,7 +617,8 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     // can be re-derived since virtual normals are oriented with respect to the camera.
     const float primaryNormalDotViewDirection = dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
     primarySpecularAlbedo = evalSpecularAlbedoGGXSchlick(
-      primaryBaseReflectivity, calcRoughness(primaryPerceptualRoughness), primaryNormalDotViewDirection);
+      primaryBaseReflectivity, calcRoughness(primaryPerceptualRoughness), primaryNormalDotViewDirection,
+      calcSpecularAlbedoGrazingReflectance(primaryBaseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
   }
 
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
@@ -757,7 +758,8 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   // can be re-derived since virtual normals are oriented with respect to the camera.
   const float secondaryNormalDotViewDirection = dot(secondaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
   const vec3 secondarySpecularAlbedo = evalSpecularAlbedoGGXSchlick(
-    secondaryBaseReflectivity, calcRoughness(secondaryPerceptualRoughness), secondaryNormalDotViewDirection);
+    secondaryBaseReflectivity, calcRoughness(secondaryPerceptualRoughness), secondaryNormalDotViewDirection,
+    calcSpecularAlbedoGrazingReflectance(secondaryBaseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData1.SecondarySpecularAlbedo[pixelCoordinate].xyz = secondarySpecularAlbedo;
 
