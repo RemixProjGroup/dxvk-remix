@@ -48,6 +48,9 @@ namespace dxvk {
     // Combo labels from 'param.<id>.items', valid only on an int parameter.
     // The parser guarantees one entry per representable value.
     std::vector<std::string> items;
+    // Game value key from 'param.<id>.gameValue'. While a plugin has set this key
+    // (remixapi_SetGameValue), its value replaces the user's for the frame. Empty when unbound.
+    std::string gameValue;
     RtxExternalEffectParameterType type = RtxExternalEffectParameterType::Float;
     uint32_t valueOffset = 0;
     uint32_t valueCount = 1;
@@ -145,6 +148,15 @@ namespace dxvk {
     std::string& error);
 
   bool isValidRtxExternalEffectId(const std::string& value);
+
+  // Reads a game value bound with 'param.<id>.gameValue' into the parameter's components:
+  // whitespace-separated numbers, one per component, or a single number for every component.
+  // Each component is clamped to the parameter's range, and int and bool components are rounded.
+  // Returns false and leaves out untouched when the text is not such a list of finite numbers.
+  bool parseRtxExternalEffectGameValue(
+    const std::string& text,
+    const RtxExternalEffectParameter& parameter,
+    float* out);
 
   // Accepts C identifiers only. The parser also uses it for texture, pass and entry point names.
   // Parameter ids are dotted key prefixes ('param.<id>.label'), so they cannot contain '.'.

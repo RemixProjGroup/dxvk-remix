@@ -56,6 +56,11 @@ namespace dxvk {
 
     std::vector<RtxExternalEffectInfo> effectInfos() const;
     bool hasEffect(const std::string& id) const;
+    // Logs once that enabled effects are skipped because rtx.postfx.enable is off.
+    void noteBlockedByPostFx();
+    // True for an enabled effect that follows a game value the game sets, while
+    // rtx.postfx.external.runGameDrivenWithPostFxOff is on.
+    bool runsWithPostFxOff(const std::string& id) const;
     bool setEffectEnabled(const std::string& id, bool enabled);
 
     bool getParameter(
@@ -152,6 +157,12 @@ namespace dxvk {
       // and is cleared by the dispatch that consumes it.
       bool historyInvalid = true;
       std::array<float, kMaxParameterValues> values = {};
+      // The game values of the last dispatch ('param.<id>.gameValue'), and per parameter
+      // whether its key was set. The user's values stay in 'values'.
+      std::array<float, kMaxParameterValues> gameValues = {};
+      std::vector<uint8_t> gameValueLive;
+      // Set once the 'enabled but not running' reason has been logged.
+      bool skipLogged = false;
       bool enabled = false;
       std::string status;
     };
@@ -235,6 +246,10 @@ namespace dxvk {
     static bool applyEnabledState(Effect& effect, const std::unordered_map<std::string, std::string>& states);
     // Applies the effect's entries from the parsed effectParameterValues, clamped to each parameter's bounds.
     static void applyParameterValues(Effect& effect, const std::unordered_map<std::string, std::string>& values);
+    // Replaces the components of every parameter whose game value is set (GameStateStore).
+    // True when a parameter of the effect is bound to a game value that is set.
+    static bool isGameDriven(const Effect& effect);
+    static void applyGameValues(Effect& effect, float* values);
     // Moves persistent textures from the replaced effect into the new one.
     // Scratch is refilled by the next frame, and file textures are re-uploaded to pick up edits.
     void carryTexturesAcrossReload(Effect& effect, Effect* previous) const;
@@ -274,6 +289,7 @@ namespace dxvk {
     // Guards the prefix the watch callback filters on.
     // The FileWatch subscription also covers mod asset directories, so the prefix
     // keeps streamed game textures from triggering shader rebuilds.
+    bool m_postFxOffLogged = false;
     mutable std::mutex m_watchRootMutex;
     std::wstring m_watchRoot;
 
@@ -283,6 +299,11 @@ namespace dxvk {
                "Directory searched recursively for .remixfx.slang effects. Relative paths are resolved from the game executable.");
     RTX_OPTION("rtx.postfx.external", std::string, slangCompilerPath, std::string(""),
                "Optional path to slangc.exe for compiling external effects. When empty, Remix searches beside the runtime and game executable.");
+    RTX_OPTION("rtx.postfx.external", bool, runGameDrivenWithPostFxOff, false,
+               "Runs enabled external effects that follow a game value the game currently sets (param.<id>.gameValue) even "
+               "while rtx.postfx.enable is off, as the Medium and Low graphics presets set it. Turn it on for effects that "
+               "stand in for a game's own screen effects, which should not depend on the quality preset. Other effects keep "
+               "following rtx.postfx.enable.");
     RTX_OPTION("rtx.postfx.external", bool, hotReload, true,
                "Recompiles an external effect when its source, or a file it includes, is saved.");
     static void effectEnabledStatesOnChange(DxvkDevice* device);

@@ -178,12 +178,46 @@ What the parser enforces:
 | `label` | Overrides the title-cased id. Must not be empty |
 | `tooltip` | Hover text, shown unformatted - a `%` in it is safe |
 | `items` | Turns an `int` into a labelled combo, entries separated by `\|` |
+| `gameValue` | Binds the parameter to a game value key (section 4, "Binding a parameter to a game value") |
 
 `items` is valid only on an `int`, requires `step 1`, and requires exactly one
 entry per representable value - widen the range and forget the list and you get
 `items declares 3 entries but the range covers 4 values`. The list is indexed
 by the value minus the minimum, so `int 3 [0..3]` with four items starts on the
 fourth.
+
+### Binding a parameter to a game value
+
+```text
+//! remixfx param.fade = color4 1 1 1 0
+//! remixfx param.fade.gameValue = __game.fx.fade
+```
+
+`gameValue` names a key in the runtime's game-state store, the one an API
+plugin writes with `remixapi_SetGameValue` ([RemixApi.md](RemixApi.md),
+"Game-state"). While the key is set, its value replaces the parameter for every
+frame the effect runs, and the panel shows the game's value, greyed out, with
+the key under it. While it is not set, or does not parse, the user's value
+applies, so the effect still works without the plugin.
+
+The value is text: whitespace-separated numbers, one per component, or a single
+number for all of them. `"1 1 1 0.4"` sets a `color4`; `"0"` sets all four
+components of a `float4`. Each component is clamped to the declared range, and
+`int` and `bool` components are rounded as the widgets would round them. A
+value with the wrong number of components, or anything that is not a finite
+number, is ignored for that frame. The key must be one token with no spaces.
+
+This is how an effect follows the game: the plugin publishes the game's state
+under keys of its own choosing (by convention `__<game>.<subsystem>.<name>`),
+and the effect file, not the runtime, says which parameter each key drives.
+The user's stored value is never overwritten, so the effect returns to it when
+the plugin stops setting the key.
+
+Optional post effects normally follow `rtx.postfx.enable`, which the Medium and
+Low graphics presets turn off. With `rtx.postfx.external.runGameDrivenWithPostFxOff`
+on, an enabled effect that follows a game value the game currently sets runs
+anyway, so an effect that stands in for a game's own screen effect does not
+depend on the quality preset.
 
 ### Grouping with `param.category`
 
