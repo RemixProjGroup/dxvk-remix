@@ -5,7 +5,8 @@
 #
 # Usage: scripts/build-linux.sh [-f release|debug|debugoptimized] [-j jobs] [-b build-dir] [-c] [-- meson setup args]
 #   -f  flavor, default release (the --buildtype; release_build keeps its meson default)
-#   -j  ninja job count, default the number of CPUs
+#   -j  ninja job count, default from the RAM available at start: one job per 1.5 GB above 8 GB, at most 16 and
+#       the CPU count. clang-cl takes about 0.5-0.8 GB per job.
 #   -b  build dir relative to the repo root, default _Comp64Clang<Flavor>
 #   -c  wipe the build dir first
 #
@@ -19,7 +20,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 flavor=release
-jobs=$(nproc)
+jobs=
 build_dir=
 clean=false
 while getopts "f:j:b:c" opt; do
@@ -28,7 +29,7 @@ while getopts "f:j:b:c" opt; do
     j) jobs=${OPTARG} ;;
     b) build_dir=${OPTARG} ;;
     c) clean=true ;;
-    *) sed -n '5,10p' "${BASH_SOURCE[0]}"; exit 2 ;;
+    *) sed -n '5,11p' "${BASH_SOURCE[0]}"; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
@@ -40,6 +41,17 @@ case "${flavor}" in
   *) echo "Unknown flavor '${flavor}'." >&2; exit 2 ;;
 esac
 build_dir=${build_dir:-_Comp64Clang${flavor_tag}}
+
+# Available RAM rather than total RAM: a game or another build on the same machine leaves less room.
+if [[ -z "${jobs}" ]]; then
+  avail_gb=$(awk '/MemAvailable/{print int($2 / 1048576)}' /proc/meminfo)
+  jobs=$(( (avail_gb - 8) * 2 / 3 ))
+  max_jobs=$(nproc)
+  (( max_jobs > 16 )) && max_jobs=16
+  (( jobs > max_jobs )) && jobs=${max_jobs}
+  (( jobs < 1 )) && jobs=1
+  echo "Jobs: ${jobs} (auto: ${avail_gb} GB RAM available, $(nproc) CPUs)"
+fi
 
 export DXVK_XWIN_ROOT="${DXVK_XWIN_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/xwin/dxvk-remix}"
 if [[ ! -d "${DXVK_XWIN_ROOT}/crt/include" || ! -d "${DXVK_XWIN_ROOT}/sdk/include/um" ]]; then

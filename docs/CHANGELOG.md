@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-05
+
+### Linux build: job count from available RAM
+`scripts/build-linux.sh` without `-j` picks one ninja job per 1.5 GB of available RAM above 8 GB, at most 16 and the CPU count, instead of one job per CPU. One job per CPU could run a 32-thread machine out of memory beside a game, and the usual manual `-j 8` left half the CPU idle in the C++ step.
+- Options: `build-linux.sh -j` defaults to automatic.
+- Measured (Linux cross-build, 16-core / 32-thread desktop, 60 GB, C++ step only, shaders already built): 183 s at `-j 8`, 121-127 s at `-j 12`. 12 jobs took 6-9 GB of RAM.
+
 ## 2026-12-04
 
 ### Faster builds: shader cache, one linked shader object, one-pass rebuilds, job counts from the machine
