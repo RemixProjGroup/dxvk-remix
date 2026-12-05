@@ -1434,6 +1434,20 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     // (gbuffer_memory_polymorphic_surface_material_interaction.slangh) stores the result, so its decode does not
     // multiply again.
     emissiveRadiance = emissiveBlendOverrideInfluence * emissiveColor * opaqueSurfaceMaterial.emissiveIntensity * cb.preExposure;
+
+    // rtx.hostCalibration.exposureRelativeEmissiveBlends: a blended effect's brightest channel is capped at the display
+    // level for the current exposure (raytrace_args.h, emissiveBlendExposureScale), and the other channels keep their ratio
+    // to it. An over-driven orange fireball stays orange instead of the tone mapper turning it white, and effects below
+    // the cap keep their physical emission.
+    if (cb.emissiveBlendExposureScale > 0.0f && surfaceIsBlendedEmitter(surface))
+    {
+      const float cap = cb.emissiveBlendExposureScale * cb.preExposure;
+      const float peak = max(emissiveRadiance.r, max(emissiveRadiance.g, emissiveRadiance.b));
+      if (peak > cap)
+      {
+        emissiveRadiance *= cap / peak;
+      }
+    }
   }
 
   opaqueSurfaceMaterialInteraction.emissiveRadiance = emissiveRadiance;

@@ -24,6 +24,19 @@
 #include "rtx/concept/surface/surface_shared.h"
 
 // Todo: Move this all once separate Surface Materials for D3D9 compatability and normal usage are created.
+// True for a blended surface that can add light: every blend type but the multiplicative ones. These are the
+// effects a game draws on top of its lit image (fire, explosions, glows, sparks).
+bool surfaceIsBlendedEmitter(Surface surface)
+{
+  if (surface.isFullyOpaque || surface.isBlendingDisabled)
+  {
+    return false;
+  }
+
+  return uint(surface.blendType) != uint(BlendType::kMultiplicative) &&
+         uint(surface.blendType) != uint(BlendType::kDoubleMultiplicative);
+}
+
 void calcOpaqueSurfaceMaterialOpacity(
   vec3 originalAlbedo, float originalAlpha, Surface surface,
   inout float opacity, inout float emissiveBlendOverrideInfluence,
