@@ -1,3 +1,4 @@
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 
@@ -261,7 +262,11 @@ namespace dxvk {
     // XXX nvapi workaround for a lot of Unreal Engine 4 games
     if (options->customVendorId < 0 && options->customDeviceId < 0
      && options->nvapiHack && deviceProp.vendorID == uint16_t(DxvkGpuVendor::Nvidia)) {
-      Logger::info("DXGI: NvAPI workaround enabled, reporting AMD GPU");
+      // Games query the adapter description every frame, so this is logged once per process.
+      static std::atomic<bool> s_logged = { false };
+      if (!s_logged.exchange(true)) {
+        Logger::info("DXGI: NvAPI workaround enabled, reporting AMD GPU");
+      }
       deviceProp.vendorID = uint16_t(DxvkGpuVendor::Amd);
       deviceProp.deviceID = 0x67df; /* RX 480 */
     }

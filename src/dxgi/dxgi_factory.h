@@ -9,7 +9,35 @@
 #include "../dxvk/dxvk_instance.h"
 
 namespace dxvk {
-    
+
+  class DxgiFactory;
+
+  // NV-DXVK start: Vulkan interop for DXVK-NVAPI (see IDXGIVkInteropFactory)
+  class DxgiVkFactory : public IDXGIVkInteropFactory {
+
+  public:
+
+    DxgiVkFactory(DxgiFactory* pFactory);
+
+    ULONG STDMETHODCALLTYPE AddRef();
+
+    ULONG STDMETHODCALLTYPE Release();
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(
+            REFIID                  riid,
+            void**                  ppvObject);
+
+    void STDMETHODCALLTYPE GetVulkanInstance(
+            VkInstance*                 pInstance,
+            PFN_vkGetInstanceProcAddr*  ppfnVkGetInstanceProcAddr);
+
+  private:
+
+    DxgiFactory* m_factory;
+
+  };
+  // NV-DXVK end
+
   class DxgiFactory : public DxgiObject<IDXGIFactory7> {
     
   public:
@@ -146,6 +174,7 @@ namespace dxvk {
   private:
     
     Rc<DxvkInstance> m_instance;
+    DxgiVkFactory    m_interop; // NV-DXVK
     DxgiMonitorInfo  m_monitorInfo;
     DxgiOptions      m_options;
     UINT             m_flags;
