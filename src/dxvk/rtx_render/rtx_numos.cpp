@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 
 #include "numos/renderer.h"
 #include "numos/weather.h"
@@ -20,6 +21,7 @@
 #include "rtx_debug_view.h"
 #include "rtx_light_manager.h"
 #include "rtx_fork_camera_origin.h"
+#include "rtx_fork_game_state.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
 #include "rtx/pass/raytrace_args.h"
@@ -336,6 +338,8 @@ namespace dxvk {
     numos::Settings settings = ctx.getCommonObjects()->metaNumosWeather().update(NumosSettings::resolved(),
                                                                                  GlobalTime::get().deltaTime());
     holdBackUncompiledPasses(ctx, settings);
+    numos::FrameInputs in;
+    readGameLightning(settings, in);
     m_impl->renderer.setSettings(settings);
 
     Rc<DxvkContext> dxvkCtx = &ctx;
@@ -347,7 +351,6 @@ namespace dxvk {
     const RtCamera& camera = scene.getCamera();
     Resources& resources = ctx.getResourceManager();
 
-    numos::FrameInputs in;
     in.frameIndex = m_frameIndex;
     in.deltaSeconds = GlobalTime::get().deltaTime();
     in.cameraCut = cameraManager.getLastCameraCutFrameId() + 1u >= deviceFrame;
@@ -437,9 +440,54 @@ namespace dxvk {
     }
   }
 
+  // The game-reported lightning convention is described in docs/RemixSkyAPI.md, "Lightning from the game".
+  void RtxNumos::readGameLightning(numos::Settings& settings, numos::FrameInputs& in) {
+    auto& gameState = fork_game_state::GameStateStore::get();
+    std::string fromGame;
+    if (gameState.tryGet("__sky.lightningFromGame", fromGame) && fromGame == "1") {
+      settings.lightningStrikesPerMinute = 0.0f;
+    }
+
+    std::string strike;
+    if (!gameState.tryGet("__sky.lightningStrike", strike) || strike == m_lastGameStrike) {
+      return;
+    }
+    m_lastGameStrike = strike;
+
+    std::istringstream fields(strike);
+    uint64_t count = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    in.lightningStrike = true;
+    if (fields >> count >> x >> y >> z) {
+      in.lightningStrikeAtPosition = true;
+      in.lightningStrikePosition = numos::Vector3(x, y, z);
+    }
+    static uint32_t s_logged = 0;
+    if (s_logged < 8) {
+      ++s_logged;
+      Logger::info(str::format("[NUMOS] Game lightning strike \"", strike, "\" (lightning ",
+                               settings.lightningEnable ? "on" : "off", ")."));
+    }
+  }
+
   void RtxNumos::syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs) {
     LightManager& lightManager = ctx.getSceneManager().getLightManager();
     const float invScale = 1.0f / (outputs.radianceScale > 0.0f ? outputs.radianceScale : 1.0f);
+
+    // A capped trace of the flashes, to check them against the game's strikes.
+    {
+      static bool s_flashOn = false;
+      static uint32_t s_flashLogs = 0;
+      const numos::EmittedLight& flash = outputs.lights[numos::FrameOutputs::kLightningLight];
+      if (flash.active && !s_flashOn && s_flashLogs < 16) {
+        ++s_flashLogs;
+        Logger::info(str::format("[NUMOS] Lightning flash at (", flash.position.x, ", ", flash.position.y, ", ",
+                                 flash.position.z, ")."));
+      }
+      s_flashOn = flash.active;
+    }
 
     for (uint32_t i = 0; i < std::size(m_impl->lights); ++i) {
       const numos::EmittedLight& emitted = outputs.lights[i];

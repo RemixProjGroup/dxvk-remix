@@ -160,6 +160,17 @@ Changes blend over the target preset's `weather.transitionSeconds`, else `rtx.we
 the second cloud layer as a unit); other numbers and colours interpolate; switches and integers change halfway.
 Starting or ending a tuning session switches at once.
 
+## Lightning from the game: `__sky.*`
+
+A game that flashes its own sky can have the clouds' lightning flash with it, through `SetGameValue`.
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__sky.lightningStrike` | `"<n>"` or `"<n> <x> <y> <z>"` | Each new value is one strike, on the next frame. `n` is any number that changes with every strike, such as a count. With a position (render space, the space of the API's instances) the strike is there. Without one it is placed as an automatic strike is. |
+| `__sky.lightningFromGame` | `"1"` | The automatic strikes stop (`rtx.atmosphere.lightningStrikesPerMinute` and the weather presets' rates read as 0), so the sky flashes only when the game does. Any other value or no value leaves them on. |
+
+A strike follows `rtx.atmosphere.lightningEnable` and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.
+
 ## Other controls
 
 - Test Strike (dev menu, Sky): one lightning strike now.
