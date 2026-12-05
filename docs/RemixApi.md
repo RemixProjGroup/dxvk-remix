@@ -1020,6 +1020,7 @@ independently of the typed C API.
 | Namespace | Channel | Reference |
 | :-- | :-- | :-- |
 | `rtx.atmosphere.*`, `rtx.weather.*` | `SetConfigVariable` | [`RemixSkyAPI.md`](RemixSkyAPI.md) |
+| `__sky.lightningStrike`, `__sky.lightningFromGame` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#lightning-from-the-game-__sky) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |
 | `__grade.saturation`, `__grade.contrast`, `__grade.brightness`, `__grade.tint` | `SetGameValue` (read while `rtx.tonemap.gameGrade` is on) | [`RemixGradeAPI.md`](../documentation/RemixGradeAPI.md) |
 | any key a RemixFx effect binds with `param.<id>.gameValue` | `SetGameValue` (read while that effect runs) | [`RemixFx.md`](RemixFx.md#binding-a-parameter-to-a-game-value) |

@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-04: the `__sky.lightningStrike` and `__sky.lightningFromGame` game
+  values (`SetGameValue`). No struct, slot or version change. A new
+  `__sky.lightningStrike` value triggers one lightning strike, at an optional
+  render-space position. `__sky.lightningFromGame` = `1` stops the automatic
+  strikes. See `docs/RemixSkyAPI.md`, "Lightning from the game".
 - 2026-12-04: the `__grade.saturation`, `__grade.contrast`, `__grade.brightness` and
   `__grade.tint` game values (`SetGameValue`). No struct, slot or version change.
   While `rtx.tonemap.gameGrade` is on, they apply a game's own grade on top of the

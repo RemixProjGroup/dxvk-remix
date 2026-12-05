@@ -54,6 +54,12 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Lightning strikes from the game
+A game can now trigger the sky's lightning: each new `__sky.lightningStrike` game value is one strike, optionally at a render-space position, and `__sky.lightningFromGame = 1` stops the random automatic strikes. Before, the clouds flashed at random times of their own, never with the game's own lightning. NUMOS already took a strike per frame (`FrameInputs::lightningStrike`), but the runtime set it only from the Test Strike button. Game strikes and their flashes are logged, and the first game strike counts.
+- Options: none (game values).
+- Commits: the commit that adds this entry.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md#lightning-from-the-game-__sky)
+
 ### RemixFx parameters follow game values
 A RemixFx effect can now bind a parameter to a game value: `param.<id>.gameValue = <key>` in the effect file, and while a plugin sets that key with `SetGameValue`, its value replaces the parameter (clamped to the declared range; the panel shows it greyed out). Post effects had no input from the game, so a game's own screen effects (an explosion's flash and radial blur, damage blur and tint) could only be tuned by hand. The game specifics stay in the effect file and the plugin; the runtime only reads the key the file names. The log names each effect switch, each parameter that starts following its game value, and, once, why an enabled effect does not run (post effects off, no passes).
 - Options: none (an effect-file directive).
