@@ -220,6 +220,9 @@ namespace remix_record {
     }
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_MaterialInfoSpriteSheetEXT& s) {
+    io.pod(s.emissionAnimatedOnly);
+  }
   template<class IO> void ioExt(IO& io, remixapi_MaterialInfoTextureTransformEXT& s) {
     io.pod(s.textureScrollRate);
     io.pod(s.textureScrollAngle);
@@ -584,6 +587,7 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT,  remixapi_MaterialInfoOpaqueSpecGlossEXT) \
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT, remixapi_MaterialInfoOpaqueAlbedoTintEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT,  remixapi_MaterialInfoTextureTransformEXT)\
+  X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT,       remixapi_MaterialInfoSpriteSheetEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT, remixapi_MaterialInfoOpaqueDetailLayersEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT,  remixapi_MaterialInfoOpaqueClearCoatEXT) \
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT)\
