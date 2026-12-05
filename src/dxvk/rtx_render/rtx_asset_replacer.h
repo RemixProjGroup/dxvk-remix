@@ -492,7 +492,8 @@ namespace dxvk {
     }
 
     template<typename Cache, typename T>
-    auto storeCached(Cache& cache, XXH64_hash_t hash, T&& obj) {
+    // The return type is spelled out because callers earlier in the class body use it before this definition.
+    std::shared_ptr<std::decay_t<T>> storeCached(Cache& cache, XXH64_hash_t hash, T&& obj) {
       std::lock_guard<sync::Spinlock> lock(m_spinlock);
       auto [it, inserted] = cache.try_emplace(hash);
       if (inserted || !it->second) {

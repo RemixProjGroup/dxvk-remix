@@ -918,7 +918,7 @@ namespace remix {
       pNext = nullptr;
       instanceTransforms_values = nullptr;
       instanceTransforms_count = 0;
-      static_assert(sizeof remixapi_InstanceInfoGpuInstancingEXT == 32);
+      static_assert(sizeof(remixapi_InstanceInfoGpuInstancingEXT) == 32);
     }
   };
 

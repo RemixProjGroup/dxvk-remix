@@ -371,7 +371,7 @@ namespace {
     using namespace dxvk;
 
     std::string tostr(const remixapi_MaterialHandle& h) {
-      static_assert(sizeof h == sizeof uint64_t);
+      static_assert(sizeof(h) == sizeof(uint64_t));
       return std::to_string(reinterpret_cast<uint64_t>(h));
     }
 
@@ -889,8 +889,8 @@ namespace {
             params->nearPlane,
             params->farPlane,
             isLhs ? PROJ_LEFT_HANDED : 0);
-          static_assert(sizeof result.viewToProjection == sizeof proj);
-          memcpy(&result.viewToProjection, &proj, sizeof float4x4);
+          static_assert(sizeof(result.viewToProjection) == sizeof(proj));
+          memcpy(&result.viewToProjection, &proj, sizeof(float4x4));
         }
         return result;
       }

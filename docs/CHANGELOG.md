@@ -54,6 +54,11 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Linux cross-build with clang-cl
+The x64 runtime builds on Linux with clang-cl, lld-link and the Microsoft CRT and Windows SDK files from xwin, so a Linux machine can produce the `d3d9.dll` and `_output/` folder a Proton install uses. Wine runs the Windows-only shader tools, and NRD.dll is cross-built with the same wrappers. `scripts/build-linux.sh` is the entry point, and the README has the setup steps. Thanks to CR (sambow23) for the original pull request.
+- Options: none. A Linux build uses the new `build-win64-clang.txt` cross file.
+- Commits: the commit that adds this entry (CR's "Add native Linux clang-cl build support" plus the follow-ups that cover dev's build steps and keep MSVC behavior).
+
 ### First hit Auto traces on NVIDIA GPUs without measuring
 Auto no longer runs its raster measuring windows on NVIDIA GPUs, where it already started on Trace and Trace measured cheaper. One user's GPU hung inside the raster first hit draw at the start of a 5-minute re-measurement (device lost, VK_EXT_device_fault instruction pointer fault). The raster path still runs when `rtx.ptPerformance.firstHit` is set to Raster, and other vendors still measure.
 - Options: the meaning of `rtx.ptPerformance.firstHit = 2` (Auto) changes on NVIDIA GPUs; no option added or flipped.
