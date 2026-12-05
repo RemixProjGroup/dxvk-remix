@@ -5164,6 +5164,7 @@ namespace dxvk {
       RemixGui::DragInt("Max Imported Texture Dimension (0 = host cap only)", &RtxOptions::HostImport::maxCopiedTextureDimensionObject(), 16.f, 0, 16384);
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
+      RemixGui::Checkbox("Grazing Reflection Follows Material F0", &OpaqueMaterialOptions::grazingFollowsBaseReflectivityObject());
       ImGui::Unindent();
     }
 

@@ -54,6 +54,11 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### Grazing reflection follows the material's F0
+Every non-metal reflected its surroundings fully at grazing angles (a Fresnel f90 of 1) whatever its F0, so a dark rough ground seen from standing height took a grey, colourless sky sheen even where the content gives it almost no specular; lowering F0 alone did not remove it. With the option the grazing reflectance is the material's largest F0 channel divided by 0.039 (times opacity), capped at 1: unchanged at the standard 0.04 and above (painted surfaces, tiles, bright metals), proportionally less below, none at zero. Computed from the F0 every path already has, so direct light, sampled reflections, RTXDI, ReSTIR GI and PSR stay consistent; the specular albedo guide for NRD and DLSS-RR follows the same rule. Near-black metals lose part of their grazing reflection. Legacy materials with `rtx.legacyMaterial.specularLevel` below 1 lose grazing reflection in proportion; leave `rtx.legacyMaterial.fresnelGrazing` at 1 with this on.
+- Options: added `rtx.opaqueMaterial.grazingFollowsBaseReflectivity` (default off), a checkbox under Host Integration (API). Preset-independent: it changes the look, not the cost.
+- Commits: the commit that adds this entry.
+
 ### Over-driven game effects keep their colour
 A game draws its blended effects (fire, explosions, muzzle flashes, sparks) after its own exposure, so on the physical emissive scale an over-driven coloured effect (an explosion fireball whose palette orange is scaled up 39 times) blew out to white in the tone mapper. With the new option, the brightest channel of a blended surface that emits (every blend type but the multiplicative ones) is capped at a display level for the current exposure and the other channels are scaled with it, so the fireball stays orange; effects below the cap keep their physical emission.
 - Options: added `rtx.hostCalibration.exposureRelativeEmissiveBlends` (default off) and `rtx.hostCalibration.emissiveBlendDisplayLevel` (default 0.5; 1.0 is display white), in the photometer's calibration section. Preset-independent: they change the look, not the cost.

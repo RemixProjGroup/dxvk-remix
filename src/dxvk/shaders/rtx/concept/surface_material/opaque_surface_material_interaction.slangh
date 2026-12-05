@@ -47,10 +47,19 @@ float opaqueSurfaceMaterialInteractionGetSpecularLevel(OpaqueSurfaceMaterialInte
     cb.opaqueMaterialArgs.legacySpecularLevel : 1.0f;
 }
 
+// The grazing reflectance (f90). With rtx.opaqueMaterial.grazingFollowsBaseReflectivity it also follows the
+// material's base reflectivity, so a material with little or no F0 has little or no grazing reflection either.
 float opaqueSurfaceMaterialInteractionGetFresnelGrazing(OpaqueSurfaceMaterialInteraction material)
 {
-  return (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_LEGACY_DEFAULTS) != 0 ?
+  float fresnelGrazing = (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_LEGACY_DEFAULTS) != 0 ?
     cb.opaqueMaterialArgs.legacyFresnelGrazing : 1.0f;
+
+  if (cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)
+  {
+    fresnelGrazing *= calcGrazingReflectanceFromBaseReflectivity(material.baseReflectivity, material.opacity);
+  }
+
+  return fresnelGrazing;
 }
 // NV-DXVK end
 
