@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-02: `remixapi_MaterialInfoSpriteSheetEXT` (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT`, `0x4E56000C`)
+  chains on `remixapi_MaterialInfo` and carries `emissionAnimatedOnly`: the sprite sheet plays on the emissive
+  texture only, as a USD material's `inputs:enable_emission_animated_only` does. API materials could not set it.
 - 2026-12-04: `__sky.exposureBias` (`SetGameValue`): an exposure bias in stops from the
   game's own light level, added to `rtx.tonemap.exposureBias` while `rtx.weather.gameSky`
   is on. No interface change. See `docs/RemixSkyAPI.md`.

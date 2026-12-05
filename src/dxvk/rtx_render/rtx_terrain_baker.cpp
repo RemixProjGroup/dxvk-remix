@@ -524,6 +524,7 @@ namespace dxvk {
       Material::Properties::metallicConstant(),
       Material::Properties::emissiveColorConstant(),
       Material::Properties::enableEmission(),
+      false, // OpaqueMaterial::EnableEmissionAnimatedOnly - baked terrain has no spritesheet
       false, // OpaqueMaterial::SkyLitParticle - terrain is not a particle
       // Setting expected constant values. Baked terrain should not need to have other values for the below material parameters set
       1, 1, 0, /* spriteSheet* */

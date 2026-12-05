@@ -226,6 +226,24 @@ void calcSpritesheetValues(
   uvBias = vec2(frame % spriteSheetCols, frame / spriteSheetCols) * uvSize;
 }
 
+// The surface interaction to read the emissive texture with: for a surface whose sprite sheet animates only the
+// emissive texture, the given interaction with the sprite sheet applied, otherwise the given interaction.
+SurfaceInteraction emissiveSurfaceInteraction(Surface surface, SurfaceInteraction surfaceInteraction, float timeSinceStartSeconds)
+{
+  if (surface.spriteSheetEmissiveOnly)
+  {
+    calcSpriteSheetAdjustment(
+      surfaceInteraction.textureCoordinates,
+      surfaceInteraction.textureGradientX,
+      surfaceInteraction.textureGradientY,
+      timeSinceStartSeconds,
+      surface.spriteSheetRows,
+      surface.spriteSheetCols,
+      surface.spriteSheetFPS);
+  }
+  return surfaceInteraction;
+}
+
 // Returns a vertex's texture coordinate before the texture transform. It is read from the texture coordinate buffer, or
 // generated from the vertex's world position or normal as the surface's texture coordinate generation mode says.
 // Cascaded view positions give the coordinate of the first cascade.

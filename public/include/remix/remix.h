@@ -448,6 +448,15 @@ namespace remix {
     std::filesystem::path cpp_heightTexture {};
   };
 
+  // Can be linked to MaterialInfoOpaqueEXT or MaterialInfoTranslucentEXT
+  struct MaterialInfoSpriteSheetEXT : remixapi_MaterialInfoSpriteSheetEXT {
+    MaterialInfoSpriteSheetEXT() {
+      sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT;
+      pNext = nullptr;
+      emissionAnimatedOnly = false;
+    }
+  };
+
   // Can be linked to MaterialInfoOpaqueEXT
   struct MaterialInfoTextureTransformEXT : remixapi_MaterialInfoTextureTransformEXT {
     MaterialInfoTextureTransformEXT() {

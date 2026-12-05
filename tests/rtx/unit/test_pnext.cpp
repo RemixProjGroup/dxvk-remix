@@ -294,6 +294,19 @@ namespace pnext_test_app {
     }
   }
 
+  void test_materialSpriteSheet() {
+    remix::MaterialInfoSpriteSheetEXT sheet {};
+    if (sheet.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT || sheet.emissionAnimatedOnly) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sprite sheet wrapper must default to animating every texture" };
+    }
+    remixapi_MaterialInfo material {};
+    material.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+    material.pNext = &sheet;
+    if (pnext::find<remixapi_MaterialInfoSpriteSheetEXT>(&material) != &sheet) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sprite sheet struct must be found on a material chain" };
+    }
+  }
+
   void test_materialTextureTransform() {
     remix::MaterialInfoTextureTransformEXT transform {};
     if (transform.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT ||
@@ -334,6 +347,7 @@ int main() {
     pnext_test_app::test_decalOrderRecord();
     pnext_test_app::test_wrapper();
     pnext_test_app::test_materialTextureTransform();
+    pnext_test_app::test_materialSpriteSheet();
   }
   catch (const dxvk::DxvkError& error) {
     std::cerr << error.message() << std::endl;
