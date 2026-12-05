@@ -54,6 +54,28 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### NUMOS: cirrus clouds, steadier cloud and haze history, depth-aware haze upsample
+NUMOS moves from 3c82892 to 41842c6 (the pin of RemixProjGroup/dxvk-remix#64). d392bd3 steadies the haze history and lighting and adds a tile depth for a depth-aware upsample of the near-field haze; the runtime now binds that tile depth in the composite, so the upsample runs. 0c58803 steadies the cloud history in motion and on weather jumps and removes the aureole on surfaces. 41842c6 adds cirrus: a thin streaked ice-cloud sheet above the other layers, drawn from a baked tiling map rather than marched, with a 22-degree halo, a faint shadow and sun dimming, a `Cirrus` weather preset appended after the existing ones, and four weather fields (enable, coverage, height, optical depth) that blend between presets like layer 2. Off by default: with it off the pass does not run, and the cloud shadow map's extra layer changes renders by at most 1/255 in about 0.002% of channels.
+- Options: added `rtx.atmosphere.cloudCirrusEnable` (default off), `cloudCirrusBaseHeightMeters` (9500), `cloudCirrusCoverageMean` (0.6), `cloudCirrusOpticalDepth` (0.25), `cloudCirrusStreakDirection` (30), `cloudCirrusWindScale` (2), `cloudCirrusNoiseSeed` (1), `cloudCirrusHaloStrength` (1). Preset-independent: a look, not a quality/cost trade.
+- Commits: the commit that adds this entry.
+
+### Cirrus and cloud screen pass controls in the Sky menu
+The NUMOS cirrus settings get a Cirrus section under the clouds in the Sky menu, and the weather preset editor gets a Cirrus section with the four settings that blend between weathers (enable, coverage, optical depth, height), so a game's weather presets can turn cirrus on per weather. Randomize draws coverage and optical depth (0 to 1.5) and leaves the height alone. The NUMOS cloud settings that came with the cheaper cloud screen pass get their controls under Clouds > Quality & performance: Quarter March Schedule, Skip Empty Pixels, March Ray Budget, Early Exit in Thick Cloud and Lighting LOD by Distance. Controls only; the defaults and the image are unchanged.
+- Options: none added; controls for the `rtx.atmosphere.cloudCirrus*` settings and for `rtx.atmosphere.cloudQuarterMarchSchedule`, `cloudEmptyPixelSkip`, `cloudMarchRayBudgetMillions`, `cloudMarchEarlyExit`, `cloudLightingLodByDistance`.
+- Commits: the commit that adds this entry.
+
+### Live sky settings from the game (`__sky.settings`)
+A game whose weather system computes its look every frame can report the NUMOS settings that follow from it (fog visibility, sunlight) through `SetGameValue("__sky.settings", "key=value;key*=factor;...")` (`*=` multiplies what the presets show, `=base` restores the user's own value over a preset, for preset looks that the game's live values replace). While `rtx.weather.gameSky` is on, they are laid over the weather presets each frame, which then fill in only what the game does not report; previewing or tuning a preset shows the preset alone. The Weather Presets window has the switch and lists the settings the game set.
+- Options: added `rtx.weather.gameSky` (default off). Preset-independent: it chooses where the look comes from, not a quality level.
+- Commits: the commit that adds this entry.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings)
+
+### Game exposure bias (`__sky.exposureBias`)
+Auto exposure brings every weather to about the same brightness, so an overcast or rainy day a game draws a stop darker than sunshine looked as bright as a clear one (in one D3D11 open-world game: overcast 0.65 and rain 0.58 of the clear frame's brightness in the game, about 1.0 in Remix). A game can now report an exposure bias in stops from its own light level, `SetGameValue("__sky.exposureBias", "-0.7")`, added to `rtx.tonemap.exposureBias` by the tonemappers and pre-exposure while `rtx.weather.gameSky` is on.
+- Options: none new (gated by `rtx.weather.gameSky`).
+- Commits: the commit that adds this entry.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings)
+
 ### Grazing reflection follows the material's F0
 Every non-metal reflected its surroundings fully at grazing angles (a Fresnel f90 of 1) whatever its F0, so a dark rough ground seen from standing height took a grey, colourless sky sheen even where the content gives it almost no specular; lowering F0 alone did not remove it. With the option the grazing reflectance is the material's largest F0 channel divided by 0.039 (times opacity), capped at 1: unchanged at the standard 0.04 and above (painted surfaces, tiles, bright metals), proportionally less below, none at zero. Computed from the F0 every path already has, so direct light, sampled reflections, RTXDI, ReSTIR GI and PSR stay consistent; the specular albedo guide for NRD and DLSS-RR follows the same rule. Near-black metals lose part of their grazing reflection. Legacy materials with `rtx.legacyMaterial.specularLevel` below 1 lose grazing reflection in proportion; leave `rtx.legacyMaterial.fresnelGrazing` at 1 with this on.
 - Options: added `rtx.opaqueMaterial.grazingFollowsBaseReflectivity` (default off), a checkbox under Host Integration (API). Preset-independent: it changes the look, not the cost.

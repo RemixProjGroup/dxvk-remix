@@ -95,6 +95,8 @@
 #define COMPOSITE_SKY_NIGHT_SKY_MILKY_WAY_INPUT                    92
 #define COMPOSITE_SKY_NIGHT_SKY_STARLIGHT_LOW_INPUT                93
 #define COMPOSITE_SKY_NIGHT_SKY_MOON_INPUT                         94
+// The near field's deepest surface per froxel column (FrameOutputs::apTileDepth), for the depth-aware upsample.
+#define COMPOSITE_SKY_AP_TILE_DEPTH_INPUT                          95
 
 // Inputs/Outputs
 

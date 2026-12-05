@@ -548,6 +548,20 @@ namespace dxvk {
         ImGui::TreePop();
       }
 
+      if (ImGui::TreeNode("Cirrus")) {
+        setting("cloudCirrusEnable", "Enable Cirrus");
+        ImGui::BeginDisabled(!boolValue("cloudCirrusEnable"));
+        setting("cloudCirrusBaseHeightMeters", "Cirrus Altitude", 50.0f, 0.0f, 20000.0f, "%.0f m");
+        setting("cloudCirrusCoverageMean", "Cirrus Coverage", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("cloudCirrusOpticalDepth", "Cirrus Optical Depth", 0.01f, 0.0f, 3.0f, "%.2f");
+        setting("cloudCirrusStreakDirection", "Streak Direction", 1.0f, 0.0f, 360.0f, "%.0f deg");
+        setting("cloudCirrusWindScale", "Cirrus Wind Scale", 0.05f, 0.0f, 10.0f, "%.2f");
+        setting("cloudCirrusHaloStrength", "22 Degree Halo", 0.05f, 0.0f, 4.0f, "%.2f");
+        setting("cloudCirrusNoiseSeed", "Cirrus Noise Seed", 1.0f, 0.0f, 100000.0f, "%.0f");
+        ImGui::EndDisabled();
+        ImGui::TreePop();
+      }
+
       if (ImGui::TreeNode("Quality & performance")) {
         showCloudQuality();
         ImGui::TreePop();
@@ -1158,6 +1172,12 @@ namespace dxvk {
           { "cloudLayer2CoverageMean", "Coverage", RowKind::Number, 0.005f, 0.0f, 1.0f, "%.2f", 0, 0 },
           { "cloudLayer2TypeMean", "Cloud type", RowKind::Number, 0.01f, 0.0f, 1.0f, "%.2f", 0, 0 },
           { "cloudLayer2Albedo", "Albedo", RowKind::Colour, 0, 0, 0, nullptr, 0, 0 },
+        } },
+        { "Cirrus", {
+          { "cloudCirrusEnable", "Enabled", RowKind::Switch, 0, 0, 0, nullptr, 0, 0 },
+          { "cloudCirrusCoverageMean", "Coverage", RowKind::Number, 0.005f, 0.0f, 1.0f, "%.2f", 0, 0 },
+          { "cloudCirrusOpticalDepth", "Optical depth", RowKind::Number, 0.01f, 0.0f, 1.5f, "%.2f", 0, 0 },
+          { "cloudCirrusBaseHeightMeters", "Height", RowKind::Number, 50.0f, 6000.0f, 13000.0f, "%.0f m", 0, 0, true },
         } },
         { "Wind", {
           { "cloudWindSpeed", "Wind speed", RowKind::SpeedMetersPerSecond, 0.5f, 0.0f, 1000.0f, "%.1f m/s", 0, 0 },
@@ -2374,6 +2394,23 @@ namespace dxvk {
       }
       RemixGui::SetTooltipToLastWidgetOnHover("Blend time into a new weather, for presets without a transition time of their own. "
                                               "0 is instant.");
+
+      bool gameSky = NumosWeather::gameSky();
+      if (ImGui::Checkbox("Game sky values", &gameSky)) {
+        RemixGui::CheckRtxOptionPopups(&NumosWeather::gameSkyObject());
+        NumosWeather::gameSkyObject().setDeferred(gameSky);
+      }
+      RemixGui::SetTooltipToLastWidgetOnHover("Applies the sky settings the game reports from its own live weather (fog, sunlight) "
+                                              "over the presets, which then fill in the rest.");
+      if (!weather.gameSkyKeys().empty()) {
+        std::string keys;
+        for (const std::string& key : weather.gameSkyKeys()) {
+          keys += (keys.empty() ? "" : ", ") + key;
+        }
+        ImGui::TextColored(hint, "From the game:");
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", keys.c_str());
+      }
 
       const std::string chosen = NumosWeather::preset();
       const float comboWidth = ImGui::GetFontSize() * 10.0f;

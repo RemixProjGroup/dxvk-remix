@@ -14,6 +14,7 @@
 #include "numos/weather.h"
 
 #include "rtx_numos_settings.h"
+#include "rtx_fork_game_state.h"
 #include "../../util/util_env.h"
 #include "../../util/log/log.h"
 
@@ -513,6 +514,17 @@ namespace dxvk {
   }
   NumosWeather::Preset::~Preset() = default;
 
+  namespace {
+    // One reported sky setting: `key = value` sets it, `key *= value` multiplies what the presets show, and
+    // `key = base` takes the user's own setting back from the presets.
+    enum class GameSkyOp { Set, Multiply, Base };
+    struct GameSkyEntry {
+      const numos::SettingInfo* info;
+      std::string value;
+      GameSkyOp op;
+    };
+  }
+
   struct NumosWeather::State {
     numos::Settings base, from, current;
     numos::WeatherSnapshot snapshot;
@@ -524,7 +536,69 @@ namespace dxvk {
     Preset heldPreset;
     std::string lastGameWeather, lastManualPreset, lastLegacyFile;
     numos::Settings tuneBaseline, tuneStart;  // the user's settings, and the look written over them
+
+    // The game's sky settings (__sky.settings) laid over `current`. They are kept apart from `current`,
+    // which stays the presets' blend, so a preset transition never starts from a game-set value.
+    numos::Settings hosted;
+    std::string lastGameSky;
+    std::vector<GameSkyEntry> gameSky;                         // parsed from lastGameSky
+    std::vector<std::string> gameSkyKeys;                      // the keys that applied this frame
   };
+
+  namespace {
+    // The SetGameValue key a game integration reports its live sky settings under (docs/RemixSkyAPI.md).
+    const std::string kGameSkySettingsKey = "__sky.settings";
+
+    // "key=value;key*=value": NUMOS setting names, with or without the rtx.atmosphere. prefix, and values
+    // in config syntax. Entries that are not a setting, or have no '=', are skipped.
+    std::vector<GameSkyEntry> parseGameSky(const std::string& text) {
+      static const std::string kPrefix = "rtx.atmosphere.";
+      std::vector<GameSkyEntry> entries;
+      std::stringstream stream(text);
+      std::string item;
+      while (std::getline(stream, item, ';')) {
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) {
+          continue;
+        }
+        std::string key = trim(item.substr(0, eq));
+        const bool multiply = !key.empty() && key.back() == '*';
+        if (multiply) {
+          key = trim(key.substr(0, key.size() - 1));
+        }
+        if (key.compare(0, kPrefix.size(), kPrefix) != 0) {
+          key = kPrefix + key;
+        }
+        if (const numos::SettingInfo* info = numos::findSetting(key)) {
+          const std::string value = trim(item.substr(eq + 1));
+          const GameSkyOp op = multiply ? GameSkyOp::Multiply
+                             : equalsNoCase(value, "base") ? GameSkyOp::Base
+                             : GameSkyOp::Set;
+          entries.push_back({ info, value, op });
+        }
+      }
+      return entries;
+    }
+
+    // Multiplies a float or color setting by one factor, or by one per channel, then clamps it to its range.
+    // Returns false for other setting types and unparsable factors.
+    bool multiplySetting(numos::Settings& settings, const numos::SettingInfo& info, const std::string& value) {
+      numos::Vector3 f;
+      if (!parseVec3(value, f)) {
+        return false;
+      }
+      void* p = reinterpret_cast<char*>(&settings) + info.offset;
+      if (info.type == numos::SettingType::Float) {
+        *static_cast<float*>(p) *= f.x;
+      } else if (info.type == numos::SettingType::Vec3) {
+        numos::Vector3& v = *static_cast<numos::Vector3*>(p);
+        v = numos::Vector3(v.x * f.x, v.y * f.y, v.z * f.z);
+      } else {
+        return false;
+      }
+      return numos::setSetting(settings, info.key, numos::formatSetting(settings, info));
+    }
+  }
 
   NumosWeather::NumosWeather(DxvkDevice*) : m_state(std::make_unique<State>()) { }
   NumosWeather::~NumosWeather() = default;
@@ -1081,6 +1155,51 @@ namespace dxvk {
   }
 
   const numos::Settings& NumosWeather::update(const numos::Settings& base, float deltaSeconds) {
+    const numos::Settings& weather = updatePresets(base, deltaSeconds);
+    State& s = *m_state;
+    s.gameSkyKeys.clear();
+    std::string text;
+    if (!gameSky() || m_tuning || !m_preview.empty()
+        || !fork_game_state::GameStateStore::get().tryGet(kGameSkySettingsKey, text)) {
+      return weather;
+    }
+    if (text != s.lastGameSky) {
+      s.lastGameSky = text;
+      s.gameSky = parseGameSky(text);
+    }
+    if (s.gameSky.empty()) {
+      return weather;
+    }
+    s.hosted = weather;
+    for (const GameSkyEntry& entry : s.gameSky) {
+      bool applied = false;
+      const char* suffix = "";
+      switch (entry.op) {
+      case GameSkyOp::Set:
+        applied = numos::setSetting(s.hosted, entry.info->key, entry.value);
+        break;
+      case GameSkyOp::Multiply:
+        applied = multiplySetting(s.hosted, *entry.info, entry.value);
+        suffix = " (x)";
+        break;
+      case GameSkyOp::Base:
+        applied = numos::setSetting(s.hosted, entry.info->key, numos::formatSetting(s.base, *entry.info));
+        suffix = " (base)";
+        break;
+      }
+      if (applied) {
+        s.gameSkyKeys.push_back(entry.info->key.substr(std::strlen("rtx.atmosphere.")) + suffix);
+      }
+    }
+    s.snapshot = numos::weatherFromSettings(s.hosted);
+    return s.hosted;
+  }
+
+  const std::vector<std::string>& NumosWeather::gameSkyKeys() const {
+    return m_state->gameSkyKeys;
+  }
+
+  const numos::Settings& NumosWeather::updatePresets(const numos::Settings& base, float deltaSeconds) {
     ensureLoaded();
     State& s = *m_state;
     s.base = base;
