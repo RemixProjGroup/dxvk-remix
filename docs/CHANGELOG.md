@@ -223,6 +223,12 @@ A new runtime build loaded the 140 MB `.remix-pipeline-cache` the previous build
 - Options: added `rtx.pipelineCache.keepAcrossBuilds` (default off; Dev Settings checkbox "Keep Compiled Pipelines Across Runtime Updates"). Not part of the graphics presets: it is cache policy, not quality or performance.
 - Commits: the commit that adds this entry.
 
+### Fix: mesh replacements with decals are no longer dropped in D3D9 games
+The scene rejected a whole USD mesh replacement of a D3D9 object when any of its prims was a decal or an emissive blend (`rejected: replacement: unordered`), a leftover from when such objects fell back to the old D3D9 draw path. Since that path is gone, the object and every prim of its replacement disappeared. Those prims are now built with the rest of the replacement: decal prims keep the object's decal order, one step later per decal prim in prim order, and emissive-blend prims get their billboards as on any other object.
+- Options: none.
+- Tests: `tools/remix_replay/d3d9v2_scenarios.sh` gains the scenario `replacement-decal`.
+- Commits: the commit that adds this entry.
+
 ## 2026-11-22
 
 ### Fix: color grades could flicker black with DLSS-NR

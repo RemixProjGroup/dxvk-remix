@@ -44,7 +44,7 @@ STRESS_DELAY_US=${STRESS_DELAY_US:-3000}
 STRESS_CHANCE=${STRESS_CHANCE:-0.25}
 STRESS_SLOTS=${STRESS_SLOTS:-True}
 STRESS_CONF=()
-ALL_D3D9="repeat twice twice-overlay twice-overlay-first worldspace skinned skinned-view-root skinned-passenger ring-reorder ring-static ring-static-precombined topology-churn-omm texcoord-index identity-view fused-world fused-view reset no-present sky sky-numos skybox3d terrain terrain-pbr emitter portals rendertarget vtf instancer fog lights replacement-reject per-draw per-draw-declined per-draw-sentinel bad-values bad-values-clean lifecycle multi-output multi-output-single multi-output-extra gbuffer-nrc gbuffer-pom-sss gbuffer-pom-sss-nrc skinned-view-walk skinned-root-motion skinned-parked skinned-uninit skinned-swap skinned-shared-palette skinned-view-model-effect ring-props sky-fog sky-fog-numos sky-fog-switch"
+ALL_D3D9="repeat twice twice-overlay twice-overlay-first worldspace skinned skinned-view-root skinned-passenger ring-reorder ring-static ring-static-precombined topology-churn-omm texcoord-index identity-view fused-world fused-view reset no-present sky sky-numos skybox3d terrain terrain-pbr emitter portals rendertarget vtf instancer fog lights replacement-reject replacement-decal per-draw per-draw-declined per-draw-sentinel bad-values bad-values-clean lifecycle multi-output multi-output-single multi-output-extra gbuffer-nrc gbuffer-pom-sss gbuffer-pom-sss-nrc skinned-view-walk skinned-root-motion skinned-parked skinned-uninit skinned-swap skinned-shared-palette skinned-view-model-effect ring-props sky-fog sky-fog-numos sky-fog-switch"
 # The Remix API frontend's runs of the conformance cases.
 ALL_API="api-bad-values api-bad-values-clean api-lifecycle api-caller-threads api-caller-threads-single api-config-layers api-material-update api-texture-update"
 ALL="$ALL_D3D9 $ALL_API"
@@ -215,6 +215,8 @@ scenario() {
     lights)        ARGS=(--d3d9 lights) ;;
     # The testhost writes a light-only mod for the crate's hash under this asset hash rule.
     replacement-reject) ARGS=(--d3d9 replacement-reject); CONF=("rtx.geometryAssetHashRuleString=geometrydescriptor" "rtx.enableReplacementAssets=True") ;;
+    # The testhost writes a mod that replaces the crate with a pyramid, a decal and an emissive-blend quad.
+    replacement-decal) ARGS=(--d3d9 replacement-decal); CONF=("rtx.geometryAssetHashRuleString=geometrydescriptor" "rtx.enableReplacementAssets=True"); SHOT=1 ;;
     # The testhost marks one crate with render state 42 bit 31 in the frames it draws it. The sky draw and the
     # terrain-baked ground stay on D3D9 v2, and the marked crate's other FOV makes it a view-model draw.
     per-draw)      ARGS=(--d3d9 per-draw); CONF=("rtx.d3d9v2.perDrawRenderState=42" "rtx.d3d9v2.perDrawRenderStateBit=31" "rtx.viewModel.enable=True" "rtx.skyDrawcallIdThreshold=2" "rtx.skyMode=0" "rtx.terrainTextures=$H_terrain" "rtx.terrainBaker.enableBaking=True") ;;
@@ -501,6 +503,11 @@ def dds_rgb(path):
 
 def screenshot_luminance(sc, top, bottom, left=0.0, right=1.0):
     """The mean Rec. 709 luminance of the region between the given fractions of the scenario's screenshot."""
+    rgb, shot = screenshot_rgb(sc, top, bottom, left, right)
+    return (None if rgb is None else 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]), shot
+
+def screenshot_rgb(sc, top, bottom, left=0.0, right=1.0):
+    """The mean (r, g, b) of the region between the given fractions of the scenario's screenshot."""
     folder = os.path.join(out, f"shots-{sc}-on")
     shots = sorted(f for f in os.listdir(folder) if f.startswith("rtxImagePostTonemapping")) if os.path.isdir(folder) else []
     if not shots:
@@ -509,8 +516,8 @@ def screenshot_luminance(sc, top, bottom, left=0.0, right=1.0):
     if rows is None:
         return None, f"{shots[-1]}: format not read"
     band = rows[int(len(rows) * top):int(len(rows) * bottom)]
-    lum = [0.2126 * r + 0.7152 * g + 0.0722 * b for row in band for (r, g, b) in row[int(len(row) * left):int(len(row) * right)]]
-    return sum(lum) / len(lum), shots[-1]
+    px = [p for row in band for p in row[int(len(row) * left):int(len(row) * right)]]
+    return tuple(sum(p[c] for p in px) / len(px) for c in range(3)), shots[-1]
 
 def report(status, sc, cid, text, values=""):
     if status in results:
@@ -1007,6 +1014,20 @@ for sc in sys.argv[3:]:
                f"game={game}")
         report("INFO", sc, "L1", "replaced-light entries (no light replacement in this scenario)",
                f"entries={num(on.lastDirect('entries'))} collected={num(on.lastDirect('collected'))}")
+    elif sc == "replacement-decal":
+        # The crate's replacement has decal and emissive-blend prims, which the scene builds with its mesh prim.
+        rep = num(on.lastDirect("replaced"))
+        expect(None if rep is None else rep == 1, sc, "R2", "on: the replaced crate is scene-owned (replaced=1, last interval)",
+               f"replaced={rep}")
+        # The red decal lies left of the pyramid and the yellow quad stands right of it. The checkerboard behind both is grey.
+        decal, shot = screenshot_rgb(sc, 0.55, 0.6, 0.36, 0.44)
+        expect(None if decal is None else decal[0] - max(decal[1], decal[2]) > 0.3, sc, "R3d",
+               "on: the decal prim is on screen (red left of the pyramid)",
+               shot if decal is None else f"rgb={tuple(round(c, 3) for c in decal)} ({shot})")
+        glow, _ = screenshot_rgb(sc, 0.46, 0.54, 0.565, 0.615)
+        expect(None if glow is None else min(glow[0], glow[1]) - glow[2] > 0.2, sc, "R3e",
+               "on: the emissive-blend prim is on screen (yellow right of the pyramid)",
+               shot if glow is None else f"rgb={tuple(round(c, 3) for c in glow)}")
     elif sc == "replacement-reject":
         acc = num(on.lastDirect("accepted"))
         report("INFO", sc, "R2", "on: accepted / rejected of the interval (the crate retries after each back-off)",
