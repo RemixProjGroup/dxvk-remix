@@ -556,7 +556,8 @@ namespace dxvk {
       rtxdiRayQuery.enableRayTracedBiasCorrection.setDeferred(false);
       restirGiRayQuery.biasCorrectionMode.setDeferred(ReSTIRGIBiasCorrection::BRDF);
       restirGiRayQuery.useReflectionReprojection.setDeferred(false);
-      common->metaComposite().enableStochasticAlphaBlend.setDeferred(false);
+      // Note: Blended surfaces such as window glass resolve as opaque hits without stochastic alpha blending.
+      common->metaComposite().enableStochasticAlphaBlend.setDeferred(true);
       postFx.enable.setDeferred(false);
     };
 

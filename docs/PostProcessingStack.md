@@ -12,7 +12,7 @@ then runs through these lanes:
 
 ```text
 HDR lane                            display lane                            terminal lane
-Bloom -> Motion Blur -> DoF -> [external HDR] -> Tonemapping -> NTSC/VHS -> Lens Effects -> [external display] -> sRGB + Dither
+DoF -> Motion Blur -> Bloom -> [external HDR] -> Tonemapping -> NTSC/VHS -> Lens Effects -> [external display] -> sRGB + Dither
                                             HDR/display boundary                                final image
 ```
 
@@ -36,7 +36,7 @@ fixed color-domain anchor.
 `rtx.postfx.stackOrder` stores comma-separated stable IDs:
 
 ```text
-bloom,motion_blur,depth_of_field,tonemapping,ntsc_vhs,lens_effects,srgb_dither
+depth_of_field,motion_blur,bloom,tonemapping,ntsc_vhs,lens_effects,srgb_dither
 ```
 
 The resolver parses the saved value, removes duplicates and unknown IDs, and
@@ -62,7 +62,7 @@ users read the switch as turning off everything below it:
 ```text
 Always Active     Tonemapping, sRGB + Dither, Auto Exposure
 Optional Effects  [Post FX Enabled]
-                    HDR     - Bloom, Motion Blur, Depth of Field, [external HDR]
+                    HDR     - Depth of Field, Motion Blur, Bloom, [external HDR]
                     Display - NTSC/VHS, Lens Effects, [external display]
 External Effect Files
 ```

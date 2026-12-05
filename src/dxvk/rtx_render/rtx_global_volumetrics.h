@@ -159,6 +159,9 @@ enum class FroxelConsumerCacheQuality : int {
                "The graphics presets set it: Ultra uses High, High uses Medium, Medium and Low use Low. Ignored while "
                "volumetrics are on, when the cache is always full size.",
                args.flags = RtxOptionFlags::UserSetting);
+    RTX_OPTION("rtx.volumetrics", bool, emissionIgnoresFog, false,
+               "Shows emissive surfaces through volumetric fog at full strength. By default the fog in front of an emissive "
+               "surface dims its glow as it dims the surface's lit color. Turn this on only to compare with that behavior.");
     RTX_OPTION("rtx.volumetrics", bool, enableTranslucentShadows, false,
                "Calculate coloured shadows from translucent materials (i.e. glass, water) in volumetric lighting. In engineering terms: include OBJECT_MASK_TRANSLUCENT into volumetric visibility rays.");
     RTX_OPTION_ARGS("rtx.volumetrics", Vector3, transmittanceColor, Vector3(0.995f, 0.995f, 0.995f),

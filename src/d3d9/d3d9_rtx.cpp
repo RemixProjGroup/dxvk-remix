@@ -1136,7 +1136,8 @@ namespace dxvk {
     m_parent->EmitCs([params, this, mode = decision.mode, handle = decision.handle](DxvkContext* ctx) {
       assert(dynamic_cast<RtxContext*>(ctx));
       DrawCallState drawCallState;
-      if (m_drawCallStateQueue.pop(drawCallState)) {
+      // DrawCallState has no move operations, so a plain pop would leave the draw's textures and buffers in the ring.
+      if (m_drawCallStateQueue.popAndClear(drawCallState)) {
         m_frontend.commit(static_cast<RtxContext*>(ctx), params, drawCallState, mode, handle);
       }
     });

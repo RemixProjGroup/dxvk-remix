@@ -679,6 +679,10 @@ private:
 
   // Lights and graph prims for mesh replacements (drawReplacements / dynamic path).
   void processReplacementLights(const SceneDraw* input, const ReplacementBucket* pReplacements, ReplacementInstance* replacementInstance);
+  // The lights of a mesh replacement on a draw the host GPU-instances: one per light prim and placement, up to
+  // rtx.maxReplacementLightsPerInstancedDraw, kept in ReplacementInstance::placementLights.
+  // Returns at once when the placements, the base transform and the cap are unchanged.
+  void processPlacementLights(const SceneDraw& input, const ReplacementBucket& replacements, ReplacementInstance& replacementInstance);
   void processReplacementGraphs(Rc<DxvkContext> ctx, const SceneDraw* input, const ReplacementBucket* pReplacements, ReplacementInstance* replacementInstance);
 
   // Preserve path: minimal work to keep replacement meshes, lights, and graphs alive (buffer cache, textures, light touch, bbox).

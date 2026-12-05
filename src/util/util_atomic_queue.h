@@ -70,6 +70,21 @@ namespace dxvk {
       return true;
     }
 
+    // Pops like pop, and leaves a default-constructed T in the slot, so the ring keeps nothing the item owns.
+    // A type with copy operations and no move operations is copied by std::move, and its slot would keep the item's
+    // references until the ring wraps around to it.
+    // Only for a queue with a single consumer: the slot is cleared before the head moves past it.
+    bool popAndClear(T& item) {
+      const uint32_t head = m_head.load();
+      if (head == m_tail.load()) {
+        return false;  // queue is empty
+      }
+      item = std::move(m_data[head]);
+      m_data[head] = T();
+      m_head.store((head + 1) % Capacity);
+      return true;
+    }
+
   private:
     std::array<T, Capacity> m_data;
     std::atomic<uint32_t> m_head;

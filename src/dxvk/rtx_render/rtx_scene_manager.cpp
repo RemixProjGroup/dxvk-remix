@@ -19,8 +19,10 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <algorithm>
 #include <limits>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 #include <ppl.h>
 #include <intrin.h>
@@ -1475,6 +1477,17 @@ namespace dxvk {
       const SceneDraw* input, const ReplacementBucket* pReplacements,
       ReplacementInstance* replacementInstance) {
     ScopedCpuProfileZone();
+    const DrawCallTransforms& inputTransforms = input->getTransformData();
+    if (inputTransforms.instancesFromHost && inputTransforms.instancesToObject != nullptr &&
+        !inputTransforms.instancesToObject->empty()) {
+      processPlacementLights(*input, *pReplacements, *replacementInstance);
+      return;
+    }
+    if (!replacementInstance->placementLights.empty()) {
+      replacementInstance->releasePlacementLights();
+      replacementInstance->dirtyBoundingBox();
+    }
+
     for (size_t i = 0; i < pReplacements->replacements.size(); i++) {
       auto&& replacement = pReplacements->replacements[i];
       if (replacement.type == AssetReplacement::eLight) {
@@ -1486,22 +1499,8 @@ namespace dxvk {
           break;
         }
         if (replacement.lightData.has_value()) {
-          RtLight objectSpaceLight = replacement.lightData->toRtLight();
-
-          // Transform to world space for the actual light creation
-          RtLight localLight = objectSpaceLight;
-          const DrawCallTransforms& inputTransforms = input->getTransformData();
-          if (inputTransforms.instancesFromHost && inputTransforms.instancesToObject != nullptr &&
-              !inputTransforms.instancesToObject->empty()) {
-            // Lights are not instanced. A host-instanced draw gets its replacement light
-            // once, at the first placement (the base transform alone is often identity).
-            ONCE(Logger::warn(
-              "[HostInstancing] A mesh replacement with lights replaces a draw that the host GPU-instances:"
-              " its lights are placed once, at the first instance, not per instance."));
-            localLight.applyTransform(inputTransforms.objectToWorld * (*inputTransforms.instancesToObject)[0]);
-          } else {
-            localLight.applyTransform(inputTransforms.objectToWorld);
-          }
+          RtLight localLight = replacement.lightData->toRtLight();
+          localLight.applyTransform(inputTransforms.objectToWorld);
 
           RtLight* existingLight = (replacementInstance->prims.size() > i)
               ? replacementInstance->prims[i].getLight() : nullptr;
@@ -1517,6 +1516,216 @@ namespace dxvk {
         }
       }
     }
+  }
+
+  namespace {
+    // Identifies a light prim on a placement by the placement's translation in the host's list.
+    uint64_t placementLightKey(const Matrix4& placement, uint32_t prim) {
+      const Vector4& translation = placement[3];
+      return XXH3_64bits_withSeed(&translation, sizeof(translation), prim);
+    }
+
+    // The fraction of the farthest lit placement's distance the camera may move before a capped draw chooses its lit
+    // placements again.
+    constexpr float kPlacementLightReselectFraction = 0.1f;
+  }
+
+  void SceneManager::processPlacementLights(
+      const SceneDraw& input, const ReplacementBucket& replacements,
+      ReplacementInstance& replacementInstance) {
+    ScopedCpuProfileZone();
+    const DrawCallTransforms& transforms = input.getTransformData();
+    const std::shared_ptr<const std::vector<Matrix4>>& hostList = transforms.instancesToObject;
+    if (hostList == nullptr || hostList->empty()) {
+      return;
+    }
+    const std::vector<Matrix4>& host = *hostList;
+    const uint32_t cap = RtxOptions::maxReplacementLightsPerInstancedDraw();
+    const Vector3 cameraPos = m_cameraManager.isCameraValid(CameraType::Main) ? getCamera().getPosition() : Vector3(0.f);
+
+    // Externally tracked lights stay alive without updates, so unchanged inputs need no work.
+    const std::vector<Matrix4>* previousHost = replacementInstance.placementLightSource.get();
+    const bool sameList = previousHost != nullptr &&
+      (previousHost == &host ||
+       (previousHost->size() == host.size() &&
+        std::memcmp(previousHost->data(), host.data(), host.size() * sizeof(Matrix4)) == 0));
+    if (sameList &&
+        replacementInstance.placementLightObjectToWorld == transforms.objectToWorld &&
+        replacementInstance.placementLightCap == cap) {
+      replacementInstance.placementLightSource = hostList;
+      if (!replacementInstance.placementLightsCapped ||
+          length(cameraPos - replacementInstance.placementLightCameraPos) <= replacementInstance.placementLightReselectDistance) {
+        return;
+      }
+    }
+
+    struct LightPrim {
+      uint32_t prim;
+      RtLight objectSpace;
+      float radius;
+    };
+    std::vector<LightPrim> lightPrims;
+    for (size_t i = 0; i < replacements.replacements.size(); i++) {
+      const AssetReplacement& replacement = replacements.replacements[i];
+      if (replacement.type == AssetReplacement::eLight && replacement.lightData.has_value()) {
+        RtLight objectSpace = replacement.lightData->toRtLight();
+        const float radius = objectSpace.getType() == RtLightType::Sphere ? objectSpace.getSphereLight().getRadius() : 0.f;
+        lightPrims.push_back({ uint32_t(i), objectSpace, radius });
+      }
+    }
+    if (lightPrims.empty()) {
+      replacementInstance.releasePlacementLights();
+      return;
+    }
+    if (replacementInstance.root.getUntyped() == nullptr) {
+      Logger::err(str::format(
+          "Light prims anchored to a mesh replacement must also include actual meshes.  mesh hash: ",
+          std::hex, input.getHash(RtxOptions::geometryAssetHashRule())
+      ));
+      return;
+    }
+
+    // Lights the per-draw path left in the prim slots are replaced by the placement lights.
+    if (replacementInstance.placementLightSource == nullptr) {
+      for (const LightPrim& lightPrim : lightPrims) {
+        if (lightPrim.prim < replacementInstance.prims.size()) {
+          if (RtLight* light = replacementInstance.prims[lightPrim.prim].getLight()) {
+            light->getPrimInstanceOwner().setReplacementInstance(
+              nullptr, ReplacementInstance::kInvalidReplacementIndex, light, PrimInstance::Type::Light);
+            light->markForGarbageCollection();
+          }
+        }
+      }
+    }
+
+    // The lit placements, in list order. Past the cap, the placements nearest the camera are lit.
+    const uint32_t lightPrimCount = uint32_t(lightPrims.size());
+    const uint32_t placementCount = uint32_t(host.size());
+    const uint32_t maxPlacements = cap == 0 ? placementCount : std::max(1u, cap / lightPrimCount);
+    std::vector<uint32_t> selected;
+    bool capped = false;
+    float reselectDistance = 0.f;
+    if (placementCount <= maxPlacements) {
+      selected.resize(placementCount);
+      for (uint32_t k = 0; k < placementCount; ++k) {
+        selected[k] = k;
+      }
+    } else {
+      ONCE(Logger::warn(str::format(
+        "[HostInstancing] A mesh replacement with lights replaces a GPU-instanced draw with ", placementCount,
+        " placements. Only the ", maxPlacements, " nearest the camera get its lights (rtx.maxReplacementLightsPerInstancedDraw).")));
+      struct Candidate {
+        float distanceSqr;
+        uint32_t index;
+      };
+      std::vector<Candidate> candidates(placementCount);
+      for (uint32_t k = 0; k < placementCount; ++k) {
+        const Vector3 position = (transforms.objectToWorld * host[k][3]).xyz();
+        candidates[k] = { lengthSqr(position - cameraPos), k };
+      }
+      std::nth_element(candidates.begin(), candidates.begin() + maxPlacements, candidates.end(),
+                       [](const Candidate& a, const Candidate& b) { return a.distanceSqr < b.distanceSqr; });
+      float farthestSqr = 0.f;
+      selected.reserve(maxPlacements);
+      for (uint32_t s = 0; s < maxPlacements; ++s) {
+        selected.push_back(candidates[s].index);
+        farthestSqr = std::max(farthestSqr, candidates[s].distanceSqr);
+      }
+      std::sort(selected.begin(), selected.end());
+      capped = true;
+      reselectDistance = kPlacementLightReselectFraction * std::sqrt(farthestSqr);
+    }
+
+    // A placement keeps the light it had when its translation is unchanged. The other placements take the remaining
+    // lights of the same prim in their previous order, so a moving placement keeps its light as well.
+    std::vector<ReplacementInstance::PlacementLight> previous = std::move(replacementInstance.placementLights);
+    replacementInstance.placementLights.clear();
+    std::vector<uint8_t> reused(previous.size(), 0);
+    std::unordered_map<uint64_t, uint32_t> previousByKey;
+    previousByKey.reserve(previous.size());
+    for (uint32_t j = 0; j < uint32_t(previous.size()); ++j) {
+      previousByKey.emplace(previous[j].key, j);
+    }
+
+    std::vector<ReplacementInstance::PlacementLight> slots(selected.size() * lightPrimCount);
+    for (size_t s = 0; s < selected.size(); ++s) {
+      for (uint32_t l = 0; l < lightPrimCount; ++l) {
+        ReplacementInstance::PlacementLight& slot = slots[s * lightPrimCount + l];
+        slot.prim = lightPrims[l].prim;
+        slot.key = placementLightKey(host[selected[s]], slot.prim);
+        const auto found = previousByKey.find(slot.key);
+        if (found != previousByKey.end() && !reused[found->second]) {
+          slot.light = previous[found->second].light;
+          reused[found->second] = 1;
+        }
+      }
+    }
+    std::vector<size_t> cursors(lightPrimCount, 0);
+    for (size_t n = 0; n < slots.size(); ++n) {
+      ReplacementInstance::PlacementLight& slot = slots[n];
+      if (slot.light != nullptr) {
+        continue;
+      }
+      size_t& cursor = cursors[n % lightPrimCount];
+      while (cursor < previous.size() && (reused[cursor] || previous[cursor].prim != slot.prim)) {
+        ++cursor;
+      }
+      if (cursor < previous.size()) {
+        slot.light = previous[cursor].light;
+        reused[cursor] = 1;
+      }
+    }
+    for (size_t j = 0; j < previous.size(); ++j) {
+      if (!reused[j]) {
+        RtLight* light = previous[j].light;
+        light->getPrimInstanceOwner().setReplacementInstance(
+          nullptr, ReplacementInstance::kInvalidReplacementIndex, light, PrimInstance::Type::Light);
+        light->markForGarbageCollection();
+      }
+    }
+
+    AxisAlignedBoundingBox bounds;
+    for (size_t s = 0; s < selected.size(); ++s) {
+      const Matrix4& placement = host[selected[s]];
+      const Matrix4 placementToWorld = transforms.objectToWorld * placement;
+      const float scale = std::max({ length(placement[0].xyz()), length(placement[1].xyz()), length(placement[2].xyz()) });
+      for (uint32_t l = 0; l < lightPrimCount; ++l) {
+        ReplacementInstance::PlacementLight& slot = slots[s * lightPrimCount + l];
+        RtLight worldLight = lightPrims[l].objectSpace;
+        worldLight.applyTransform(placementToWorld);
+        if (slot.light != nullptr) {
+          m_lightManager.updateExternallyTrackedLight(slot.light, worldLight);
+        } else {
+          slot.light = m_lightManager.createExternallyTrackedLight(worldLight);
+        }
+
+        const Vector3 center = (placement * Vector4(lightPrims[l].objectSpace.getPosition(), 1.f)).xyz();
+        const float radius = lightPrims[l].radius * scale;
+        for (uint32_t j = 0; j < 3; j++) {
+          bounds.minPos[j] = std::min(bounds.minPos[j], center[j] - radius);
+          bounds.maxPos[j] = std::max(bounds.maxPos[j], center[j] + radius);
+        }
+      }
+    }
+
+    // Graphs and the light debug view reach each light prim through its first light.
+    for (uint32_t l = 0; l < lightPrimCount; ++l) {
+      const uint32_t prim = lightPrims[l].prim;
+      if (prim < replacementInstance.prims.size()) {
+        RtLight* first = slots[l].light;
+        first->getPrimInstanceOwner().setReplacementInstance(&replacementInstance, prim, first, PrimInstance::Type::Light);
+      }
+    }
+
+    replacementInstance.placementLights = std::move(slots);
+    replacementInstance.placementLightSource = hostList;
+    replacementInstance.placementLightObjectToWorld = transforms.objectToWorld;
+    replacementInstance.placementLightCap = cap;
+    replacementInstance.placementLightsCapped = capped;
+    replacementInstance.placementLightCameraPos = cameraPos;
+    replacementInstance.placementLightReselectDistance = reselectDistance;
+    replacementInstance.placementLightBoundingBox = bounds;
+    replacementInstance.dirtyBoundingBox();
   }
 
   void SceneManager::processReplacementGraphs(
@@ -1783,6 +1992,14 @@ namespace dxvk {
       [&] {
         trackObjectPickingMeta(input, input.drawCallID);
       });
+
+    // The lit placements of a capped host-instanced draw follow the camera.
+    if (pReplacements != nullptr && replacementInstance->placementLightsCapped &&
+        m_cameraManager.isCameraValid(CameraType::Main) &&
+        length(getCamera().getPosition() - replacementInstance->placementLightCameraPos) >
+          replacementInstance->placementLightReselectDistance) {
+      processPlacementLights(input, *pReplacements, *replacementInstance);
+    }
 
     replacementInstance->recalculateBoundingBox(
         input.getTransformData().objectToWorld, &input.getGeometryData().boundingBox);

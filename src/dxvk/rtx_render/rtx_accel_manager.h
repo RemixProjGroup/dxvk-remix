@@ -286,8 +286,8 @@ public:
 
   // rtx.vramBudget (CS thread, after the frame's builds). Frees pooled BLASes that neither
   // the current nor the previous TLAS can reference, regardless of rtx.numFramesToKeepMergedBlas.
-  // A pooled BLAS still assigned to a cached bucket is not freed by this (the bucket holds it),
-  // so no bucket is dirtied. Returns the size of the structures dropped from the pool.
+  // A pooled BLAS still assigned to a cached bucket stays in the pool, so no bucket is dirtied.
+  // Returns the size of the structures dropped from the pool.
   VkDeviceSize releaseIdlePooledBlas();
   // rtx.vramBudget: drops the persistent BLAS/TLAS scratch buffer when it is more than 25% +
   // 16 MiB above the larger of last frame's need and the current window's peak; the next build
@@ -571,6 +571,12 @@ private:
   void retireActiveDynamicBlas(const Rc<DxvkContext>& ctx, const Rc<PooledBlas>& blas);
   void retireBoundOmms(const Rc<DxvkContext>& ctx, const PooledBlas& blas);
   void queueBoundOmmsForRetirement(const PooledBlas& blas);
+
+  // Refills m_bucketCacheBlases with the BLASes of the cached buckets, sorted for lookup.
+  void collectBucketCacheBlases();
+  bool isHeldByBucketCache(const PooledBlas* pBlas) const;
+  std::vector<const PooledBlas*> m_bucketCacheBlases;
+
   // Whether m_instanceBucketIndex is being maintained (the option's value when the cache was built).
   bool m_bucketIndexMapInUse = true;
   // rtx.accelIncrementalSelfCheckFrames
