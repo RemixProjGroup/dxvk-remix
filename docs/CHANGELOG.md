@@ -54,6 +54,16 @@ Entry format:
 
   No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
 
+### DLSS under Proton for games that load our DXGI
+Games that load our `dxgi.dll` (D3D11 games through the D3D11/DXGI forwarders) had no DLSS or Ray Reconstruction under Proton: Proton's NVAPI (DXVK-NVAPI) needs DXVK 2.1's `IDXGIVkInteropFactory` to find the Vulkan instance, our DXGI factory lacked it, `NvAPI_Initialize` failed, and NGX reported `NVSDK_NGX_Result_FAIL_PlatformError`, so the upscaler fell back to FSR. The factory now answers that interface with the runtime's Vulkan instance. Windows is unaffected (its NVAPI never asks for it).
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### The NvAPI workaround is logged once
+`DXGI: NvAPI workaround enabled, reporting AMD GPU` was logged on every adapter description query. Games that query every frame filled the log with it: 84,615 of about 89,000 lines in one 12-minute log. It is now logged once per process.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Linux cross-build with clang-cl
 The x64 runtime builds on Linux with clang-cl, lld-link and the Microsoft CRT and Windows SDK files from xwin, so a Linux machine can produce the `d3d9.dll` and `_output/` folder a Proton install uses. Wine runs the Windows-only shader tools, and NRD.dll is cross-built with the same wrappers. `scripts/build-linux.sh` is the entry point, and the README has the setup steps. Thanks to CR (sambow23) for the original pull request.
 - Options: none. A Linux build uses the new `build-win64-clang.txt` cross file.
