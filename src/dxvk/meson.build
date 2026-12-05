@@ -623,8 +623,9 @@ generated_dxvk_shaders = glsl_generator.process(dxvk_shaders)
 rtx_shaders = custom_target(
   'rtx_shaders',
   build_by_default: true,
-  output: ['_built_shaders.txt'],
-  command: [ python_interpreter ] + rtx_shaders_command_arguments
+  build_always_stale: true,
+  output: ['_built_shaders.txt', 'rtx_shaders_data.obj'],
+  command: [ python_interpreter ] + rtx_shaders_command_arguments + [ '-object', '@OUTPUT1@' ]
 )
 
 # NV-DXVK start: NUMOS sky provider (submodules/numos): the CPU library, and its passes built with

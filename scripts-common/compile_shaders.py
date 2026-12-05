@@ -11,6 +11,11 @@ import time
 import threading
 import ctypes
 import depfile
+import hashlib
+import json
+import shutil
+import struct
+import tempfile
 
 report_lock = threading.Lock()
 task_lock = threading.Lock()
@@ -34,6 +39,10 @@ parser.add_argument('-parallel', action='store_true', dest='parallel')
 parser.add_argument('-binary', action='store_true', dest='binary')
 parser.add_argument('-debug', action='store_true', dest='debug')
 parser.add_argument('-spirvopt', required=False, type=str, dest='spirvopt', default=None)
+parser.add_argument('-object', required=False, type=str, dest='object', default=None,
+                    help='Write every Slang variant into this COFF object and generate headers that only declare them.')
+parser.add_argument('-jobs', required=False, type=int, dest='jobs', default=int(os.environ.get('REMIX_SHADER_JOBS', '0')),
+                    help='Worker threads with -parallel. 0 (the default) uses one per 2 GB of RAM, at most the CPU count. REMIX_SHADER_JOBS sets the default.')
 args = parser.parse_args()
 
 # Set to True to generate Slang repro file when compiling shaders
@@ -41,6 +50,8 @@ generateSlangRepro = False
 
 includePaths = ' '.join([f'-I{path}' for path in args.includes])
 slangDll = os.path.join(os.path.dirname(args.slangc), 'slang.dll')
+if not os.path.exists(slangDll):
+    slangDll = os.path.join(os.path.dirname(__file__), '..', 'external', 'slang', 'slang.dll')
 
 tools = [args.glslang, args.slangc, slangDll, __file__]
 if args.spirvopt:
@@ -80,6 +91,28 @@ spirvValFlags = '--target-env vulkan1.2 --scalar-block-layout'
 os.makedirs(args.output, exist_ok = True)
 
 
+def totalRamGB():
+    try:
+        if os.name == 'nt':
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [('length', ctypes.c_ulong), ('memoryLoad', ctypes.c_ulong), ('totalPhys', ctypes.c_ulonglong),
+                            ('availPhys', ctypes.c_ulonglong), ('totalPageFile', ctypes.c_ulonglong), ('availPageFile', ctypes.c_ulonglong),
+                            ('totalVirtual', ctypes.c_ulonglong), ('availVirtual', ctypes.c_ulonglong), ('availExtendedVirtual', ctypes.c_ulonglong)]
+            status = MemoryStatus()
+            status.length = ctypes.sizeof(MemoryStatus)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
+            return status.totalPhys / 2**30
+        return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES') / 2**30
+    except Exception:
+        return 0
+
+# One slangc takes about 0.5 GB on Windows (14.8 GB peak for 32 threads, 2026-12-04) and about 0.7 GB under Wine:
+# one thread per 2 GB of RAM, at most the CPU count.
+def defaultShaderJobs():
+    cpus = multiprocessing.cpu_count()
+    ram = totalRamGB()
+    return max(1, min(cpus, int(ram // 2))) if ram else cpus
+
 def printFromThread(what):
     report_lock.acquire()
     print(what)
@@ -91,6 +124,11 @@ class Task:
     inputs = []
     commands = []
     customName = None
+    # Set on Slang tasks: the compile commands and the depfile target, for the shader cache.
+    cacheCommands = None
+    cacheTarget = None
+    headerCommand = None
+    fromCache = False
 
     def needsBuild(self):
         if args.force:
@@ -129,18 +167,30 @@ class Task:
     def build(self):
         allCommandOutputs = ''
         commandName = ''
+        if not self.fromCache:
+            taskTimes[self.getName()] = 0.0
 
         for command in self.commands:
             #print(command)
             timeStart = time.time()
 
-            process = subprocess.Popen(command, shell = True, stdout = subprocess.PIPE, stderr = subprocess.PIPE)
-            out, err = process.communicate()
+            # The output goes to temporary files, not pipes. Under Wine, the first tool started also starts Wine's
+            # services, which inherit its stdout and stderr and keep a pipe open after the tool exits, so reading
+            # pipes to the end never returns.
+            with tempfile.TemporaryFile() as outFile, tempfile.TemporaryFile() as errFile:
+                process = subprocess.Popen(command, shell = True, stdout = outFile, stderr = errFile)
+                process.wait()
+                outFile.seek(0)
+                errFile.seek(0)
+                out = outFile.read()
+                err = errFile.read()
 
             duration = time.time() - timeStart
 
             commandName = os.path.basename(command.split(' ')[0])
             printFromThread(f'[{duration:5.2f}s] {commandName}: {self.getName()}')
+            if not self.fromCache:
+                taskTimes[self.getName()] = taskTimes.get(self.getName(), 0.0) + duration
 
             combinedOutput = (out + err).decode("utf-8").strip()
             if len(combinedOutput):
@@ -205,16 +255,238 @@ def runTasks(tasks):
 
         if exitCode != 0:
             terminate = True
+        elif shaderCache is not None and task.cacheCommands is not None and not task.fromCache:
+            try:
+                shaderCache.store(task)
+            except Exception as e:
+                printFromThread(f'shader cache: could not store {task.getName()}: {e}')
 
 def getShaderName(inputFile):
     return os.path.splitext(os.path.basename(inputFile))[0]
 
 
+# slangc runs under Wine on Linux builds and writes its depfile inputs as Wine paths (Z:\home\...). Without
+# this mapping os.path.exists() fails for every input, so needsBuild() rebuilds every shader on every build.
+# Z: is Wine's default mapping of the Unix root. Paths on other drives are left alone; they fail the
+# existence check and rebuild the task, as before.
+_winePathRe = re.compile(r'^[Zz]:[\\/]')
+
+def hostDepPath(path):
+    if os.name != 'nt' and _winePathRe.match(path):
+        return '/' + path[3:].replace('\\', '/')
+    return path
+
+# The shader cache keeps compiled Slang variants in a directory shared by all build dirs and worktrees, so a clean
+# build, a new worktree or a branch switch reuses every variant whose sources and tools are unchanged. It works like
+# ccache's direct mode. A manifest, keyed by the compile commands with the source and output dirs replaced by
+# placeholders plus the tool contents, lists the dependency sets seen for that variant, each with its files' content
+# hashes and the resulting .spv. A variant is restored when every dependency in one of those sets has the same content
+# in this tree. REMIX_SHADER_CACHE=0 turns the cache off and REMIX_SHADER_CACHE_DIR moves it.
+# REMIX_SHADER_CACHE_MAX_GB caps the stored .spv files (default 8); the least recently used ones are removed first.
+class ShaderCache:
+    maxManifestEntries = 8
+    cacheVersion = 1
+
+    def __init__(self, root):
+        self.root = root
+        self.objectDir = os.path.join(root, 'objects')
+        self.manifestDir = os.path.join(root, 'manifests')
+        os.makedirs(self.objectDir, exist_ok = True)
+        os.makedirs(self.manifestDir, exist_ok = True)
+        self.lock = threading.Lock()
+        self.fileHashes = {}
+        self.srcRoot = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+        self.outRoot = os.path.normpath(os.path.abspath(args.output))
+        self.hits = 0
+        self.stores = 0
+
+        # This script is not part of the key: what it contributes to a variant is in the commands. Bump
+        # cacheVersion when a change to it alters the .spv for unchanged commands.
+        toolFiles = [args.glslang, args.slangc, args.spirvval, slangDll]
+        if args.spirvopt:
+            toolFiles.append(args.spirvopt)
+        # On Linux the tools are wrapper scripts that run these through Wine.
+        externalDir = os.path.join(self.srcRoot, 'external')
+        for extra in ['slang/slangc.exe', 'slang/slang-glslang.dll', 'spirv_tools/spirv-opt.exe', 'spirv_tools/spirv-val.exe']:
+            path = os.path.join(externalDir, extra)
+            if os.path.exists(path):
+                toolFiles.append(path)
+        toolHash = hashlib.sha256()
+        toolHash.update(f'v{self.cacheVersion}'.encode())
+        for path in toolFiles:
+            toolHash.update(os.path.basename(path).encode())
+            toolHash.update(self.hashFile(path).encode())
+        toolHash.update(os.environ.get('SLANG_RUN_SPIRV_VALIDATION', '').encode())
+        self.toolHash = toolHash.hexdigest()
+
+    def hashFile(self, path):
+        cached = self.fileHashes.get(path)
+        if cached is not None:
+            return cached
+        h = hashlib.sha256()
+        with open(path, 'rb') as f:
+            for block in iter(lambda: f.read(1 << 20), b''):
+                h.update(block)
+        digest = h.hexdigest()
+        self.fileHashes[path] = digest
+        return digest
+
+    def normalize(self, text):
+        for root, tag in [(self.outRoot, '<OUT>'), (self.srcRoot, '<SRC>')]:
+            text = text.replace(root, tag)
+            if os.sep != '/':
+                text = text.replace(root.replace(os.sep, '/'), tag)
+        return text
+
+    def manifestPath(self, task):
+        key = hashlib.sha256()
+        key.update(self.toolHash.encode())
+        for command in task.cacheCommands:
+            key.update(b'\0')
+            key.update(self.normalize(command).encode())
+        return os.path.join(self.manifestDir, key.hexdigest() + '.json')
+
+    def storedPath(self, path):
+        full = os.path.normpath(os.path.abspath(path))
+        if os.path.normcase(full).startswith(os.path.normcase(self.srcRoot + os.sep)):
+            return '<SRC>/' + os.path.relpath(full, self.srcRoot).replace(os.sep, '/')
+        return full
+
+    def localPath(self, stored):
+        if stored.startswith('<SRC>/'):
+            return os.path.join(self.srcRoot, *stored[6:].split('/'))
+        return stored
+
+    @staticmethod
+    def escapeDep(path):
+        return path.replace('\\', '\\\\').replace(':', '\\:').replace(' ', '\\ ').replace('$', '$$')
+
+    @staticmethod
+    def writeAtomic(path, data):
+        tmp = f'{path}.{os.getpid()}.{threading.get_ident()}.tmp'
+        with open(tmp, 'wb') as f:
+            f.write(data)
+        os.replace(tmp, path)
+
+    # Restores the task's .spv and depfile from the cache.
+    # Returns False when no stored dependency set matches this tree.
+    def restore(self, task):
+        try:
+            with open(self.manifestPath(task), 'r') as f:
+                entries = json.load(f)
+        except (OSError, ValueError):
+            return False
+
+        for entry in entries:
+            deps = [(self.localPath(stored), digest) for stored, digest in entry['deps']]
+            try:
+                if any(self.hashFile(path) != digest for path, digest in deps):
+                    continue
+            except OSError:
+                continue
+            obj = os.path.join(self.objectDir, entry['spv'] + '.spv')
+            try:
+                with open(obj, 'rb') as f:
+                    spv = f.read()
+            except OSError:
+                continue
+            destFile, depFile = task.outputs[0], task.outputs[1]
+            self.writeAtomic(destFile, spv)
+            line = self.escapeDep(task.cacheTarget) + ':' + ''.join(' ' + self.escapeDep(path) for path, _ in deps) + '\n'
+            self.writeAtomic(depFile, line.encode())
+            os.utime(obj)
+            self.hits += 1
+            return True
+        return False
+
+    def store(self, task):
+        destFile, depFile = task.outputs[0], task.outputs[1]
+        with open(depFile, 'r') as f:
+            deps = [hostDepPath(p) for p in depfile.parse(f.readlines(), task.cacheTarget)]
+        if len(deps) == 0:
+            return
+        # Hash the dependencies afresh: a file edited during the build must not be stored under its old content.
+        entryDeps = []
+        for path in dict.fromkeys(deps):
+            h = hashlib.sha256()
+            with open(path, 'rb') as f:
+                h.update(f.read())
+            entryDeps.append([self.storedPath(path), h.hexdigest()])
+        with open(destFile, 'rb') as f:
+            spv = f.read()
+        spvKey = hashlib.sha256(spv).hexdigest()
+        obj = os.path.join(self.objectDir, spvKey + '.spv')
+        if not os.path.exists(obj):
+            self.writeAtomic(obj, spv)
+        else:
+            os.utime(obj)
+
+        manifest = self.manifestPath(task)
+        with self.lock:
+            try:
+                with open(manifest, 'r') as f:
+                    entries = json.load(f)
+            except (OSError, ValueError):
+                entries = []
+            entries = [e for e in entries if e['deps'] != entryDeps]
+            entries.insert(0, {'deps': entryDeps, 'spv': spvKey})
+            self.writeAtomic(manifest, json.dumps(entries[:self.maxManifestEntries]).encode())
+            self.stores += 1
+
+    def prune(self):
+        maxBytes = float(os.environ.get('REMIX_SHADER_CACHE_MAX_GB', '8')) * (1 << 30)
+        objects = []
+        total = 0
+        for name in os.listdir(self.objectDir):
+            path = os.path.join(self.objectDir, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            objects.append((st.st_mtime, st.st_size, path))
+            total += st.st_size
+        objects.sort()
+        for _, size, path in objects:
+            if total <= maxBytes:
+                break
+            try:
+                os.remove(path)
+                total -= size
+            except OSError:
+                pass
+
+def openShaderCache():
+    if os.environ.get('REMIX_SHADER_CACHE', '1') == '0':
+        return None
+    root = os.environ.get('REMIX_SHADER_CACHE_DIR')
+    if not root:
+        if os.name == 'nt':
+            base = os.environ.get('LOCALAPPDATA', os.path.expanduser('~'))
+        else:
+            base = os.environ.get('XDG_CACHE_HOME', os.path.join(os.path.expanduser('~'), '.cache'))
+        root = os.path.join(base, 'remix-shader-cache')
+    try:
+        return ShaderCache(root)
+    except OSError as e:
+        print(f'shader cache: disabled, {e}')
+        return None
+
+shaderCache = openShaderCache()
+
+# Task durations from the last run, so the slowest variants start first instead of finishing last.
+taskTimesFile = os.path.join(args.output, '_shader_times.json')
+try:
+    with open(taskTimesFile, 'r') as f:
+        lastTaskTimes = json.load(f)
+except (OSError, ValueError):
+    lastTaskTimes = {}
+taskTimes = {}
+
 def createBasicTask(inputFile, destFile, targetName, depFile):
     task = Task()
     try:
         lines = open(depFile, 'r').readlines()
-        task.inputs = depfile.parse(lines, targetName)
+        task.inputs = [hostDepPath(p) for p in depfile.parse(lines, targetName)]
     except:
         task.inputs = []
     task.outputs = [destFile, depFile]
@@ -234,8 +506,9 @@ def createGlslangTask(inputFile):
     return task
 
 def createSlangTask(inputFile, variantSpec):
-    # Ensure slang runs validation
-    os.environ['SLANG_RUN_SPIRV_VALIDATION'] = '1'
+    # With -spirvopt, spirv-val checks the final module, so slangc's own validation of the intermediate one is skipped.
+    if not args.spirvopt:
+        os.environ['SLANG_RUN_SPIRV_VALIDATION'] = '1'
 
     inputName, inputType = os.path.splitext(getShaderName(inputFile))
     variantName, variantType = os.path.splitext(variantSpec[0])
@@ -250,6 +523,8 @@ def createSlangTask(inputFile, variantSpec):
 
     # Create task to resolve dep file for the compiler output (.spv)
     task = createBasicTask(inputFile, destFile, slangOutputFile, depFile)
+    if args.object and not args.binary:
+        slangVariants.append((variantName, destFile, headerFile))
 
     if variantName != inputName:
         task.customName = f'{os.path.basename(inputFile)} ({variantName})'
@@ -273,12 +548,13 @@ def createSlangTask(inputFile, variantSpec):
     command1 += f'-o {slangOutputFile}'
 
     compileCommands = [command1]
+    task.cacheTarget = slangOutputFile
     if args.spirvopt:
         compileCommands.append(f'{args.spirvopt} {spirvOptFlags} {slangOutputFile} -o {destFile}')
         compileCommands.append(f'{args.spirvval} {spirvValFlags} {destFile}')
 
-    # -binary switch just writes the SPV binary
-    if args.binary:
+    # -binary switch just writes the SPV binary. With -object the headers are written for all variants at the end.
+    if args.binary or args.object:
         task.commands = compileCommands
     else:
         # NOTE: rebuild shader if its generated header is missing
@@ -290,7 +566,9 @@ def createSlangTask(inputFile, variantSpec):
         command2 = f'"{sys.executable}" {shader_xxd} -i {destFile} -o {headerFile}'
 
         task.commands = compileCommands + [command2]
+        task.headerCommand = command2
 
+    task.cacheCommands = compileCommands
     return task
 
 # Read the shader variant specifications from the source code.
@@ -631,6 +909,93 @@ def parseShaderVariants(inputFile):
         return []
     return result
 
+# With -object, the SPIR-V of every Slang variant goes into one COFF object (x64), and each variant's header declares
+# its array instead of holding it as a hex initializer. The C++ compiler then never parses the shader data, which was
+# hundreds of MB per pass .cpp, and a shader edit changes a header only when its size changes. The header keeps the
+# array's name as a reference, so sizeof() and the names the shader macros take from it stay as they were.
+# Both files are rewritten only when their contents change, which with ninja's restat keeps no-op builds no-ops.
+slangVariants = []
+
+def writeIfChanged(path, data):
+    try:
+        with open(path, 'rb') as f:
+            if f.read() == data:
+                return False
+    except OSError:
+        pass
+    tmp = path + '.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    os.replace(tmp, path)
+    return True
+
+def symbolName(variantName):
+    return 'remix_spv_' + variantName
+
+def buildCoffObject(blobs):
+    # blobs: list of (symbol, data). Identical data shares one copy.
+    alignment = 16
+    section = bytearray()
+    offsets = {}
+    symbols = []
+    for symbol, data in blobs:
+        offset = offsets.get(data)
+        if offset is None:
+            section += b'\0' * ((-len(section)) % alignment)
+            offset = len(section)
+            offsets[data] = offset
+            section += data
+        symbols.append((symbol, offset))
+
+    headerSize = 20
+    sectionHeaderSize = 40
+    rawOffset = headerSize + sectionHeaderSize
+    symbolTableOffset = rawOffset + len(section)
+
+    strings = bytearray()
+    symbolTable = bytearray()
+    for symbol, offset in symbols:
+        name = symbol.encode()
+        if len(name) <= 8:
+            nameField = name.ljust(8, b'\0')
+        else:
+            nameField = struct.pack('<II', 0, 4 + len(strings))
+            strings += name + b'\0'
+        # Value, section number 1, type 0, storage class IMAGE_SYM_CLASS_EXTERNAL, no aux records.
+        symbolTable += nameField + struct.pack('<IhHBB', offset, 1, 0, 2, 0)
+
+    IMAGE_FILE_MACHINE_AMD64 = 0x8664
+    # IMAGE_SCN_CNT_INITIALIZED_DATA | IMAGE_SCN_ALIGN_16BYTES | IMAGE_SCN_MEM_READ
+    characteristics = 0x00000040 | 0x00500000 | 0x40000000
+    out = bytearray()
+    out += struct.pack('<HHIIIHH', IMAGE_FILE_MACHINE_AMD64, 1, 0, symbolTableOffset, len(symbols), 0, 0)
+    out += struct.pack('<8sIIIIIIHHI', b'.rdata', 0, 0, len(section), rawOffset, 0, 0, 0, 0, characteristics)
+    out += section
+    out += symbolTable
+    out += struct.pack('<I', 4 + len(strings)) + strings
+    return bytes(out)
+
+def writeShaderObject():
+    blobs = []
+    headersWritten = 0
+    for variantName, spvFile, headerFile in slangVariants:
+        with open(spvFile, 'rb') as f:
+            data = f.read()
+        length = len(data)
+        data += b'\0' * ((-length) % 4)
+        words = len(data) // 4
+        symbol = symbolName(variantName)
+        blobs.append((symbol, data))
+        header = (f'#pragma once\n\n'
+                  f'// Generated by compile_shaders.py. The SPIR-V is in the shader object.\n'
+                  f'extern "C" const uint32_t {symbol}[{words}];\n'
+                  f'static const uint32_t (&{variantName})[{words}] = {symbol};\n'
+                  f'const size_t {variantName}_sizeInBytes = {length};\n')
+        if writeIfChanged(headerFile, header.encode()):
+            headersWritten += 1
+    objectChanged = writeIfChanged(args.object, buildCoffObject(blobs))
+    print(f'shader object: {len(blobs)} variants, {"rewritten" if objectChanged else "unchanged"}, {headersWritten} headers rewritten')
+
 tasks = []
 
 for root, dirs, files in os.walk(args.input):
@@ -661,11 +1026,23 @@ for root, dirs, files in os.walk(args.input):
             for variantSpec in variants:
                 task = createSlangTask(inputFile, variantSpec)
                 if task.needsBuild():
+                    if shaderCache is not None and not args.force and shaderCache.restore(task):
+                        task.fromCache = True
+                        task.commands = [task.headerCommand] if task.headerCommand else []
                     tasks.append(task)
+
+def expectedTime(task):
+    if task.fromCache:
+        return 0.0
+    # Variants never timed go first, since a new heavy variant is the worst one to start last.
+    return lastTaskTimes.get(task.getName(), 1e6)
+
+tasks.sort(key = expectedTime, reverse = True)
+tasks = [t for t in tasks if len(t.commands)]
 
 if len(tasks):
     threads = []
-    threadCount = multiprocessing.cpu_count() if args.parallel else 1
+    threadCount = (args.jobs or defaultShaderJobs()) if args.parallel else 1
     for i in range(threadCount):
         thread = threading.Thread(target = runTasks, args = (tasks,))
         thread.start()
@@ -674,5 +1051,23 @@ if len(tasks):
     for thread in threads:
         thread.join()
 
+if shaderCache is not None:
+    print(f'shader cache: {shaderCache.hits} restored, {shaderCache.stores} stored ({shaderCache.root})')
+    shaderCache.prune()
+
+if len(taskTimes):
+    lastTaskTimes.update(taskTimes)
+    try:
+        with open(taskTimesFile, 'w') as f:
+            json.dump(lastTaskTimes, f, indent = 0, sort_keys = True)
+    except OSError:
+        pass
+
 if terminate:
     sys.exit(1)
+
+if args.object and not args.binary:
+    writeShaderObject()
+
+with open(os.path.join(os.path.dirname(args.output), '_built_shaders.txt'), 'w') as marker:
+    marker.write('Shaders built successfully.\n')

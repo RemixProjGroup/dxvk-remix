@@ -40,7 +40,11 @@ in a single isolated cmd.exe shell, and verifies artifacts.
    For non-default flavor, add `-Flavor debug` or
    `-Flavor debugoptimized`. Add `-Clean` to wipe the build dir
    first. Add `-EnableTracy` to enable the Tracy profiler. `-Jobs N`
-   changes the ninja job cap (default 4, see Known traps).
+   changes the ninja job cap (default: one job per 4 GB of RAM, at
+   most 16 and the CPU count; see Known traps).
+   Add `-Dev` for a fast-iteration build (`-Drelease_build=false`,
+   own `...Dev` build dir): it skips the spirv-opt passes, so never
+   take performance numbers from it.
 
 2. Wait for the task-completion notification — DO NOT poll, the
    runtime will wake you up when the background command exits.
@@ -106,20 +110,33 @@ Each of these looks like a code error and is not.
   reconfigure the dir with the selected toolchain. To keep building a
   dir with the other toolchain, use the manual chain below with that
   install's `vcvarsall.bat`.
-- **The job count is capped at 4.** `cl.exe` adds its own `/MP`
-  parallelism to ninja's, so on many-core machines an uncapped wide
-  rebuild (touching `rtx_options.h` or `rtx_scene_manager.h`) fails
-  with `C3859: Failed to create virtual memory for PCH` /
-  `C1076: compiler limit: internal heap limit reached`, or `slangc.exe`
-  exits `0xC0000005` (-1073741819) on a few shader permutations with
-  no diagnostic. The script passes `-Jobs` (default 4) to
-  `meson compile -j`. 4 is the only value proven to finish a full
-  rebuild on a 32-core machine.
-- **A shader change can need a second build.** After `.slang` /
-  `.slangh` changes, the first build can exit 0 without relinking
-  `d3d9.dll`. The script prints the artifacts' mtimes and warns when
-  `d3d9.dll` was not relinked during the run. After a source or
-  shader change, that warning means build again.
+- **The job count follows the machine's RAM.** By default the script
+  runs one ninja job per 4 GB of RAM, at most 16 and the CPU count.
+  Under ninja each `cl.exe` gets one file, so `/MP` adds nothing. The
+  old cap of 4 dates from when the shaders and the C++ built together:
+  an uncapped wide rebuild then failed with `C3859: Failed to create
+  virtual memory for PCH` / `C1076: compiler limit: internal heap
+  limit reached`, or `slangc.exe` exited `0xC0000005` (-1073741819)
+  with no diagnostic. The shaders now build in their own step first.
+  Measured 2026-12-04 on a 16-core laptop with 64 GB: clean builds at
+  `-Jobs` 8, 12 and 16 all passed (cl.exe about 0.5 GB each, 8.2 GB
+  peak at 16). If those errors come back, pass a lower `-Jobs`.
+- **The shaders build in their own ninja run.** The generated
+  `rtx_shaders/*.h` are not declared outputs of the `rtx_shaders`
+  target, so in a single run ninja has already checked the objects
+  that embed them, and a shader change reached `d3d9.dll` only on the
+  next build. The scripts run `meson compile src/dxvk/rtx_shaders:custom`
+  first and then the full build. A manual chain must do the same. The
+  script still warns when `d3d9.dll` was not relinked during the run.
+- **Compiled shaders come from a cache.** `compile_shaders.py` keeps
+  SPIR-V in `%LOCALAPPDATA%\remix-shader-cache` (Linux:
+  `~/.cache/remix-shader-cache`), keyed on the command, the tools
+  and every dependency's content, so a clean build dir or a branch
+  switch restores unchanged variants in seconds. It prints
+  `shader cache: N restored, M stored`. If a shader result looks
+  stale, rebuild with `REMIX_SHADER_CACHE=0` once and report it.
+  `REMIX_SHADER_CACHE_DIR` moves the cache and
+  `REMIX_SHADER_CACHE_MAX_GB` caps it (default 8).
 - **Deploy the whole `_output/` directory, never just `d3d9.dll`.**
   `d3d9.dll` imports dozens of DLLs that ship beside it (USD, DLSS,
   FidelityFX, CUDA), and their names change between branches. A
@@ -139,7 +156,7 @@ may not be the repo:
 
 ```powershell
 $vcvars = '<VS install>\VC\Auxiliary\Build\vcvarsall.bat'
-cmd.exe /c "call `"$vcvars`" x64 >nul 2>&1 && cd /d <repo>\_Comp64Release && meson compile -j 4 && meson install"
+cmd.exe /c "call `"$vcvars`" x64 >nul 2>&1 && cd /d <repo>\_Comp64Release && meson compile -j 4 src/dxvk/rtx_shaders:custom && meson compile -j 4 && meson install"
 ```
 
 For a build dir that does not exist yet, run

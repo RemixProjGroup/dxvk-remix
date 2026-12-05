@@ -28,6 +28,33 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-04
+
+### Faster builds: shader cache, one linked shader object, one-pass rebuilds, job counts from the machine
+- **One build, not two.** `build.ps1` builds the `rtx_shaders` target in its own ninja run before the rest, so a shader change reaches `d3d9.dll` in one build instead of two.
+- **Shader cache.** Compiled SPIR-V is kept in `%LOCALAPPDATA%\remix-shader-cache`, keyed on the compile command, the tool binaries and the content of every dependency, much like ccache's direct mode. A clean build dir, a branch switch, a second checkout or a touched but unchanged file restores variants from the cache instead of recompiling them. `compile_shaders.py` prints `shader cache: N restored, M stored`.
+- **One linked shader object.** The SPIR-V is linked into `d3d9.dll` from one generated COFF object, `rtx_shaders_data.obj`, instead of hundreds of MB of `nv-xxd` hex in the headers. A shader header now holds only an `extern` declaration and the size, and is rewritten only when that shader changes. A shader edit therefore recompiles one C++ file, not the files that include 380 MB of hex. The embedded bytes are identical to the `.spv` output.
+- **Job counts follow the machine.** `build.ps1 -Jobs` defaults to one ninja job per 4 GB of RAM, at most 16 and the CPU count, instead of 4. The shader step defaults to one thread per 2 GB of RAM, at most the CPU count. The old cap of 4 dates from the shaders and the C++ building together.
+- **Dev builds.** `build.ps1 -Dev` builds with `-Drelease_build=false` into a separate `_Comp64<Flavor>Dev` dir. It skips the spirv-opt pass list and the second validation, so the shaders are slower on the GPU: use it for iteration, never for performance numbers.
+- **Fix.** `compile_shaders.py` captures tool output through temp files, so a helper process that inherits a tool's stdout can no longer hang the build after the last shader.
+- Options:
+  - `build.ps1`: added `-Dev`; `-Jobs` defaults to 0 (automatic).
+  - `compile_shaders.py`: added `-jobs N` (env `REMIX_SHADER_JOBS`) and `-object <path>`.
+  - Cache env: `REMIX_SHADER_CACHE=0` turns it off, `REMIX_SHADER_CACHE_DIR` moves it, `REMIX_SHADER_CACHE_MAX_GB` caps it (default 8, oldest entries pruned).
+- Measured (Windows, MSVC, `build.ps1`, 16-core laptop with 64 GB):
+
+  | Build | Wall time |
+  |---|---|
+  | Clean, empty shader cache, `-Jobs 4` (old default) | 610 s (shaders 314 s) |
+  | Clean, warm cache, `-Jobs 8` | 185 s |
+  | Clean, warm cache, `-Jobs 12` | 151 s |
+  | Clean, warm cache, `-Jobs 16` | 142 s |
+  | Clean, warm cache, automatic (16 jobs) | 148 s |
+  | No-op, including `meson install` | 21 s |
+
+  No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
+- Commits: the commit that adds this entry.
+
 ## 2026-11-22
 
 ### Fix: color grades could flicker black with DLSS-NR

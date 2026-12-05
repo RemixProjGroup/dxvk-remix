@@ -33,14 +33,23 @@
   Wipe the matching _Comp64* dir before building.
 
 .PARAMETER Jobs
-  Ninja job count for meson compile (default 4). cl.exe adds its own /MP
-  parallelism, so higher counts can fail a wide rebuild with C3859 / C1076
-  (no virtual memory for the PCH), or slangc can exit 0xC0000005 silently.
+  Ninja job count for meson compile. The default (0) picks one job per 4 GB of RAM, at most the
+  logical CPU count and 16: 16 on a 64 GB machine, 8 on 32 GB, 4 on 16 GB. Measured on a 16-core
+  laptop with 64 GB (2026-12-04): a clean build with a warm shader cache took 185 s at 8 jobs,
+  151 s at 12 and 142 s at 16, with cl.exe at about 0.5 GB each. The shaders build in their own
+  step before the C++, so slangc and cl.exe no longer run together. Lower it if a wide rebuild
+  fails with C3859 / C1076 (no virtual memory for the PCH).
 
 .PARAMETER RegCheck
   After a successful build, run tools/regprobe/regcheck.py on the build's hot compute shaders and fail on
   REGCHECK FAIL (an occupancy tier lost, new spills, a variant removed). Needs an NVIDIA GPU and tools/regprobe/regprobe.exe
   (tools/regprobe/build.bat); minutes with a cold cache. Off by default.
+
+.PARAMETER Dev
+  Development build (-Drelease_build=false) in its own dir, _Comp64<Flavor>Dev unless -BuildDir says
+  otherwise. The shaders skip the extra spirv-opt pass and its second spirv-val, which is about a third of
+  the shader step, and the binary keeps local paths and PDBs. Shaders are slower on the GPU without that
+  pass, so do not use a dev build for performance measurements or releases.
 
 .PARAMETER BuildDir
   Build directory, relative to the repo root. Defaults to _Comp64<Flavor>. Use a second dir to keep two configurations,
@@ -73,8 +82,8 @@ param(
 
     [switch]$Clean,
 
-    [ValidateRange(1, 256)]
-    [int]$Jobs = 4,
+    [ValidateRange(0, 256)]
+    [int]$Jobs = 0,
 
     [switch]$RegCheck,
 
@@ -82,10 +91,19 @@ param(
 
     [string[]]$MesonArgs = @(),
 
-    [switch]$ApiOnly
+    [switch]$ApiOnly,
+
+    [switch]$Dev
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($Jobs -eq 0) {
+    # A "64 GB" machine reports about 63 GB: round, so it still gets 16.
+    $ramGB = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB)
+    $Jobs = [math]::Max(1, [math]::Min([math]::Min(16, [Environment]::ProcessorCount), [math]::Round($ramGB / 4)))
+    Write-Host "Jobs: $Jobs (auto: ${ramGB} GB RAM, $([Environment]::ProcessorCount) logical CPUs)" -ForegroundColor DarkGray
+}
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $flavorTag = switch ($Flavor) {
@@ -96,7 +114,11 @@ $flavorTag = switch ($Flavor) {
 if ($ApiOnly) {
     $MesonArgs = @('-Denable_d3d9_frontend=false', '-Denable_d3d11=true', '-Denable_dxgi=true') + $MesonArgs
 }
-$buildDir = if ($BuildDir) { $BuildDir } elseif ($ApiOnly) { '_Comp64ApiOnly' } else { "_Comp64$flavorTag" }
+if ($Dev) {
+    $MesonArgs = @('-Drelease_build=false') + $MesonArgs
+}
+$devTag = if ($Dev) { 'Dev' } else { '' }
+$buildDir = if ($BuildDir) { $BuildDir } elseif ($ApiOnly) { "_Comp64ApiOnly$devTag" } else { "_Comp64$flavorTag$devTag" }
 $mesonExtra = ($MesonArgs | ForEach-Object { "`"$_`"" }) -join ' '
 $tracyFlag = if ($EnableTracy) { 'true' } else { 'false' }
 
@@ -173,14 +195,17 @@ if ($alreadyConfigured -and $toolsetMinor -and (Test-Path $compilersJson)) {
     }
 }
 
+# Each build runs meson compile twice: the rtx_shaders target alone, then everything. The generated
+# rtx_shaders/*.h are not declared outputs of that target (only _built_shaders.txt is), so in a single run ninja
+# checks the objects that embed them before they change, and a shader edit reached d3d9.dll only on the next build.
 # The API-only build is a compile-and-link check: installing it would replace the normal runtime in _output.
 $install = if ($ApiOnly) { '' } else { ' && meson install' }
 if ($alreadyConfigured) {
     # meson auto-reconfigures from inside the build dir if meson.build changed
     $configure = if ($MesonArgs.Count -gt 0) { "meson configure $mesonExtra $buildDir && " } else { '' }
-    $chain = "call `"$vcvars`" x64 >nul 2>&1 && $configure" + "cd $buildDir && meson compile -v -j $Jobs$install"
+    $chain = "call `"$vcvars`" x64 >nul 2>&1 && $configure" + "cd $buildDir && meson compile -v -j $Jobs src/dxvk/rtx_shaders:custom && meson compile -v -j $Jobs$install"
 } else {
-    $chain = "call `"$vcvars`" x64 >nul 2>&1 && meson setup --buildtype $Flavor --backend ninja -Denable_tracy=$tracyFlag $mesonExtra $buildDir && cd $buildDir && meson compile -v -j $Jobs$install"
+    $chain = "call `"$vcvars`" x64 >nul 2>&1 && meson setup --buildtype $Flavor --backend ninja -Denable_tracy=$tracyFlag $mesonExtra $buildDir && cd $buildDir && meson compile -v -j $Jobs src/dxvk/rtx_shaders:custom && meson compile -v -j $Jobs$install"
 }
 
 $buildStart = Get-Date
