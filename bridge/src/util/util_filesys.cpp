@@ -89,7 +89,15 @@ void RtxFileSys::init(const std::string rootPath) {
       path = pathStr;
       path /= ""; // Add ending slash
     }
+    path = std::filesystem::absolute(path).lexically_normal();
     mkDirs(path);
+#ifdef REMIX_BRIDGE_CLIENT
+    // The renderer inherits these paths even when the game changes its working directory before creating a device.
+    const std::wstring envName(pathSpec.env.begin(), pathSpec.env.end());
+    if (!::SetEnvironmentVariableW(envName.c_str(), path.c_str())) {
+      Logger::warn(format("[RtxFileSys] Cannot pass ", pathSpec.env, " to the renderer: ", ::GetLastError()));
+    }
+#endif
   }
   s_bInit = true;
 }

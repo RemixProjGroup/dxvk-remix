@@ -502,21 +502,27 @@ protected:
     const HRESULT hr = OrigGetDeviceData(thiz, cbObjectData, rgdod, pdwInOut, dwFlags);
 
     if (rgdod) {
-      if(hr == DI_OK) {
+      // The game sets the size of each element: DIDEVICEOBJECTDATA, or the smaller DIDEVICEOBJECTDATA_DX3, which
+      // starts with the same offset and data fields.
+      const auto element = [rgdod, cbObjectData](uint32_t n) {
+        return reinterpret_cast<const DIDEVICEOBJECTDATA*>(reinterpret_cast<const BYTE*>(rgdod) + size_t(n) * cbObjectData);
+      };
+      if (hr == DI_OK && pdwInOut != nullptr && cbObjectData >= 2 * sizeof(DWORD)) {
         if (MouseDevice == thiz && MouseDeviceStateUsed == false) {
           for (uint32_t n = 0; n < *pdwInOut; n++) {
+            const DIDEVICEOBJECTDATA& object = *element(n);
             DIMOUSESTATE mstate { 0 };
 
-            if (rgdod[n].dwOfs == DIMOFS_X) {
-              mstate.lX = (LONG) rgdod[n].dwData;
-            } else if (rgdod[n].dwOfs == DIMOFS_Y) {
-              mstate.lY = (LONG) rgdod[n].dwData;
-            } else if (rgdod[n].dwOfs == DIMOFS_Z) {
-              mstate.lZ = (LONG) rgdod[n].dwData;
-            } else if (rgdod[n].dwOfs == DIMOFS_BUTTON0) {
-              mstate.rgbButtons[0] = rgdod[n].dwData;
-            } else if (rgdod[n].dwOfs == DIMOFS_BUTTON1) {
-              mstate.rgbButtons[1] = rgdod[n].dwData;
+            if (object.dwOfs == DIMOFS_X) {
+              mstate.lX = (LONG) object.dwData;
+            } else if (object.dwOfs == DIMOFS_Y) {
+              mstate.lY = (LONG) object.dwData;
+            } else if (object.dwOfs == DIMOFS_Z) {
+              mstate.lZ = (LONG) object.dwData;
+            } else if (object.dwOfs == DIMOFS_BUTTON0) {
+              mstate.rgbButtons[0] = object.dwData;
+            } else if (object.dwOfs == DIMOFS_BUTTON1) {
+              mstate.rgbButtons[1] = object.dwData;
             } else {
               continue;
             }
@@ -527,7 +533,10 @@ protected:
         } else if (KeyboardDevice == thiz && KeyboardDeviceStateUsed == false) {
           static BYTE data[256];
           for (uint32_t n = 0; n < *pdwInOut; n++) {
-            data[rgdod[n].dwOfs] = rgdod[n].dwData;
+            const DIDEVICEOBJECTDATA& object = *element(n);
+            if (object.dwOfs < sizeof(data)) {
+              data[object.dwOfs] = (BYTE) object.dwData;
+            }
           }
           DirectInputForwarder::updateKeyState(data);
         }
@@ -535,7 +544,7 @@ protected:
       // Remix UI is active - wipe input state
       // Some games read this state even if hr != DI_OK
       // So we need to wipe either way
-      if (RemixState::isUIActive()) {
+      if (RemixState::isUIActive() && pdwInOut != nullptr) {
         memset(rgdod, 0, *pdwInOut * cbObjectData);
         *pdwInOut = 0;
       }
