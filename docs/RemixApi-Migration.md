@@ -141,6 +141,23 @@ Fork error codes use the same range. The first one is `REMIXAPI_ERROR_CODE_FEATU
 returned by the external frame (section 4.12) when the device cannot export the frame.
 `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` (`0x4E560002`) comes from `remixapi_GetConfigValue` (section 4.14).
 
+The v-next API (1.1 and later, see [RemixApi.md](RemixApi.md) and [api-vnext-design.md](api-vnext-design.md))
+splits the rest of the range. `0x4E560100` to `0x4E560FFF` hold structs that the bridge serializes field by field
+(`MESH_DESC_INFO` `0x4E560101` to `INSTANCE_INFO_BONE_PALETTE_EXT` `0x4E560105`), and `0x4E561000` to `0x4E561FFF`
+hold flat structs, which carry no pointers and cross the bridge as bytes (`OBJECT_IDENTITY_EXT` `0x4E561001` on).
+Its error codes are returned only by the v-next calls: `REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT` (`0x4E560003`),
+`REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` (`0x4E560004`), `REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT` (`0x4E560005`) and
+`REMIXAPI_ERROR_CODE_LIVE_OBJECT` (`0x4E560006`).
+
+### Values that differ from development headers
+
+Some plugins were built against development headers of the 1.x line that were never released. Against this
+runtime, these values differ:
+
+| Item | Development header | This header | What a client must do |
+| :-- | :-- | :-- | :-- |
+| `REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` | `0x4E560002` | `0x4E560004` | Rebuild against this header. `0x4E560002` is `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` (`remixapi_GetConfigValue`). Only the v-next calls with `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` return it. |
+
 ### Probing optional named exports
 
 Most new features are named exports. Look each one up with `GetProcAddress` on the runtime DLL you loaded.

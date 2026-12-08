@@ -1,6 +1,6 @@
 # Remix API v-next: describe, don't convert
 
-Design doc, 2026-11-05, ABI section revised 2026-11-07. Status: implemented as API 1.1 to 1.7; the version history is in `documentation/RemixApiChangelog.md` and the reference in `docs/RemixApi.md`. Error codes renumbered 2026-12-07 (section 3.3, R6).
+Design doc, 2026-11-05, ABI section revised 2026-11-07. Status: API 1.1 to 1.6 are implemented on this line; Phase 5b (layered materials, 1.7) is not. The version history is in `documentation/RemixApiChangelog.md` and the reference in `docs/RemixApi.md`. Error codes renumbered 2026-12-07 (section 3.3, R6).
 
 Sources read (read only): `dxvk-remix` `dev` @ `d5fa4e2a5` (`public/include/remix/remix_c.h`, `src/dxvk/rtx_render/rtx_remix_api.cpp`, `rtx_frontend_interface.h`, `rtx_scene_interface.h`, `rtx_scene_types.h`, `rtx_remix_pnext.h`, `shaders/rtx/pass/interleave_geometry.h`, `src/frontends/api/api_d3d11_host.cpp`, `bridge/src/client/remix_api.cpp`, `docs/RemixApi-Migration.md`, `docs/frontend-conformance.md`); another runtime line's bridge `remixapi_ImportD3D9Texture`; and two kinds of plugin: an open-world plugin on the D3D11 host path and a D3D9 wrapper plugin behind the bridge.
 
