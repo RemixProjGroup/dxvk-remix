@@ -79,6 +79,8 @@ namespace {
     testAccepted(REMIXAPI_VERSION_MAKE(0, 1000, 1), kInterfaceSize1_0, "a 0.1000.1 client");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 1, 0), offsetof(remixapi_Interface, TakeIgnoredStructs) + sizeof(void*),
                  "a 1.1 client gets the discovery slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 2, 0), offsetof(remixapi_Interface, CreateMeshFromBuffers) + sizeof(void*),
+                 "a 1.2 client gets the buffer mesh slots");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");

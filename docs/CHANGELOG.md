@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix API 1.2: meshes from buffers
+Plugins can make a mesh from their own vertex and index buffers plus a layout description, instead of converting every vertex to `remixapi_HardcodedVertex` on the CPU. `CreateMeshFromBuffers` copies the ranges the submeshes read on the command stream and decodes them on the GPU (half-float, UNORM/SNORM and packed formats, scale and bias, BGRA swizzle, 16- and 32-bit indices, submesh ranges of shared buffers), and returns an ordinary mesh handle. Buffers come from host memory (`CreateBufferFromData`) or from a registered D3D11 device (`ImportD3D11Buffer`); `QueryFormatSupport` reports the decodable formats. The interleave pass gained an exact-decode branch for this; the D3D9 decode is unchanged. Three new `[SceneInput]` reasons: `bufferRange`, `unknownBuffer` and `format`. The slots stay null through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4, Phase 1), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
 ### Remix API 1.1: struct discovery
 The first step of the v-next API ("describe, don't convert", `docs/api-vnext-design.md`). Two interface slots, handed only to callers that pass 1.1, tell a plugin which chained structs each function reads (`QueryStructSupport`) and which ones were skipped (`TakeIgnoredStructs`), in the runtime and through the bridge. A new inline loader retries with `REMIXAPI_VERSION_BASELINE` on 1.0 runtimes, so a 1.1 plugin still loads there with the new slots null. The 1.0 extensions (texture transform, sprite sheet, detail layers, clear coat, second texture coordinates, decal order) are listed as read.
 - Tests: `test_remix_api_discovery` (new), `test_remix_api_version` (1.1 interface size).

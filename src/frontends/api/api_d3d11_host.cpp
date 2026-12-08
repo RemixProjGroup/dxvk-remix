@@ -29,6 +29,7 @@
 
 #include <remix/remix_c.h>
 
+#include "../../d3d11/d3d11_buffer.h"
 #include "../../d3d11/d3d11_context_imm.h"
 #include "../../d3d11/d3d11_device.h"
 #include "../../d3d11/d3d11_texture.h"
@@ -64,6 +65,29 @@ namespace {
 
     void flushDeferredUploads() override {
       m_context->FlushRemixInitUploads();
+    }
+
+    // DYNAMIC buffers are renamed by every discarding map and STAGING buffers are not GPU resources, so neither is
+    // accepted.
+    remixapi_ErrorCode resolveD3D11Buffer(void* d3d11Buffer, RemixApiHostBuffer& out) override {
+      auto* buffer = d3d11Buffer ? dynamic_cast<D3D11Buffer*>(static_cast<ID3D11Buffer*>(d3d11Buffer)) : nullptr;
+      if (!buffer) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      Com<ID3D11Device> owner;
+      buffer->GetDevice(&owner);
+      Com<ID3D11Device> registered;
+      m_context->GetDevice(&registered);
+      if (owner != registered) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      const D3D11_BUFFER_DESC* desc = buffer->Desc();
+      if (desc->Usage != D3D11_USAGE_IMMUTABLE && desc->Usage != D3D11_USAGE_DEFAULT) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      out.buffer = buffer->GetBuffer();
+      out.size = desc->ByteWidth;
+      return out.buffer != nullptr ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
   protected:

@@ -186,6 +186,25 @@ namespace dxvk {
       const TextureRef& colorOpacityTexture,
       const std::vector<TextureConversionInfo>& conversionInfos);
 
+    // The exact decode of interleaveGeometry (INTERLEAVE_DECODE_EXACT): Vulkan format rules,
+    // then decoded * scale + bias per component. It always runs on the GPU.
+    struct VertexDecode {
+      float positionScale[3] = { 1.f, 1.f, 1.f };
+      float positionBias[3] = { 0.f, 0.f, 0.f };
+      float normalScale[3] = { 1.f, 1.f, 1.f };
+      float normalBias[3] = { 0.f, 0.f, 0.f };
+      float texcoordScale[2] = { 1.f, 1.f };
+      float texcoordBias[2] = { 0.f, 0.f };
+      // INTERLEAVE_DECODE_SWIZZLE_* bits.
+      uint32_t swizzles = 0;
+    };
+
+    // Returns the bytes the exact decode reads for one element of format, a multiple of 4.
+    // Returns 0 for a format the exact decode does not read.
+    static uint32_t exactDecodeReadBytes(VkFormat format);
+    // Returns the components one element of format holds, or 0 for a format the exact decode does not read.
+    static uint32_t exactDecodeComponents(VkFormat format);
+
     struct InterleavedGeometryDescriptor {
       Rc<DxvkBuffer> buffer = nullptr;
       uint32_t stride = 0;
@@ -225,7 +244,8 @@ namespace dxvk {
     /**
      * \brief Execute a compute shader to generate a triangle list from arbitrary topologies
      */
-    void dispatchGenTriList(const Rc<DxvkContext>& ctx, const GenTriListArgs& args, const DxvkBufferSlice& dst, const RasterBuffer* srcBuffer) const;
+    void dispatchGenTriList(const Rc<DxvkContext>& ctx, const GenTriListArgs& args, const DxvkBufferSlice& dst, const RasterBuffer* srcBuffer,
+                            bool forceGpu = false) const;
 
     /**
      * \brief rtx.alphaBake.census: counts the triangles of a baked opacity micromap array that are
@@ -266,12 +286,15 @@ namespace dxvk {
     
     /**
       * \brief Execute a compute shader to interleave vertex data into a single buffer
+      *
+      * With decode set, the inputs are read with the exact decode (VertexDecode) on the GPU.
       */
     void interleaveGeometry(
       const Rc<DxvkContext>& ctx,
       const RasterGeometry& input,
       InterleavedGeometryDescriptor& output,
-      bool forceNormals = false) const;
+      bool forceNormals = false,
+      const VertexDecode* decode = nullptr) const;
 
     /**
       * \brief Execute a compute shader to generate smooth normals on the GPU

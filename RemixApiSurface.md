@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `1` |
+| `REMIXAPI_VERSION_MINOR` | `2` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -56,6 +56,13 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_FUNCTION_CREATE_TEXTURE` | `6u` |
 | `REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION` | `7u` |
 | `REMIXAPI_FUNCTION_RETAINED_INSTANCE` | `8u` |
+| `REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS` | `9u` |
+| `REMIXAPI_BUFFER_FLAG_IMMUTABLE` | `0x1u` |
+| `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA` | `0x1u` |
+| `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` | `0x2u` |
+| `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` | `0x80000000u` |
+| `REMIXAPI_FORMAT_USE_VERTEX_BASE` | `0x100u` |
+| `REMIXAPI_FORMAT_USE_INDEX` | `0x200u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -89,6 +96,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `remixapi_DetailLayerWeightFlags` | `uint32_t` |
 | `remixapi_InstanceCategoryFlags` | `uint32_t` |
 | `remixapi_D3D11TextureToken` | `void*` |
+| `remixapi_BufferId` | `uint64_t` |
 
 ---
 
@@ -145,6 +153,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT` | `0x4E56000B` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |  |
+| `REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO` | `0x4E560101` | Added in 1.2. |
 
 ### `remixapi_ErrorCode`
 
@@ -170,6 +179,10 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_ERROR_CODE_HRESULT_GRAPHICS_QUEUE_FAMILY_MISSING` | `0x88960006` |  |
 | `REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE` | `0x4E560001` | Remix Plus error codes live from 0x4E560000 on, like the Remix Plus struct types. They are returned only by functions added with them, never by older functions. The device or the current output does not support the requested feature. |
 | `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` | `0x4E560002` | The output buffer is too small. The call reports the size it needs. |
+| `REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT` | `0x4E560003` | A vertex semantic, vertex or index format, decode step or layout that the runtime cannot decode. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` | `0x4E560004` | A chained struct that the function does not read, on a call with REMIXAPI_VNEXT_FLAG_STRICT_CHAIN. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT` | `0x4E560005` | A buffer or mesh id that is not live. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_LIVE_OBJECT` | `0x4E560006` | A create of an id or hash that is live. Added in 1.2. |
 
 ### `remixapi_DetailLayerWeightFlagBits`
 
@@ -280,6 +293,20 @@ may be called from any thread.
 | `REMIXAPI_HOST_SETTING_TYPE_FLOAT` | `2` |  |
 | `REMIXAPI_HOST_SETTING_TYPE_ENUM` | `3,` |  |
 | `REMIXAPI_HOST_SETTING_TYPE_ACTION` | `4,` |  |
+
+### `remixapi_VertexSemantic`
+
+| Member | Value | Notes |
+| :-- | :-: | :-- |
+| `REMIXAPI_VERTEX_SEMANTIC_POSITION` | `0` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_NORMAL` | `1` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_TANGENT` | `2` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0` | `3` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_COLOR0` | `4` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS` | `5` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES` | `6` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_TEXCOORD1` | `7` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS` | `8` |  |
 
 ---
 
@@ -1256,6 +1283,83 @@ One (function, sType) pair that was skipped, with how often.
 | `uint32_t` | `count` |  |
 | `uint32_t` | `droppedByBridge` | 1 when the bridge client dropped the struct, 0 when the runtime skipped it. |
 
+### `remixapi_BufferRange`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_BufferId` | `buffer` |  |
+| `uint64_t` | `offset` | bytes from the start of the buffer |
+| `uint64_t` | `size` | bytes, or 0 for the rest of the buffer |
+
+### `remixapi_VertexAttribute`
+
+One attribute of a vertex. The value is decoded with Vulkan's format rules (UNORM to 0..1, SNORM to -1..1),
+then becomes decoded * scale + bias per component. For example, a UNORM normal takes scale 2 and bias -1.
+Positions and normals keep three components, texture coordinates two. Colors take no scale or bias.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `semantic` | remixapi_VertexSemantic |
+| `uint32_t` | `stream` | index into remixapi_MeshDescInfo::streams_values |
+| `uint32_t` | `offset` | bytes from the start of the vertex in that stream, a multiple of 4 |
+| `uint32_t` | `format` | VkFormat value, e.g. 97 = R16G16B16A16_SFLOAT, 37 = R8G8B8A8_UNORM |
+| `uint32_t` | `decode` | REMIXAPI_VERTEX_DECODE_* |
+| `uint32_t` | `_reserved` | must be 0 |
+| `float` | `scale[4]` | an all-zero scale means 1 |
+| `float` | `bias[4]` |  |
+
+### `remixapi_VertexStream`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_BufferRange` | `range` |  |
+| `uint32_t` | `stride` | bytes, a nonzero multiple of 4 |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_IndexDesc`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_BufferRange` | `range` | buffer 0 means no index buffer |
+| `uint32_t` | `indexType` | VkIndexType: 0 = UINT16, 1 = UINT32 |
+| `uint32_t` | `topology` | VkPrimitiveTopology: 3 = TRIANGLE_LIST, the only value accepted in 1.2 |
+
+### `remixapi_SubmeshDesc`
+
+One surface: a range of the shared indices with its own material.
+Index i names vertex i + baseVertex, which must lie in [firstVertex, firstVertex + vertexCount).
+A triangle with an index outside that range collapses. Without an index buffer, the submesh is the triangle list
+of its vertex range, and firstIndex, indexCount and baseVertex must be 0.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `firstIndex` |  |
+| `uint32_t` | `indexCount` | a multiple of 3 |
+| `int32_t` | `baseVertex` | 0 or more, and at most firstVertex |
+| `uint32_t` | `firstVertex` |  |
+| `uint32_t` | `vertexCount` |  |
+| `uint32_t` | `flags` | reserved, must be 0 |
+| `uint64_t` | `material` | a remixapi_MaterialHandle value, 0 = none |
+| `remixapi_Float3D` | `boundsMin` | object space |
+| `remixapi_Float3D` | `boundsMax` |  |
+
+### `remixapi_MeshDescInfo`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO |
+| `void*` | `pNext` | remixapi_AssetKeyEXT |
+| `uint32_t` | `flags` | REMIXAPI_MESH_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN |
+| `uint32_t` | `_reserved` | must be 0 |
+| `uint64_t` | `hash` | the handle value, as remixapi_MeshInfo::hash |
+| `const remixapi_VertexStream*` | `streams_values` |  |
+| `uint32_t` | `streams_count` |  |
+| `const remixapi_VertexAttribute*` | `attributes_values` |  |
+| `uint32_t` | `attributes_count` |  |
+| `remixapi_IndexDesc` | `indices` |  |
+| `const remixapi_SubmeshDesc*` | `submeshes_values` |  |
+| `uint32_t` | `submeshes_count` |  |
+
 ### `remixapi_RetainedInstanceUpdate`
 
 | Type | Field | Notes |
@@ -1959,6 +2063,54 @@ Parameters:
 - `uint32_t capacity`
 - `uint32_t* out_count`
 
+### `PFN_remixapi_CreateBufferFromData`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const void* data`
+- `uint64_t size`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+
+### `PFN_remixapi_ImportD3D11Buffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `void* d3d11Buffer`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+
+### `PFN_remixapi_ReleaseBuffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_BufferId id`
+
+### `PFN_remixapi_CreateMeshFromBuffers`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_MeshDescInfo* info`
+- `remixapi_MeshHandle* out_handle`
+
+### `PFN_remixapi_QueryFormatSupport`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint32_t use`
+- `uint32_t format`
+- `remixapi_Bool* out_supported`
+
 ---
 
 ## `remixapi_Interface` table
@@ -2014,3 +2166,8 @@ that existed at its own version, and the runtime writes only that prefix.
 | `PFN_remixapi_GetGameValue` | `GetGameValue` |  |
 | `PFN_remixapi_QueryStructSupport` | `QueryStructSupport` | Added in 1.1. The runtime writes them only for callers that pass 1.1 or later. |
 | `PFN_remixapi_TakeIgnoredStructs` | `TakeIgnoredStructs` |  |
+| `PFN_remixapi_QueryFormatSupport` | `QueryFormatSupport` | Added in 1.2. The runtime writes them only for callers that pass 1.2 or later. They stay null through the bridge. |
+| `PFN_remixapi_CreateBufferFromData` | `CreateBufferFromData` |  |
+| `PFN_remixapi_ImportD3D11Buffer` | `ImportD3D11Buffer` |  |
+| `PFN_remixapi_ReleaseBuffer` | `ReleaseBuffer` |  |
+| `PFN_remixapi_CreateMeshFromBuffers` | `CreateMeshFromBuffers` |  |

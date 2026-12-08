@@ -1,0 +1,200 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#define REMIX_WINAPI_NO_INCLUDE
+#define REMIX_WINAPI_NO_LIBRARY_LOADER
+
+#include "../../test_utils.h"
+#include "../../../src/util/util_remix_api_version.h"
+
+namespace dxvk {
+
+  Logger Logger::s_instance("test_remix_api_slots.log");
+
+  namespace {
+
+    constexpr uint8_t kCanary = 0xCD;
+    constexpr size_t kCanaryBytes = 64;
+
+    void require(bool condition, const char* pMessage) {
+      if (!condition) {
+        throw DxvkError(pMessage);
+      }
+    }
+
+    remixapi_ErrorCode initialize(uint64_t version, std::vector<uint8_t>& buffer) {
+      remixapi_InitializeLibraryInfo info = {};
+      info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+      info.version = version;
+      return remixapi_InitializeLibrary(&info, reinterpret_cast<remixapi_Interface*>(buffer.data()));
+    }
+
+    // A client allocates only the interface it knows, so the bytes behind it must stay untouched.
+    // The client's part starts zeroed, so a null first or last pointer means that the runtime did not write it.
+    void testClientInterfaceSize(uint64_t version, size_t clientBytes, const char* pMessage) {
+      std::vector<uint8_t> buffer(sizeof(remixapi_Interface) + kCanaryBytes, kCanary);
+      std::memset(buffer.data(), 0, clientBytes);
+      require(initialize(version, buffer) == REMIXAPI_ERROR_CODE_SUCCESS, pMessage);
+
+      for (size_t i = clientBytes; i < buffer.size(); ++i) {
+        require(buffer[i] == kCanary, pMessage);
+      }
+
+      void* pFirst = nullptr;
+      void* pLast = nullptr;
+      std::memcpy(&pFirst, buffer.data(), sizeof(void*));
+      std::memcpy(&pLast, buffer.data() + clientBytes - sizeof(void*), sizeof(void*));
+      require(pFirst != nullptr && pLast != nullptr, pMessage);
+    }
+
+    void testRejectedVersion(uint64_t version, const char* pMessage) {
+      std::vector<uint8_t> buffer(sizeof(remixapi_Interface) + kCanaryBytes, kCanary);
+      require(initialize(version, buffer) == REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION, pMessage);
+
+      for (const uint8_t byte : buffer) {
+        require(byte == kCanary, pMessage);
+      }
+    }
+
+    constexpr size_t kCurrentInterfaceBytes = sizeof(remixapi_Interface);
+    constexpr size_t kBaselineInterfaceBytes = 41 * sizeof(void*);
+    constexpr size_t kDiscoveryInterfaceBytes = 43 * sizeof(void*);
+
+  }
+
+  void testVersions() {
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 1000, 0), kBaselineInterfaceBytes, "0.1000.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 1000, 1), kBaselineInterfaceBytes, "0.1000.1 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 0, 0), kBaselineInterfaceBytes, "1.0.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 1, 0), kDiscoveryInterfaceBytes, "1.1.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
+                            kCurrentInterfaceBytes, "client at the runtime's version");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),
+                            kCurrentInterfaceBytes, "newer patch is served the runtime's interface");
+
+    testRejectedVersion(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "next minor is rejected");
+    testRejectedVersion(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "next major is rejected");
+    testRejectedVersion(REMIXAPI_VERSION_MAKE(0, 6, 6), "upstream 0.x client is rejected");
+    testRejectedVersion(REMIXAPI_VERSION_MAKE(0, 1001, 0), "other 0.x line is rejected");
+  }
+
+  // A 1.1 client gets the discovery slots, and they answer.
+  void testDiscoverySlots() {
+    remixapi_InitializeLibraryInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+    info.version = REMIXAPI_VERSION_MAKE(1, 1, 0);
+    remixapi_Interface interf = {};
+    require(remixapi_InitializeLibrary(&info, &interf) == REMIXAPI_ERROR_CODE_SUCCESS, "1.1 client initializes");
+    require(interf.QueryStructSupport != nullptr && interf.TakeIgnoredStructs != nullptr, "1.1 client gets the discovery slots");
+
+    uint32_t revision = 0;
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT, &revision) ==
+            REMIXAPI_ERROR_CODE_SUCCESS && revision == 1, "the runtime reads opaque materials");
+    require(interf.QueryStructSupport(0, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO, &revision) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "an unknown function is rejected");
+
+    uint32_t count = 0;
+    require(interf.TakeIgnoredStructs(nullptr, 0, &count) == REMIXAPI_ERROR_CODE_SUCCESS, "the ignored-struct log answers");
+    require(interf.TakeIgnoredStructs(nullptr, 0, nullptr) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "a null count is rejected");
+    require(interf.QueryFormatSupport == nullptr && interf.CreateMeshFromBuffers == nullptr, "1.1 client gets no 1.2 slots");
+  }
+
+  // A 1.2 client gets the buffer mesh slots. Without a registered device only the queries and ReleaseBuffer answer.
+  // Formats are VkFormat values: 106 R32G32B32_SFLOAT, 97 R16G16B16A16_SFLOAT, 90 R16G16B16_SFLOAT, 103 R32G32_SFLOAT,
+  // 37 R8G8B8A8_UNORM, 38 R8G8B8A8_SNORM, 65 A2B10G10R10_SNORM_PACK32, 83 R16G16_SFLOAT, 77 R16G16_UNORM,
+  // 44 B8G8R8A8_UNORM and 131 BC1_RGB_UNORM_BLOCK. Index formats are VkIndexType values.
+  void testBufferMeshSlots() {
+    remixapi_InitializeLibraryInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+    info.version = REMIXAPI_VERSION_MAKE(1, 2, 0);
+    remixapi_Interface interf = {};
+    require(remixapi_InitializeLibrary(&info, &interf) == REMIXAPI_ERROR_CODE_SUCCESS, "1.2 client initializes");
+    require(interf.QueryFormatSupport != nullptr && interf.CreateBufferFromData != nullptr && interf.ImportD3D11Buffer != nullptr &&
+            interf.ReleaseBuffer != nullptr && interf.CreateMeshFromBuffers != nullptr, "1.2 client gets the buffer mesh slots");
+
+    const auto supported = [&](uint32_t use, uint32_t format) {
+      remixapi_Bool out = 2;
+      require(interf.QueryFormatSupport(use, format, &out) == REMIXAPI_ERROR_CODE_SUCCESS, "a known use answers");
+      return out == 1;
+    };
+    constexpr uint32_t kPosition = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    constexpr uint32_t kNormal = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    constexpr uint32_t kTexcoord = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    constexpr uint32_t kColor = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    constexpr uint32_t kWeights = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    require(supported(kPosition, 106), "float3 positions");
+    require(supported(kPosition, 97), "half4 positions");
+    require(supported(kPosition, 90), "half3 positions");
+    require(!supported(kPosition, 103), "two-component positions are not decoded");
+    require(supported(kNormal, 37), "UNORM normals");
+    require(supported(kNormal, 38), "SNORM normals");
+    require(supported(kNormal, 65), "packed SNORM normals");
+    require(supported(kTexcoord, 83), "half2 texture coordinates");
+    require(supported(kTexcoord, 77), "UNORM16 texture coordinates");
+    require(supported(kColor, 44), "BGRA8 colors");
+    require(!supported(kWeights, 37), "skinning is not decoded in 1.2");
+    require(!supported(kPosition, 131), "a block format is not a vertex format");
+    require(supported(REMIXAPI_FORMAT_USE_INDEX, 0), "16-bit indices");
+    require(supported(REMIXAPI_FORMAT_USE_INDEX, 1), "32-bit indices");
+    require(!supported(REMIXAPI_FORMAT_USE_INDEX, 2), "8-bit indices are not decoded");
+    remixapi_Bool out = 0;
+    require(interf.QueryFormatSupport(0, 106, &out) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "an unknown use is rejected");
+    require(interf.QueryFormatSupport(kPosition, 106, nullptr) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "a null result is rejected");
+
+    uint32_t revision = 0;
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, &revision) ==
+            REMIXAPI_ERROR_CODE_SUCCESS && revision == 1, "the runtime reads buffer mesh descriptions");
+
+    require(interf.ReleaseBuffer(0x1234) == REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "releasing an unknown buffer is reported");
+    const uint32_t bytes[4] = {};
+    require(interf.CreateBufferFromData(bytes, sizeof(bytes), 0, 0) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "buffer id 0 is rejected");
+    require(interf.CreateBufferFromData(bytes, sizeof(bytes), 1, 0) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED,
+            "a buffer needs a device");
+    remixapi_MeshDescInfo desc = {};
+    desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    desc.hash = 1;
+    remixapi_MeshHandle handle = nullptr;
+    require(interf.CreateMeshFromBuffers(&desc, &handle) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a mesh needs a device");
+  }
+
+}
+
+int main() {
+  try {
+    dxvk::testVersions();
+    dxvk::testDiscoverySlots();
+    dxvk::testBufferMeshSlots();
+  } catch (const dxvk::DxvkError& error) {
+    std::cerr << "TEST FAILED: " << error.message() << std::endl;
+    return -1;
+  } catch (const std::exception& error) {
+    std::cerr << "TEST FAILED with exception: " << error.what() << std::endl;
+    return -1;
+  }
+
+  std::cout << "All Remix API version tests passed." << std::endl;
+  return 0;
+}

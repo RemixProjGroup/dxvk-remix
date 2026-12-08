@@ -43,23 +43,25 @@ made) with the version the runtime was built with:
 
 The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.
 
-Remix Plus reports API version **1.1.0**. `rebased-9-19` and the first Remix Plus release candidate report
+Remix Plus reports API version **1.2.0**. `rebased-9-19` and the first Remix Plus release candidate report
 `0.1000.1`. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.
 
-| Your header | Remix Plus runtime 1.1.0 | Remix Plus runtime 1.0.0 | `rebased-9-19` runtime 0.1000.1 |
-| :-- | :-- | :-- | :-- |
-| NVIDIA dxvk-remix 0.6.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
-| Other forks, for example 0.1003.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
-| `rebased-9-19` or Remix Plus rc1, 0.1000.x | Accepted, 1.0 table | Accepted | Accepted |
-| Remix Plus 1.0.0 | Accepted, 1.0 table | Accepted | `INCOMPATIBLE_VERSION` |
-| Remix Plus 1.1.0 | Accepted | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
-| A later Remix Plus 1.y, y > 1 | `INCOMPATIBLE_VERSION` (a runtime 1.z accepts headers 1.0 to 1.z) | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
+| Your header | Remix Plus runtime 1.2.0 | Remix Plus runtime 1.1.0 | Remix Plus runtime 1.0.0 | `rebased-9-19` runtime 0.1000.1 |
+| :-- | :-- | :-- | :-- | :-- |
+| NVIDIA dxvk-remix 0.6.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
+| Other forks, for example 0.1003.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
+| `rebased-9-19` or Remix Plus rc1, 0.1000.x | Accepted, 1.0 table | Accepted, 1.0 table | Accepted | Accepted |
+| Remix Plus 1.0.0 | Accepted, 1.0 table | Accepted, 1.0 table | Accepted | `INCOMPATIBLE_VERSION` |
+| Remix Plus 1.1.0 | Accepted, 1.1 table | Accepted | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
+| Remix Plus 1.2.0 | Accepted | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
+| A later Remix Plus 1.y, y > 2 | `INCOMPATIBLE_VERSION` (a runtime 1.z accepts headers 1.0 to 1.z) | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
 
-A 1.1 runtime writes only the part of `remixapi_Interface` that the caller's version knows, so a caller built
+A 1.1 or later runtime writes only the part of `remixapi_Interface` that the caller's version knows, so a caller built
 against an older header never has more written than its struct holds. A plugin built against 1.1 that should also
 run on 1.0 runtimes loads with `remixapi_lib_loadRemixDllAndInitializeMinVersion` and `REMIXAPI_VERSION_BASELINE`:
-on a 1.0 runtime the retry succeeds and the slots added in 1.1 stay null.
+on a 1.0 runtime the retry succeeds and the slots added in 1.1 stay null. The same holds for a 1.2 plugin on a
+1.1 or 1.0 runtime: the slots added in 1.2 (the buffer mesh calls) stay null.
 
 The `rebased-9-19` table and structs are the same as 1.0.0's, so a binary built against the 0.1000.x header keeps
 working unrebuilt. Struct fields that are read only from newer callers stay gated on the caller's version: a

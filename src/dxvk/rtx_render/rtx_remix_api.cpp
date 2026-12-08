@@ -69,6 +69,7 @@
 #include "rtx_material_update.h"
 #include "rtx_option_manager.h"
 #include "rtx/pass/screen_overlay/screen_overlay.h"  // SCREEN_OVERLAY_FLAG_*
+#include "rtx/pass/interleave_geometry_indices.h"    // INTERLEAVE_DECODE_*
 
 #include <windows.h>
 
@@ -211,6 +212,13 @@ namespace {
   // queued), so a repeated create of a live handle, which the CS would drop, can be dropped
   // before the host thread pays for buffers and copies.
   std::unordered_set<remixapi_MeshHandle> s_liveMeshHandles;
+  // A buffer named by remixapi_CreateBufferFromData or remixapi_ImportD3D11Buffer.
+  struct ApiBuffer {
+    dxvk::Rc<dxvk::DxvkBuffer> buffer;
+    VkDeviceSize size = 0;
+  };
+  // The live buffers by caller id, guarded by s_mutex.
+  std::unordered_map<uint64_t, ApiBuffer> s_buffers;
   // The bones the vertices of each live skinned mesh name (its highest blend index plus one), guarded by s_mutex.
   // An instance of the mesh that sends fewer bones gets the rest as identity (SkinningDesc::usedBones).
   std::unordered_map<remixapi_MeshHandle, uint32_t> s_meshBones;
@@ -2640,6 +2648,10 @@ namespace {
     dxvk::ApiRecorder::onShutdown();
     // Clears the frame-boundary callback state.
     dxvk::fork_hooks::shutdownCallbacks();
+    {
+      std::lock_guard lock { s_mutex };
+      s_buffers.clear();
+    }
     if (s_dxvkDevice) {
       releaseAllHostConfigLayers(s_dxvkDevice.get());
       dxvk::g_dxvkDeviceNative = nullptr;
@@ -3099,6 +3111,450 @@ namespace {
       outHandles[i] = firstHandle + i;
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+}
+
+namespace {
+  // ---- Meshes from buffers (remixapi_CreateMeshFromBuffers) -----------------------------------------------------------
+  // docs/RemixApi.md, "Meshes from buffers". The calling thread checks the description, resolves its buffers and
+  // allocates every runtime buffer. The command stream copies the ranges the submeshes read and decodes them on the
+  // GPU into the interleaved layout that CreateMesh meshes have, so the backend treats both kinds alike.
+
+  // The attributes the backend keeps, in RasterGeometry order.
+  enum class BufferMeshSlot : uint32_t { Position, Normal, Texcoord, Color0, Count };
+
+  bool bufferMeshSlot(uint32_t semantic, BufferMeshSlot& out) {
+    switch (semantic) {
+    case REMIXAPI_VERTEX_SEMANTIC_POSITION:  out = BufferMeshSlot::Position; return true;
+    case REMIXAPI_VERTEX_SEMANTIC_NORMAL:    out = BufferMeshSlot::Normal;   return true;
+    case REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0: out = BufferMeshSlot::Texcoord; return true;
+    case REMIXAPI_VERTEX_SEMANTIC_COLOR0:    out = BufferMeshSlot::Color0;   return true;
+    default: return false;
+    }
+  }
+
+  // Returns true when CreateMeshFromBuffers decodes the VkFormat value for the semantic.
+  bool bufferMeshFormatSupported(uint32_t semantic, uint32_t format) {
+    BufferMeshSlot slot = BufferMeshSlot::Count;
+    if (!bufferMeshSlot(semantic, slot)) {
+      return false;
+    }
+    const uint32_t components = dxvk::RtxGeometryUtils::exactDecodeComponents(VkFormat(format));
+    return slot == BufferMeshSlot::Texcoord ? components >= 2 : components >= 3;
+  }
+
+  // A range of a host buffer that the command stream copies into a runtime buffer of its own.
+  struct BufferMeshCopy {
+    dxvk::Rc<dxvk::DxvkBuffer> source;
+    VkDeviceSize sourceOffset = 0;
+    VkDeviceSize size = 0;
+    dxvk::Rc<dxvk::DxvkBuffer> copy;
+    // The first vertex (streams) or index (indices) the copy starts at.
+    uint32_t first = 0;
+  };
+
+  struct BufferMeshAttribute {
+    bool defined = false;
+    uint32_t stream = 0;
+    uint32_t offset = 0;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+  };
+
+  struct BufferMeshSurface {
+    remixapi_SubmeshDesc desc {};
+    // The decoded vertices (RtxGeometryUtils::interleaveGeometry) and the triangle list.
+    dxvk::Rc<dxvk::DxvkBuffer> vertices;
+    dxvk::Rc<dxvk::DxvkBuffer> indices;
+    VkIndexType indexType = VK_INDEX_TYPE_UINT32;
+  };
+
+  struct BufferMesh {
+    remixapi_MeshHandle handle = nullptr;
+    BufferMeshAttribute attributes[uint32_t(BufferMeshSlot::Count)];
+    dxvk::RtxGeometryUtils::VertexDecode decode;
+    std::vector<uint32_t> strides;
+    // One copy per stream. A stream no attribute reads keeps an empty copy.
+    std::vector<BufferMeshCopy> streams;
+    bool indexed = false;
+    VkIndexType indexType = VK_INDEX_TYPE_UINT32;
+    BufferMeshCopy indices;
+    VkFrontFace frontFace = VK_FRONT_FACE_CLOCKWISE;
+    std::vector<BufferMeshSurface> surfaces;
+  };
+
+  constexpr VkBufferUsageFlags kBufferMeshUsage =
+    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+    VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+
+  dxvk::Rc<dxvk::DxvkBuffer> createApiBuffer(dxvk::DxvkDevice& device, VkDeviceSize size, VkBufferUsageFlags extraUsage,
+                                             VkMemoryPropertyFlags memory, const char* name) {
+    dxvk::DxvkBufferCreateInfo info {};
+    info.usage = kBufferMeshUsage | extraUsage;
+    info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                  VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT |
+                  VK_ACCESS_SHADER_WRITE_BIT;
+    info.size = dxvk::align(size, dxvk::CACHE_LINE_SIZE);
+    return device.createBuffer(info, memory, dxvk::DxvkMemoryStats::Category::RTXBuffer, name);
+  }
+
+  bool finite3(const remixapi_Float3D& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  }
+
+  // Resolves a range against the live buffers. Takes s_mutex.
+  remixapi_ErrorCode resolveRange(const remixapi_BufferRange& range, BufferMeshCopy& out, dxvk::SceneInput& reason) {
+    std::lock_guard lock { s_mutex };
+    const auto found = s_buffers.find(range.buffer);
+    if (found == s_buffers.end()) {
+      reason = dxvk::SceneInput::UnknownBuffer;
+      return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+    }
+    const VkDeviceSize bufferSize = found->second.size;
+    if (range.offset > bufferSize) {
+      reason = dxvk::SceneInput::BufferRange;
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const VkDeviceSize size = range.size != 0 ? range.size : bufferSize - range.offset;
+    if (size > bufferSize - range.offset) {
+      reason = dxvk::SceneInput::BufferRange;
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    out.source = found->second.buffer;
+    out.sourceOffset = range.offset;
+    out.size = size;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // Checks a description and fills mesh with everything but the runtime buffers.
+  // Sets reason to the [SceneInput] reason of a rejection.
+  remixapi_ErrorCode checkBufferMesh(const remixapi_MeshDescInfo& info, BufferMesh& mesh, dxvk::SceneInput& reason) {
+    reason = dxvk::SceneInput::Data;
+    constexpr uint32_t kKnownFlags = REMIXAPI_MESH_FLAG_FRONT_FACE_CCW | REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    if ((info.flags & ~kKnownFlags) != 0 || info._reserved != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    constexpr uint32_t kMaxStreams = 16;
+    constexpr uint32_t kMaxAttributes = 16;
+    if (!info.streams_values || info.streams_count == 0 || info.streams_count > kMaxStreams ||
+        !info.attributes_values || info.attributes_count == 0 || info.attributes_count > kMaxAttributes ||
+        !info.submeshes_values || info.submeshes_count == 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    mesh.frontFace = (info.flags & REMIXAPI_MESH_FLAG_FRONT_FACE_CCW) != 0 ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+
+    // The bytes past the start of a vertex that the attributes of each stream read.
+    std::vector<uint32_t> readEnd(info.streams_count, 0);
+    for (uint32_t i = 0; i < info.attributes_count; ++i) {
+      const remixapi_VertexAttribute& a = info.attributes_values[i];
+      if (a.stream >= info.streams_count || a._reserved != 0) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      BufferMeshSlot slot = BufferMeshSlot::Count;
+      if (!bufferMeshSlot(a.semantic, slot) || !bufferMeshFormatSupported(a.semantic, a.format) ||
+          (a.decode & ~REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA) != 0 || a.offset % 4 != 0) {
+        reason = dxvk::SceneInput::Format;
+        return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT;
+      }
+      BufferMeshAttribute& out = mesh.attributes[uint32_t(slot)];
+      if (out.defined) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      const bool zeroScale = a.scale[0] == 0.f && a.scale[1] == 0.f && a.scale[2] == 0.f && a.scale[3] == 0.f;
+      float scale[4];
+      for (uint32_t c = 0; c < 4; ++c) {
+        scale[c] = zeroScale ? 1.f : a.scale[c];
+        if (!std::isfinite(scale[c]) || !std::isfinite(a.bias[c])) {
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+      }
+      if (slot == BufferMeshSlot::Color0) {
+        // Colors are packed to 8 bits per channel without scale or bias.
+        for (uint32_t c = 0; c < 4; ++c) {
+          if (scale[c] != 1.f || a.bias[c] != 0.f) {
+            reason = dxvk::SceneInput::Format;
+            return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT;
+          }
+        }
+      }
+      out.defined = true;
+      out.stream = a.stream;
+      out.offset = a.offset;
+      out.format = VkFormat(a.format);
+      const bool swizzle = (a.decode & REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA) != 0;
+      switch (slot) {
+      case BufferMeshSlot::Position:
+        std::copy(scale, scale + 3, mesh.decode.positionScale);
+        std::copy(a.bias, a.bias + 3, mesh.decode.positionBias);
+        mesh.decode.swizzles |= swizzle ? INTERLEAVE_DECODE_SWIZZLE_POSITION : 0u;
+        break;
+      case BufferMeshSlot::Normal:
+        std::copy(scale, scale + 3, mesh.decode.normalScale);
+        std::copy(a.bias, a.bias + 3, mesh.decode.normalBias);
+        mesh.decode.swizzles |= swizzle ? INTERLEAVE_DECODE_SWIZZLE_NORMAL : 0u;
+        break;
+      case BufferMeshSlot::Texcoord:
+        std::copy(scale, scale + 2, mesh.decode.texcoordScale);
+        std::copy(a.bias, a.bias + 2, mesh.decode.texcoordBias);
+        mesh.decode.swizzles |= swizzle ? INTERLEAVE_DECODE_SWIZZLE_TEXCOORD : 0u;
+        break;
+      default:
+        mesh.decode.swizzles |= swizzle ? INTERLEAVE_DECODE_SWIZZLE_COLOR0 : 0u;
+        break;
+      }
+      const uint32_t readBytes = dxvk::RtxGeometryUtils::exactDecodeReadBytes(out.format);
+      readEnd[a.stream] = std::max(readEnd[a.stream], a.offset + readBytes);
+    }
+    if (!mesh.attributes[uint32_t(BufferMeshSlot::Position)].defined) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    mesh.strides.assign(info.streams_count, 0);
+    mesh.streams.resize(info.streams_count);
+    for (uint32_t s = 0; s < info.streams_count; ++s) {
+      if (readEnd[s] == 0) {
+        continue;
+      }
+      const remixapi_VertexStream& stream = info.streams_values[s];
+      if (stream._reserved != 0) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      if (stream.stride == 0 || stream.stride % 4 != 0) {
+        reason = dxvk::SceneInput::Format;
+        return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT;
+      }
+      mesh.strides[s] = stream.stride;
+      const remixapi_ErrorCode status = resolveRange(stream.range, mesh.streams[s], reason);
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        return status;
+      }
+    }
+
+    if (info.indices.topology != uint32_t(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    mesh.indexed = info.indices.range.buffer != 0;
+    uint64_t indexCapacity = 0;
+    if (mesh.indexed) {
+      if (info.indices.indexType != uint32_t(VK_INDEX_TYPE_UINT16) && info.indices.indexType != uint32_t(VK_INDEX_TYPE_UINT32)) {
+        reason = dxvk::SceneInput::Format;
+        return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT;
+      }
+      mesh.indexType = VkIndexType(info.indices.indexType);
+      const remixapi_ErrorCode status = resolveRange(info.indices.range, mesh.indices, reason);
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        return status;
+      }
+      indexCapacity = mesh.indices.size / (mesh.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4);
+    }
+
+    // The first and the end of the vertices (per stream) and of the indices the submeshes read.
+    uint64_t firstVertex = UINT64_MAX;
+    std::vector<uint64_t> streamEnd(info.streams_count, 0);
+    uint64_t firstIndex = UINT64_MAX;
+    uint64_t indexEnd = 0;
+    reason = dxvk::SceneInput::Data;
+    for (uint32_t i = 0; i < info.submeshes_count; ++i) {
+      const remixapi_SubmeshDesc& d = info.submeshes_values[i];
+      if (d.flags != 0 || d.vertexCount == 0 || !finite3(d.boundsMin) || !finite3(d.boundsMax) ||
+          d.boundsMin.x > d.boundsMax.x || d.boundsMin.y > d.boundsMax.y || d.boundsMin.z > d.boundsMax.z) {
+        reason = dxvk::SceneInput::Data;
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      if (mesh.indexed) {
+        if (d.indexCount == 0 || d.indexCount % 3 != 0 || d.baseVertex < 0 || uint32_t(d.baseVertex) > d.firstVertex) {
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+        if (uint64_t(d.firstIndex) + d.indexCount > indexCapacity) {
+          reason = dxvk::SceneInput::BufferRange;
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+        firstIndex = std::min<uint64_t>(firstIndex, d.firstIndex);
+        indexEnd = std::max<uint64_t>(indexEnd, uint64_t(d.firstIndex) + d.indexCount);
+      } else if (d.firstIndex != 0 || d.indexCount != 0 || d.baseVertex != 0 || d.vertexCount % 3 != 0) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      // The last vertex ends at first + stride * (n - 1) + offset + size, as docs/frontend-conformance.md states it.
+      const uint64_t lastVertex = uint64_t(d.firstVertex) + d.vertexCount - 1;
+      for (uint32_t s = 0; s < info.streams_count; ++s) {
+        if (readEnd[s] == 0) {
+          continue;
+        }
+        const uint64_t end = lastVertex * mesh.strides[s] + readEnd[s];
+        if (end > mesh.streams[s].size) {
+          reason = dxvk::SceneInput::BufferRange;
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+        streamEnd[s] = std::max(streamEnd[s], end);
+      }
+      firstVertex = std::min<uint64_t>(firstVertex, d.firstVertex);
+      BufferMeshSurface surface;
+      surface.desc = d;
+      mesh.surfaces.push_back(std::move(surface));
+    }
+
+    // Each copy covers only what the submeshes read.
+    for (uint32_t s = 0; s < info.streams_count; ++s) {
+      if (readEnd[s] == 0) {
+        continue;
+      }
+      BufferMeshCopy& copy = mesh.streams[s];
+      const VkDeviceSize start = firstVertex * mesh.strides[s];
+      copy.sourceOffset += start;
+      copy.size = streamEnd[s] - start;
+      copy.first = uint32_t(firstVertex);
+    }
+    if (mesh.indexed) {
+      const VkDeviceSize indexBytes = mesh.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+      mesh.indices.sourceOffset += firstIndex * indexBytes;
+      mesh.indices.size = (indexEnd - firstIndex) * indexBytes;
+      mesh.indices.first = uint32_t(firstIndex);
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // The interleaved stride RtxGeometryUtils::computeOptimalVertexStride gives the decoded vertices.
+  uint32_t bufferMeshVertexStride(const BufferMesh& mesh) {
+    uint32_t stride = 3 * sizeof(float);
+    if (mesh.attributes[uint32_t(BufferMeshSlot::Normal)].defined) {
+      stride += 3 * sizeof(float);
+    }
+    if (mesh.attributes[uint32_t(BufferMeshSlot::Texcoord)].defined) {
+      stride += 2 * sizeof(float);
+    }
+    if (mesh.attributes[uint32_t(BufferMeshSlot::Color0)].defined) {
+      stride += sizeof(uint32_t);
+    }
+    return stride;
+  }
+
+  // Allocates the copies and the decoded buffers. Throws a DxvkError when an allocation fails.
+  void allocateBufferMesh(dxvk::DxvkDevice& device, BufferMesh& mesh) {
+    for (BufferMeshCopy& copy : mesh.streams) {
+      if (copy.source != nullptr) {
+        copy.copy = createApiBuffer(device, copy.size, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "Remix API buffer mesh copy");
+      }
+    }
+    if (mesh.indexed) {
+      mesh.indices.copy = createApiBuffer(device, mesh.indices.size, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                          "Remix API buffer mesh copy");
+    }
+    // rtx.hostImport.deviceLocalStaticMeshes: the decoded buffers are built in the layout a BlasEntry uses in place,
+    // which takes 32-bit indices.
+    const bool aliasable = dxvk::RtxOptions::HostImport::deviceLocalStaticMeshes();
+    const VkBufferUsageFlags extraUsage = aliasable ? dxvk::kAliasableGeometryUsage : 0;
+    const uint32_t vertexStride = bufferMeshVertexStride(mesh);
+    for (BufferMeshSurface& surface : mesh.surfaces) {
+      const uint32_t vertexCount = surface.desc.vertexCount;
+      const uint32_t indexCount = mesh.indexed ? surface.desc.indexCount : vertexCount;
+      surface.indexType = aliasable ? VK_INDEX_TYPE_UINT32 : dxvk::RtxGeometryUtils::getOptimalIndexFormat(vertexCount);
+      const VkDeviceSize indexBytes = surface.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+      surface.vertices = createApiBuffer(device, VkDeviceSize(vertexStride) * vertexCount, extraUsage,
+                                         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "Remix API buffer mesh vertices");
+      surface.indices = createApiBuffer(device, indexBytes * indexCount, extraUsage,
+                                        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, "Remix API buffer mesh indices");
+    }
+  }
+
+  // Records the copies and the decode, then registers the mesh. Runs on the CS thread.
+  void buildBufferMesh(dxvk::DxvkContext* ctx, BufferMesh& mesh) {
+    const dxvk::Rc<dxvk::DxvkContext> context(ctx);
+    for (const BufferMeshCopy& copy : mesh.streams) {
+      if (copy.copy != nullptr) {
+        ctx->copyBuffer(copy.copy, 0, copy.source, copy.sourceOffset, copy.size);
+      }
+    }
+    if (mesh.indexed) {
+      ctx->copyBuffer(mesh.indices.copy, 0, mesh.indices.source, mesh.indices.sourceOffset, mesh.indices.size);
+    }
+
+    dxvk::RtxGeometryUtils& utils = ctx->getCommonObjects()->metaGeometryUtils();
+    const uint32_t indexBytes = mesh.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+    std::vector<dxvk::RasterGeometry> surfaces;
+    surfaces.reserve(mesh.surfaces.size());
+    for (const BufferMeshSurface& surface : mesh.surfaces) {
+      const remixapi_SubmeshDesc& d = surface.desc;
+
+      // The submesh's vertices, read from the copies from its first vertex on.
+      dxvk::RasterGeometry input;
+      input.vertexCount = d.vertexCount;
+      const auto source = [&](BufferMeshSlot slot) {
+        const BufferMeshAttribute& a = mesh.attributes[uint32_t(slot)];
+        if (!a.defined) {
+          return dxvk::RasterBuffer();
+        }
+        const BufferMeshCopy& copy = mesh.streams[a.stream];
+        const uint32_t stride = mesh.strides[a.stream];
+        const uint32_t offset = (d.firstVertex - copy.first) * stride + a.offset;
+        return dxvk::RasterBuffer(dxvk::DxvkBufferSlice(copy.copy), offset, stride, a.format);
+      };
+      input.positionBuffer = source(BufferMeshSlot::Position);
+      input.normalBuffer = source(BufferMeshSlot::Normal);
+      input.texcoordBuffer = source(BufferMeshSlot::Texcoord);
+      input.color0Buffer = source(BufferMeshSlot::Color0);
+      dxvk::RtxGeometryUtils::InterleavedGeometryDescriptor interleaved;
+      interleaved.buffer = surface.vertices;
+      utils.interleaveGeometry(context, input, interleaved, false, &mesh.decode);
+
+      // The triangle list, rebased to the first vertex. Indices outside the submesh's vertices collapse.
+      GenTriListArgs args {};
+      args.useIndexBuffer = mesh.indexed ? 1 : 0;
+      args.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+      args.firstIndex = mesh.indexed ? d.firstIndex - mesh.indices.first : 0;
+      args.primCount = (mesh.indexed ? d.indexCount : d.vertexCount) / 3;
+      args.minVertex = mesh.indexed ? d.firstVertex - uint32_t(d.baseVertex) : 0;
+      args.maxVertex = args.minVertex + d.vertexCount - 1;
+      args.useUint32 = surface.indexType == VK_INDEX_TYPE_UINT32 ? 1 : 0;
+      args.srcUseUint32 = mesh.indexType == VK_INDEX_TYPE_UINT32 ? 1 : 0;
+      const dxvk::RasterBuffer indexSource = mesh.indexed
+        ? dxvk::RasterBuffer(dxvk::DxvkBufferSlice(mesh.indices.copy), 0, indexBytes, mesh.indexType)
+        : dxvk::RasterBuffer();
+      utils.dispatchGenTriList(context, args, dxvk::DxvkBufferSlice(surface.indices), mesh.indexed ? &indexSource : nullptr, true);
+
+      dxvk::RasterGeometry dst;
+      dst.externalMaterial = reinterpret_cast<remixapi_MaterialHandle>(d.material);
+      dst.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+      dst.cullMode = VK_CULL_MODE_NONE;  // The instance sets it at draw time.
+      dst.frontFace = mesh.frontFace;
+      dst.vertexCount = d.vertexCount;
+      dst.indexCount = args.primCount * 3;
+      const dxvk::DxvkBufferSlice vertexSlice(surface.vertices);
+      dst.positionBuffer = dxvk::RasterBuffer(vertexSlice, interleaved.positionOffset, interleaved.stride, VK_FORMAT_R32G32B32_SFLOAT);
+      if (interleaved.hasNormals) {
+        dst.normalBuffer = dxvk::RasterBuffer(vertexSlice, interleaved.normalOffset, interleaved.stride, VK_FORMAT_R32G32B32_SFLOAT);
+      }
+      if (interleaved.hasTexcoord) {
+        dst.texcoordBuffer = dxvk::RasterBuffer(vertexSlice, interleaved.texcoordOffset, interleaved.stride, VK_FORMAT_R32G32_SFLOAT);
+      }
+      if (interleaved.hasColor0) {
+        dst.color0Buffer = dxvk::RasterBuffer(vertexSlice, interleaved.color0Offset, interleaved.stride, VK_FORMAT_B8G8R8A8_UNORM);
+      }
+      dst.indexBuffer = dxvk::RasterBuffer(dxvk::DxvkBufferSlice(surface.indices), 0,
+                                           surface.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4, surface.indexType);
+      dst.boundingBox.minPos = dxvk::Vector3(d.boundsMin.x, d.boundsMin.y, d.boundsMin.z);
+      dst.boundingBox.maxPos = dxvk::Vector3(d.boundsMax.x, d.boundsMax.y, d.boundsMax.z);
+      // See the comments in UsdMod::Impl::processMesh, rtx_mod_usd.cpp.
+      dst.hashes[dxvk::HashComponents::Indices] = dst.hashes[dxvk::HashComponents::VertexPosition] = hack_getNextGeomHash();
+      dst.hashes[dxvk::HashComponents::VertexTexcoord] = hack_getNextGeomHash();
+      dst.hashes[dxvk::HashComponents::GeometryDescriptor] = hack_getNextGeomHash();
+      dst.hashes[dxvk::HashComponents::VertexLayout] = hack_getNextGeomHash();
+      dst.hashes.precombine();
+      surfaces.push_back(std::move(dst));
+    }
+
+    dxvk::SceneManager& sceneManager = ctx->getCommonObjects()->getSceneManager();
+    if (!sceneManager.getAssetReplacer()->registerExternalMesh(mesh.handle, std::move(surfaces))) {
+      sceneManager.sceneInput().add(dxvk::SceneInput::LiveMesh);
+    }
+  }
+
+  // rtx.apiRecord does not record the buffer calls, so a recording that uses them replays without those meshes.
+  void warnUnrecorded() {
+    static std::atomic<bool> s_warned { false };
+    if (dxvk::ApiRecorder::shouldRecord() && !s_warned.exchange(true)) {
+      dxvk::Logger::warn("[ApiRecord] CreateMeshFromBuffers and the buffer calls are not recorded. "
+                         "The recording replays without the meshes they make.");
+    }
   }
 }
 
@@ -3861,6 +4317,153 @@ extern "C"
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_QueryFormatSupport(
+      uint32_t use, uint32_t format, remixapi_Bool* out_supported) {
+    if (!out_supported) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if (use == REMIXAPI_FORMAT_USE_INDEX) {
+      *out_supported = format == uint32_t(VK_INDEX_TYPE_UINT16) || format == uint32_t(VK_INDEX_TYPE_UINT32);
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (use >= REMIXAPI_FORMAT_USE_VERTEX_BASE && use <= REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS) {
+      *out_supported = bufferMeshFormatSupported(use - REMIXAPI_FORMAT_USE_VERTEX_BASE, format);
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateBufferFromData(
+      const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags) {
+    warnUnrecorded();
+    if (!data || size == 0 || id == 0 || (flags & ~REMIXAPI_BUFFER_FLAG_IMMUTABLE) != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    {
+      std::lock_guard lock { s_mutex };
+      if (s_buffers.count(id) != 0) {
+        return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+      }
+    }
+    // The copy step of CreateMeshFromBuffers reads it on the GPU, so it stays in host memory.
+    ApiBuffer created;
+    try {
+      created.buffer = createApiBuffer(*remixDevice->GetDXVKDevice(), size, 0,
+                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                       "Remix API host buffer");
+    } catch (const dxvk::DxvkError& e) {
+      dxvk::Logger::err(dxvk::str::format("CreateBufferFromData: ", e.message()));
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    if (created.buffer == nullptr || created.buffer->mapPtr(0) == nullptr) {
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    std::memcpy(created.buffer->mapPtr(0), data, size);
+    created.size = size;
+    std::lock_guard lock { s_mutex };
+    if (!s_buffers.emplace(id, std::move(created)).second) {
+      return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D11Buffer(
+      void* d3d11Buffer, remixapi_BufferId id, uint32_t flags) {
+    warnUnrecorded();
+    if (!d3d11Buffer || id == 0 || (flags & ~REMIXAPI_BUFFER_FLAG_IMMUTABLE) != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    dxvk::RemixApiHostBuffer resolved;
+    const remixapi_ErrorCode status = remixDevice->resolveD3D11Buffer(d3d11Buffer, resolved);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    std::lock_guard lock { s_mutex };
+    if (!s_buffers.emplace(id, ApiBuffer { std::move(resolved.buffer), resolved.size }).second) {
+      return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseBuffer(remixapi_BufferId id) {
+    std::lock_guard lock { s_mutex };
+    if (s_buffers.erase(id) == 0) {
+      countInput(dxvk::SceneInput::UnknownBuffer);
+      return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMeshFromBuffers(
+      const remixapi_MeshDescInfo* info, remixapi_MeshHandle* out_handle) {
+    warnUnrecorded();
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO || info->hash == 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if ((info->flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0) {
+      bool unknown = false;
+      remixapi_discovery::forEachChained(info->pNext, [&unknown](remixapi_StructType sType) {
+        unknown |= remixapi_discovery::runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, sType) == 0;
+      });
+      if (unknown) {
+        return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+      }
+    } else {
+      s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, info->pNext);
+    }
+    static_assert(sizeof(remixapi_MeshHandle) == sizeof(info->hash));
+    const auto handle = reinterpret_cast<remixapi_MeshHandle>(info->hash);
+    {
+      std::lock_guard lock { s_mutex };
+      if (s_liveMeshHandles.count(handle) != 0) {
+        countInput(dxvk::SceneInput::LiveMesh);
+        return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+      }
+    }
+
+    BufferMesh mesh;
+    mesh.handle = handle;
+    dxvk::SceneInput reason = dxvk::SceneInput::Count;
+    const remixapi_ErrorCode status = checkBufferMesh(*info, mesh, reason);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      countInput(reason);
+      return status;
+    }
+    try {
+      allocateBufferMesh(*remixDevice->GetDXVKDevice(), mesh);
+    } catch (const dxvk::DxvkError& e) {
+      dxvk::Logger::err(dxvk::str::format("CreateMeshFromBuffers: ", e.message()));
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+
+    emitAssetKey(remixDevice, info->pNext, info->hash, true);
+    std::lock_guard lock { s_mutex };
+    if (!s_liveMeshHandles.insert(handle).second) {
+      countInput(dxvk::SceneInput::LiveMesh);
+      return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+    }
+    auto devLock = remixDevice->LockDevice();
+    remixDevice->EmitCs([cDevice = remixDevice, cMesh = std::move(mesh)](dxvk::DxvkContext* ctx) mutable {
+      // The host's initial buffer uploads must be submitted before the copies read them.
+      cDevice->flushDeferredUploads();
+      buildBufferMesh(ctx, cMesh);
+    });
+    *out_handle = handle;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(const remixapi_InitializeLibraryInfo* info,
                                                                        remixapi_Interface* out_result) {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO) {
@@ -3911,12 +4514,17 @@ extern "C"
       interf.GetGameValue = remixapi_GetGameValue;
       interf.QueryStructSupport = remixapi_QueryStructSupport;
       interf.TakeIgnoredStructs = remixapi_TakeIgnoredStructs;
+      interf.QueryFormatSupport = remixapi_QueryFormatSupport;
+      interf.CreateBufferFromData = remixapi_CreateBufferFromData;
+      interf.ImportD3D11Buffer = remixapi_ImportD3D11Buffer;
+      interf.ReleaseBuffer = remixapi_ReleaseBuffer;
+      interf.CreateMeshFromBuffers = remixapi_CreateMeshFromBuffers;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 344, "Add/remove function registration");
+    static_assert(sizeof(interf) == 384, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));
@@ -3941,6 +4549,7 @@ namespace dxvk {
         s_meshBones.clear();
         s_liveMaterials.clear();
         fork_hooks::forgetApiTextures();
+        s_buffers.clear();
       }
       s_dxvkDevice = std::move(device);
       g_dxvkDeviceNative = s_dxvkDevice->GetDXVKDevice().ptr();
@@ -4050,6 +4659,7 @@ namespace dxvk {
       s_meshBones.clear();
       s_liveMaterials.clear();
       dxvk::fork_hooks::forgetApiTextures();
+      s_buffers.clear();
       s_dxvkDevice = create();
       g_dxvkDeviceNative = s_dxvkDevice->GetDXVKDevice().ptr();
       ApiRecorder::onDeviceRegistered(true, 0, 0);

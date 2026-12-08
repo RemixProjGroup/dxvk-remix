@@ -110,7 +110,8 @@ namespace pnext::detail {
     remixapi_CameraInfoParameterizedEXT,
     remixapi_CameraInfoFrameEventsEXT,
     remixapi_CameraMediumInfo,
-    remixapi_TextureInfo
+    remixapi_TextureInfo,
+    remixapi_MeshDescInfo
   >;
 
   template< typename T > inline constexpr remixapi_StructType ToEnum                 = REMIXAPI_STRUCT_TYPE_NONE;
@@ -152,6 +153,7 @@ namespace pnext::detail {
   template<> inline constexpr auto ToEnum< remixapi_CameraInfoFrameEventsEXT       > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
   template<> inline constexpr auto ToEnum< remixapi_CameraMediumInfo               > = REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO;
   template<> inline constexpr auto ToEnum< remixapi_TextureInfo                    > = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_MeshDescInfo                   > = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
 
   template< typename T > struct Root                                         { using Type = T; /* by default, a root is self */ };
   template<>           struct Root< remixapi_MaterialInfoPortalEXT          >{ using Type = remixapi_MaterialInfo;              };

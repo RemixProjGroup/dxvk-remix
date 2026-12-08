@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-11-07: version 1.2.0. Meshes from the host's own buffers. Five slots
+  appended to `remixapi_Interface`, handed only to callers that pass 1.2 or
+  later and null through the bridge: `QueryFormatSupport`,
+  `CreateBufferFromData`, `ImportD3D11Buffer`, `ReleaseBuffer` and
+  `CreateMeshFromBuffers`, also exported by name. New types
+  `remixapi_BufferId`, `remixapi_BufferRange`, `remixapi_VertexSemantic`,
+  `remixapi_VertexAttribute`, `remixapi_VertexStream`, `remixapi_IndexDesc`,
+  `remixapi_SubmeshDesc` and `remixapi_MeshDescInfo`
+  (`REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO` = 0x4E560101), the flags
+  `REMIXAPI_BUFFER_FLAG_IMMUTABLE`, `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA`,
+  `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` and `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`,
+  the uses `REMIXAPI_FORMAT_USE_VERTEX_BASE` and `REMIXAPI_FORMAT_USE_INDEX`,
+  `REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS`, and the error codes
+  `UNSUPPORTED_STRUCT`, `UNSUPPORTED_FORMAT`, `UNKNOWN_OBJECT` and
+  `LIVE_OBJECT`, which only the new calls return. The C++ wrapper gains the
+  five calls. Existing calls are unchanged. See `docs/RemixApi.md`, "Meshes
+  from buffers", and `docs/api-vnext-design.md`, section 4.
+  The new error codes are `UNSUPPORTED_FORMAT` = 0x4E560003,
+  `UNSUPPORTED_STRUCT` = 0x4E560004, `UNKNOWN_OBJECT` = 0x4E560005 and
+  `LIVE_OBJECT` = 0x4E560006; 0x4E560002 stays `BUFFER_TOO_SMALL`.
 - 2026-11-07: version 1.1.0, struct discovery. Two slots appended to
   `remixapi_Interface`, handed only to callers that pass 1.1 or later:
   `QueryStructSupport` (whether a function reads a chained sType, also through

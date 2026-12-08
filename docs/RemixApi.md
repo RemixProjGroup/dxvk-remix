@@ -473,6 +473,103 @@ older host versions produced, so mods made against them keep matching.
 Replacements are looked up by key, then by each alias in order. A
 runtime that predates the struct ignores it.
 
+### Meshes from buffers (1.2)
+
+```c
+remixapi_ErrorCode CreateBufferFromData(const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags);
+remixapi_ErrorCode ImportD3D11Buffer(void* d3d11Buffer, remixapi_BufferId id, uint32_t flags);
+remixapi_ErrorCode ReleaseBuffer(remixapi_BufferId id);
+remixapi_ErrorCode CreateMeshFromBuffers(const remixapi_MeshDescInfo* info, remixapi_MeshHandle* out_handle);
+remixapi_ErrorCode QueryFormatSupport(uint32_t use, uint32_t format, remixapi_Bool* out_supported);
+```
+
+A second way to make a mesh: the host hands over its own vertex and index
+buffers and describes their layout, and the runtime decodes them on the GPU.
+The result is an ordinary `remixapi_MeshHandle`, so `DrawInstance`, the
+retained instance calls, `InstanceInfoMaterialOverrideEXT` and `DestroyMesh`
+take it as they take a `CreateMesh` handle. Callers that pass a version before
+1.2 do not get these slots, and they stay null through the bridge.
+
+**Buffers.** A buffer has an id that the caller chooses (`remixapi_BufferId`,
+nonzero, unique among its live buffers).
+
+- `CreateBufferFromData` copies `size` bytes of host memory into a runtime
+  buffer. The host may free `data` on return. Any thread.
+- `ImportD3D11Buffer` names an `ID3D11Buffer` of the device registered with
+  `remixapi_RegisterD3D11Device`. IMMUTABLE and DEFAULT buffers are accepted.
+  The runtime keeps the buffer's memory alive until `ReleaseBuffer`. Without a
+  registered D3D11 device it returns `REMIX_DEVICE_WAS_NOT_REGISTERED`.
+  Immediate-context thread only.
+- `ReleaseBuffer` frees the id. Meshes made from the buffer keep their own
+  copy of what they read.
+- `flags` takes `REMIXAPI_BUFFER_FLAG_IMMUTABLE` (a promise that the host does
+  not write the buffer again) or 0. A live id returns `LIVE_OBJECT`, an
+  unknown one `UNKNOWN_OBJECT`.
+
+**Layout.** `remixapi_MeshDescInfo` lists vertex streams (a buffer range and
+a stride), attributes (semantic, stream, byte offset, `VkFormat` value,
+decode flags, scale and bias), one index description and the submeshes.
+
+- An attribute decodes with Vulkan's format rules (UNORM to 0..1, SNORM to
+  -1..1), then becomes `decoded * scale + bias` per component. An all-zero
+  scale means 1. A UNORM normal takes scale 2 and bias -1.
+  `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA` reads `.bgra` as `.rgba` first.
+- 1.2 decodes `POSITION`, `NORMAL`, `TEXCOORD0` and `COLOR0`. Positions and
+  normals take a format with three or four components, texture coordinates
+  two or more, colors three or four (without scale or bias). The formats are
+  `R32G32(B32(A32))_SFLOAT`, `R16G16(B16(A16))_SFLOAT`,
+  `R16G16(B16A16)_UNORM/SNORM`, `R8G8B8A8_UNORM/SNORM`, `B8G8R8A8_UNORM` and
+  `A2B10G10R10_UNORM/SNORM_PACK32`. Any other semantic or format fails the
+  call with `UNSUPPORTED_FORMAT`, so a skinned mesh is never drawn in its bind
+  pose by mistake.
+- Strides and attribute offsets are multiples of 4.
+- Indices are `UINT16` or `UINT32` triangle lists. An index range with buffer
+  0 means no index buffer: each submesh is then the triangle list of its
+  vertex range.
+- A submesh is `indexCount` indices from `firstIndex`, with its own material
+  and object-space bounds. Index `i` names vertex `i + baseVertex`, which must
+  lie in `[firstVertex, firstVertex + vertexCount)`, with
+  `0 <= baseVertex <= firstVertex`. A triangle with an index outside that
+  range collapses. The runtime decodes only those vertices, so a submesh of
+  one shared buffer costs what its own vertices cost.
+- The bounds are required. Culling and anti-culling use them as given.
+- `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` makes counter-clockwise triangles face
+  the front. Without it clockwise ones do, as with `CreateMesh`.
+- `remixapi_AssetKeyEXT` may be chained, as on `CreateMesh`. With
+  `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`, any other chained struct fails the call
+  with `UNSUPPORTED_STRUCT` instead of being skipped.
+
+**What the runtime does.** The calling thread checks every range against its
+buffer (the last vertex ends at `first + stride * (n - 1) + offset + size`)
+and allocates every runtime buffer. The command stream then copies the part
+of each range that the submeshes read and decodes it with the interleave pass
+into the layout `CreateMesh` meshes have. On a D3D11 host the copies run at
+the call's place in the immediate context's command stream, so a later write
+to the buffer does not change the mesh.
+
+**Differences from `CreateMesh`.**
+
+- A create of a live hash returns `LIVE_OBJECT` instead of being ignored.
+- Non-finite positions are not fixed (`[SceneInput] position`); they reach the
+  BLAS as sent.
+- A rejected range, buffer or format is counted as `bufferRange`,
+  `unknownBuffer` or `format` in the `[SceneInput]` line.
+- `rtx.apiRecord` does not record these calls yet. The runtime logs a warning
+  once when they are used while recording.
+
+**Discovery.** `QueryFormatSupport(use, format, &supported)` answers whether
+`CreateMeshFromBuffers` decodes a format. `use` is
+`REMIXAPI_FORMAT_USE_VERTEX_BASE + remixapi_VertexSemantic` with a `VkFormat`
+value, or `REMIXAPI_FORMAT_USE_INDEX` with a `VkIndexType` value. An unknown
+use returns `INVALID_ARGUMENTS`. `QueryStructSupport` knows
+`REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS`. Both may be called from any
+thread, with or without a device.
+
+New error codes, returned only by these calls: `UNSUPPORTED_FORMAT`
+(0x4E560003), `UNSUPPORTED_STRUCT` (0x4E560004), `UNKNOWN_OBJECT`
+(0x4E560005) and `LIVE_OBJECT` (0x4E560006). 0x4E560002 is
+`BUFFER_TOO_SMALL`, which `GetConfigValue` returns.
+
 ---
 
 ## Instances (per-frame draw)
@@ -1087,7 +1184,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.1.0. The runtime accepts a caller with the same major
+The API version is 1.2.0. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of
 `remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the

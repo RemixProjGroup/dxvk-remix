@@ -56,6 +56,12 @@ namespace dxvk {
     ~RemixApiCsCommand() = default;
   };
 
+  // A host buffer that remixapi_ImportD3D11Buffer resolved.
+  struct RemixApiHostBuffer {
+    Rc<DxvkBuffer> buffer;
+    VkDeviceSize size = 0;
+  };
+
   // The device whose command stream the API's scene commands use: the API's own D3D9 device or a D3D11 game's
   // immediate context. Both are in src/frontends/api/.
   class RemixApiDevice {
@@ -91,6 +97,14 @@ namespace dxvk {
     // Submits the host's initial texture uploads that an import source left unsubmitted (initFlushDeferred).
     // Runs on the CS thread.
     virtual void flushDeferredUploads() { }
+
+    // Resolves an ID3D11Buffer of the host's device for remixapi_ImportD3D11Buffer.
+    // Returns REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED when the host is not a D3D11 host.
+    virtual remixapi_ErrorCode resolveD3D11Buffer(void* d3d11Buffer, RemixApiHostBuffer& out) {
+      (void) d3d11Buffer;
+      (void) out;
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
 
   protected:
     virtual void emitCs(RemixApiCsCommand& command, bool allowFlush) = 0;

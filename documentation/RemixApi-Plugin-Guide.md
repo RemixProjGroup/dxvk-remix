@@ -159,7 +159,7 @@ mismatch there logs `[RemixApi] RemixApi initialization failed` and leaves the g
 ### Version negotiation
 
 `remixapi_InitializeLibrary` compares the version you pass with the version the runtime was built with. The version
-is three numbers, `major.minor.patch`, packed by `REMIXAPI_VERSION_MAKE`. This runtime is **1.0.0**. The check, in
+is three numbers, `major.minor.patch`, packed by `REMIXAPI_VERSION_MAKE`. This runtime is **1.2.0**. The check, in
 order:
 
 1. Your version is 0.1000.x and the runtime's major is 1: accepted. The 0.1000.x header of the previous Remix Plus
@@ -171,11 +171,16 @@ Anything else returns `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`. The patch is n
 (0.x) and other forks have other table layouts, so their headers are rejected. The bridge client applies the same
 rule.
 
-On success the runtime fills a complete `remixapi_Interface` of its own build, 41 slots in 328 bytes, and copies the
-whole struct into yours. There is no size field and no partial copy. That is exact for every caller it accepts today,
-because all of them have the same 41-slot table. The runtime also remembers your version, and reads struct fields
-that were added after your version only from newer callers: an older caller gets the defaults for those fields. With
-two plugins in one process, the version of the last `remixapi_InitializeLibrary` call is the one remembered.
+On success the runtime writes the part of `remixapi_Interface` that your version knows: 41 slots for 1.0 and
+0.1000.x, 43 for 1.1 and 48 for 1.2. Slots added after your version stay as you left them, so zero the struct first.
+The runtime also remembers your version, and reads struct fields that were added after your version only from newer
+callers: an older caller gets the defaults for those fields. With two plugins in one process, the version of the last
+`remixapi_InitializeLibrary` call is the one remembered.
+
+A runtime older than your header rejects your version. To also run there, load with
+`remixapi_lib_loadRemixDllAndInitializeMinVersion` and a minimum version such as `REMIXAPI_VERSION_BASELINE` (1.0.0):
+it retries with the minimum, reports the version that was accepted, and leaves the newer slots null. Check each slot
+added after your minimum before you call it.
 
 Newer features are named exports rather than table slots. Look each one up with `GetProcAddress` on the DLL handle,
 and treat a null pointer as "this runtime does not have it". Extensions that come with a version query
@@ -529,6 +534,78 @@ For geometry your engine deforms on the CPU (morph targets, cloth), re-create th
 `remixapi_MeshInfoRefreshGeometryEXT` chained. Without that extension, a create of a live hash is ignored and keeps
 the first geometry. The refresh needs the same surface count.
 
+### Meshes from the engine's buffers (1.2)
+
+`CreateMesh` takes the fixed 64-byte vertex, so a plugin converts every vertex on its own thread. From 1.2 a static
+mesh can come straight from the engine's buffers instead: you name the buffers, describe the layout as the engine
+stores it, and the runtime decodes it on the GPU. The result is an ordinary mesh handle, so the instance, material
+and retained code stays as it is. [RemixApi.md](../docs/RemixApi.md#meshes-from-buffers-12) has the full rules.
+
+1. Name each buffer with an id of your choice. On a D3D11 host, `ImportD3D11Buffer` takes an IMMUTABLE or DEFAULT
+   `ID3D11Buffer` of the registered device. Anywhere else, `CreateBufferFromData` copies host memory once.
+2. Describe the mesh: streams (a buffer range and a stride), attributes (semantic, stream, offset, `VkFormat`, scale
+   and bias), the index buffer and the submeshes, each with its index range, vertex range, material and bounds.
+3. Call `CreateMeshFromBuffers`. Release the buffers when no further mesh needs them; meshes keep their own copies.
+
+A mesh whose vertices are half-float positions, UNORM normals and float texture coordinates in one 20-byte stream,
+with 16-bit indices:
+
+```c
+g_remix.ImportD3D11Buffer(vertexBuffer, 1, REMIXAPI_BUFFER_FLAG_IMMUTABLE);  // or CreateBufferFromData
+g_remix.ImportD3D11Buffer(indexBuffer, 2, REMIXAPI_BUFFER_FLAG_IMMUTABLE);
+
+remixapi_VertexStream stream = { { 1, 0, 0 }, 20 };     // buffer 1, whole buffer, 20-byte stride
+remixapi_VertexAttribute attributes[3] = { 0 };
+attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+attributes[0].offset = 0;
+attributes[0].format = 97;                               // R16G16B16A16_SFLOAT
+attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+attributes[1].offset = 8;
+attributes[1].format = 37;                               // R8G8B8A8_UNORM: 0..1, so scale 2 and bias -1
+for (int c = 0; c < 4; ++c) {
+  attributes[1].scale[c] = 2.0f;
+  attributes[1].bias[c] = -1.0f;
+}
+attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+attributes[2].offset = 12;
+attributes[2].format = 103;                              // R32G32_SFLOAT
+
+remixapi_SubmeshDesc submesh = { 0 };
+submesh.indexCount = indexCount;
+submesh.vertexCount = vertexCount;
+submesh.material = (uint64_t) g_material;
+submesh.boundsMin = boundsMin;
+submesh.boundsMax = boundsMax;
+
+remixapi_MeshDescInfo desc = { 0 };
+desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+desc.hash = hashName("example/mesh/rock");
+desc.streams_values = &stream;
+desc.streams_count = 1;
+desc.attributes_values = attributes;
+desc.attributes_count = 3;
+desc.indices.range.buffer = 2;
+desc.indices.indexType = 0;                              // VK_INDEX_TYPE_UINT16
+desc.indices.topology = 3;                               // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+desc.submeshes_values = &submesh;
+desc.submeshes_count = 1;
+check(g_remix.CreateMeshFromBuffers(&desc, &g_rock), "CreateMeshFromBuffers");
+```
+
+Things to know:
+
+- Check the slots for null first: a runtime before 1.2, or the bridge, does not have them. Ask `QueryFormatSupport`
+  for every format your engine uses, once at startup, and keep the old path for meshes it cannot describe.
+- A submesh of a shared buffer decodes only its own vertices: give each one its `firstVertex` and `vertexCount`.
+  Index `i` names vertex `i + baseVertex`.
+- 1.2 decodes positions, normals, one texture coordinate set and one color, from triangle lists. A layout that names
+  tangents, a second texture coordinate set or skinning data fails with `UNSUPPORTED_FORMAT`, so leave those
+  attributes out, or use `CreateMesh` for skinned meshes.
+- The bounds you give are used for culling and anti-culling as they are.
+- A create of a live hash returns `LIVE_OBJECT`, where `CreateMesh` ignores it. Destroy the mesh first.
+- On a D3D11 host, call the buffer and mesh functions on the immediate context's thread. The copy runs at the call's
+  place in that context's command stream, so later writes to the buffer do not reach the mesh.
+
 ### Instances and categories
 
 `remixapi_InstanceInfo::categoryFlags` says what an instance is, so the renderer can treat it right. The common
@@ -722,6 +799,8 @@ matter most:
   several frames.
 - **Do not re-create.** Create each mesh, material and light once, and update in place (light updates, mesh refresh,
   texture replacement).
+- **Do not convert vertices yourself.** From 1.2, `CreateMeshFromBuffers` decodes the engine's own layout on the GPU
+  (section 4).
 - **Do not cull for the camera.** Keep objects by area or distance, and hide them only for gameplay reasons.
 - **Use alpha only where it is needed.** Alpha-tested and blended materials cost more in every ray pass.
 - **Follow memory pressure.** `remixapi_GetMemoryPressure` says when the runtime wants you to release content.

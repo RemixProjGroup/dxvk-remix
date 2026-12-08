@@ -50,7 +50,62 @@ namespace interleaver {
     VK_FORMAT_R32G32_SFLOAT = 103,
     VK_FORMAT_R32G32B32_SFLOAT = 106,
     VK_FORMAT_R32G32B32A32_SFLOAT = 109,
+
+    // Read only by the exact decode (INTERLEAVE_DECODE_EXACT)
+    VK_FORMAT_R8G8B8A8_SNORM = 38,
+    VK_FORMAT_A2B10G10R10_UNORM_PACK32 = 64,
+    VK_FORMAT_R16G16_UNORM = 77,
+    VK_FORMAT_R16G16_SNORM = 78,
+    VK_FORMAT_R16G16B16_SFLOAT = 90,
+    VK_FORMAT_R16G16B16A16_UNORM = 91,
+    VK_FORMAT_R16G16B16A16_SNORM = 92,
+    VK_FORMAT_R16G16B16A16_SFLOAT = 97,
   };
+
+  // Returns the 32-bit words the exact decode reads for one element of the format.
+  // Returns 0 for a format the exact decode does not read.
+  // R16G16B16_SFLOAT occupies 6 bytes but is read as two words, so 8 bytes must be readable.
+  uint32_t exactFormatWords(uint32_t format) {
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UNORM:
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_SNORM:
+    case SupportedVkFormats::VK_FORMAT_B8G8R8A8_UNORM:
+    case SupportedVkFormats::VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+    case SupportedVkFormats::VK_FORMAT_A2B10G10R10_SNORM_PACK32:
+    case SupportedVkFormats::VK_FORMAT_R16G16_UNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16_SNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16_SFLOAT:
+      return 1;
+    case SupportedVkFormats::VK_FORMAT_R16G16B16_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_UNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32G32_SFLOAT:
+      return 2;
+    case SupportedVkFormats::VK_FORMAT_R32G32B32_SFLOAT:
+      return 3;
+    case SupportedVkFormats::VK_FORMAT_R32G32B32A32_SFLOAT:
+      return 4;
+    default:
+      return 0;
+    }
+  }
+
+  // Returns the components that one element of the format holds, or 0 for a format the exact decode does not read.
+  uint32_t exactFormatComponents(uint32_t format) {
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R16G16_UNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16_SNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32G32_SFLOAT:
+      return 2;
+    case SupportedVkFormats::VK_FORMAT_R16G16B16_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32G32B32_SFLOAT:
+      return 3;
+    default:
+      return exactFormatWords(format) != 0 ? 4 : 0;
+    }
+  }
 
   bool formatConversionFloatSupported(uint32_t format) {
     switch (format) {
@@ -119,7 +174,156 @@ namespace interleaver {
     return uint3(1,1,1);
   }
 
+#ifndef __cplusplus
+  float exactUnorm(uint32_t bits, uint32_t width) {
+    const uint32_t mask = (1u << width) - 1u;
+    return float(bits & mask) / float(mask);
+  }
+
+  // Sign-extends the low width bits and maps them to -1..1, as Vulkan's SNORM does.
+  float exactSnorm(uint32_t bits, uint32_t width) {
+    const int value = int(bits << (32u - width)) >> int(32u - width);
+    const float maxValue = float((1u << (width - 1u)) - 1u);
+    return max(float(value) / maxValue, -1.0f);
+  }
+
+  float4 decodeExactWords(uint32_t format, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R32G32_SFLOAT:
+      return float4(asfloat(w0), asfloat(w1), 0.0f, 1.0f);
+    case SupportedVkFormats::VK_FORMAT_R32G32B32_SFLOAT:
+      return float4(asfloat(w0), asfloat(w1), asfloat(w2), 1.0f);
+    case SupportedVkFormats::VK_FORMAT_R32G32B32A32_SFLOAT:
+      return float4(asfloat(w0), asfloat(w1), asfloat(w2), asfloat(w3));
+    case SupportedVkFormats::VK_FORMAT_R16G16_SFLOAT:
+      return float4(f16tof32(w0 & 0xFFFFu), f16tof32(w0 >> 16u), 0.0f, 1.0f);
+    case SupportedVkFormats::VK_FORMAT_R16G16B16_SFLOAT:
+      return float4(f16tof32(w0 & 0xFFFFu), f16tof32(w0 >> 16u), f16tof32(w1 & 0xFFFFu), 1.0f);
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SFLOAT:
+      return float4(f16tof32(w0 & 0xFFFFu), f16tof32(w0 >> 16u), f16tof32(w1 & 0xFFFFu), f16tof32(w1 >> 16u));
+    case SupportedVkFormats::VK_FORMAT_R16G16_UNORM:
+      return float4(exactUnorm(w0, 16u), exactUnorm(w0 >> 16u, 16u), 0.0f, 1.0f);
+    case SupportedVkFormats::VK_FORMAT_R16G16_SNORM:
+      return float4(exactSnorm(w0, 16u), exactSnorm(w0 >> 16u, 16u), 0.0f, 1.0f);
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_UNORM:
+      return float4(exactUnorm(w0, 16u), exactUnorm(w0 >> 16u, 16u), exactUnorm(w1, 16u), exactUnorm(w1 >> 16u, 16u));
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SNORM:
+      return float4(exactSnorm(w0, 16u), exactSnorm(w0 >> 16u, 16u), exactSnorm(w1, 16u), exactSnorm(w1 >> 16u, 16u));
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UNORM:
+      return float4(exactUnorm(w0, 8u), exactUnorm(w0 >> 8u, 8u), exactUnorm(w0 >> 16u, 8u), exactUnorm(w0 >> 24u, 8u));
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_SNORM:
+      return float4(exactSnorm(w0, 8u), exactSnorm(w0 >> 8u, 8u), exactSnorm(w0 >> 16u, 8u), exactSnorm(w0 >> 24u, 8u));
+    case SupportedVkFormats::VK_FORMAT_B8G8R8A8_UNORM:
+      return float4(exactUnorm(w0 >> 16u, 8u), exactUnorm(w0 >> 8u, 8u), exactUnorm(w0, 8u), exactUnorm(w0 >> 24u, 8u));
+    case SupportedVkFormats::VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+      return float4(exactUnorm(w0, 10u), exactUnorm(w0 >> 10u, 10u), exactUnorm(w0 >> 20u, 10u), exactUnorm(w0 >> 30u, 2u));
+    case SupportedVkFormats::VK_FORMAT_A2B10G10R10_SNORM_PACK32:
+      return float4(exactSnorm(w0, 10u), exactSnorm(w0 >> 10u, 10u), exactSnorm(w0 >> 20u, 10u), exactSnorm(w0 >> 30u, 2u));
+    }
+    return float4(0.0f, 0.0f, 0.0f, 1.0f);
+  }
+
+  // Reads only the words the format occupies, so an element at the end of its buffer stays in bounds.
+  float4 loadExact(uint32_t format, ReadBuffer(float) input, uint32_t index) {
+    const uint32_t words = exactFormatWords(format);
+    const uint32_t w0 = asuint(input[index]);
+    uint32_t w1 = 0u;
+    uint32_t w2 = 0u;
+    uint32_t w3 = 0u;
+    if (words > 1u) {
+      w1 = asuint(input[index + 1u]);
+    }
+    if (words > 2u) {
+      w2 = asuint(input[index + 2u]);
+    }
+    if (words > 3u) {
+      w3 = asuint(input[index + 3u]);
+    }
+    return decodeExactWords(format, w0, w1, w2, w3);
+  }
+
+  float4 loadExactColor(uint32_t format, ReadBuffer(uint32_t) input, uint32_t index) {
+    const uint32_t words = exactFormatWords(format);
+    const uint32_t w0 = input[index];
+    uint32_t w1 = 0u;
+    uint32_t w2 = 0u;
+    uint32_t w3 = 0u;
+    if (words > 1u) {
+      w1 = input[index + 1u];
+    }
+    if (words > 2u) {
+      w2 = input[index + 2u];
+    }
+    if (words > 3u) {
+      w3 = input[index + 3u];
+    }
+    return decodeExactWords(format, w0, w1, w2, w3);
+  }
+
+  float4 swizzleExact(float4 value, uint32_t decodeFlags, uint32_t swizzleBit) {
+    if ((decodeFlags & swizzleBit) != 0) {
+      return value.zyxw;
+    }
+    return value;
+  }
+
+  // Packs a color into the B8G8R8A8_UNORM layout of the interleaved vertex.
+  uint32_t packExactColor(float4 color) {
+    const float4 c = saturate(color);
+    const uint32_t r = uint32_t(c.x * 255.0f + 0.5f);
+    const uint32_t g = uint32_t(c.y * 255.0f + 0.5f);
+    const uint32_t b = uint32_t(c.z * 255.0f + 0.5f);
+    const uint32_t a = uint32_t(c.w * 255.0f + 0.5f);
+    return b | (g << 8u) | (r << 16u) | (a << 24u);
+  }
+
+  // The interleave of INTERLEAVE_DECODE_EXACT. It writes the same output layout as interleave.
+  void interleaveExact(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcPosition, ReadBuffer(float) srcNormal, ReadBuffer(float) srcTexcoord, ReadBuffer(uint32_t) srcColor0, const InterleaveGeometryArgs cb) {
+    const uint32_t srcVertexIndex = idx + cb.minVertexIndex;
+    const uint32_t base = idx * cb.outputStride;
+    uint32_t writeOffset = 0;
+
+    float4 position = loadExact(cb.positionFormat, srcPosition, srcVertexIndex * cb.positionStride + cb.positionOffset);
+    position = swizzleExact(position, cb.decodeFlags, INTERLEAVE_DECODE_SWIZZLE_POSITION);
+    dst[base + writeOffset++] = position.x * cb.positionScaleX + cb.positionBiasX;
+    dst[base + writeOffset++] = position.y * cb.positionScaleY + cb.positionBiasY;
+    dst[base + writeOffset++] = position.z * cb.positionScaleZ + cb.positionBiasZ;
+
+    if (cb.hasNormals) {
+      float4 normal = loadExact(cb.normalFormat, srcNormal, srcVertexIndex * cb.normalStride + cb.normalOffset);
+      normal = swizzleExact(normal, cb.decodeFlags, INTERLEAVE_DECODE_SWIZZLE_NORMAL);
+      dst[base + writeOffset++] = normal.x * cb.normalScaleX + cb.normalBiasX;
+      dst[base + writeOffset++] = normal.y * cb.normalScaleY + cb.normalBiasY;
+      dst[base + writeOffset++] = normal.z * cb.normalScaleZ + cb.normalBiasZ;
+    } else if (cb.forceNormals) {
+      dst[base + writeOffset++] = 0.0f;
+      dst[base + writeOffset++] = 0.0f;
+      dst[base + writeOffset++] = 0.0f;
+    }
+
+    if (cb.hasTexcoord) {
+      float4 texcoord = loadExact(cb.texcoordFormat, srcTexcoord, srcVertexIndex * cb.texcoordStride + cb.texcoordOffset);
+      texcoord = swizzleExact(texcoord, cb.decodeFlags, INTERLEAVE_DECODE_SWIZZLE_TEXCOORD);
+      dst[base + writeOffset++] = texcoord.x * cb.texcoordScaleX + cb.texcoordBiasX;
+      dst[base + writeOffset++] = texcoord.y * cb.texcoordScaleY + cb.texcoordBiasY;
+    }
+
+    if (cb.hasColor0) {
+      float4 color0 = loadExactColor(cb.color0Format, srcColor0, srcVertexIndex * cb.color0Stride + cb.color0Offset);
+      color0 = swizzleExact(color0, cb.decodeFlags, INTERLEAVE_DECODE_SWIZZLE_COLOR0);
+      dst[base + writeOffset++] = asfloat(packExactColor(color0));
+    }
+  }
+#endif
+
   void interleave(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcPosition, ReadBuffer(float) srcNormal, ReadBuffer(float) srcTexcoord, ReadBuffer(uint32_t) srcColor0, const InterleaveGeometryArgs cb) {
+#ifndef __cplusplus
+    if ((cb.decodeFlags & INTERLEAVE_DECODE_EXACT) != 0) {
+      interleaveExact(idx, dst, srcPosition, srcNormal, srcTexcoord, srcColor0, cb);
+      return;
+    }
+#endif
+
     const uint32_t srcVertexIndex = idx + cb.minVertexIndex;
 
     uint32_t writeOffset = 0;

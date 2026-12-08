@@ -168,20 +168,24 @@ typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_TakeIgnoredStructs)(
   remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count);
 ```
 
-`QueryFormatSupport` moves to Phase 1, with the decode cases it reports on. A slot whose every answer is "no" would invite plugins to cache that answer.
+`QueryFormatSupport` came with Phase 1, with the decode cases it reports on. A slot whose every answer is "no" would invite plugins to cache that answer.
 
 ```c
-// Whether the runtime decodes a VkFormat for a use: REMIXAPI_FORMAT_USE_VERTEX_<semantic>, _INDEX, _TEXTURE.
+// Whether CreateMeshFromBuffers decodes a format for a use.
+#define REMIXAPI_FORMAT_USE_VERTEX_BASE 0x100u  // + remixapi_VertexSemantic; format is a VkFormat value
+#define REMIXAPI_FORMAT_USE_INDEX       0x200u  // format is a VkIndexType value
 typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_QueryFormatSupport)(
-  uint32_t use, uint32_t vkFormat, remixapi_Bool* out_supported);
+  uint32_t use, uint32_t format, remixapi_Bool* out_supported);
 ```
+
+A `_TEXTURE` use waits for Phase 5, the first phase that decodes textures differently.
 
 The slots each phase appends, in order (each phase is its own minor version):
 
 | Phase | Slots |
 |---|---|
 | 0 | `QueryStructSupport`, `TakeIgnoredStructs` |
-| 1 | `QueryFormatSupport`, `ImportD3D11Buffer`, `ReleaseBuffer`, `CreateMeshFromBuffers` |
+| 1 | `QueryFormatSupport`, `CreateBufferFromData`, `ImportD3D11Buffer`, `ReleaseBuffer`, `CreateMeshFromBuffers` |
 | 2 | `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers` |
 | 3 | `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances` |
 | 4 | `ImportD3D9Buffer`, `UpdateLight`, `ImportD3D9TextureVNext` |
@@ -225,13 +229,17 @@ typedef struct remixapi_BufferRange {
 
 // The host promises no further writes. The runtime may reference the buffer instead of copying it.
 #define REMIXAPI_BUFFER_FLAG_IMMUTABLE    0x1u
-// The host rewrites the buffer. Meshes that reference it copy at create, and re-read on UpdateMeshFromBuffers or,
-// with REMIXAPI_MESH_FLAG_DEFORMING, at every draw.
+// Phase 2: the host rewrites the buffer. Meshes that reference it copy at create, and re-read on
+// UpdateMeshFromBuffers or, with REMIXAPI_MESH_FLAG_DEFORMING, at every draw.
 #define REMIXAPI_BUFFER_FLAG_HOST_WRITES  0x2u
 
+// Phase 1: copies size bytes of host memory into a runtime buffer once. The host may free data on return.
+typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateBufferFromData)(
+  const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags);
+
 // An ID3D11Buffer of the registered D3D11 device (remixapi_RegisterD3D11Device). Immediate-context thread only.
-// IMMUTABLE and DEFAULT buffers are accepted; DYNAMIC buffers only with HOST_WRITES. The runtime holds a reference
-// to the buffer until ReleaseBuffer and until the last mesh that reads it is gone.
+// IMMUTABLE and DEFAULT buffers are accepted; DYNAMIC buffers only with HOST_WRITES (Phase 2). The runtime keeps the
+// buffer's memory alive until ReleaseBuffer. Meshes keep their own copies.
 typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ImportD3D11Buffer)(
   void* d3d11Buffer, remixapi_BufferId id, uint32_t flags);
 
@@ -255,7 +263,8 @@ typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ReleaseBuffer)(remixapi_Bu
 ```
 
 What the runtime does:
-- **D3D11 import:** checks that the buffer belongs to the registered device, resolves it to its `DxvkBuffer`, and records the import into the immediate context's command stream. Ranges are read as of that point in the stream.
+- **D3D11 import:** checks that the buffer belongs to the registered device and resolves it to its `DxvkBuffer`. Ranges are read when `CreateMeshFromBuffers` copies them, at that call's point in the immediate context's command stream, so a later `UpdateSubresource` does not change a mesh made before it. The copy is required: DXVK creates D3D11 vertex and index buffers without storage-buffer usage, so the decode pass cannot bind them.
+- **Data copy (`CreateBufferFromData`):** a host-visible runtime buffer, filled once on the calling thread. It is the only source a host without a D3D11 device has in Phase 1 (the Startup path, the API's own D3D9 device, test hosts). `CreateHostBuffer` (Phase 2) adds memory the host keeps writing.
 - **D3D9 import:** resolves the D3D9 buffer to its `DxvkBuffer`. MANAGED and SYSTEMMEM buffers flush their dirty ranges to the GPU first, as the D3D9 frontend does at draw time.
 - **Host buffer:** a host-visible allocation. Through the bridge, the server copies the written ranges from shared memory into a `DxvkBuffer` on a worker. Importing the shared block with `VK_EXT_external_memory_host` would remove that copy; it is an option to measure, not part of the first step.
 
@@ -275,15 +284,15 @@ typedef enum remixapi_VertexSemantic {
 } remixapi_VertexSemantic;
 
 // Non-affine decode steps, applied before scale and bias.
-#define REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA        0x1u  // read .bgra as .rgba
-#define REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT 0x2u  // weights: one more weight = 1 - sum(others)
-#define REMIXAPI_VERTEX_DECODE_IGNORE_W            0x4u  // positions and normals: drop the 4th component
-#define REMIXAPI_VERTEX_DECODE_OCTAHEDRAL          0x8u  // normals: 2-component octahedral
+#define REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA        0x1u  // read .bgra as .rgba (Phase 1)
+#define REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT 0x2u  // weights: one more weight = 1 - sum(others) (Phase 2)
+// 0x4u is unused: the canonical layout keeps three components of positions and normals, so a 4th is always dropped.
+#define REMIXAPI_VERTEX_DECODE_OCTAHEDRAL          0x8u  // normals: 2-component octahedral (later)
 
 typedef struct remixapi_VertexAttribute {
   uint32_t semantic;   // remixapi_VertexSemantic
   uint32_t stream;     // index into remixapi_MeshDescInfo::streams_values
-  uint32_t offset;     // bytes from the start of the vertex in that stream
+  uint32_t offset;     // bytes from the start of the vertex in that stream, a multiple of 4
   uint32_t format;     // VkFormat value, e.g. 97 = R16G16B16A16_SFLOAT, 37 = R8G8B8A8_UNORM
   uint32_t decode;     // REMIXAPI_VERTEX_DECODE_*
   uint32_t _reserved;
@@ -293,21 +302,21 @@ typedef struct remixapi_VertexAttribute {
 
 typedef struct remixapi_VertexStream {
   remixapi_BufferRange range;
-  uint32_t             stride;  // bytes
+  uint32_t             stride;  // bytes, a nonzero multiple of 4
   uint32_t             _reserved;
 } remixapi_VertexStream;
 
 typedef struct remixapi_IndexDesc {
   remixapi_BufferRange range;     // buffer 0 = no index buffer (non-indexed)
   uint32_t             indexType; // VkIndexType: 0 = UINT16, 1 = UINT32
-  uint32_t             topology;  // VkPrimitiveTopology: list, strip or fan of triangles
+  uint32_t             topology;  // VkPrimitiveTopology: TRIANGLE_LIST in Phase 1
 } remixapi_IndexDesc;
 
 // One surface: an index range of the shared buffers with its own material.
 typedef struct remixapi_SubmeshDesc {
   uint32_t firstIndex;
   uint32_t indexCount;
-  int32_t  baseVertex;    // added to every index, as in DrawIndexed
+  int32_t  baseVertex;    // added to every index, as in DrawIndexed. Phase 1: 0 <= baseVertex <= firstVertex
   uint32_t firstVertex;   // the vertex range the indices use (after baseVertex), for bounds checks and BLAS input
   uint32_t vertexCount;
   uint32_t flags;         // REMIXAPI_SUBMESH_FLAG_*
@@ -316,9 +325,9 @@ typedef struct remixapi_SubmeshDesc {
   remixapi_Float3D boundsMax;
 } remixapi_SubmeshDesc;
 
-#define REMIXAPI_MESH_FLAG_DEFORMING       0x1u   // re-read referenced vertex ranges at every draw
-#define REMIXAPI_MESH_FLAG_FRONT_FACE_CW   0x2u   // overrides the declared convention for this mesh
-#define REMIXAPI_MESH_FLAG_RUNTIME_BOUNDS  0x4u   // the runtime computes bounds; they arrive a frame or two late
+#define REMIXAPI_MESH_FLAG_DEFORMING       0x1u   // Phase 2: re-read referenced vertex ranges at every draw
+#define REMIXAPI_MESH_FLAG_FRONT_FACE_CCW  0x2u   // counter-clockwise triangles face the front, clockwise otherwise
+#define REMIXAPI_MESH_FLAG_RUNTIME_BOUNDS  0x4u   // later: the runtime computes bounds; they arrive a frame or two late
 #define REMIXAPI_VNEXT_FLAG_STRICT_CHAIN   0x80000000u
 
 typedef struct remixapi_MeshDescInfo {
@@ -350,18 +359,19 @@ What the runtime does, and where:
 
 | Step | Where |
 |---|---|
-| Check ranges: `offset + stride * (vertexCount - 1) + attrOffset + attrSize <= range size`, index ranges likewise | caller thread, CPU, per submesh (cheap) |
-| Copy referenced ranges into runtime buffers, or reference IMMUTABLE ones | GPU copy, recorded in order |
-| Decode attributes into the canonical layout (positions float3, normals, texcoord float2, color BGRA8) | GPU, `interleave_geometry`, once per create |
-| Strip and fan to list; 16-bit indices kept as 16-bit | GPU (`generateTriangleList`) |
-| Clamp indices past `vertexCount` to a degenerate triangle | GPU, in the same pass |
-| Geometry hashes for BLAS caching | derived from ids, ranges and layout, not content |
-| Bounds | from the submesh, or a GPU reduction read back later |
-| BLAS build | as today |
+| Check ranges: `offset + stride * (vertexCount - 1) + attrOffset + attrReadSize <= range size`, index ranges likewise | caller thread, CPU, per submesh (cheap) |
+| Allocate every runtime buffer (copies, decoded vertices, triangle lists), so a failed allocation is a return code | caller thread |
+| Copy the part of each referenced range that the submeshes read into a runtime buffer | GPU copy, recorded in order |
+| Decode attributes into the canonical layout (positions float3, normals, texcoord float2, color BGRA8), one buffer per submesh | GPU, `interleave_geometry` exact decode, once per create |
+| Rebase each submesh's indices to its first vertex; 16-bit kept when the submesh has fewer than 65536 vertices | GPU (`generateTriangleList` on a list, with `minVertex`) |
+| Collapse triangles with an index outside the submesh's vertices | GPU, in the same pass |
+| Geometry hashes for BLAS caching | the runtime's per-create hashes, as for `CreateMesh` |
+| Bounds | from the submesh |
+| BLAS build | as today. With `rtx.hostImport.deviceLocalStaticMeshes` the decoded buffers are used in place, with 32-bit indices |
 
-New decode cases needed in `interleave_geometry`: `R16G16B16A16_SFLOAT` and `R16G16B16_SFLOAT` positions, scale and bias per attribute, the BGRA swizzle, `IGNORE_W`, octahedral normals and `R16G16_SNORM` / `R8G8_SNORM` variants. The surface already keeps an octahedral normal path (`R32_UINT`), so octahedral input is a decode, not a new surface format.
+New decode cases in `interleave_geometry` (Phase 1, an exact-decode branch next to the D3D9 one): `R16G16B16A16_SFLOAT` and `R16G16B16_SFLOAT`, `R16G16(B16A16)_UNORM/SNORM`, `R8G8B8A8_SNORM`, `A2B10G10R10_UNORM`, scale and bias per attribute, and the BGRA swizzle. The D3D9 decode keeps its own meaning of `R8G8B8A8_UNORM` (mapped to -1..1 for D3D9 normals), which is why the exact decode is a separate branch. Octahedral normals and `R8G8_SNORM` come later. The surface already keeps an octahedral normal path (`R32_UINT`), so octahedral input is a decode, not a new surface format.
 
-Validation becomes new `[SceneInput]` reasons: `bufferRange` (reject), `unknownBuffer` (reject), `format` (reject), `gpuIndex` (fix, counted from a GPU counter read back a frame late). Each gets a row in `docs/frontend-conformance.md`.
+Validation becomes new `[SceneInput]` reasons: `bufferRange` (reject), `unknownBuffer` (reject), `format` (reject). Each has a row in `docs/frontend-conformance.md`. A `gpuIndex` fix, counted from a GPU counter read back a frame late, is left for later: Phase 1 collapses such triangles without counting them.
 
 ### 4.4 Update ranges and deforming meshes
 
@@ -464,6 +474,21 @@ typedef struct remixapi_InstanceInfoInstanceStreamEXT {
 ```
 
 The runtime builds instance transforms on the CS thread from host-readable buffers (host buffers, D3D9 buffers with a CPU copy). This replaces CPU vertex-shader replays that bake each instance into vertices. A pure-GPU source would need a GPU-driven instance list, which the runtime does not have (open question).
+
+### 4.8 Where Phase 1 departs from the first draft
+
+Each change was made when the code showed that the draft would not work as written.
+
+- **`CreateBufferFromData` added.** The draft's only Phase 1 source was a D3D11 import, so a host without a D3D11 device (the Startup path, the API's own D3D9 device, the test apps) could not use `CreateMeshFromBuffers`, and nothing outside a D3D11 game could test it. A one-shot copy of host memory needs none of the write rules of `CreateHostBuffer`, which stays in Phase 2.
+- **Ranges are read at mesh creation, not at import.** Phase 1 copies at create, and DXVK's D3D11 vertex and index buffers lack storage-buffer usage, so the decode cannot read them in place. The import only names the buffer.
+- **`IGNORE_W` dropped.** The canonical layout keeps three components of positions and normals, so a 4th is always dropped and the flag would have no effect.
+- **`FRONT_FACE_CW` became `FRONT_FACE_CCW`.** Without `SetSceneConventions` (Phase 3) there is no declared convention to override, and a buffer mesh must default to what `CreateMesh` does (clockwise) to render the same. Phase 3's convention can set the default, and the flag then flips it.
+- **Triangle lists only, and `0 <= baseVertex <= firstVertex`.** D3D11 strips are cut with restart indices (`0xFFFF`, `0xFFFFFFFF`), which `generateTriangleList` does not handle. Indices are rebased by `firstVertex - baseVertex` on the GPU so that each submesh decodes only its own vertices, which needs that difference to be 0 or more.
+- **Offsets and strides are multiples of 4.** `interleave_geometry` addresses 32-bit words.
+- **Semantics the backend does not keep fail.** Tangents, a second texture coordinate set, skinning and layer weights have no place in the backend's geometry yet. A mesh that names them fails with `UNSUPPORTED_FORMAT` instead of rendering without them, so a skinned mesh is never shown in its bind pose by mistake. `QueryFormatSupport` answers 0 for them.
+- **Colors take no scale or bias.** They are packed to 8 bits per channel.
+- **Not recorded.** `rtx.apiRecord` does not record the buffer calls yet (risk 11). The runtime logs a warning once when they are used while recording.
+- **No `position` fix.** `CreateMesh` replaces non-finite positions on the CPU. Buffer meshes are decoded on the GPU, so non-finite positions reach the BLAS as the host sent them.
 
 ---
 
@@ -747,13 +772,13 @@ Sizes are rough agent-days for the runtime side, at LLM pace.
 - sType and error ranges, stated in the header. The error codes come with the phases that return them.
 - No recorder entries: the discovery queries change nothing.
 
-**Phase 1: static meshes from D3D11 buffers. The first step for a D3D11 plugin (~3–5 days).**
+**Phase 1: static meshes from D3D11 buffers. The first step for a D3D11 plugin (~3–5 days). Implemented as API 1.2.**
 - `QueryFormatSupport` for the decode cases below.
-- `ImportD3D11Buffer` for IMMUTABLE and DEFAULT buffers, copy at create (GPU copy, in order on the host's context).
+- `ImportD3D11Buffer` for IMMUTABLE and DEFAULT buffers, copy at create (GPU copy, in order on the host's context). `CreateBufferFromData` for hosts without a D3D11 device (4.8).
 - `CreateMeshFromBuffers`: triangle lists, 16/32-bit indices, submesh ranges, plugin bounds, per-mesh front face. No skinning, no deforming.
-- Interleave decode: half4/half3 positions, scale/bias, BGRA swizzle, `IGNORE_W`.
+- Interleave decode: half4/half3 positions, 8- and 16-bit UNORM/SNORM and 10:10:10:2 formats, scale/bias, BGRA swizzle.
 - The result is a normal `remixapi_MeshHandle`, so the plugin keeps its instance, material and retained code unchanged.
-- New conformance rows (`bufferRange`, `format`, `gpuIndex`) and a `remix_testhost` case.
+- New conformance rows (`bufferRange`, `unknownBuffer`, `format`) and a `remix_testhost` case (`--mesh-buffers`).
 - Plugin side: one switch, old path kept as fallback.
 
 **Phase 1b, in parallel (bridge, ~1–2 days).** Flat forwarding, opt-in forwarding of `UpdateLightDefinition` and `AutoInstancePersistentLights`. This touches only the bridge and is independent of Phase 1.

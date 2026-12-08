@@ -6,6 +6,7 @@
 //                  [--skinned N [--reorder] [--skinned-dense]] [--particles] [--usd-mod [--mod-edit-frame F]] [--light-updates N]
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
 //                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
+//                  [--mesh-buffers [--mesh-buffers-reference]]
 //   remix_testhost --runtime <dir> --d3d9 <scenario> [--frames N] [--event-frame F] [--hidden-frames N] [--overlay] [--overlay-first] [--precombined]
 //   remix_testhost --d3d9-hashes
 //
@@ -86,6 +87,16 @@
 // at --event-frame (one with CreateMeshBatched, one with CreateMesh) and drawn from then on, the calls split over T
 // threads (the caller-threads case). T = 1 is the reference run.
 //
+// --mesh-buffers: the default scene, plus four retained cubes in a row at z = -4 (x = -3, -1, 1, 3), from the same
+// cube data: a CreateMesh mesh, a CreateMeshFromBuffers mesh in the remixapi_HardcodedVertex layout with 32-bit indices,
+// a CreateMeshFromBuffers mesh in a compact layout (half-float positions, SNORM8 normals, BGRA-swizzled colors,
+// UNORM16 texture coordinates in a second stream, 16-bit indices, two submeshes with baseVertex, all in one buffer at
+// offsets), and with --d3d11 the compact mesh again from an IMMUTABLE D3D11 buffer through ImportD3D11Buffer (the
+// fourth cube is the CreateMesh mesh otherwise). The buffers are released once the meshes exist. It also sends the
+// rejections of the case (live hash, unknown buffer, ranges, formats, strict chain) and prints
+// "mesh-buffers: N calls, M unexpected results". --mesh-buffers-reference makes the same calls but draws the CreateMesh
+// mesh in all four places, so the two runs' screenshots must match.
+//
 // --d3d11 registers a D3D11 device made by the runtime's d3d11.dll (as a D3D11 host
 // plugin does), imports the cube texture with Prepare/ImportD3D11TextureEx and
 // presents through RenderD3D11 + the DXGI swapchain. Without it, the host uses
@@ -102,7 +113,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -245,6 +258,23 @@ namespace {
     return out;
   }
 
+  // Converts a float to a half-float, rounding to nearest. Values too small for a normal half become 0.
+  uint16_t toHalf(float f) {
+    uint32_t x = 0;
+    std::memcpy(&x, &f, sizeof(x));
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    const int32_t exponent = int32_t((x >> 23) & 0xFFu) - 127 + 15;
+    const uint32_t mantissa = x & 0x7FFFFFu;
+    if (exponent <= 0) {
+      return uint16_t(sign);
+    }
+    if (exponent >= 31) {
+      return uint16_t(sign | 0x7C00u);
+    }
+    // The rounding carry may run into the exponent, which is the correctly rounded result.
+    return uint16_t((sign | (uint32_t(exponent) << 10)) + ((mantissa + 0x1000u) >> 13));
+  }
+
   remixapi_Transform translate(float x, float y, float z, float scale = 1.f) {
     remixapi_Transform t {};
     t.matrix[0][0] = scale; t.matrix[1][1] = scale; t.matrix[2][2] = scale;
@@ -320,6 +350,8 @@ int wmain(int argc, wchar_t** argv) {
   bool configLayers = false;
   bool materialUpdate = false;
   bool textureUpdate = false;
+  bool meshBuffers = false;
+  bool meshBuffersReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
   std::wstring d3d9Scenario;
@@ -396,6 +428,11 @@ int wmain(int argc, wchar_t** argv) {
       materialUpdate = true;
     } else if (a == L"--texture-update") {
       textureUpdate = true;
+    } else if (a == L"--mesh-buffers") {
+      meshBuffers = true;
+    } else if (a == L"--mesh-buffers-reference") {
+      meshBuffers = true;
+      meshBuffersReference = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -1291,6 +1328,301 @@ int wmain(int argc, wchar_t** argv) {
     ki2.mesh = keyedMesh;
     ki2.transform = translate(0.f, 0.5f, -4.f);
     check(createRetained(&ki2, &keyedInstance), "CreateRetainedInstance keyed");
+  }
+
+  // --mesh-buffers (docs/frontend-conformance.md, the mesh-buffers row).
+  CaseCalls meshCase { "mesh-buffers" };
+  uint64_t meshBufferInstances[4] = {};
+  if (meshBuffers) {
+    if (!g_remix.QueryFormatSupport || !g_remix.CreateBufferFromData || !g_remix.ImportD3D11Buffer ||
+        !g_remix.ReleaseBuffer || !g_remix.CreateMeshFromBuffers) {
+      std::printf("FAILED: the runtime has no 1.2 buffer mesh slots\n");
+      return 1;
+    }
+    std::vector<remixapi_HardcodedVertex> bv;
+    std::vector<uint32_t> bi;
+    cube(bv, bi);
+    const uint32_t vertexCount = uint32_t(bv.size());
+    const uint32_t indexCount = uint32_t(bi.size());
+
+    remixapi_MeshHandle referenceMesh = nullptr;
+    {
+      remixapi_MeshInfoSurfaceTriangles rs {};
+      rs.vertices_values = bv.data(); rs.vertices_count = bv.size();
+      rs.indices_values = bi.data(); rs.indices_count = bi.size();
+      rs.material = cubeMat;
+      remixapi_MeshInfo rmi {};
+      rmi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+      rmi.hash = 0x8000000000000030ull;
+      rmi.surfaces_values = &rs;
+      rmi.surfaces_count = 1;
+      check(g_remix.CreateMesh(&rmi, &referenceMesh), "CreateMesh mesh-buffers reference");
+    }
+
+    const auto supported = [&](uint32_t use, uint32_t format) {
+      remixapi_Bool out = 0;
+      meshCase.expect(g_remix.QueryFormatSupport(use, format, &out), kOk, "QueryFormatSupport");
+      return out == 1;
+    };
+    meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_POSITION, 97) ? kOk : kInvalid, kOk,
+                    "half4 positions are supported");
+    meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS, 37) ? kInvalid : kOk, kOk,
+                    "blend weights are not supported");
+
+    // B: the remixapi_HardcodedVertex layout and 32-bit indices, from host data.
+    constexpr remixapi_BufferId kFloatVertices = 0xB0F1;
+    constexpr remixapi_BufferId kFloatIndices = 0xB0F2;
+    meshCase.expect(g_remix.CreateBufferFromData(bv.data(), bv.size() * sizeof(bv[0]), kFloatVertices, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                    kOk, "CreateBufferFromData float vertices");
+    meshCase.expect(g_remix.CreateBufferFromData(bi.data(), bi.size() * sizeof(bi[0]), kFloatIndices, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                    kOk, "CreateBufferFromData float indices");
+    meshCase.expect(g_remix.CreateBufferFromData(bi.data(), bi.size() * sizeof(bi[0]), kFloatIndices, 0),
+                    REMIXAPI_ERROR_CODE_LIVE_OBJECT, "CreateBufferFromData live id");
+
+    remixapi_VertexStream floatStream {};
+    floatStream.range.buffer = kFloatVertices;
+    floatStream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+    remixapi_VertexAttribute floatAttributes[4] {};
+    floatAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    floatAttributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    floatAttributes[0].format = 106;  // R32G32B32_SFLOAT
+    floatAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    floatAttributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    floatAttributes[1].format = 106;
+    floatAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    floatAttributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    floatAttributes[2].format = 103;  // R32G32_SFLOAT
+    floatAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    floatAttributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    floatAttributes[3].format = 44;   // B8G8R8A8_UNORM
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = indexCount;
+    whole.vertexCount = vertexCount;
+    whole.material = reinterpret_cast<uint64_t>(cubeMat);
+    whole.boundsMin = { -0.5f, -0.5f, -0.5f };
+    whole.boundsMax = { 0.5f, 0.5f, 0.5f };
+    remixapi_MeshDescInfo floatDesc {};
+    floatDesc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    floatDesc.hash = 0x8000000000000031ull;
+    floatDesc.streams_values = &floatStream;
+    floatDesc.streams_count = 1;
+    floatDesc.attributes_values = floatAttributes;
+    floatDesc.attributes_count = 4;
+    floatDesc.indices.range.buffer = kFloatIndices;
+    floatDesc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+    floatDesc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    floatDesc.submeshes_values = &whole;
+    floatDesc.submeshes_count = 1;
+    remixapi_MeshHandle floatMesh = nullptr;
+    meshCase.expect(g_remix.CreateMeshFromBuffers(&floatDesc, &floatMesh), kOk, "CreateMeshFromBuffers float layout");
+    remixapi_MeshHandle ignored = nullptr;
+    meshCase.expect(g_remix.CreateMeshFromBuffers(&floatDesc, &ignored), REMIXAPI_ERROR_CODE_LIVE_OBJECT, "CreateMeshFromBuffers live hash");
+
+    // The rejections, each on a new hash.
+    {
+      remixapi_MeshDescInfo d = floatDesc;
+      d.hash = 0x8000000000000040ull;
+      remixapi_VertexStream unknownStream = floatStream;
+      unknownStream.range.buffer = 0xDEAD;
+      d.streams_values = &unknownStream;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "CreateMeshFromBuffers unknown buffer");
+
+      d = floatDesc;
+      d.hash = 0x8000000000000041ull;
+      remixapi_SubmeshDesc tooMany = whole;
+      tooMany.vertexCount = vertexCount + 1;
+      d.submeshes_values = &tooMany;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), kInvalid, "CreateMeshFromBuffers vertex range past the buffer");
+
+      d = floatDesc;
+      d.hash = 0x8000000000000042ull;
+      remixapi_VertexAttribute withWeights[5] {};
+      std::copy(floatAttributes, floatAttributes + 4, withWeights);
+      withWeights[4].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+      withWeights[4].format = 37;
+      d.attributes_values = withWeights;
+      d.attributes_count = 5;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "CreateMeshFromBuffers blend weights");
+
+      d = floatDesc;
+      d.hash = 0x8000000000000043ull;
+      remixapi_VertexStream oddStride = floatStream;
+      oddStride.stride = 30;
+      d.streams_values = &oddStride;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "CreateMeshFromBuffers odd stride");
+
+      // A chained struct the call does not read: skipped without the strict flag, rejected with it.
+      remixapi_MeshInfoRefreshGeometryEXT notRead {};
+      notRead.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+      d = floatDesc;
+      d.hash = 0x8000000000000044ull;
+      d.pNext = &notRead;
+      d.flags = REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT, "CreateMeshFromBuffers strict chain");
+      d.flags = 0;
+      remixapi_MeshHandle skipped = nullptr;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &skipped), kOk, "CreateMeshFromBuffers skipped struct");
+      if (skipped) {
+        g_remix.DestroyMesh(skipped);
+      }
+    }
+
+    // C: one buffer holding 64 bytes of padding, the compact vertices, the texture coordinates and the 16-bit indices.
+    struct CompactVertex {
+      uint16_t position[4];
+      int8_t   normal[4];
+      uint8_t  color[4];
+    };
+    static_assert(sizeof(CompactVertex) == 16);
+    const size_t vertexBytes = sizeof(CompactVertex) * vertexCount;
+    const size_t texcoordBytes = sizeof(uint32_t) * vertexCount;
+    const size_t indexBytes = sizeof(uint16_t) * indexCount;
+    constexpr size_t kPad = 64;
+    std::vector<uint8_t> blob(kPad + vertexBytes + texcoordBytes + indexBytes, 0xCD);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      CompactVertex cv {};
+      for (int c = 0; c < 3; ++c) {
+        cv.position[c] = toHalf(bv[v].position[c]);
+        cv.normal[c] = int8_t(std::lround(bv[v].normal[c] * 127.f));
+      }
+      cv.position[3] = toHalf(1.f);
+      // remixapi_HardcodedVertex::color is B8G8R8A8. Stored as R8G8B8A8 bytes in B, G, R, A order, it reads back with
+      // the BGRA swizzle.
+      std::memcpy(cv.color, &bv[v].color, 4);
+      std::memcpy(blob.data() + kPad + sizeof(CompactVertex) * v, &cv, sizeof(cv));
+      const uint32_t u = uint32_t(std::lround(bv[v].texcoord[0] * 65535.f));
+      const uint32_t t = uint32_t(std::lround(bv[v].texcoord[1] * 65535.f));
+      const uint32_t packed = u | (t << 16);
+      std::memcpy(blob.data() + kPad + vertexBytes + sizeof(uint32_t) * v, &packed, sizeof(packed));
+    }
+    // Two submeshes: the first half of the indices as they are, the second half stored relative to its first vertex.
+    remixapi_SubmeshDesc halves[2] {};
+    const uint32_t halfCount = indexCount / 2;
+    for (uint32_t h = 0; h < 2; ++h) {
+      uint32_t lo = UINT32_MAX;
+      uint32_t hi = 0;
+      for (uint32_t i = h * halfCount; i < (h + 1) * halfCount; ++i) {
+        lo = std::min(lo, bi[i]);
+        hi = std::max(hi, bi[i]);
+      }
+      remixapi_SubmeshDesc& half = halves[h];
+      half.firstIndex = h * halfCount;
+      half.indexCount = halfCount;
+      half.baseVertex = h == 0 ? 0 : int32_t(lo);
+      half.firstVertex = lo;
+      half.vertexCount = hi - lo + 1;
+      half.material = reinterpret_cast<uint64_t>(cubeMat);
+      half.boundsMin = { 0.5f, 0.5f, 0.5f };
+      half.boundsMax = { -0.5f, -0.5f, -0.5f };
+      for (uint32_t v = lo; v <= hi; ++v) {
+        half.boundsMin = { std::min(half.boundsMin.x, bv[v].position[0]), std::min(half.boundsMin.y, bv[v].position[1]),
+                           std::min(half.boundsMin.z, bv[v].position[2]) };
+        half.boundsMax = { std::max(half.boundsMax.x, bv[v].position[0]), std::max(half.boundsMax.y, bv[v].position[1]),
+                           std::max(half.boundsMax.z, bv[v].position[2]) };
+      }
+      for (uint32_t i = h * halfCount; i < (h + 1) * halfCount; ++i) {
+        const uint16_t index = uint16_t(bi[i] - uint32_t(half.baseVertex));
+        std::memcpy(blob.data() + kPad + vertexBytes + texcoordBytes + sizeof(uint16_t) * i, &index, sizeof(index));
+      }
+    }
+    constexpr remixapi_BufferId kCompactBlob = 0xB0C1;
+    meshCase.expect(g_remix.CreateBufferFromData(blob.data(), blob.size(), kCompactBlob, REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk,
+                    "CreateBufferFromData compact blob");
+    remixapi_VertexStream compactStreams[2] {};
+    compactStreams[0].range = { kCompactBlob, kPad, vertexBytes };
+    compactStreams[0].stride = uint32_t(sizeof(CompactVertex));
+    compactStreams[1].range = { kCompactBlob, kPad + vertexBytes, texcoordBytes };
+    compactStreams[1].stride = uint32_t(sizeof(uint32_t));
+    remixapi_VertexAttribute compactAttributes[4] {};
+    compactAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    compactAttributes[0].offset = uint32_t(offsetof(CompactVertex, position));
+    compactAttributes[0].format = 97;  // R16G16B16A16_SFLOAT
+    compactAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    compactAttributes[1].offset = uint32_t(offsetof(CompactVertex, normal));
+    compactAttributes[1].format = 38;  // R8G8B8A8_SNORM
+    compactAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    compactAttributes[2].offset = uint32_t(offsetof(CompactVertex, color));
+    compactAttributes[2].format = 37;  // R8G8B8A8_UNORM
+    compactAttributes[2].decode = REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA;
+    compactAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    compactAttributes[3].stream = 1;
+    compactAttributes[3].format = 77;  // R16G16_UNORM
+    remixapi_MeshDescInfo compactDesc {};
+    compactDesc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    compactDesc.hash = 0x8000000000000032ull;
+    compactDesc.streams_values = compactStreams;
+    compactDesc.streams_count = 2;
+    compactDesc.attributes_values = compactAttributes;
+    compactDesc.attributes_count = 4;
+    compactDesc.indices.range = { kCompactBlob, kPad + vertexBytes + texcoordBytes, indexBytes };
+    compactDesc.indices.indexType = 0;  // VK_INDEX_TYPE_UINT16
+    compactDesc.indices.topology = 3;
+    compactDesc.submeshes_values = halves;
+    compactDesc.submeshes_count = 2;
+    remixapi_MeshHandle compactMesh = nullptr;
+    meshCase.expect(g_remix.CreateMeshFromBuffers(&compactDesc, &compactMesh), kOk, "CreateMeshFromBuffers compact layout");
+
+    // D: the same blob as an IMMUTABLE D3D11 buffer.
+    remixapi_MeshHandle d3d11Mesh = nullptr;
+    constexpr remixapi_BufferId kD3D11Blob = 0xB0D1;
+    if (d3d11) {
+      D3D11_BUFFER_DESC bd {};
+      bd.ByteWidth = UINT((blob.size() + 15) & ~size_t(15));
+      bd.Usage = D3D11_USAGE_IMMUTABLE;
+      bd.BindFlags = D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER;
+      std::vector<uint8_t> padded(bd.ByteWidth, 0);
+      std::memcpy(padded.data(), blob.data(), blob.size());
+      D3D11_SUBRESOURCE_DATA init {};
+      init.pSysMem = padded.data();
+      ID3D11Buffer* d3d11Blob = nullptr;
+      if (FAILED(device->CreateBuffer(&bd, &init, &d3d11Blob))) {
+        std::printf("FAILED: CreateBuffer for the D3D11 blob\n");
+        return 1;
+      }
+      meshCase.expect(g_remix.ImportD3D11Buffer(d3d11Blob, kD3D11Blob, REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "ImportD3D11Buffer");
+      // The runtime keeps the buffer's memory alive, so the host's reference can go.
+      d3d11Blob->Release();
+      D3D11_BUFFER_DESC dynamicDesc = bd;
+      dynamicDesc.Usage = D3D11_USAGE_DYNAMIC;
+      dynamicDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      dynamicDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+      ID3D11Buffer* dynamicBuffer = nullptr;
+      if (SUCCEEDED(device->CreateBuffer(&dynamicDesc, nullptr, &dynamicBuffer))) {
+        meshCase.expect(g_remix.ImportD3D11Buffer(dynamicBuffer, 0xB0D2, 0), kInvalid, "ImportD3D11Buffer DYNAMIC");
+        dynamicBuffer->Release();
+      }
+      remixapi_VertexStream d3d11Streams[2] = { compactStreams[0], compactStreams[1] };
+      d3d11Streams[0].range.buffer = kD3D11Blob;
+      d3d11Streams[1].range.buffer = kD3D11Blob;
+      remixapi_MeshDescInfo d3d11Desc = compactDesc;
+      d3d11Desc.hash = 0x8000000000000033ull;
+      d3d11Desc.streams_values = d3d11Streams;
+      d3d11Desc.indices.range.buffer = kD3D11Blob;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d3d11Desc, &d3d11Mesh), kOk, "CreateMeshFromBuffers D3D11 buffer");
+      meshCase.expect(g_remix.ReleaseBuffer(kD3D11Blob), kOk, "ReleaseBuffer D3D11 blob");
+    } else {
+      meshCase.expect(g_remix.ImportD3D11Buffer(blob.data(), kD3D11Blob, 0), REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED,
+                      "ImportD3D11Buffer without a D3D11 device");
+    }
+
+    meshCase.expect(g_remix.ReleaseBuffer(kFloatVertices), kOk, "ReleaseBuffer float vertices");
+    meshCase.expect(g_remix.ReleaseBuffer(kFloatIndices), kOk, "ReleaseBuffer float indices");
+    meshCase.expect(g_remix.ReleaseBuffer(kCompactBlob), kOk, "ReleaseBuffer compact blob");
+    meshCase.expect(g_remix.ReleaseBuffer(kCompactBlob), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "ReleaseBuffer twice");
+
+    const remixapi_MeshHandle row[4] = {
+      referenceMesh,
+      meshBuffersReference || !floatMesh ? referenceMesh : floatMesh,
+      meshBuffersReference || !compactMesh ? referenceMesh : compactMesh,
+      meshBuffersReference || !d3d11Mesh ? referenceMesh : d3d11Mesh,
+    };
+    for (int k = 0; k < 4; ++k) {
+      remixapi_InstanceInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      mi.mesh = row[k];
+      mi.transform = translate(-3.f + 2.f * float(k), 0.5f, -4.f);
+      check(createRetained(&mi, &meshBufferInstances[k]), "CreateRetainedInstance mesh-buffers");
+    }
   }
   uint64_t serviced[3] = {};
   if (particles) {
@@ -2234,6 +2566,10 @@ int wmain(int argc, wchar_t** argv) {
   if (lifecycle) {
     std::printf("%s: %d calls, %d unexpected results\n", life.name, life.calls, life.unexpected);
     destroyRetained(&reusedInstance, 1);
+  }
+  if (meshBuffers) {
+    std::printf("%s: %d calls, %d unexpected results\n", meshCase.name, meshCase.calls, meshCase.unexpected);
+    destroyRetained(meshBufferInstances, 4);
   }
   destroyRetained(retained, 2);
   if (keyedInstance != 0) {

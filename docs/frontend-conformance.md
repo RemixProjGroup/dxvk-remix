@@ -40,6 +40,9 @@ line every 300 frames, when anything was counted:
 | `unknownInstance` | reject | every call that names an instance handle that is not live, and an API update-describe of one |
 | `liveInstance` | reject | an API create of a live handle |
 | `unknownMesh` | reject | an API destroy of a mesh that is not live |
+| `bufferRange` | reject | `CreateMeshFromBuffers`: a buffer range past the end of its buffer, a vertex range past the end of a stream range, or an index range past the end of the index range |
+| `unknownBuffer` | reject | `CreateMeshFromBuffers` and `ReleaseBuffer`: a buffer id that is not live |
+| `format` | reject | `CreateMeshFromBuffers`: a vertex semantic, vertex or index format, decode step, stride or offset the runtime cannot decode (`QueryFormatSupport`) |
 | `liveMesh` | repeat | an API create of a live mesh hash without the refresh extension (it keeps its first geometry). Normal for clients that re-send meshes, so it is counted apart from the rejections |
 | `position` | fix | `createMesh` and the API's mesh creates: a non-finite position becomes 0, and its triangles collapse |
 | `index` | fix | the same: a triangle with an index past the vertex count collapses |
@@ -63,6 +66,7 @@ against its buffer before it copies (`D3D9Rtx::verticesInRange`), rasterizes a d
 |---|---|---|---|---|---|
 | bad-values | Broken values from the client | `--d3d9 bad-values` (table below) | `--bad-values` (table below) | | `[SceneInput]` counts equal the injected counts; the good objects' `[SceneStats]` surfaces and hidden equal the `--clean` run's |
 | lifecycle | Calls in unexpected orders | `--d3d9 lifecycle` (table below) | `--lifecycle` (table below) | | `[SceneInput]` counts equal the injected counts; `[SceneCheck]` shows no instance with another mesh's geometry |
+| mesh-buffers | Meshes from the client's own buffers and layout | (D3D9 draws are its own buffers already) | `--mesh-buffers`: four cubes in a row from one cube's data, through `CreateMesh`, `CreateMeshFromBuffers` in the `CreateMesh` layout, a compact layout (half positions, SNORM8 normals, swizzled colors, UNORM16 texture coordinates in a second stream, 16-bit indices, two submeshes with `baseVertex`, one buffer at offsets) and, with `--d3d11`, the compact layout from an IMMUTABLE D3D11 buffer; the buffers are released after the creates; `--mesh-buffers-reference` makes the same calls and draws the `CreateMesh` cube in all four places | | `mesh-buffers: N calls, 0 unexpected results`; `[SceneInput]` counts 2 `unknownBuffer`, 1 `bufferRange`, 2 `format`, 1 `liveMesh`; the screenshot of a static frame matches the `--mesh-buffers-reference` run's |
 | instancing | One call, many instances | test pending | test pending | | N instances, stable identity across frames, positions match |
 | multi-output | More than one output surface | `--d3d9 multi-output`: an additional swapchain presents a crate into a second window every frame; `--clean` leaves it out for the reference; `--d3d9 multi-output-extra` presents the scene only through an additional swapchain | (none yet) | | One scene frame per main present: `[SceneStats]` lines, `[D3D9v2]` interval frames and surfaces equal the single-output run's |
 | caller-threads | Calls from more than one thread | test pending | `--caller-threads 4`: 32 `DrawInstance` calls a frame and two meshes (`CreateMeshBatched` and `CreateMesh`), split over four threads; `--caller-threads 1` is the reference | | Same results as single-threaded: `[SceneStats]` surfaces, hidden and line count equal the single-thread run's |
