@@ -48,6 +48,14 @@ namespace dxvk {
       const DxsoAnalysisInfo&   analysis,
       const D3D9ConstantLayout& layout);
 
+    /**
+     * \brief Analyzes the shader for the world-space capture
+     *
+     * Runs the sampler-role, base-color, texture-modulation and shader-math analyses. They are not part of
+     * \ref analyze, so that a shader no capture option asks about is never analyzed.
+     */
+    DxsoCaptureAnalysis analyzeCapture() const;
+
     const DxsoIsgn& isgn() {
       return m_isgn;
     }
@@ -72,6 +80,28 @@ namespace dxvk {
 
     uint32_t maxDefinedConstant() { return m_maxDefinedConst; }
 
+    /**
+     * \brief Finds the matrices on the path of the position output
+     *
+     * Walks back from the vertex shader's position output through the instructions that compute it, and returns each
+     * block of float constants used as a matrix there, named by its first register, such as c4.
+     */
+    std::vector<DxsoCtab::Constant> tracePositionMatrices() const;
+
+    /**
+     * \brief Finds the output that holds the vertex normal
+     *
+     * Follows the normal input forward and returns the first non-color output whose x, y and z all come from it.
+     */
+    bool traceNormalOutput(DxsoUsage& usage, uint32_t& usageIndex) const;
+
+    /// The output the vertex capture takes the normal from, after \ref compile. Returns false for none.
+    bool capturedNormalOutput(DxsoUsage& usage, uint32_t& usageIndex) const {
+      usage = m_capturedNormalUsage;
+      usageIndex = m_capturedNormalUsageIndex;
+      return m_capturesNormal;
+    }
+
   private:
 
     void runCompiler(
@@ -85,6 +115,10 @@ namespace dxvk {
 
     DxsoHeader      m_header;
     DxsoCode        m_code;
+
+    bool            m_capturesNormal = false;
+    DxsoUsage       m_capturedNormalUsage = DxsoUsage::Normal;
+    uint32_t        m_capturedNormalUsageIndex = 0;
 
     DxsoIsgn        m_isgn;
     // NV-DXVK start: expose shader outputs for vertex capture

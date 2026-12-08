@@ -71,9 +71,9 @@ namespace dxvk {
         return rejected;
       }
 
-      updatesCamera = !c.skinned || !main.known;
-      const auto viewModel = [&updatesCamera]() {
-        updatesCamera = true;
+      updatesCamera = c.allowCameraUpdate && (!c.skinned || !main.known);
+      const auto viewModel = [&updatesCamera, &c]() {
+        updatesCamera = c.allowCameraUpdate;
         return CameraClass::ViewModel;
       };
       if (c.drawingToRaytracedRenderTarget) {
@@ -87,7 +87,8 @@ namespace dxvk {
         if (c.maxZ <= RtxOptions::ViewModel::maxZThreshold()) {
           return viewModel();
         }
-        if (main.set && !(std::abs(m_params.fov - main.fov) < kFovToleranceRadians)) {
+        const float mainFov = c.mainFovHint > 0.f ? c.mainFovHint : main.set ? main.fov : 0.f;
+        if (mainFov > 0.f && !(std::abs(m_params.fov - mainFov) < kFovToleranceRadians)) {
           return viewModel();
         }
       }

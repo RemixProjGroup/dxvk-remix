@@ -180,8 +180,11 @@ namespace dxvk {
 
     // NV-DXVK start: vertex shader data capture implementation
     DxsoRegisterPointer oTex0;
+    std::array<DxsoRegisterPointer, 16> oTexcoords;
     DxsoRegisterPointer oNormal0;
     DxsoRegisterPointer oColor0;
+    // The output named by rtx.worldSpaceCapture.normalOutput.
+    DxsoRegisterPointer oWorldNormal;
     // NV-DXVK end
   };
 
