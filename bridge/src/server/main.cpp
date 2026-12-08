@@ -3240,6 +3240,8 @@ void ProcessDeviceCommandQueue() {
           serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
         } exts;
         memset(&exts, 0, sizeof(MaterialExtensions));
+        // Flat structs (remixapi_MaterialInfoMappingEXT among them), rebuilt with this process's header.
+        VNextChain flatExts;
 
         const auto matInfoSType = remixapi::pullSType();
         assert(matInfoSType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO);
@@ -3295,6 +3297,17 @@ void ProcessDeviceCommandQueue() {
             }
             default:
             {
+              if (remixapi_discovery::isFlatStruct(extSType)) {
+                void* pBody = nullptr;
+                const uint32_t bodySize = DeviceBridge::get_data(&pBody);
+                if (pBody != nullptr && bodySize >= 2 * sizeof(uint32_t) && bodySize <= remixapi_discovery::kMaxFlatBodySize) {
+                  void* const pFlat = rebuildFlatStruct(extSType, pBody, bodySize, flatExts);
+                  pInfoProto->pNext = pFlat;
+                  pInfoProto = static_cast<AnyInfoPrototype*>(pFlat);
+                  pInfoProto->pNext = nullptr;
+                }
+                break;
+              }
               Logger::warn("[Api_CreateMaterial] Unknown sType. Skipping.");
               break;
             }
@@ -3338,6 +3351,10 @@ void ProcessDeviceCommandQueue() {
         PULL(uint32_t, mipLevels);
         PULL(remixapi_Format, format);
         PULL(uint32_t, dataSize);
+        // remixapi_TextureInfoHostImportEXT, all zero when the client chained none.
+        PULL(uint32_t, hostEncoding);
+        PULL(uint32_t, hostVkFormat);
+        PULL(uint32_t, hostFlags);
         void* data = nullptr;
         PULL_DATA(dataSize, data);
         const auto bridgeHandle = DeviceBridge::get_data();
@@ -3352,6 +3369,14 @@ void ProcessDeviceCommandQueue() {
         info.format    = format;
         info.data      = data;
         info.dataSize  = dataSize;
+        remixapi_TextureInfoHostImportEXT hostImport = {};
+        if (hostEncoding != 0 || hostVkFormat != 0 || hostFlags != 0) {
+          hostImport.sType    = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT;
+          hostImport.encoding = hostEncoding;
+          hostImport.vkFormat = hostVkFormat;
+          hostImport.flags    = hostFlags;
+          info.pNext          = &hostImport;
+        }
 
         remixapi_TextureHandle remixApiHandle = nullptr;
         if (info.sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO &&

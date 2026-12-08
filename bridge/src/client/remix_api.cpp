@@ -76,6 +76,11 @@ bool carriesVNext() {
   return g_appRemixApiVersion >= kVNextBridgeVersion;
 }
 
+// Material descriptions, instance tints and texture formats are carried only for clients of version 1.6 or later.
+bool carriesMaterials() {
+  return g_appRemixApiVersion >= remixapi_discovery::kBridgeMaterialVersion;
+}
+
 // A buffer id that this client named. Only the client's checks read it: the server keeps the buffer itself.
 struct ClientBuffer {
   uint64_t size = 0;
@@ -156,7 +161,7 @@ namespace {
 // for a flat struct one whose body has a size the bridge accepts.
 bool chainedStructForwarded(uint32_t function, const void* pStruct) {
   const remixapi_StructType sType = getSType(pStruct);
-  if (!remixapi_discovery::bridgeForwardsStruct(function, sType, carriesVNext())) {
+  if (!remixapi_discovery::bridgeForwardsStructForVersion(function, sType, g_appRemixApiVersion)) {
     return false;
   }
   if (remixapi_discovery::isFlatStruct(sType)) {
@@ -357,6 +362,12 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
         }
         default:
         {
+          // Flat structs (remixapi_MaterialInfoMappingEXT among them) cross as their bytes for clients of 1.6 or later.
+          if (remixapi_discovery::isFlatStruct(getSType(pNext)) &&
+              chainedStructForwarded(REMIXAPI_FUNCTION_CREATE_MATERIAL, pNext)) {
+            sendFlatStruct(c, pNext);
+            break;
+          }
           Logger::warn("[remixapi_CreateMaterial] Unknown sType. Skipping.");
           g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_MATERIAL, getSType(pNext), true);
           break;
@@ -399,10 +410,25 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
 
-  // The texture command carries no extension structs.
-  remixapi_discovery::forEachChained(info->pNext, [](remixapi_StructType sType) {
-    g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, true);
-  });
+  // The texture command carries remixapi_TextureInfoHostImportEXT as three words, all zero without it, for clients of
+  // 1.6 or later. Other extension structs are dropped.
+  const remixapi_TextureInfoHostImportEXT* hostImport = nullptr;
+  {
+    const void* pStruct = info->pNext;
+    for (uint32_t i = 0; pStruct != nullptr && i < remixapi_discovery::kMaxChainLength; ++i) {
+      const remixapi_StructType sType = getSType(pStruct);
+      if (sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+      if (hostImport == nullptr && sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT &&
+          remixapi_discovery::bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, g_appRemixApiVersion)) {
+        hostImport = static_cast<const remixapi_TextureInfoHostImportEXT*>(pStruct);
+      } else {
+        g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, true);
+      }
+      pStruct = getPNext(pStruct);
+    }
+  }
 
   TextureHandle newHandle;
   {
@@ -413,6 +439,9 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
     c.send_many(static_cast<uint32_t>(info->hash & 0xFFFFFFFFull), static_cast<uint32_t>(info->hash >> 32));
     c.send_many(info->width, info->height, info->depth, info->mipLevels,
                 static_cast<uint32_t>(info->format), static_cast<uint32_t>(info->dataSize));
+    c.send_many(hostImport != nullptr ? hostImport->encoding : 0u,
+                hostImport != nullptr ? hostImport->vkFormat : 0u,
+                hostImport != nullptr ? hostImport->flags : 0u);
     c.send_data(static_cast<uint32_t>(info->dataSize), info->data);
     sendHandle(c, newHandle);
   }
@@ -498,7 +527,8 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
     // is done reading.
     // send(c, Bool::True); -> CONTINUE
     // send(c, Bool::False); -> STOP
-    // Clients of version 1.5 or later also get their bone palettes and material overrides forwarded.
+    // Clients of version 1.5 or later also get their bone palettes and material overrides forwarded, and clients of
+    // 1.6 or later their flat structs (remixapi_InstanceTintEXT among them).
     const void* infoItr = info;
     uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
@@ -508,7 +538,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
         break;
       }
       infoItr = pNext;
-      if (remixapi_discovery::bridgeForwardsStruct(REMIXAPI_FUNCTION_DRAW_INSTANCE, getSType(pNext), carriesVNext())) {
+      if (chainedStructForwarded(REMIXAPI_FUNCTION_DRAW_INSTANCE, pNext)) {
         sendInstanceExtension(c, pNext);
       } else {
         Logger::warn("[remixapi_DrawInstance] Unknown sType. Skipping.");
@@ -669,7 +699,7 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_QueryStructSupport(
   if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
-  *out_revision = remixapi_discovery::bridgeStructRevision(function, sType, carriesVNext());
+  *out_revision = remixapi_discovery::bridgeStructRevisionForVersion(function, sType, g_appRemixApiVersion);
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
@@ -686,13 +716,15 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_TakeIgnoredStructs(
 }
 
 // The server runtime's table is compiled in (remixapi_discovery::formatSupported). A client before 1.5 has no
-// CreateMeshFromBuffers through the bridge, so no format is supported for it. Unknown uses fail as in the runtime.
+// CreateMeshFromBuffers through the bridge, so no format is supported for it. REMIXAPI_FORMAT_USE_TEXTURE is known to
+// clients of 1.6 or later, which get remixapi_TextureInfoHostImportEXT through the bridge. Unknown uses fail as in the
+// runtime.
 remixapi_ErrorCode REMIXAPI_CALL bridge_QueryFormatSupport(
   uint32_t       use,
   uint32_t       format,
   remixapi_Bool* out_supported) {
   static_assert(std::is_same_v<decltype(&bridge_QueryFormatSupport), PFN_remixapi_QueryFormatSupport>);
-  if (!out_supported || !remixapi_discovery::isKnownFormatUse(use)) {
+  if (!out_supported || !remixapi_discovery::isKnownFormatUse(use, carriesMaterials())) {
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
   *out_supported = carriesVNext() && remixapi_discovery::formatSupported(use, format) ? 1 : 0;
@@ -1013,8 +1045,15 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_UpdateInstances(
   constexpr uint32_t kKnownFlags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM | REMIXAPI_INSTANCE_UPDATE_VISIBILITY |
                                    REMIXAPI_INSTANCE_UPDATE_MATERIAL | REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM |
                                    REMIXAPI_INSTANCE_UPDATE_CATEGORIES | REMIXAPI_INSTANCE_UPDATE_STREAM;
+  // The tint bit was reserved before 1.6, as in the runtime.
+  const uint32_t knownFlags = kKnownFlags | (carriesMaterials() ? REMIXAPI_INSTANCE_UPDATE_TINT : 0u);
   for (uint32_t i = 0; i < count; ++i) {
-    if (updates[i].id == 0 || (updates[i].flags & ~kKnownFlags) != 0) {
+    if (updates[i].id == 0 || (updates[i].flags & ~knownFlags) != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if ((updates[i].flags & REMIXAPI_INSTANCE_UPDATE_TINT) != 0 &&
+        !(std::isfinite(updates[i].tint[0]) && std::isfinite(updates[i].tint[1]) &&
+          std::isfinite(updates[i].tint[2]) && std::isfinite(updates[i].tint[3]))) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
   }

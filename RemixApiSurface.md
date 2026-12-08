@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `5` |
+| `REMIXAPI_VERSION_MINOR` | `6` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -71,6 +71,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` | `0x80000000u` |
 | `REMIXAPI_FORMAT_USE_VERTEX_BASE` | `0x100u` |
 | `REMIXAPI_FORMAT_USE_INDEX` | `0x200u` |
+| `REMIXAPI_FORMAT_USE_TEXTURE` | `0x300u` |
 | `REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4` | `0u` |
 | `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3` | `1u` |
 | `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4` | `2u` |
@@ -89,9 +90,25 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_INSTANCE_UPDATE_VISIBILITY` | `0x02u` |
 | `REMIXAPI_INSTANCE_UPDATE_MATERIAL` | `0x04u` |
 | `REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM` | `0x08u` |
+| `REMIXAPI_INSTANCE_UPDATE_TINT` | `0x10u` |
 | `REMIXAPI_INSTANCE_UPDATE_CATEGORIES` | `0x20u` |
 | `REMIXAPI_INSTANCE_UPDATE_STREAM` | `0x40u` |
 | `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` | `0x1u` |
+| `REMIXAPI_TEXTURE_CHANNEL_R` | `0u` |
+| `REMIXAPI_TEXTURE_CHANNEL_G` | `1u` |
+| `REMIXAPI_TEXTURE_CHANNEL_B` | `2u` |
+| `REMIXAPI_TEXTURE_CHANNEL_A` | `3u` |
+| `REMIXAPI_TEXTURE_CHANNEL_LUMINANCE` | `4u` |
+| `REMIXAPI_TEXTURE_SLOT_FLAG_INVERT` | `0x1u` |
+| `REMIXAPI_TEXTURE_SLOT_FLAG_SRGB` | `0x2u` |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_ALPHA` | `0u  // the albedo texture's alpha` |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE` | `1u  // the luminance of the albedo texture's sample` |
+| `REMIXAPI_ALPHA_SOURCE_SLOT` | `2u  // the alpha slot's texture` |
+| `REMIXAPI_ALPHA_SOURCE_NONE` | `3u  // opaque, e.g. BC1 data whose alpha means something else` |
+| `REMIXAPI_VERTEX_COLOR_IGNORE` | `0u` |
+| `REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO` | `1u  // albedo and emissive by RGB, opacity by A` |
+| `REMIXAPI_VERTEX_COLOR_ALPHA_ONLY` | `2u  // opacity by A` |
+| `REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB` | `3u  // albedo and emissive by RGB` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -189,6 +206,8 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO` | `0x4E560104` |  |
 | `REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT` | `0x4E561001` |  |
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT` | `0x4E561002` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT` | `0x4E561003` | Added in 1.6. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT` | `0x4E561004` |  |
 
 ### `remixapi_ErrorCode`
 
@@ -292,6 +311,10 @@ InstanceCategories order.
 ### `remixapi_Format`
 
 Texture upload API
+The values are this enum's own. Each names the VkFormat in its comment, but BC3 and BC5 do not have that VkFormat's
+value (135, 136 and 139 are BC2_UNORM, BC2_SRGB and BC4_UNORM in Vulkan). Other formats, BC1 with alpha, BC2, BC4,
+BC5_SNORM and BC6H among them, go through remixapi_TextureInfoHostImportEXT::vkFormat, and QueryFormatSupport with
+REMIXAPI_FORMAT_USE_TEXTURE says which ones a runtime takes.
 
 | Member | Value | Notes |
 | :-- | :-: | :-- |
@@ -1484,6 +1507,24 @@ A flat struct (docs/api-vnext-design.md, section 3.5).
 | `uint32_t` | `scaleOffset` | POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD |
 | `uint32_t` | `_reserved` | must be 0 |
 
+### `remixapi_InstanceTintEXT`
+
+Chain on remixapi_InstanceDescInfo or remixapi_InstanceInfo: a tint of the instance, which multiplies its albedo and
+emissive color by tint[0..2] and its opacity by tint[3], in the gamma space of the albedo texture, as a D3D9 texture
+factor does. Components are clamped to [0, 1] and kept at 8 bits. (1, 1, 1, 1) is no tint. It replaces the texture
+factor of a remixapi_InstanceInfoBlendEXT. The opacity is tinted only while the alpha stage of the instance reads
+the texture alone, so a material whose vertex color multiplies the opacity keeps the vertex alpha instead.
+REMIXAPI_INSTANCE_UPDATE_TINT changes it in place. A flat struct (docs/api-vnext-design.md, section 3.5).
+Added in 1.6. Through the bridge on DrawInstance for callers of 1.6 or later.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `float` | `tint[4]` |  |
+
 ### `remixapi_InstanceDescInfo`
 
 A retained instance keyed by an id the caller chooses.
@@ -1513,8 +1554,69 @@ textureTransform maps TEXCOORD0 as u' = t[0] u + t[1] v + t[2], v' = t[3] u + t[
 | `float` | `transform[16]` | TRANSFORM, as remixapi_InstanceDescInfo::transform |
 | `uint64_t` | `material` | MATERIAL: a remixapi_MaterialHandle value, 0 = each submesh's own |
 | `float` | `textureTransform[6]` | TEXTURE_TRANSFORM, as remixapi_InstanceDescInfo's |
-| `float` | `tint[4]` | reserved, not read |
+| `float` | `tint[4]` | TINT, as remixapi_InstanceTintEXT's |
 | `remixapi_InstanceCategoryFlags` | `categoryFlags` | CATEGORIES |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_TextureSlot`
+
+A texture and how a material input reads it. The texture is named by its hash, the value that CreateTexture,
+ImportD3D11TextureEx and ImportD3D9TextureVNext register it under ("0x" and the hash in materials' paths), which
+is also its handle's value on a 64-bit host. 0 leaves the material's own field for the input as it is.
+Color slots (albedo, emissive) read R, G and B and apply scale and bias to each. Scalar slots (roughness, metallic,
+alpha, height) read channel. The normal slot reads X from R, or from A with channel A (two-channel normal maps that
+keep X in alpha), and Y from G.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint64_t` | `texture` | a texture's hash, 0 = the material's own field |
+| `uint32_t` | `channel` | REMIXAPI_TEXTURE_CHANNEL_* |
+| `uint32_t` | `flags` | REMIXAPI_TEXTURE_SLOT_FLAG_* |
+| `float` | `scale` | value = sample * scale + bias. 0 means 1. Not read on the normal slot. |
+| `float` | `bias` |  |
+| `uint32_t` | `encoding` | the normal slot: REMIXAPI_TEXTURE_ENCODING_NONE (the texture's own) or _NORMAL_TANGENT_XY. |
+| `uint32_t` | `texcoordSet` | Other slots: 0. |
+
+### `remixapi_MaterialInfoMappingEXT`
+
+Chain on remixapi_MaterialInfo, together with remixapi_MaterialInfoOpaqueEXT: how the material reads the engine's
+own textures and parameters. A runtime without it uses the base fields, so the plugin fills those with a usable
+fallback; QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) says whether it is read.
+A slot that the material reads as it is (an albedo with alpha in A and no scale, bias, palette or floor; a scalar
+slot reading R with no scale, bias or flag; an emissive with no scale or bias; a normal reading X from R without
+INVERT) uses the texture itself, compressed or not. Any other slot is made once, when the material is created, into
+an RGBA8 texture on the GPU, from the textures as they are then. The textures must exist before the material.
+Tints: albedoTint multiplies the albedo texture as remixapi_MaterialInfoOpaqueAlbedoTintEXT does, and with that
+struct chained too the two multiply. All zero means (1, 1, 1).
+albedoFloor: with a nonzero value, the albedo is max(albedo * albedoTint, albedoFloor) per channel, in gamma space.
+paletteTexture: a nonzero hash makes the albedo palette(u = luminance(albedo), v = paletteRow); its alpha stays.
+The alpha slot (its texture, or with alphaSource ALBEDO_ALPHA or ALBEDO_LUMINANCE its channel-less scale, bias and
+INVERT) gives the opacity. Alpha test and blending stay remixapi_MaterialInfoOpaqueEXT's.
+The vertex color applies to an instance whose texture stage state is the default (no InstanceInfoBlendEXT that
+changes it), as a D3D9 stage that modulates the texture by the diffuse color does.
+Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping it cannot read, or without
+remixapi_MaterialInfoOpaqueEXT. A flat struct (docs/api-vnext-design.md, section 3.5).
+Added in 1.6. Through the bridge for callers of 1.6 or later.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 272 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `remixapi_TextureSlot` | `albedo` |  |
+| `remixapi_TextureSlot` | `normal` |  |
+| `remixapi_TextureSlot` | `roughness` |  |
+| `remixapi_TextureSlot` | `metallic` |  |
+| `remixapi_TextureSlot` | `emissive` |  |
+| `remixapi_TextureSlot` | `alpha` |  |
+| `remixapi_TextureSlot` | `height` |  |
+| `uint32_t` | `alphaSource` | REMIXAPI_ALPHA_SOURCE_* |
+| `uint32_t` | `vertexColor` | REMIXAPI_VERTEX_COLOR_* |
+| `float` | `albedoTint[3]` | gamma space; all zero means (1, 1, 1) |
+| `float` | `albedoFloor` | 0 = off |
+| `uint64_t` | `paletteTexture` | a texture's hash, 0 = off |
+| `float` | `paletteRow` | 0 to 1 |
 | `uint32_t` | `_reserved` | must be 0 |
 
 ### `remixapi_RetainedInstanceUpdate`

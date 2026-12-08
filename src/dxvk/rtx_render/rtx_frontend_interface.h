@@ -172,6 +172,9 @@ namespace dxvk {
       std::shared_ptr<const LegacyMaterialData> legacyMaterial;
       // The blend and texture-combiner state of the default legacy material. Only without legacyMaterial.
       std::optional<LegacyBlendDesc> blend;
+      // A tint of the instance (remixapi_InstanceTintEXT), applied as the default legacy material's texture factor.
+      // Components in [0, 1]. Only without legacyMaterial.
+      std::optional<Vector4> tint;
       std::optional<RtxParticleSystemDesc> particles;
       // Per-copy transforms of a GPU-instanced draw, relative to objectToWorld.
       std::vector<Matrix4> gpuInstancing;

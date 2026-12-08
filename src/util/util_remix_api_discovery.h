@@ -97,9 +97,22 @@ constexpr bool vertexFormatSupported(uint32_t semantic, uint32_t format) {
   }
 }
 
+// Returns true when CreateTexture takes the VkFormat value in remixapi_TextureInfoHostImportEXT::vkFormat and a material
+// mapping reads it as it is. DXVK requires BC compression of every device, so the table does not depend on the device.
+// The runtime (rtx_remix_api_material.cpp) also asks the device, and logs a format that the table and the device
+// disagree on.
+constexpr bool textureFormatSupported(uint32_t format) {
+  // R8_UNORM, R8G8_UNORM, R8G8B8A8_UNORM, R8G8B8A8_SRGB, B8G8R8A8_UNORM, B8G8R8A8_SRGB, A2B10G10R10_UNORM_PACK32,
+  // R16G16B16A16_SFLOAT, and BC1_RGB_UNORM_BLOCK (131) through BC7_SRGB_BLOCK (146): BC1 with and without alpha, BC2,
+  // BC3, BC4 and BC5 (UNORM and SNORM), BC6H (UFLOAT and SFLOAT) and BC7.
+  return format == 9 || format == 16 || format == 37 || format == 43 || format == 44 || format == 50 || format == 64 ||
+         format == 97 || (format >= 131 && format <= 146);
+}
+
 // Returns true when use is a use that QueryFormatSupport knows.
-constexpr bool isKnownFormatUse(uint32_t use) {
-  return use == REMIXAPI_FORMAT_USE_INDEX ||
+// textureUse: REMIXAPI_FORMAT_USE_TEXTURE, which came with 1.6, is known.
+constexpr bool isKnownFormatUse(uint32_t use, bool textureUse = true) {
+  return use == REMIXAPI_FORMAT_USE_INDEX || (textureUse && use == REMIXAPI_FORMAT_USE_TEXTURE) ||
          (use >= REMIXAPI_FORMAT_USE_VERTEX_BASE && use <= REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS);
 }
 
@@ -108,6 +121,9 @@ constexpr bool formatSupported(uint32_t use, uint32_t format) {
   if (use == REMIXAPI_FORMAT_USE_INDEX) {
     // VK_INDEX_TYPE_UINT16 and VK_INDEX_TYPE_UINT32.
     return format == 0 || format == 1;
+  }
+  if (use == REMIXAPI_FORMAT_USE_TEXTURE) {
+    return textureFormatSupported(format);
   }
   return vertexFormatSupported(use - REMIXAPI_FORMAT_USE_VERTEX_BASE, format);
 }
@@ -133,6 +149,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
+    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT:
       return 1;
     default:
       return 0;
@@ -169,6 +186,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT:
       return 1;
     default:
       return 0;
@@ -225,13 +243,20 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
   }
 }
 
-// Returns true when the 32-bit bridge client forwards sType on the function to the server, for a client of version 1.5
-// or later when vnextClient is true and for an older one otherwise.
-// It must match the pNext switches in bridge/src/client/remix_api.cpp.
+// The client versions from which the bridge carries the v-next calls (1.5) and the material descriptions (1.6).
+constexpr uint64_t kBridgeVNextVersion = REMIXAPI_VERSION_MAKE(1, 5, 0);
+constexpr uint64_t kBridgeMaterialVersion = REMIXAPI_VERSION_MAKE(1, 6, 0);
+
+// Returns true when the 32-bit bridge client forwards sType on the function to the server, for a client of the given
+// version. It must match the pNext switches in bridge/src/client/remix_api.cpp.
 // The bridge carries CreateMeshFromBuffers, UpdateMeshFromBuffers, SetSceneConventions and DescribeInstances only for
-// clients of version 1.5 or later, and forwards every flat struct on them as its bytes.
+// clients of version 1.5 or later, and forwards every flat struct on them as its bytes. For clients of 1.6 or later it
+// also forwards every flat struct on CreateMaterial and DrawInstance, and remixapi_TextureInfoHostImportEXT on
+// CreateTexture.
 // UpdateLightDefinition forwards the same light structs as CreateLight.
-constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType, bool vnextClient = true) {
+constexpr bool bridgeForwardsStructForVersion(uint32_t function, remixapi_StructType sType, uint64_t clientVersion) {
+  const bool vnextClient = clientVersion >= kBridgeVNextVersion;
+  const bool materialClient = clientVersion >= kBridgeMaterialVersion;
   switch (function) {
   case REMIXAPI_FUNCTION_CREATE_MATERIAL:
     switch (sType) {
@@ -243,7 +268,7 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
       return true;
     default:
-      return false;
+      return materialClient && isFlatStruct(sType);
     }
   case REMIXAPI_FUNCTION_CREATE_MESH:
     return sType == REMIXAPI_STRUCT_TYPE_MESH_INFO;
@@ -259,7 +284,7 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT:
       return vnextClient;
     default:
-      return false;
+      return materialClient && isFlatStruct(sType);
     }
   case REMIXAPI_FUNCTION_CREATE_LIGHT:
   case REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION:
@@ -277,7 +302,8 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
       return false;
     }
   case REMIXAPI_FUNCTION_CREATE_TEXTURE:
-    return sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+    return sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO ||
+           (materialClient && sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT);
   case REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS:
     return vnextClient && (sType == REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO || sType == REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT ||
                            isFlatStruct(sType));
@@ -293,14 +319,27 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
     if (sType == REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO || isFlatStruct(sType)) {
       return true;
     }
-    return sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO && bridgeForwardsStruct(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType, true);
+    return sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO &&
+           bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType, clientVersion);
   default:
     return false;
   }
 }
 
-// Returns the revision that a client behind the bridge gets for sType on the function.
+// bridgeForwardsStructForVersion for a client of this header's version when vnextClient is true, and of 1.4 otherwise.
+constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType, bool vnextClient = true) {
+  return bridgeForwardsStructForVersion(function, sType,
+                                        vnextClient ? REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, 0)
+                                                    : REMIXAPI_VERSION_MAKE(1, 4, 0));
+}
+
+// Returns the revision that a client of the given version behind the bridge gets for sType on the function.
 // The server runs the runtime of the same build, so a forwarded struct has the runtime's revision.
+constexpr uint32_t bridgeStructRevisionForVersion(uint32_t function, remixapi_StructType sType, uint64_t clientVersion) {
+  return bridgeForwardsStructForVersion(function, sType, clientVersion) ? runtimeStructRevision(function, sType) : 0;
+}
+
+// bridgeStructRevisionForVersion for a client of this header's version when vnextClient is true, and of 1.4 otherwise.
 constexpr uint32_t bridgeStructRevision(uint32_t function, remixapi_StructType sType, bool vnextClient = true) {
   return bridgeForwardsStruct(function, sType, vnextClient) ? runtimeStructRevision(function, sType) : 0;
 }

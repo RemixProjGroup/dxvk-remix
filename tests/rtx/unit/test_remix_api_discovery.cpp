@@ -236,11 +236,56 @@ namespace {
     check(bridgeForwardsStruct(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) &&
           bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) == 0,
           "an unknown flat struct is forwarded, and reported as the runtime reports it");
-    check(!bridgeForwardsStruct(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT),
-          "DrawInstance does not forward flat structs");
+    check(!bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT,
+                                          REMIXAPI_VERSION_MAKE(1, 5, 0)),
+          "DrawInstance does not forward flat structs for 1.5 clients");
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT) &&
+          isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) &&
           !isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO),
           "the flat range holds the flat structs");
+
+    // Material descriptions and instance tints (1.6).
+    constexpr uint64_t k15 = REMIXAPI_VERSION_MAKE(1, 5, 0);
+    constexpr uint64_t k16 = REMIXAPI_VERSION_MAKE(1, 6, 0);
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 1,
+          "CreateMaterial reads material descriptions");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) == 1,
+          "instances read tints");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 0,
+          "instances skip material descriptions");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, k16) == 1 &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, k15) == 0,
+          "the bridge forwards material descriptions for 1.6 clients only");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT, k16) == 1 &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT, k15) == 0,
+          "the bridge forwards tints on DrawInstance for 1.6 clients only");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT, k16) == 1,
+          "the bridge forwards tints on instance descriptions");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT, k16) == 1 &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT, k15) == 0,
+          "the bridge forwards the texture's VkFormat and encoding for 1.6 clients only");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 1,
+          "a client of this header's version gets material descriptions");
+    // A newer client gets every struct that an older one gets.
+    const uint64_t versions[] = {
+      REMIXAPI_VERSION_MAKE(1, 0, 0), REMIXAPI_VERSION_MAKE(1, 1, 0), REMIXAPI_VERSION_MAKE(1, 4, 0), k15, k16,
+    };
+    const remixapi_StructType laterTypes[] = {
+      REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT, REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT,
+      REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT,
+      REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT,
+    };
+    for (uint32_t function : kFunctions) {
+      for (size_t v = 1; v < sizeof(versions) / sizeof(versions[0]); ++v) {
+        for (remixapi_StructType sType : laterTypes) {
+          check(!bridgeForwardsStructForVersion(function, sType, versions[v - 1]) ||
+                  bridgeForwardsStructForVersion(function, sType, versions[v]),
+                "a newer client gets every struct an older client gets");
+        }
+      }
+    }
   }
 
   // The format table that the bridge client answers from matches what the runtime documents.
@@ -265,6 +310,18 @@ namespace {
     check(isKnownFormatUse(REMIXAPI_FORMAT_USE_INDEX) && isKnownFormatUse(kTangent) &&
           !isKnownFormatUse(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS + 1),
           "the known uses are the index use and one per semantic");
+
+    // Textures: BC1 to BC7 in every variant and the plain 8-bit formats, kept as they are.
+    for (uint32_t format = 131; format <= 146; ++format) {
+      check(formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, format), "every BC format is a texture format");
+    }
+    check(formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 37) && formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 43) &&
+          formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 44) && formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 50),
+          "RGBA8 and BGRA8 are texture formats");
+    check(!formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 130) && !formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 147) &&
+          !formatSupported(REMIXAPI_FORMAT_USE_TEXTURE, 0), "formats past the BC range are not texture formats");
+    check(isKnownFormatUse(REMIXAPI_FORMAT_USE_TEXTURE) && !isKnownFormatUse(REMIXAPI_FORMAT_USE_TEXTURE, false),
+          "the texture use is known from 1.6 on");
   }
 
   void testChainWalk() {

@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -96,6 +97,8 @@ namespace dxvk {
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 2, 0), kBufferMeshInterfaceBytes, "1.2.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 3, 0), kDeformingInterfaceBytes, "1.3.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 4, 0), kInstanceInterfaceBytes, "1.4.0 client keeps its canary");
+    // 1.6 appends no slot, so a 1.5 client gets the whole interface.
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 5, 0), kCurrentInterfaceBytes, "1.5.0 client gets the whole interface");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),
@@ -343,6 +346,57 @@ namespace dxvk {
             "an unknown encoding is rejected");
     require(interf.ImportD3D9TextureVNext(&object, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &hash, &handle) ==
             REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a texture import needs a device");
+
+    // The tint flag stays reserved for 1.5 callers.
+    remixapi_InstanceUpdate update = {};
+    update.id = 1;
+    update.flags = REMIXAPI_INSTANCE_UPDATE_TINT;
+    require(interf.UpdateInstances(&update, 1) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "the tint flag is reserved before 1.6");
+  }
+
+  // A 1.6 client reads material descriptions, instance tints and texture formats. Without a registered device the
+  // queries answer from the shared table.
+  void testMaterialDescriptions() {
+    remixapi_InitializeLibraryInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+    info.version = REMIXAPI_VERSION_MAKE(1, 6, 0);
+    remixapi_Interface interf = {};
+    require(remixapi_InitializeLibrary(&info, &interf) == REMIXAPI_ERROR_CODE_SUCCESS, "1.6 client initializes");
+
+    uint32_t revision = 0;
+    const auto reads = [&](uint32_t function, remixapi_StructType sType) {
+      revision = 2;
+      require(interf.QueryStructSupport(function, sType, &revision) == REMIXAPI_ERROR_CODE_SUCCESS, "a known function answers");
+      return revision == 1;
+    };
+    require(reads(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT), "the runtime reads material descriptions");
+    require(reads(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT), "DrawInstance reads tints");
+    require(reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT), "instance descriptions read tints");
+    require(reads(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT), "textures read VkFormats");
+
+    const auto textureFormat = [&](uint32_t format) {
+      remixapi_Bool out = 2;
+      require(interf.QueryFormatSupport(REMIXAPI_FORMAT_USE_TEXTURE, format, &out) == REMIXAPI_ERROR_CODE_SUCCESS,
+              "the texture use answers");
+      return out == 1;
+    };
+    require(textureFormat(133), "BC1 with alpha");
+    require(textureFormat(135), "BC2");
+    require(textureFormat(140), "BC4 SNORM");
+    require(textureFormat(142), "BC5 SNORM");
+    require(textureFormat(143) && textureFormat(144), "BC6H");
+    require(textureFormat(146), "BC7 sRGB");
+    require(!textureFormat(147), "an ETC2 format is not a texture format");
+
+    remixapi_InstanceUpdate update = {};
+    update.id = 1;
+    update.flags = REMIXAPI_INSTANCE_UPDATE_TINT;
+    update.tint[0] = std::nanf("");
+    require(interf.UpdateInstances(&update, 1) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "a NaN tint is rejected");
+    update.tint[0] = 0.5f;
+    update.tint[1] = update.tint[2] = update.tint[3] = 1.f;
+    require(interf.UpdateInstances(&update, 1) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED,
+            "a tint update passes its checks and needs a device");
   }
 
 }
@@ -355,6 +409,7 @@ int main() {
     dxvk::testDeformingSkinnedSlots();
     dxvk::testInstanceSlots();
     dxvk::testD3D9ImportSlots();
+    dxvk::testMaterialDescriptions();
   } catch (const dxvk::DxvkError& error) {
     std::cerr << "TEST FAILED: " << error.message() << std::endl;
     return -1;

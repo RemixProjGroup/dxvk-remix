@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix API 1.6: material descriptions, instance tints and compressed textures as is
+Plugins can describe their materials instead of converting their textures: `remixapi_MaterialInfoMappingEXT` says which channel of which texture feeds each input of an opaque material, with a scale and bias, where the opacity comes from (albedo alpha or luminance, an alpha texture, or none), how the vertex color applies, an albedo tint, floor and palette. Slots the material reads as they are use the texture itself, BC included; the others are made once, when the material is created, by a GPU pass that samples the sources as they are, so nothing is decoded on the CPU and the shared material code of the path tracer is unchanged. `remixapi_InstanceTintEXT` and `REMIXAPI_INSTANCE_UPDATE_TINT` tint an instance through its texture factor, so one material serves every tint. BC1 to BC7 in every variant upload as they are through `TextureInfoHostImportEXT::vkFormat`, which `QueryFormatSupport` reports with `REMIXAPI_FORMAT_USE_TEXTURE`, and the bridge carries the new structs and the texture's `VkFormat` for 1.6 clients. The minor version moves to 1.6 without a new slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.1 to 7.3 and 7.5, Phase 5a), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
 ### Remix API 1.5: D3D9 buffers and textures
 Plugins on the D3D9 path can hand the runtime the buffers and textures they created on the game's device instead of copying their contents. `ImportD3D9Buffer` names a vertex or index buffer for the buffer meshes; the mesh calls copy its ranges in the device's command stream order, and MANAGED and SYSTEMMEM buffers upload their dirty range first, as a draw does. `ImportD3D9TextureVNext` copies a D3D9 texture on the GPU into an API texture, under the plugin's hash or, with `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH`, under the hash the D3D9 path gives the image, so replacements and `rtx.conf` texture lists made for the game's own draws name it. The texture import is written fresh, since the game-port line it was to be ported from is not on this branch. `UpdateLight` and runtime-derived D3D9 geometry keys, also planned for this phase, are not part of it (design section 4.11).
 - Options: none.

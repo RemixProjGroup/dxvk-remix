@@ -46,6 +46,7 @@
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
 #include "rtx_remix_api_device.h"
+#include "rtx_remix_api_material.h"
 #include "rtx_host_settings.h"
 
 #include "../dxvk_image.h"
@@ -430,7 +431,47 @@ namespace {
   }
 
   // Returns why an instance description cannot be read, or SceneInput::Count when it can.
+  // Returns the remixapi_InstanceTintEXT chained from pNext, or null.
+  const remixapi_InstanceTintEXT* findInstanceTint(const void* pNext) {
+    struct Header { remixapi_StructType sType; void* pNext; };
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+         h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (h->sType == REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) {
+        return reinterpret_cast<const remixapi_InstanceTintEXT*>(h);
+      }
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+    }
+    return nullptr;
+  }
+
+  static_assert(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize) == 24,
+                "The body of a flat struct is the same on x86 and x64");
+
+  // An instance tint as the scene keeps it: clamped to [0, 1], and none for (1, 1, 1, 1).
+  std::optional<dxvk::Vector4> instanceTint(const float (&tint)[4]) {
+    const dxvk::Vector4 clamped {
+      std::clamp(tint[0], 0.f, 1.f), std::clamp(tint[1], 0.f, 1.f), std::clamp(tint[2], 0.f, 1.f), std::clamp(tint[3], 0.f, 1.f)
+    };
+    if (clamped.x == 1.f && clamped.y == 1.f && clamped.z == 1.f && clamped.w == 1.f) {
+      return std::nullopt;
+    }
+    return clamped;
+  }
+
+  bool tintFinite(const float (&tint)[4]) {
+    return std::isfinite(tint[0]) && std::isfinite(tint[1]) && std::isfinite(tint[2]) && std::isfinite(tint[3]);
+  }
+
   dxvk::SceneInput checkInstanceInfo(const remixapi_InstanceInfo& info) {
+    if (const remixapi_InstanceTintEXT* tint = findInstanceTint(info.pNext)) {
+      constexpr uint32_t kBody = uint32_t(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize));
+      if (tint->revision < 1 || tint->bodySize < kBody || !tintFinite(tint->tint)) {
+        return dxvk::SceneInput::Data;
+      }
+    }
     if (auto bones = pnext::find<remixapi_InstanceInfoBoneTransformsEXT>(&info)) {
       if (bones->boneTransforms_count != 0 && bones->boneTransforms_values == nullptr) {
         return dxvk::SceneInput::Data;
@@ -665,6 +706,25 @@ namespace {
       return {};
     }
 
+    // The textures of a material description (remixapi_MaterialInfoMappingEXT) replace the material's own fields.
+    // The material names them by hash, as it names any API texture.
+    void applyMapping(PreloadSource& preload, const remix_material::Plan& plan) {
+      const auto hashPath = [](uint64_t hash) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "0x%016llx", static_cast<unsigned long long>(hash));
+        return std::filesystem::path(text);
+      };
+      std::filesystem::path* const fields[remix_material::kOutputCount] = {
+        &preload.albedoTexture, &preload.normalTexture, &preload.roughnessTexture, &preload.metallicTexture,
+        &preload.emissiveTexture, &preload.heightTexture,
+      };
+      for (uint32_t output = 0; output < remix_material::kOutputCount; ++output) {
+        if (plan.textures[output] != 0) {
+          *fields[output] = hashPath(plan.textures[output]);
+        }
+      }
+    }
+
     MaterialData toRtMaterialFinalized(dxvk::DxvkContext& ctx, const MaterialData& materialWithoutPreload, const PreloadSource& preload) {
       auto preloadTexture = [&ctx](const std::filesystem::path& path)->TextureRef {
         if (path.empty()) {
@@ -850,7 +910,9 @@ namespace {
       return layers;
     }
 
-    MaterialData toRtMaterialWithoutTexturePreload(const remixapi_MaterialInfo& info) {
+    // mappingTint: the albedo tint of a material description (remixapi_MaterialInfoMappingEXT), which multiplies the
+    // tint of remixapi_MaterialInfoOpaqueAlbedoTintEXT.
+    MaterialData toRtMaterialWithoutTexturePreload(const remixapi_MaterialInfo& info, const float* mappingTint = nullptr) {
       auto extTextureTransform = pnext::find<remixapi_MaterialInfoTextureTransformEXT>(&info);
       const float textureScrollRate = extTextureTransform ? extTextureTransform->textureScrollRate : 0.f;
       const float textureScrollAngle = extTextureTransform ? extTextureTransform->textureScrollAngle : 0.f;
@@ -869,6 +931,12 @@ namespace {
         auto extSpecGloss = pnext::find<remixapi_MaterialInfoOpaqueSpecGlossEXT>(&info);
         auto extAlbedoTint = pnext::find<remixapi_MaterialInfoOpaqueAlbedoTintEXT>(&info);
         auto extSkyLitParticle = pnext::find<remixapi_MaterialInfoOpaqueSkyLitParticleEXT>(&info);
+        Vector3 albedoTint = extAlbedoTint ? tovec3(extAlbedoTint->albedoTint) : Vector3{ 1.f, 1.f, 1.f };
+        if (mappingTint != nullptr) {
+          albedoTint.x *= mappingTint[0];
+          albedoTint.y *= mappingTint[1];
+          albedoTint.z *= mappingTint[2];
+        }
         // Upstream introduced these fields at 0.6.5; on the Remix Plus ABI line that is 0.1000.1.
         const bool hasDlssControlMask = s_apiVersion >= REMIXAPI_VERSION_MAKE(0, 1000, 1);
         OpaqueMaterialData opaque {
@@ -935,7 +1003,7 @@ namespace {
                        : Vector3{ 0.35f, 0.65f, 1.f },
           extSpecGloss ? tovec3(extSpecGloss->specularTint) : Vector3{ 0.f, 0.f, 0.f },
           // Per-material albedo texture tint (1,1,1 = none).
-          extAlbedoTint ? tovec3(extAlbedoTint->albedoTint) : Vector3{ 1.f, 1.f, 1.f },
+          albedoTint,
           textureScrollRate,
           textureScrollAngle,
           textureScale,
@@ -1381,6 +1449,9 @@ namespace {
       if (auto extDecalOrder = pnext::find<remixapi_InstanceInfoDecalOrderEXT>(&info)) {
         desc.sortOrder = static_cast<uint8_t>(extDecalOrder->sortOrder);
       }
+      if (const remixapi_InstanceTintEXT* tint = findInstanceTint(info.pNext)) {
+        desc.tint = instanceTint(tint->tint);
+      }
       // A deforming mesh is refit every frame, so each instance keeps geometry of its own.
       desc.deforming = isDeformingMesh(info.mesh);
       return desc;
@@ -1597,6 +1668,11 @@ namespace {
       pod(portal->rotationSpeed);
     }
 
+    if (const remixapi_MaterialInfoMappingEXT* mapping = dxvk::remix_material::findMapping(info.pNext)) {
+      pod(mapping->sType);
+      bytes(&mapping->bodySize, sizeof(*mapping) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
+    }
+
     if (const remixapi_AssetKeyEXT* assetKey = findAssetKey(info.pNext)) {
       pod(assetKey->sType);
       pod(assetKey->key);
@@ -1629,6 +1705,24 @@ namespace {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
+    // A material description maps the textures of an opaque material.
+    dxvk::remix_material::Plan plan;
+    const remixapi_MaterialInfoMappingEXT* mapping = dxvk::remix_material::findMapping(info->pNext);
+    if (mapping != nullptr) {
+      if (pnext::find<remixapi_MaterialInfoOpaqueEXT>(info) == nullptr) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      const remixapi_ErrorCode status = dxvk::remix_material::makePlan(*mapping, info->hash, plan);
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        return status;
+      }
+      static std::atomic<bool> s_mappingWarned { false };
+      if (dxvk::ApiRecorder::shouldRecord() && !s_mappingWarned.exchange(true)) {
+        dxvk::Logger::warn("[ApiRecord] Material descriptions (remixapi_MaterialInfoMappingEXT) are not recorded. "
+                           "The recording replays those materials with their own fields.");
+      }
+    }
+
     const uint64_t digest = materialDigest(*info);
 
     // async load
@@ -1643,14 +1737,24 @@ namespace {
     }
     live->second = { digest, dxvk::apiMaterialRebuildState(*info, s_apiVersion), dxvk::apiMaterialKind(*info) };
 
+    dxvk::MaterialData materialData = convert::toRtMaterialWithoutTexturePreload(*info, mapping != nullptr ? plan.albedoTint : nullptr);
+    auto preload = convert::makePreloadSource(*info);
+    if (mapping != nullptr) {
+      convert::applyMapping(preload, plan);
+    }
+    // The mapping's textures are made before the material that names them, and a material made again drops the ones
+    // it made before.
     remixDevice->EmitCs([cHandle = handle,
-                         cMaterialData = convert::toRtMaterialWithoutTexturePreload(*info),
-                         cPreloadSrc = convert::makePreloadSource(*info)](dxvk::DxvkContext* ctx) {
+                         cMaterialData = std::move(materialData),
+                         cPreloadSrc = std::move(preload),
+                         cPlan = std::move(plan)](dxvk::DxvkContext* ctx) {
+      dxvk::remix_material::runPlan(*ctx, reinterpret_cast<uint64_t>(cHandle), cPlan);
       auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
       assets->makeMaterialWithTexturePreload(
         *ctx,
         cHandle,
         convert::toRtMaterialFinalized(*ctx, cMaterialData, cPreloadSrc));
+      assets->setExternalMaterialVertexColor(cHandle, cPlan.vertexColor);
     });
     }
     emitAssetKey(remixDevice, info->pNext, info->hash, false);
@@ -1674,6 +1778,7 @@ namespace {
       remixDevice->EmitCs([cHandle = handle, cBound = sceneCommandsIssued(remixDevice)](dxvk::DxvkContext* ctx) {
         static_cast<dxvk::RtxContext*>(ctx)->drainSceneCommands(cBound);
         auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
+        dxvk::remix_material::releaseMaterial(*ctx, reinterpret_cast<uint64_t>(cHandle));
         assets->destroyExternalMaterial(cHandle);
         ctx->getCommonObjects()->getSceneManager().forgetLiveMaterial(cHandle);
       });
@@ -2819,6 +2924,7 @@ namespace {
       auto host = std::move(s_dxvkDevice);
       host->shutdown();
     }
+    dxvk::remix_material::clear();
 
     // Make sure Sentry doesn't keep the process alive when it should be shutting down.
     dxvk::sentry::shutdown();
@@ -5150,6 +5256,12 @@ extern "C"
       *out_supported = bufferMeshFormatSupported(use - REMIXAPI_FORMAT_USE_VERTEX_BASE, format);
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
+    if (use == REMIXAPI_FORMAT_USE_TEXTURE) {
+      dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+      dxvk::DxvkDevice* device = remixDevice != nullptr ? remixDevice->GetDXVKDevice().ptr() : nullptr;
+      *out_supported = dxvk::remix_material::textureFormatSupported(device, format) ? 1u : 0u;
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
 
@@ -5639,12 +5751,20 @@ extern "C"
     }
     constexpr uint32_t kInPlace = REMIXAPI_INSTANCE_UPDATE_TRANSFORM | REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
     constexpr uint32_t kRebuild = REMIXAPI_INSTANCE_UPDATE_MATERIAL | REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM |
-                                  REMIXAPI_INSTANCE_UPDATE_CATEGORIES | REMIXAPI_INSTANCE_UPDATE_STREAM;
+                                  REMIXAPI_INSTANCE_UPDATE_CATEGORIES | REMIXAPI_INSTANCE_UPDATE_STREAM |
+                                  REMIXAPI_INSTANCE_UPDATE_TINT;
+    // The tint bit was reserved before 1.6, so older callers keep its rejection.
+    const uint32_t known = s_apiVersion >= REMIXAPI_VERSION_MAKE(1, 6, 0) ? (kInPlace | kRebuild)
+                                                                          : (kInPlace | (kRebuild & ~REMIXAPI_INSTANCE_UPDATE_TINT));
     const SceneConventions conventions = currentConventions();
     const uint32_t transformFloats = vnextTransformFloats(conventions);
     for (uint32_t i = 0; i < count; ++i) {
       const remixapi_InstanceUpdate& u = updates[i];
-      if (u.id == 0 || (u.flags & ~(kInPlace | kRebuild)) != 0 || u._reserved != 0) {
+      if (u.id == 0 || (u.flags & ~known) != 0 || u._reserved != 0) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TINT) != 0 && !tintFinite(u.tint)) {
+        countInput(dxvk::SceneInput::Data);
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
       if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TRANSFORM) != 0 && !finiteFloats(u.transform, transformFloats)) {
@@ -5693,6 +5813,9 @@ extern "C"
       }
       if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM) != 0) {
         s.desc.textureTransform = vnextTextureTransform(u.textureTransform);
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TINT) != 0) {
+        s.desc.tint = instanceTint(u.tint);
       }
       if ((u.flags & REMIXAPI_INSTANCE_UPDATE_CATEGORIES) != 0) {
         s.desc.cameraView = convert::categoryToCameraView(u.categoryFlags);

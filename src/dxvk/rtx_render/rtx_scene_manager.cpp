@@ -4808,6 +4808,53 @@ namespace dxvk {
     state.drawCall.decalSortOrder = state.sortOrder;
   }
 
+  namespace {
+    // A material's vertex color use (remixapi_MaterialInfoMappingEXT) sets the stages of the instance's texture stage state
+    // that are the default, as a D3D9 stage that modulates the texture by the diffuse color does. The stages the previous
+    // submesh's material set are reset first, since submeshes have materials of their own.
+    void applyMaterialVertexColor(ExternalDrawState& state, uint32_t use) {
+      LegacyMaterialData& legacy = state.drawCall.modifyMaterialData();
+      if (state.colorStageFromMaterial || state.alphaStageFromMaterial) {
+        legacy.isVertexColorBakedLighting = state.bakedLightingBeforeMaterial;
+      }
+      if (state.colorStageFromMaterial) {
+        legacy.textureColorArg2Source = RtTextureArgSource::None;
+        state.colorStageFromMaterial = false;
+      }
+      if (state.alphaStageFromMaterial) {
+        legacy.textureAlphaArg2Source = RtTextureArgSource::None;
+        legacy.textureAlphaOperation = DxvkRtTextureOperation::SelectArg1;
+        state.alphaStageFromMaterial = false;
+      }
+
+      if (use == REMIXAPI_VERTEX_COLOR_IGNORE) {
+        return;
+      }
+      const bool colorDefault = legacy.textureColorArg1Source == RtTextureArgSource::Texture &&
+                                legacy.textureColorArg2Source == RtTextureArgSource::None &&
+                                legacy.textureColorOperation == DxvkRtTextureOperation::Modulate;
+      const bool alphaDefault = legacy.textureAlphaArg1Source == RtTextureArgSource::Texture &&
+                                legacy.textureAlphaArg2Source == RtTextureArgSource::None &&
+                                legacy.textureAlphaOperation == DxvkRtTextureOperation::SelectArg1;
+      const bool color = use == REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO || use == REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB;
+      const bool alpha = use == REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO || use == REMIXAPI_VERTEX_COLOR_ALPHA_ONLY;
+      if (color && colorDefault) {
+        legacy.textureColorArg2Source = RtTextureArgSource::VertexColor0;
+        state.colorStageFromMaterial = true;
+      }
+      if (alpha && alphaDefault) {
+        legacy.textureAlphaArg2Source = RtTextureArgSource::VertexColor0;
+        legacy.textureAlphaOperation = DxvkRtTextureOperation::Modulate;
+        state.alphaStageFromMaterial = true;
+      }
+      // The vertex color is the material's color, not baked lighting, so the shader does not normalize it.
+      if (state.colorStageFromMaterial || state.alphaStageFromMaterial) {
+        state.bakedLightingBeforeMaterial = legacy.isVertexColorBakedLighting;
+        legacy.isVertexColorBakedLighting = false;
+      }
+    }
+  }
+
   const MaterialData& SceneManager::prepareExternalSubmeshDrawCall(ExternalDrawState& state,
                                                                    const std::shared_ptr<const std::vector<RasterGeometry>>& submeshesRef,
                                                                    size_t index,
@@ -4842,6 +4889,16 @@ namespace dxvk {
 
       fork_hooks::externalDrawTextureCategories(material, state.drawCall, textureHash);
     }
+
+    // The vertex color use of the API material that resolveExternalDrawMaterial found.
+    uint32_t vertexColorUse = REMIXAPI_VERTEX_COLOR_IGNORE;
+    if (material != nullptr && state.resolvedMaterial == nullptr) {
+      const bool overridden = state.materialOverride != nullptr &&
+                              m_pReplacer->accessExternalMaterial(state.materialOverride) != nullptr;
+      vertexColorUse = m_pReplacer->externalMaterialVertexColor(overridden ? state.materialOverride
+                                                                           : submeshes[index].externalMaterial);
+    }
+    applyMaterialVertexColor(state, vertexColorUse);
 
     fork_hooks::externalDrawObjectPicking(*m_device, state.drawCall, textureHash, *this);
 

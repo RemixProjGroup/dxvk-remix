@@ -6,6 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-11-07: version 1.6.0. Material descriptions, instance tints and
+  compressed textures as is. No slot is appended to `remixapi_Interface`.
+  New flat structs `remixapi_MaterialInfoMappingEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT` = 0x4E561003), chained on
+  `remixapi_MaterialInfo` with `remixapi_MaterialInfoOpaqueEXT`, with
+  `remixapi_TextureSlot`, `REMIXAPI_TEXTURE_CHANNEL_*`,
+  `REMIXAPI_TEXTURE_SLOT_FLAG_*`, `REMIXAPI_ALPHA_SOURCE_*` and
+  `REMIXAPI_VERTEX_COLOR_*`; and `remixapi_InstanceTintEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT` = 0x4E561004), chained on
+  `remixapi_InstanceDescInfo` or `remixapi_InstanceInfo`.
+  `REMIXAPI_INSTANCE_UPDATE_TINT` (0x10) reads `remixapi_InstanceUpdate::tint`
+  for callers that pass 1.6 or later; older callers still get
+  `INVALID_ARGUMENTS` for it. `QueryFormatSupport` takes
+  `REMIXAPI_FORMAT_USE_TEXTURE` (0x300) with a `VkFormat` value, for the formats
+  `CreateTexture` takes through `remixapi_TextureInfoHostImportEXT::vkFormat`
+  (BC1 to BC7 in every variant among them). The bridge forwards flat structs on
+  `CreateMaterial` and `DrawInstance` and `remixapi_TextureInfoHostImportEXT` on
+  `CreateTexture` for callers of 1.6 or later. See `docs/RemixApi.md`,
+  "Material descriptions", "Instance tints" and "Textures", and
+  `docs/api-vnext-design.md`, section 7.5.
 - 2026-11-07: the bridge carries the v-next calls for clients that pass 1.5 or
   later: the buffer, buffer mesh, scene convention and instance-by-id slots of
   1.2 to 1.4 and both 1.5 slots, all but `ImportD3D11Buffer`. Flat structs are
@@ -63,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other functions do.
 
 ### Changed
+- 2026-11-07: the comments of `remixapi_Format` say that its BC3 and BC5 values
+  are not their `VkFormat` values (135, 136 and 139 are BC2 and BC4 in Vulkan).
+  The values are unchanged.
 - 2026-11-07: `CreateMeshFromBuffers` derives an asset key from
   `remixapi_AssetKeyEXT::assetName` (normalized path, XXH3-64) and looks it up
   after `key` and the aliases, and takes its default front face from

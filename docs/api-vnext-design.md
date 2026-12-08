@@ -178,7 +178,7 @@ typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_QueryFormatSupport)(
   uint32_t use, uint32_t format, remixapi_Bool* out_supported);
 ```
 
-A `_TEXTURE` use waits for Phase 5, the first phase that decodes textures differently.
+`REMIXAPI_FORMAT_USE_TEXTURE` (0x300) came with Phase 5a (1.6): the `VkFormat` values that textures take as they are (7.5).
 
 The slots each phase appends, in order (each phase is its own minor version):
 
@@ -189,6 +189,7 @@ The slots each phase appends, in order (each phase is its own minor version):
 | 2 | `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers` |
 | 3 | `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances` |
 | 4 | `ImportD3D9Buffer`, `ImportD3D9TextureVNext` (as built, 1.5; `UpdateLight` moved to a later minor, 4.11) |
+| 5a | None. 1.6 adds structs, `REMIXAPI_INSTANCE_UPDATE_TINT` and a format use (7.5). |
 
 ### 3.5 Flat extension structs
 
@@ -620,7 +621,7 @@ typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DestroyInstances)(
   const uint64_t* ids, uint32_t count);
 ```
 
-As built (API 1.4), the structs differ from the draft as 4.10 lists: `remixapi_InstanceDescInfo` has `flags` with `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` instead of `visible`, a `textureTransform`, and a `_reserved` word, and `remixapi_InstanceUpdate` reserves the tint flag and adds `REMIXAPI_INSTANCE_UPDATE_STREAM`. The draft mapped them one to one onto the scene interface (`describeInstance`, `setTransform`, `setVisible`, `setResolvedMaterial`, `setTextureTransform`, `destroyInstance`, `inheritHistory`); the build uses the retained scene's command queue (create, describe, update, destroy) and re-describes for the changes the scene cannot apply in place (4.10). Instance ids live in their own table (id to internal handle), so they cannot collide with handles that `CreateRetainedInstance` hands out. The two kinds of retained instance coexist and are drawn by the same `DrawRetainedInstances` / frame command.
+As built (API 1.4), the structs differ from the draft as 4.10 lists: `remixapi_InstanceDescInfo` has `flags` with `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` instead of `visible`, a `textureTransform`, and a `_reserved` word, and `remixapi_InstanceUpdate` reserves the tint flag (read from 1.6 on, 7.5) and adds `REMIXAPI_INSTANCE_UPDATE_STREAM`. The draft mapped them one to one onto the scene interface (`describeInstance`, `setTransform`, `setVisible`, `setResolvedMaterial`, `setTextureTransform`, `destroyInstance`, `inheritHistory`); the build uses the retained scene's command queue (create, describe, update, destroy) and re-describes for the changes the scene cannot apply in place (4.10). Instance ids live in their own table (id to internal handle), so they cannot collide with handles that `CreateRetainedInstance` hands out. The two kinds of retained instance coexist and are drawn by the same `DrawRetainedInstances` / frame command.
 
 Lifetime rules:
 - Calls are ordered. A destroy followed by a create of the same id is fine in any frame. There is nothing to park.
@@ -786,10 +787,14 @@ typedef struct remixapi_MaterialInfoMappingEXT {
 - `alphaTestOp`, `alphaTestRef` and `blendMode` describe an engine alpha property directly, instead of the D3D9 texture-stage model of `InstanceInfoBlendEXT` (which stays).
 - The tint is the same math as `OpaqueAlbedoTintEXT`. That struct stays.
 
+As built (API 1.6), the slot and the mapping differ from the draft as 7.5 lists: `texture` is a texture's hash, the slot has no clamp flags and its `encoding` is read on the normal slot only, the mapping has no alpha test or blend fields and ends in `paletteRow` and `_reserved` (272 bytes of body), and its sType is 0x4E561003. A per-instance tint is `remixapi_InstanceTintEXT` (0x4E561004) and `REMIXAPI_INSTANCE_UPDATE_TINT`.
+
 ### 7.3 Compressed textures as is
 
 - Append to `remixapi_Format`: `BC2_UNORM/SRGB` (DXT3), `BC4_UNORM/SNORM`, `BC5_SNORM`, `BC6H_UFLOAT/SFLOAT`. `TextureInfoHostImportEXT::vkFormat` already takes any sampled format; the enum makes it explicit.
 - `ImportD3D9TextureVNext` ports a game-port runtime line's `remixapi_ImportD3D9Texture` to `dev` and adds one flag: `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` (hash 0 = the runtime computes its own D3D9 image hash, so `rtx.conf` texture lists apply unchanged). It is a new function, so the old one's argument checks stay as they are.
+
+As built, Phase 4 brought `ImportD3D9TextureVNext` (4.11), and Phase 5a takes the other formats through `TextureInfoHostImportEXT::vkFormat` instead of new `remixapi_Format` values (7.5).
 
 ### 7.4 Layers
 
@@ -822,6 +827,25 @@ typedef struct remixapi_MaterialInfoLayersEXT {
 
 This is the largest runtime change in the doc: a new surface material variant, more texture reads per hit, and the opacity micromap and terrain baker paths must learn it. It goes last.
 
+### 7.5 Where Phase 5a departs from the first draft
+
+Each change was made when the code showed that the draft would not work as written, or would be unsafe.
+
+- **The mapping runs once, on the GPU, when the material is created, not in the material shader.** The material code is shared by every path of the path tracer, and the 64-byte core material record has no room for a channel, scale and bias per slot, so evaluating the mapping per hit would have changed the shared material paths. A slot the material reads as it is uses the texture itself (BC included). Any other slot is made into an RGBA8 texture with the source's mips by a compute pass (`material_texture_prep`) that samples the sources as they are, so nothing is decoded on the CPU and the shared material code is unchanged. The cost is the made textures' memory, and a source changed later is not seen until the material is created again.
+- **Slots name textures by hash, not by handle.** Through the bridge a texture handle is the bridge's own id, while materials and the runtime know textures by the hash given to `CreateTexture`. A hash crosses the bridge unchanged inside a flat struct.
+- **No clamp flags.** A material has one sampler, so wrap modes stay on `remixapi_MaterialInfo`.
+- **`SRGB` is for scalar slots only.** Color slots are read in gamma, as the material reads them, and reject the flag. A scalar slot with it is linearized before `INVERT`, scale and bias.
+- **`texcoordSet` must be 0.** The backend keeps one texture coordinate set (4.8).
+- **No new encodings.** A channel and `INVERT` express smoothness in alpha and gloss in the normal map's alpha, and the octahedral normal is the runtime's own encoding. The normal slot reads X from R or A and Y from G, `INVERT` flips Y, and `encoding` says whether X / Y are tangent-space (`NORMAL_TANGENT_XY`). A normal that only needs that encoding gets a second name for the same image, nothing made.
+- **No alpha test or blend fields.** `remixapi_MaterialInfoOpaqueEXT` already holds them as material properties, and a zero-filled `VkCompareOp` would be `NEVER`, which hides the surface.
+- **A zero-filled tint is no tint**, as a zero scale is 1. The tint goes to the material's albedo tint (the math of `OpaqueAlbedoTintEXT`), except with `albedoFloor`, which follows the tint and so bakes both into the made texture.
+- **The vertex color uses the instance's texture stage state.** It sets the stages that are the default, as a D3D9 stage that modulates by the diffuse color does, so no shader changes. `REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB` was added, since a mode for color without alpha was missing. The `AssetReplacer` keeps each API material's vertex color use.
+- **A per-instance tint is the instance's texture factor.** The backend's texture factor multiplies the albedo per instance, so a material per (material, tint) pair is not needed. It is 8 bits per channel, clamped to [0, 1], and also scales the emissive color, as a D3D9 texture factor does. `remixapi_InstanceTintEXT` carries it on a description, since a describe replaces the whole description (as for `textureTransform`, 4.10), and `REMIXAPI_INSTANCE_UPDATE_TINT` reads `tint`. The bit was reserved before 1.6, so callers of older versions keep its rejection.
+- **No new `remixapi_Format` values.** The enum's BC3 and BC5 values are not their `VkFormat` values (135, 136 and 139 are BC2_UNORM, BC2_SRGB and BC4_UNORM in Vulkan), so BC2 and BC4 could not be appended under their `VkFormat` values. `TextureInfoHostImportEXT::vkFormat` already takes any sampled format, and `REMIXAPI_FORMAT_USE_TEXTURE` reports which, from a table shared with the bridge and the device's answer. The bridge carries the struct's three words on `CreateTexture` for 1.6 callers.
+- **No new slot.** Phase 5a adds structs, a flag and a format use, so 1.6 appends nothing to `remixapi_Interface`. The minor version is the opt-in for the tint flag and for the bridge's forwarding of flat structs on `CreateMaterial` and `DrawInstance` and of `TextureInfoHostImportEXT`.
+- **The sTypes are 0x4E561003 (mapping) and 0x4E561004 (instance tint)**, the next free values of the flat range.
+- **Not recorded.** `rtx.apiRecord` does not record the mapping or the tint yet (risk 11). The runtime logs a warning once for the mapping.
+
 ---
 
 ## 8. Where conversion runs
@@ -838,7 +862,7 @@ This is the largest runtime change in the doc: a new surface material variant, m
 | Bone composing into the API layout | bone palette in engine layout | CS thread, per bone |
 | CPU vertex-shader replay of instanced draws | instance streams | CS thread / server worker |
 | Host-side scene mirror for retained calls | ids + partial updates | runtime scene (already has change tracking) |
-| BC decode + bake of tints, palettes, alpha | mapping + layers | material shader |
+| BC decode + bake of tints, palettes, alpha | mapping + layers | GPU, once per material create (5a); material shader (5b) |
 | Re-implementing runtime hash rules | runtime derives keys | runtime worker |
 | Probing the bridge DLL for features | discovery queries | one query at init |
 
@@ -886,7 +910,7 @@ Sizes are rough agent-days for the runtime side, at LLM pace.
 - `remix_testhost` case `--d3d9-buffers` with a reference mode.
 
 **Phase 5: materials (~3–4 days for 5a, ~5–8 days for 5b).**
-- 5a: `MaterialInfoMappingEXT` (slots, alpha source, tint, palette, albedo floor, engine alpha state), new BC formats.
+- 5a: `MaterialInfoMappingEXT` (slots, alpha source, tint, palette, albedo floor), per-instance tint (`InstanceTintEXT`, `REMIXAPI_INSTANCE_UPDATE_TINT`), BC formats through `TextureInfoHostImportEXT::vkFormat` with `REMIXAPI_FORMAT_USE_TEXTURE`. Implemented as API 1.6 (7.5). `remix_testhost` cases `--material-mapping`, `--instance-tint` and `--bc-textures`, each with a reference mode.
 - 5b: `MaterialInfoLayersEXT` for terrain and layered materials (hair, decals).
 
 Every phase lands with a `docs/CHANGELOG.md` entry, `docs/RemixApi.md` and migration-guide sections, a conformance row, and a dev-menu counter for the new `[SceneInput]` reasons.

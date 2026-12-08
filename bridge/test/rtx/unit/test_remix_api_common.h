@@ -963,6 +963,55 @@ bool InstanceUpdate::compare(const RemixApiT& me, const RemixApiT& other) const 
 }
 
 
+// The flat structs of 1.6, which cross the bridge as their body bytes (docs/api-vnext-design.md, section 3.5).
+template<>
+static void populateVal(remixapi_TextureSlot& val) {
+  populateVals(val.texture, val.channel, val.flags, val.scale, val.bias, val.encoding, val.texcoordSet);
+}
+
+static bool compare(const remixapi_TextureSlot& a, const remixapi_TextureSlot& b) {
+  return memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+#define MaterialInfoMappingVars albedo, \
+                                normal, \
+                                roughness, \
+                                metallic, \
+                                emissive, \
+                                alpha, \
+                                height, \
+                                alphaSource, \
+                                vertexColor, \
+                                albedoFloor, \
+                                paletteTexture, \
+                                paletteRow, \
+                                _reserved
+using MaterialInfoMapping = Expected<remixapi_MaterialInfoMappingEXT>;
+void MaterialInfoMapping::init() {
+  sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT;
+  pNext = nullptr;
+  bodySize = uint32_t(sizeof(remixapi_MaterialInfoMappingEXT) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
+  revision = 1;
+  populateVals(MaterialInfoMappingVars);
+  populateArray(albedoTint);
+}
+bool MaterialInfoMapping::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, bodySize, revision, MaterialInfoMappingVars, albedoTint);
+}
+
+using InstanceTint = Expected<remixapi_InstanceTintEXT>;
+void InstanceTint::init() {
+  sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+  pNext = nullptr;
+  bodySize = uint32_t(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize));
+  revision = 1;
+  populateArray(tint);
+}
+bool InstanceTint::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, bodySize, revision, tint);
+}
+
+
 MaterialInfo mat;
 MaterialInfoOpaque matOpaque;
 MaterialInfoOpaqueSubsurface matOpaqueSubSurf;
@@ -988,5 +1037,7 @@ MeshUpdateInfo meshUpdate;
 SceneConventionsInfo conventions;
 InstanceDescInfo instDesc;
 InstanceUpdate instUpdate;
+MaterialInfoMapping matMapping;
+InstanceTint instTint;
 
 }

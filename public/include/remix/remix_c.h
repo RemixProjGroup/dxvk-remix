@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 5
+#define REMIXAPI_VERSION_MINOR 6
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -180,6 +180,9 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO                   = 0x4E560104,
     REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT                  = 0x4E561001,
     REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT                  = 0x4E561002,
+    // Added in 1.6.
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT            = 0x4E561003,
+    REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT                    = 0x4E561004,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -1209,6 +1212,10 @@ extern "C" {
 
 
   // Texture upload API
+  // The values are this enum's own. Each names the VkFormat in its comment, but BC3 and BC5 do not have that VkFormat's
+  // value (135, 136 and 139 are BC2_UNORM, BC2_SRGB and BC4_UNORM in Vulkan). Other formats, BC1 with alpha, BC2, BC4,
+  // BC5_SNORM and BC6H among them, go through remixapi_TextureInfoHostImportEXT::vkFormat, and QueryFormatSupport with
+  // REMIXAPI_FORMAT_USE_TEXTURE says which ones a runtime takes.
   typedef enum remixapi_Format {
     REMIXAPI_FORMAT_R8G8B8A8_UNORM = 37,   // VK_FORMAT_R8G8B8A8_UNORM
     REMIXAPI_FORMAT_R8G8B8A8_SRGB = 43,    // VK_FORMAT_R8G8B8A8_SRGB
@@ -1216,9 +1223,9 @@ extern "C" {
     REMIXAPI_FORMAT_B8G8R8A8_SRGB = 50,    // VK_FORMAT_B8G8R8A8_SRGB
     REMIXAPI_FORMAT_BC1_RGB_UNORM = 131,   // VK_FORMAT_BC1_RGB_UNORM_BLOCK
     REMIXAPI_FORMAT_BC1_RGB_SRGB = 132,    // VK_FORMAT_BC1_RGB_SRGB_BLOCK
-    REMIXAPI_FORMAT_BC3_UNORM = 135,       // VK_FORMAT_BC3_UNORM_BLOCK
-    REMIXAPI_FORMAT_BC3_SRGB = 136,        // VK_FORMAT_BC3_SRGB_BLOCK
-    REMIXAPI_FORMAT_BC5_UNORM = 139,       // VK_FORMAT_BC5_UNORM_BLOCK (normal maps)
+    REMIXAPI_FORMAT_BC3_UNORM = 135,       // VK_FORMAT_BC3_UNORM_BLOCK (VkFormat value 137)
+    REMIXAPI_FORMAT_BC3_SRGB = 136,        // VK_FORMAT_BC3_SRGB_BLOCK (VkFormat value 138)
+    REMIXAPI_FORMAT_BC5_UNORM = 139,       // VK_FORMAT_BC5_UNORM_BLOCK (VkFormat value 141; normal maps)
     REMIXAPI_FORMAT_BC7_UNORM = 145,       // VK_FORMAT_BC7_UNORM_BLOCK
     REMIXAPI_FORMAT_BC7_SRGB = 146,        // VK_FORMAT_BC7_SRGB_BLOCK
   } remixapi_Format;
@@ -1244,6 +1251,8 @@ extern "C" {
   // of the live texture registered under hash in place, keeping its
   // texture-table slot, as ReplaceD3D11TextureEx does (created normally when
   // no such texture is live). A runtime that predates this struct ignores it.
+  // The data of every mip follows the one before it, each mip's rows of blocks tightly packed, so a BC texture is
+  // uploaded as the engine stores it, without decoding. Through the bridge since 1.6.
   #define REMIXAPI_TEXTURE_HOST_IMPORT_FLAG_REPLACE 0x1u
   typedef struct remixapi_TextureInfoHostImportEXT {
     remixapi_StructType sType;
@@ -1925,9 +1934,13 @@ extern "C" {
   #define REMIXAPI_FORMAT_USE_VERTEX_BASE 0x100u
   // An index buffer: format is a VkIndexType value (0 = UINT16, 1 = UINT32).
   #define REMIXAPI_FORMAT_USE_INDEX       0x200u
+  // A texture: format is a VkFormat value that CreateTexture takes in remixapi_TextureInfoHostImportEXT::vkFormat and
+  // that remixapi_MaterialInfoMappingEXT can read, kept as it is (BC formats are not decoded). Added in 1.6.
+  #define REMIXAPI_FORMAT_USE_TEXTURE     0x300u
 
-  // Sets out_supported to 1 when CreateMeshFromBuffers decodes the format for the use, and to 0 otherwise.
-  // An unknown use returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS.
+  // Sets out_supported to 1 when CreateMeshFromBuffers decodes the format for the use, or with REMIXAPI_FORMAT_USE_TEXTURE
+  // when textures and material descriptions take it, and to 0 otherwise.
+  // An unknown use returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, which REMIXAPI_FORMAT_USE_TEXTURE gets before 1.6.
   // Any thread. Added in 1.2.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_QueryFormatSupport)(
     uint32_t       use,
@@ -2117,6 +2130,21 @@ extern "C" {
     uint32_t             _reserved;       // must be 0
   } remixapi_InstanceStreamEXT;
 
+  // Chain on remixapi_InstanceDescInfo or remixapi_InstanceInfo: a tint of the instance, which multiplies its albedo and
+  // emissive color by tint[0..2] and its opacity by tint[3], in the gamma space of the albedo texture, as a D3D9 texture
+  // factor does. Components are clamped to [0, 1] and kept at 8 bits. (1, 1, 1, 1) is no tint. It replaces the texture
+  // factor of a remixapi_InstanceInfoBlendEXT. The opacity is tinted only while the alpha stage of the instance reads
+  // the texture alone, so a material whose vertex color multiplies the opacity keeps the vertex alpha instead.
+  // REMIXAPI_INSTANCE_UPDATE_TINT changes it in place. A flat struct (docs/api-vnext-design.md, section 3.5).
+  // Added in 1.6. Through the bridge on DrawInstance for callers of 1.6 or later.
+  typedef struct remixapi_InstanceTintEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 24 for revision 1
+    uint32_t            revision;      // 1
+    float               tint[4];
+  } remixapi_InstanceTintEXT;
+
   // Instance description flags. Other bits are reserved and must be 0.
   // The instance is hidden, as REMIXAPI_INSTANCE_UPDATE_VISIBILITY with visible 0 hides it.
   #define REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN 0x1u
@@ -2159,7 +2187,8 @@ extern "C" {
   #define REMIXAPI_INSTANCE_UPDATE_VISIBILITY        0x02u
   #define REMIXAPI_INSTANCE_UPDATE_MATERIAL          0x04u
   #define REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM 0x08u
-  // 0x10 is reserved for the tint.
+  // Reads tint, as remixapi_InstanceTintEXT's. Added in 1.6: callers of an older version get INVALID_ARGUMENTS.
+  #define REMIXAPI_INSTANCE_UPDATE_TINT              0x10u
   #define REMIXAPI_INSTANCE_UPDATE_CATEGORIES        0x20u
   // Reads the instance's remixapi_InstanceStreamEXT again from its buffer.
   #define REMIXAPI_INSTANCE_UPDATE_STREAM            0x40u
@@ -2171,7 +2200,7 @@ extern "C" {
     float                          transform[16];        // TRANSFORM, as remixapi_InstanceDescInfo::transform
     uint64_t                       material;             // MATERIAL: a remixapi_MaterialHandle value, 0 = each submesh's own
     float                          textureTransform[6];  // TEXTURE_TRANSFORM, as remixapi_InstanceDescInfo's
-    float                          tint[4];              // reserved, not read
+    float                          tint[4];              // TINT, as remixapi_InstanceTintEXT's
     remixapi_InstanceCategoryFlags categoryFlags;        // CATEGORIES
     uint32_t                       _reserved;            // must be 0
   } remixapi_InstanceUpdate;
@@ -2259,6 +2288,91 @@ extern "C" {
     uint32_t                flags,
     uint64_t*               out_hash,
     remixapi_TextureHandle* out_handle);
+
+  // ---- Material descriptions (added in 1.6) ------------------------------------------------------------------------
+  // See docs/RemixApi.md, "Material descriptions".
+
+  // The channel of a texture that a scalar slot reads (remixapi_TextureSlot::channel).
+  #define REMIXAPI_TEXTURE_CHANNEL_R         0u
+  #define REMIXAPI_TEXTURE_CHANNEL_G         1u
+  #define REMIXAPI_TEXTURE_CHANNEL_B         2u
+  #define REMIXAPI_TEXTURE_CHANNEL_A         3u
+  // 0.2126 R + 0.7152 G + 0.0722 B of the stored values.
+  #define REMIXAPI_TEXTURE_CHANNEL_LUMINANCE 4u
+
+  // Texture slot flags. Other bits are reserved and must be 0.
+  // value = 1 - sample before scale and bias. On the normal slot, flips the green channel (Y down).
+  #define REMIXAPI_TEXTURE_SLOT_FLAG_INVERT 0x1u
+  // A scalar slot's channel holds gamma-encoded values, which are linearized before INVERT, scale and bias.
+  #define REMIXAPI_TEXTURE_SLOT_FLAG_SRGB   0x2u
+
+  // A texture and how a material input reads it. The texture is named by its hash, the value that CreateTexture,
+  // ImportD3D11TextureEx and ImportD3D9TextureVNext register it under ("0x" and the hash in materials' paths), which
+  // is also its handle's value on a 64-bit host. 0 leaves the material's own field for the input as it is.
+  // Color slots (albedo, emissive) read R, G and B and apply scale and bias to each. Scalar slots (roughness, metallic,
+  // alpha, height) read channel. The normal slot reads X from R, or from A with channel A (two-channel normal maps that
+  // keep X in alpha), and Y from G.
+  typedef struct remixapi_TextureSlot {
+    uint64_t texture;      // a texture's hash, 0 = the material's own field
+    uint32_t channel;      // REMIXAPI_TEXTURE_CHANNEL_*
+    uint32_t flags;        // REMIXAPI_TEXTURE_SLOT_FLAG_*
+    float    scale;        // value = sample * scale + bias. 0 means 1. Not read on the normal slot.
+    float    bias;
+    uint32_t encoding;     // the normal slot: REMIXAPI_TEXTURE_ENCODING_NONE (the texture's own) or _NORMAL_TANGENT_XY.
+                           // Other slots: 0.
+    uint32_t texcoordSet;  // 0. Other sets are reserved.
+  } remixapi_TextureSlot;
+
+  // Where a material's opacity comes from (remixapi_MaterialInfoMappingEXT::alphaSource).
+  #define REMIXAPI_ALPHA_SOURCE_ALBEDO_ALPHA     0u  // the albedo texture's alpha
+  #define REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE 1u  // the luminance of the albedo texture's sample
+  #define REMIXAPI_ALPHA_SOURCE_SLOT             2u  // the alpha slot's texture
+  #define REMIXAPI_ALPHA_SOURCE_NONE             3u  // opaque, e.g. BC1 data whose alpha means something else
+
+  // How a material uses the vertex color (remixapi_MaterialInfoMappingEXT::vertexColor).
+  #define REMIXAPI_VERTEX_COLOR_IGNORE           0u
+  #define REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO  1u  // albedo and emissive by RGB, opacity by A
+  #define REMIXAPI_VERTEX_COLOR_ALPHA_ONLY       2u  // opacity by A
+  #define REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB     3u  // albedo and emissive by RGB
+
+  // Chain on remixapi_MaterialInfo, together with remixapi_MaterialInfoOpaqueEXT: how the material reads the engine's
+  // own textures and parameters. A runtime without it uses the base fields, so the plugin fills those with a usable
+  // fallback; QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) says whether it is read.
+  // A slot that the material reads as it is (an albedo with alpha in A and no scale, bias, palette or floor; a scalar
+  // slot reading R with no scale, bias or flag; an emissive with no scale or bias; a normal reading X from R without
+  // INVERT) uses the texture itself, compressed or not. Any other slot is made once, when the material is created, into
+  // an RGBA8 texture on the GPU, from the textures as they are then. The textures must exist before the material.
+  // Tints: albedoTint multiplies the albedo texture as remixapi_MaterialInfoOpaqueAlbedoTintEXT does, and with that
+  // struct chained too the two multiply. All zero means (1, 1, 1).
+  // albedoFloor: with a nonzero value, the albedo is max(albedo * albedoTint, albedoFloor) per channel, in gamma space.
+  // paletteTexture: a nonzero hash makes the albedo palette(u = luminance(albedo), v = paletteRow); its alpha stays.
+  // The alpha slot (its texture, or with alphaSource ALBEDO_ALPHA or ALBEDO_LUMINANCE its channel-less scale, bias and
+  // INVERT) gives the opacity. Alpha test and blending stay remixapi_MaterialInfoOpaqueEXT's.
+  // The vertex color applies to an instance whose texture stage state is the default (no InstanceInfoBlendEXT that
+  // changes it), as a D3D9 stage that modulates the texture by the diffuse color does.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping it cannot read, or without
+  // remixapi_MaterialInfoOpaqueEXT. A flat struct (docs/api-vnext-design.md, section 3.5).
+  // Added in 1.6. Through the bridge for callers of 1.6 or later.
+  typedef struct remixapi_MaterialInfoMappingEXT {
+    remixapi_StructType  sType;          // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT
+    void*                pNext;
+    uint32_t             bodySize;       // 272 for revision 1
+    uint32_t             revision;       // 1
+    remixapi_TextureSlot albedo;
+    remixapi_TextureSlot normal;
+    remixapi_TextureSlot roughness;
+    remixapi_TextureSlot metallic;
+    remixapi_TextureSlot emissive;
+    remixapi_TextureSlot alpha;
+    remixapi_TextureSlot height;
+    uint32_t             alphaSource;    // REMIXAPI_ALPHA_SOURCE_*
+    uint32_t             vertexColor;    // REMIXAPI_VERTEX_COLOR_*
+    float                albedoTint[3];  // gamma space; all zero means (1, 1, 1)
+    float                albedoFloor;    // 0 = off
+    uint64_t             paletteTexture; // a texture's hash, 0 = off
+    float                paletteRow;     // 0 to 1
+    uint32_t             _reserved;      // must be 0
+  } remixapi_MaterialInfoMappingEXT;
 
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct

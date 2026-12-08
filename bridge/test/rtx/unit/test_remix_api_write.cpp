@@ -49,6 +49,14 @@ bool staticSizeInvariantCheck(const expected::Expected<BaseT>& expectedData) {
   return true;
 }
 
+// A flat struct crosses as its body: the bodySize bytes from bodySize on, after a word that holds bodySize.
+template <typename T>
+void writeOutFlat(const expected::Expected<T>& flat, std::ofstream& file) {
+  const uint32_t bodySize = flat.bodySize;
+  file.write(reinterpret_cast<const char*>(&bodySize), sizeof(bodySize));
+  file.write(reinterpret_cast<const char*>(&flat.bodySize), bodySize);
+}
+
 #define INIT_SERIALIZE_WRITE(SerializableT, Name, File) \
   auto Name = init<SerializableT>(expected::Name); \
   if (!writeOutSerializable(Name, File)) { \
@@ -90,6 +98,8 @@ int main(int argc, char * argv[]) {
   INIT_SERIALIZE_WRITE(SceneConventionsInfo, conventions, file);
   INIT_SERIALIZE_WRITE(InstanceDescInfo, instDesc, file);
   INIT_SERIALIZE_WRITE(InstanceUpdate, instUpdate, file);
+  writeOutFlat(expected::matMapping, file);
+  writeOutFlat(expected::instTint, file);
 
   file.close();
   return 0;

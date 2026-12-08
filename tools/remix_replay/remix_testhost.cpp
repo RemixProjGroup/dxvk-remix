@@ -9,7 +9,8 @@
 //                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
 //                  [--mesh-skin [--mesh-skin-reference]] [--instance-ids [--instance-ids-reference]]
 //                  [--instance-streams [--instance-streams-reference]] [--conventions [--conventions-reference]]
-//                  [--d3d9-buffers [--d3d9-buffers-reference]]
+//                  [--d3d9-buffers [--d3d9-buffers-reference]] [--material-mapping [--material-mapping-reference]]
+//                  [--instance-tint [--instance-tint-reference]] [--bc-textures [--bc-textures-reference]]
 //   remix_testhost --runtime <dir> --d3d9 <scenario> [--frames N] [--event-frame F] [--hidden-frames N] [--overlay] [--overlay-first] [--precombined]
 //   remix_testhost --d3d9-hashes
 //
@@ -144,6 +145,12 @@
 // texture under a hash of its own, so the two runs' screenshots must match. It cannot be combined with --d3d11 or
 // --conventions.
 //
+// --material-mapping, --instance-tint and --bc-textures: the default scene, plus cubes whose materials read the
+// engine's textures as they are through the 1.6 material descriptions, instance tints and block-compressed uploads (see
+// the cases below for what each cube shows). Each prints "<case>: N calls, M unexpected results". Their -reference
+// modes draw the same cubes with materials whose textures the host converted on the CPU, so the two runs' screenshots
+// must match. --instance-tint cannot be combined with --conventions.
+//
 // --d3d11 registers a D3D11 device made by the runtime's d3d11.dll (as a D3D11 host
 // plugin does), imports the cube texture with Prepare/ImportD3D11TextureEx and
 // presents through RenderD3D11 + the DXGI swapchain. Without it, the host uses
@@ -160,6 +167,7 @@
 #include "remix_testhost_d3d9.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -412,6 +420,12 @@ int wmain(int argc, wchar_t** argv) {
   bool conventionsReference = false;
   bool d3d9Buffers = false;
   bool d3d9BuffersReference = false;
+  bool materialMapping = false;
+  bool materialMappingReference = false;
+  bool instanceTint = false;
+  bool instanceTintReference = false;
+  bool bcTextures = false;
+  bool bcTexturesReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
   std::wstring d3d9Scenario;
@@ -523,6 +537,21 @@ int wmain(int argc, wchar_t** argv) {
     } else if (a == L"--d3d9-buffers-reference") {
       d3d9Buffers = true;
       d3d9BuffersReference = true;
+    } else if (a == L"--material-mapping") {
+      materialMapping = true;
+    } else if (a == L"--material-mapping-reference") {
+      materialMapping = true;
+      materialMappingReference = true;
+    } else if (a == L"--instance-tint") {
+      instanceTint = true;
+    } else if (a == L"--instance-tint-reference") {
+      instanceTint = true;
+      instanceTintReference = true;
+    } else if (a == L"--bc-textures") {
+      bcTextures = true;
+    } else if (a == L"--bc-textures-reference") {
+      bcTextures = true;
+      bcTexturesReference = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -543,7 +572,7 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("usage: remix_testhost --runtime <dir> [--frames N] [--d3d11] [--show]\n");
     return 2;
   }
-  if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams || d3d9Buffers)) {
+  if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams || d3d9Buffers || instanceTint)) {
     std::printf("--conventions changes the content of the other v-next cases, so it runs on its own\n");
     return 2;
   }
@@ -2669,8 +2698,8 @@ int wmain(int argc, wchar_t** argv) {
     badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
     idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "UpdateInstances unknown id");
     badUpdate.id = kIdBase;
-    badUpdate.flags = 0x10;
-    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances tint flag");
+    badUpdate.flags = 0x80;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances reserved flag");
     badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
     idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances stream of an instance without one");
     const uint64_t unknownId = 0xDEAD;
@@ -3136,6 +3165,646 @@ int wmain(int argc, wchar_t** argv) {
       check(updateRetainedMany(updates, kStreamCopies), "UpdateRetainedInstances moving stream reference");
     }
   };
+
+  // ---- Material descriptions (1.6): --material-mapping, --instance-tint and --bc-textures ----------------------------
+  // docs/frontend-conformance.md, the material-mapping, instance-tint and bc-textures rows. Each case draws its cubes as
+  // retained instances of meshes of their own, with materials that read the engine's data as it is, and its reference
+  // mode draws the same cubes with materials whose textures the host converted on the CPU into the layout the material
+  // reads. The two runs' screenshots must match.
+  const bool materialCases = materialMapping || instanceTint || bcTextures;
+  if (materialCases && (!g_remix.QueryStructSupport || !g_remix.QueryFormatSupport || !g_remix.DescribeInstances)) {
+    std::printf("FAILED: the runtime has no discovery or instance slots\n");
+    return 1;
+  }
+  // A size x size RGBA8 texture with a full mip chain, each mip made by texel(x, y, mipSize).
+  const auto rgbaMips = [](uint32_t size, uint32_t& mips, const auto& texel) {
+    std::vector<uint8_t> out;
+    mips = 0;
+    for (uint32_t s = size; s >= 1; s /= 2) {
+      for (uint32_t y = 0; y < s; ++y) {
+        for (uint32_t x = 0; x < s; ++x) {
+          const std::array<uint8_t, 4> c = texel(x, y, s);
+          out.insert(out.end(), c.begin(), c.end());
+        }
+      }
+      ++mips;
+      if (s == 1) {
+        break;
+      }
+    }
+    return out;
+  };
+  // Maps each RGBA8 texel of a texture through convert, as a host converting a texture on the CPU does.
+  const auto convertTexels = [](std::vector<uint8_t> pixels, const auto& convert) {
+    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+      convert(&pixels[i]);
+    }
+    return pixels;
+  };
+  const auto toByte = [](float value) {
+    return uint8_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
+  };
+  const auto luminance = [](const uint8_t* texel) {
+    return 0.2126f * float(texel[0]) / 255.f + 0.7152f * float(texel[1]) / 255.f + 0.0722f * float(texel[2]) / 255.f;
+  };
+  // vkFormat 0 uploads format as it is; otherwise remixapi_TextureInfoHostImportEXT names the VkFormat and encoding.
+  const auto createTexture = [&](uint64_t hash, uint32_t width, uint32_t height, uint32_t mips, const std::vector<uint8_t>& data,
+                                 remixapi_Format format, uint32_t vkFormat, uint32_t encoding, const char* what) {
+    remixapi_TextureInfoHostImportEXT hostImport {};
+    hostImport.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT;
+    hostImport.vkFormat = vkFormat;
+    hostImport.encoding = encoding;
+    remixapi_TextureInfo ti {};
+    ti.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+    ti.pNext = (vkFormat != 0 || encoding != 0) ? &hostImport : nullptr;
+    ti.hash = hash;
+    ti.width = width; ti.height = height; ti.depth = 1; ti.mipLevels = mips;
+    ti.format = format;
+    ti.data = data.data();
+    ti.dataSize = data.size();
+    remixapi_TextureHandle h;
+    check(g_remix.CreateTexture(&ti, &h), what);
+  };
+  // An opaque material that names textures by hash (0 = none). alphaTest: opacity greater than 127 of 255.
+  struct MaterialTextures {
+    uint64_t albedo = 0;
+    uint64_t normal = 0;
+    uint64_t roughness = 0;
+    uint64_t metallic = 0;
+  };
+  const auto createMaterial = [&](uint64_t hash, const MaterialTextures& textures, bool alphaTest, void* chain,
+                                  remixapi_MaterialHandle& out) {
+    const std::wstring albedo = textures.albedo ? hashPath(textures.albedo) : std::wstring();
+    const std::wstring normal = textures.normal ? hashPath(textures.normal) : std::wstring();
+    const std::wstring roughness = textures.roughness ? hashPath(textures.roughness) : std::wstring();
+    const std::wstring metallic = textures.metallic ? hashPath(textures.metallic) : std::wstring();
+    remixapi_MaterialInfoOpaqueEXT opaque {};
+    opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+    opaque.pNext = chain;
+    opaque.albedoConstant = { 1, 1, 1 };
+    opaque.opacityConstant = 1;
+    opaque.alphaTestType = alphaTest ? 4 : 7;  // greater, or always
+    opaque.alphaReferenceValue = 127;
+    opaque.useDrawCallAlphaState = 0;
+    opaque.roughnessConstant = 0.5f;
+    opaque.metallicConstant = 0;
+    opaque.roughnessTexture = textures.roughness ? roughness.c_str() : nullptr;
+    opaque.metallicTexture = textures.metallic ? metallic.c_str() : nullptr;
+    opaque.enableDlssControlMask = 1;
+    opaque.dlssControlMaskIntensity = 1;
+    opaque.dlssControlMaskToneStrength = 1;
+    opaque.dlssControlMaskStructuralStrength = 1;
+    remixapi_MaterialInfo mi {};
+    mi.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+    mi.pNext = &opaque;
+    mi.hash = hash;
+    mi.albedoTexture = textures.albedo ? albedo.c_str() : nullptr;
+    mi.normalTexture = textures.normal ? normal.c_str() : nullptr;
+    mi.filterMode = 1;
+    mi.wrapModeU = 1;
+    mi.wrapModeV = 1;
+    return g_remix.CreateMaterial(&mi, &out);
+  };
+  // A cube mesh of its own with one material and one vertex color (D3DCOLOR, ARGB).
+  const auto createCubeMesh = [&](uint64_t hash, remixapi_MaterialHandle material, uint32_t color) {
+    std::vector<remixapi_HardcodedVertex> cv;
+    std::vector<uint32_t> ci;
+    cube(cv, ci);
+    for (remixapi_HardcodedVertex& v : cv) {
+      v.color = color;
+    }
+    remixapi_MeshInfoSurfaceTriangles s {};
+    s.vertices_values = cv.data(); s.vertices_count = cv.size();
+    s.indices_values = ci.data(); s.indices_count = ci.size();
+    s.material = material;
+    remixapi_MeshInfo mi {};
+    mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+    mi.hash = hash;
+    mi.surfaces_values = &s;
+    mi.surfaces_count = 1;
+    remixapi_MeshHandle mesh = nullptr;
+    check(g_remix.CreateMesh(&mi, &mesh), "CreateMesh material case cube");
+    return mesh;
+  };
+  const auto retainCube = [&](remixapi_MeshHandle mesh, float x, float y, float z, uint64_t& out) {
+    remixapi_InstanceInfo ii {};
+    ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ii.mesh = mesh;
+    ii.transform = translate(x, y, z, 0.8f);
+    check(createRetained(&ii, &out), "CreateRetainedInstance material case cube");
+  };
+  const auto slotOf = [](uint64_t texture, uint32_t channel, uint32_t flags, float scale, float bias) {
+    remixapi_TextureSlot slot {};
+    slot.texture = texture;
+    slot.channel = channel;
+    slot.flags = flags;
+    slot.scale = scale;
+    slot.bias = bias;
+    return slot;
+  };
+  const auto newMapping = []() {
+    remixapi_MaterialInfoMappingEXT mapping {};
+    mapping.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT;
+    mapping.bodySize = uint32_t(sizeof(mapping) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
+    mapping.revision = 1;
+    return mapping;
+  };
+  // The engine's textures of the mapping and tint cases, 64 x 64 with mips: an albedo checker of a bright and a dark
+  // color, a packed map (gloss in G, metalness in B), a mask in R, and a normal map with X in A and Y in G.
+  constexpr uint64_t kMapAlbedo = 0x6100000000000001ull;
+  constexpr uint64_t kMapPacked = 0x6100000000000002ull;
+  constexpr uint64_t kMapMask = 0x6100000000000003ull;
+  constexpr uint64_t kMapNormal = 0x6100000000000004ull;
+  constexpr uint64_t kMapPalette = 0x6100000000000005ull;
+  const auto checkerOdd = [](uint32_t x, uint32_t y, uint32_t s) {
+    return (((x * 8) / std::max(1u, s)) + ((y * 8) / std::max(1u, s))) & 1;
+  };
+  uint32_t mapMips = 0;
+  const std::vector<uint8_t> mapAlbedo = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    return checkerOdd(x, y, s) ? std::array<uint8_t, 4> { 20, 40, 90, 255 } : std::array<uint8_t, 4> { 230, 200, 60, 255 };
+  });
+  const std::vector<uint8_t> mapPacked = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    const bool odd = checkerOdd(x, y, s);
+    return std::array<uint8_t, 4> { 0, uint8_t(odd ? 60 : 200), uint8_t(odd ? 0 : 255), 255 };
+  });
+  const std::vector<uint8_t> mapMask = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t, uint32_t s) {
+    return std::array<uint8_t, 4> { uint8_t((x * 4) / std::max(1u, s) % 2 ? 0 : 255), 0, 0, 255 };
+  });
+  const std::vector<uint8_t> mapNormal = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    const bool odd = checkerOdd(x, y, s);
+    return std::array<uint8_t, 4> { 0, uint8_t(odd ? 98 : 158), 0, uint8_t(odd ? 168 : 88) };
+  });
+  const std::vector<uint8_t> mapPalette = { 40, 20, 120, 255, 250, 180, 30, 255 };
+
+  // --material-mapping: three cubes in a row at y = 3.6, z = -1.
+  //   0: albedo scaled and biased (0.5, 0.25), opacity from the albedo's luminance (alpha-tested), roughness from the
+  //      packed map's G inverted, metalness from its B scaled and biased (0.5, 0.25), and the vertex color (255, 204,
+  //      153) multiplying the albedo.
+  //   1: opacity from the mask's R (an alpha slot), and a normal map with X in A and Y in G flipped, as tangent X / Y.
+  //   2: the albedo through a 2-texel palette at its luminance, tinted (0.8, 0.6, 1.0) and floored at 0.2.
+  // It also sends the case's rejections and prints "material-mapping: N calls, M unexpected results".
+  CaseCalls mappingCase { "material-mapping" };
+  uint64_t mappingInstances[3] = {};
+  constexpr uint32_t kMappingVertexColor = 0xFFFFCC99u;  // A 255, R 255, G 204, B 153
+  if (materialMapping) {
+    createTexture(kMapAlbedo, 64, 64, mapMips, mapAlbedo, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping albedo");
+    createTexture(kMapPacked, 64, 64, mapMips, mapPacked, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping packed");
+    createTexture(kMapMask, 64, 64, mapMips, mapMask, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping mask");
+    createTexture(kMapNormal, 64, 64, mapMips, mapNormal, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping normal");
+    createTexture(kMapPalette, 2, 1, 1, mapPalette, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping palette");
+
+    uint32_t revision = 0;
+    mappingCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT,
+                                                  &revision), kOk, "QueryStructSupport mapping");
+    mappingCase.expect(revision == 1 ? kOk : kInvalid, kOk, "the runtime reads material descriptions");
+
+    remixapi_MaterialHandle materials[3] = {};
+    if (!materialMappingReference) {
+      remixapi_MaterialInfoMappingEXT m0 = newMapping();
+      m0.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 0.5f, 0.25f);
+      m0.alphaSource = REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE;
+      m0.roughness = slotOf(kMapPacked, REMIXAPI_TEXTURE_CHANNEL_G, REMIXAPI_TEXTURE_SLOT_FLAG_INVERT, 1.f, 0.f);
+      m0.metallic = slotOf(kMapPacked, REMIXAPI_TEXTURE_CHANNEL_B, 0, 0.5f, 0.25f);
+      m0.vertexColor = REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB;
+      mappingCase.expect(createMaterial(0x7100000000000001ull, {}, true, &m0, materials[0]), kOk, "CreateMaterial mapping 0");
+
+      remixapi_MaterialInfoMappingEXT m1 = newMapping();
+      m1.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m1.alphaSource = REMIXAPI_ALPHA_SOURCE_SLOT;
+      m1.alpha = slotOf(kMapMask, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m1.normal = slotOf(kMapNormal, REMIXAPI_TEXTURE_CHANNEL_A, REMIXAPI_TEXTURE_SLOT_FLAG_INVERT, 1.f, 0.f);
+      m1.normal.encoding = REMIXAPI_TEXTURE_ENCODING_NORMAL_TANGENT_XY;
+      mappingCase.expect(createMaterial(0x7100000000000002ull, {}, true, &m1, materials[1]), kOk, "CreateMaterial mapping 1");
+
+      remixapi_MaterialInfoMappingEXT m2 = newMapping();
+      m2.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m2.paletteTexture = kMapPalette;
+      m2.paletteRow = 0.5f;
+      m2.albedoTint[0] = 0.8f; m2.albedoTint[1] = 0.6f; m2.albedoTint[2] = 1.f;
+      m2.albedoFloor = 0.2f;
+      mappingCase.expect(createMaterial(0x7100000000000003ull, {}, false, &m2, materials[2]), kOk, "CreateMaterial mapping 2");
+
+      // Rejections. A material with a mapping that cannot be read is not made.
+      remixapi_MaterialHandle rejected = nullptr;
+      remixapi_MaterialInfoMappingEXT bad = m0;
+      bad.roughness.channel = 5;
+      mappingCase.expect(createMaterial(0x71000000000000F1ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial unknown channel");
+      bad = m0;
+      bad.metallic.flags = 0x4;
+      mappingCase.expect(createMaterial(0x71000000000000F2ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial reserved slot flag");
+      bad = m0;
+      bad.albedo.texcoordSet = 1;
+      mappingCase.expect(createMaterial(0x71000000000000F3ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial second texture coordinate set");
+      bad = m0;
+      bad.alpha.texture = kMapMask;
+      mappingCase.expect(createMaterial(0x71000000000000F4ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial alpha texture without SLOT");
+      bad = m0;
+      bad.bodySize = 8;
+      mappingCase.expect(createMaterial(0x71000000000000F5ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial short body");
+      bad = m0;
+      bad.albedo.texture = 0;
+      mappingCase.expect(createMaterial(0x71000000000000F6ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial alpha source without albedo");
+      bad = m1;
+      bad.normal.encoding = REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_RED;
+      mappingCase.expect(createMaterial(0x71000000000000F7ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial normal encoding");
+      remixapi_MaterialInfoTranslucentEXT translucent {};
+      translucent.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
+      translucent.pNext = &m2;
+      translucent.refractiveIndex = 1.3f;
+      translucent.transmittanceColor = { 1, 1, 1 };
+      translucent.transmittanceMeasurementDistance = 1;
+      remixapi_MaterialInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+      mi.pNext = &translucent;
+      mi.hash = 0x71000000000000F8ull;
+      mappingCase.expect(g_remix.CreateMaterial(&mi, &rejected), kInvalid, "CreateMaterial mapping without an opaque material");
+    } else {
+      // The same textures, converted on the CPU into the layout the material reads.
+      const std::vector<uint8_t> albedo0 = convertTexels(mapAlbedo, [&](uint8_t* p) {
+        const float vertexColor[3] = { 1.f, 204.f / 255.f, 153.f / 255.f };
+        const float lum = luminance(p);
+        for (int c = 0; c < 3; ++c) {
+          const uint8_t scaled = toByte(float(p[c]) / 255.f * 0.5f + 0.25f);
+          p[c] = toByte(float(scaled) / 255.f * vertexColor[c]);
+        }
+        p[3] = toByte(lum);
+      });
+      const std::vector<uint8_t> roughness0 = convertTexels(mapPacked, [&](uint8_t* p) {
+        const uint8_t r = uint8_t(255 - p[1]);
+        p[0] = p[1] = p[2] = r;
+        p[3] = 255;
+      });
+      const std::vector<uint8_t> metallic0 = convertTexels(mapPacked, [&](uint8_t* p) {
+        const uint8_t m = toByte(float(p[2]) / 255.f * 0.5f + 0.25f);
+        p[0] = p[1] = p[2] = m;
+        p[3] = 255;
+      });
+      std::vector<uint8_t> albedo1 = mapAlbedo;
+      for (size_t i = 0; i + 3 < albedo1.size(); i += 4) {
+        albedo1[i + 3] = mapMask[i];
+      }
+      const std::vector<uint8_t> normal1 = convertTexels(mapNormal, [&](uint8_t* p) {
+        const uint8_t x = p[3];
+        const uint8_t y = uint8_t(255 - p[1]);
+        p[0] = x; p[1] = y; p[2] = 255; p[3] = 255;
+      });
+      const std::vector<uint8_t> albedo2 = convertTexels(mapAlbedo, [&](uint8_t* p) {
+        // The palette's two texels, filtered linearly at u = luminance.
+        const float u = std::clamp(2.f * luminance(p) - 0.5f, 0.f, 1.f);
+        const float tint[3] = { 0.8f, 0.6f, 1.f };
+        for (int c = 0; c < 3; ++c) {
+          const float entry = (float(mapPalette[c]) + (float(mapPalette[4 + c]) - float(mapPalette[c])) * u) / 255.f;
+          p[c] = toByte(std::max(entry * tint[c], 0.2f));
+        }
+      });
+      constexpr uint64_t kRefAlbedo0 = 0x6100000000000011ull, kRefRoughness0 = 0x6100000000000012ull;
+      constexpr uint64_t kRefMetallic0 = 0x6100000000000013ull, kRefAlbedo1 = 0x6100000000000014ull;
+      constexpr uint64_t kRefNormal1 = 0x6100000000000015ull, kRefAlbedo2 = 0x6100000000000016ull;
+      createTexture(kRefAlbedo0, 64, 64, mapMips, albedo0, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 0");
+      createTexture(kRefRoughness0, 64, 64, mapMips, roughness0, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference roughness 0");
+      createTexture(kRefMetallic0, 64, 64, mapMips, metallic0, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference metallic 0");
+      createTexture(kRefAlbedo1, 64, 64, mapMips, albedo1, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 1");
+      createTexture(kRefNormal1, 64, 64, mapMips, normal1, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 37,
+                    REMIXAPI_TEXTURE_ENCODING_NORMAL_TANGENT_XY, "CreateTexture mapping reference normal 1");
+      createTexture(kRefAlbedo2, 64, 64, mapMips, albedo2, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 2");
+      MaterialTextures t0;
+      t0.albedo = kRefAlbedo0;
+      t0.roughness = kRefRoughness0;
+      t0.metallic = kRefMetallic0;
+      check(createMaterial(0x7100000000000001ull, t0, true, nullptr, materials[0]), "CreateMaterial mapping reference 0");
+      MaterialTextures t1;
+      t1.albedo = kRefAlbedo1;
+      t1.normal = kRefNormal1;
+      check(createMaterial(0x7100000000000002ull, t1, true, nullptr, materials[1]), "CreateMaterial mapping reference 1");
+      MaterialTextures t2;
+      t2.albedo = kRefAlbedo2;
+      check(createMaterial(0x7100000000000003ull, t2, false, nullptr, materials[2]), "CreateMaterial mapping reference 2");
+    }
+    for (int k = 0; k < 3; ++k) {
+      const remixapi_MeshHandle mesh = createCubeMesh(0x8100000000000001ull + uint64_t(k), materials[k],
+                                                      k == 0 ? kMappingVertexColor : 0xFFFFFFFFu);
+      retainCube(mesh, -2.f + 2.f * float(k), 3.6f, -1.f, mappingInstances[k]);
+    }
+  }
+
+  // --instance-tint: four cubes in a row at y = 3.6, z = 1, all of one material whose albedo texture has opaque and
+  // 0.6-alpha halves (alpha-tested at 0.5): instances by id with InstanceTintEXT (0.8, 0.6, 0.2, 1) and (1, 0.4, 0.4,
+  // 0.6), whose tint alpha cuts the 0.6 half, one whose tint UpdateInstances changes every 40 frames between
+  // (0.2, 0.8, 0.4, 1) and none, and one drawn with DrawInstance every frame with InstanceTintEXT (0.4, 0.4, 1, 1).
+  // --instance-tint-reference uses materials whose textures were tinted on the CPU instead, switched by describing the
+  // instance again and by InstanceInfoMaterialOverrideEXT. It prints "instance-tint: N calls, M unexpected results".
+  CaseCalls tintCase { "instance-tint" };
+  constexpr uint64_t kTintBase = 0x5200;
+  constexpr uint64_t kTintTexture = 0x6200000000000001ull;
+  const float tints[4][4] = { { 0.8f, 0.6f, 0.2f, 1.f }, { 1.f, 0.4f, 0.4f, 0.6f }, { 0.2f, 0.8f, 0.4f, 1.f }, { 0.4f, 0.4f, 1.f, 1.f } };
+  remixapi_MeshHandle tintMesh = nullptr;
+  remixapi_MaterialHandle tintMaterials[4] = {};
+  const auto tintOn = [](int t) { return (t / 40) % 2 == 0; };
+  const auto tintDesc = [&](int k, remixapi_InstanceTintEXT& tintExt, remixapi_InstanceInfoMaterialOverrideEXT& material,
+                            bool tinted) {
+    tintExt = {};
+    tintExt.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+    tintExt.bodySize = uint32_t(sizeof(tintExt) - offsetof(remixapi_InstanceTintEXT, bodySize));
+    tintExt.revision = 1;
+    std::memcpy(tintExt.tint, tints[k], sizeof(tintExt.tint));
+    material = {};
+    material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+    material.material = tintMaterials[k];
+    remixapi_InstanceDescInfo desc {};
+    desc.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    desc.pNext = !tinted ? nullptr : instanceTintReference ? static_cast<void*>(&material) : static_cast<void*>(&tintExt);
+    desc.id = kTintBase + uint64_t(k);
+    desc.mesh = tintMesh;
+    const remixapi_Transform transform = translate(-3.f + 2.f * float(k), 3.6f, 1.f, 0.8f);
+    std::memcpy(desc.transform, &transform.matrix[0][0], sizeof(transform.matrix));
+    return desc;
+  };
+  if (instanceTint) {
+    uint32_t mips = 0;
+    const std::vector<uint8_t> base = rgbaMips(64, mips, [&](uint32_t x, uint32_t y, uint32_t s) {
+      const bool odd = checkerOdd(x, y, s);
+      const uint8_t alpha = x * 2 < s ? 255 : 153;
+      return odd ? std::array<uint8_t, 4> { 200, 200, 200, alpha } : std::array<uint8_t, 4> { 120, 160, 220, alpha };
+    });
+    createTexture(kTintTexture, 64, 64, mips, base, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture tint");
+    MaterialTextures textures;
+    textures.albedo = kTintTexture;
+    remixapi_MaterialHandle tintMaterial = nullptr;
+    check(createMaterial(0x7200000000000001ull, textures, true, nullptr, tintMaterial), "CreateMaterial tint");
+    tintMesh = createCubeMesh(0x8200000000000001ull, tintMaterial, 0xFFFFFFFFu);
+    if (instanceTintReference) {
+      for (int k = 0; k < 4; ++k) {
+        const std::vector<uint8_t> tinted = convertTexels(base, [&](uint8_t* p) {
+          for (int c = 0; c < 4; ++c) {
+            p[c] = toByte(float(p[c]) / 255.f * tints[k][c]);
+          }
+        });
+        createTexture(kTintTexture + 1 + uint64_t(k), 64, 64, mips, tinted, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0,
+                      "CreateTexture tint reference");
+        MaterialTextures reference;
+        reference.albedo = kTintTexture + 1 + uint64_t(k);
+        check(createMaterial(0x7200000000000002ull + uint64_t(k), reference, true, nullptr, tintMaterials[k]),
+              "CreateMaterial tint reference");
+      }
+    }
+    uint32_t revision = 0;
+    tintCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT,
+                                               &revision), kOk, "QueryStructSupport tint");
+    tintCase.expect(revision == 1 ? kOk : kInvalid, kOk, "the runtime reads instance tints");
+    remixapi_InstanceTintEXT tintExts[3];
+    remixapi_InstanceInfoMaterialOverrideEXT overrides[3];
+    remixapi_InstanceDescInfo descs[3];
+    for (int k = 0; k < 3; ++k) {
+      descs[k] = tintDesc(k, tintExts[k], overrides[k], true);
+    }
+    tintCase.expect(g_remix.DescribeInstances(descs, 3), kOk, "DescribeInstances tint");
+
+    // Rejections.
+    remixapi_InstanceTintEXT badTint = tintExts[0];
+    badTint.pNext = nullptr;
+    badTint.bodySize = 8;
+    remixapi_InstanceDescInfo bad = descs[0];
+    bad.pNext = &badTint;
+    tintCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "DescribeInstances short tint body");
+    badTint.bodySize = tintExts[0].bodySize;
+    badTint.tint[1] = std::nanf("");
+    tintCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "DescribeInstances NaN tint");
+    remixapi_InstanceUpdate badUpdate {};
+    badUpdate.id = kTintBase + 2;
+    badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_TINT;
+    badUpdate.tint[0] = std::nanf("");
+    tintCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances NaN tint");
+  }
+  // Each frame, before DrawRetainedInstances.
+  const auto instanceTintFrame = [&](int t) {
+    if (!instanceTint) {
+      return;
+    }
+    if (t % 40 == 0 && t > 0) {
+      if (!instanceTintReference) {
+        remixapi_InstanceUpdate u {};
+        u.id = kTintBase + 2;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_TINT;
+        const float none[4] = { 1.f, 1.f, 1.f, 1.f };
+        std::memcpy(u.tint, tintOn(t) ? tints[2] : none, sizeof(u.tint));
+        check(g_remix.UpdateInstances(&u, 1), "UpdateInstances tint");
+      } else {
+        remixapi_InstanceTintEXT tintExt;
+        remixapi_InstanceInfoMaterialOverrideEXT material;
+        const remixapi_InstanceDescInfo desc = tintDesc(2, tintExt, material, tintOn(t));
+        check(g_remix.DescribeInstances(&desc, 1), "DescribeInstances tint reference");
+      }
+    }
+    remixapi_InstanceTintEXT tintExt {};
+    tintExt.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+    tintExt.bodySize = uint32_t(sizeof(tintExt) - offsetof(remixapi_InstanceTintEXT, bodySize));
+    tintExt.revision = 1;
+    std::memcpy(tintExt.tint, tints[3], sizeof(tintExt.tint));
+    remixapi_InstanceInfoMaterialOverrideEXT material {};
+    material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+    material.material = tintMaterials[3];
+    remixapi_InstanceInfo ii {};
+    ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ii.pNext = instanceTintReference ? static_cast<void*>(&material) : static_cast<void*>(&tintExt);
+    ii.mesh = tintMesh;
+    ii.transform = translate(3.f, 3.6f, 1.f, 0.8f);
+    check(g_remix.DrawInstance(&ii), "DrawInstance tint");
+  };
+
+  // --bc-textures: six cubes in a row at y = 4.8, z = 0, from block-compressed textures uploaded as they are: BC1
+  // (REMIXAPI_FORMAT_BC1_RGB_UNORM), BC1 with punch-through alpha (VkFormat 133), BC2 (135), BC3
+  // (REMIXAPI_FORMAT_BC3_UNORM), BC4 (139) as the albedo, and the BC4 texture as a smoothness map (roughness from R
+  // inverted) through a material description. The blocks use only their endpoints, so every decoder gives the same
+  // texels. --bc-textures-reference uploads the same images as RGBA8 (the smoothness one converted to roughness). The
+  // alpha cubes are alpha-tested at 0.5. It prints "bc-textures: N calls, M unexpected results".
+  CaseCalls bcCase { "bc-textures" };
+  uint64_t bcInstances[6] = {};
+  if (bcTextures) {
+    // A 64 x 64 image with 7 mips. Each 4 x 4 block holds two colors from the block's position and mip, laid out as a
+    // 2 x 2 checker inside the block, and with alpha an opaque left half and a transparent (or 0.4) right half.
+    const auto rgb565 = [](uint8_t r, uint8_t g, uint8_t b) {
+      return uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    };
+    const auto expand565 = [](uint16_t c, uint8_t* out) {
+      const uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+      out[0] = uint8_t((r << 3) | (r >> 2));
+      out[1] = uint8_t((g << 2) | (g >> 4));
+      out[2] = uint8_t((b << 3) | (b >> 2));
+    };
+    struct BlockColors {
+      uint16_t c0;
+      uint16_t c1;
+    };
+    const auto blockColors = [&](uint32_t bx, uint32_t by, uint32_t mip, bool punchThrough) {
+      const uint8_t a = uint8_t(40 + 25 * ((bx + 2 * by + mip) % 8));
+      const uint8_t b = uint8_t(230 - 20 * ((3 * bx + by) % 8));
+      BlockColors colors { rgb565(a, uint8_t(255 - a), b), rgb565(b, a, uint8_t(120 + mip * 15)) };
+      // Four-color blocks have c0 > c1, punch-through blocks c0 <= c1.
+      if ((colors.c0 > colors.c1) == punchThrough) {
+        std::swap(colors.c0, colors.c1);
+      }
+      if (colors.c0 == colors.c1) {
+        colors.c1 ^= 1;
+        if ((colors.c0 > colors.c1) == punchThrough) {
+          std::swap(colors.c0, colors.c1);
+        }
+      }
+      return colors;
+    };
+    enum class Bc { Bc1, Bc1Alpha, Bc2, Bc3, Bc4 };
+    // Writes the blocks of all mips, and the RGBA8 texels they decode to.
+    const auto makeBc = [&](Bc kind, std::vector<uint8_t>& blocks, std::vector<uint8_t>& texels) {
+      uint32_t mip = 0;
+      for (uint32_t s = 64; s >= 1; s /= 2, ++mip) {
+        const uint32_t blocksPerSide = std::max(1u, (s + 3) / 4);
+        std::vector<uint8_t> image(size_t(blocksPerSide) * 4 * blocksPerSide * 4 * 4);
+        for (uint32_t by = 0; by < blocksPerSide; ++by) {
+          for (uint32_t bx = 0; bx < blocksPerSide; ++bx) {
+            const BlockColors colors = blockColors(bx, by, mip, kind == Bc::Bc1Alpha);
+            uint8_t rgb0[3], rgb1[3];
+            expand565(colors.c0, rgb0);
+            expand565(colors.c1, rgb1);
+            const uint8_t red0 = uint8_t(30 + 28 * ((bx + by + mip) % 8)), red1 = uint8_t(250 - 30 * ((bx + 3 * by) % 8));
+            uint32_t colorIndices = 0;
+            uint64_t alphaBits = 0;      // BC2: 4 bits per texel. BC3 and BC4: 3-bit indices.
+            for (uint32_t ty = 0; ty < 4; ++ty) {
+              for (uint32_t tx = 0; tx < 4; ++tx) {
+                const uint32_t i = ty * 4 + tx;
+                const uint32_t index = ((tx / 2) + (ty / 2)) & 1;
+                const bool rightHalf = (bx * 4 + tx) * 2 >= s;
+                uint8_t* texel = &image[((size_t(by) * 4 + ty) * blocksPerSide * 4 + bx * 4 + tx) * 4];
+                switch (kind) {
+                case Bc::Bc1:
+                case Bc::Bc1Alpha:
+                case Bc::Bc2:
+                case Bc::Bc3:
+                {
+                  const bool transparent = kind == Bc::Bc1Alpha && rightHalf;
+                  colorIndices |= uint32_t(transparent ? 3 : index) << (2 * i);
+                  const uint8_t* rgb = index ? rgb1 : rgb0;
+                  texel[0] = transparent ? 0 : rgb[0];
+                  texel[1] = transparent ? 0 : rgb[1];
+                  texel[2] = transparent ? 0 : rgb[2];
+                  texel[3] = transparent ? 0 : 255;
+                  if (kind == Bc::Bc2) {
+                    const uint64_t alpha4 = rightHalf ? 6 : 15;   // 102 or 255
+                    alphaBits |= alpha4 << (4 * i);
+                    texel[3] = uint8_t(alpha4 * 17);
+                  } else if (kind == Bc::Bc3) {
+                    alphaBits |= uint64_t(rightHalf ? 1 : 0) << (3 * i);   // alpha0 255, alpha1 102
+                    texel[3] = rightHalf ? 102 : 255;
+                  }
+                  break;
+                }
+                case Bc::Bc4:
+                  alphaBits |= uint64_t(index) << (3 * i);
+                  texel[0] = index ? red1 : red0;
+                  texel[1] = 0;
+                  texel[2] = 0;
+                  texel[3] = 255;
+                  break;
+                }
+              }
+            }
+            const auto put8 = [&](uint8_t v) { blocks.push_back(v); };
+            const auto put16 = [&](uint16_t v) { put8(uint8_t(v & 0xFF)); put8(uint8_t(v >> 8)); };
+            const auto put32 = [&](uint32_t v) { put16(uint16_t(v & 0xFFFF)); put16(uint16_t(v >> 16)); };
+            const auto put48 = [&](uint64_t v) { for (int k = 0; k < 6; ++k) { put8(uint8_t((v >> (8 * k)) & 0xFF)); } };
+            switch (kind) {
+            case Bc::Bc2:
+              put32(uint32_t(alphaBits & 0xFFFFFFFFu));
+              put32(uint32_t(alphaBits >> 32));
+              break;
+            case Bc::Bc3:
+              put8(255);
+              put8(102);
+              put48(alphaBits);
+              break;
+            case Bc::Bc4:
+              put8(red0);
+              put8(red1);
+              put48(alphaBits);
+              break;
+            default:
+              break;
+            }
+            if (kind != Bc::Bc4) {
+              put16(colors.c0);
+              put16(colors.c1);
+              put32(colorIndices);
+            }
+          }
+        }
+        // The texels of the mip, without the block padding of mips smaller than a block.
+        for (uint32_t y = 0; y < s; ++y) {
+          const uint8_t* row = &image[size_t(y) * blocksPerSide * 4 * 4];
+          texels.insert(texels.end(), row, row + size_t(s) * 4);
+        }
+        if (s == 1) {
+          break;
+        }
+      }
+    };
+    struct BcCube {
+      Bc kind;
+      remixapi_Format format;
+      uint32_t vkFormat;
+      bool alphaTest;
+    };
+    const BcCube cubes[5] = {
+      { Bc::Bc1, REMIXAPI_FORMAT_BC1_RGB_UNORM, 0, false },
+      { Bc::Bc1Alpha, REMIXAPI_FORMAT_BC1_RGB_UNORM, 133, true },
+      { Bc::Bc2, REMIXAPI_FORMAT_BC1_RGB_UNORM, 135, true },
+      { Bc::Bc3, REMIXAPI_FORMAT_BC3_UNORM, 0, true },
+      { Bc::Bc4, REMIXAPI_FORMAT_BC1_RGB_UNORM, 139, false },
+    };
+    remixapi_MaterialHandle materials[6] = {};
+    std::vector<uint8_t> bc4Texels;
+    for (int k = 0; k < 5; ++k) {
+      std::vector<uint8_t> blocks, texels;
+      makeBc(cubes[k].kind, blocks, texels);
+      remixapi_Bool supported = 0;
+      if (cubes[k].vkFormat != 0) {
+        bcCase.expect(g_remix.QueryFormatSupport(REMIXAPI_FORMAT_USE_TEXTURE, cubes[k].vkFormat, &supported), kOk,
+                      "QueryFormatSupport texture");
+        bcCase.expect(supported ? kOk : kInvalid, kOk, "the runtime takes the BC format");
+      }
+      const uint64_t hash = 0x6300000000000001ull + uint64_t(k);
+      if (!bcTexturesReference) {
+        createTexture(hash, 64, 64, 7, blocks, cubes[k].format, cubes[k].vkFormat, 0, "CreateTexture bc");
+      } else {
+        createTexture(hash, 64, 64, 7, texels, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture bc reference");
+      }
+      if (cubes[k].kind == Bc::Bc4) {
+        bc4Texels = texels;
+      }
+      MaterialTextures textures;
+      textures.albedo = hash;
+      check(createMaterial(0x7300000000000001ull + uint64_t(k), textures, cubes[k].alphaTest, nullptr, materials[k]),
+            "CreateMaterial bc");
+    }
+    // The BC4 texture as a smoothness map: a material description reads it as it is, the reference converts it.
+    MaterialTextures smooth;
+    smooth.albedo = 0x6300000000000001ull;
+    if (!bcTexturesReference) {
+      remixapi_MaterialInfoMappingEXT mapping = newMapping();
+      mapping.roughness = slotOf(0x6300000000000005ull, REMIXAPI_TEXTURE_CHANNEL_R, REMIXAPI_TEXTURE_SLOT_FLAG_INVERT, 1.f, 0.f);
+      bcCase.expect(createMaterial(0x7300000000000006ull, smooth, false, &mapping, materials[5]), kOk, "CreateMaterial bc smoothness");
+    } else {
+      const std::vector<uint8_t> roughness = convertTexels(bc4Texels, [](uint8_t* p) {
+        const uint8_t r = uint8_t(255 - p[0]);
+        p[0] = p[1] = p[2] = r;
+        p[3] = 255;
+      });
+      createTexture(0x6300000000000010ull, 64, 64, 7, roughness, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture bc reference roughness");
+      smooth.roughness = 0x6300000000000010ull;
+      check(createMaterial(0x7300000000000006ull, smooth, false, nullptr, materials[5]), "CreateMaterial bc reference smoothness");
+    }
+    for (int k = 0; k < 6; ++k) {
+      const remixapi_MeshHandle mesh = createCubeMesh(0x8300000000000001ull + uint64_t(k), materials[k], 0xFFFFFFFFu);
+      retainCube(mesh, -5.f + 2.f * float(k), 4.8f, 0.f, bcInstances[k]);
+    }
+  }
 
   uint64_t serviced[3] = {};
   if (particles) {
@@ -3881,6 +4550,7 @@ int wmain(int argc, wchar_t** argv) {
     instanceIdsFrame(frame, t);
     conventionsFrame(frame, t);
     instanceStreamsFrame(t);
+    instanceTintFrame(t);
 
     if (!staticScene) {
       remixapi_RetainedInstanceUpdate up {};
@@ -4143,6 +4813,19 @@ int wmain(int argc, wchar_t** argv) {
       g_remix.DestroyInstances(ids, 2);
       g_remix.ReleaseBuffer(kStreamMoving);
     }
+  }
+  if (materialMapping) {
+    std::printf("%s: %d calls, %d unexpected results\n", mappingCase.name, mappingCase.calls, mappingCase.unexpected);
+    destroyRetained(mappingInstances, 3);
+  }
+  if (instanceTint) {
+    std::printf("%s: %d calls, %d unexpected results\n", tintCase.name, tintCase.calls, tintCase.unexpected);
+    const uint64_t ids[3] = { kTintBase, kTintBase + 1, kTintBase + 2 };
+    g_remix.DestroyInstances(ids, 3);
+  }
+  if (bcTextures) {
+    std::printf("%s: %d calls, %d unexpected results\n", bcCase.name, bcCase.calls, bcCase.unexpected);
+    destroyRetained(bcInstances, 6);
   }
   destroyRetained(retained, 2);
   if (keyedInstance != 0) {

@@ -189,6 +189,10 @@ the full rules.
 - **Instance streams** read the bytes of the last `BufferWritten` of a host buffer, not the memory as you last wrote
   it, since the runtime reads them on the server later than your call.
 - Call the v-next functions from the thread that drives the game's device, as the other bridge calls.
+- **From 1.6**, pass 1.6 or later and the client also forwards material descriptions on `CreateMaterial`, instance
+  tints on `DrawInstance`, and `remixapi_TextureInfoHostImportEXT` on `CreateTexture`, so a BC format outside
+  `remixapi_Format` reaches the runtime as it is. A material description names textures by the hash you gave
+  `CreateTexture` (or the hash `ImportD3D9TextureVNext` returned), not by the bridge's handle.
 
 Build the bridge client, the bridge server and the runtime from the same tree. The client checks your version with
 the same rule as the runtime (below). The server initializes the runtime with its own compiled version, and a
@@ -543,6 +547,55 @@ Keep a table from your material to its handle and create each material once.
 
 To draw one mesh with several materials, chain `remixapi_InstanceInfoMaterialOverrideEXT` on the instance instead of
 creating a mesh per material.
+
+### Material descriptions and tints (1.6)
+
+From 1.6 a material can read your engine's textures as they are, instead of you converting them on the CPU into
+Remix's layout. Check `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL,
+REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, &revision)` first, and keep filling the base fields: a runtime without
+the struct uses them. [RemixApi.md](../docs/RemixApi.md#material-descriptions-16) has the full rules.
+
+```c
+// The engine keeps gloss in G and metalness in B of one packed map, and opacity in a separate mask.
+remixapi_MaterialInfoMappingEXT mapping = { 0 };
+mapping.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT;
+mapping.bodySize = sizeof(mapping) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize);
+mapping.revision = 1;
+mapping.albedo.texture = diffuseHash;                 // the hash you gave CreateTexture
+mapping.roughness.texture = packedHash;
+mapping.roughness.channel = REMIXAPI_TEXTURE_CHANNEL_G;
+mapping.roughness.flags = REMIXAPI_TEXTURE_SLOT_FLAG_INVERT;  // roughness = 1 - gloss
+mapping.metallic.texture = packedHash;
+mapping.metallic.channel = REMIXAPI_TEXTURE_CHANNEL_B;
+mapping.alphaSource = REMIXAPI_ALPHA_SOURCE_SLOT;
+mapping.alpha.texture = maskHash;
+mapping.vertexColor = REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO;
+opaque.pNext = &mapping;                              // after remixapi_MaterialInfoOpaqueEXT
+check(g_remix.CreateMaterial(&material, &handle), "CreateMaterial");
+```
+
+What it costs:
+
+- A slot the material reads as it is (albedo with alpha in A and no scale, bias, palette or floor; a scalar map in R
+  with no scale, bias or flag; emissive without scale or bias; a normal map with X in R) uses your texture itself,
+  so a BC texture stays BC. Any other slot is made once, when the material is created, into an RGBA8 copy on the GPU.
+  Nothing is decoded on the CPU, but the copy takes memory: where you can, upload a texture in the layout the
+  material reads, and give a normal map its encoding at upload (`remixapi_TextureInfoHostImportEXT::encoding`).
+- Create the textures before the material. A copy is made from the textures as they are then, so when you replace a
+  source texture, destroy the material and create it again.
+
+The vertex color use applies to instances whose texture stage state is the default. An `InstanceInfoBlendEXT` that
+sets its own texture stages keeps them.
+
+**Per-instance tints.** Chain `remixapi_InstanceTintEXT` on an instance description (or a `DrawInstance` instance) to
+multiply its albedo and emissive color by `tint[0..2]` and its opacity by `tint[3]`, and change it in place with
+`UpdateInstances` and `REMIXAPI_INSTANCE_UPDATE_TINT`. One material then serves every tint of a skin or a paint job.
+The tint is kept at 8 bits per channel and clamped to [0, 1]; for a tint above 1, use a material's `albedoTint`.
+
+**Compressed textures.** `CreateTexture` uploads BC data as it is. The `remixapi_Format` values cover BC1, BC3, BC5 and
+BC7; for BC1 with alpha, BC2, BC4, BC5 SNORM and BC6H, set `remixapi_TextureInfoHostImportEXT::vkFormat` to the
+`VkFormat` value and ask `QueryFormatSupport(REMIXAPI_FORMAT_USE_TEXTURE, vkFormat, &supported)` first. Mips follow
+one another, each mip's rows of 4 x 4 blocks packed.
 
 ### Skinned meshes
 
