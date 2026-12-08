@@ -412,6 +412,10 @@ void MeshInfo::init() {
     surface.indices_values = pIndices;
     // Skinning
     populateVal(surface.skinning_hasvalue);
+    // The first surface is always skinned, so every run covers the blend arrays.
+    if(iSurface == 0) {
+      surface.skinning_hasvalue = true;
+    }
     if(surface.skinning_hasvalue) {
       remixapi_MeshInfoSkinning& skinning = surface.skinning_value;
       populateReasonableVal(skinning.bonesPerVertex);

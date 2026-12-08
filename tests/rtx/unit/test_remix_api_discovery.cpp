@@ -167,6 +167,12 @@ namespace {
           "the bridge drops spec-gloss materials");
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT) == 1,
           "the bridge forwards sphere lights");
+    for (uint32_t s = 0; s <= 64; ++s) {
+      const auto sType = static_cast<remixapi_StructType>(s);
+      check(bridgeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, sType) ==
+              bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, sType),
+            "the bridge forwards the same light structs on UpdateLightDefinition as on CreateLight");
+    }
     check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO) == 0,
           "the bridge does not forward SetupCamera");
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO) == 0,

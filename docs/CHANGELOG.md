@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Bridge: QueryFormatSupport and light struct discovery
+The bridge client fills the 1.2 `QueryFormatSupport` slot, which answers 0 for every format of a known use because the bridge carries no `CreateMeshFromBuffers`, and `QueryStructSupport` reports the light structs on `UpdateLightDefinition`, which the bridge forwards as it does `CreateLight`. The bridge round-trip test now always covers a skinned surface.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Remix API 1.3: deforming and skinned meshes from buffers
 Buffer meshes can now change and be skinned without leaving the engine's formats: `UpdateMeshFromBuffers` reads a vertex range again from the buffers a mesh was made from (`REMIXAPI_MESH_FLAG_UPDATABLE`), and `REMIXAPI_MESH_FLAG_DEFORMING` has the runtime read it once in each frame that draws it. Both decode on the GPU and refit through the RefreshGeometryEXT path, so instances keep their history and their previous positions. Sources are host memory the plugin keeps writing (`CreateHostBuffer` and `BufferWritten`, which copies the range on the calling thread) and DYNAMIC D3D11 buffers (`REMIXAPI_BUFFER_FLAG_HOST_WRITES`). Blend weights (float, half, UNORM, with the implied-last-weight flag) and blend indices (8-, 16- and 32-bit integers, D3DCOLOR order) are decoded by a new skin mode of the interleave pass into what GPU skinning already reads, and `remixapi_InstanceInfoBonePaletteEXT` takes the bones in the engine's matrix layout and stride. The slots stay null and the palette is dropped through the bridge.
 - Options: none.

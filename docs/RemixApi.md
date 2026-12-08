@@ -129,7 +129,7 @@ Struct discovery, for plugins that chain extension structs. `function` is a
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
   not forward, and for functions it does not forward at all (`SetupCamera`,
-  the retained calls, `UpdateLightDefinition`).
+  the retained calls, `CreateMeshFromBuffers`, `UpdateMeshFromBuffers`).
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -488,7 +488,8 @@ buffers and describes their layout, and the runtime decodes them on the GPU.
 The result is an ordinary `remixapi_MeshHandle`, so `DrawInstance`, the
 retained instance calls, `InstanceInfoMaterialOverrideEXT` and `DestroyMesh`
 take it as they take a `CreateMesh` handle. Callers that pass a version before
-1.2 do not get these slots, and they stay null through the bridge.
+1.2 do not get these slots. Through the bridge they stay null, apart from
+`QueryFormatSupport`, which answers 0 for every format.
 
 **Buffers.** A buffer has an id that the caller chooses (`remixapi_BufferId`,
 nonzero, unique among its live buffers).
@@ -817,7 +818,8 @@ remixapi_ErrorCode UpdateLightDefinition(
 
 Queues a definition update for an existing handle, applied at the end of the
 frame on the render thread, in place. It keeps the light's identity for temporal
-reuse, which destroy + recreate loses.
+reuse, which destroy + recreate loses. Through the bridge it is forwarded and
+returns without waiting for the server.
 
 ---
 

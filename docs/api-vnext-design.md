@@ -654,6 +654,14 @@ Server-side handling of v-next commands moves off the device thread where possib
 
 D3D9 state setters for draws the wrapper later drops still cross the bridge. That is a hook placement problem in the wrapper, not an API problem. Not covered here.
 
+### 6.5 Where Phase 1b departs from the first draft
+
+- **No flat forwarding yet.** The header defines no flat struct and no flat sType range, so the client has nothing to forward as bytes, and the server would have no way to tell a flat struct from any other unknown one. Flat forwarding comes with the first flat struct, together with the range that marks it.
+- **`UpdateLight` waits for Phase 4.** The forwarding of `UpdateLightDefinition` updates a light in place through the bridge already, so the new call is not needed for that, and it lands with `LightInfoFixedFunctionEXT`.
+- **`UpdateLightDefinition` does not wait for the server.** Like the other forwarded calls, the client checks what the runtime checks before it queues the update (handle, `info`, `sType`) and returns. A light the runtime then cannot convert shows only in the server's log. A round trip per light update would cost a frame's worth of waits for a scene with many moving lights.
+- **`QueryFormatSupport` answers through the bridge.** It is the one 1.2 slot the client fills, and it answers 0 for every format of a known use, which is true while the bridge has no `CreateMeshFromBuffers`. The answer changes with the bridge build, never with the frame, so caching it is correct.
+- **The D3D9 host path fixes ride along.** `Shutdown` no longer releases a game's own device (only devices made through the API's `IDirect3D9Ex` are released in full), and the game's `Present` ends the frame, so the begin-scene callback fires every frame. Both are runtime fixes, not bridge ones.
+
 ---
 
 ## 7. Part 4: material descriptions

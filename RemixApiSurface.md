@@ -2239,7 +2239,7 @@ that existed at its own version, and the runtime writes only that prefix.
 | `PFN_remixapi_GetGameValue` | `GetGameValue` |  |
 | `PFN_remixapi_QueryStructSupport` | `QueryStructSupport` | Added in 1.1. The runtime writes them only for callers that pass 1.1 or later. |
 | `PFN_remixapi_TakeIgnoredStructs` | `TakeIgnoredStructs` |  |
-| `PFN_remixapi_QueryFormatSupport` | `QueryFormatSupport` | Added in 1.2. The runtime writes them only for callers that pass 1.2 or later. They stay null through the bridge. |
+| `PFN_remixapi_QueryFormatSupport` | `QueryFormatSupport` | Added in 1.2. The runtime writes them only for callers that pass 1.2 or later. Through the bridge, they stay null, and QueryFormatSupport answers 0 for every format. |
 | `PFN_remixapi_CreateBufferFromData` | `CreateBufferFromData` |  |
 | `PFN_remixapi_ImportD3D11Buffer` | `ImportD3D11Buffer` |  |
 | `PFN_remixapi_ReleaseBuffer` | `ReleaseBuffer` |  |

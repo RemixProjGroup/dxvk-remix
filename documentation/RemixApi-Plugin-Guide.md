@@ -137,7 +137,8 @@ client forwards:
 | `SetGameValue`, `GetGameValue` | Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as `GENERAL_FAILURE`. |
 | `GetUIState`, `SetUIState` | Stubs that log a warning once and do nothing. |
 | `dxvk_CreateD3D9`, `dxvk_RegisterD3D9Device` | Return `GENERAL_FAILURE`: the server registers the game's device itself. The other `dxvk_` slots are null. `dxvk_GetExternalSwapchain`, `dxvk_GetVkImage` and `dxvk_GetSharedD3D11TextureHandle` could not work through the bridge, because the handles they return belong to the server's process. |
-| Every other slot, `Startup`, `Shutdown`, `Present`, `SetupCamera` and `CreateMeshBatched` among them | Null. Check a slot before you call it. |
+| `QueryStructSupport`, `TakeIgnoredStructs`, `QueryFormatSupport` | Answered by the client from the tables it shares with the server. `QueryFormatSupport` answers 0 for every format, since the bridge has no `CreateMeshFromBuffers`. |
+| Every other slot, `Startup`, `Shutdown`, `Present`, `SetupCamera`, `CreateMeshBatched` and the 1.2 and 1.3 buffer calls among them | Null. Check a slot before you call it. |
 
 The client also exports `remixapi_RegisterCallbacks` and the color grading functions (`remixapi_SetColorGradePreset`
 and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)). It exports none of the other named

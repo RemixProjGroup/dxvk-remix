@@ -550,6 +550,25 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_TakeIgnoredStructs(
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// The bridge does not carry CreateMeshFromBuffers, so no format is supported. Unknown uses fail as in the runtime.
+remixapi_ErrorCode REMIXAPI_CALL bridge_QueryFormatSupport(
+  uint32_t       use,
+  uint32_t       format,
+  remixapi_Bool* out_supported) {
+  static_assert(std::is_same_v<decltype(&bridge_QueryFormatSupport), PFN_remixapi_QueryFormatSupport>);
+  (void) format;
+  if (!out_supported) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const bool knownUse = use == REMIXAPI_FORMAT_USE_INDEX ||
+    (use >= REMIXAPI_FORMAT_USE_VERTEX_BASE && use <= REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS);
+  if (!knownUse) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_supported = 0;
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_CreateD3D9(
   remixapi_Bool       editorModeEnabled,
   IDirect3D9Ex**      out_pD3D9) {
@@ -628,7 +647,8 @@ extern "C" {
       interf.GetGameValue                 = remixapi_GetGameValue;
       interf.QueryStructSupport           = bridge_QueryStructSupport;
       interf.TakeIgnoredStructs           = bridge_TakeIgnoredStructs;
-      // The 1.2 and 1.3 buffer and mesh-from-buffers slots stay null: the bridge does not carry them, and
+      interf.QueryFormatSupport           = bridge_QueryFormatSupport;
+      // The other 1.2 and 1.3 buffer and mesh-from-buffers slots stay null: the bridge does not carry them, and
       // QueryStructSupport reports nothing for REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS and
       // REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, or for InstanceInfoBonePaletteEXT on DrawInstance.
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;

@@ -146,6 +146,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
 // Returns true when the 32-bit bridge client forwards sType on the function to the server.
 // It must match the pNext switches in bridge/src/client/remix_api.cpp.
 // The bridge has no CreateMeshFromBuffers or UpdateMeshFromBuffers, so it forwards nothing for those functions.
+// UpdateLightDefinition forwards the same light structs as CreateLight.
 constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType) {
   switch (function) {
   case REMIXAPI_FUNCTION_CREATE_MATERIAL:
@@ -174,6 +175,7 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
       return false;
     }
   case REMIXAPI_FUNCTION_CREATE_LIGHT:
+  case REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION:
     switch (sType) {
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO:
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT:
