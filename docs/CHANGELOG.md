@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-08
+
+### Fix: bridge window sizes under display scaling
+With display scaling, the bridge client made the game process DPI aware only when it started the server, after many games had created their window. A window keeps the awareness its thread had when it was created, so the game's window, and the swap chain the server sizes from it, could take the scaled-down size. The client now makes the process per-monitor DPI aware when it loads, before the game's own code runs, and measures full-screen window placement in physical pixels.
+- Behavior change: with display scaling, a bridge game's window and swap chain size can change. A game that loads `d3d9.dll` after creating its window keeps the old behavior.
+- Options: none added. It follows the existing `client.enableDpiAwareness` (default on). `client.enableDpiAwareness = False` in `bridge.conf` leaves the DPI awareness of the game process to the game and places full-screen windows as before. The server process is per-monitor aware through the runtime's `d3d9.dpiAware` in `dxvk.conf`, which this change does not touch.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-05
 
 ### Linux build: job count from available RAM

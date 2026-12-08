@@ -33,6 +33,44 @@
 namespace bridge_util {
 
   /**
+   * \brief Makes this thread measure and place windows in physical pixels while it lives
+   *
+   * A window keeps the DPI awareness its process declared. A system-aware window keeps scaling by the DPI the session
+   * started with after a display mode change, so a monitor rect or window size meant for the new mode would come out
+   * scaled. Full-screen window placement therefore runs per-monitor aware.
+   * Does nothing when enable is false, or on Windows 10 before version 1703.
+   */
+  class ScopedPhysicalPixels {
+  public:
+    explicit ScopedPhysicalPixels(bool enable) {
+      if (!enable) {
+        return;
+      }
+      typedef HANDLE(WINAPI* PFN_SetThreadDpiAwarenessContext)(HANDLE);
+      static const auto setContext = reinterpret_cast<PFN_SetThreadDpiAwarenessContext>(
+        ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
+      m_setContext = setContext;
+      if (m_setContext != nullptr) {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+        m_previous = m_setContext(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)));
+      }
+    }
+
+    ~ScopedPhysicalPixels() {
+      if (m_setContext != nullptr && m_previous != nullptr) {
+        m_setContext(m_previous);
+      }
+    }
+
+    ScopedPhysicalPixels(const ScopedPhysicalPixels&) = delete;
+    ScopedPhysicalPixels& operator=(const ScopedPhysicalPixels&) = delete;
+
+  private:
+    HANDLE(WINAPI* m_setContext)(HANDLE) = nullptr;
+    HANDLE m_previous = nullptr;
+  };
+
+  /**
    * \brief Retrieves primary monitor
    * \returns The primary monitor
    */
