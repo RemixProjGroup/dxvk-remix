@@ -100,6 +100,49 @@ Convenience helpers `remixapi_lib_loadRemixDllAndInitialize` and
 `remixapi_lib_shutdownAndUnloadRemixDll` exist in the header for
 projects that want one-shot DLL load + initialize.
 
+The runtime writes only the part of `remixapi_Interface` that the version in
+`info->version` knows. A 1.0 caller gets the 41 slots of 1.0, and the slots
+added later stay as the caller left them.
+
+`remixapi_lib_loadRemixDllAndInitializeMinVersion(path, minVersion, &interf,
+&dll, &version)` passes the header's version first. When the runtime rejects it
+with `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`, it initializes again with
+`minVersion`, and `version` receives the version that was accepted. Pass
+`REMIXAPI_VERSION_BASELINE` (1.0.0) to load on every 1.x runtime, then check
+each slot added after 1.0 for null before calling it.
+
+### `QueryStructSupport` / `TakeIgnoredStructs` (1.1)
+
+```c
+remixapi_ErrorCode QueryStructSupport(uint32_t function, remixapi_StructType sType, uint32_t* out_revision);
+remixapi_ErrorCode TakeIgnoredStructs(remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count);
+```
+
+Struct discovery, for plugins that chain extension structs. `function` is a
+`REMIXAPI_FUNCTION_*` value: `CREATE_MATERIAL`, `CREATE_MESH` (with
+`CreateMeshBatched`), `SETUP_CAMERA`, `DRAW_INSTANCE`, `CREATE_LIGHT` (with
+`CreateLightBatched`), `CREATE_TEXTURE`, `UPDATE_LIGHT_DEFINITION` and
+`RETAINED_INSTANCE` (`CreateRetainedInstance(s)`, `UpdateRetainedInstance`).
+
+- `QueryStructSupport` writes 1 when the function reads `sType` chained on its
+  info struct, and 0 when it would skip it. The function's root struct reports
+  1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
+  Through the bridge, the answer is 0 for every struct the bridge client does
+  not forward, and for functions it does not forward at all (`SetupCamera`,
+  the retained calls, `UpdateLightDefinition`).
+- `TakeIgnoredStructs` reports the chained structs that these functions
+  skipped since the last call, one entry per (function, sType) with a count.
+  It moves up to `capacity` entries into `out_entries` and sets `*out_count`
+  to the number moved. With `out_entries` null it only reports how many
+  entries wait. The log keeps up to 64 pairs between calls. Through the
+  bridge, the entries are the bridge client's own drops, with
+  `droppedByBridge = 1`.
+
+Skipping is unchanged: old calls still accept and ignore structs they do not
+read. Both functions may be called from any thread. They are not recorded by
+`rtx.apiRecord`, since they change nothing. Callers that pass a version
+before 1.1 do not get these slots.
+
 ### `Startup` / `Shutdown`
 
 ```c
@@ -1044,8 +1087,9 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.0.0. The runtime accepts a caller with the same major
-and a minor no higher than its own. It also accepts a 0.1000.x caller (the
+The API version is 1.1.0. The runtime accepts a caller with the same major
+and a minor no higher than its own, and writes only the part of
+`remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the
 same as 1.0's, and rejects every other 0.x caller (NVIDIA dxvk-remix and other
 forks). The patch is not compared. The bridge client applies the same rule.

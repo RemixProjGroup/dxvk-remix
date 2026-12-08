@@ -61,6 +61,7 @@ constexpr size_t kInterfaceSize1_0 = offsetof(remixapi_Interface, GetGameValue) 
 
 // Returns the size in bytes of the remixapi_Interface prefix that a client of the given version allocates.
 // Every minor version that appends a function pointer adds a branch here.
+// 1.1 appends QueryStructSupport and TakeIgnoredStructs.
 constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(1, 1, 0)) {
     return kInterfaceSize1_0;
@@ -68,6 +69,8 @@ constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   return sizeof(remixapi_Interface);
 }
 
-static_assert(sizeof(remixapi_Interface) == kInterfaceSize1_0, "Add a branch to clientInterfaceSize for the new interface");
+static_assert(offsetof(remixapi_Interface, QueryStructSupport) == kInterfaceSize1_0, "The 1.1 slots follow GetGameValue");
+static_assert(sizeof(remixapi_Interface) == offsetof(remixapi_Interface, TakeIgnoredStructs) + sizeof(PFN_remixapi_TakeIgnoredStructs),
+              "Add a branch to clientInterfaceSize for the new interface");
 
 }

@@ -1,0 +1,234 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+
+// The struct discovery tables and the ignored-struct log (self-contained, no runtime link).
+
+#include <cstdint>
+#include <cstdio>
+#include <type_traits>
+#include <vector>
+
+#include "../../../src/dxvk/rtx_render/rtx_remix_pnext.h"
+#include "../../../src/util/util_remix_api_discovery.h"
+
+namespace {
+
+  int g_failures = 0;
+
+  void check(bool ok, const char* what) {
+    if (!ok) {
+      std::printf("FAIL: %s\n", what);
+      ++g_failures;
+    }
+  }
+
+  struct Header {
+    remixapi_StructType sType;
+    void*               pNext;
+  };
+
+  constexpr uint32_t kFunctions[] = {
+    REMIXAPI_FUNCTION_CREATE_MATERIAL,
+    REMIXAPI_FUNCTION_CREATE_MESH,
+    REMIXAPI_FUNCTION_SETUP_CAMERA,
+    REMIXAPI_FUNCTION_DRAW_INSTANCE,
+    REMIXAPI_FUNCTION_CREATE_LIGHT,
+    REMIXAPI_FUNCTION_CREATE_TEXTURE,
+    REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION,
+    REMIXAPI_FUNCTION_RETAINED_INSTANCE,
+  };
+
+  // Returns the function that reads structs chained on Root, or 0 for a root no listed function takes.
+  template<typename Root>
+  constexpr uint32_t functionOfRoot() {
+    if constexpr (std::is_same_v<Root, remixapi_MaterialInfo>) {
+      return REMIXAPI_FUNCTION_CREATE_MATERIAL;
+    } else if constexpr (std::is_same_v<Root, remixapi_MeshInfo>) {
+      return REMIXAPI_FUNCTION_CREATE_MESH;
+    } else if constexpr (std::is_same_v<Root, remixapi_CameraInfo>) {
+      return REMIXAPI_FUNCTION_SETUP_CAMERA;
+    } else if constexpr (std::is_same_v<Root, remixapi_InstanceInfo>) {
+      return REMIXAPI_FUNCTION_DRAW_INSTANCE;
+    } else if constexpr (std::is_same_v<Root, remixapi_LightInfo>) {
+      return REMIXAPI_FUNCTION_CREATE_LIGHT;
+    } else if constexpr (std::is_same_v<Root, remixapi_TextureInfo>) {
+      return REMIXAPI_FUNCTION_CREATE_TEXTURE;
+    } else {
+      return 0;
+    }
+  }
+
+  // Every struct that the runtime's typed pNext lookup knows is reported for the function that takes its root.
+  template<typename T>
+  constexpr bool reportedByRuntime() {
+    using Root = typename pnext::detail::Root<T>::Type;
+    constexpr uint32_t function = functionOfRoot<Root>();
+    if constexpr (function == 0) {
+      return true;
+    } else {
+      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) == 1;
+    }
+  }
+
+  template<typename... Types>
+  constexpr bool allReportedByRuntime(pnext::detail::TypeList<Types...>) {
+    return (reportedByRuntime<Types>() && ...);
+  }
+
+  static_assert(allReportedByRuntime(pnext::detail::AllTypes {}),
+                "A struct in rtx_remix_specialization.inl is missing from remixapi_discovery::runtimeStructRevision");
+
+  void testTables() {
+    using namespace remixapi_discovery;
+
+    check(!isKnownFunction(0), "function 0 is unknown");
+    check(!isKnownFunction(REMIXAPI_FUNCTION_RETAINED_INSTANCE + 1), "the function after the last is unknown");
+    for (uint32_t function : kFunctions) {
+      check(isKnownFunction(function), "every listed function is known");
+    }
+
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO) == 1,
+          "a root struct reports 1");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 1,
+          "materials read asset keys");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 1,
+          "meshes read asset keys");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 0,
+          "instances skip asset keys");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT) == 1,
+          "materials read the 1.0 extensions");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT, false) == 1,
+          "materials read the sky-lit particle struct, also through the bridge");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT) == 1,
+          "meshes read the second texture coordinate set");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT) == 1,
+          "instances read the decal order");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT) == 1,
+          "textures read host imports");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT) == 1,
+          "retained instances read what DrawInstance reads");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT) == 0,
+          "a struct of another root is skipped");
+    check(runtimeStructRevision(0, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO) == 0, "an unknown function reads nothing");
+
+    // The bridge forwards only structs that the runtime of the same build reads.
+    for (uint32_t function : kFunctions) {
+      for (uint32_t s = 0; s <= 64; ++s) {
+        const auto sType = static_cast<remixapi_StructType>(s);
+        if (bridgeForwardsStruct(function, sType)) {
+          check(runtimeStructRevision(function, sType) == 1, "a forwarded struct is read by the runtime");
+        }
+        check(bridgeStructRevision(function, sType) <= runtimeStructRevision(function, sType),
+              "the bridge never reports more than the runtime");
+      }
+    }
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT) == 0,
+          "the bridge drops spec-gloss materials");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT) == 1,
+          "the bridge forwards sphere lights");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO) == 0,
+          "the bridge does not forward SetupCamera");
+  }
+
+  void testChainWalk() {
+    using namespace remixapi_discovery;
+
+    Header c { REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT, nullptr };
+    Header b { REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT, &c };
+    Header a { REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT, &b };
+
+    std::vector<remixapi_StructType> seen;
+    forEachChained(&a, [&](remixapi_StructType sType) { seen.push_back(sType); });
+    check(seen.size() == 3 && seen[0] == a.sType && seen[1] == b.sType && seen[2] == c.sType, "the walk follows the chain in order");
+
+    seen.clear();
+    forEachChained(nullptr, [&](remixapi_StructType sType) { seen.push_back(sType); });
+    check(seen.empty(), "a null chain is empty");
+
+    Header none { REMIXAPI_STRUCT_TYPE_NONE, &a };
+    Header first { REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT, &none };
+    seen.clear();
+    forEachChained(&first, [&](remixapi_StructType sType) { seen.push_back(sType); });
+    check(seen.size() == 1, "the walk stops at sType NONE");
+
+    Header loop { REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT, nullptr };
+    loop.pNext = &loop;
+    seen.clear();
+    forEachChained(&loop, [&](remixapi_StructType sType) { seen.push_back(sType); });
+    check(seen.size() == kMaxChainLength, "a cyclic chain is cut at kMaxChainLength");
+  }
+
+  void testIgnoredStructLog() {
+    using namespace remixapi_discovery;
+
+    IgnoredStructLog log;
+    uint32_t count = 0;
+    remixapi_IgnoredStruct entries[4] = {};
+
+    check(log.take(nullptr, 0) == 0, "a new log is empty");
+
+    // A portal and an opaque extension are read by CreateMaterial, a sphere light extension is not.
+    Header unknown { static_cast<remixapi_StructType>(0x4E56FFFF), nullptr };
+    Header sphere { REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT, &unknown };
+    Header opaque { REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT, &sphere };
+    log.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_MATERIAL, &opaque);
+    log.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_MATERIAL, &opaque);
+    check(log.take(nullptr, 0) == 2, "only the skipped structs are logged, once per pair");
+
+    log.note(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT, true);
+    check(log.take(nullptr, 0) == 3, "a bridge drop is its own entry");
+
+    count = log.take(entries, 1);
+    check(count == 1, "take moves at most capacity entries");
+    check(entries[0].function == REMIXAPI_FUNCTION_CREATE_MATERIAL &&
+          entries[0].sType == REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT &&
+          entries[0].count == 2 && entries[0].droppedByBridge == 0, "the first entry counts both calls");
+    check(log.take(nullptr, 0) == 2, "the rest stay in the log");
+
+    count = log.take(entries, 4);
+    check(count == 2, "take moves the remaining entries");
+    check(entries[0].sType == unknown.sType && entries[0].count == 2, "the unknown sType is counted");
+    check(entries[1].droppedByBridge == 1 && entries[1].count == 1, "the bridge drop keeps its flag");
+    check(log.take(nullptr, 0) == 0, "the log is empty after taking everything");
+
+    for (uint32_t i = 0; i < IgnoredStructLog::kCapacity + 8; ++i) {
+      log.note(REMIXAPI_FUNCTION_DRAW_INSTANCE, static_cast<remixapi_StructType>(0x4E570000 + i), false);
+    }
+    check(log.take(nullptr, 0) == IgnoredStructLog::kCapacity, "the log keeps at most kCapacity pairs");
+  }
+
+}
+
+int main() {
+  testTables();
+  testChainWalk();
+  testIgnoredStructLog();
+
+  if (g_failures != 0) {
+    std::printf("%d check(s) failed.\n", g_failures);
+    return 1;
+  }
+  std::printf("All Remix API discovery tests passed.\n");
+  return 0;
+}

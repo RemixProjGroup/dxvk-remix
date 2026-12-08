@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix API 1.1: struct discovery
+The first step of the v-next API ("describe, don't convert", `docs/api-vnext-design.md`). Two interface slots, handed only to callers that pass 1.1, tell a plugin which chained structs each function reads (`QueryStructSupport`) and which ones were skipped (`TakeIgnoredStructs`), in the runtime and through the bridge. A new inline loader retries with `REMIXAPI_VERSION_BASELINE` on 1.0 runtimes, so a 1.1 plugin still loads there with the new slots null. The 1.0 extensions (texture transform, sprite sheet, detail layers, clear coat, second texture coordinates, decal order) are listed as read.
+- Tests: `test_remix_api_discovery` (new), `test_remix_api_version` (1.1 interface size).
+- Docs: [RemixApi.md](RemixApi.md), [api-vnext-design.md](api-vnext-design.md)
+
 ### Docs: website and wiki
 A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
 - Options: none.

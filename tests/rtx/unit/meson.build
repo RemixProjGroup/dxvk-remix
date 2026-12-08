@@ -248,6 +248,9 @@ tests += exe
 # The software opacity micromap gating rules (self-contained, no runtime link).
 exe = executable('test_software_omm',  files('test_software_omm.cpp'), include_directories : test_include_path, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_software_omm', exe, env: test_env)
+# The Remix API struct discovery tables and the ignored-struct log (self-contained, no runtime link).
+exe = executable('test_remix_api_discovery', files('test_remix_api_discovery.cpp'), include_directories : remix_api_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_remix_api_discovery', exe, env: test_env)
 tests += exe
 
 alias_target('unit_tests', tests)

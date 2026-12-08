@@ -25,8 +25,9 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `0` |
+| `REMIXAPI_VERSION_MINOR` | `1` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
+| `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` | `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` |
 | `REMIX_WINAPI_MAX_PATH` | `MAX_PATH` |
@@ -47,6 +48,14 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_HOST_SETTING_FLAG_USER_MENU` | `0x4u` |
 | `REMIXAPI_COLOR_GRADE_VERSION` | `1u` |
 | `REMIXAPI_EXTERNAL_FRAME_VERSION` | `1u` |
+| `REMIXAPI_FUNCTION_CREATE_MATERIAL` | `1u` |
+| `REMIXAPI_FUNCTION_CREATE_MESH` | `2u` |
+| `REMIXAPI_FUNCTION_SETUP_CAMERA` | `3u` |
+| `REMIXAPI_FUNCTION_DRAW_INSTANCE` | `4u` |
+| `REMIXAPI_FUNCTION_CREATE_LIGHT` | `5u` |
+| `REMIXAPI_FUNCTION_CREATE_TEXTURE` | `6u` |
+| `REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION` | `7u` |
+| `REMIXAPI_FUNCTION_RETAINED_INSTANCE` | `8u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -123,7 +132,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT` | `31` |  |
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT` | `32` |  |
 | `REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT` | `33` |  |
-| `REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT` | `0x4E560001` | Remix Plus struct types live from 0x4E560000 on, a range upstream never uses, so a new upstream sType cannot collide with them. |
+| `REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT` | `0x4E560001` | Remix Plus struct types live from 0x4E560000 on, a range upstream never uses, so a new upstream sType cannot collide with them. 0x4E560001 to 0x4E5600FF hold the extensions from before 1.1. 0x4E560100 to 0x4E560FFF are for structs that the bridge serializes field by field. 0x4E561000 to 0x4E561FFF are for flat structs, which hold no pointers and cross the bridge as bytes. See docs/api-vnext-design.md, sections 3.3 (R6) and 3.5. |
 | `REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT` | `0x4E560002` |  |
 | `REMIXAPI_STRUCT_TYPE_EXTERNAL_FRAME_EXT` | `0x4E560003` |  |
 | `REMIXAPI_STRUCT_TYPE_COLOR_GRADE_EXT` | `0x4E560004` |  |
@@ -159,7 +168,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_ERROR_CODE_HRESULT_VK_CREATE_INSTANCE_FAIL` | `0x88960004` |  |
 | `REMIXAPI_ERROR_CODE_HRESULT_VK_CREATE_DEVICE_FAIL` | `0x88960005` |  |
 | `REMIXAPI_ERROR_CODE_HRESULT_GRAPHICS_QUEUE_FAMILY_MISSING` | `0x88960006` |  |
-| `REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE` | `0x4E560001` | Remix Plus error codes live from 0x4E560000 on, like the Remix Plus struct types. The device or the current output does not support the requested feature. |
+| `REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE` | `0x4E560001` | Remix Plus error codes live from 0x4E560000 on, like the Remix Plus struct types. They are returned only by functions added with them, never by older functions. The device or the current output does not support the requested feature. |
 | `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` | `0x4E560002` | The output buffer is too small. The call reports the size it needs. |
 
 ### `remixapi_DetailLayerWeightFlagBits`
@@ -1236,6 +1245,17 @@ not included.
 | `uint64_t` | `driverBudgetBytes` |  |
 | `uint32_t` | `forkTextureCacheCount` | Size of the runtime RtxTextureManager's SparseUniqueCache. Grows with both D3D9-native and plugin-created textures tracked by Remix. If this climbs while plugin's own texture count is stable, the growth is in runtime streaming/native textures, not plugin uploads. |
 
+### `remixapi_IgnoredStruct`
+
+One (function, sType) pair that was skipped, with how often.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `function` | REMIXAPI_FUNCTION_* |
+| `remixapi_StructType` | `sType` |  |
+| `uint32_t` | `count` |  |
+| `uint32_t` | `droppedByBridge` | 1 when the bridge client dropped the struct, 0 when the runtime skipped it. |
+
 ### `remixapi_RetainedInstanceUpdate`
 
 | Type | Field | Notes |
@@ -1919,6 +1939,26 @@ Parameters:
 
 - `remixapi_VramStats* out_stats`
 
+### `PFN_remixapi_QueryStructSupport`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint32_t function`
+- `remixapi_StructType sType`
+- `uint32_t* out_revision`
+
+### `PFN_remixapi_TakeIgnoredStructs`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_IgnoredStruct* out_entries`
+- `uint32_t capacity`
+- `uint32_t* out_count`
+
 ---
 
 ## `remixapi_Interface` table
@@ -1927,8 +1967,9 @@ The function-pointer table that `remixapi_InitializeLibrary` fills out. Each fie
 
 ### `remixapi_Interface`
 
-NOTE: If adding a new function, append it at the END of the struct.
-Reordering or inserting in the middle breaks backwards compatibility.
+NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
+Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
+that existed at its own version, and the runtime writes only that prefix.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |
@@ -1971,3 +2012,5 @@ Reordering or inserting in the middle breaks backwards compatibility.
 | `PFN_remixapi_GetVramStats` | `GetVramStats` |  |
 | `PFN_remixapi_RequestTextureVramFree` | `RequestTextureVramFree` |  |
 | `PFN_remixapi_GetGameValue` | `GetGameValue` |  |
+| `PFN_remixapi_QueryStructSupport` | `QueryStructSupport` | Added in 1.1. The runtime writes them only for callers that pass 1.1 or later. |
+| `PFN_remixapi_TakeIgnoredStructs` | `TakeIgnoredStructs` |  |

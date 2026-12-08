@@ -39,6 +39,9 @@ namespace {
 
 uint64_t g_appRemixApiVersion = 0;
 
+// Chained structs that this client dropped instead of forwarding (remixapi_TakeIgnoredStructs).
+remixapi_discovery::IgnoredStructLog g_ignoredStructs;
+
 bool isRemixApiVersionCompatible(uint64_t appVersion) {
   constexpr uint64_t kCompiledVersion = REMIXAPI_VERSION_MAKE(
     REMIXAPI_VERSION_MAJOR,
@@ -191,6 +194,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
         default:
         {
           Logger::warn("[remixapi_CreateMaterial] Unknown sType. Skipping.");
+          g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_MATERIAL, getSType(pNext), true);
           break;
         }
       }
@@ -230,6 +234,11 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
       !info->data || info->dataSize == 0 || info->dataSize > 0xFFFFFFFFull) {
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
+
+  // The texture command carries no extension structs.
+  remixapi_discovery::forEachChained(info->pNext, [](remixapi_StructType sType) {
+    g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, true);
+  });
 
   TextureHandle newHandle;
   {
@@ -286,6 +295,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
         default:
         {
           Logger::warn("[remixapi_CreateMesh] Unknown sType. Skipping.");
+          g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_MESH, getSType(pNext), true);
           break;
         }
       }
@@ -365,6 +375,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
         default:
         {
           Logger::warn("[remixapi_DrawInstance] Unknown sType. Skipping.");
+          g_ignoredStructs.note(REMIXAPI_FUNCTION_DRAW_INSTANCE, getSType(pNext), true);
           break;
         }
       }
@@ -375,8 +386,9 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
 }
 
 // Sends a light description as CreateLight and UpdateLightDefinition take it: the LightInfo, then each forwarded
-// extension after a true Bool, then a false Bool. caller names the API function in the log.
-static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, const char* caller) {
+// extension after a true Bool, then a false Bool. caller names the API function in the log, and function
+// (REMIXAPI_FUNCTION_*) is the one an unknown extension is noted for.
+static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, const char* caller, uint32_t function) {
   serializeAndSend<serialize::LightInfo>(c, info);
   
   // For each valid pNext, we will send a true-valued bool to indicate that
@@ -446,6 +458,7 @@ static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, cons
       default:
       {
         Logger::warn(std::string("[") + caller + "] Unknown sType. Skipping.");
+        g_ignoredStructs.note(function, getSType(infoItr), true);
         break;
       }
     }
@@ -464,7 +477,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateLight(
   {
     ClientMessage c(Commands::RemixApi_CreateLight);
 
-    sendLightInfo(c, *info, "remixapi_CreateLight");
+    sendLightInfo(c, *info, "remixapi_CreateLight", REMIXAPI_FUNCTION_CREATE_LIGHT);
     sendHandle(c, newHandle);
   }
 
@@ -509,6 +522,31 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, con
     send(c, var);
     send(c, value);
   }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+// The server runs the runtime of the same build, so the client answers from its own tables without a round trip.
+remixapi_ErrorCode REMIXAPI_CALL bridge_QueryStructSupport(
+  uint32_t            function,
+  remixapi_StructType sType,
+  uint32_t*           out_revision) {
+  static_assert(std::is_same_v<decltype(&bridge_QueryStructSupport), PFN_remixapi_QueryStructSupport>);
+  if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_revision = remixapi_discovery::bridgeStructRevision(function, sType);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_TakeIgnoredStructs(
+  remixapi_IgnoredStruct* out_entries,
+  uint32_t                capacity,
+  uint32_t*               out_count) {
+  static_assert(std::is_same_v<decltype(&bridge_TakeIgnoredStructs), PFN_remixapi_TakeIgnoredStructs>);
+  if (!out_count) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_count = g_ignoredStructs.take(out_entries, capacity);
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
@@ -588,6 +626,8 @@ extern "C" {
       interf.UpdateLightDefinition        = remixapi_UpdateLightDefinition;
       interf.SetGameValue                 = remixapi_SetGameValue;
       interf.GetGameValue                 = remixapi_GetGameValue;
+      interf.QueryStructSupport           = bridge_QueryStructSupport;
+      interf.TakeIgnoredStructs           = bridge_TakeIgnoredStructs;
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
       // interf.dxvk_GetVkImage = remixapi_dxvk_GetVkImage;
       // interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;
@@ -665,7 +705,7 @@ extern "C" {
     }
     {
       ClientMessage c(Commands::RemixApi_UpdateLightDefinition);
-      sendLightInfo(c, *info, "remixapi_UpdateLightDefinition");
+      sendLightInfo(c, *info, "remixapi_UpdateLightDefinition", REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION);
       sendHandle(c, lightHandle);
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;

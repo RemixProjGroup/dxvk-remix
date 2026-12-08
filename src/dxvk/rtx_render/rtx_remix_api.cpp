@@ -52,6 +52,7 @@
 #include "../dxvk_util.h"
 
 #include "../../util/util_math.h"
+#include "../../util/util_remix_api_discovery.h"
 #include "../../util/util_remix_api_version.h"
 #include "../../util/util_vector.h"
 #include "../../util/util_string.h"
@@ -140,6 +141,8 @@ namespace {
   // registerImportedView and drained when the game destroys the texture (remixHostImportDetachReleased).
   std::unordered_map<const dxvk::DxvkImage*, std::vector<uint64_t>> s_importedImageHashes;
   uint64_t s_apiVersion{ 0 };
+  // Chained structs that the API functions skipped (remixapi_TakeIgnoredStructs).
+  remixapi_discovery::IgnoredStructLog s_ignoredStructs;
   std::unique_ptr<dxvk::RemixApiDevice> s_dxvkDevice;
   // Lock order invariant:
   //   s_mutex is taken BEFORE the host device lock (RemixApiDevice::LockDevice). Every emit takes the device lock,
@@ -1466,6 +1469,7 @@ namespace {
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_MATERIAL, info->pNext);
     static_assert(sizeof(remixapi_MaterialHandle) == sizeof(info->hash));
     auto handle = reinterpret_cast<remixapi_MaterialHandle>(info->hash);
     if (!handle) {
@@ -1568,6 +1572,7 @@ namespace {
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_MESH, info->pNext);
     static_assert(sizeof(remixapi_MeshHandle) == sizeof(info->hash));
     auto handle = reinterpret_cast<remixapi_MeshHandle>(info->hash);
     if (!handle) {
@@ -1944,6 +1949,7 @@ namespace {
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_MESH, info->pNext);
     static_assert(sizeof(remixapi_MeshHandle) == sizeof(info->hash));
     auto handle = reinterpret_cast<remixapi_MeshHandle>(info->hash);
     if (!handle) {
@@ -2080,6 +2086,7 @@ namespace {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_CAMERA_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_SETUP_CAMERA, info->pNext);
     std::lock_guard lock { s_mutex };
     // ensure that near plane is not modified, to keep the projection matrix
     // exactly as the client provided, so depth buffers would have expected results,
@@ -2169,6 +2176,7 @@ namespace {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_DRAW_INSTANCE, info->pNext);
     const dxvk::SceneInput unreadable = checkInstanceInfo(*info);
     if (unreadable != dxvk::SceneInput::Count) {
       countInput(unreadable);
@@ -2201,6 +2209,7 @@ namespace {
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_LIGHT_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_LIGHT, info->pNext);
     static_assert(sizeof(remixapi_LightHandle) == sizeof(info->hash));
     auto handle = reinterpret_cast<remixapi_LightHandle>(info->hash);
     if (!handle) {
@@ -2286,6 +2295,7 @@ namespace {
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_LIGHT_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_LIGHT, info->pNext);
     static_assert(sizeof(remixapi_LightHandle) == sizeof(info->hash));
     auto handle = reinterpret_cast<remixapi_LightHandle>(info->hash);
     if (!handle) {
@@ -2511,6 +2521,9 @@ namespace {
     REMIX_FORK_RECORD(CreateTexture, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateTexture, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (info && info->sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO) {
+      s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_TEXTURE, info->pNext);
+    }
     return dxvk::fork_hooks::createTexture(remixDevice, s_mutex, info, out_handle);
   }
 
@@ -3062,6 +3075,9 @@ namespace {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
     }
+    for (uint32_t i = 0; i < count; ++i) {
+      s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_RETAINED_INSTANCE, infos[i].pNext);
+    }
     // A batched CreateMesh must be registered before an instance names it.
     flushPendingMeshes(remixDevice);
     std::vector<dxvk::frontend::PreparedInstance> states(count);
@@ -3226,6 +3242,7 @@ extern "C"
     if (!handle || !info) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, info->pNext);
     // An update can create-or-replace an external light, so treat it as
     // external-light usage for the persistent re-instancing gate.
     s_externalLightApiUsed.store(true, std::memory_order_relaxed);
@@ -3356,6 +3373,7 @@ extern "C"
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO || !info->mesh || !handle) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_RETAINED_INSTANCE, info->pNext);
     const dxvk::SceneInput unreadable = checkInstanceInfo(*info);
     if (unreadable != dxvk::SceneInput::Count) {
       countInput(unreadable);
@@ -3825,6 +3843,24 @@ extern "C"
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_QueryStructSupport(
+      uint32_t function, remixapi_StructType sType, uint32_t* out_revision) {
+    if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    *out_revision = remixapi_discovery::runtimeStructRevision(function, sType);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_TakeIgnoredStructs(
+      remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count) {
+    if (!out_count) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    *out_count = s_ignoredStructs.take(out_entries, capacity);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(const remixapi_InitializeLibraryInfo* info,
                                                                        remixapi_Interface* out_result) {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO) {
@@ -3873,12 +3909,14 @@ extern "C"
       interf.GetVramStats = remixapi_GetVramStats;
       interf.RequestTextureVramFree = remixapi_RequestTextureVramFree;
       interf.GetGameValue = remixapi_GetGameValue;
+      interf.QueryStructSupport = remixapi_QueryStructSupport;
+      interf.TakeIgnoredStructs = remixapi_TakeIgnoredStructs;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 328, "Add/remove function registration");
+    static_assert(sizeof(interf) == 344, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));

@@ -204,6 +204,9 @@ namespace remix {
     Result< void >                    SetConfigVariable(const char* key, const char* value);
     Result< void >                    SetGameValue(const char* key, const char* value);
     remixapi_ErrorCode                GetGameValue(const char* key, char* out_buffer, uint32_t in_buffer_size, uint32_t* out_actual_size);
+    // Added in 1.1. Both return REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have them.
+    Result< uint32_t >                QueryStructSupport(uint32_t function, remixapi_StructType sType);
+    remixapi_ErrorCode                TakeIgnoredStructs(remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count);
     Result< void >                    AddTextureHash(const char* textureCategory, const char* textureHash);
     Result< void >                    RemoveTextureHash(const char* textureCategory, const char* textureHash);
 
@@ -249,7 +252,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 328,
+      static_assert(sizeof(remixapi_Interface) == 344,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -307,6 +310,26 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.GetGameValue(key, out_buffer, in_buffer_size, out_actual_size);
+  }
+
+  inline Result< uint32_t > Interface::QueryStructSupport(uint32_t function, remixapi_StructType sType) {
+    if (!m_CInterface.QueryStructSupport) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    uint32_t revision = 0;
+    remixapi_ErrorCode status = m_CInterface.QueryStructSupport(function, sType, &revision);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return revision;
+  }
+
+  inline remixapi_ErrorCode Interface::TakeIgnoredStructs(remixapi_IgnoredStruct* out_entries, uint32_t capacity,
+                                                          uint32_t* out_count) {
+    if (!m_CInterface.TakeIgnoredStructs) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.TakeIgnoredStructs(out_entries, capacity, out_count);
   }
 
   inline Result< void > Interface::AddTextureHash(const char* textureCategory, const char* textureHash) {

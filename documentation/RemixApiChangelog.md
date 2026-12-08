@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-11-07: version 1.1.0, struct discovery. Two slots appended to
+  `remixapi_Interface`, handed only to callers that pass 1.1 or later:
+  `QueryStructSupport` (whether a function reads a chained sType, also through
+  the bridge) and `TakeIgnoredStructs` (the chained structs that the functions
+  skipped, with counts, including the bridge client's drops). New
+  `REMIXAPI_FUNCTION_*` values and `remixapi_IgnoredStruct`.
+  `REMIXAPI_VERSION_BASELINE` (1.0.0) and the inline loader
+  `remixapi_lib_loadRemixDllAndInitializeMinVersion`, which retries with a
+  minimum version on an older runtime. The C++ wrapper gains
+  `QueryStructSupport` and `TakeIgnoredStructs`. The header states the sType
+  and error-code ranges reserved for later additions. Skipping of unknown
+  structs on existing calls is unchanged. See `docs/api-vnext-design.md`.
 - 2026-12-08: `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`
   (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT`, `0x4E56000D`) chains next to
   `remixapi_MaterialInfoOpaqueEXT`. With `skyLitParticle` true, a particle drawn with the material also takes the sky

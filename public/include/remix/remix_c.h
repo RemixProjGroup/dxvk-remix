@@ -63,10 +63,15 @@
 // structs are the same as 1.0's, and rejects every other 0.x caller.
 // Bump MINOR for additions (new structs, exports or appended table entries) and
 // MAJOR for any change to an existing layout. PATCH does not affect the check.
-// See docs/RemixApi-Migration.md, "Version and compatibility".
+// The runtime writes only the part of remixapi_Interface that the caller's
+// version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 0
+#define REMIXAPI_VERSION_MINOR 1
 #define REMIXAPI_VERSION_PATCH 0
+
+// The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
+// and gets the 1.0 interface, without the slots added later (remixapi_lib_loadRemixDllAndInitializeMinVersion).
+#define REMIXAPI_VERSION_BASELINE REMIXAPI_VERSION_MAKE(1, 0, 0)
 
 
 // External
@@ -148,6 +153,10 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT         = 33,
     // Remix Plus struct types live from 0x4E560000 on, a range upstream never uses, so a new upstream
     // sType cannot collide with them.
+    // 0x4E560001 to 0x4E5600FF hold the extensions from before 1.1.
+    // 0x4E560100 to 0x4E560FFF are for structs that the bridge serializes field by field.
+    // 0x4E561000 to 0x4E561FFF are for flat structs, which hold no pointers and cross the bridge as bytes.
+    // See docs/api-vnext-design.md, sections 3.3 (R6) and 3.5.
     REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT         = 0x4E560001,
     REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT                        = 0x4E560002,
     REMIXAPI_STRUCT_TYPE_EXTERNAL_FRAME_EXT                   = 0x4E560003,
@@ -195,6 +204,7 @@ extern "C" {
     REMIXAPI_ERROR_CODE_HRESULT_VK_CREATE_DEVICE_FAIL         = 0x88960005,
     REMIXAPI_ERROR_CODE_HRESULT_GRAPHICS_QUEUE_FAMILY_MISSING = 0x88960006,
     // Remix Plus error codes live from 0x4E560000 on, like the Remix Plus struct types.
+    // They are returned only by functions added with them, never by older functions.
     // The device or the current output does not support the requested feature.
     REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE                   = 0x4E560001,
     // The output buffer is too small. The call reports the size it needs.
@@ -1660,8 +1670,61 @@ extern "C" {
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_GetVramStats)(
     remixapi_VramStats* out_stats);
 
-  // NOTE: If adding a new function, append it at the END of the struct.
-  //       Reordering or inserting in the middle breaks backwards compatibility.
+  // Functions whose info structs take a pNext chain, for QueryStructSupport and TakeIgnoredStructs.
+  // Values are stable and only appended.
+  #define REMIXAPI_FUNCTION_CREATE_MATERIAL         1u
+  // CreateMesh and CreateMeshBatched.
+  #define REMIXAPI_FUNCTION_CREATE_MESH             2u
+  #define REMIXAPI_FUNCTION_SETUP_CAMERA            3u
+  #define REMIXAPI_FUNCTION_DRAW_INSTANCE           4u
+  // CreateLight and CreateLightBatched.
+  #define REMIXAPI_FUNCTION_CREATE_LIGHT            5u
+  #define REMIXAPI_FUNCTION_CREATE_TEXTURE          6u
+  #define REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION 7u
+  // CreateRetainedInstance, CreateRetainedInstances and UpdateRetainedInstance.
+  #define REMIXAPI_FUNCTION_RETAINED_INSTANCE       8u
+
+  // Writes the revision of a struct type that the function reads when it is chained, or 0 when the function
+  // would skip it. The function's own root struct (e.g. MATERIAL_INFO for CreateMaterial) reports 1.
+  // Through the bridge, the answer is the server runtime's, and 0 when the bridge drops the struct or does
+  // not forward the function. An unknown function returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS.
+  // Any thread. Added in 1.1.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_QueryStructSupport)(
+    uint32_t            function,
+    remixapi_StructType sType,
+    uint32_t*           out_revision);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_QueryStructSupport(
+    uint32_t            function,
+    remixapi_StructType sType,
+    uint32_t*           out_revision);
+
+  // One (function, sType) pair that was skipped, with how often.
+  typedef struct remixapi_IgnoredStruct {
+    uint32_t            function;         // REMIXAPI_FUNCTION_*
+    remixapi_StructType sType;
+    uint32_t            count;
+    // 1 when the bridge client dropped the struct, 0 when the runtime skipped it.
+    uint32_t            droppedByBridge;
+  } remixapi_IgnoredStruct;
+
+  // Reports the chained structs that the REMIXAPI_FUNCTION_* functions skipped since the last call.
+  // Skipping itself is unchanged; this only reports it. Writes up to capacity entries, removes them from
+  // the log and sets out_count to the number written. With out_entries null, sets out_count to the number of
+  // entries waiting and removes nothing. The log keeps up to 64 distinct pairs between calls.
+  // Through the bridge, the entries are the bridge client's own drops.
+  // Any thread. Added in 1.1.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_TakeIgnoredStructs)(
+    remixapi_IgnoredStruct* out_entries,
+    uint32_t                capacity,
+    uint32_t*               out_count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_TakeIgnoredStructs(
+    remixapi_IgnoredStruct* out_entries,
+    uint32_t                capacity,
+    uint32_t*               out_count);
+
+  // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
+  //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
+  //       that existed at its own version, and the runtime writes only that prefix.
   typedef struct remixapi_Interface {
     PFN_remixapi_Shutdown           Shutdown;
     PFN_remixapi_CreateMaterial     CreateMaterial;
@@ -1720,6 +1783,10 @@ extern "C" {
     PFN_remixapi_GetVramStats               GetVramStats;
     PFN_remixapi_RequestTextureVramFree     RequestTextureVramFree;
     PFN_remixapi_GetGameValue               GetGameValue;
+
+    // Added in 1.1. The runtime writes them only for callers that pass 1.1 or later.
+    PFN_remixapi_QueryStructSupport         QueryStructSupport;
+    PFN_remixapi_TakeIgnoredStructs         TakeIgnoredStructs;
   } remixapi_Interface;
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(
@@ -1731,15 +1798,13 @@ extern "C" {
     remixapi_Interface*                   out_result);
 
 #ifndef REMIX_WINAPI_NO_LIBRARY_LOADER
-  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDllAndInitialize(
-    const wchar_t*      remixD3D9DllPath,
-    remixapi_Interface* out_remixInterface,
-    remixapi_HMODULE*   out_remixDll
+  // Loads the Remix runtime DLL and finds remixapi_InitializeLibrary in it, for the loaders below.
+  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDll(
+    const wchar_t*                  remixD3D9DllPath,
+    remixapi_HMODULE*               out_remixDll,
+    PFN_remixapi_InitializeLibrary* out_initializeLibrary
   ) {
     if (remixD3D9DllPath == NULL || remixD3D9DllPath[0] == '\0') {
-      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-    }
-    if (out_remixInterface == NULL || out_remixDll == NULL) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
@@ -1861,23 +1926,99 @@ extern "C" {
       return REMIXAPI_ERROR_CODE_GET_PROC_ADDRESS_FAILURE;
     }
 
+    *out_remixDll = remixDll;
+    *out_initializeLibrary = pfn_InitializeLibrary;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // Initializes the library with the given version. out_remixInterface is written only on success,
+  // and the slots that the version does not know are null.
+  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_initializeWithVersion(
+    PFN_remixapi_InitializeLibrary pfn_InitializeLibrary,
+    uint64_t                       version,
+    remixapi_Interface*            out_remixInterface
+  ) {
     remixapi_InitializeLibraryInfo info = { (remixapi_StructType)0 };
     {
       info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
-      info.version = REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR,
-                                           REMIXAPI_VERSION_MINOR,
-                                           REMIXAPI_VERSION_PATCH);
+      info.version = version;
     }
     remixapi_Interface remixInterface = { 0 };
 
     remixapi_ErrorCode status = pfn_InitializeLibrary(&info, &remixInterface);
+    if (status == REMIXAPI_ERROR_CODE_SUCCESS) {
+      *out_remixInterface = remixInterface;
+    }
+    return status;
+  }
+
+  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDllAndInitialize(
+    const wchar_t*      remixD3D9DllPath,
+    remixapi_Interface* out_remixInterface,
+    remixapi_HMODULE*   out_remixDll
+  ) {
+    if (out_remixInterface == NULL || out_remixDll == NULL) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    remixapi_HMODULE remixDll = NULL;
+    PFN_remixapi_InitializeLibrary pfn_InitializeLibrary = NULL;
+    remixapi_ErrorCode status = remixapi_lib_loadRemixDll(remixD3D9DllPath, &remixDll, &pfn_InitializeLibrary);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+
+    status = remixapi_lib_initializeWithVersion(pfn_InitializeLibrary,
+                                                REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR,
+                                                                      REMIXAPI_VERSION_MINOR,
+                                                                      REMIXAPI_VERSION_PATCH),
+                                                out_remixInterface);
     if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
       FreeLibrary(remixDll);
       return status;
     }
 
-    *out_remixInterface = remixInterface;
     *out_remixDll = remixDll;
+    return status;
+  }
+
+  // Like remixapi_lib_loadRemixDllAndInitialize, but when the runtime rejects the header's version with
+  // REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION, it initializes again with minVersion.
+  // Pass REMIXAPI_VERSION_BASELINE to load on every 1.x runtime. The slots that the accepted version does not know
+  // stay null, so check each newer slot before calling it. out_version, when not null, receives the accepted version.
+  inline remixapi_ErrorCode REMIXAPI_CALL remixapi_lib_loadRemixDllAndInitializeMinVersion(
+    const wchar_t*      remixD3D9DllPath,
+    uint64_t            minVersion,
+    remixapi_Interface* out_remixInterface,
+    remixapi_HMODULE*   out_remixDll,
+    uint64_t*           out_version
+  ) {
+    if (out_remixInterface == NULL || out_remixDll == NULL) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    remixapi_HMODULE remixDll = NULL;
+    PFN_remixapi_InitializeLibrary pfn_InitializeLibrary = NULL;
+    remixapi_ErrorCode status = remixapi_lib_loadRemixDll(remixD3D9DllPath, &remixDll, &pfn_InitializeLibrary);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+
+    uint64_t version = REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH);
+    status = remixapi_lib_initializeWithVersion(pfn_InitializeLibrary, version, out_remixInterface);
+    if (status == REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION && minVersion < version) {
+      version = minVersion;
+      status = remixapi_lib_initializeWithVersion(pfn_InitializeLibrary, version, out_remixInterface);
+    }
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      FreeLibrary(remixDll);
+      return status;
+    }
+
+    *out_remixDll = remixDll;
+    if (out_version != NULL) {
+      *out_version = version;
+    }
     return status;
   }
 
