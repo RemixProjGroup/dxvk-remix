@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### D3D9 textures in the memory diagnostics
+D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. Only the log line reads these counters.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Fix: crashes at fullscreen start, window close, query polling and failed swap chain recreation
 - **Window hook.** The hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
 - **Query polling.** Polling a query with `D3DGETDATA_FLUSH` takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
