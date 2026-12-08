@@ -48,7 +48,11 @@ args = parser.parse_args()
 # Set to True to generate Slang repro file when compiling shaders
 generateSlangRepro = False
 
-includePaths = ' '.join([f'-I{path}' for path in args.includes])
+# Quotes a path for the shell, so that paths with spaces stay one argument.
+def q(path):
+    return f'"{path}"'
+
+includePaths = ' '.join([f'-I{q(path)}' for path in args.includes])
 slangDll = os.path.join(os.path.dirname(args.slangc), 'slang.dll')
 if not os.path.exists(slangDll):
     slangDll = os.path.join(os.path.dirname(__file__), '..', 'external', 'slang', 'slang.dll')
@@ -187,7 +191,7 @@ class Task:
 
             duration = time.time() - timeStart
 
-            commandName = os.path.basename(command.split(' ')[0])
+            commandName = os.path.basename(command.split('" ')[0].strip('"')) if command.startswith('"') else os.path.basename(command.split(' ')[0])
             printFromThread(f'[{duration:5.2f}s] {commandName}: {self.getName()}')
             if not self.fromCache:
                 taskTimes[self.getName()] = taskTimes.get(self.getName(), 0.0) + duration
@@ -500,8 +504,8 @@ def createGlslangTask(inputFile):
     task = createBasicTask(inputFile, destFile, destFile, depFile)
     variableName = '' if args.binary else f'--vn {shaderName}'
 
-    command = f'{args.glslang} {glslangFlags} {includePaths} -V {variableName} -o {destFile} ' \
-            + f'--depfile {depFile} {inputFile}'
+    command = f'{q(args.glslang)} {glslangFlags} {includePaths} -V {variableName} -o {q(destFile)} ' \
+            + f'--depfile {q(depFile)} {q(inputFile)}'
     task.commands = [command]
     return task
 
@@ -529,8 +533,8 @@ def createSlangTask(inputFile, variantSpec):
     if variantName != inputName:
         task.customName = f'{os.path.basename(inputFile)} ({variantName})'
 
-    command1 = f'{args.slangc} -entry main -target spirv -zero-initialize -emit-spirv-directly -verbose-paths {includePaths} ' \
-            + f'-depfile {depFile} {inputFile} -D__SLANG__ {variantDefines} ' \
+    command1 = f'{q(args.slangc)} -entry main -target spirv -zero-initialize -emit-spirv-directly -verbose-paths {includePaths} ' \
+            + f'-depfile {q(depFile)} {q(inputFile)} -D__SLANG__ {variantDefines} ' \
             + f'-matrix-layout-column-major ' \
             + f'-Wno-30081 '
 
@@ -543,15 +547,15 @@ def createSlangTask(inputFile, variantSpec):
 
     if generateSlangRepro:
       reproFile = os.path.join(args.output, variantName + ".slangRepro")
-      command1 += f'-dump-repro {reproFile}'
+      command1 += f'-dump-repro {q(reproFile)} '
 
-    command1 += f'-o {slangOutputFile}'
+    command1 += f'-o {q(slangOutputFile)}'
 
     compileCommands = [command1]
     task.cacheTarget = slangOutputFile
     if args.spirvopt:
-        compileCommands.append(f'{args.spirvopt} {spirvOptFlags} {slangOutputFile} -o {destFile}')
-        compileCommands.append(f'{args.spirvval} {spirvValFlags} {destFile}')
+        compileCommands.append(f'{q(args.spirvopt)} {spirvOptFlags} {q(slangOutputFile)} -o {q(destFile)}')
+        compileCommands.append(f'{q(args.spirvval)} {spirvValFlags} {q(destFile)}')
 
     # -binary switch just writes the SPV binary. With -object the headers are written for all variants at the end.
     if args.binary or args.object:
@@ -563,7 +567,7 @@ def createSlangTask(inputFile, variantSpec):
         # Command to convert SPV into c array header
         script_dir = os.path.dirname(os.path.realpath(__file__))
         shader_xxd = os.path.join(script_dir, 'shader_xxd.py')
-        command2 = f'"{sys.executable}" {shader_xxd} -i {destFile} -o {headerFile}'
+        command2 = f'{q(sys.executable)} {q(shader_xxd)} -i {q(destFile)} -o {q(headerFile)}'
 
         task.commands = compileCommands + [command2]
         task.headerCommand = command2
