@@ -366,7 +366,9 @@ call, so they can live on the stack.
 
 Units and axes come from the runtime's options, not from the API: with the default `rtx.sceneScale` of 1, one unit is
 one centimeter, so the example's cube is one meter wide. `rtx.zUp` (default off, so +Y is up) and
-`rtx.leftHandedCoordinateSystem` describe your world. Set them in `rtx.conf` to match your engine.
+`rtx.leftHandedCoordinateSystem` describe your world. Set them in `rtx.conf` to match your engine. From 1.4 the
+v-next calls can also take your engine's own axes, units and matrix layout (section 4, "Instances by id, conventions
+and instance streams").
 
 `CreateMesh` drops a surface it cannot build (no vertices, or a null array with a count) and returns
 `INVALID_ARGUMENTS` when no surface is left. It fixes what it can: a non-finite position becomes 0 and an index past
@@ -675,6 +677,95 @@ Things to know:
 - The runtime takes the last weight as 1 minus the others, so weights must sum to 1.
 - An updatable mesh keeps its buffers alive until `DestroyMesh`, even after `ReleaseBuffer`.
 
+### Instances by id, conventions and instance streams (1.4)
+
+From 1.4 the scene can hold instances under your own ids, with the engine's own object identity, and you change
+only what changed. [RemixApi.md](../docs/RemixApi.md#scene-conventions-and-instances-by-id-14) has the full rules.
+Check the four slots for null first. They stay null through the bridge.
+
+**Declare your conventions once.** Before the first `CreateMeshFromBuffers` or `DescribeInstances`, tell the runtime
+how your data is laid out instead of converting it:
+
+```c
+remixapi_SceneConventionsInfo conventions = { 0 };
+conventions.sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+conventions.flags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD;
+conventions.matrixLayout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4;  // D3D-style matrices, as the engine keeps them
+conventions.uvOrigin = REMIXAPI_UV_ORIGIN_TOP_LEFT;
+conventions.zUp = 1;                                              // a Z-up, left-handed world in centimeters
+conventions.leftHanded = 1;
+conventions.unitsPerMeter = 100.0f;
+check(g_remix.SetSceneConventions(&conventions), "SetSceneConventions");
+```
+
+The declaration covers only content you make with the v-next calls: buffer meshes get the front face and texture
+origin, instances by id the matrix layout and the world conversion. Everything else keeps its meaning: `CreateMesh`,
+`DrawInstance`, the retained instance calls, lights, and the camera, which you still send in the runtime's world
+(`rtx.zUp`, `rtx.leftHandedCoordinateSystem`, `rtx.sceneScale`). Mods and captures made for your current content
+keep matching. The world conversion is computed from those options when the call runs, so set them in `rtx.conf`.
+
+**Instances by id.** Pick an id per instance (a pointer or handle of the engine is a good choice) and describe it:
+
+```c
+remixapi_ObjectIdentityEXT identity = { 0 };
+identity.sType = REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT;
+identity.bodySize = sizeof(identity) - offsetof(remixapi_ObjectIdentityEXT, bodySize);
+identity.revision = 1;
+identity.engineObject = (uint64_t) engineRef->objectId;         // the engine's own stable id
+identity.generation = engineRef->reuseCount;                    // bumped when the engine reuses that id
+
+remixapi_InstanceDescInfo desc = { 0 };
+desc.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+desc.pNext = &identity;
+desc.id = (uint64_t) engineRef;
+desc.mesh = meshOf(engineRef);
+memcpy(desc.transform, engineRef->worldMatrix, 16 * sizeof(float));  // in the declared layout
+check(g_remix.DescribeInstances(&desc, 1), "DescribeInstances");
+```
+
+Then send only the parts that change, many instances in one call:
+
+```c
+remixapi_InstanceUpdate move = { 0 };
+move.id = (uint64_t) engineRef;
+move.flags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM | REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+memcpy(move.transform, engineRef->worldMatrix, 16 * sizeof(float));
+move.visible = engineRef->shown;
+g_remix.UpdateInstances(&move, 1);
+pfnDrawRetained(NULL);                 // the named export, as for retained instances
+```
+
+Transform and visibility change the instance in place. Material, texture transform and category changes rebuild it
+from the description the runtime keeps, and that keeps its history too. A describe of a live id replaces its
+description and keeps its history. When the engine puts another object under the same id, bump `generation`: the
+runtime starts a new instance without history, unless you set `REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY`
+because the new object continues the old one (a door swapped for its open model, a LOD change). `DestroyInstances`
+and a new describe of the same id may come in one frame. You no longer keep a mirror of the scene, a park queue or
+content hashes for identity.
+
+**Instance streams.** For foliage, debris and other many-copy content, chain `remixapi_InstanceStreamEXT` on the
+description and point it at the engine's own placement buffer, in the declared matrix layout or as position,
+quaternion and scale:
+
+```c
+remixapi_InstanceStreamEXT stream = { 0 };
+stream.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT;
+stream.bodySize = sizeof(stream) - offsetof(remixapi_InstanceStreamEXT, bodySize);
+stream.revision = 1;
+stream.range.buffer = kGrassPlacements;                  // a CreateBufferFromData or CreateHostBuffer buffer
+stream.stride = sizeof(EnginePlacement);
+stream.count = placementCount;
+stream.layout = REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE;
+stream.positionOffset = offsetof(EnginePlacement, position);
+stream.rotationOffset = offsetof(EnginePlacement, rotation);
+stream.scaleOffset = offsetof(EnginePlacement, scale);
+desc.pNext = &stream;
+```
+
+The runtime reads the placements on your thread during the call. When the engine rewrites a host buffer, send
+`UpdateInstances` with `REMIXAPI_INSTANCE_UPDATE_STREAM` and the runtime reads it again. D3D11 buffers cannot be read
+on the CPU, so a stream comes from a data or host buffer. The copies render as `GpuInstancingEXT` copies do.
+
 ### Instances and categories
 
 `remixapi_InstanceInfo::categoryFlags` says what an instance is, so the renderer can treat it right. The common
@@ -819,6 +910,7 @@ frame is the object it saw last frame, and where it was. Everything you send car
 | :-- | :-- |
 | Mesh, material, texture, light | The `hash` you pass, which is also the handle |
 | Retained instance | Its handle, from create to destroy |
+| Instance by id (1.4) | Your id, plus the engine object and generation of `remixapi_ObjectIdentityEXT` |
 | Per-frame instance | Matched to last frame's draws by mesh, material override, categories, camera type and surface count, to the nearest one not yet matched |
 
 Keep identities stable and motion vectors and the denoiser's history follow. The rules:
@@ -984,6 +1076,11 @@ mesh.hash = meshHash;
 
 A mesh replacement is drawn in place of your mesh, at your instance's transform, and a material replacement shades
 your surfaces in place of your material. Asset keys are not forwarded through the bridge.
+
+From 1.4, a mesh made with `CreateMeshFromBuffers` is also found by its `assetName`: the runtime derives a key from the
+normalized path (lowercase, forward slashes) with XXH3-64 and looks it up after `key` and the aliases, so mod authors
+can name engine meshes by path. [RemixApi.md](../docs/RemixApi.md#asset-keys-remixapi_assetkeyext) gives the exact
+rule. Your hash keys still come first, so existing mods keep working.
 
 ---
 

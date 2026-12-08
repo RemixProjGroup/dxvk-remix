@@ -6,6 +6,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-11-07: version 1.4.0. Scene conventions, instances by id and instance
+  streams. Four slots appended to `remixapi_Interface`, handed only to callers
+  that pass 1.4 or later and null through the bridge: `SetSceneConventions`,
+  `DescribeInstances`, `UpdateInstances` and `DestroyInstances`, also exported
+  by name. New types `remixapi_SceneConventionsInfo`
+  (`REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO` = 0x4E560103),
+  `remixapi_InstanceDescInfo` (`REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO` =
+  0x4E560104), `remixapi_InstanceUpdate`, and the first flat structs,
+  `remixapi_ObjectIdentityEXT` (`REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT` =
+  0x4E561001) and `remixapi_InstanceStreamEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT` = 0x4E561002), both chained on
+  `remixapi_InstanceDescInfo`. New flags and values:
+  `REMIXAPI_SCENE_CONVENTIONS_FLAG_*`, `REMIXAPI_UV_ORIGIN_*`,
+  `REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY`,
+  `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN`, `REMIXAPI_INSTANCE_UPDATE_*` (0x10 is
+  reserved for a tint), `REMIXAPI_INSTANCE_STREAM_*`,
+  `REMIXAPI_MESH_FLAG_FRONT_FACE_CW`, and the functions
+  `REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS` and
+  `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES`. The conventions apply only to content
+  made through the v-next calls. The C++ wrapper gains the four calls. See
+  `docs/RemixApi.md`, "Scene conventions and instances by id", and
+  `docs/api-vnext-design.md`, sections 4.6, 4.7, 4.10 and 5.
+
+### Fixed
+- 2026-11-07: `Shutdown` no longer releases a game's own D3D9 device that a
+  plugin registered with `dxvk_RegisterD3D9Device`. It releases only the
+  reference registering took. Devices made through `Startup` or
+  `dxvk_CreateD3D9` are released as before. On the D3D9 host path, the
+  begin-scene callback fires on every frame, not only the first: the
+  device's own `Present` ends the frame.
+- 2026-11-07: the bridge sends skinned meshes. Its serializer read
+  `bonesPerVertex` times too many blend weights and indices per vertex, past
+  the end of the caller's arrays. `blendWeights_count` and
+  `blendIndices_count` are the totals, as `remix_c.h` defines them.
+- 2026-11-07: the bridge client's `CreateMesh` no longer loops forever when a
+  struct is chained on `remixapi_MeshInfo`. It skips the chained structs, as the
+  other functions do.
+
+### Changed
+- 2026-11-07: `CreateMeshFromBuffers` derives an asset key from
+  `remixapi_AssetKeyEXT::assetName` (normalized path, XXH3-64) and looks it up
+  after `key` and the aliases, and takes its default front face from
+  `SetSceneConventions`. Meshes without a declaration or a name behave as in
+  1.3. `CreateMesh` is unchanged. See `docs/RemixApi.md`, "Asset keys".
 - 2026-11-07: version 1.3.0. Deforming and skinned meshes from the host's own
   buffers. Three slots appended to `remixapi_Interface`, handed only to callers
   that pass 1.3 or later and null through the bridge: `CreateHostBuffer`,

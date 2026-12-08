@@ -52,6 +52,7 @@
 #include "../dxvk_util.h"
 
 #include "../../util/util_math.h"
+#include "../../util/util_remix_api_asset_name.h"
 #include "../../util/util_remix_api_discovery.h"
 #include "../../util/util_remix_api_version.h"
 #include "../../util/util_vector.h"
@@ -218,9 +219,53 @@ namespace {
     VkDeviceSize size = 0;
     // The memory remixapi_CreateHostBuffer hands the host. BufferWritten copies its ranges into buffer.
     std::unique_ptr<uint8_t[]> hostMemory;
+    // remixapi_CreateBufferFromData: buffer is host-visible and holds the host's data, so the CPU can read it.
+    bool cpuReadable = false;
   };
   // The live buffers by caller id, guarded by s_mutex.
   std::unordered_map<uint64_t, ApiBuffer> s_buffers;
+  // The conventions of remixapi_SetSceneConventions, guarded by s_mutex.
+  struct SceneConventions {
+    bool declared = false;
+    uint32_t matrixLayout = REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4;
+    VkFrontFace frontFace = VK_FRONT_FACE_CLOCKWISE;
+    bool uvBottomLeft = false;
+    // The declared world to the runtime's world. Identity without REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD.
+    dxvk::Matrix4 worldToRuntime;
+  };
+  SceneConventions s_conventions;
+  // Set by the first CreateMeshFromBuffers or DescribeInstances, after which conventions can no longer be declared.
+  // Guarded by s_mutex.
+  bool s_vnextContentMade = false;
+  // An instance stream (remixapi_InstanceStreamEXT) as DescribeInstances checked it, kept so that UpdateInstances can
+  // read it again.
+  struct InstanceStream {
+    remixapi_BufferRange range {};
+    uint32_t stride = 0;
+    uint32_t count = 0;
+    uint32_t layout = REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX;
+    uint32_t matrixOffset = 0;
+    uint32_t positionOffset = 0;
+    uint32_t rotationOffset = REMIXAPI_INSTANCE_STREAM_NO_FIELD;
+    uint32_t scaleOffset = REMIXAPI_INSTANCE_STREAM_NO_FIELD;
+    // The declared matrix layout of the elements of a MATRIX stream.
+    uint32_t matrixLayout = REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4;
+  };
+  // An instance of remixapi_DescribeInstances (docs/RemixApi.md, "Instances by id").
+  struct VNextInstance {
+    // The retained scene's handle. Another engine object under the same id gets a new handle.
+    uint64_t handle = 0;
+    bool identified = false;
+    uint64_t engineObject = 0;
+    uint32_t generation = 0;
+    bool visible = true;
+    // The description the scene was last given. An update the scene cannot apply in place changes it and describes
+    // it again.
+    dxvk::frontend::SceneInstanceDesc desc;
+    std::optional<InstanceStream> stream;
+  };
+  // The live instances of remixapi_DescribeInstances by caller id, guarded by s_mutex.
+  std::unordered_map<uint64_t, VNextInstance> s_vnextInstances;
   // A mesh of remixapi_CreateMeshFromBuffers, defined with the code that builds it.
   struct BufferMesh;
   // The live meshes made with REMIXAPI_MESH_FLAG_UPDATABLE or _DEFORMING, guarded by s_mutex. The calling threads read
@@ -1362,7 +1407,8 @@ namespace {
     return nullptr;
   }
 
-  dxvk::AssetResolver::AssetKey toAssetKey(const remixapi_AssetKeyEXT& ext) {
+  // nameKey: the key derived from assetName (remixapi_asset_name::key) follows the aliases, as the last lookup.
+  dxvk::AssetResolver::AssetKey toAssetKey(const remixapi_AssetKeyEXT& ext, bool nameKey) {
     dxvk::AssetResolver::AssetKey key;
     key.key = ext.key;
     if (ext.aliases_values != nullptr && ext.aliases_count > 0) {
@@ -1370,18 +1416,23 @@ namespace {
     }
     if (ext.assetName != nullptr) {
       key.name = ext.assetName;
+      const uint64_t named = nameKey ? remixapi_asset_name::key(key.name) : 0;
+      if (named != 0 && named != key.key && std::find(key.aliases.begin(), key.aliases.end(), named) == key.aliases.end()) {
+        key.aliases.push_back(named);
+      }
     }
     return key;
   }
 
   // Queued after the asset's own create command, so a material's content hash exists when it runs.
-  void emitAssetKey(dxvk::RemixApiDevice* remixDevice, const void* pNext, uint64_t handle, bool isMesh) {
+  // nameKey adds the key derived from the asset name, which only the v-next mesh calls do.
+  void emitAssetKey(dxvk::RemixApiDevice* remixDevice, const void* pNext, uint64_t handle, bool isMesh, bool nameKey = false) {
     const remixapi_AssetKeyEXT* ext = findAssetKey(pNext);
     if (ext == nullptr) {
       return;
     }
     std::lock_guard lock { s_mutex };
-    remixDevice->EmitCs([cKey = toAssetKey(*ext), handle, isMesh](dxvk::DxvkContext* ctx) mutable {
+    remixDevice->EmitCs([cKey = toAssetKey(*ext, nameKey), handle, isMesh](dxvk::DxvkContext* ctx) mutable {
       auto& assets = ctx->getCommonObjects()->getSceneManager().getAssetReplacer();
       if (isMesh) {
         assets->assetResolver().setMeshKey(handle, std::move(cKey));
@@ -2749,6 +2800,9 @@ namespace {
       s_updatableMeshes.clear();
       s_deformingMeshes.clear();
       s_deformingMeshCount.store(0, std::memory_order_relaxed);
+      s_vnextInstances.clear();
+      s_conventions = SceneConventions {};
+      s_vnextContentMade = false;
     }
     if (s_dxvkDevice) {
       releaseAllHostConfigLayers(s_dxvkDevice.get());
@@ -3375,11 +3429,14 @@ namespace {
 
   // Checks a description and fills mesh with everything but the runtime buffers.
   // Sets reason to the [SceneInput] reason of a rejection.
-  remixapi_ErrorCode checkBufferMesh(const remixapi_MeshDescInfo& info, BufferMesh& mesh, dxvk::SceneInput& reason) {
+  // The declared conventions set the default front face and the origin of the texture coordinates.
+  remixapi_ErrorCode checkBufferMesh(const remixapi_MeshDescInfo& info, const SceneConventions& conventions, BufferMesh& mesh,
+                                     dxvk::SceneInput& reason) {
     reason = dxvk::SceneInput::Data;
-    constexpr uint32_t kKnownFlags = REMIXAPI_MESH_FLAG_FRONT_FACE_CCW | REMIXAPI_MESH_FLAG_DEFORMING |
-                                     REMIXAPI_MESH_FLAG_UPDATABLE | REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
-    if ((info.flags & ~kKnownFlags) != 0 || info._reserved != 0) {
+    constexpr uint32_t kFrontFaceFlags = REMIXAPI_MESH_FLAG_FRONT_FACE_CCW | REMIXAPI_MESH_FLAG_FRONT_FACE_CW;
+    constexpr uint32_t kKnownFlags = kFrontFaceFlags | REMIXAPI_MESH_FLAG_DEFORMING | REMIXAPI_MESH_FLAG_UPDATABLE |
+                                     REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    if ((info.flags & ~kKnownFlags) != 0 || (info.flags & kFrontFaceFlags) == kFrontFaceFlags || info._reserved != 0) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     constexpr uint32_t kMaxStreams = 16;
@@ -3389,7 +3446,13 @@ namespace {
         !info.submeshes_values || info.submeshes_count == 0) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    mesh.frontFace = (info.flags & REMIXAPI_MESH_FLAG_FRONT_FACE_CCW) != 0 ? VK_FRONT_FACE_COUNTER_CLOCKWISE : VK_FRONT_FACE_CLOCKWISE;
+    if ((info.flags & REMIXAPI_MESH_FLAG_FRONT_FACE_CCW) != 0) {
+      mesh.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    } else if ((info.flags & REMIXAPI_MESH_FLAG_FRONT_FACE_CW) != 0) {
+      mesh.frontFace = VK_FRONT_FACE_CLOCKWISE;
+    } else {
+      mesh.frontFace = conventions.frontFace;
+    }
     mesh.deforming = (info.flags & REMIXAPI_MESH_FLAG_DEFORMING) != 0;
     mesh.updatable = mesh.deforming || (info.flags & REMIXAPI_MESH_FLAG_UPDATABLE) != 0;
 
@@ -3451,6 +3514,11 @@ namespace {
       case BufferMeshSlot::Texcoord:
         std::copy(scale, scale + 2, mesh.decode.texcoordScale);
         std::copy(a.bias, a.bias + 2, mesh.decode.texcoordBias);
+        if (conventions.uvBottomLeft) {
+          // v becomes 1 - (v * scale + bias).
+          mesh.decode.texcoordScale[1] = -scale[1];
+          mesh.decode.texcoordBias[1] = 1.f - a.bias[1];
+        }
         mesh.decode.swizzles |= swizzle ? INTERLEAVE_DECODE_SWIZZLE_TEXCOORD : 0u;
         break;
       case BufferMeshSlot::Color0:
@@ -3897,13 +3965,351 @@ namespace {
     });
   }
 
-  // rtx.apiRecord does not record the buffer calls, so a recording that uses them replays without those meshes.
+  // rtx.apiRecord does not record the buffer and instance calls of v-next, so a recording that uses them replays
+  // without what they make.
   void warnUnrecorded() {
     static std::atomic<bool> s_warned { false };
     if (dxvk::ApiRecorder::shouldRecord() && !s_warned.exchange(true)) {
-      dxvk::Logger::warn("[ApiRecord] CreateMeshFromBuffers, UpdateMeshFromBuffers and the buffer calls are not recorded. "
-                         "The recording replays without the meshes they make and their updates.");
+      dxvk::Logger::warn("[ApiRecord] CreateMeshFromBuffers, UpdateMeshFromBuffers, the buffer calls, SetSceneConventions "
+                         "and the instance calls by id are not recorded. The recording replays without what they make "
+                         "and change.");
     }
+  }
+
+  // ---- Scene conventions and instances by id (remixapi_SetSceneConventions, remixapi_DescribeInstances) -----------
+  // docs/RemixApi.md, "Scene conventions" and "Instances by id". The instances are retained scene entries under
+  // handles of their own range. The table keeps each one's description, so an update that the scene cannot apply in
+  // place describes the instance again from it, which keeps the instance's history as any describe of a live handle does.
+
+  // Handles of v-next instances count from here, far above the ranges of CreateRetainedInstance and its batched form.
+  // Guarded by s_mutex.
+  uint64_t s_lastVNextInstanceHandle = uint64_t(1) << 56;
+
+  static_assert(sizeof(remixapi_ObjectIdentityEXT) - offsetof(remixapi_ObjectIdentityEXT, bodySize) == 24,
+                "The body of a flat struct is the same on x86 and x64");
+  static_assert(sizeof(remixapi_InstanceStreamEXT) - offsetof(remixapi_InstanceStreamEXT, bodySize) == 64,
+                "The body of a flat struct is the same on x86 and x64");
+
+  // Returns true when a struct chained from pNext is one that the function does not read.
+  bool chainHasUnknown(uint32_t function, const void* pNext) {
+    bool unknown = false;
+    remixapi_discovery::forEachChained(pNext, [&unknown, function](remixapi_StructType sType) {
+      unknown |= remixapi_discovery::runtimeStructRevision(function, sType) == 0;
+    });
+    return unknown;
+  }
+
+  // Returns the first struct of the type chained from pNext, or null.
+  const void* findChained(const void* pNext, remixapi_StructType sType) {
+    struct Header { remixapi_StructType sType; void* pNext; };
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+         h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (h->sType == sType) {
+        return h;
+      }
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+    }
+    return nullptr;
+  }
+
+  // A flat struct (docs/api-vnext-design.md, section 3.5) can be read when its body holds the fields of revision 1.
+  template<typename T>
+  bool flatBodyReadable(const T& ext) {
+    constexpr uint32_t kBody = uint32_t(sizeof(T) - offsetof(T, bodySize));
+    return ext.revision >= 1 && ext.bodySize >= kBody;
+  }
+
+  bool finiteFloats(const float* values, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+      if (!std::isfinite(values[i])) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The right, up and forward axes of a world, as SceneManager derives them from rtx.zUp and
+  // rtx.leftHandedCoordinateSystem.
+  void worldAxes(bool zUp, bool leftHanded, dxvk::Vector3 (&axes)[3]) {
+    const dxvk::Vector3 up = zUp ? dxvk::Vector3(0.f, 0.f, 1.f) : dxvk::Vector3(0.f, 1.f, 0.f);
+    const dxvk::Vector3 forward = zUp ? dxvk::Vector3(0.f, 1.f, 0.f) : dxvk::Vector3(0.f, 0.f, 1.f);
+    axes[0] = leftHanded ? dxvk::cross(up, forward) : dxvk::cross(forward, up);
+    axes[1] = up;
+    axes[2] = forward;
+  }
+
+  // The matrix that takes the declared world to the runtime's: each declared axis to the runtime's axis of the same
+  // meaning, scaled by scale. A change of handedness makes it a mirror, which the instances' facing follows.
+  dxvk::Matrix4 worldToRuntime(bool zUp, bool leftHanded, float scale) {
+    dxvk::Vector3 from[3];
+    dxvk::Vector3 to[3];
+    worldAxes(zUp, leftHanded, from);
+    worldAxes(dxvk::RtxOptions::zUp(), dxvk::RtxOptions::leftHandedCoordinateSystem(), to);
+    dxvk::Matrix4 m;
+    for (uint32_t column = 0; column < 3; ++column) {
+      for (uint32_t row = 0; row < 3; ++row) {
+        float value = 0.f;
+        for (uint32_t axis = 0; axis < 3; ++axis) {
+          value += to[axis][row] * from[axis][column];
+        }
+        m[column][row] = value * scale;
+      }
+    }
+    return m;
+  }
+
+  SceneConventions currentConventions() {
+    std::lock_guard lock { s_mutex };
+    return s_conventions;
+  }
+
+  // A transform of a v-next instance call, from the declared layout and world into the runtime's world.
+  dxvk::Matrix4 vnextTransform(const float* transform, const SceneConventions& conventions) {
+    return conventions.worldToRuntime *
+           convert::tomat4(readPaletteBone(reinterpret_cast<const uint8_t*>(transform), conventions.matrixLayout));
+  }
+
+  // The floats a transform of the declared layout holds.
+  uint32_t vnextTransformFloats(const SceneConventions& conventions) {
+    return boneMatrixBytes(conventions.matrixLayout) / uint32_t(sizeof(float));
+  }
+
+  // A texture transform of the API (two rows of three) as the backend's, which multiplies (u, v, 0, 1).
+  dxvk::Matrix4 vnextTextureTransform(const float* t) {
+    bool zero = true;
+    for (uint32_t i = 0; i < 6; ++i) {
+      zero &= t[i] == 0.f;
+    }
+    if (zero) {
+      return dxvk::Matrix4();
+    }
+    return dxvk::Matrix4 {
+      t[0], t[3], 0.f, 0.f,
+      t[1], t[4], 0.f, 0.f,
+      0.f,  0.f,  1.f, 0.f,
+      t[2], t[5], 0.f, 1.f
+    };
+  }
+
+  // Checks an instance stream's layout. Its buffer is resolved when it is read.
+  remixapi_ErrorCode checkInstanceStream(const remixapi_InstanceStreamEXT& ext, uint32_t matrixLayout, InstanceStream& out) {
+    if (!flatBodyReadable(ext) || ext._reserved != 0 || ext.range.buffer == 0 || ext.count == 0 ||
+        ext.count > REMIXAPI_INSTANCE_STREAM_MAX_COUNT || ext.stride == 0 || ext.stride % 4 != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const auto fits = [&ext](uint32_t offset, uint32_t bytes) {
+      return offset % 4 == 0 && uint64_t(offset) + bytes <= ext.stride;
+    };
+    switch (ext.layout) {
+    case REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX:
+      if (!fits(ext.matrixOffset, boneMatrixBytes(matrixLayout))) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      break;
+    case REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE:
+      if (!fits(ext.positionOffset, 12u) ||
+          (ext.rotationOffset != REMIXAPI_INSTANCE_STREAM_NO_FIELD && !fits(ext.rotationOffset, 16u)) ||
+          (ext.scaleOffset != REMIXAPI_INSTANCE_STREAM_NO_FIELD && !fits(ext.scaleOffset, 4u))) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      break;
+    default:
+      return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT;
+    }
+    out.range = ext.range;
+    out.stride = ext.stride;
+    out.count = ext.count;
+    out.layout = ext.layout;
+    out.matrixOffset = ext.matrixOffset;
+    out.positionOffset = ext.positionOffset;
+    out.rotationOffset = ext.rotationOffset;
+    out.scaleOffset = ext.scaleOffset;
+    out.matrixLayout = matrixLayout;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // The bytes from the start of an element to the end of the last field the stream reads.
+  uint64_t streamElementEnd(const InstanceStream& stream) {
+    if (stream.layout == REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX) {
+      return uint64_t(stream.matrixOffset) + boneMatrixBytes(stream.matrixLayout);
+    }
+    uint64_t end = uint64_t(stream.positionOffset) + 3 * sizeof(float);
+    if (stream.rotationOffset != REMIXAPI_INSTANCE_STREAM_NO_FIELD) {
+      end = std::max<uint64_t>(end, uint64_t(stream.rotationOffset) + 4 * sizeof(float));
+    }
+    if (stream.scaleOffset != REMIXAPI_INSTANCE_STREAM_NO_FIELD) {
+      end = std::max<uint64_t>(end, uint64_t(stream.scaleOffset) + sizeof(float));
+    }
+    return end;
+  }
+
+  // Reads a stream's copies as transforms relative to the instance, into out. The caller holds s_mutex.
+  // Sets reason to the [SceneInput] reason of a failure.
+  remixapi_ErrorCode readInstanceStream(const InstanceStream& stream, std::vector<dxvk::Matrix4>& out, dxvk::SceneInput& reason) {
+    const auto found = s_buffers.find(stream.range.buffer);
+    if (found == s_buffers.end()) {
+      reason = dxvk::SceneInput::UnknownBuffer;
+      return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+    }
+    const ApiBuffer& buffer = found->second;
+    const uint8_t* bytes = nullptr;
+    if (buffer.hostMemory != nullptr) {
+      bytes = buffer.hostMemory.get();
+    } else if (buffer.cpuReadable && buffer.buffer != nullptr) {
+      bytes = static_cast<const uint8_t*>(buffer.buffer->mapPtr(0));
+    }
+    if (bytes == nullptr) {
+      reason = dxvk::SceneInput::Format;
+      return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT;
+    }
+    const uint64_t bufferSize = buffer.size;
+    if (stream.range.offset > bufferSize) {
+      reason = dxvk::SceneInput::BufferRange;
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const uint64_t size = stream.range.size != 0 ? stream.range.size : bufferSize - stream.range.offset;
+    const uint64_t needed = uint64_t(stream.count - 1) * stream.stride + streamElementEnd(stream);
+    if (size > bufferSize - stream.range.offset || needed > size) {
+      reason = dxvk::SceneInput::BufferRange;
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    out.resize(stream.count);
+    for (uint32_t i = 0; i < stream.count; ++i) {
+      const uint8_t* element = bytes + stream.range.offset + uint64_t(i) * stream.stride;
+      if (stream.layout == REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX) {
+        out[i] = convert::tomat4(readPaletteBone(element + stream.matrixOffset, stream.matrixLayout));
+        continue;
+      }
+      float position[3];
+      std::memcpy(position, element + stream.positionOffset, sizeof(position));
+      float rotation[4] = { 0.f, 0.f, 0.f, 1.f };
+      if (stream.rotationOffset != REMIXAPI_INSTANCE_STREAM_NO_FIELD) {
+        std::memcpy(rotation, element + stream.rotationOffset, sizeof(rotation));
+        const float length = std::sqrt(rotation[0] * rotation[0] + rotation[1] * rotation[1] +
+                                       rotation[2] * rotation[2] + rotation[3] * rotation[3]);
+        if (length > 0.f) {
+          for (float& component : rotation) {
+            component /= length;
+          }
+        }
+      }
+      float scale = 1.f;
+      if (stream.scaleOffset != REMIXAPI_INSTANCE_STREAM_NO_FIELD) {
+        std::memcpy(&scale, element + stream.scaleOffset, sizeof(scale));
+      }
+      dxvk::Matrix4 placement(dxvk::Vector4(rotation[0], rotation[1], rotation[2], rotation[3]),
+                              dxvk::Vector3(position[0], position[1], position[2]));
+      for (uint32_t column = 0; column < 3; ++column) {
+        for (uint32_t row = 0; row < 3; ++row) {
+          placement[column][row] *= scale;
+        }
+      }
+      out[i] = placement;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // One description of DescribeInstances, converted on the calling thread.
+  struct VNextDescription {
+    uint64_t id = 0;
+    bool identified = false;
+    uint64_t engineObject = 0;
+    uint32_t generation = 0;
+    bool inheritHistory = false;
+    bool visible = true;
+    dxvk::frontend::SceneInstanceDesc desc;
+    std::optional<InstanceStream> stream;
+  };
+
+  // Converts a description, or returns why it cannot be described. Takes s_mutex.
+  remixapi_ErrorCode toVNextDescription(const remixapi_InstanceDescInfo& info, const SceneConventions& conventions,
+                                        VNextDescription& out) {
+    constexpr uint32_t kKnownFlags = REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN | REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    if (info.sType != REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO || info.id == 0 || info.mesh == nullptr ||
+        (info.flags & ~kKnownFlags) != 0 || info._reserved != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if ((info.flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0 && chainHasUnknown(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, info.pNext)) {
+      return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+    }
+    if (!finiteFloats(info.transform, vnextTransformFloats(conventions))) {
+      countInput(dxvk::SceneInput::Transform);
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    // The remixapi_InstanceInfo extensions are read through an instance info that shares the chain.
+    remixapi_InstanceInfo legacy {};
+    legacy.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    legacy.pNext = info.pNext;
+    legacy.categoryFlags = info.categoryFlags;
+    legacy.mesh = info.mesh;
+    legacy.doubleSided = info.doubleSided;
+    const dxvk::SceneInput unreadable = checkInstanceInfo(legacy);
+    if (unreadable != dxvk::SceneInput::Count) {
+      countInput(unreadable);
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if (const void* found = findChained(info.pNext, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT)) {
+      const auto& identity = *static_cast<const remixapi_ObjectIdentityEXT*>(found);
+      if (!flatBodyReadable(identity) || (identity.flags & ~REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY) != 0) {
+        countInput(dxvk::SceneInput::Data);
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      out.identified = true;
+      out.engineObject = identity.engineObject;
+      out.generation = identity.generation;
+      out.inheritHistory = (identity.flags & REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY) != 0;
+    }
+    if (const void* found = findChained(info.pNext, REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT)) {
+      if (pnext::find<remixapi_InstanceInfoGpuInstancingEXT>(&legacy) != nullptr) {
+        countInput(dxvk::SceneInput::Data);
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      InstanceStream stream;
+      const remixapi_ErrorCode status = checkInstanceStream(*static_cast<const remixapi_InstanceStreamEXT*>(found),
+                                                            conventions.matrixLayout, stream);
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        countInput(status == REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT ? dxvk::SceneInput::Format : dxvk::SceneInput::Data);
+        return status;
+      }
+      out.stream = stream;
+    }
+    // toSceneInstanceDesc takes s_mutex for the mesh's skinning and deforming state, so it runs without it.
+    out.desc = convert::toSceneInstanceDesc(legacy);
+    out.desc.objectToWorld = vnextTransform(info.transform, conventions);
+    out.desc.textureTransform = vnextTextureTransform(info.textureTransform);
+    if (out.stream.has_value()) {
+      dxvk::SceneInput reason = dxvk::SceneInput::Count;
+      std::lock_guard lock { s_mutex };
+      const remixapi_ErrorCode status = readInstanceStream(*out.stream, out.desc.gpuInstancing, reason);
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        countInput(reason);
+        return status;
+      }
+    }
+    out.id = info.id;
+    out.visible = (info.flags & REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN) == 0;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  dxvk::scene::SceneCommand sceneUpdate(uint64_t handle, uint32_t flags, const dxvk::Matrix4& objectToWorld, bool visible) {
+    dxvk::scene::SceneCommand command;
+    command.type = dxvk::scene::SceneCommand::Type::Update;
+    command.handle = handle;
+    command.update.handle = handle;
+    command.update.flags = flags;
+    command.update.objectToWorld = objectToWorld;
+    command.update.visible = visible;
+    return command;
+  }
+
+  dxvk::scene::SceneCommand sceneDestroy(uint64_t handle) {
+    dxvk::scene::SceneCommand command;
+    command.type = dxvk::scene::SceneCommand::Type::Destroy;
+    command.handle = handle;
+    return command;
   }
 }
 
@@ -4717,6 +5123,7 @@ extern "C"
     }
     std::memcpy(created.buffer->mapPtr(0), data, size);
     created.size = size;
+    created.cpuReadable = true;
     std::lock_guard lock { s_mutex };
     if (!s_buffers.emplace(id, std::move(created)).second) {
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
@@ -4780,19 +5187,21 @@ extern "C"
     }
     static_assert(sizeof(remixapi_MeshHandle) == sizeof(info->hash));
     const auto handle = reinterpret_cast<remixapi_MeshHandle>(info->hash);
+    SceneConventions conventions;
     {
       std::lock_guard lock { s_mutex };
       if (s_liveMeshHandles.count(handle) != 0) {
         countInput(dxvk::SceneInput::LiveMesh);
         return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
       }
+      conventions = s_conventions;
     }
 
     // An updatable mesh stays shared with s_updatableMeshes. Any other mesh lives only until the command stream built it.
     auto mesh = std::make_shared<BufferMesh>();
     mesh->handle = handle;
     dxvk::SceneInput reason = dxvk::SceneInput::Count;
-    const remixapi_ErrorCode status = checkBufferMesh(*info, *mesh, reason);
+    const remixapi_ErrorCode status = checkBufferMesh(*info, conventions, *mesh, reason);
     if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
       countInput(reason);
       return status;
@@ -4804,12 +5213,13 @@ extern "C"
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
 
-    emitAssetKey(remixDevice, info->pNext, info->hash, true);
+    emitAssetKey(remixDevice, info->pNext, info->hash, true, true);
     std::lock_guard lock { s_mutex };
     if (!s_liveMeshHandles.insert(handle).second) {
       countInput(dxvk::SceneInput::LiveMesh);
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
+    s_vnextContentMade = true;
     if (mesh->updatable) {
       s_updatableMeshes[handle] = mesh;
     }
@@ -4981,6 +5391,283 @@ extern "C"
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetSceneConventions(const remixapi_SceneConventionsInfo* info) {
+    warnUnrecorded();
+    constexpr uint32_t kKnownFlags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD | REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW |
+                                     REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    if (!info || info->sType != REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO || (info->flags & ~kKnownFlags) != 0 ||
+        boneMatrixBytes(info->matrixLayout) == 0 || info->uvOrigin > REMIXAPI_UV_ORIGIN_BOTTOM_LEFT) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if ((info->flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0) {
+      if (chainHasUnknown(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, info->pNext)) {
+        return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+      }
+    } else {
+      s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, info->pNext);
+    }
+    const bool convertWorld = (info->flags & REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD) != 0;
+    if (convertWorld && (!std::isfinite(info->unitsPerMeter) || info->unitsPerMeter < 0.f)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if (!tryAsDxvk()) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    SceneConventions declared;
+    declared.declared = true;
+    declared.matrixLayout = info->matrixLayout;
+    declared.frontFace = (info->flags & REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW) != 0
+      ? VK_FRONT_FACE_COUNTER_CLOCKWISE
+      : VK_FRONT_FACE_CLOCKWISE;
+    declared.uvBottomLeft = info->uvOrigin == REMIXAPI_UV_ORIGIN_BOTTOM_LEFT;
+    float scale = 1.f;
+    if (convertWorld) {
+      // rtx.sceneScale is the world units in one centimeter, so the runtime's world has 100 * sceneScale units per meter.
+      const float runtimeUnitsPerMeter = 100.f * dxvk::RtxOptions::sceneScale();
+      if (info->unitsPerMeter > 0.f && std::isfinite(runtimeUnitsPerMeter) && runtimeUnitsPerMeter > 0.f) {
+        scale = runtimeUnitsPerMeter / info->unitsPerMeter;
+      }
+      declared.worldToRuntime = worldToRuntime(info->zUp != 0, info->leftHanded != 0, scale);
+    }
+    {
+      std::lock_guard lock { s_mutex };
+      if (s_conventions.declared || s_vnextContentMade) {
+        return REMIXAPI_ERROR_CODE_ALREADY_EXISTS;
+      }
+      s_conventions = declared;
+    }
+    dxvk::Logger::info(dxvk::str::format(
+      "[RemixApi] Scene conventions: matrix layout ", info->matrixLayout,
+      ", front face ", declared.frontFace == VK_FRONT_FACE_COUNTER_CLOCKWISE ? "counter-clockwise" : "clockwise",
+      ", texture origin ", declared.uvBottomLeft ? "bottom left" : "top left",
+      convertWorld ? ", world converted from " : ", world as the runtime's",
+      convertWorld ? (info->zUp != 0 ? "Z up, " : "Y up, ") : "",
+      convertWorld ? (info->leftHanded != 0 ? "left-handed, scale " : "right-handed, scale ") : "",
+      convertWorld ? std::to_string(scale) : std::string()));
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DescribeInstances(
+      const remixapi_InstanceDescInfo* infos, uint32_t count) {
+    warnUnrecorded();
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (count == 0) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!infos) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const SceneConventions conventions = currentConventions();
+    // A batched CreateMesh must be registered before an instance names it.
+    flushPendingMeshes(remixDevice);
+
+    // Every description is converted and checked before any of them is described.
+    std::vector<VNextDescription> described(count);
+    std::vector<dxvk::frontend::PreparedInstance> prepared(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      const remixapi_ErrorCode status = toVNextDescription(infos[i], conventions, described[i]);
+      if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        return status;
+      }
+      prepared[i] = dxvk::frontend::prepareInstance(dxvk::frontend::SceneInstanceDesc(described[i].desc));
+      if (!prepared[i]) {
+        countInput(prepared[i].input());
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+      if ((infos[i].flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) == 0) {
+        s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, infos[i].pNext);
+      }
+    }
+
+    std::vector<dxvk::scene::SceneCommand> commands;
+    commands.reserve(size_t(count) * 2);
+    std::lock_guard lock { s_mutex };
+    s_vnextContentMade = true;
+    for (uint32_t i = 0; i < count; ++i) {
+      VNextDescription& d = described[i];
+      const auto found = s_vnextInstances.find(d.id);
+      const bool live = found != s_vnextInstances.end();
+      // Another engine object under a live id starts over under a new handle, unless it continues the old one's history.
+      const bool otherObject = live && d.identified && found->second.identified &&
+                               (d.engineObject != found->second.engineObject || d.generation != found->second.generation);
+      VNextInstance& entry = live ? found->second : s_vnextInstances[d.id];
+      const bool wasVisible = entry.visible;
+      if (!live || (otherObject && !d.inheritHistory)) {
+        if (live) {
+          commands.push_back(sceneDestroy(entry.handle));
+        }
+        entry.handle = ++s_lastVNextInstanceHandle;
+        commands.push_back(sceneDescribe(dxvk::scene::SceneCommand::Type::Create, entry.handle, std::move(prepared[i])));
+        if (!d.visible) {
+          commands.push_back(sceneUpdate(entry.handle, REMIXAPI_RETAINED_UPDATE_VISIBILITY, dxvk::Matrix4(), false));
+        }
+      } else {
+        commands.push_back(sceneDescribe(dxvk::scene::SceneCommand::Type::Describe, entry.handle, std::move(prepared[i])));
+        if (d.visible != wasVisible) {
+          commands.push_back(sceneUpdate(entry.handle, REMIXAPI_RETAINED_UPDATE_VISIBILITY, dxvk::Matrix4(), d.visible));
+        }
+      }
+      if (d.identified) {
+        entry.identified = true;
+        entry.engineObject = d.engineObject;
+        entry.generation = d.generation;
+      }
+      entry.visible = d.visible;
+      entry.desc = std::move(d.desc);
+      entry.stream = d.stream;
+    }
+    pushSceneCommands(remixDevice, std::move(commands));
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateInstances(
+      const remixapi_InstanceUpdate* updates, uint32_t count) {
+    warnUnrecorded();
+    if (count == 0) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!updates) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    constexpr uint32_t kInPlace = REMIXAPI_INSTANCE_UPDATE_TRANSFORM | REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+    constexpr uint32_t kRebuild = REMIXAPI_INSTANCE_UPDATE_MATERIAL | REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM |
+                                  REMIXAPI_INSTANCE_UPDATE_CATEGORIES | REMIXAPI_INSTANCE_UPDATE_STREAM;
+    const SceneConventions conventions = currentConventions();
+    const uint32_t transformFloats = vnextTransformFloats(conventions);
+    for (uint32_t i = 0; i < count; ++i) {
+      const remixapi_InstanceUpdate& u = updates[i];
+      if (u.id == 0 || (u.flags & ~(kInPlace | kRebuild)) != 0 || u._reserved != 0) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TRANSFORM) != 0 && !finiteFloats(u.transform, transformFloats)) {
+        countInput(dxvk::SceneInput::Transform);
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+    }
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+
+    // The changes are staged per instance and kept only when every update is valid. A later update of an id in the
+    // same call sees the earlier ones.
+    struct Staged {
+      dxvk::frontend::SceneInstanceDesc desc;
+      bool visible = true;
+    };
+    std::unordered_map<uint64_t, Staged> staged;
+    std::vector<dxvk::scene::SceneCommand> commands;
+    commands.reserve(count);
+    std::lock_guard lock { s_mutex };
+    for (uint32_t i = 0; i < count; ++i) {
+      const remixapi_InstanceUpdate& u = updates[i];
+      const auto found = s_vnextInstances.find(u.id);
+      if (found == s_vnextInstances.end()) {
+        countInput(dxvk::SceneInput::UnknownInstance);
+        return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+      }
+      const VNextInstance& entry = found->second;
+      const auto [it, first] = staged.try_emplace(u.id);
+      Staged& s = it->second;
+      if (first) {
+        s.desc = entry.desc;
+        s.visible = entry.visible;
+      }
+      const bool wasVisible = s.visible;
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TRANSFORM) != 0) {
+        s.desc.objectToWorld = vnextTransform(u.transform, conventions);
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_VISIBILITY) != 0) {
+        s.visible = u.visible != 0;
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_MATERIAL) != 0) {
+        s.desc.materialOverride = u.material;
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM) != 0) {
+        s.desc.textureTransform = vnextTextureTransform(u.textureTransform);
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_CATEGORIES) != 0) {
+        s.desc.cameraView = convert::categoryToCameraView(u.categoryFlags);
+        s.desc.categories = convert::toRtCategories(u.categoryFlags).raw();
+      }
+      if ((u.flags & REMIXAPI_INSTANCE_UPDATE_STREAM) != 0) {
+        if (!entry.stream.has_value()) {
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+        dxvk::SceneInput reason = dxvk::SceneInput::Count;
+        const remixapi_ErrorCode status = readInstanceStream(*entry.stream, s.desc.gpuInstancing, reason);
+        if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+          countInput(reason);
+          return status;
+        }
+      }
+      if ((u.flags & kRebuild) != 0) {
+        dxvk::frontend::PreparedInstance prepared = dxvk::frontend::prepareInstance(dxvk::frontend::SceneInstanceDesc(s.desc));
+        if (!prepared) {
+          countInput(prepared.input());
+          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+        }
+        commands.push_back(sceneDescribe(dxvk::scene::SceneCommand::Type::Describe, entry.handle, std::move(prepared)));
+        if (s.visible != wasVisible) {
+          commands.push_back(sceneUpdate(entry.handle, REMIXAPI_RETAINED_UPDATE_VISIBILITY, dxvk::Matrix4(), s.visible));
+        }
+      } else {
+        uint32_t sceneFlags = 0;
+        sceneFlags |= (u.flags & REMIXAPI_INSTANCE_UPDATE_TRANSFORM) != 0 ? REMIXAPI_RETAINED_UPDATE_TRANSFORM : 0u;
+        sceneFlags |= (u.flags & REMIXAPI_INSTANCE_UPDATE_VISIBILITY) != 0 ? REMIXAPI_RETAINED_UPDATE_VISIBILITY : 0u;
+        if (sceneFlags != 0) {
+          commands.push_back(sceneUpdate(entry.handle, sceneFlags, s.desc.objectToWorld, s.visible));
+        }
+      }
+    }
+    for (auto& [id, s] : staged) {
+      VNextInstance& entry = s_vnextInstances[id];
+      entry.desc = std::move(s.desc);
+      entry.visible = s.visible;
+    }
+    if (!commands.empty()) {
+      pushSceneCommands(remixDevice, std::move(commands));
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyInstances(const uint64_t* ids, uint32_t count) {
+    warnUnrecorded();
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (count == 0) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!ids) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    std::vector<dxvk::scene::SceneCommand> commands;
+    commands.reserve(count);
+    bool unknown = false;
+    std::lock_guard lock { s_mutex };
+    for (uint32_t i = 0; i < count; ++i) {
+      const auto found = s_vnextInstances.find(ids[i]);
+      if (found == s_vnextInstances.end()) {
+        countInput(dxvk::SceneInput::UnknownInstance);
+        unknown = true;
+        continue;
+      }
+      commands.push_back(sceneDestroy(found->second.handle));
+      s_vnextInstances.erase(found);
+    }
+    if (!commands.empty()) {
+      pushSceneCommands(remixDevice, std::move(commands));
+    }
+    return unknown ? REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT : REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(const remixapi_InitializeLibraryInfo* info,
                                                                        remixapi_Interface* out_result) {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO) {
@@ -5039,12 +5726,16 @@ extern "C"
       interf.CreateHostBuffer = remixapi_CreateHostBuffer;
       interf.BufferWritten = remixapi_BufferWritten;
       interf.UpdateMeshFromBuffers = remixapi_UpdateMeshFromBuffers;
+      interf.SetSceneConventions = remixapi_SetSceneConventions;
+      interf.DescribeInstances = remixapi_DescribeInstances;
+      interf.UpdateInstances = remixapi_UpdateInstances;
+      interf.DestroyInstances = remixapi_DestroyInstances;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 408, "Add/remove function registration");
+    static_assert(sizeof(interf) == 440, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));
@@ -5070,6 +5761,7 @@ namespace dxvk {
         s_liveMaterials.clear();
         fork_hooks::forgetApiTextures();
         s_buffers.clear();
+        s_vnextInstances.clear();
       }
       s_dxvkDevice = std::move(device);
       g_dxvkDeviceNative = s_dxvkDevice->GetDXVKDevice().ptr();
@@ -5180,6 +5872,7 @@ namespace dxvk {
       s_liveMaterials.clear();
       dxvk::fork_hooks::forgetApiTextures();
       s_buffers.clear();
+      s_vnextInstances.clear();
       s_dxvkDevice = create();
       g_dxvkDeviceNative = s_dxvkDevice->GetDXVKDevice().ptr();
       ApiRecorder::onDeviceRegistered(true, 0, 0);

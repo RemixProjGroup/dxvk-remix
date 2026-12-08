@@ -57,6 +57,8 @@ namespace {
     REMIXAPI_FUNCTION_RETAINED_INSTANCE,
     REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS,
     REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS,
+    REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS,
+    REMIXAPI_FUNCTION_DESCRIBE_INSTANCES,
   };
 
   // Returns the function that reads structs chained on Root, or 0 for a root no listed function takes.
@@ -107,7 +109,7 @@ namespace {
     using namespace remixapi_discovery;
 
     check(!isKnownFunction(0), "function 0 is unknown");
-    check(!isKnownFunction(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS + 1), "the function after the last is unknown");
+    check(!isKnownFunction(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES + 1), "the function after the last is unknown");
     for (uint32_t function : kFunctions) {
       check(isKnownFunction(function), "every listed function is known");
     }
@@ -151,6 +153,27 @@ namespace {
           "instances read bone palettes");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1,
           "retained instances read bone palettes");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO) == 1,
+          "conventions report their root");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO) == 1,
+          "instance descriptions report their root");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT) == 1,
+          "instance descriptions read identities and streams");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO) == 0,
+          "instance descriptions skip an instance info");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 0,
+          "instance descriptions skip asset keys");
+    for (uint32_t s = 1; s <= 64; ++s) {
+      const auto sType = static_cast<remixapi_StructType>(s);
+      if (sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO) {
+        check(runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, sType) ==
+                runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType),
+              "instance descriptions read the instance extensions that DrawInstance reads");
+      }
+    }
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) == 0,
+          "DrawInstance skips identities");
 
     // The bridge forwards only structs that the runtime of the same build reads.
     for (uint32_t function : kFunctions) {
@@ -181,6 +204,9 @@ namespace {
           "the bridge does not forward UpdateMeshFromBuffers");
     check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 0,
           "the bridge drops bone palettes");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO) == 0 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO) == 0,
+          "the bridge does not forward the conventions or the instances by id");
   }
 
   void testChainWalk() {

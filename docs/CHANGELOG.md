@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix API 1.4: scene conventions, instances by id and instance streams
+Plugins can name their instances with their own ids and the engine's object identity, change parts of them in place, declare their conventions once and place many copies from one buffer. `DescribeInstances` creates or replaces retained scene entries by id; with `remixapi_ObjectIdentityEXT`, a new generation of an engine object starts a new instance without history unless it sets `INHERIT_HISTORY`. `UpdateInstances` moves and hides instances in place and rebuilds them from a kept description for material, texture transform, category and stream changes, which keeps their history. `SetSceneConventions` declares the matrix layout, front face, texture origin and, optionally, the world's axes and units; it applies only to content made through the v-next calls, so old-path content, captures and mods keep their meaning. `remixapi_InstanceStreamEXT` reads per-copy placements (matrices or position, rotation and scale) from a host-readable buffer into the existing GPU instancing path. Buffer meshes also get an asset key from their asset name. The `[SceneRetained]` line now counts the instances made and rebuilt in place, which the new testhost cases compare. The slots stay null through the bridge, and the calls are not recorded yet.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.6, 4.7, 4.10 and 5, Phase 3), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [frontend-conformance.md](frontend-conformance.md)
+
 ### Bridge: QueryFormatSupport and light struct discovery
 The bridge client fills the 1.2 `QueryFormatSupport` slot, which answers 0 for every format of a known use because the bridge carries no `CreateMeshFromBuffers`, and `QueryStructSupport` reports the light structs on `UpdateLightDefinition`, which the bridge forwards as it does `CreateLight`. The bridge round-trip test now always covers a skinned surface.
 - Options: none.

@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 3
+#define REMIXAPI_VERSION_MINOR 4
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -172,9 +172,14 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT = 0x4E56000D,
     // Added in 1.2.
     REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO                       = 0x4E560101,
-    // Added in 1.3. 0x4E560103 and 0x4E560104 are reserved.
+    // Added in 1.3.
     REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO                     = 0x4E560102,
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT       = 0x4E560105,
+    // Added in 1.4.
+    REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO               = 0x4E560103,
+    REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO                   = 0x4E560104,
+    REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT                  = 0x4E561001,
+    REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT                  = 0x4E561002,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -218,7 +223,7 @@ extern "C" {
     REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT                    = 0x4E560003,
     // A chained struct that the function does not read, on a call with REMIXAPI_VNEXT_FLAG_STRICT_CHAIN. Added in 1.2.
     REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT                    = 0x4E560004,
-    // A buffer or mesh id that is not live. Added in 1.2.
+    // A buffer, mesh or instance id that is not live. Added in 1.2.
     REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT                        = 0x4E560005,
     // A create of an id or hash that is live. Added in 1.2.
     REMIXAPI_ERROR_CODE_LIVE_OBJECT                           = 0x4E560006,
@@ -1700,6 +1705,10 @@ extern "C" {
   #define REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS 9u
   // UpdateMeshFromBuffers. Added in 1.3.
   #define REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS 10u
+  // SetSceneConventions. Added in 1.4.
+  #define REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS    11u
+  // DescribeInstances. Added in 1.4.
+  #define REMIXAPI_FUNCTION_DESCRIBE_INSTANCES       12u
 
   // Writes the revision of a struct type that the function reads when it is chained, or 0 when the function
   // would skip it. The function's own root struct (e.g. MATERIAL_INFO for CreateMaterial) reports 1.
@@ -1868,12 +1877,16 @@ extern "C" {
   // that draws the mesh (DrawInstance) or draws the retained instances (DrawRetainedInstances), and refits the mesh.
   // Implies REMIXAPI_MESH_FLAG_UPDATABLE. Added in 1.3.
   #define REMIXAPI_MESH_FLAG_DEFORMING      0x1u
-  // Triangles whose vertices run counter-clockwise face the front. Without it clockwise triangles do, as with
+  // Triangles whose vertices run counter-clockwise face the front. Without it or FRONT_FACE_CW, the front face is
+  // the one SetSceneConventions declared, and clockwise triangles face the front when nothing was declared, as with
   // CreateMesh.
   #define REMIXAPI_MESH_FLAG_FRONT_FACE_CCW 0x2u
   // UpdateMeshFromBuffers may read the mesh's vertex ranges again. The mesh keeps references to its buffers for that.
   // Added in 1.3.
   #define REMIXAPI_MESH_FLAG_UPDATABLE      0x8u
+  // Triangles whose vertices run clockwise face the front, whatever SetSceneConventions declared. Not together with
+  // FRONT_FACE_CCW. Added in 1.4.
+  #define REMIXAPI_MESH_FLAG_FRONT_FACE_CW  0x10u
   // A chained struct the function does not read fails the call with REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT, instead of
   // being skipped.
   #define REMIXAPI_VNEXT_FLAG_STRICT_CHAIN  0x80000000u
@@ -1985,7 +1998,8 @@ extern "C" {
     remixapi_MeshHandle            mesh,
     const remixapi_MeshUpdateInfo* info);
 
-  // Layouts of a bone matrix (remixapi_InstanceInfoBonePaletteEXT::layout).
+  // Layouts of a matrix: a bone of remixapi_InstanceInfoBonePaletteEXT (its layout field) and, since 1.4, the
+  // transforms of the v-next instance calls (remixapi_SceneConventionsInfo::matrixLayout).
   // remixapi_Transform: 3 rows of 4 floats for column vectors, translation in the last column.
   #define REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4    0u
   // 4 rows of 3 floats for row vectors (D3D style), translation in the last row.
@@ -2008,6 +2022,180 @@ extern "C" {
     uint32_t            layout;     // REMIXAPI_MATRIX_LAYOUT_*
     uint32_t            firstBone;  // the lowest bone index the vertices use, or 0
   } remixapi_InstanceInfoBonePaletteEXT;
+
+  // ---- Scene conventions, instances by id and instance streams (added in 1.4) ------------------------------------
+  // See docs/RemixApi.md, "Scene conventions", "Instances by id" and "Instance streams".
+
+  // Scene convention flags. Other bits are reserved and must be 0.
+  // Converts the transforms of v-next instances from the declared world axes and units (zUp, leftHanded,
+  // unitsPerMeter) into the runtime's world, as rtx.zUp, rtx.leftHandedCoordinateSystem and rtx.sceneScale describe it
+  // when SetSceneConventions runs. Without it, v-next transforms are in the runtime's world already.
+  #define REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD  0x1u
+  // Counter-clockwise triangles face the front on meshes of CreateMeshFromBuffers that set neither front face flag.
+  #define REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW 0x2u
+
+  // Where texture coordinate v = 0 lies (remixapi_SceneConventionsInfo::uvOrigin).
+  // The top row of the texture, as in D3D.
+  #define REMIXAPI_UV_ORIGIN_TOP_LEFT    0u
+  // The bottom row, as in OpenGL. The runtime reads TEXCOORD0 of buffer meshes as 1 - v.
+  #define REMIXAPI_UV_ORIGIN_BOTTOM_LEFT 1u
+
+  // How the host's v-next data is laid out. A zero-initialized struct declares what the runtime assumes without it.
+  typedef struct remixapi_SceneConventionsInfo {
+    remixapi_StructType sType;          // REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO
+    void*               pNext;
+    uint32_t            flags;          // REMIXAPI_SCENE_CONVENTIONS_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN
+    uint32_t            matrixLayout;   // REMIXAPI_MATRIX_LAYOUT_* of the transforms of the v-next instance calls
+    uint32_t            uvOrigin;       // REMIXAPI_UV_ORIGIN_*
+    remixapi_Bool       zUp;            // CONVERT_WORLD: the Z axis points up, otherwise the Y axis does
+    remixapi_Bool       leftHanded;     // CONVERT_WORLD: the world is left-handed, otherwise right-handed
+    float               unitsPerMeter;  // CONVERT_WORLD: world units in one meter, or 0 to keep the runtime's
+  } remixapi_SceneConventionsInfo;
+
+  // Declares the conventions of the content made after it with CreateMeshFromBuffers (front face, texture coordinate
+  // origin) and DescribeInstances (matrix layout, world axes and units). CreateMesh, DrawInstance, the retained
+  // instance calls, the camera and lights keep their meaning, so content made through them, captures and mods are
+  // unchanged. The world conversion is fixed when the call runs.
+  // Call it once, before the first CreateMeshFromBuffers or DescribeInstances call.
+  // Returns REMIXAPI_ERROR_CODE_ALREADY_EXISTS when conventions were declared or v-next content was made before.
+  // Any thread. Added in 1.4. Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetSceneConventions)(
+    const remixapi_SceneConventionsInfo* info);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetSceneConventions(
+    const remixapi_SceneConventionsInfo* info);
+
+  // Identity flags. Other bits are reserved and must be 0.
+  // A new generation of the instance's engine object keeps the motion history of the one it replaces.
+  #define REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY 0x1u
+
+  // Chain on remixapi_InstanceDescInfo: the engine object the instance draws. engineObject is the engine's own stable
+  // id (an object pointer, a form id, a resource id), and generation changes when the engine reuses that id for other
+  // content. A flat struct (docs/api-vnext-design.md, section 3.5): bodySize counts the bytes from bodySize to the end.
+  typedef struct remixapi_ObjectIdentityEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 24 for revision 1
+    uint32_t            revision;      // 1
+    uint64_t            engineObject;
+    uint32_t            generation;
+    uint32_t            flags;         // REMIXAPI_OBJECT_IDENTITY_FLAG_*
+  } remixapi_ObjectIdentityEXT;
+
+  // Layouts of an instance stream (remixapi_InstanceStreamEXT::layout).
+  // One matrix per copy at matrixOffset, in the matrix layout SetSceneConventions declared.
+  #define REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX        0u
+  // A float3 position at positionOffset, a float4 quaternion (x, y, z, w) at rotationOffset and a float uniform scale
+  // at scaleOffset. The runtime normalizes the quaternion.
+  #define REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE 1u
+  // A rotationOffset or scaleOffset that leaves the field out: no rotation, or a scale of 1.
+  #define REMIXAPI_INSTANCE_STREAM_NO_FIELD             0xFFFFFFFFu
+  // The most copies one stream places.
+  #define REMIXAPI_INSTANCE_STREAM_MAX_COUNT            65536u
+
+  // Chain on remixapi_InstanceDescInfo: count copies of the instance, one per element of a buffer range, each placed
+  // relative to the instance's transform, as remixapi_InstanceInfoGpuInstancingEXT places them. Not together with that
+  // struct. The runtime reads the elements on the calling thread during DescribeInstances, and again at
+  // UpdateInstances with REMIXAPI_INSTANCE_UPDATE_STREAM: from a CreateBufferFromData buffer, or from the memory of a
+  // CreateHostBuffer buffer as the host last wrote it, whether or not BufferWritten was called for it.
+  // A D3D11 buffer returns REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, since the runtime cannot read it on the CPU.
+  // A flat struct (docs/api-vnext-design.md, section 3.5).
+  typedef struct remixapi_InstanceStreamEXT {
+    remixapi_StructType  sType;           // REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT
+    void*                pNext;
+    uint32_t             bodySize;        // 64 for revision 1
+    uint32_t             revision;        // 1
+    remixapi_BufferRange range;
+    uint32_t             stride;          // bytes between copies, a nonzero multiple of 4
+    uint32_t             count;           // copies, 1 to REMIXAPI_INSTANCE_STREAM_MAX_COUNT
+    uint32_t             layout;          // REMIXAPI_INSTANCE_STREAM_LAYOUT_*
+    uint32_t             matrixOffset;    // MATRIX: bytes from the start of an element, a multiple of 4
+    uint32_t             positionOffset;  // POS_ROT_SCALE, a multiple of 4
+    uint32_t             rotationOffset;  // POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD
+    uint32_t             scaleOffset;     // POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD
+    uint32_t             _reserved;       // must be 0
+  } remixapi_InstanceStreamEXT;
+
+  // Instance description flags. Other bits are reserved and must be 0.
+  // The instance is hidden, as REMIXAPI_INSTANCE_UPDATE_VISIBILITY with visible 0 hides it.
+  #define REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN 0x1u
+
+  // A retained instance keyed by an id the caller chooses.
+  // transform holds 12 floats for the 3x4 layouts and 16 for the 4x4 ones (REMIXAPI_MATRIX_LAYOUT_*).
+  // textureTransform maps TEXCOORD0 as u' = t[0] u + t[1] v + t[2], v' = t[3] u + t[4] v + t[5]. All zero means identity.
+  typedef struct remixapi_InstanceDescInfo {
+    remixapi_StructType            sType;                // REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO
+    void*                          pNext;                // remixapi_ObjectIdentityEXT, remixapi_InstanceStreamEXT, and
+                                                         // the remixapi_InstanceInfo extensions (QueryStructSupport)
+    uint64_t                       id;                   // nonzero, unique among the caller's live instances
+    uint32_t                       flags;                // REMIXAPI_INSTANCE_DESC_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN
+    remixapi_InstanceCategoryFlags categoryFlags;
+    remixapi_MeshHandle            mesh;
+    float                          transform[16];        // object to world, in the declared matrix layout
+    float                          textureTransform[6];
+    remixapi_Bool                  doubleSided;
+    uint32_t                       _reserved;            // must be 0
+  } remixapi_InstanceDescInfo;
+
+  // Creates or replaces retained instances by id. A describe of a live id replaces its description and keeps its motion
+  // history. Its visibility follows REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN.
+  // With remixapi_ObjectIdentityEXT, a live id whose engine object or generation differs names another object. Its old
+  // instance goes and a new one starts without motion history, unless REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY is
+  // set. These ids never collide with the handles of CreateRetainedInstance, and DrawRetainedInstances draws both.
+  // Nothing is described unless every description is valid.
+  // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when a stream names a buffer that is not live.
+  // Returns REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT for a stream the runtime cannot read.
+  // Any thread. Added in 1.4. Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DescribeInstances)(
+    const remixapi_InstanceDescInfo* infos,
+    uint32_t                         count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DescribeInstances(
+    const remixapi_InstanceDescInfo* infos,
+    uint32_t                         count);
+
+  // The parts of an instance an update changes (remixapi_InstanceUpdate::flags). Other bits are reserved and must be 0.
+  #define REMIXAPI_INSTANCE_UPDATE_TRANSFORM         0x01u
+  #define REMIXAPI_INSTANCE_UPDATE_VISIBILITY        0x02u
+  #define REMIXAPI_INSTANCE_UPDATE_MATERIAL          0x04u
+  #define REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM 0x08u
+  // 0x10 is reserved for the tint.
+  #define REMIXAPI_INSTANCE_UPDATE_CATEGORIES        0x20u
+  // Reads the instance's remixapi_InstanceStreamEXT again from its buffer.
+  #define REMIXAPI_INSTANCE_UPDATE_STREAM            0x40u
+
+  typedef struct remixapi_InstanceUpdate {
+    uint64_t                       id;
+    uint32_t                       flags;                // REMIXAPI_INSTANCE_UPDATE_*
+    remixapi_Bool                  visible;              // VISIBILITY
+    float                          transform[16];        // TRANSFORM, as remixapi_InstanceDescInfo::transform
+    uint64_t                       material;             // MATERIAL: a remixapi_MaterialHandle value, 0 = each submesh's own
+    float                          textureTransform[6];  // TEXTURE_TRANSFORM, as remixapi_InstanceDescInfo's
+    float                          tint[4];              // reserved, not read
+    remixapi_InstanceCategoryFlags categoryFlags;        // CATEGORIES
+    uint32_t                       _reserved;            // must be 0
+  } remixapi_InstanceUpdate;
+
+  // Changes parts of live instances of DescribeInstances without describing them again. Transform and visibility
+  // change the built instances in place. Material, texture transform, category and stream changes rebuild the instance
+  // from its kept description, which keeps its motion history as a describe of the same id does.
+  // Nothing is updated unless every id is live and every update is valid.
+  // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when an id is not live.
+  // Any thread. Added in 1.4. Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_UpdateInstances)(
+    const remixapi_InstanceUpdate* updates,
+    uint32_t                       count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateInstances(
+    const remixapi_InstanceUpdate* updates,
+    uint32_t                       count);
+
+  // Destroys instances of DescribeInstances. An id may be described again in the same frame.
+  // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when an id is not live. The live ones are destroyed all the same.
+  // Any thread. Added in 1.4. Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DestroyInstances)(
+    const uint64_t* ids,
+    uint32_t        count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyInstances(
+    const uint64_t* ids,
+    uint32_t        count);
 
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
@@ -2088,6 +2276,13 @@ extern "C" {
     PFN_remixapi_CreateHostBuffer           CreateHostBuffer;
     PFN_remixapi_BufferWritten              BufferWritten;
     PFN_remixapi_UpdateMeshFromBuffers      UpdateMeshFromBuffers;
+
+    // Added in 1.4. The runtime writes them only for callers that pass 1.4 or later. They stay null through the
+    // bridge.
+    PFN_remixapi_SetSceneConventions        SetSceneConventions;
+    PFN_remixapi_DescribeInstances          DescribeInstances;
+    PFN_remixapi_UpdateInstances            UpdateInstances;
+    PFN_remixapi_DestroyInstances           DestroyInstances;
   } remixapi_Interface;
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(

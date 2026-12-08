@@ -427,57 +427,69 @@ A later revision can add a `remixapi_BufferRange` source, so bones the engine ke
 
 ### 4.6 Conventions declared once
 
+As built (Phase 3, API 1.4):
+
 ```c
+#define REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD  0x1u
+#define REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW 0x2u
 #define REMIXAPI_UV_ORIGIN_TOP_LEFT    0u  // D3D
 #define REMIXAPI_UV_ORIGIN_BOTTOM_LEFT 1u  // OpenGL
 
 typedef struct remixapi_SceneConventionsInfo {
   remixapi_StructType sType;          // REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO (0x4E560103)
   void*               pNext;
-  uint32_t            matrixLayout;   // REMIXAPI_MATRIX_LAYOUT_* of every transform a v-next call takes
-  uint32_t            frontFace;      // VkFrontFace of v-next meshes
+  uint32_t            flags;          // REMIXAPI_SCENE_CONVENTIONS_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN
+  uint32_t            matrixLayout;   // REMIXAPI_MATRIX_LAYOUT_* of every transform a v-next instance call takes
   uint32_t            uvOrigin;       // REMIXAPI_UV_ORIGIN_*
-  uint32_t            setWorldAxes;   // 1 = apply the three fields below (global, see text)
-  uint32_t            zUp;            // rtx.zUp
-  uint32_t            leftHanded;     // rtx.leftHandedCoordinateSystem
-  float               unitsPerMeter;  // rtx.sceneScale = unitsPerMeter / 100
+  remixapi_Bool       zUp;            // CONVERT_WORLD only
+  remixapi_Bool       leftHanded;     // CONVERT_WORLD only
+  float               unitsPerMeter;  // CONVERT_WORLD only; 0 = the runtime's
 } remixapi_SceneConventionsInfo;
 
-// Once, after Startup and before the first v-next mesh or instance call. A second call returns ALREADY_EXISTS.
+// Once, before the first CreateMeshFromBuffers or DescribeInstances. A second call returns ALREADY_EXISTS.
 typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetSceneConventions)(
   const remixapi_SceneConventionsInfo* info);
 ```
 
-Two kinds of convention:
-- **Input conventions** (`matrixLayout`, `frontFace`, `uvOrigin`) say how v-next calls read their data. They apply only to v-next calls and v-next extension structs. `DrawInstance`'s `remixapi_Transform` keeps its meaning.
-- **World axes and units** are runtime options that already exist (`rtx.zUp`, `rtx.leftHandedCoordinateSystem`, `rtx.sceneScale`). The runtime handles a Z-up or left-handed world natively, so a plugin can stop swapping axes. But these options are global: they also apply to content sent through old calls, to captures and to mods authored in the plugin's current converted space. So they apply only with `setWorldAxes = 1`, as an explicit plugin decision (see risks).
+Every convention is scoped to content made through v-next calls:
+- **Input conventions.** `matrixLayout` applies to `DescribeInstances`, `UpdateInstances` and `MATRIX` instance streams. `FRONT_FACE_CCW` sets the default front face, and `uvOrigin` the texture origin (`1 - v`, folded into the attribute's scale and bias), of meshes made by `CreateMeshFromBuffers` after the call. `DrawInstance`'s `remixapi_Transform` keeps its meaning.
+- **World axes and units.** With `CONVERT_WORLD`, the runtime converts each v-next instance transform into its own world with one fixed matrix: each declared axis (right, up, forward, derived from `zUp` and `leftHanded` with the rule `SceneManager` applies to `rtx.zUp` and `rtx.leftHandedCoordinateSystem`) goes to the runtime's axis of the same meaning, scaled by `100 * rtx.sceneScale / unitsPerMeter`. The global options are never written. The matrix is fixed when the call runs.
 
-Conversion runs as one fixed matrix in instance builds and in the camera setup. There is no per-vertex work.
+Why the draft's global `setWorldAxes` was dropped: `rtx.zUp`, `rtx.leftHandedCoordinateSystem` and `rtx.sceneScale` do not transform anything. They tell the runtime how to read the space that all content shares (sky, volumetrics, the free camera, captures, anti-culling). Writing them from the API would change how old-path content, captures and mods made in the plugin's converted space are read. A plugin that converts today keeps that space as the runtime's world and declares its engine's world, so v-next content lands where its converted content did, and captures and mod placement do not move. A plugin that wants the runtime to read its engine space natively sets the options in `rtx.conf`, as today, and declares nothing.
+
+What stays with the host: the camera and lights. `SetupCamera` is shared with old-path content, so converting it for v-next callers would move every old-path instance in the view. A host with `CONVERT_WORLD` still converts its camera and lights, one matrix each per frame, and no longer each instance. The conversion is a mirror when the handedness differs; the instance manager already flips the facing of mirrored transforms (`isMirrorTransform`), so no winding change is needed.
 
 ### 4.7 Instance data streams
 
-```c
-// Chain on remixapi_InstanceInfo or remixapi_InstanceDescInfo: per-copy placements read from a buffer in the
-// engine's layout, instead of InstanceInfoGpuInstancingEXT's transform array. Flat struct.
-#define REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX      0u  // a matrix in the declared matrixLayout at offset
-#define REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE 1u  // float3 position, float4 quaternion, float scale at offsets
+As built (Phase 3, API 1.4):
 
-typedef struct remixapi_InstanceInfoInstanceStreamEXT {
-  remixapi_StructType  sType;        // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_INSTANCE_STREAM_EXT (0x4E561002)
+```c
+#define REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX        0u  // a matrix in the declared matrixLayout at matrixOffset
+#define REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE 1u  // float3 position, float4 quaternion, float scale
+#define REMIXAPI_INSTANCE_STREAM_NO_FIELD             0xFFFFFFFFu
+#define REMIXAPI_INSTANCE_STREAM_MAX_COUNT            65536u
+
+// Chain on remixapi_InstanceDescInfo only. Flat struct.
+typedef struct remixapi_InstanceStreamEXT {
+  remixapi_StructType  sType;        // REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT (0x4E561002)
   void*                pNext;
-  uint32_t             bodySize;
+  uint32_t             bodySize;     // 64
   uint32_t             revision;     // 1
   remixapi_BufferRange range;
   uint32_t             stride;
   uint32_t             count;
-  uint32_t             layout;       // REMIXAPI_INSTANCE_STREAM_LAYOUT_*
+  uint32_t             layout;
+  uint32_t             matrixOffset;
   uint32_t             positionOffset;
   uint32_t             rotationOffset;
   uint32_t             scaleOffset;
-} remixapi_InstanceInfoInstanceStreamEXT;
+  uint32_t             _reserved;
+} remixapi_InstanceStreamEXT;
 ```
 
-The runtime builds instance transforms on the CS thread from host-readable buffers (host buffers, D3D9 buffers with a CPU copy). This replaces CPU vertex-shader replays that bake each instance into vertices. A pure-GPU source would need a GPU-driven instance list, which the runtime does not have (open question).
+The runtime reads the elements on the calling thread, from a `CreateBufferFromData` buffer (host-visible) or from the memory of a `CreateHostBuffer` buffer, and turns them into the description's GPU instancing transforms (`SceneInstanceDesc::gpuInstancing`), relative to the instance as `InstanceInfoGpuInstancingEXT`'s are. `UpdateInstances` with `REMIXAPI_INSTANCE_UPDATE_STREAM` reads the same range again. D3D11 buffers return `UNSUPPORTED_FORMAT`.
+
+The gain without GPU-built instances is small, and the shape is built over the existing path on purpose. The backend's instancing is a CPU list of transforms (`instancesToObject`), so a pure-GPU source would need a GPU-driven instance list (open question 10). What the plugin saves is the conversion into `remixapi_Transform` and an array of its own; the runtime's loop costs what the old path's copy cost. The struct is flat and names a buffer, so a later GPU source changes the runtime, not the plugin.
 
 ### 4.8 Where Phase 1 departs from the first draft
 
@@ -507,6 +519,25 @@ Each change was made when the code showed that the draft would not work as writt
 - **No padding of missing bones.** For `CreateMesh` meshes the runtime knows the highest blend index from the CPU copy and pads a short pose with identity (`bonesMissing`). A buffer mesh's indices exist only on the GPU, so the palette must cover them. A bone the palette lacks adds nothing to the vertex, as in `gpu_skinning` for any bone past the sent count.
 - **Indices of 256 or more are not counted.** They become 0 on the GPU, like `boneIndex`, but counting them would need a GPU counter read back a frame late, as for `gpuIndex` (4.8).
 - **Not recorded.** `rtx.apiRecord` records the palette (it is chained on recorded instance calls), but not `CreateHostBuffer`, `BufferWritten` or `UpdateMeshFromBuffers` (risk 11).
+
+### 4.10 Where Phase 3 departs from the first draft
+
+Each change was made when the code showed that the draft would not work as written, or would be unsafe.
+
+- **Conventions are scoped, and `setWorldAxes` is gone** (4.6). The draft wrote the global options, which change how old-path content, captures and mods are read. The world conversion is now a matrix on v-next instance transforms only, so nothing global changes, and open question 6 (which of `rtx.conf` and the call wins) no longer arises: `rtx.conf` describes the runtime's world, and the call describes the host's.
+- **The camera and lights are not converted.** `SetupCamera` and the light calls are shared with old-path content. A host that converts its world keeps converting its camera and lights.
+- **`frontFace` became a flag, and `REMIXAPI_MESH_FLAG_FRONT_FACE_CW` was added.** A zero-initialized `VkFrontFace` field would mean counter-clockwise, which is not what a zero-filled struct should declare. With a declared counter-clockwise default, a mesh needs a way to say clockwise, so the mesh flags became absolute (`CCW` or `CW`, never both) instead of the flip that 4.8 foresaw.
+- **`visible` became `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN`.** A zero-filled description should describe a visible instance.
+- **`remixapi_InstanceDescInfo` gained `textureTransform`.** A describe replaces the whole description, so a texture transform set by an update would be lost on the next describe unless the description can carry it. There is no texture transform extension struct.
+- **A describe of a live id with the same identity re-describes; it does not fail with `LIVE_OBJECT`.** Failing it would make plugins track which ids they described, the bookkeeping v-next removes. The identity decides history instead: another engine object or generation starts a new instance (a new handle in the retained scene), and `INHERIT_HISTORY` keeps the handle, so the new description is a re-describe of the same entry and history continues the way it does for any re-describe. This uses the scene's own commands (create, describe, destroy) and needs no `inheritHistory` call between two built entries, which would have to wait a frame for the new entry to build.
+- **Identity is on instances only.** Meshes already have a caller-chosen key (the hash, which `CreateMeshFromBuffers` refuses to reuse while live) and lights and materials wait for their phases. `ObjectIdentityEXT` on other roots is reported 0 by `QueryStructSupport`.
+- **Updates in place map onto two paths.** Transform and visibility use the scene's in-place commands (`setTransform`, `setVisible`), as `UpdateRetainedInstances` does. Material, texture transform, categories and streams re-describe the entry from a description the API keeps per id. `RetainedScene::setTextureTransform` and `setResolvedMaterial` were not used: the first changes only direct-lane instances and the second takes a resolved material, which the API path resolves per submesh in the build. A re-describe reuses the entry's RT instances (`buildDirect` passes them back to `processSceneObject`), so history is the same as for an in-place change. The `[SceneRetained]` line counts instances made and rebuilt in place, so a test can compare history resets with a reference.
+- **No tint.** The backend's albedo tint is a material property (`OpaqueAlbedoTintEXT`, `rtx.hostImport.enableMaterialAlbedoTint`), not a per-instance one. A per-instance tint would need a material per (material, tint) pair or a surface field, which belongs to the material phase (Phase 5). `REMIXAPI_INSTANCE_UPDATE_TINT` (0x10) is reserved and the `tint` field is not read, so the struct does not change when it lands.
+- **`REMIXAPI_INSTANCE_UPDATE_STREAM` added.** A host that rewrites its placements each frame would otherwise send the whole description again.
+- **Instance streams chain on `remixapi_InstanceDescInfo` only.** On `remixapi_InstanceInfo` an older runtime would skip the struct and draw one copy, which is not a sane fallback (principle 6). `DescribeInstances` is a new function, which an older runtime does not have.
+- **The stream reads host memory directly for host buffers.** The draft's host buffers are seen only through `BufferWritten`, which copies into a device buffer the CPU cannot read. The placements are read during the call, so reading the host's memory then is what the host wrote, with no staging copy.
+- **Asset names are a key only on `CreateMeshFromBuffers`** (5.3). Deriving a key on `CreateMesh` would add a lookup path to an old call.
+- **Not recorded.** `rtx.apiRecord` does not record the four calls yet (risk 11). The runtime's warning names them.
 
 ---
 
@@ -577,12 +608,12 @@ typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DestroyInstances)(
   const uint64_t* ids, uint32_t count);
 ```
 
-These map one to one onto the scene interface: `describeInstance`, `setTransform`, `setVisible`, `setResolvedMaterial`, `setTextureTransform`, `destroyInstance`, `inheritHistory`. Instance ids live in their own table (id to internal handle), so they cannot collide with handles that `CreateRetainedInstance` hands out. The two kinds of retained instance coexist and are drawn by the same `DrawRetainedInstances` / frame command.
+As built (API 1.4), the structs differ from the draft as 4.10 lists: `remixapi_InstanceDescInfo` has `flags` with `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` instead of `visible`, a `textureTransform`, and a `_reserved` word, and `remixapi_InstanceUpdate` reserves the tint flag and adds `REMIXAPI_INSTANCE_UPDATE_STREAM`. The draft mapped them one to one onto the scene interface (`describeInstance`, `setTransform`, `setVisible`, `setResolvedMaterial`, `setTextureTransform`, `destroyInstance`, `inheritHistory`); the build uses the retained scene's command queue (create, describe, update, destroy) and re-describes for the changes the scene cannot apply in place (4.10). Instance ids live in their own table (id to internal handle), so they cannot collide with handles that `CreateRetainedInstance` hands out. The two kinds of retained instance coexist and are drawn by the same `DrawRetainedInstances` / frame command.
 
 Lifetime rules:
 - Calls are ordered. A destroy followed by a create of the same id is fine in any frame. There is nothing to park.
-- A create of a live id with the same generation fails (`LIVE_OBJECT`). With a new generation it replaces the object; with `INHERIT_HISTORY` it keeps motion history.
-- A destroy of an unknown id is counted (`unknownInstance`) and has no effect.
+- A describe of a live id with the same identity, or without one, replaces the description and keeps history. With another engine object or generation it replaces the object, which starts without history; with `INHERIT_HISTORY` it keeps motion history (4.10).
+- A destroy of an unknown id is counted (`unknownInstance`) and has no effect on the others. The call returns `UNKNOWN_OBJECT`.
 - Every v-next call is non-throwing: errors are return codes. Plugins do not need structured exception wrappers around them.
 
 ### 5.3 Mapping to replacement assets
@@ -595,6 +626,8 @@ Identity and asset key are separate. Identity says "the same object as last fram
 4. Otherwise no replacement.
 
 Step 3 is not possible for D3D11 IMMUTABLE buffers without a GPU readback. Plugins on D3D11 supply keys or names (steps 1–2).
+
+As built (API 1.4), steps 1 and 2 are in place for `CreateMeshFromBuffers`: the name-derived key is appended after the aliases, so a hash key or alias always wins and mods made against hash-keyed content keep matching. The rule is `remixapi_asset_name::key` (`src/util/util_remix_api_asset_name.h`): ASCII lowercase, backslashes to slashes, runs of slashes collapsed, leading `./` and slashes and a trailing slash removed, XXH3-64 with seed 0, and 1 for a hash of 0. `CreateMesh` keeps using the name for logs and captures only. Engine object ids are not asset keys: identity says "the same object", and a mod replaces an asset, which many objects share. Step 3 waits for Phase 4.
 
 ---
 
@@ -814,11 +847,12 @@ Sizes are rough agent-days for the runtime side, at LLM pace.
 - Skin attribute decode (a skin mode of `interleave_geometry`); `InstanceInfoBonePaletteEXT`.
 - `remix_testhost` cases `--mesh-deform` and `--mesh-skin`, each with a reference mode.
 
-**Phase 3: identity, conventions, instance data (~4–6 days).**
+**Phase 3: identity, conventions, instance data (~4–6 days). Implemented as API 1.4.**
 - `ObjectIdentityEXT`, `DescribeInstances` / `UpdateInstances` / `DestroyInstances`.
 - `SetSceneConventions`.
-- `InstanceStreamEXT`, per-instance texture transform and tint.
+- `InstanceStreamEXT`, per-instance texture transform (the tint moved to Phase 5, 4.10).
 - Asset-key lookup order of 5.3, including path-derived keys.
+- `remix_testhost` cases `--instance-ids`, `--conventions` and `--instance-streams`, each with a reference mode.
 
 **Phase 4: D3D9 sources over the bridge (~4–6 days).**
 - `ImportD3D9Buffer` (bridge object ids, MANAGED dirty-range flush), shared-heap host buffers, `ImportD3D9TextureVNext` (port from the game-port runtime line plus the runtime-hash flag).
@@ -838,7 +872,7 @@ Every phase lands with a `docs/CHANGELOG.md` entry, `docs/RemixApi.md` and migra
 1. **GPU write hazards on referenced buffers.** D3D11 DYNAMIC buffers with `MAP_DISCARD` are renamed by DXVK; DEFAULT buffers can be written by copies, UAVs or stream-out. Phase 1 avoids this: only IMMUTABLE and DEFAULT, copied at create, in command-stream order. Referencing without a copy, and automatic write tracking, are later and need care.
 2. **Lifetime.** The runtime holding an engine buffer keeps its memory alive after the engine frees it. Free-at-release rules and VRAM accounting (`GetMemoryPressure`) must include imported buffers.
 3. **Bounds and hashes without CPU data.** The runtime needs bounds and geometry hashes on the CPU at instance build. GPU-only data gives neither. The design asks the plugin for bounds and derives hashes from ids. A plugin that lies about bounds gets wrong culling and anti-culling.
-4. **Mods and captures made against converted data.** Existing replacements are keyed by hashes of the converted vertices and authored in the plugin's converted space. Switching to engine buffers changes runtime-computed hashes, and switching world axes changes the capture space. Mitigation: plugins pass their old keys as `AssetKeyEXT` aliases where they can compute them cheaply, and `setWorldAxes` stays off until a migration exists. This needs a decision per game (open question 1).
+4. **Mods and captures made against converted data.** Existing replacements are keyed by hashes of the converted vertices and authored in the plugin's converted space. Switching to engine buffers changes runtime-computed hashes, and switching world axes changes the capture space. Mitigation: plugins pass their old keys as `AssetKeyEXT` aliases where they can compute them cheaply, and the world conversion of `SetSceneConventions` is scoped to v-next content (4.6), so the capture space does not move. This needs a decision per game (open question 1).
 5. **Two paths to maintain.** Old calls keep their code (copies, repacking, the 64-byte layout) for old clients. The runtime gets bigger, not smaller, and each change to shared backend code must be tested through both.
 6. **Plugins keep both paths too** until they drop old runtimes. The line savings arrive only then.
 7. **Format coverage.** Every engine format the plugin passes must decode on the GPU. A missing case fails with `UNSUPPORTED_FORMAT`, and the plugin falls back to its CPU path for that mesh. `QueryFormatSupport` lets it decide up front.
@@ -857,7 +891,7 @@ Every phase lands with a `docs/CHANGELOG.md` entry, `docs/RemixApi.md` and migra
 3. **The bridge's light stubs.** Making `UpdateLightDefinition` work changes what an existing call returns. Gated behind the v-next opt-in, plus a new `UpdateLight` call that does not depend on it.
 4. **Silently dropped structs.** Failing old calls on unknown sTypes would break clients that chain structs an older bridge does not know. Kept as is; reporting added (`TakeIgnoredStructs`), strictness only on new calls.
 5. **Mesh dedup semantics.** `CreateMesh` ignores a live hash. Engine-identity semantics (create of a live id fails, generations replace) live only on new calls.
-6. **World axes and units.** These are global runtime options. Setting them through v-next also affects old-path content, captures and mods. Kept explicit and off by default (`setWorldAxes`).
+6. **World axes and units.** These are global runtime options. Setting them through v-next would also affect old-path content, captures and mods. Solved by not setting them: the declared world is converted into the runtime's with one matrix on v-next instance transforms (4.6).
 7. **Runtime bug fixes on old calls** (for example lights that stop updating unless marked dynamic). A fix changes an existing call's observed behavior. Needs a decision: fix for everyone as a bug, or only for v-next callers (open question 4).
 
 ---
@@ -869,7 +903,7 @@ Every phase lands with a `docs/CHANGELOG.md` entry, `docs/RemixApi.md` and migra
 3. Bones from a GPU buffer: drop the CPU bone hash for such instances, or let the caller supply one?
 4. Fix runtime bugs on old calls for everyone, or only on v-next paths?
 5. Caller-chosen ids with two plugins in one process: reserve id bits per plugin, or namespace ids per `InitializeLibrary` call?
-6. `rtx.conf` versus `SetSceneConventions` for world axes and units: which wins when both are set?
+6. ~~`rtx.conf` versus `SetSceneConventions` for world axes and units: which wins when both are set?~~ Neither: `rtx.conf` describes the runtime's world and the call the host's, and the runtime converts one into the other (4.6).
 7. Maximum layer count, and whether terrain needs more than 4 layers per surface.
 8. Import shared-heap memory with `VK_EXT_external_memory_host`, or copy on a worker? Needs a measurement.
 9. Geomorph (lerp of two position streams) for distant LOD: a mesh feature, or out of scope?

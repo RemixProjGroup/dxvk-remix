@@ -83,6 +83,7 @@ namespace dxvk {
     constexpr size_t kBaselineInterfaceBytes = 41 * sizeof(void*);
     constexpr size_t kDiscoveryInterfaceBytes = 43 * sizeof(void*);
     constexpr size_t kBufferMeshInterfaceBytes = 48 * sizeof(void*);
+    constexpr size_t kDeformingInterfaceBytes = 51 * sizeof(void*);
 
   }
 
@@ -92,6 +93,7 @@ namespace dxvk {
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 0, 0), kBaselineInterfaceBytes, "1.0.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 1, 0), kDiscoveryInterfaceBytes, "1.1.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 2, 0), kBufferMeshInterfaceBytes, "1.2.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 3, 0), kDeformingInterfaceBytes, "1.3.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),
@@ -238,6 +240,71 @@ namespace dxvk {
     update.submesh = UINT32_MAX;
     require(interf.UpdateMeshFromBuffers(reinterpret_cast<remixapi_MeshHandle>(uintptr_t(1)), &update) ==
             REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a mesh update needs a device");
+    require(interf.SetSceneConventions == nullptr && interf.DescribeInstances == nullptr, "1.3 client gets no 1.4 slots");
+  }
+
+  // A 1.4 client gets the conventions and instance slots. Without a registered device they check their arguments and
+  // stop.
+  void testInstanceSlots() {
+    remixapi_InitializeLibraryInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+    info.version = REMIXAPI_VERSION_MAKE(1, 4, 0);
+    remixapi_Interface interf = {};
+    require(remixapi_InitializeLibrary(&info, &interf) == REMIXAPI_ERROR_CODE_SUCCESS, "1.4 client initializes");
+    require(interf.SetSceneConventions != nullptr && interf.DescribeInstances != nullptr && interf.UpdateInstances != nullptr &&
+            interf.DestroyInstances != nullptr, "1.4 client gets the conventions and instance slots");
+
+    uint32_t revision = 0;
+    const auto reads = [&](uint32_t function, remixapi_StructType sType) {
+      revision = 2;
+      require(interf.QueryStructSupport(function, sType, &revision) == REMIXAPI_ERROR_CODE_SUCCESS, "a known function answers");
+      return revision == 1;
+    };
+    require(reads(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO), "the runtime reads conventions");
+    require(reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO), "the runtime reads instance descriptions");
+    require(reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT), "instance descriptions read identities");
+    require(reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT), "instance descriptions read streams");
+    require(reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT),
+            "instance descriptions read what DrawInstance reads");
+    require(!reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO), "an instance info is not a description");
+    require(!reads(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT), "DrawInstance skips identities");
+
+    remixapi_SceneConventionsInfo conventions = {};
+    conventions.sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+    require(interf.SetSceneConventions(nullptr) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "conventions need a struct");
+    conventions.matrixLayout = 7;
+    require(interf.SetSceneConventions(&conventions) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "an unknown matrix layout is rejected");
+    conventions.matrixLayout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4;
+    conventions.uvOrigin = 2;
+    require(interf.SetSceneConventions(&conventions) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "an unknown texture origin is rejected");
+    conventions.uvOrigin = REMIXAPI_UV_ORIGIN_BOTTOM_LEFT;
+    conventions.flags = 0x100;
+    require(interf.SetSceneConventions(&conventions) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "reserved convention flags are rejected");
+    conventions.flags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD;
+    conventions.unitsPerMeter = -1.f;
+    require(interf.SetSceneConventions(&conventions) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "negative units are rejected");
+    conventions.unitsPerMeter = 100.f;
+    require(interf.SetSceneConventions(&conventions) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED,
+            "valid conventions need a device");
+
+    remixapi_InstanceUpdate update = {};
+    update.id = 1;
+    update.flags = 0x10;
+    require(interf.UpdateInstances(&update, 1) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "the tint flag is reserved");
+    update.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+    update.id = 0;
+    require(interf.UpdateInstances(&update, 1) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "instance id 0 is rejected");
+    update.id = 1;
+    require(interf.UpdateInstances(nullptr, 1) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "updates need an array");
+    require(interf.UpdateInstances(&update, 0) == REMIXAPI_ERROR_CODE_SUCCESS, "no updates is a success");
+    require(interf.UpdateInstances(&update, 1) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "updates need a device");
+
+    remixapi_InstanceDescInfo desc = {};
+    desc.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    desc.id = 1;
+    require(interf.DescribeInstances(&desc, 1) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "instances need a device");
+    const uint64_t id = 1;
+    require(interf.DestroyInstances(&id, 1) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a destroy needs a device");
   }
 
 }
@@ -248,6 +315,7 @@ int main() {
     dxvk::testDiscoverySlots();
     dxvk::testBufferMeshSlots();
     dxvk::testDeformingSkinnedSlots();
+    dxvk::testInstanceSlots();
   } catch (const dxvk::DxvkError& error) {
     std::cerr << "TEST FAILED: " << error.message() << std::endl;
     return -1;

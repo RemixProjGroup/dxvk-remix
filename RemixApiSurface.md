@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `3` |
+| `REMIXAPI_VERSION_MINOR` | `4` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -58,6 +58,8 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_FUNCTION_RETAINED_INSTANCE` | `8u` |
 | `REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS` | `9u` |
 | `REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS` | `10u` |
+| `REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS` | `11u` |
+| `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES` | `12u` |
 | `REMIXAPI_BUFFER_FLAG_IMMUTABLE` | `0x1u` |
 | `REMIXAPI_BUFFER_FLAG_HOST_WRITES` | `0x2u` |
 | `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA` | `0x1u` |
@@ -65,6 +67,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_MESH_FLAG_DEFORMING` | `0x1u` |
 | `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` | `0x2u` |
 | `REMIXAPI_MESH_FLAG_UPDATABLE` | `0x8u` |
+| `REMIXAPI_MESH_FLAG_FRONT_FACE_CW` | `0x10u` |
 | `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` | `0x80000000u` |
 | `REMIXAPI_FORMAT_USE_VERTEX_BASE` | `0x100u` |
 | `REMIXAPI_FORMAT_USE_INDEX` | `0x200u` |
@@ -72,6 +75,22 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3` | `1u` |
 | `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4` | `2u` |
 | `REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4` | `3u` |
+| `REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD` | `0x1u` |
+| `REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW` | `0x2u` |
+| `REMIXAPI_UV_ORIGIN_TOP_LEFT` | `0u` |
+| `REMIXAPI_UV_ORIGIN_BOTTOM_LEFT` | `1u` |
+| `REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY` | `0x1u` |
+| `REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX` | `0u` |
+| `REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE` | `1u` |
+| `REMIXAPI_INSTANCE_STREAM_NO_FIELD` | `0xFFFFFFFFu` |
+| `REMIXAPI_INSTANCE_STREAM_MAX_COUNT` | `65536u` |
+| `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` | `0x1u` |
+| `REMIXAPI_INSTANCE_UPDATE_TRANSFORM` | `0x01u` |
+| `REMIXAPI_INSTANCE_UPDATE_VISIBILITY` | `0x02u` |
+| `REMIXAPI_INSTANCE_UPDATE_MATERIAL` | `0x04u` |
+| `REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM` | `0x08u` |
+| `REMIXAPI_INSTANCE_UPDATE_CATEGORIES` | `0x20u` |
+| `REMIXAPI_INSTANCE_UPDATE_STREAM` | `0x40u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -163,8 +182,12 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |  |
 | `REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO` | `0x4E560101` | Added in 1.2. |
-| `REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO` | `0x4E560102` | Added in 1.3. 0x4E560103 and 0x4E560104 are reserved. |
+| `REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO` | `0x4E560102` | Added in 1.3. |
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT` | `0x4E560105` |  |
+| `REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO` | `0x4E560103` | Added in 1.4. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO` | `0x4E560104` |  |
+| `REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT` | `0x4E561001` |  |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT` | `0x4E561002` |  |
 
 ### `remixapi_ErrorCode`
 
@@ -192,7 +215,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` | `0x4E560002` | The output buffer is too small. The call reports the size it needs. |
 | `REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT` | `0x4E560003` | A vertex semantic, vertex or index format, decode step or layout that the runtime cannot decode. Added in 1.2. |
 | `REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` | `0x4E560004` | A chained struct that the function does not read, on a call with REMIXAPI_VNEXT_FLAG_STRICT_CHAIN. Added in 1.2. |
-| `REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT` | `0x4E560005` | A buffer or mesh id that is not live. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT` | `0x4E560005` | A buffer, mesh or instance id that is not live. Added in 1.2. |
 | `REMIXAPI_ERROR_CODE_LIVE_OBJECT` | `0x4E560006` | A create of an id or hash that is live. Added in 1.2. |
 
 ### `remixapi_DetailLayerWeightFlagBits`
@@ -1403,6 +1426,96 @@ Through the bridge, it is dropped (QueryStructSupport reports 0). Added in 1.3.
 | `uint32_t` | `layout` | REMIXAPI_MATRIX_LAYOUT_* |
 | `uint32_t` | `firstBone` | the lowest bone index the vertices use, or 0 |
 
+### `remixapi_SceneConventionsInfo`
+
+How the host's v-next data is laid out. A zero-initialized struct declares what the runtime assumes without it.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO |
+| `void*` | `pNext` |  |
+| `uint32_t` | `flags` | REMIXAPI_SCENE_CONVENTIONS_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN |
+| `uint32_t` | `matrixLayout` | REMIXAPI_MATRIX_LAYOUT_* of the transforms of the v-next instance calls |
+| `uint32_t` | `uvOrigin` | REMIXAPI_UV_ORIGIN_* |
+| `remixapi_Bool` | `zUp` | CONVERT_WORLD: the Z axis points up, otherwise the Y axis does |
+| `remixapi_Bool` | `leftHanded` | CONVERT_WORLD: the world is left-handed, otherwise right-handed |
+| `float` | `unitsPerMeter` | CONVERT_WORLD: world units in one meter, or 0 to keep the runtime's |
+
+### `remixapi_ObjectIdentityEXT`
+
+Chain on remixapi_InstanceDescInfo: the engine object the instance draws. engineObject is the engine's own stable
+id (an object pointer, a form id, a resource id), and generation changes when the engine reuses that id for other
+content. A flat struct (docs/api-vnext-design.md, section 3.5): bodySize counts the bytes from bodySize to the end.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint64_t` | `engineObject` |  |
+| `uint32_t` | `generation` |  |
+| `uint32_t` | `flags` | REMIXAPI_OBJECT_IDENTITY_FLAG_* |
+
+### `remixapi_InstanceStreamEXT`
+
+Chain on remixapi_InstanceDescInfo: count copies of the instance, one per element of a buffer range, each placed
+relative to the instance's transform, as remixapi_InstanceInfoGpuInstancingEXT places them. Not together with that
+struct. The runtime reads the elements on the calling thread during DescribeInstances, and again at
+UpdateInstances with REMIXAPI_INSTANCE_UPDATE_STREAM: from a CreateBufferFromData buffer, or from the memory of a
+CreateHostBuffer buffer as the host last wrote it, whether or not BufferWritten was called for it.
+A D3D11 buffer returns REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, since the runtime cannot read it on the CPU.
+A flat struct (docs/api-vnext-design.md, section 3.5).
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 64 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `remixapi_BufferRange` | `range` |  |
+| `uint32_t` | `stride` | bytes between copies, a nonzero multiple of 4 |
+| `uint32_t` | `count` | copies, 1 to REMIXAPI_INSTANCE_STREAM_MAX_COUNT |
+| `uint32_t` | `layout` | REMIXAPI_INSTANCE_STREAM_LAYOUT_* |
+| `uint32_t` | `matrixOffset` | MATRIX: bytes from the start of an element, a multiple of 4 |
+| `uint32_t` | `positionOffset` | POS_ROT_SCALE, a multiple of 4 |
+| `uint32_t` | `rotationOffset` | POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD |
+| `uint32_t` | `scaleOffset` | POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_InstanceDescInfo`
+
+A retained instance keyed by an id the caller chooses.
+transform holds 12 floats for the 3x4 layouts and 16 for the 4x4 ones (REMIXAPI_MATRIX_LAYOUT_*).
+textureTransform maps TEXCOORD0 as u' = t[0] u + t[1] v + t[2], v' = t[3] u + t[4] v + t[5]. All zero means identity.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO |
+| `void*` | `pNext` | remixapi_ObjectIdentityEXT, remixapi_InstanceStreamEXT, and |
+| `uint64_t` | `id` | the remixapi_InstanceInfo extensions (QueryStructSupport) |
+| `uint32_t` | `flags` | REMIXAPI_INSTANCE_DESC_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN |
+| `remixapi_InstanceCategoryFlags` | `categoryFlags` |  |
+| `remixapi_MeshHandle` | `mesh` |  |
+| `float` | `transform[16]` | object to world, in the declared matrix layout |
+| `float` | `textureTransform[6]` |  |
+| `remixapi_Bool` | `doubleSided` |  |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_InstanceUpdate`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint64_t` | `id` |  |
+| `uint32_t` | `flags` | REMIXAPI_INSTANCE_UPDATE_* |
+| `remixapi_Bool` | `visible` | VISIBILITY |
+| `float` | `transform[16]` | TRANSFORM, as remixapi_InstanceDescInfo::transform |
+| `uint64_t` | `material` | MATERIAL: a remixapi_MaterialHandle value, 0 = each submesh's own |
+| `float` | `textureTransform[6]` | TEXTURE_TRANSFORM, as remixapi_InstanceDescInfo's |
+| `float` | `tint[4]` | reserved, not read |
+| `remixapi_InstanceCategoryFlags` | `categoryFlags` | CATEGORIES |
+| `uint32_t` | `_reserved` | must be 0 |
+
 ### `remixapi_RetainedInstanceUpdate`
 
 | Type | Field | Notes |
@@ -2184,6 +2297,41 @@ Parameters:
 - `remixapi_MeshHandle mesh`
 - `const remixapi_MeshUpdateInfo* info`
 
+### `PFN_remixapi_SetSceneConventions`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_SceneConventionsInfo* info`
+
+### `PFN_remixapi_DescribeInstances`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_InstanceDescInfo* infos`
+- `uint32_t count`
+
+### `PFN_remixapi_UpdateInstances`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_InstanceUpdate* updates`
+- `uint32_t count`
+
+### `PFN_remixapi_DestroyInstances`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const uint64_t* ids`
+- `uint32_t count`
+
 ---
 
 ## `remixapi_Interface` table
@@ -2247,3 +2395,7 @@ that existed at its own version, and the runtime writes only that prefix.
 | `PFN_remixapi_CreateHostBuffer` | `CreateHostBuffer` | Added in 1.3. The runtime writes them only for callers that pass 1.3 or later. They stay null through the bridge. |
 | `PFN_remixapi_BufferWritten` | `BufferWritten` |  |
 | `PFN_remixapi_UpdateMeshFromBuffers` | `UpdateMeshFromBuffers` |  |
+| `PFN_remixapi_SetSceneConventions` | `SetSceneConventions` | Added in 1.4. The runtime writes them only for callers that pass 1.4 or later. They stay null through the bridge. |
+| `PFN_remixapi_DescribeInstances` | `DescribeInstances` |  |
+| `PFN_remixapi_UpdateInstances` | `UpdateInstances` |  |
+| `PFN_remixapi_DestroyInstances` | `DestroyInstances` |  |

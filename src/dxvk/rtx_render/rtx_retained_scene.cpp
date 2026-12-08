@@ -1018,6 +1018,11 @@ namespace dxvk {
       if (instance == nullptr) {
         continue;
       }
+      if (instance == existing) {
+        ++m_instancesRebuilt;
+      } else {
+        ++m_instancesMade;
+      }
       if (jumped) {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
       }
@@ -2074,7 +2079,8 @@ namespace dxvk {
     }
     Logger::info(str::format("[SceneRetained] frame ", frame, ": ", m_directCount, " direct, ", m_legacyCount,
                              " legacy (", text, ") | direct instances ", directInstances, ": not on the preserve path ",
-                             notPreserved, ", not static ", notStatic, ", BLAS-dirty ", blasDirty));
+                             notPreserved, ", not static ", notStatic, ", BLAS-dirty ", blasDirty, " | instances made ",
+                             m_instancesMade, ", rebuilt in place ", m_instancesRebuilt));
   }
 
   // ---- runtime events -------------------------------------------------------------------------------------------

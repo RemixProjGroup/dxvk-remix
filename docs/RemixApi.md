@@ -121,15 +121,18 @@ remixapi_ErrorCode TakeIgnoredStructs(remixapi_IgnoredStruct* out_entries, uint3
 Struct discovery, for plugins that chain extension structs. `function` is a
 `REMIXAPI_FUNCTION_*` value: `CREATE_MATERIAL`, `CREATE_MESH` (with
 `CreateMeshBatched`), `SETUP_CAMERA`, `DRAW_INSTANCE`, `CREATE_LIGHT` (with
-`CreateLightBatched`), `CREATE_TEXTURE`, `UPDATE_LIGHT_DEFINITION` and
-`RETAINED_INSTANCE` (`CreateRetainedInstance(s)`, `UpdateRetainedInstance`).
+`CreateLightBatched`), `CREATE_TEXTURE`, `UPDATE_LIGHT_DEFINITION`,
+`RETAINED_INSTANCE` (`CreateRetainedInstance(s)`, `UpdateRetainedInstance`),
+and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
+`UPDATE_MESH_FROM_BUFFERS` (1.2, 1.3), `SET_SCENE_CONVENTIONS` and
+`DESCRIBE_INSTANCES` (1.4).
 
 - `QueryStructSupport` writes 1 when the function reads `sType` chained on its
   info struct, and 0 when it would skip it. The function's root struct reports
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
   not forward, and for functions it does not forward at all (`SetupCamera`,
-  the retained calls, `CreateMeshFromBuffers`, `UpdateMeshFromBuffers`).
+  the retained calls and every v-next function).
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -473,6 +476,24 @@ older host versions produced, so mods made against them keep matching.
 Replacements are looked up by key, then by each alias in order. A
 runtime that predates the struct ignores it.
 
+**Asset names (1.4).** On `CreateMeshFromBuffers`, `assetName` is also a key:
+the runtime derives one from it and looks it up after `key` and the aliases.
+`CreateMesh` keeps reading `assetName` for logs and captures only, so content
+made through it matches as before. The rule is fixed, so a mod can name an
+engine mesh by its path without the plugin hashing anything:
+
+1. ASCII letters become lowercase and backslashes become slashes.
+2. Runs of slashes become one slash. Leading `./` segments, leading slashes and
+   a trailing slash are removed.
+3. The key is XXH3-64 (seed 0) of the resulting bytes. A name that is empty
+   after step 2 gives no key, and a hash of 0 becomes 1.
+
+`Meshes\Rocks\Rock01.NIF` and `./meshes//rocks/rock01.nif` both become
+`meshes/rocks/rock01.nif`, and a mod replaces the mesh with a prim named
+`mesh_<key in hexadecimal>`. `src/util/util_remix_api_asset_name.h` implements
+the rule. A hash key or alias still wins over the name, so mods made against
+hash keys keep working.
+
 ### Meshes from buffers (1.2)
 
 ```c
@@ -537,7 +558,10 @@ decode flags, scale and bias), one index description and the submeshes.
   one shared buffer costs what its own vertices cost.
 - The bounds are required. Culling and anti-culling use them as given.
 - `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` makes counter-clockwise triangles face
-  the front. Without it clockwise ones do, as with `CreateMesh`.
+  the front, and `REMIXAPI_MESH_FLAG_FRONT_FACE_CW` (1.4) clockwise ones. With
+  neither, the front face is the one `SetSceneConventions` declared, and
+  clockwise when nothing was declared, as with `CreateMesh`. Both flags at once
+  return `INVALID_ARGUMENTS`.
 - `remixapi_AssetKeyEXT` may be chained, as on `CreateMesh`. With
   `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`, any other chained struct fails the call
   with `UNSUPPORTED_STRUCT` instead of being skipped.
@@ -750,6 +774,157 @@ painted sign on one wall.
   skips it with a warning, so decals drawn through the bridge keep the
   runtime's order.
 - A runtime that predates the struct ignores it.
+
+---
+
+## Scene conventions and instances by id (1.4)
+
+```c
+remixapi_ErrorCode SetSceneConventions(const remixapi_SceneConventionsInfo* info);
+remixapi_ErrorCode DescribeInstances(const remixapi_InstanceDescInfo* infos, uint32_t count);
+remixapi_ErrorCode UpdateInstances(const remixapi_InstanceUpdate* updates, uint32_t count);
+remixapi_ErrorCode DestroyInstances(const uint64_t* ids, uint32_t count);
+```
+
+Phase 3 of the v-next API ([api-vnext-design.md](api-vnext-design.md),
+sections 4.6, 4.7, 4.10 and 5). The host declares its conventions once,
+names its instances with its own ids and the engine's object identity, and
+changes parts of them in place. Callers that pass a version before 1.4 do not
+get these slots, and they stay null through the bridge. All four may be called
+from any thread. `rtx.apiRecord` does not record them yet.
+
+### Scene conventions (1.4)
+
+`remixapi_SceneConventionsInfo` declares how the host's v-next data is laid
+out. A zero-filled struct declares what the runtime assumes without it.
+
+| Field | Applies to | Meaning |
+| :-- | :-- | :-- |
+| `matrixLayout` | `DescribeInstances`, `UpdateInstances`, `MATRIX` instance streams | `REMIXAPI_MATRIX_LAYOUT_*`, as for bone palettes. `TRANSFORM_3X4` is a `remixapi_Transform`. |
+| `REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW` | `CreateMeshFromBuffers` | Counter-clockwise triangles face the front on meshes that set neither front face flag. |
+| `uvOrigin` | `CreateMeshFromBuffers` | `REMIXAPI_UV_ORIGIN_BOTTOM_LEFT` reads `TEXCOORD0` as `1 - v`, after scale and bias. |
+| `zUp`, `leftHanded`, `unitsPerMeter` with `REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD` | `DescribeInstances`, `UpdateInstances` | The host's world. The runtime converts each v-next instance transform into its own world with one fixed matrix. `unitsPerMeter` 0 keeps the runtime's units. |
+
+The conventions apply only to content made through these v-next calls.
+`CreateMesh`, `DrawInstance`, the retained instance calls, the camera and
+lights keep their meaning, and so do captures and mods of content made through
+them. The runtime's world stays what `rtx.zUp`, `rtx.leftHandedCoordinateSystem`
+and `rtx.sceneScale` say: the world conversion maps each declared axis to the
+runtime's axis of the same meaning (right, up, forward, as the runtime derives
+them from those options) and scales by `100 * rtx.sceneScale / unitsPerMeter`.
+It is fixed when `SetSceneConventions` runs, so set `rtx.sceneScale` in
+`rtx.conf`, or call `SetSceneConventions` a frame after `SetConfigVariable`.
+A change of handedness makes the matrix a mirror. The runtime flips the facing
+of mirrored instances, so their triangles keep facing out.
+
+Because the camera is shared with old-path content, `SetupCamera` takes the
+camera in the runtime's world whatever is declared. A host that converts its
+world still converts its camera and lights (one matrix each per frame), but no
+longer each instance.
+
+Call it once, before the first `CreateMeshFromBuffers` or `DescribeInstances`.
+A second call, or a call after v-next content exists, returns `ALREADY_EXISTS`.
+An unknown layout, origin or flag, or a negative or non-finite
+`unitsPerMeter`, returns `INVALID_ARGUMENTS`. The runtime logs the declared
+conventions as `[RemixApi] Scene conventions` with the scale it computed.
+
+### Instances by id (1.4)
+
+`remixapi_InstanceDescInfo` describes a retained instance under an id the
+host chooses (nonzero, unique among its live instances). The transform is in
+the declared matrix layout and world. `textureTransform` maps `TEXCOORD0` as
+`u' = t0 u + t1 v + t2`, `v' = t3 u + t4 v + t5`, and all zero means identity.
+`REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` describes it hidden. The chain takes
+`remixapi_ObjectIdentityEXT`, `remixapi_InstanceStreamEXT` and every
+`remixapi_InstanceInfo` extension that `DrawInstance` reads (material override,
+blend state, bone palette or transforms, particles, object picking, GPU
+instancing). With `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`, any other struct fails
+the call with `UNSUPPORTED_STRUCT`.
+
+**Identity.** A describe of a live id replaces its description and keeps the
+instance's motion history and its place in the scene. Without
+`remixapi_ObjectIdentityEXT` that is the whole rule. With it, the id carries
+the engine object (`engineObject`, the engine's own stable id) and a
+`generation` that the engine bumps when it reuses the object id for other
+content:
+
+| A describe of a live id with | Becomes |
+| :-- | :-- |
+| No identity, or the same engine object and generation | The same instance with a new description. History continues. |
+| Another engine object or generation | A new instance under the id. The old one goes, and the new one starts without history. |
+| The same, with `REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY` | The same instance with a new description. History continues across the change. |
+
+Calls are applied in order, so a `DestroyInstances` and a `DescribeInstances`
+of the same id in one frame are fine and nothing needs to be parked. The ids
+are separate from the handles of `CreateRetainedInstance`, and
+`DrawRetainedInstances` draws both. Ids are per process: two plugins in one
+process must keep their ids apart.
+
+**Updates in place.** `UpdateInstances` changes parts of live instances
+without a new description. `flags` says which fields of
+`remixapi_InstanceUpdate` it reads:
+
+| Flag | Field | How the scene applies it |
+| :-- | :-- | :-- |
+| `REMIXAPI_INSTANCE_UPDATE_TRANSFORM` | `transform` (declared layout and world) | In place, as `UpdateRetainedInstances` moves an instance. |
+| `REMIXAPI_INSTANCE_UPDATE_VISIBILITY` | `visible` | In place. |
+| `REMIXAPI_INSTANCE_UPDATE_MATERIAL` | `material` (0 = each submesh's own) | Rebuilt from the kept description. |
+| `REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM` | `textureTransform` | Rebuilt from the kept description. |
+| `REMIXAPI_INSTANCE_UPDATE_CATEGORIES` | `categoryFlags` | Rebuilt from the kept description. |
+| `REMIXAPI_INSTANCE_UPDATE_STREAM` | (none) | The instance stream is read again, then rebuilt. |
+
+A rebuild reuses the instance's ray tracing instances, as a describe of a live
+handle does, so motion vectors and denoiser history continue. `0x10` is
+reserved for a tint, and `tint` is not read. The runtime's albedo tint is a
+material property, so a per-instance tint waits for the material phase.
+Every update is checked before any of them applies: an id that is not live
+returns `UNKNOWN_OBJECT` (`[SceneInput] unknownInstance`), a reserved flag or
+a non-finite transform `INVALID_ARGUMENTS`. Several updates of one id in one
+call apply in order.
+
+`DestroyInstances` destroys live ids. An id that is not live is counted and
+skipped, and the call returns `UNKNOWN_OBJECT` after destroying the rest.
+
+### Instance streams (1.4)
+
+`remixapi_InstanceStreamEXT`, chained on `remixapi_InstanceDescInfo`, places
+`count` copies of the instance from a buffer range, one element every
+`stride` bytes, each relative to the instance's transform as
+`remixapi_InstanceInfoGpuInstancingEXT` places its copies:
+
+- `REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX`: a matrix at `matrixOffset` in the
+  declared matrix layout.
+- `REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE`: a float3 position at
+  `positionOffset`, a float4 quaternion (x, y, z, w) at `rotationOffset`,
+  which the runtime normalizes, and a float uniform scale at `scaleOffset`.
+  `REMIXAPI_INSTANCE_STREAM_NO_FIELD` leaves out the rotation or the scale.
+
+The runtime reads the elements on the calling thread during
+`DescribeInstances`, and again at `UpdateInstances` with
+`REMIXAPI_INSTANCE_UPDATE_STREAM`, so a host that rewrites the buffer each
+frame sends one update instead of a description. The source is a
+`CreateBufferFromData` buffer, or a `CreateHostBuffer` buffer read from its
+memory as the host last wrote it (no `BufferWritten` needed). A D3D11 buffer
+returns `UNSUPPORTED_FORMAT`, since the runtime cannot read it on the CPU. A
+buffer that is not live returns `UNKNOWN_OBJECT`. A range too short for the
+copies, an element field past `stride`, a stride or offset that is not a
+multiple of 4, a `count` of 0 or more than
+`REMIXAPI_INSTANCE_STREAM_MAX_COUNT` (65536), or a GPU instancing struct in
+the same chain returns `INVALID_ARGUMENTS`.
+
+The copies become the backend's GPU instancing transforms, so a streamed
+instance renders as a `GpuInstancingEXT` instance does. What changes is who
+does the work: the host hands over its buffer, and the runtime makes the
+transforms in one loop on the calling thread instead of the host making
+`remixapi_Transform`s. GPU-built instance lists, which would remove that loop,
+are a later step.
+
+`remixapi_ObjectIdentityEXT` and `remixapi_InstanceStreamEXT` are flat structs
+(`bodySize`, `revision`, then fixed-width fields), whose bodies are the same on
+x86 and x64. A body shorter than revision 1's returns `INVALID_ARGUMENTS`.
+
+**Discovery.** `QueryStructSupport` knows `REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS`
+and `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES`. Through the bridge both report 0.
 
 ---
 
@@ -1300,7 +1475,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.3.0. The runtime accepts a caller with the same major
+The API version is 1.4.0. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of
 `remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the

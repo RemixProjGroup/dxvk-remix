@@ -7,7 +7,8 @@
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
 //                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
 //                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
-//                  [--mesh-skin [--mesh-skin-reference]]
+//                  [--mesh-skin [--mesh-skin-reference]] [--instance-ids [--instance-ids-reference]]
+//                  [--instance-streams [--instance-streams-reference]] [--conventions [--conventions-reference]]
 //   remix_testhost --runtime <dir> --d3d9 <scenario> [--frames N] [--event-frame F] [--hidden-frames N] [--overlay] [--overlay-first] [--precombined]
 //   remix_testhost --d3d9-hashes
 //
@@ -113,6 +114,22 @@
 // float weight with BGRA-ordered indices as COLUMN_MAJOR_4X4 on a retained instance). It prints
 // "mesh-skin: N calls, M unexpected results". --mesh-skin-reference draws the reference mesh with
 // InstanceInfoBoneTransformsEXT in all four places.
+//
+// --instance-ids: the default scene, plus six cubes in a row at z = 7 described by id with ObjectIdentityEXT, each
+// changed in place by UpdateInstances (transform, visibility, material, texture transform, categories) or given new
+// generations, with and without inherited history. It prints "instance-ids: N calls, M unexpected results".
+// --instance-ids-reference describes each change again in full instead, so the two runs' screenshots must match and so
+// must the "instances made" counts of their [SceneRetained] lines (every 600 frames, so run 610 frames or more).
+//
+// --instance-streams: the default scene, plus two grids of 16 small cubes at y = 2.4, each one instance by id with
+// InstanceStreamEXT (a static POS_ROT_SCALE stream and a MATRIX stream rewritten each frame). It prints
+// "instance-streams: N calls, M unexpected results". --instance-streams-reference draws the 32 cubes as individual
+// retained instances with transforms made on the CPU.
+//
+// --conventions: the default scene on a runtime set to meters, plus three cubes at z = -3 made in a Z-up, left-handed,
+// centimeter world with row-vector matrices, bottom-left texture coordinates and counter-clockwise front faces, which
+// SetSceneConventions declares at frame 5. It prints "conventions: N calls, M unexpected results".
+// --conventions-reference converts on the CPU instead. It cannot be combined with the other v-next cases.
 //
 // --d3d11 registers a D3D11 device made by the runtime's d3d11.dll (as a D3D11 host
 // plugin does), imports the cube texture with Prepare/ImportD3D11TextureEx and
@@ -373,6 +390,12 @@ int wmain(int argc, wchar_t** argv) {
   bool meshDeformReference = false;
   bool meshSkin = false;
   bool meshSkinReference = false;
+  bool instanceIds = false;
+  bool instanceIdsReference = false;
+  bool instanceStreams = false;
+  bool instanceStreamsReference = false;
+  bool conventions = false;
+  bool conventionsReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
   std::wstring d3d9Scenario;
@@ -464,6 +487,21 @@ int wmain(int argc, wchar_t** argv) {
     } else if (a == L"--mesh-skin-reference") {
       meshSkin = true;
       meshSkinReference = true;
+    } else if (a == L"--instance-ids") {
+      instanceIds = true;
+    } else if (a == L"--instance-ids-reference") {
+      instanceIds = true;
+      instanceIdsReference = true;
+    } else if (a == L"--instance-streams") {
+      instanceStreams = true;
+    } else if (a == L"--instance-streams-reference") {
+      instanceStreams = true;
+      instanceStreamsReference = true;
+    } else if (a == L"--conventions") {
+      conventions = true;
+    } else if (a == L"--conventions-reference") {
+      conventions = true;
+      conventionsReference = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -482,6 +520,10 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (runtime.empty()) {
     std::printf("usage: remix_testhost --runtime <dir> [--frames N] [--d3d11] [--show]\n");
+    return 2;
+  }
+  if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams)) {
+    std::printf("--conventions changes the content of the other v-next cases, so it runs on its own\n");
     return 2;
   }
   runtime = fs::absolute(runtime);
@@ -2235,6 +2277,592 @@ int wmain(int argc, wchar_t** argv) {
       skinCase.expect(g_remix.DrawInstance(&bi), kInvalid, "DrawInstance short bone stride");
     }
   };
+
+  // --instance-ids (docs/frontend-conformance.md, the instance-ids row). Six cubes in a row at z = 7, described by id
+  // with remixapi_ObjectIdentityEXT. Each has one kind of change, sent with UpdateInstances:
+  // 0. its transform every frame, 1. its visibility every 20 frames, 2. its material every 30 frames, 3. its texture
+  // transform every frame, 4. its categories every 50 frames, and
+  // 5. its identity: a new generation with REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY at frame 100, a new generation
+  //    without it at frame 200, and a destroy and a describe of the id in one frame at frame 300.
+  // It also sends the case's rejections and prints "instance-ids: N calls, M unexpected results".
+  // --instance-ids-reference makes every change by describing the instance again in full, without identities, and with
+  // a destroy and a describe where the new generation does not inherit. The two runs' screenshots must match, and so
+  // must the "instances made" counts of their [SceneRetained] lines (printed every 600 frames).
+  CaseCalls idsCase { "instance-ids" };
+  constexpr uint64_t kIdBase = 0x5000;
+  constexpr int kIdCount = 6;
+  struct IdState {
+    remixapi_InstanceDescInfo desc {};
+    remixapi_ObjectIdentityEXT identity {};
+    remixapi_InstanceInfoMaterialOverrideEXT material {};
+  };
+  IdState idStates[kIdCount];
+  uint32_t idGeneration = 1;
+  uint32_t idIdentityFlags = 0;
+  const auto toDescTransform = [](const remixapi_Transform& t, float* out) {
+    std::memset(out, 0, 16 * sizeof(float));
+    std::memcpy(out, &t.matrix[0][0], sizeof(t.matrix));
+  };
+  const auto idHidden = [](int t) { return (t / 20) % 2 == 1; };
+  const auto idMaterial = [&](int t) { return (t / 30) % 2 == 1 ? blueMat : nullptr; };
+  const auto idCategories = [](int t) {
+    return (t / 50) % 2 == 1 ? remixapi_InstanceCategoryFlags(REMIXAPI_INSTANCE_CATEGORY_BIT_IGNORE_ANTI_CULLING) : 0u;
+  };
+  const auto idTextureTransform = [](int t, float* out) {
+    const float row[6] = { 1.f, 0.f, 0.01f * float(t), 0.f, 1.f, 0.f };
+    std::memcpy(out, row, sizeof(row));
+  };
+  const auto idObjectTransform = [](int k, int t) {
+    const float y = k == 0 ? 0.5f + 0.3f * std::sin(0.1f * float(t)) : 0.5f;
+    return translate(-5.f + 2.f * float(k), y, 7.f, 0.8f);
+  };
+  // Fills cube k's whole description as it is at t. The reference run never chains an identity.
+  const auto fillIdDesc = [&](int k, int t) -> remixapi_InstanceDescInfo& {
+    IdState& s = idStates[k];
+    s.material = {};
+    s.material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+    s.material.material = k == 2 ? idMaterial(t) : nullptr;
+    s.identity = {};
+    s.identity.sType = REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT;
+    s.identity.pNext = k == 2 ? &s.material : nullptr;
+    s.identity.bodySize = uint32_t(sizeof(remixapi_ObjectIdentityEXT) - offsetof(remixapi_ObjectIdentityEXT, bodySize));
+    s.identity.revision = 1;
+    s.identity.engineObject = 0xE000 + uint64_t(k);
+    s.identity.generation = k == 5 ? idGeneration : 1;
+    s.identity.flags = k == 5 ? idIdentityFlags : 0;
+    s.desc = {};
+    s.desc.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    if (instanceIdsReference) {
+      s.desc.pNext = k == 2 ? &s.material : nullptr;
+    } else {
+      s.desc.pNext = &s.identity;
+    }
+    s.desc.id = kIdBase + uint64_t(k);
+    s.desc.flags = k == 1 && idHidden(t) ? REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN : 0u;
+    s.desc.categoryFlags = k == 4 ? idCategories(t) : 0u;
+    s.desc.mesh = cubeMesh;
+    toDescTransform(idObjectTransform(k, t), s.desc.transform);
+    if (k == 3) {
+      idTextureTransform(t, s.desc.textureTransform);
+    }
+    return s.desc;
+  };
+  if (instanceIds) {
+    if (!g_remix.DescribeInstances || !g_remix.UpdateInstances || !g_remix.DestroyInstances || !g_remix.SetSceneConventions) {
+      std::printf("FAILED: the runtime has no 1.4 instance slots\n");
+      return 1;
+    }
+    remixapi_InstanceDescInfo descs[kIdCount];
+    for (int k = 0; k < kIdCount; ++k) {
+      descs[k] = fillIdDesc(k, 0);
+    }
+    idsCase.expect(g_remix.DescribeInstances(descs, kIdCount), kOk, "DescribeInstances instance-ids");
+
+    // Rejections. A call with one bad description describes none of them.
+    remixapi_InstanceDescInfo bad[2] = { fillIdDesc(0, 0), fillIdDesc(0, 0) };
+    bad[0].id = kIdBase + 0x100;
+    bad[1].id = 0;
+    idsCase.expect(g_remix.DescribeInstances(bad, 2), kInvalid, "DescribeInstances id 0");
+    remixapi_InstanceUpdate probe {};
+    probe.id = kIdBase + 0x100;
+    probe.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+    probe.visible = 1;
+    idsCase.expect(g_remix.UpdateInstances(&probe, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT,
+                   "UpdateInstances of an id a rejected call named");
+    bad[1] = bad[0];
+    bad[1].flags = 0x4;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances reserved flag");
+    bad[1] = bad[0];
+    bad[1].transform[3] = std::nanf("");
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances NaN transform");
+    remixapi_AssetKeyEXT notRead {};
+    notRead.sType = REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT;
+    bad[1] = bad[0];
+    bad[1].pNext = &notRead;
+    bad[1].flags = REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT, "DescribeInstances strict chain");
+    remixapi_ObjectIdentityEXT badIdentity = idStates[0].identity;
+    badIdentity.pNext = nullptr;
+    badIdentity.flags = 0x2;
+    bad[1] = bad[0];
+    bad[1].pNext = &badIdentity;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances reserved identity flag");
+    badIdentity.flags = 0;
+    badIdentity.bodySize = 8;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances short identity body");
+    remixapi_InstanceUpdate badUpdate {};
+    badUpdate.id = 0xDEAD;
+    badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "UpdateInstances unknown id");
+    badUpdate.id = kIdBase;
+    badUpdate.flags = 0x10;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances tint flag");
+    badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances stream of an instance without one");
+    const uint64_t unknownId = 0xDEAD;
+    idsCase.expect(g_remix.DestroyInstances(&unknownId, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "DestroyInstances unknown id");
+    remixapi_SceneConventionsInfo late {};
+    late.sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+    idsCase.expect(g_remix.SetSceneConventions(&late), REMIXAPI_ERROR_CODE_ALREADY_EXISTS, "SetSceneConventions after instances");
+  }
+  // Each frame, before DrawRetainedInstances.
+  const auto instanceIdsFrame = [&](int frame, int t) {
+    if (!instanceIds) {
+      return;
+    }
+    if (!instanceIdsReference) {
+      std::vector<remixapi_InstanceUpdate> updates;
+      remixapi_InstanceUpdate u {};
+      u.id = kIdBase;
+      u.flags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM;
+      toDescTransform(idObjectTransform(0, t), u.transform);
+      updates.push_back(u);
+      if (t % 20 == 0) {
+        u = {};
+        u.id = kIdBase + 1;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+        u.visible = idHidden(t) ? 0u : 1u;
+        updates.push_back(u);
+      }
+      if (t % 30 == 0) {
+        u = {};
+        u.id = kIdBase + 2;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_MATERIAL;
+        u.material = reinterpret_cast<uint64_t>(idMaterial(t));
+        updates.push_back(u);
+      }
+      u = {};
+      u.id = kIdBase + 3;
+      u.flags = REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM;
+      idTextureTransform(t, u.textureTransform);
+      updates.push_back(u);
+      if (t % 50 == 0) {
+        u = {};
+        u.id = kIdBase + 4;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_CATEGORIES;
+        u.categoryFlags = idCategories(t);
+        updates.push_back(u);
+      }
+      check(g_remix.UpdateInstances(updates.data(), uint32_t(updates.size())), "UpdateInstances instance-ids");
+    } else {
+      std::vector<remixapi_InstanceDescInfo> descs;
+      descs.push_back(fillIdDesc(0, t));
+      if (t % 20 == 0) {
+        descs.push_back(fillIdDesc(1, t));
+      }
+      if (t % 30 == 0) {
+        descs.push_back(fillIdDesc(2, t));
+      }
+      descs.push_back(fillIdDesc(3, t));
+      if (t % 50 == 0) {
+        descs.push_back(fillIdDesc(4, t));
+      }
+      check(g_remix.DescribeInstances(descs.data(), uint32_t(descs.size())), "DescribeInstances instance-ids reference");
+    }
+
+    // Cube 5's identity changes. fillIdDesc copies its identity into the chain, so the descriptions are made after it.
+    const uint64_t lastId = kIdBase + 5;
+    if (frame == 100) {
+      idGeneration = 2;
+      idIdentityFlags = REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY;
+      idsCase.expect(g_remix.DescribeInstances(&fillIdDesc(5, t), 1), kOk, "DescribeInstances generation that inherits");
+    } else if (frame == 200) {
+      idGeneration = 3;
+      idIdentityFlags = 0;
+      if (instanceIdsReference) {
+        idsCase.expect(g_remix.DestroyInstances(&lastId, 1), kOk, "DestroyInstances for a new object");
+      }
+      idsCase.expect(g_remix.DescribeInstances(&fillIdDesc(5, t), 1), kOk, "DescribeInstances generation that starts over");
+    } else if (frame == 300) {
+      idGeneration = 4;
+      idsCase.expect(g_remix.DestroyInstances(&lastId, 1), kOk, "DestroyInstances before a describe in the same frame");
+      idsCase.expect(g_remix.DescribeInstances(&fillIdDesc(5, t), 1), kOk, "DescribeInstances after a destroy in the same frame");
+    }
+  };
+
+  // --conventions (docs/frontend-conformance.md, the conventions row). Three cubes in a row at z = -3, made in a
+  // Z-up, left-handed, centimeter world with D3D-style row-vector matrices, texture coordinates from the bottom left and
+  // counter-clockwise front faces, on a runtime set to meters (rtx.sceneScale 0.01). At frame 5, once the option has
+  // taken effect, SetSceneConventions declares that, and a buffer mesh and three instances by id follow. The third one
+  // turns each frame with UpdateInstances. --conventions-reference declares nothing: the host converts the texture
+  // coordinates and the transforms on the CPU and draws the same cubes as CreateRetainedInstance instances of a
+  // FRONT_FACE_CCW buffer mesh. The two runs' screenshots must match. It prints
+  // "conventions: N calls, M unexpected results". It runs without the other v-next cases, whose content the
+  // conventions would change.
+  CaseCalls convCase { "conventions" };
+  constexpr int kConventionsFrame = 5;
+  constexpr uint64_t kConvBase = 0x5200;
+  constexpr remixapi_BufferId kConvVertices = 0x5280, kConvIndices = 0x5281;
+  remixapi_MeshHandle convMesh = nullptr;
+  uint64_t convRetained[3] = {};
+  // An engine transform: a turn about the engine's up axis (Z) and a translation, in centimeters, as a 4x4 matrix
+  // for column vectors (m[row][column]).
+  struct Mat4 {
+    float m[4][4];
+  };
+  const auto convEngineTransform = [](int k, int t) {
+    const float angle = 0.3f * float(k) + (k == 2 ? 0.02f * float(t) : 0.f);
+    Mat4 e {};
+    e.m[0][0] = std::cos(angle); e.m[0][1] = -std::sin(angle);
+    e.m[1][0] = std::sin(angle); e.m[1][1] = std::cos(angle);
+    e.m[2][2] = 1.f;
+    e.m[3][3] = 1.f;
+    // The runtime's (x, 0.5, -3) in meters is the engine's (100 x, -300, 50) in centimeters.
+    e.m[0][3] = 100.f * (-1.5f + 1.5f * float(k));
+    e.m[1][3] = -300.f;
+    e.m[2][3] = 50.f;
+    return e;
+  };
+  // The engine transform in the declared layout, ROW_VECTOR_4X4: row c of the D3D matrix is column c of e.
+  const auto convRowVector = [](const Mat4& e, float* out) {
+    for (int c = 0; c < 4; ++c) {
+      for (int r = 0; r < 4; ++r) {
+        out[c * 4 + r] = e.m[r][c];
+      }
+    }
+  };
+  // The reference's CPU conversion into the runtime's Y-up, right-handed meters: swap Y and Z and scale by 1/100, the
+  // matrix SetSceneConventions builds, applied as a full product.
+  const auto convRuntimeTransform = [](const Mat4& e) {
+    Mat4 c {};
+    c.m[0][0] = 0.01f;
+    c.m[1][2] = 0.01f;
+    c.m[2][1] = 0.01f;
+    c.m[3][3] = 1.f;
+    remixapi_Transform out {};
+    for (int r = 0; r < 3; ++r) {
+      for (int col = 0; col < 4; ++col) {
+        float value = 0.f;
+        for (int k = 0; k < 4; ++k) {
+          value += c.m[r][k] * e.m[k][col];
+        }
+        out.matrix[r][col] = value;
+      }
+    }
+    return out;
+  };
+  const auto convDesc = [&](int k, int t) {
+    remixapi_InstanceDescInfo d {};
+    d.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    d.id = kConvBase + uint64_t(k);
+    d.mesh = convMesh;
+    convRowVector(convEngineTransform(k, t), d.transform);
+    return d;
+  };
+  if (conventions) {
+    if (!g_remix.SetSceneConventions || !g_remix.DescribeInstances || !g_remix.CreateMeshFromBuffers) {
+      std::printf("FAILED: the runtime has no 1.4 convention slots\n");
+      return 1;
+    }
+    g_remix.SetConfigVariable("rtx.sceneScale", "0.01");
+  }
+  const auto conventionsFrame = [&](int frame, int t) {
+    if (!conventions) {
+      return;
+    }
+    if (frame == kConventionsFrame) {
+      if (!conventionsReference) {
+        remixapi_SceneConventionsInfo info {};
+        info.sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+        info.flags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD | REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW;
+        info.matrixLayout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4;
+        info.uvOrigin = REMIXAPI_UV_ORIGIN_BOTTOM_LEFT;
+        info.zUp = 1;
+        info.leftHanded = 1;
+        info.unitsPerMeter = 100.f;
+        convCase.expect(g_remix.SetSceneConventions(&info), kOk, "SetSceneConventions");
+        convCase.expect(g_remix.SetSceneConventions(&info), REMIXAPI_ERROR_CODE_ALREADY_EXISTS, "SetSceneConventions twice");
+      }
+      // The cube in engine terms: centimeters, v from the bottom, counter-clockwise front faces. The reference turns
+      // v back on the CPU.
+      std::vector<remixapi_HardcodedVertex> v;
+      std::vector<uint32_t> idx;
+      cube(v, idx);
+      for (remixapi_HardcodedVertex& vertex : v) {
+        for (float& p : vertex.position) {
+          p *= 100.f;
+        }
+        const float engineV = 1.f - vertex.texcoord[1];
+        vertex.texcoord[1] = conventionsReference ? 1.f - engineV : engineV;
+      }
+      for (size_t i = 0; i + 2 < idx.size(); i += 3) {
+        std::swap(idx[i + 1], idx[i + 2]);
+      }
+      convCase.expect(g_remix.CreateBufferFromData(v.data(), sizeof(remixapi_HardcodedVertex) * v.size(), kConvVertices,
+                                                   REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "CreateBufferFromData conventions vertices");
+      convCase.expect(g_remix.CreateBufferFromData(idx.data(), sizeof(uint32_t) * idx.size(), kConvIndices,
+                                                   REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "CreateBufferFromData conventions indices");
+      remixapi_VertexAttribute attributes[3] {};
+      attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+      attributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+      attributes[0].format = 106;  // R32G32B32_SFLOAT
+      attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+      attributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+      attributes[1].format = 106;
+      attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+      attributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+      attributes[2].format = 103;  // R32G32_SFLOAT
+      remixapi_VertexStream stream {};
+      stream.range.buffer = kConvVertices;
+      stream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+      remixapi_SubmeshDesc submesh {};
+      submesh.indexCount = uint32_t(idx.size());
+      submesh.vertexCount = uint32_t(v.size());
+      submesh.material = reinterpret_cast<uint64_t>(cubeMat);
+      submesh.boundsMin = { -50.f, -50.f, -50.f };
+      submesh.boundsMax = { 50.f, 50.f, 50.f };
+      remixapi_MeshDescInfo desc {};
+      desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+      desc.flags = REMIXAPI_MESH_FLAG_FRONT_FACE_CCW | REMIXAPI_MESH_FLAG_FRONT_FACE_CW;
+      desc.hash = 0x8000000000000061ull;
+      desc.streams_values = &stream;
+      desc.streams_count = 1;
+      desc.attributes_values = attributes;
+      desc.attributes_count = 3;
+      desc.indices.range.buffer = kConvIndices;
+      desc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+      desc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+      desc.submeshes_values = &submesh;
+      desc.submeshes_count = 1;
+      convCase.expect(g_remix.CreateMeshFromBuffers(&desc, &convMesh), kInvalid, "CreateMeshFromBuffers both front faces");
+      desc.flags = conventionsReference ? REMIXAPI_MESH_FLAG_FRONT_FACE_CCW : 0u;
+      convCase.expect(g_remix.CreateMeshFromBuffers(&desc, &convMesh), kOk, "CreateMeshFromBuffers conventions");
+      convCase.expect(g_remix.ReleaseBuffer(kConvVertices), kOk, "ReleaseBuffer conventions vertices");
+      convCase.expect(g_remix.ReleaseBuffer(kConvIndices), kOk, "ReleaseBuffer conventions indices");
+      if (!convMesh) {
+        return;
+      }
+      if (!conventionsReference) {
+        remixapi_InstanceDescInfo descs[3] = { convDesc(0, t), convDesc(1, t), convDesc(2, t) };
+        convCase.expect(g_remix.DescribeInstances(descs, 3), kOk, "DescribeInstances conventions");
+      } else {
+        for (int k = 0; k < 3; ++k) {
+          remixapi_InstanceInfo ii {};
+          ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+          ii.mesh = convMesh;
+          ii.transform = convRuntimeTransform(convEngineTransform(k, t));
+          check(createRetained(&ii, &convRetained[k]), "CreateRetainedInstance conventions reference");
+        }
+      }
+    } else if (frame > kConventionsFrame && convMesh) {
+      if (!conventionsReference) {
+        remixapi_InstanceUpdate u {};
+        u.id = kConvBase + 2;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM;
+        convRowVector(convEngineTransform(2, t), u.transform);
+        check(g_remix.UpdateInstances(&u, 1), "UpdateInstances conventions");
+      } else {
+        remixapi_RetainedInstanceUpdate u {};
+        u.handle = convRetained[2];
+        u.flags = REMIXAPI_RETAINED_UPDATE_TRANSFORM;
+        u.transform = convRuntimeTransform(convEngineTransform(2, t));
+        check(updateRetainedMany(&u, 1), "UpdateRetainedInstances conventions reference");
+      }
+    }
+  };
+
+  // --instance-streams (docs/frontend-conformance.md, the instance-streams row). Two grids of 16 small cubes at
+  // y = 2.4, each one instance by id with remixapi_InstanceStreamEXT: on the left a static grid from a CreateBufferFromData
+  // buffer in the POS_ROT_SCALE layout, on the right a turning grid in the MATRIX layout from a CreateHostBuffer buffer
+  // that the host rewrites each frame and reads again with UpdateInstances (REMIXAPI_INSTANCE_UPDATE_STREAM). It also
+  // sends the case's rejections and prints "instance-streams: N calls, M unexpected results".
+  // --instance-streams-reference draws the same 32 cubes as individual CreateRetainedInstance instances whose
+  // transforms the host makes on the CPU. The two runs' screenshots must match.
+  CaseCalls streamCase { "instance-streams" };
+  struct StreamElement {
+    float position[3];
+    float rotation[4];
+    float scale;
+  };
+  constexpr uint32_t kStreamCopies = 16;
+  constexpr uint32_t kMovingStride = 64;
+  constexpr uint32_t kMovingOffset = 16;
+  constexpr remixapi_BufferId kStreamStatic = 0x5300, kStreamMoving = 0x5301;
+  constexpr uint64_t kStreamIdStatic = 0x5310, kStreamIdMoving = 0x5311;
+  void* streamMapped = nullptr;
+  uint64_t streamRetained[2 * kStreamCopies] = {};
+  const auto staticElement = [](uint32_t i) {
+    StreamElement e {};
+    e.position[0] = 0.6f * float(i % 4) - 0.9f;
+    e.position[2] = 0.6f * float(i / 4) - 0.9f;
+    const float a = 0.3f * float(i);
+    e.rotation[1] = std::sin(0.5f * a);
+    e.rotation[3] = std::cos(0.5f * a);
+    e.scale = 0.25f;
+    return e;
+  };
+  // A copy of the moving grid, relative to its instance.
+  const auto movingElement = [](uint32_t i, int t) {
+    const float a = 0.02f * float(t) + 0.4f * float(i);
+    const float c = std::cos(a), s = std::sin(a);
+    remixapi_Transform m {};
+    m.matrix[0][0] = 0.25f * c;  m.matrix[0][2] = 0.25f * s;
+    m.matrix[1][1] = 0.25f;
+    m.matrix[2][0] = -0.25f * s; m.matrix[2][2] = 0.25f * c;
+    m.matrix[0][3] = 0.6f * float(i % 4) - 0.9f;
+    m.matrix[2][3] = 0.6f * float(i / 4) - 0.9f;
+    return m;
+  };
+  const float staticBase[3] = { -2.f, 2.4f, 0.f };
+  const float movingBase[3] = { 2.f, 2.4f, 0.f };
+  // The reference's world transform of a static copy: the quaternion turned into a matrix as the runtime does it, then
+  // scaled, then moved by the instance.
+  const auto staticWorld = [&](uint32_t i) {
+    const StreamElement e = staticElement(i);
+    const float x = e.rotation[0], y = e.rotation[1], z = e.rotation[2], w = e.rotation[3];
+    const float columns[3][3] = {
+      { 1.f - 2.f * (y * y + z * z), 2.f * (x * y + z * w), 2.f * (z * x - y * w) },
+      { 2.f * (x * y - z * w), 1.f - 2.f * (z * z + x * x), 2.f * (y * z + x * w) },
+      { 2.f * (z * x + y * w), 2.f * (y * z - x * w), 1.f - 2.f * (y * y + x * x) },
+    };
+    remixapi_Transform out {};
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        out.matrix[r][c] = columns[c][r] * e.scale;
+      }
+      out.matrix[r][3] = staticBase[r] + e.position[r];
+    }
+    return out;
+  };
+  const auto movingWorld = [&](uint32_t i, int t) {
+    remixapi_Transform out = movingElement(i, t);
+    for (int r = 0; r < 3; ++r) {
+      out.matrix[r][3] += movingBase[r];
+    }
+    return out;
+  };
+  const auto writeMoving = [&](int t) {
+    uint8_t* bytes = static_cast<uint8_t*>(streamMapped);
+    for (uint32_t i = 0; i < kStreamCopies; ++i) {
+      const remixapi_Transform m = movingElement(i, t);
+      std::memcpy(bytes + i * kMovingStride + kMovingOffset, &m, sizeof(m));
+    }
+  };
+  if (instanceStreams) {
+    if (!g_remix.DescribeInstances || !g_remix.UpdateInstances || !g_remix.CreateHostBuffer || !g_remix.CreateBufferFromData) {
+      std::printf("FAILED: the runtime has no 1.4 instance slots\n");
+      return 1;
+    }
+    if (!instanceStreamsReference) {
+      StreamElement elements[kStreamCopies];
+      for (uint32_t i = 0; i < kStreamCopies; ++i) {
+        elements[i] = staticElement(i);
+      }
+      streamCase.expect(g_remix.CreateBufferFromData(elements, sizeof(elements), kStreamStatic, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                        kOk, "CreateBufferFromData static stream");
+      streamCase.expect(g_remix.CreateHostBuffer(kStreamCopies * kMovingStride, kStreamMoving, 0, &streamMapped), kOk,
+                        "CreateHostBuffer moving stream");
+      if (!streamMapped) {
+        std::printf("FAILED: no memory for the moving stream\n");
+        return 1;
+      }
+      writeMoving(0);
+
+      remixapi_InstanceStreamEXT staticStream {};
+      staticStream.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT;
+      staticStream.bodySize = uint32_t(sizeof(remixapi_InstanceStreamEXT) - offsetof(remixapi_InstanceStreamEXT, bodySize));
+      staticStream.revision = 1;
+      staticStream.range.buffer = kStreamStatic;
+      staticStream.stride = uint32_t(sizeof(StreamElement));
+      staticStream.count = kStreamCopies;
+      staticStream.layout = REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE;
+      staticStream.positionOffset = uint32_t(offsetof(StreamElement, position));
+      staticStream.rotationOffset = uint32_t(offsetof(StreamElement, rotation));
+      staticStream.scaleOffset = uint32_t(offsetof(StreamElement, scale));
+      remixapi_InstanceStreamEXT movingStream = staticStream;
+      movingStream.range.buffer = kStreamMoving;
+      movingStream.stride = kMovingStride;
+      movingStream.layout = REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX;
+      movingStream.matrixOffset = kMovingOffset;
+      movingStream.positionOffset = 0;
+      movingStream.rotationOffset = REMIXAPI_INSTANCE_STREAM_NO_FIELD;
+      movingStream.scaleOffset = REMIXAPI_INSTANCE_STREAM_NO_FIELD;
+
+      remixapi_InstanceDescInfo descs[2] {};
+      for (int g = 0; g < 2; ++g) {
+        const float* base = g == 0 ? staticBase : movingBase;
+        descs[g].sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+        descs[g].pNext = g == 0 ? &staticStream : &movingStream;
+        descs[g].id = g == 0 ? kStreamIdStatic : kStreamIdMoving;
+        descs[g].mesh = cubeMesh;
+        toDescTransform(translate(base[0], base[1], base[2]), descs[g].transform);
+      }
+      streamCase.expect(g_remix.DescribeInstances(descs, 2), kOk, "DescribeInstances streams");
+
+      // Rejections, each on a copy of the static description under an id that is never described.
+      remixapi_InstanceDescInfo bad = descs[0];
+      bad.id = kStreamIdStatic + 0x100;
+      remixapi_InstanceStreamEXT badStream = staticStream;
+      bad.pNext = &badStream;
+      badStream.range.buffer = 0xDEAD;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "stream of an unknown buffer");
+      badStream = staticStream;
+      badStream.count = 0;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream of no copies");
+      badStream = staticStream;
+      badStream.range.size = sizeof(StreamElement) * (kStreamCopies - 1);
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream past its range");
+      badStream = staticStream;
+      badStream.layout = 5;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "stream of an unknown layout");
+      badStream = movingStream;
+      badStream.matrixOffset = kMovingStride - 8;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream matrix past its element");
+      badStream = staticStream;
+      badStream.bodySize = 16;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream with a short body");
+      remixapi_Transform one = translate(0.f, 0.f, 0.f);
+      remixapi_InstanceInfoGpuInstancingEXT instancing {};
+      instancing.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT;
+      instancing.instanceTransforms_values = &one;
+      instancing.instanceTransforms_count = 1;
+      badStream = staticStream;
+      badStream.pNext = &instancing;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream and GPU instancing together");
+      remixapi_InstanceUpdate probe {};
+      probe.id = bad.id;
+      probe.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
+      streamCase.expect(g_remix.UpdateInstances(&probe, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "no rejected stream is described");
+      streamCase.expect(g_remix.ReleaseBuffer(kStreamStatic), kOk, "ReleaseBuffer static stream");
+      probe.id = kStreamIdStatic;
+      streamCase.expect(g_remix.UpdateInstances(&probe, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT,
+                        "stream read again from a released buffer");
+    } else {
+      for (uint32_t i = 0; i < kStreamCopies; ++i) {
+        remixapi_InstanceInfo ii {};
+        ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+        ii.mesh = cubeMesh;
+        ii.transform = staticWorld(i);
+        check(createRetained(&ii, &streamRetained[i]), "CreateRetainedInstance static stream reference");
+        ii.transform = movingWorld(i, 0);
+        check(createRetained(&ii, &streamRetained[kStreamCopies + i]), "CreateRetainedInstance moving stream reference");
+      }
+    }
+  }
+  // Each frame, before DrawRetainedInstances.
+  const auto instanceStreamsFrame = [&](int t) {
+    if (!instanceStreams) {
+      return;
+    }
+    if (!instanceStreamsReference) {
+      if (streamMapped) {
+        writeMoving(t);
+        remixapi_InstanceUpdate u {};
+        u.id = kStreamIdMoving;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
+        check(g_remix.UpdateInstances(&u, 1), "UpdateInstances moving stream");
+      }
+    } else {
+      remixapi_RetainedInstanceUpdate updates[kStreamCopies] {};
+      for (uint32_t i = 0; i < kStreamCopies; ++i) {
+        updates[i].handle = streamRetained[kStreamCopies + i];
+        updates[i].flags = REMIXAPI_RETAINED_UPDATE_TRANSFORM;
+        updates[i].transform = movingWorld(i, t);
+      }
+      check(updateRetainedMany(updates, kStreamCopies), "UpdateRetainedInstances moving stream reference");
+    }
+  };
+
   uint64_t serviced[3] = {};
   if (particles) {
     remixapi_InstanceInfoParticleSystemEXT ps {};
@@ -2976,6 +3604,9 @@ int wmain(int argc, wchar_t** argv) {
 
     meshDeformFrame(t);
     meshSkinFrame(t);
+    instanceIdsFrame(frame, t);
+    conventionsFrame(frame, t);
+    instanceStreamsFrame(t);
 
     if (!staticScene) {
       remixapi_RetainedInstanceUpdate up {};
@@ -3200,6 +3831,38 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("%s: %d calls, %d unexpected results\n", skinCase.name, skinCase.calls, skinCase.unexpected);
     if (skinRetained != 0) {
       destroyRetained(&skinRetained, 1);
+    }
+  }
+  if (instanceIds) {
+    std::printf("%s: %d calls, %d unexpected results\n", idsCase.name, idsCase.calls, idsCase.unexpected);
+    std::printf("%s: compare the \"instances made\" count of the last [SceneRetained] line with the other run's\n", idsCase.name);
+    uint64_t ids[kIdCount];
+    for (int k = 0; k < kIdCount; ++k) {
+      ids[k] = kIdBase + uint64_t(k);
+    }
+    g_remix.DestroyInstances(ids, kIdCount);
+  }
+  if (conventions) {
+    std::printf("%s: %d calls, %d unexpected results\n", convCase.name, convCase.calls, convCase.unexpected);
+    if (conventionsReference) {
+      for (uint64_t handle : convRetained) {
+        if (handle != 0) {
+          destroyRetained(&handle, 1);
+        }
+      }
+    } else if (convMesh) {
+      const uint64_t ids[3] = { kConvBase, kConvBase + 1, kConvBase + 2 };
+      g_remix.DestroyInstances(ids, 3);
+    }
+  }
+  if (instanceStreams) {
+    std::printf("%s: %d calls, %d unexpected results\n", streamCase.name, streamCase.calls, streamCase.unexpected);
+    if (instanceStreamsReference) {
+      destroyRetained(streamRetained, 2 * kStreamCopies);
+    } else {
+      const uint64_t ids[2] = { kStreamIdStatic, kStreamIdMoving };
+      g_remix.DestroyInstances(ids, 2);
+      g_remix.ReleaseBuffer(kStreamMoving);
     }
   }
   destroyRetained(retained, 2);

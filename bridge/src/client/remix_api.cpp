@@ -648,9 +648,9 @@ extern "C" {
       interf.QueryStructSupport           = bridge_QueryStructSupport;
       interf.TakeIgnoredStructs           = bridge_TakeIgnoredStructs;
       interf.QueryFormatSupport           = bridge_QueryFormatSupport;
-      // The other 1.2 and 1.3 buffer and mesh-from-buffers slots stay null: the bridge does not carry them, and
-      // QueryStructSupport reports nothing for REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS and
-      // REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, or for InstanceInfoBonePaletteEXT on DrawInstance.
+      // The other 1.2 and 1.3 slots, for buffers and meshes from buffers, and the 1.4 slots, for scene conventions
+      // and instances by id, stay null: the bridge does not carry them, and QueryStructSupport reports nothing for
+      // their functions, or for InstanceInfoBonePaletteEXT on DrawInstance.
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
       // interf.dxvk_GetVkImage = remixapi_dxvk_GetVkImage;
       // interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;

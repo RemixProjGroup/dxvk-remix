@@ -218,6 +218,11 @@ namespace remix {
     Result< void* >                   CreateHostBuffer(uint64_t size, remixapi_BufferId id, uint32_t flags = 0);
     Result< void >                    BufferWritten(remixapi_BufferId id, uint64_t offset, uint64_t size);
     Result< void >                    UpdateMeshFromBuffers(remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo& info);
+    // Added in 1.4. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    Result< void >                    SetSceneConventions(const remixapi_SceneConventionsInfo& info);
+    Result< void >                    DescribeInstances(const remixapi_InstanceDescInfo* infos, uint32_t count);
+    Result< void >                    UpdateInstances(const remixapi_InstanceUpdate* updates, uint32_t count);
+    Result< void >                    DestroyInstances(const uint64_t* ids, uint32_t count);
     Result< void >                    AddTextureHash(const char* textureCategory, const char* textureHash);
     Result< void >                    RemoveTextureHash(const char* textureCategory, const char* textureHash);
 
@@ -263,7 +268,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 408,
+      static_assert(sizeof(remixapi_Interface) == 440,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -412,6 +417,34 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.UpdateMeshFromBuffers(mesh, &info);
+  }
+
+  inline Result< void > Interface::SetSceneConventions(const remixapi_SceneConventionsInfo& info) {
+    if (!m_CInterface.SetSceneConventions) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SetSceneConventions(&info);
+  }
+
+  inline Result< void > Interface::DescribeInstances(const remixapi_InstanceDescInfo* infos, uint32_t count) {
+    if (!m_CInterface.DescribeInstances) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.DescribeInstances(infos, count);
+  }
+
+  inline Result< void > Interface::UpdateInstances(const remixapi_InstanceUpdate* updates, uint32_t count) {
+    if (!m_CInterface.UpdateInstances) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.UpdateInstances(updates, count);
+  }
+
+  inline Result< void > Interface::DestroyInstances(const uint64_t* ids, uint32_t count) {
+    if (!m_CInterface.DestroyInstances) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.DestroyInstances(ids, count);
   }
 
   inline Result< void > Interface::AddTextureHash(const char* textureCategory, const char* textureHash) {
