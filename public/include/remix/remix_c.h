@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 4
+#define REMIXAPI_VERSION_MINOR 5
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -1943,9 +1943,11 @@ extern "C" {
 
   // Makes a buffer of size bytes that the host fills from the CPU through out_mapped, which stays valid until
   // ReleaseBuffer. The runtime sees the memory only through BufferWritten, and the buffer reads as zeros before it.
+  // Through the bridge, out_mapped is memory of the bridge client, and BufferWritten copies the range on the calling
+  // thread into a block of the bridge's shared heap when the heap is on, or into the bridge's data channel otherwise.
   // flags is reserved and must be 0.
   // Returns REMIXAPI_ERROR_CODE_LIVE_OBJECT when id is live.
-  // Any thread. Added in 1.3. Null through the bridge.
+  // Any thread. Added in 1.3. Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateHostBuffer)(
     uint64_t          size,
     remixapi_BufferId id,
@@ -1963,7 +1965,7 @@ extern "C" {
   // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when id is not live.
   // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a buffer that CreateHostBuffer did not make. A D3D11 buffer is
   // read in its context's stream order and needs no such call.
-  // Any thread. Added in 1.3. Null through the bridge.
+  // Any thread. Added in 1.3. Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_BufferWritten)(
     remixapi_BufferId id,
     uint64_t          offset,
@@ -1990,7 +1992,7 @@ extern "C" {
   // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when mesh is not live.
   // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS when mesh was made without REMIXAPI_MESH_FLAG_UPDATABLE.
   // With ranges of D3D11 buffers, immediate-context thread only. Otherwise any thread. Added in 1.3.
-  // Null through the bridge.
+  // Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_UpdateMeshFromBuffers)(
     remixapi_MeshHandle            mesh,
     const remixapi_MeshUpdateInfo* info);
@@ -2012,7 +2014,7 @@ extern "C" {
   // Chain on remixapi_InstanceInfo (DrawInstance and the retained instance calls) instead of
   // remixapi_InstanceInfoBoneTransformsEXT: the bones in the engine's own layout. Bone i is at data + i * stride.
   // The runtime converts them while it copies them, on the calling thread. When both are chained, this one is used.
-  // Through the bridge, it is dropped (QueryStructSupport reports 0). Added in 1.3.
+  // Through the bridge, it is forwarded for callers that pass 1.5 or later, with the bones' bytes. Added in 1.3.
   typedef struct remixapi_InstanceInfoBonePaletteEXT {
     remixapi_StructType sType;      // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT
     void*               pNext;
@@ -2058,7 +2060,7 @@ extern "C" {
   // unchanged. The world conversion is fixed when the call runs.
   // Call it once, before the first CreateMeshFromBuffers or DescribeInstances call.
   // Returns REMIXAPI_ERROR_CODE_ALREADY_EXISTS when conventions were declared or v-next content was made before.
-  // Any thread. Added in 1.4. Null through the bridge.
+  // Any thread. Added in 1.4. Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetSceneConventions)(
     const remixapi_SceneConventionsInfo* info);
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetSceneConventions(
@@ -2144,7 +2146,7 @@ extern "C" {
   // Nothing is described unless every description is valid.
   // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when a stream names a buffer that is not live.
   // Returns REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT for a stream the runtime cannot read.
-  // Any thread. Added in 1.4. Null through the bridge.
+  // Any thread. Added in 1.4. Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DescribeInstances)(
     const remixapi_InstanceDescInfo* infos,
     uint32_t                         count);
@@ -2179,7 +2181,7 @@ extern "C" {
   // from its kept description, which keeps its motion history as a describe of the same id does.
   // Nothing is updated unless every id is live and every update is valid.
   // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when an id is not live.
-  // Any thread. Added in 1.4. Null through the bridge.
+  // Any thread. Added in 1.4. Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_UpdateInstances)(
     const remixapi_InstanceUpdate* updates,
     uint32_t                       count);
@@ -2189,13 +2191,74 @@ extern "C" {
 
   // Destroys instances of DescribeInstances. An id may be described again in the same frame.
   // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when an id is not live. The live ones are destroyed all the same.
-  // Any thread. Added in 1.4. Null through the bridge.
+  // Any thread. Added in 1.4. Through the bridge since 1.5.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DestroyInstances)(
     const uint64_t* ids,
     uint32_t        count);
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyInstances(
     const uint64_t* ids,
     uint32_t        count);
+
+  // ---- D3D9 buffers and textures (added in 1.5) --------------------------------------------------------------------
+  // See docs/RemixApi.md, "D3D9 buffers and textures".
+
+  // Names an IDirect3DVertexBuffer9 or IDirect3DIndexBuffer9 of the registered D3D9 device with the given id, for the
+  // ranges of CreateMeshFromBuffers and UpdateMeshFromBuffers. Any pool and usage is accepted. Those calls copy the
+  // ranges they read in the device's command stream order, as a draw reads them, so a mesh sees what the host wrote
+  // before the call. MANAGED and SYSTEMMEM buffers upload the host's pending writes first, as they do for a draw.
+  // A DEFAULT buffer that the host locks with D3DLOCK_NOOVERWRITE follows a draw's rules: the host does not overwrite a
+  // range that a call before the lock reads.
+  // flags: REMIXAPI_BUFFER_FLAG_IMMUTABLE or REMIXAPI_BUFFER_FLAG_HOST_WRITES as a hint, or 0. Not both.
+  // The runtime keeps the buffer alive until ReleaseBuffer, and updatable meshes keep it alive after that.
+  // Instance streams cannot read the buffer and return REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT.
+  // Through the bridge, d3d9Buffer is the buffer object of the bridge's device, and only its id crosses to the server.
+  // Returns REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED when no D3D9 device is registered.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for an object that is not a buffer of that device.
+  // Returns REMIXAPI_ERROR_CODE_LIVE_OBJECT when id is live.
+  // Any thread. Added in 1.5.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ImportD3D9Buffer)(
+    void*             d3d9Buffer,
+    remixapi_BufferId id,
+    uint32_t          flags);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D9Buffer(
+    void*             d3d9Buffer,
+    remixapi_BufferId id,
+    uint32_t          flags);
+
+  // Texture import flags. Other bits are reserved and must be 0.
+  // The texture's hash is the one the D3D9 path gives the image, so replacements, captures and rtx.conf texture lists
+  // made for the game's own draws name it. hash must be 0.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u
+
+  // Makes a texture from an IDirect3DTexture9 of the registered D3D9 device under hash, or under the runtime's hash of
+  // the image with REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH. Materials name it as they name a CreateTexture texture
+  // ("0x" and the hash in hexadecimal), and DestroyTexture frees it. The runtime copies the image on the GPU in the
+  // device's command stream order, so later writes by the host do not change the texture. A MANAGED texture uploads the
+  // host's pending writes first.
+  // encoding: REMIXAPI_TEXTURE_ENCODING_*, as for ImportD3D11TextureEx.
+  // out_hash, when not null, receives the texture's hash.
+  // Through the bridge, d3d9Texture is the texture object of the bridge's device, and only its id crosses to the server.
+  // A call with REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH and a non-null out_hash waits for the server's answer. Every
+  // other call returns without waiting, and failures the runtime finds show only in the server's log.
+  // Returns REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED when no D3D9 device is registered.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for an object that is not a 2D texture of that device, or for a hash
+  // that does not match the flags.
+  // Returns REMIXAPI_ERROR_CODE_GENERAL_FAILURE when the texture holds no image data yet.
+  // Any thread. Added in 1.5.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ImportD3D9TextureVNext)(
+    void*                   d3d9Texture,
+    uint64_t                hash,
+    uint32_t                encoding,
+    uint32_t                flags,
+    uint64_t*               out_hash,
+    remixapi_TextureHandle* out_handle);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D9TextureVNext(
+    void*                   d3d9Texture,
+    uint64_t                hash,
+    uint32_t                encoding,
+    uint32_t                flags,
+    uint64_t*               out_hash,
+    remixapi_TextureHandle* out_handle);
 
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
@@ -2263,26 +2326,31 @@ extern "C" {
     PFN_remixapi_QueryStructSupport         QueryStructSupport;
     PFN_remixapi_TakeIgnoredStructs         TakeIgnoredStructs;
 
-    // Added in 1.2. The runtime writes them only for callers that pass 1.2 or later. Through the bridge, they stay
-    // null, and QueryFormatSupport answers 0 for every format.
+    // Added in 1.2. The runtime writes them only for callers that pass 1.2 or later. Through the bridge, the slots are
+    // filled for callers that pass 1.5 or later, except ImportD3D11Buffer (docs/RemixApi.md, "v-next through the
+    // bridge").
     PFN_remixapi_QueryFormatSupport         QueryFormatSupport;
     PFN_remixapi_CreateBufferFromData       CreateBufferFromData;
     PFN_remixapi_ImportD3D11Buffer          ImportD3D11Buffer;
     PFN_remixapi_ReleaseBuffer              ReleaseBuffer;
     PFN_remixapi_CreateMeshFromBuffers      CreateMeshFromBuffers;
 
-    // Added in 1.3. The runtime writes them only for callers that pass 1.3 or later. They stay null through the
-    // bridge.
+    // Added in 1.3. The runtime writes them only for callers that pass 1.3 or later. Through the bridge, they are
+    // filled for callers that pass 1.5 or later.
     PFN_remixapi_CreateHostBuffer           CreateHostBuffer;
     PFN_remixapi_BufferWritten              BufferWritten;
     PFN_remixapi_UpdateMeshFromBuffers      UpdateMeshFromBuffers;
 
-    // Added in 1.4. The runtime writes them only for callers that pass 1.4 or later. They stay null through the
-    // bridge.
+    // Added in 1.4. The runtime writes them only for callers that pass 1.4 or later. Through the bridge, they are
+    // filled for callers that pass 1.5 or later.
     PFN_remixapi_SetSceneConventions        SetSceneConventions;
     PFN_remixapi_DescribeInstances          DescribeInstances;
     PFN_remixapi_UpdateInstances            UpdateInstances;
     PFN_remixapi_DestroyInstances           DestroyInstances;
+
+    // Added in 1.5. The runtime writes them only for callers that pass 1.5 or later.
+    PFN_remixapi_ImportD3D9Buffer           ImportD3D9Buffer;
+    PFN_remixapi_ImportD3D9TextureVNext     ImportD3D9TextureVNext;
   } remixapi_Interface;
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(

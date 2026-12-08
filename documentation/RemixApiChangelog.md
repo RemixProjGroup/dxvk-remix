@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-11-07: the bridge carries the v-next calls for clients that pass 1.5 or
+  later: the buffer, buffer mesh, scene convention and instance-by-id slots of
+  1.2 to 1.4 and both 1.5 slots, all but `ImportD3D11Buffer`. Flat structs are
+  forwarded as bytes on those calls, `remixapi_AssetKeyEXT` on
+  `CreateMeshFromBuffers`, and bone palettes and material overrides on
+  `DescribeInstances` and `DrawInstance`. `QueryFormatSupport` and
+  `QueryStructSupport` answer per client version. Clients before 1.5 are
+  unchanged. See `docs/RemixApi.md`, "v-next through the bridge".
+- 2026-11-07: version 1.5.0. D3D9 buffers and textures. Two slots appended
+  to `remixapi_Interface`, handed only to callers that pass 1.5 or later, and
+  also exported by name: `ImportD3D9Buffer` names a vertex or index buffer of
+  the registered D3D9 device for `CreateMeshFromBuffers` and
+  `UpdateMeshFromBuffers` (MANAGED and SYSTEMMEM buffers upload their pending
+  writes before each read), and `ImportD3D9TextureVNext` makes a texture from a
+  D3D9 texture, under the caller's hash or, with the new
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH`, under the hash the D3D9 path
+  gives the image. The C++ wrapper gains both calls. See `docs/RemixApi.md`,
+  "D3D9 buffers and textures", and `docs/api-vnext-design.md`, section 4.11.
 - 2026-11-07: version 1.4.0. Scene conventions, instances by id and instance
   streams. Four slots appended to `remixapi_Interface`, handed only to callers
   that pass 1.4 or later and null through the bridge: `SetSceneConventions`,

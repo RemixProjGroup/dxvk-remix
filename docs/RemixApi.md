@@ -132,7 +132,7 @@ and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
   not forward, and for functions it does not forward at all (`SetupCamera`,
-  the retained calls and every v-next function).
+  the retained calls, and before 1.5 every v-next function).
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -215,6 +215,7 @@ DXGI-shared D3D11 texture for cross-API compositing.
 | `dxvk_CopyRenderingOutput` | Blit one of the runtime's intermediate outputs (final color, depth, normals, object-picking ID) into a D3D9 surface the caller owns. |
 | `dxvk_SetDefaultOutput` | Set the clear value the runtime uses when an intermediate output isn't produced this frame. |
 | `dxvk_GetTextureHash` | Compute the runtime's content hash for a D3D9 texture (matches what `RtxOptions` keys would see). |
+| `ImportD3D9Buffer` / `ImportD3D9TextureVNext` (1.5) | Hand a D3D9 buffer to the buffer meshes, or make a texture from a D3D9 texture ("D3D9 buffers and textures"). |
 
 ---
 
@@ -509,7 +510,9 @@ buffers and describes their layout, and the runtime decodes them on the GPU.
 The result is an ordinary `remixapi_MeshHandle`, so `DrawInstance`, the
 retained instance calls, `InstanceInfoMaterialOverrideEXT` and `DestroyMesh`
 take it as they take a `CreateMesh` handle. Callers that pass a version before
-1.2 do not get these slots. Through the bridge they stay null, apart from
+1.2 do not get these slots. Through the bridge they are filled for callers
+that pass 1.5 or later, apart from `ImportD3D11Buffer` ("v-next through the
+bridge"). For older callers they stay null there, apart from
 `QueryFormatSupport`, which answers 0 for every format.
 
 **Buffers.** A buffer has an id that the caller chooses (`remixapi_BufferId`,
@@ -705,7 +708,9 @@ stride, or null `data` with bones, fails the call with `INVALID_ARGUMENTS`
 (`[SceneInput] data`). The palette must cover every bone the vertices name:
 the runtime cannot see the indices of a buffer mesh on the CPU, so it does
 not pad missing bones with identity as it does for `CreateMesh` meshes.
-Through the bridge the palette is dropped (`QueryStructSupport` reports 0).
+Through the bridge the palette is forwarded with its bones' bytes for callers
+that pass 1.5 or later, and dropped for older ones (`QueryStructSupport`
+reports 0).
 `rtx.apiRecord` records it.
 
 ---
@@ -790,7 +795,8 @@ Phase 3 of the v-next API ([api-vnext-design.md](api-vnext-design.md),
 sections 4.6, 4.7, 4.10 and 5). The host declares its conventions once,
 names its instances with its own ids and the engine's object identity, and
 changes parts of them in place. Callers that pass a version before 1.4 do not
-get these slots, and they stay null through the bridge. All four may be called
+get these slots. Through the bridge they are filled for callers that pass 1.5
+or later ("v-next through the bridge"). All four may be called
 from any thread. `rtx.apiRecord` does not record them yet.
 
 ### Scene conventions (1.4)
@@ -924,7 +930,139 @@ are a later step.
 x86 and x64. A body shorter than revision 1's returns `INVALID_ARGUMENTS`.
 
 **Discovery.** `QueryStructSupport` knows `REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS`
-and `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES`. Through the bridge both report 0.
+and `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES`. Through the bridge both report 0
+before 1.5.
+
+---
+
+## D3D9 buffers and textures (1.5)
+
+```c
+remixapi_ErrorCode ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint32_t flags);
+remixapi_ErrorCode ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding, uint32_t flags,
+                                          uint64_t* out_hash, remixapi_TextureHandle* out_handle);
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u
+```
+
+Phase 4 of the v-next API ([api-vnext-design.md](api-vnext-design.md),
+sections 4.11 and 6.6): a host on the D3D9 path, a 64-bit one or a 32-bit
+one behind the bridge, hands over the buffers and textures it created on the
+registered D3D9 device instead of copying their contents. Callers that pass a
+version before 1.5 do not get these slots. Both may be called from any thread.
+`rtx.apiRecord` does not record them yet.
+
+**`ImportD3D9Buffer`** names an `IDirect3DVertexBuffer9` or
+`IDirect3DIndexBuffer9` of the registered device with a buffer id, for the
+ranges of `CreateMeshFromBuffers` and `UpdateMeshFromBuffers`, as
+`ImportD3D11Buffer` does for D3D11.
+
+- Any pool and usage is accepted. The mesh calls copy the ranges they read in
+  the device's command stream order, as a draw reads them, so a mesh sees what
+  the host wrote before the call.
+- MANAGED and SYSTEMMEM buffers upload the host's pending writes (their dirty
+  range) before each mesh call that reads them, and before each read of a
+  `DEFORMING` mesh, as the D3D9 path does before a draw.
+- A DEFAULT buffer locked with `D3DLOCK_NOOVERWRITE` follows a draw's rules:
+  the host does not overwrite a range that a call before the lock reads.
+  `D3DLOCK_DISCARD` gives the buffer new memory and leaves earlier reads alone.
+- `flags` takes `REMIXAPI_BUFFER_FLAG_IMMUTABLE` or
+  `REMIXAPI_BUFFER_FLAG_HOST_WRITES` as a hint, or 0, but not both.
+- The runtime keeps the buffer object alive until `ReleaseBuffer`, and
+  updatable meshes keep it alive after that, so the host may release its own
+  reference at once.
+- Instance streams cannot read a D3D9 buffer and return `UNSUPPORTED_FORMAT`;
+  use `CreateBufferFromData` or `CreateHostBuffer` for them.
+- An object that is not a buffer of the registered device returns
+  `INVALID_ARGUMENTS`. Without a registered D3D9 device the call returns
+  `REMIX_DEVICE_WAS_NOT_REGISTERED`, and a live id returns `LIVE_OBJECT`.
+
+**`ImportD3D9TextureVNext`** makes a texture from an `IDirect3DTexture9` of
+the registered device, as `ImportD3D11TextureEx` does for D3D11. Materials
+name it by its hash, as they name a `CreateTexture` texture (`"0x"` and the
+hash in hexadecimal), and `DestroyTexture` frees it.
+
+- With `hash` nonzero and no flag, the texture gets that hash.
+- With `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` and `hash` 0, it gets the
+  hash the D3D9 path gives the image, so replacements, captures and `rtx.conf`
+  texture lists made for the game's own draws name it. Any other combination
+  returns `INVALID_ARGUMENTS`. `out_hash`, when not null, receives the hash
+  the texture got.
+- `encoding` is a `REMIXAPI_TEXTURE_ENCODING_*` value, as for D3D11.
+- A MANAGED texture uploads the host's pending writes first. The runtime then
+  copies the image on the GPU in the device's command stream order, so later
+  writes by the host do not change the texture. The copy follows the mip cap
+  and the memory-pressure rules of a D3D11 import.
+- A texture with no image data yet (no upload, so no hash) returns
+  `GENERAL_FAILURE`. Only 2D textures are accepted.
+
+**Through the bridge** only the object's id crosses to the server, which
+resolves it to its own D3D9 object, so no bytes are copied. See "v-next
+through the bridge" below.
+
+---
+
+## v-next through the bridge (1.5)
+
+The 32-bit bridge carries the v-next calls of 1.2 to 1.5 for callers that pass
+version 1.5 or later ([api-vnext-design.md](api-vnext-design.md), section 6.6).
+Older callers keep the null slots and the wire format they had. The client
+fills `CreateBufferFromData`, `ReleaseBuffer`, `CreateMeshFromBuffers`,
+`CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers`,
+`SetSceneConventions`, `DescribeInstances`, `UpdateInstances`,
+`DestroyInstances`, `ImportD3D9Buffer` and `ImportD3D9TextureVNext`.
+`ImportD3D11Buffer` stays null.
+
+**Bulk data.**
+
+- `ImportD3D9Buffer` and `ImportD3D9TextureVNext` send the bridge object's id.
+  The server holds the game's buffers and textures, with what the game wrote
+  through `Lock` and `Unlock`, so no bytes cross.
+- `CreateBufferFromData` sends its bytes once through the bridge's data
+  channel, in pieces when they are larger than one item of it.
+- `CreateHostBuffer` hands the host memory of the bridge client.
+  `BufferWritten` copies the range on the calling thread into a block of the
+  bridge's shared heap when it is on, or into the data channel otherwise or
+  when the heap is full. The server copies it into the runtime's memory for the
+  buffer and calls `BufferWritten` there. The host may write the memory again
+  as soon as the call returns.
+- Mesh descriptions cross field by field, with their stream, attribute, index
+  and submesh arrays as bytes (their layouts are the same on x86 and x64).
+  Instance updates and destroyed ids cross as one item per call.
+
+**Results.** Every call returns without waiting for the server, except
+`ImportD3D9TextureVNext` with `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` and
+a non-null `out_hash`, which waits for the hash. The client returns what it can
+check: argument errors, `LIVE_OBJECT` and `UNKNOWN_OBJECT` for the buffer ids
+it named, `ALREADY_EXISTS` for a second `SetSceneConventions` or one after
+v-next content, and `UNSUPPORTED_STRUCT` for a strict chain that names a struct
+it does not forward. Errors that only the runtime finds (formats, ranges, a
+live mesh hash, unknown instance ids) are logged by the server, and the
+client's handle then names nothing.
+
+**Handles and ids.** `CreateMeshFromBuffers` and `ImportD3D9TextureVNext`
+return the client's own handle numbers, as `CreateMesh` and `CreateTexture` do.
+The server maps material handles (submeshes, instance updates, material
+overrides) and mesh handles (instance descriptions, `UpdateMeshFromBuffers`) to
+the runtime's. Buffer and instance ids cross unchanged.
+
+**Chained structs.** The client forwards `remixapi_AssetKeyEXT` on
+`CreateMeshFromBuffers`; on `DescribeInstances` the object picking, blend,
+bone transform, particle system, bone palette and material override
+extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
+the four v-next functions, as its body bytes, even one it does not know. Since
+1.5, `DrawInstance` also forwards bone palettes and material overrides.
+`QueryStructSupport` reports these, and `TakeIgnoredStructs` the structs the
+client drops.
+
+**Differences from the 64-bit path.**
+
+- Instance streams read the bytes of a host buffer's last `BufferWritten`,
+  since the server reads them after the call returned.
+- `QueryFormatSupport` answers from a table compiled into the client. The
+  runtime accepts a format only when that table and its decode agree, and logs
+  a disagreement.
+- Call the v-next functions from the thread that drives the game's device, as
+  the other bridge calls.
 
 ---
 
@@ -1475,7 +1613,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.4.0. The runtime accepts a caller with the same major
+The API version is 1.5.0. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of
 `remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the

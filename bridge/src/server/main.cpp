@@ -52,6 +52,7 @@
 
 #include "../tracy/tracy.hpp"
 #include "util_perfbridge.h"
+#include "../../../src/util/util_remix_api_discovery.h"
 #include <algorithm>
 #include <iostream>
 #include <d3d9.h>
@@ -59,6 +60,10 @@
 #include <map>
 #include <atomic>
 #include <array>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 using namespace Commands;
@@ -307,6 +312,177 @@ void pullLightInfo(const char* command, serialize::LightInfo& lightInfo, LightEx
       }
     }
     bLightExtExists = remixapi::pullBool();
+  }
+}
+
+// ---- v-next calls (docs/api-vnext-design.md, section 6.6) ----
+
+// A 64-bit value crosses as two words, the low one first.
+uint64_t pullU64() {
+  const uint64_t lo = DeviceBridge::get_data();
+  const uint64_t hi = DeviceBridge::get_data();
+  return lo | (hi << 32);
+}
+
+// Maps a material handle of the bridge client to the runtime's.
+// Returns 0 for 0, and for a handle the server does not know, which is logged.
+uint64_t mapMaterial(uint64_t clientHandle, const char* command) {
+  const uint32_t uid = static_cast<uint32_t>(clientHandle);
+  if (uid == 0) {
+    return 0;
+  }
+  const auto found = MaterialHandle::s_handleMap.find(uid);
+  if (found == MaterialHandle::s_handleMap.end()) {
+    Logger::err(format_string("[%s] Unknown material handle %u.", command, uid));
+    return 0;
+  }
+  return reinterpret_cast<uint64_t>(found->second);
+}
+
+// Maps a mesh handle of the bridge client to the runtime's.
+// Returns null for a handle the server does not know, which is logged.
+remixapi_MeshHandle mapMesh(remixapi_MeshHandle clientHandle, const char* command) {
+  const uint32_t uid = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(clientHandle));
+  const auto found = MeshHandle::s_handleMap.find(uid);
+  if (uid == 0 || found == MeshHandle::s_handleMap.end()) {
+    Logger::err(format_string("[%s] Unknown mesh handle %u.", command, uid));
+    return nullptr;
+  }
+  return found->second;
+}
+
+// The host buffers of CreateHostBuffer: the memory the runtime handed the server, which BufferWritten fills.
+struct ServerHostBuffer {
+  uint8_t* mapped = nullptr;
+  uint32_t size = 0;
+};
+std::unordered_map<uint64_t, ServerHostBuffer> gHostBuffers;
+
+// The chained structs of one v-next call or one instance, kept here until the call returns.
+struct VNextChain {
+  serialize::InstanceInfoObjectPicking objectPicking;
+  serialize::InstanceInfoBlend blend;
+  serialize::InstanceInfoTransforms boneXforms;
+  serialize::InstanceInfoParticleSystem particleSystem;
+  remixapi_InstanceInfoBonePaletteEXT palette {};
+  remixapi_InstanceInfoMaterialOverrideEXT materialOverride {};
+  remixapi_AssetKeyEXT assetKey {};
+  std::vector<uint64_t> aliases;
+  std::string assetName;
+  // Flat structs rebuilt with this process's header, 8-byte aligned.
+  std::vector<std::vector<uint64_t>> flats;
+  // The structs linked so far. A second struct of a kind the chain holds once is read but not linked.
+  std::vector<const void*> linked;
+};
+
+// Rebuilds a flat struct from its body (remixapi_discovery::FlatHeader) and returns it.
+void* rebuildFlatStruct(remixapi_StructType sType, const void* pBody, uint32_t bodySize, VNextChain& chain) {
+  constexpr size_t kBodyOffset = offsetof(remixapi_discovery::FlatHeader, bodySize);
+  chain.flats.emplace_back((kBodyOffset + bodySize + sizeof(uint64_t) - 1) / sizeof(uint64_t), 0);
+  uint8_t* const pBytes = reinterpret_cast<uint8_t*>(chain.flats.back().data());
+  auto* const pHeader = reinterpret_cast<remixapi_discovery::FlatHeader*>(pBytes);
+  pHeader->sType = sType;
+  pHeader->pNext = nullptr;
+  memcpy(pBytes + kBodyOffset, pBody, bodySize);
+  return pBytes;
+}
+
+// Reads the extensions the client sends after a v-next struct or an instance (each after a true Bool, then a false
+// Bool) and chains them from pRoot. The structs live in chain.
+void pullVNextChain(const char* command, AnyInfoPrototype* pRoot, VNextChain& chain) {
+  AnyInfoPrototype* pTail = pRoot;
+  bool bExtExists = remixapi::pullBool();
+  while (bExtExists) {
+    const auto extSType = remixapi::pullSType();
+    void* pStruct = nullptr;
+    switch (extSType) {
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
+        deserializeFromQueue(chain.objectPicking);
+        pStruct = &chain.objectPicking;
+        break;
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT:
+        deserializeFromQueue(chain.blend);
+        pStruct = &chain.blend;
+        break;
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
+        deserializeFromQueue(chain.boneXforms);
+        pStruct = &chain.boneXforms;
+        break;
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
+        deserializeFromQueue(chain.particleSystem);
+        pStruct = &chain.particleSystem;
+        break;
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
+      {
+        // The fields as words, then the bones' bytes, which stay valid until the command's data is read.
+        chain.palette = {};
+        chain.palette.sType = extSType;
+        chain.palette.boneCount = DeviceBridge::get_data();
+        chain.palette.stride = DeviceBridge::get_data();
+        chain.palette.layout = DeviceBridge::get_data();
+        chain.palette.firstBone = DeviceBridge::get_data();
+        void* pBones = nullptr;
+        const uint32_t bonesSize = DeviceBridge::get_data(&pBones);
+        chain.palette.data = bonesSize != 0 ? pBones : nullptr;
+        pStruct = &chain.palette;
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT:
+      {
+        const uint32_t clientMaterial = DeviceBridge::get_data();
+        chain.materialOverride = {};
+        chain.materialOverride.sType = extSType;
+        chain.materialOverride.material = reinterpret_cast<remixapi_MaterialHandle>(mapMaterial(clientMaterial, command));
+        pStruct = &chain.materialOverride;
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT:
+      {
+        // The key, the aliases and the asset name. An empty name item means that the key has no name.
+        const uint64_t key = pullU64();
+        const uint32_t aliasCount = DeviceBridge::get_data();
+        void* pAliases = nullptr;
+        const uint32_t aliasesSize = DeviceBridge::get_data(&pAliases);
+        chain.aliases.clear();
+        if (aliasCount != 0 && pAliases != nullptr && aliasesSize == aliasCount * sizeof(uint64_t)) {
+          chain.aliases.resize(aliasCount);
+          memcpy(chain.aliases.data(), pAliases, aliasesSize);
+        }
+        void* pName = nullptr;
+        const uint32_t nameSize = DeviceBridge::get_data(&pName);
+        const bool hasName = nameSize != 0 && pName != nullptr;
+        chain.assetName = hasName ? std::string(static_cast<const char*>(pName), strnlen(static_cast<const char*>(pName), nameSize)) : std::string();
+        chain.assetKey = {};
+        chain.assetKey.sType = extSType;
+        chain.assetKey.key = key;
+        chain.assetKey.aliases_values = chain.aliases.empty() ? nullptr : chain.aliases.data();
+        chain.assetKey.aliases_count = static_cast<uint32_t>(chain.aliases.size());
+        chain.assetKey.assetName = hasName ? chain.assetName.c_str() : nullptr;
+        pStruct = &chain.assetKey;
+        break;
+      }
+      default:
+      {
+        if (remixapi_discovery::isFlatStruct(extSType)) {
+          void* pBody = nullptr;
+          const uint32_t bodySize = DeviceBridge::get_data(&pBody);
+          if (pBody != nullptr && bodySize >= 2 * sizeof(uint32_t) && bodySize <= remixapi_discovery::kMaxFlatBodySize) {
+            pStruct = rebuildFlatStruct(extSType, pBody, bodySize, chain);
+          }
+        } else {
+          // The client sends only the structs above, so this is a client of another build. The data after it is lost.
+          Logger::err(format_string("[%s] Unknown sType 0x%x from the client.", command, static_cast<uint32_t>(extSType)));
+        }
+        break;
+      }
+    }
+    if (pStruct != nullptr && std::find(chain.linked.begin(), chain.linked.end(), pStruct) == chain.linked.end()) {
+      chain.linked.push_back(pStruct);
+      pTail->pNext = pStruct;
+      pTail = static_cast<AnyInfoPrototype*>(pStruct);
+      pTail->pNext = nullptr;
+    }
+    bExtExists = remixapi::pullBool();
   }
 }
 }
@@ -3243,16 +3419,8 @@ void ProcessDeviceCommandQueue() {
 
       case RemixApi_DrawInstance:
       {
-        // Rather than allocate deserialized struct extensions on the heap,
-        // allocate them locally, since we know only one instance will be
-        // supported at a time
-        struct InstanceExtensions {
-          serialize::InstanceInfoObjectPicking objectPicking;
-          serialize::InstanceInfoBlend blend;
-          serialize::InstanceInfoTransforms boneXforms;
-          serialize::InstanceInfoParticleSystem particleSystem;
-        } exts;
-        memset(&exts, 0, sizeof(InstanceExtensions));
+        // The extensions live in exts until the call returns.
+        VNextChain exts;
 
         const auto instSType = remixapi::pullSType();
         assert(instSType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO);
@@ -3268,51 +3436,7 @@ void ProcessDeviceCommandQueue() {
 
         instInfo.pNext = nullptr;
         
-        bool bInstExtExists = remixapi::pullBool();
-        auto* pInfoProto = &getInfoProto(instInfo);
-        while(bInstExtExists) {
-          const auto extSType = remixapi::pullSType();
-          switch (extSType) {
-            case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
-            {
-              assert(!exts.objectPicking.pNext);
-              deserializeFromQueue(exts.objectPicking);
-              pInfoProto->pNext = &(exts.objectPicking);
-              pInfoProto = &getInfoProto(exts.objectPicking);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT:
-            {
-              assert(!exts.blend.pNext);
-              deserializeFromQueue(exts.blend);
-              pInfoProto->pNext = &(exts.blend);
-              pInfoProto = &getInfoProto(exts.blend);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
-            {
-              assert(!exts.boneXforms.pNext);
-              deserializeFromQueue(exts.boneXforms);
-              pInfoProto->pNext = &(exts.boneXforms);
-              pInfoProto = &getInfoProto(exts.boneXforms);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
-            {
-              assert(!exts.particleSystem.pNext);
-              deserializeFromQueue(exts.particleSystem);
-              pInfoProto->pNext = &(exts.particleSystem);
-              pInfoProto = &getInfoProto(exts.particleSystem);
-              break;
-            }
-            default:
-            {
-              Logger::warn("[RemixApi_DrawInstance] Unknown sType. Skipping.");
-              break;
-            }
-          }
-          bInstExtExists = remixapi::pullBool();
-        }
+        pullVNextChain("RemixApi_DrawInstance", &getInfoProto(instInfo), exts);
 
         if(remixapi::g_remix.DrawInstance(&instInfo) != REMIXAPI_ERROR_CODE_SUCCESS) {
           Logger::err("[RemixApi_DrawInstance] Remix API call failed!");
@@ -3504,6 +3628,277 @@ void ProcessDeviceCommandQueue() {
         }
         ServerMessage c(Commands::Bridge_Response, currentUID);
         c.send_data(static_cast<uint32_t>(result));
+        break;
+      }
+
+      case RemixApi_CreateBufferFromData:
+      {
+        const uint64_t id = pullU64();
+        PULL_U(flags);
+        PULL_U(size);
+        void* pData = nullptr;
+        const uint32_t dataSize = DeviceBridge::get_data(&pData);
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        if (remixapi::g_remix.CreateBufferFromData && dataSize == size) {
+          result = remixapi::g_remix.CreateBufferFromData(pData, size, id, flags);
+        }
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_CreateBufferFromData] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_ImportD3D9Buffer:
+      {
+        GET_HND(pHandle);
+        const uint64_t id = pullU64();
+        PULL_U(flags);
+        // The game's buffer object of this process, which the runtime resolves to its own buffer.
+        IDirect3DResource9* const pResource = findOrNull(gpD3DResources, pHandle);
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        if (pResource != nullptr && remixapi::g_remix.ImportD3D9Buffer) {
+          result = remixapi::g_remix.ImportD3D9Buffer(pResource, id, flags);
+        }
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_ImportD3D9Buffer] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_ReleaseBuffer:
+      {
+        const uint64_t id = pullU64();
+        gHostBuffers.erase(id);
+        if (remixapi::g_remix.ReleaseBuffer) {
+          const remixapi_ErrorCode result = remixapi::g_remix.ReleaseBuffer(id);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_ReleaseBuffer] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_CreateHostBuffer:
+      {
+        const uint64_t id = pullU64();
+        PULL_U(size);
+        PULL_U(flags);
+        void* pMapped = nullptr;
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        if (remixapi::g_remix.CreateHostBuffer) {
+          result = remixapi::g_remix.CreateHostBuffer(size, id, flags, &pMapped);
+        }
+        if (result == REMIXAPI_ERROR_CODE_SUCCESS && pMapped != nullptr) {
+          gHostBuffers[id] = ServerHostBuffer { static_cast<uint8_t*>(pMapped), static_cast<uint32_t>(size) };
+        } else {
+          Logger::err(format_string("[RemixApi_CreateHostBuffer] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_BufferWritten:
+      {
+        // The range's bytes are a block of the shared heap, which the client frees after this command, or an item of
+        // the data channel. They go into the runtime's memory for the buffer, and the runtime copies them on.
+        const uint64_t id = pullU64();
+        PULL_U(offset);
+        PULL_U(size);
+        PULL_U(inSharedHeap);
+        const uint8_t* pBytes = nullptr;
+        if (inSharedHeap) {
+          PULL_U(allocId);
+          pBytes = SharedHeap::getBuf(allocId);
+        } else {
+          void* pData = nullptr;
+          const uint32_t dataSize = DeviceBridge::get_data(&pData);
+          pBytes = dataSize == size ? static_cast<const uint8_t*>(pData) : nullptr;
+        }
+        const auto found = gHostBuffers.find(id);
+        if (found == gHostBuffers.end() || pBytes == nullptr || offset > found->second.size || size > found->second.size - offset ||
+            !remixapi::g_remix.BufferWritten) {
+          Logger::err("[RemixApi_BufferWritten] The buffer is not a live host buffer, or the range does not fit it.");
+          break;
+        }
+        memcpy(found->second.mapped + offset, pBytes, size);
+        const remixapi_ErrorCode result = remixapi::g_remix.BufferWritten(id, offset, size);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_BufferWritten] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_CreateMeshFromBuffers:
+      {
+        const auto descSType = remixapi::pullSType();
+        assert(descSType == REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO);
+        (void) descSType;
+        serialize::MeshDescInfo desc;
+        deserializeFromQueue(desc);
+        desc.pNext = nullptr;
+        VNextChain chain;
+        pullVNextChain("RemixApi_CreateMeshFromBuffers", &getInfoProto(desc), chain);
+        const auto bridgeHandle = DeviceBridge::get_data();
+
+        // The submesh materials are the bridge's own handles.
+        for (uint32_t i = 0; i < desc.submeshes_count; ++i) {
+          auto& submesh = const_cast<remixapi_SubmeshDesc&>(desc.submeshes_values[i]);
+          submesh.material = mapMaterial(submesh.material, "RemixApi_CreateMeshFromBuffers");
+        }
+        remixapi_MeshHandle remixApiHandle = nullptr;
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        if (remixapi::g_remix.CreateMeshFromBuffers) {
+          result = remixapi::g_remix.CreateMeshFromBuffers(&desc, &remixApiHandle);
+        }
+        if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+          MeshHandle(bridgeHandle, remixApiHandle);
+        } else {
+          Logger::err(format_string("[RemixApi_CreateMeshFromBuffers] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_UpdateMeshFromBuffers:
+      {
+        const remixapi_MeshHandle clientMesh = reinterpret_cast<remixapi_MeshHandle>(static_cast<uintptr_t>(DeviceBridge::get_data()));
+        const auto updateSType = remixapi::pullSType();
+        assert(updateSType == REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO);
+        (void) updateSType;
+        serialize::MeshUpdateInfo update;
+        deserializeFromQueue(update);
+        update.pNext = nullptr;
+        VNextChain chain;
+        pullVNextChain("RemixApi_UpdateMeshFromBuffers", &getInfoProto(update), chain);
+        const remixapi_MeshHandle mesh = mapMesh(clientMesh, "RemixApi_UpdateMeshFromBuffers");
+        if (mesh != nullptr && remixapi::g_remix.UpdateMeshFromBuffers) {
+          const remixapi_ErrorCode result = remixapi::g_remix.UpdateMeshFromBuffers(mesh, &update);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_UpdateMeshFromBuffers] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_SetSceneConventions:
+      {
+        const auto conventionsSType = remixapi::pullSType();
+        assert(conventionsSType == REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO);
+        (void) conventionsSType;
+        serialize::SceneConventionsInfo conventions;
+        deserializeFromQueue(conventions);
+        conventions.pNext = nullptr;
+        VNextChain chain;
+        pullVNextChain("RemixApi_SetSceneConventions", &getInfoProto(conventions), chain);
+        if (remixapi::g_remix.SetSceneConventions) {
+          const remixapi_ErrorCode result = remixapi::g_remix.SetSceneConventions(&conventions);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_SetSceneConventions] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_DescribeInstances:
+      {
+        // Each description is copied out of its serializable, so the runtime gets them one after another.
+        const uint32_t count = DeviceBridge::get_data();
+        std::vector<remixapi_InstanceDescInfo> descs(count);
+        std::vector<std::unique_ptr<VNextChain>> chains(count);
+        for (uint32_t i = 0; i < count; ++i) {
+          const auto descSType = remixapi::pullSType();
+          assert(descSType == REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO);
+          (void) descSType;
+          serialize::InstanceDescInfo desc;
+          deserializeFromQueue(desc);
+          descs[i] = static_cast<const remixapi_InstanceDescInfo&>(desc);
+          descs[i].pNext = nullptr;
+          descs[i].mesh = mapMesh(descs[i].mesh, "RemixApi_DescribeInstances");
+          chains[i] = std::make_unique<VNextChain>();
+          pullVNextChain("RemixApi_DescribeInstances", reinterpret_cast<AnyInfoPrototype*>(&descs[i]), *chains[i]);
+        }
+        if (remixapi::g_remix.DescribeInstances) {
+          const remixapi_ErrorCode result = remixapi::g_remix.DescribeInstances(descs.data(), count);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_DescribeInstances] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_UpdateInstances:
+      {
+        // One item holds the serialized updates one after another.
+        const uint32_t count = DeviceBridge::get_data();
+        void* pBlob = nullptr;
+        const uint32_t blobSize = DeviceBridge::get_data(&pBlob);
+        const uint32_t itemSize = serialize::InstanceUpdate::s_kSize;
+        if (pBlob == nullptr || blobSize != uint64_t(itemSize) * count) {
+          Logger::err("[RemixApi_UpdateInstances] The updates do not have the size of their count.");
+          break;
+        }
+        std::vector<remixapi_InstanceUpdate> updates(count);
+        for (uint32_t i = 0; i < count; ++i) {
+          serialize::InstanceUpdate update(static_cast<uint8_t*>(pBlob) + size_t(itemSize) * i);
+          update.deserialize();
+          updates[i] = static_cast<const remixapi_InstanceUpdate&>(update);
+          if ((updates[i].flags & REMIXAPI_INSTANCE_UPDATE_MATERIAL) != 0) {
+            updates[i].material = mapMaterial(updates[i].material, "RemixApi_UpdateInstances");
+          }
+        }
+        if (remixapi::g_remix.UpdateInstances) {
+          const remixapi_ErrorCode result = remixapi::g_remix.UpdateInstances(updates.data(), count);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_UpdateInstances] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_DestroyInstances:
+      {
+        const uint32_t count = DeviceBridge::get_data();
+        void* pIds = nullptr;
+        const uint32_t idsSize = DeviceBridge::get_data(&pIds);
+        if (pIds == nullptr || idsSize != uint64_t(sizeof(uint64_t)) * count) {
+          Logger::err("[RemixApi_DestroyInstances] The ids do not have the size of their count.");
+          break;
+        }
+        std::vector<uint64_t> ids(count);
+        memcpy(ids.data(), pIds, idsSize);
+        if (remixapi::g_remix.DestroyInstances) {
+          const remixapi_ErrorCode result = remixapi::g_remix.DestroyInstances(ids.data(), count);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_DestroyInstances] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_ImportD3D9TextureVNext:
+      {
+        GET_HND(pHandle);
+        const uint64_t hash = pullU64();
+        PULL_U(encoding);
+        PULL_U(flags);
+        PULL_U(respond);
+        const auto bridgeHandle = DeviceBridge::get_data();
+        // The game's texture object of this process, which the runtime copies.
+        IDirect3DResource9* const pResource = findOrNull(gpD3DResources, pHandle);
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        uint64_t textureHash = 0;
+        remixapi_TextureHandle remixApiHandle = nullptr;
+        if (pResource != nullptr && remixapi::g_remix.ImportD3D9TextureVNext) {
+          result = remixapi::g_remix.ImportD3D9TextureVNext(pResource, hash, encoding, flags, &textureHash, &remixApiHandle);
+        }
+        if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+          TextureHandle(bridgeHandle, remixApiHandle);
+        } else {
+          Logger::err(format_string("[RemixApi_ImportD3D9TextureVNext] Remix API call failed with %d.", result));
+        }
+        if (respond) {
+          ServerMessage c(Commands::Bridge_Response, currentUID);
+          c.send_data(static_cast<uint32_t>(result));
+          c.send_many(static_cast<uint32_t>(textureHash & 0xFFFFFFFFull), static_cast<uint32_t>(textureHash >> 32));
+        }
         break;
       }
 

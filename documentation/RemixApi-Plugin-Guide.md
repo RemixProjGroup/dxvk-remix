@@ -137,21 +137,58 @@ client forwards:
 | `SetGameValue`, `GetGameValue` | Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as `GENERAL_FAILURE`. |
 | `GetUIState`, `SetUIState` | Stubs that log a warning once and do nothing. |
 | `dxvk_CreateD3D9`, `dxvk_RegisterD3D9Device` | Return `GENERAL_FAILURE`: the server registers the game's device itself. The other `dxvk_` slots are null. `dxvk_GetExternalSwapchain`, `dxvk_GetVkImage` and `dxvk_GetSharedD3D11TextureHandle` could not work through the bridge, because the handles they return belong to the server's process. |
-| `QueryStructSupport`, `TakeIgnoredStructs`, `QueryFormatSupport` | Answered by the client from the tables it shares with the server. `QueryFormatSupport` answers 0 for every format, since the bridge has no `CreateMeshFromBuffers`. |
-| Every other slot, `Startup`, `Shutdown`, `Present`, `SetupCamera`, `CreateMeshBatched` and the 1.2 and 1.3 buffer calls among them | Null. Check a slot before you call it. |
+| `QueryStructSupport`, `TakeIgnoredStructs`, `QueryFormatSupport` | Answered by the client from the tables it shares with the server. Before 1.5, `QueryFormatSupport` answers 0 for every format, since the v-next slots are null. From 1.5 it answers as the runtime does. |
+| The v-next slots of 1.2 to 1.5: `CreateBufferFromData`, `ReleaseBuffer`, `CreateMeshFromBuffers`, `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers`, `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances`, `ImportD3D9Buffer`, `ImportD3D9TextureVNext` | Forwarded when you pass version 1.5 or later, and null before (1.5). See "v-next through the bridge" below. |
+| Every other slot, `Startup`, `Shutdown`, `Present`, `SetupCamera`, `CreateMeshBatched` and `ImportD3D11Buffer` among them | Null. Check a slot before you call it. |
 
 The client also exports `remixapi_RegisterCallbacks` and the color grading functions (`remixapi_SetColorGradePreset`
 and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)). It exports none of the other named
 exports, such as retained instances or host settings.
 
 Chained structs: the client forwards the opaque, subsurface, translucent, portal and sky-lit particle
-(`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the
-object picking, blend, bone transform and particle system extensions of an instance; and every light shape. It drops
-every other extension with a warning, including every extension chained to `remixapi_MeshInfo::pNext`. The client forwards each surface's skinning data (`remixapi_MeshInfoSkinning`), with
-`blendWeights_count` and `blendIndices_count` set to `bonesPerVertex * vertices_count` as `remix_c.h` requires.
+(`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the object picking, blend, bone transform
+and particle system extensions of an instance, and from 1.5 its bone palette and material override; and every light
+shape. It drops every other extension with a warning, including every extension chained to `remixapi_MeshInfo::pNext`.
+The client forwards each surface's skinning data (`remixapi_MeshInfoSkinning`), with `blendWeights_count` and
+`blendIndices_count` set to `bonesPerVertex * vertices_count` as `remix_c.h` requires.
 
 Handles work differently. Through the bridge, a handle is a number the client counts up, not the `hash` you passed,
 so keep the handle each create call returns and pass that.
+
+#### v-next through the bridge (1.5)
+
+From 1.5 the bridge carries the v-next calls, so a 32-bit plugin can hand over the game's own D3D9 buffers and
+textures and describe its meshes and instances as a 64-bit plugin does. Pass version 1.5 or later; an older version
+keeps the slots null and the old wire format. [RemixApi.md](../docs/RemixApi.md#v-next-through-the-bridge-15) has
+the full rules.
+
+- **The game's buffers, without copies.** `ImportD3D9Buffer` takes a vertex or index buffer the game created on the
+  bridge's device (the object `CreateVertexBuffer` or `CreateIndexBuffer` returned). Only its id crosses to the
+  server, which already holds the buffer and its contents from the game's own `Lock` and `Unlock`, so no bytes are
+  copied. `ImportD3D9TextureVNext` does the same for a 2D texture. This is the fast path: describe the game's buffers
+  with `CreateMeshFromBuffers` instead of decoding vertices on the CPU and sending them with `CreateMesh`.
+- **Your own bytes.** `CreateBufferFromData` sends its bytes once, through the bridge's data channel.
+  `CreateHostBuffer` hands you memory of your own process. `BufferWritten` copies the range on your thread into a
+  block of the bridge's shared heap (or into the data channel when the heap is off or full), so you may write again
+  as soon as it returns, as on the 64-bit path. Keep host buffers small: they take address space in the game's 32-bit
+  process.
+- **No waiting.** Every v-next call returns at once. The client checks its arguments, the buffer ids it named (so
+  `LIVE_OBJECT` and `UNKNOWN_OBJECT` on buffers are reported as on the 64-bit path) and whether conventions were
+  declared already. Anything only the runtime can check, such as a format, a range or a live mesh hash, fails on the
+  server and shows only in its log, and the handle you got back then names nothing. The one exception is
+  `ImportD3D9TextureVNext` with `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` and an `out_hash`: it waits for the server,
+  since only the runtime knows that hash.
+- **Handles.** `CreateMeshFromBuffers` and `ImportD3D9TextureVNext` return the client's own handle numbers, as
+  `CreateMesh` does. Material handles in submeshes, instance updates and material overrides, and mesh handles in
+  instance descriptions, are mapped to the runtime's on the server. Buffer and instance ids are yours and cross as
+  they are.
+- **Chained structs.** `remixapi_AssetKeyEXT` is forwarded on `CreateMeshFromBuffers`, and every flat struct
+  (`remixapi_ObjectIdentityEXT`, `remixapi_InstanceStreamEXT` and later ones) on the v-next calls, as its bytes.
+  `InstanceInfoGpuInstancingEXT` is not forwarded; use an instance stream. With `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`, a
+  struct the client does not forward fails the call with `UNSUPPORTED_STRUCT`, as on the 64-bit path.
+- **Instance streams** read the bytes of the last `BufferWritten` of a host buffer, not the memory as you last wrote
+  it, since the runtime reads them on the server later than your call.
+- Call the v-next functions from the thread that drives the game's device, as the other bridge calls.
 
 Build the bridge client, the bridge server and the runtime from the same tree. The client checks your version with
 the same rule as the runtime (below). The server initializes the runtime with its own compiled version, and a
@@ -598,7 +635,7 @@ check(g_remix.CreateMeshFromBuffers(&desc, &g_rock), "CreateMeshFromBuffers");
 
 Things to know:
 
-- Check the slots for null first: a runtime before 1.2, or the bridge, does not have them. Ask `QueryFormatSupport`
+- Check the slots for null first: a runtime before 1.2, or the bridge before 1.5, does not have them. Ask `QueryFormatSupport`
   for every format your engine uses, once at startup, and keep the old path for meshes it cannot describe.
 - A submesh of a shared buffer decodes only its own vertices: give each one its `firstVertex` and `vertexCount`.
   Index `i` names vertex `i + baseVertex`.
@@ -671,7 +708,8 @@ g_remix.DrawInstance(&instance);
 Things to know:
 
 - Check the 1.3 slots for null, and ask `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
-  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT, ...)` before relying on the palette. The bridge has neither.
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT, ...)` before relying on the palette. The bridge has both from
+  1.5.
 - The palette must hold every bone the vertices name. The runtime does not see a buffer mesh's indices on the CPU, so
   it cannot fill missing bones with identity as it does for `CreateMesh` meshes.
 - The runtime takes the last weight as 1 minus the others, so weights must sum to 1.
@@ -681,7 +719,7 @@ Things to know:
 
 From 1.4 the scene can hold instances under your own ids, with the engine's own object identity, and you change
 only what changed. [RemixApi.md](../docs/RemixApi.md#scene-conventions-and-instances-by-id-14) has the full rules.
-Check the four slots for null first. They stay null through the bridge.
+Check the four slots for null first. Through the bridge they are filled from 1.5.
 
 **Declare your conventions once.** Before the first `CreateMeshFromBuffers` or `DescribeInstances`, tell the runtime
 how your data is laid out instead of converting it:
@@ -1075,7 +1113,8 @@ mesh.hash = meshHash;
 ```
 
 A mesh replacement is drawn in place of your mesh, at your instance's transform, and a material replacement shades
-your surfaces in place of your material. Asset keys are not forwarded through the bridge.
+your surfaces in place of your material. Through the bridge, asset keys are forwarded only on `CreateMeshFromBuffers`
+(from 1.5).
 
 From 1.4, a mesh made with `CreateMeshFromBuffers` is also found by its `assetName`: the runtime derives a key from the
 normalized path (lowercase, forward slashes) with XXH3-64 and looks it up after `key` and the aliases, so mod authors

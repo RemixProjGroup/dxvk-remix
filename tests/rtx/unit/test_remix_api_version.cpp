@@ -85,6 +85,8 @@ namespace {
                  "a 1.3 client gets the deforming mesh slots");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 4, 0), offsetof(remixapi_Interface, DestroyInstances) + sizeof(void*),
                  "a 1.4 client gets the instance slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 5, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "a 1.5 client gets the D3D9 import slots");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");

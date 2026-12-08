@@ -31,6 +31,7 @@
 
 #include <remix/remix_c.h>
 
+#include "../../d3d9/d3d9_buffer.h"
 #include "../../d3d9/d3d9_device.h"
 #include "../../d3d9/d3d9_interface.h"
 #include "../../d3d9/d3d9_surface.h"
@@ -61,6 +62,36 @@ namespace {
     default: return false;
     }
   }
+
+  // A D3D9 buffer that remixapi_ImportD3D9Buffer named. The private reference keeps the object alive after the host
+  // releases its last public one, which the bridge server does when the game destroys the buffer.
+  template<typename Buffer>
+  class D3D9BufferSource final : public RemixApiBufferSource {
+  public:
+    explicit D3D9BufferSource(Buffer* buffer)
+      : m_buffer(buffer) { }
+
+    void flushWrites() override {
+      D3D9DeviceEx* device = m_buffer->GetParent();
+      const D3D9DeviceLock lock = device->LockDevice();
+      D3D9CommonBuffer* common = m_buffer->GetCommonBuffer();
+      if (common->NeedsUpload()) {
+        device->FlushBuffer(common);
+      }
+    }
+
+  private:
+    Com<Buffer, false> m_buffer;
+  };
+
+  // A D3D9 texture that remixapi_ImportD3D9TextureVNext imports. hasHostTexture stays false, so the import always takes
+  // a copy of the image and never marks the texture.
+  class D3D9TextureSource final : public RemixApiImportSource {
+  public:
+    void markShared() const override { }
+
+    void markImported() const override { }
+  };
 
   // A registered D3D9 device and the IDirect3D9Ex it belongs to.
   // The host owns the device when it came from the API's own IDirect3D9Ex (Startup or dxvk_CreateD3D9).
@@ -128,6 +159,19 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
 
+    remixapi_ErrorCode resolveD3D9Buffer(void* d3d9Buffer, RemixApiHostBuffer& out) override {
+      // A vertex or index buffer interface starts with the IDirect3DResource9 one, so GetType tells which it is.
+      auto* resource = static_cast<IDirect3DResource9*>(d3d9Buffer);
+      switch (resource->GetType()) {
+      case D3DRTYPE_VERTEXBUFFER:
+        return resolveBuffer(dynamic_cast<D3D9VertexBuffer*>(static_cast<IDirect3DVertexBuffer9*>(resource)), out);
+      case D3DRTYPE_INDEXBUFFER:
+        return resolveBuffer(dynamic_cast<D3D9IndexBuffer*>(static_cast<IDirect3DIndexBuffer9*>(resource)), out);
+      default:
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+    }
+
     // Releases a host-owned device and its IDirect3D9Ex until they are destroyed.
     // Releases only the reference that registering took when the device is a game's.
     void shutdown() override {
@@ -152,6 +196,18 @@ namespace {
     }
 
   private:
+    template<typename Buffer>
+    remixapi_ErrorCode resolveBuffer(Buffer* buffer, RemixApiHostBuffer& out) {
+      if (buffer == nullptr || buffer->GetParent() != m_device) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      D3D9CommonBuffer* common = buffer->GetCommonBuffer();
+      out.buffer = common->GetBuffer<D3D9_COMMON_BUFFER_TYPE_REAL>();
+      out.size = common->Desc()->Size;
+      out.source = std::make_shared<D3D9BufferSource<Buffer>>(buffer);
+      return out.buffer != nullptr ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
     D3D9DeviceEx* m_device;
     IDirect3D9Ex* m_d3d9;
     bool          m_hostOwned;
@@ -342,6 +398,74 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  remixapi_ErrorCode importD3D9Texture(
+    void*                   d3d9Texture,
+    uint64_t                hash,
+    uint32_t                encoding,
+    uint32_t                flags,
+    uint64_t*               out_hash,
+    remixapi_TextureHandle* out_handle) {
+    if (!d3d9Texture || !out_handle || (flags & ~REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH) != 0 ||
+        encoding > REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_GREEN) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    const bool runtimeHash = (flags & REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH) != 0;
+    if (runtimeHash != (hash == 0)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    *out_handle = nullptr;
+    if (out_hash) {
+      *out_hash = 0;
+    }
+    ApiD3D9Device* host = registeredD3D9();
+    if (!host) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    // A texture interface starts with the IDirect3DResource9 one, so GetType tells whether it is a 2D texture.
+    auto* resource = static_cast<IDirect3DResource9*>(d3d9Texture);
+    if (resource->GetType() != D3DRTYPE_TEXTURE) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    auto* texture = dynamic_cast<D3D9Texture2D*>(static_cast<IDirect3DTexture9*>(resource));
+    D3D9DeviceEx* device = host->device();
+    if (texture == nullptr || texture->GetParent() != device) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+
+    D3D9TextureSource source;
+    uint64_t textureHash = hash;
+    {
+      // The upload and the hash happen under the device lock, and the import's copy is queued after the upload.
+      const D3D9DeviceLock lock = device->LockDevice();
+      D3D9CommonTexture* common = texture->GetCommonTexture();
+      common->PreLoadAll();
+      const Rc<DxvkImage>& image = common->GetImage();
+      if (image == nullptr) {
+        return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+      }
+      if (runtimeHash) {
+        // A texture gets its hash at its first upload. A hash of 0 means that it has none yet.
+        if (image->getHash() == 0) {
+          common->SetupForRtx();
+        }
+        textureHash = image->getHash();
+        if (textureHash == 0) {
+          return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        }
+      }
+      source.device = host->GetDXVKDevice();
+      source.view = common->GetSampleView(false);
+    }
+    if (source.view == nullptr) {
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    const remixapi_ErrorCode status = remix_api::importTexture(&source, textureHash, encoding, false, out_handle);
+    if (status == REMIXAPI_ERROR_CODE_SUCCESS && out_hash) {
+      *out_hash = textureHash;
+    }
+    return status;
+  }
+
   // Hosts in external-swapchain mode (dxvk_CreateD3D9 with forceNoVkSwapchain) call this. A shared D3D11 back buffer is
   // not implemented, so it returns GENERAL_FAILURE for valid arguments, and the host falls back.
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_GetSharedD3D11TextureHandle(
@@ -437,6 +561,16 @@ namespace {
 
 extern "C" {
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D9TextureVNext(
+    void*                   d3d9Texture,
+    uint64_t                hash,
+    uint32_t                encoding,
+    uint32_t                flags,
+    uint64_t*               out_hash,
+    remixapi_TextureHandle* out_handle) {
+    return importD3D9Texture(d3d9Texture, hash, encoding, flags, out_hash, out_handle);
+  }
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ConfigureExternalFrame(remixapi_ExternalFrameEXT* frame) {
     using namespace dxvk;
     ApiD3D9Device* host = registeredD3D9();
@@ -509,6 +643,7 @@ namespace dxvk {
       interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;
       interf.dxvk_GetTextureHash = remixapi_dxvk_GetTextureHash;
       interf.dxvk_GetSharedD3D11TextureHandle = remixapi_dxvk_GetSharedD3D11TextureHandle;
+      interf.ImportD3D9TextureVNext = remixapi_ImportD3D9TextureVNext;
     }
 
   } // namespace remix_api

@@ -85,6 +85,11 @@ int main(int argc, char * argv[]) {
   INIT_SERIALIZE_WRITE(LightInfoDome, lightDome, file);
   INIT_SERIALIZE_WRITE(LightInfoUSD, lightUSD, file);
   INIT_SERIALIZE_WRITE(InstanceInfoParticleSystem, instParticle, file);
+  INIT_SERIALIZE_WRITE(MeshDescInfo, meshDesc, file);
+  INIT_SERIALIZE_WRITE(MeshUpdateInfo, meshUpdate, file);
+  INIT_SERIALIZE_WRITE(SceneConventionsInfo, conventions, file);
+  INIT_SERIALIZE_WRITE(InstanceDescInfo, instDesc, file);
+  INIT_SERIALIZE_WRITE(InstanceUpdate, instUpdate, file);
 
   file.close();
   return 0;

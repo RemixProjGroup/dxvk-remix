@@ -175,15 +175,19 @@ namespace {
     check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) == 0,
           "DrawInstance skips identities");
 
-    // The bridge forwards only structs that the runtime of the same build reads.
+    // The bridge forwards only structs that the runtime of the same build reads, for old and 1.5 clients.
     for (uint32_t function : kFunctions) {
-      for (uint32_t s = 0; s <= 64; ++s) {
-        const auto sType = static_cast<remixapi_StructType>(s);
-        if (bridgeForwardsStruct(function, sType)) {
-          check(runtimeStructRevision(function, sType) == 1, "a forwarded struct is read by the runtime");
+      for (const bool vnextClient : { false, true }) {
+        for (uint32_t s = 0; s <= 64; ++s) {
+          const auto sType = static_cast<remixapi_StructType>(s);
+          if (bridgeForwardsStruct(function, sType, vnextClient)) {
+            check(runtimeStructRevision(function, sType) == 1, "a forwarded struct is read by the runtime");
+          }
+          check(bridgeStructRevision(function, sType, vnextClient) <= runtimeStructRevision(function, sType),
+                "the bridge never reports more than the runtime");
+          check(!bridgeForwardsStruct(function, sType, false) || bridgeForwardsStruct(function, sType, true),
+                "a 1.5 client gets every struct an older client gets");
         }
-        check(bridgeStructRevision(function, sType) <= runtimeStructRevision(function, sType),
-              "the bridge never reports more than the runtime");
       }
     }
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT) == 0,
@@ -198,15 +202,69 @@ namespace {
     }
     check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO) == 0,
           "the bridge does not forward SetupCamera");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO) == 0,
-          "the bridge does not forward CreateMeshFromBuffers");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO) == 0,
-          "the bridge does not forward UpdateMeshFromBuffers");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 0,
-          "the bridge drops bone palettes");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO) == 0 &&
-          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO) == 0,
-          "the bridge does not forward the conventions or the instances by id");
+    // Clients before 1.5 keep the forwarding they had.
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, false) == 0,
+          "the bridge does not forward CreateMeshFromBuffers for old clients");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO, false) == 0,
+          "the bridge does not forward UpdateMeshFromBuffers for old clients");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT, false) == 0,
+          "the bridge drops bone palettes for old clients");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO, false) == 0 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO, false) == 0,
+          "the bridge does not forward the conventions or the instances by id for old clients");
+
+    // Clients of 1.5 or later get the v-next calls and their structs.
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 1,
+          "the bridge forwards buffer meshes and their asset keys");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO) == 1,
+          "the bridge forwards mesh updates");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO) == 1,
+          "the bridge forwards the conventions");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT) == 1,
+          "the bridge forwards instance descriptions, identities and streams");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1,
+          "the bridge forwards material overrides and bone palettes on instance descriptions");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT) == 1,
+          "the bridge forwards bone palettes and material overrides on DrawInstance");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT) == 0,
+          "the bridge drops GPU instancing");
+    check(bridgeForwardsStruct(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) == 0,
+          "an unknown flat struct is forwarded, and reported as the runtime reports it");
+    check(!bridgeForwardsStruct(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT),
+          "DrawInstance does not forward flat structs");
+    check(isFlatStruct(REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT) &&
+          !isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO),
+          "the flat range holds the flat structs");
+  }
+
+  // The format table that the bridge client answers from matches what the runtime documents.
+  void testFormatTable() {
+    using namespace remixapi_discovery;
+
+    constexpr uint32_t kPosition = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    constexpr uint32_t kTexcoord = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    constexpr uint32_t kWeights = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    constexpr uint32_t kIndices = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES;
+    constexpr uint32_t kTangent = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_TANGENT;
+    check(formatSupported(kPosition, 106) && formatSupported(kPosition, 97) && formatSupported(kPosition, 38),
+          "positions take float3, half4 and SNORM8");
+    check(!formatSupported(kPosition, 103) && formatSupported(kTexcoord, 103) && formatSupported(kTexcoord, 77),
+          "two components are enough only for texture coordinates");
+    check(formatSupported(kWeights, 100) && !formatSupported(kWeights, 38), "weights are unsigned");
+    check(formatSupported(kIndices, 13) && formatSupported(kIndices, 95) && !formatSupported(kIndices, 37),
+          "blend indices are integers");
+    check(!formatSupported(kTangent, 106), "tangents are not decoded");
+    check(formatSupported(REMIXAPI_FORMAT_USE_INDEX, 0) && formatSupported(REMIXAPI_FORMAT_USE_INDEX, 1) &&
+          !formatSupported(REMIXAPI_FORMAT_USE_INDEX, 2), "indices are 16 or 32 bits");
+    check(isKnownFormatUse(REMIXAPI_FORMAT_USE_INDEX) && isKnownFormatUse(kTangent) &&
+          !isKnownFormatUse(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS + 1),
+          "the known uses are the index use and one per semantic");
   }
 
   void testChainWalk() {
@@ -280,6 +338,7 @@ namespace {
 
 int main() {
   testTables();
+  testFormatTable();
   testChainWalk();
   testIgnoredStructLog();
 

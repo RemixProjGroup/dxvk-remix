@@ -9,6 +9,7 @@
 //                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
 //                  [--mesh-skin [--mesh-skin-reference]] [--instance-ids [--instance-ids-reference]]
 //                  [--instance-streams [--instance-streams-reference]] [--conventions [--conventions-reference]]
+//                  [--d3d9-buffers [--d3d9-buffers-reference]]
 //   remix_testhost --runtime <dir> --d3d9 <scenario> [--frames N] [--event-frame F] [--hidden-frames N] [--overlay] [--overlay-first] [--precombined]
 //   remix_testhost --d3d9-hashes
 //
@@ -131,6 +132,18 @@
 // SetSceneConventions declares at frame 5. It prints "conventions: N calls, M unexpected results".
 // --conventions-reference converts on the CPU instead. It cannot be combined with the other v-next cases.
 //
+// --d3d9-buffers: instead of Startup, the host makes its D3D9 device with dxvk_CreateD3D9 and registers it, as a
+// plugin on the D3D9 host path does, and adds four cubes in a row at z = -8.5 from that device's own buffers and
+// texture (the 1.5 imports): a CreateMesh cube (the reference), a mesh from a MANAGED vertex buffer that is written
+// after its import and a MANAGED 32-bit index buffer (ImportD3D9Buffer), a mesh from a DEFAULT write-only vertex
+// buffer, and an UPDATABLE mesh from the MANAGED buffers read again with UpdateMeshFromBuffers after the buffer is
+// written again. The host's references on the buffers go once the meshes exist. All four use a material on a MANAGED
+// texture imported with ImportD3D9TextureVNext under the runtime's hash, which must equal dxvk_GetTextureHash. It
+// also sends the case's rejections and prints "d3d9-buffers: N calls, M unexpected results".
+// --d3d9-buffers-reference makes the same calls but draws the reference mesh in all four places, and imports the
+// texture under a hash of its own, so the two runs' screenshots must match. It cannot be combined with --d3d11 or
+// --conventions.
+//
 // --d3d11 registers a D3D11 device made by the runtime's d3d11.dll (as a D3D11 host
 // plugin does), imports the cube texture with Prepare/ImportD3D11TextureEx and
 // presents through RenderD3D11 + the DXGI swapchain. Without it, the host uses
@@ -138,6 +151,7 @@
 
 #define NOMINMAX
 #include <windows.h>
+#include <d3d9.h>
 #include <d3d11.h>
 #include <dxgi.h>
 
@@ -396,6 +410,8 @@ int wmain(int argc, wchar_t** argv) {
   bool instanceStreamsReference = false;
   bool conventions = false;
   bool conventionsReference = false;
+  bool d3d9Buffers = false;
+  bool d3d9BuffersReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
   std::wstring d3d9Scenario;
@@ -502,6 +518,11 @@ int wmain(int argc, wchar_t** argv) {
     } else if (a == L"--conventions-reference") {
       conventions = true;
       conventionsReference = true;
+    } else if (a == L"--d3d9-buffers") {
+      d3d9Buffers = true;
+    } else if (a == L"--d3d9-buffers-reference") {
+      d3d9Buffers = true;
+      d3d9BuffersReference = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -522,8 +543,12 @@ int wmain(int argc, wchar_t** argv) {
     std::printf("usage: remix_testhost --runtime <dir> [--frames N] [--d3d11] [--show]\n");
     return 2;
   }
-  if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams)) {
+  if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams || d3d9Buffers)) {
     std::printf("--conventions changes the content of the other v-next cases, so it runs on its own\n");
+    return 2;
+  }
+  if (d3d9Buffers && d3d11) {
+    std::printf("--d3d9-buffers needs the D3D9 device, so it cannot run with --d3d11\n");
     return 2;
   }
   runtime = fs::absolute(runtime);
@@ -646,8 +671,31 @@ int wmain(int argc, wchar_t** argv) {
     return 1;
   }
 
+  // --d3d9-buffers: the host's own D3D9 device, made and registered as Startup does it, so the case can create buffers
+  // and textures on it.
+  IDirect3DDevice9Ex* d3d9Device = nullptr;
   if (d3d11) {
     check(registerD3D11 ? registerD3D11(device) : REMIXAPI_ERROR_CODE_GET_PROC_ADDRESS_FAILURE, "RegisterD3D11Device");
+  } else if (d3d9Buffers) {
+    if (!g_remix.dxvk_CreateD3D9 || !g_remix.dxvk_RegisterD3D9Device) {
+      std::printf("FAILED: the runtime has no D3D9 device slots\n");
+      return 1;
+    }
+    IDirect3D9Ex* d3d9 = nullptr;
+    check(g_remix.dxvk_CreateD3D9(0, &d3d9), "dxvk_CreateD3D9");
+    D3DPRESENT_PARAMETERS pp {};
+    pp.BackBufferWidth = width;
+    pp.BackBufferHeight = height;
+    pp.BackBufferFormat = D3DFMT_UNKNOWN;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = hwnd;
+    pp.Windowed = TRUE;
+    if (!d3d9 || FAILED(d3d9->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp,
+                                             nullptr, &d3d9Device)) || !d3d9Device) {
+      std::printf("FAILED: CreateDeviceEx\n");
+      return 1;
+    }
+    check(g_remix.dxvk_RegisterD3D9Device(d3d9Device), "dxvk_RegisterD3D9Device");
   } else {
     remixapi_StartupInfo startup {};
     startup.sType = REMIXAPI_STRUCT_TYPE_STARTUP_INFO;
@@ -1696,6 +1744,232 @@ int wmain(int argc, wchar_t** argv) {
       mi.mesh = row[k];
       mi.transform = translate(-3.f + 2.f * float(k), 0.5f, -4.f);
       check(createRetained(&mi, &meshBufferInstances[k]), "CreateRetainedInstance mesh-buffers");
+    }
+  }
+
+  // --d3d9-buffers (docs/frontend-conformance.md, the d3d9-buffers row).
+  CaseCalls d3d9Case { "d3d9-buffers" };
+  uint64_t d3d9BufferInstances[4] = {};
+  constexpr remixapi_BufferId kD3D9Vertices = 0xD901;
+  constexpr remixapi_BufferId kD3D9Indices = 0xD902;
+  constexpr remixapi_BufferId kD3D9DefaultVertices = 0xD903;
+  if (d3d9Buffers) {
+    if (!g_remix.ImportD3D9Buffer || !g_remix.ImportD3D9TextureVNext || !g_remix.CreateMeshFromBuffers ||
+        !g_remix.UpdateMeshFromBuffers || !g_remix.ReleaseBuffer || !g_remix.dxvk_GetTextureHash) {
+      std::printf("FAILED: the runtime has no 1.5 D3D9 import slots\n");
+      return 1;
+    }
+    std::vector<remixapi_HardcodedVertex> dv;
+    std::vector<uint32_t> di;
+    cube(dv, di);
+    const UINT vertexBytes = UINT(dv.size() * sizeof(dv[0]));
+    const UINT indexBytes = UINT(di.size() * sizeof(di[0]));
+    const auto fill = [](auto* buffer, const void* data, UINT bytes) {
+      void* mapped = nullptr;
+      if (FAILED(buffer->Lock(0, bytes, &mapped, 0)) || !mapped) {
+        return false;
+      }
+      if (data) {
+        std::memcpy(mapped, data, bytes);
+      } else {
+        std::memset(mapped, 0, bytes);
+      }
+      return SUCCEEDED(buffer->Unlock());
+    };
+
+    IDirect3DVertexBuffer9* managedVertices = nullptr;
+    IDirect3DIndexBuffer9* managedIndices = nullptr;
+    IDirect3DVertexBuffer9* defaultVertices = nullptr;
+    IDirect3DTexture9* texture = nullptr;
+    if (FAILED(d3d9Device->CreateVertexBuffer(vertexBytes, 0, 0, D3DPOOL_MANAGED, &managedVertices, nullptr)) ||
+        FAILED(d3d9Device->CreateIndexBuffer(indexBytes, 0, D3DFMT_INDEX32, D3DPOOL_MANAGED, &managedIndices, nullptr)) ||
+        FAILED(d3d9Device->CreateVertexBuffer(vertexBytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &defaultVertices, nullptr)) ||
+        FAILED(d3d9Device->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr))) {
+      std::printf("FAILED: D3D9 resources for --d3d9-buffers\n");
+      return 1;
+    }
+    // The MANAGED vertex buffer holds zeros when it is imported and the cube afterwards, so the cube shows only when
+    // the mesh call uploads the buffer's pending writes first.
+    if (!fill(managedVertices, nullptr, vertexBytes) || !fill(managedIndices, di.data(), indexBytes) ||
+        !fill(defaultVertices, dv.data(), vertexBytes)) {
+      std::printf("FAILED: D3D9 buffer locks for --d3d9-buffers\n");
+      return 1;
+    }
+    {
+      D3DLOCKED_RECT locked {};
+      if (FAILED(texture->LockRect(0, &locked, nullptr, 0))) {
+        std::printf("FAILED: D3D9 texture lock for --d3d9-buffers\n");
+        return 1;
+      }
+      for (uint32_t y = 0; y < 64; ++y) {
+        uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(locked.pBits) + size_t(y) * locked.Pitch);
+        for (uint32_t x = 0; x < 64; ++x) {
+          row[x] = ((x / 8 + y / 8) % 2) != 0 ? 0xFFE08020u : 0xFF2060C0u;
+        }
+      }
+      texture->UnlockRect(0);
+    }
+
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(nullptr, kD3D9Vertices, 0), kInvalid, "ImportD3D9Buffer without a buffer");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedVertices, kD3D9Vertices,
+                                             REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES),
+                    kInvalid, "ImportD3D9Buffer with both flags");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(texture, kD3D9Vertices, 0), kInvalid, "ImportD3D9Buffer of a texture");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedVertices, kD3D9Vertices, REMIXAPI_BUFFER_FLAG_HOST_WRITES), kOk,
+                    "ImportD3D9Buffer MANAGED vertices");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedIndices, kD3D9Vertices, 0), REMIXAPI_ERROR_CODE_LIVE_OBJECT,
+                    "ImportD3D9Buffer live id");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedIndices, kD3D9Indices, REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk,
+                    "ImportD3D9Buffer MANAGED indices");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(defaultVertices, kD3D9DefaultVertices, 0), kOk,
+                    "ImportD3D9Buffer DEFAULT vertices");
+    if (!fill(managedVertices, dv.data(), vertexBytes)) {
+      std::printf("FAILED: D3D9 buffer lock for --d3d9-buffers\n");
+      return 1;
+    }
+
+    // The texture, under the runtime's hash, or under one of the host's own in the reference run.
+    uint64_t textureHash = 0;
+    remixapi_TextureHandle importedTexture = nullptr;
+    d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 0, 0, 0, &textureHash, &importedTexture), kInvalid,
+                    "ImportD3D9TextureVNext hash 0 without the flag");
+    d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 5, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &textureHash,
+                                                   &importedTexture), kInvalid, "ImportD3D9TextureVNext flag with a hash");
+    d3d9Case.expect(g_remix.ImportD3D9TextureVNext(managedVertices, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH,
+                                                   &textureHash, &importedTexture), kInvalid, "ImportD3D9TextureVNext of a buffer");
+    if (d3d9BuffersReference) {
+      d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 0x6000000000000060ull, 0, 0, &textureHash, &importedTexture), kOk,
+                      "ImportD3D9TextureVNext own hash");
+    } else {
+      d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &textureHash,
+                                                     &importedTexture), kOk, "ImportD3D9TextureVNext runtime hash");
+      uint64_t d3d9Hash = 0;
+      d3d9Case.expect(g_remix.dxvk_GetTextureHash(texture, &d3d9Hash), kOk, "dxvk_GetTextureHash");
+      d3d9Case.expect(textureHash != 0 && textureHash == d3d9Hash ? kOk : kInvalid, kOk,
+                      "the runtime hash is the D3D9 image hash");
+    }
+    const std::wstring texturePath = hashPath(textureHash);
+    remixapi_MaterialHandle textureMat = nullptr;
+    {
+      remixapi_MaterialInfoOpaqueEXT opaque {};
+      opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+      opaque.albedoConstant = { 1, 1, 1 };
+      opaque.opacityConstant = 1;
+      opaque.alphaTestType = 7;
+      opaque.useDrawCallAlphaState = 1;
+      opaque.roughnessConstant = 0.4f;
+      opaque.enableDlssControlMask = 1;
+      opaque.dlssControlMaskIntensity = 1;
+      opaque.dlssControlMaskToneStrength = 1;
+      opaque.dlssControlMaskStructuralStrength = 1;
+      remixapi_MaterialInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+      mi.pNext = &opaque;
+      mi.hash = 0x7000000000000060ull;
+      mi.albedoTexture = texturePath.c_str();
+      mi.filterMode = 1;
+      mi.wrapModeU = 1;
+      mi.wrapModeV = 1;
+      check(g_remix.CreateMaterial(&mi, &textureMat), "CreateMaterial d3d9-buffers");
+    }
+
+    remixapi_MeshHandle referenceMesh = nullptr;
+    {
+      remixapi_MeshInfoSurfaceTriangles rs {};
+      rs.vertices_values = dv.data(); rs.vertices_count = dv.size();
+      rs.indices_values = di.data(); rs.indices_count = di.size();
+      rs.material = textureMat;
+      remixapi_MeshInfo rmi {};
+      rmi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+      rmi.hash = 0x8000000000000060ull;
+      rmi.surfaces_values = &rs;
+      rmi.surfaces_count = 1;
+      check(g_remix.CreateMesh(&rmi, &referenceMesh), "CreateMesh d3d9-buffers reference");
+    }
+
+    // The remixapi_HardcodedVertex layout, as the mesh-buffers case's float mesh.
+    remixapi_VertexStream stream {};
+    stream.range.buffer = kD3D9Vertices;
+    stream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+    remixapi_VertexAttribute attributes[4] {};
+    attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    attributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    attributes[0].format = 106;  // R32G32B32_SFLOAT
+    attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    attributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    attributes[1].format = 106;
+    attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    attributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    attributes[2].format = 103;  // R32G32_SFLOAT
+    attributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    attributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    attributes[3].format = 44;   // B8G8R8A8_UNORM
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = uint32_t(di.size());
+    whole.vertexCount = uint32_t(dv.size());
+    whole.material = reinterpret_cast<uint64_t>(textureMat);
+    whole.boundsMin = { -0.5f, -0.5f, -0.5f };
+    whole.boundsMax = { 0.5f, 0.5f, 0.5f };
+    remixapi_MeshDescInfo desc {};
+    desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    desc.hash = 0x8000000000000061ull;
+    desc.streams_values = &stream;
+    desc.streams_count = 1;
+    desc.attributes_values = attributes;
+    desc.attributes_count = 4;
+    desc.indices.range.buffer = kD3D9Indices;
+    desc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+    desc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    desc.submeshes_values = &whole;
+    desc.submeshes_count = 1;
+    remixapi_MeshHandle managedMesh = nullptr;
+    d3d9Case.expect(g_remix.CreateMeshFromBuffers(&desc, &managedMesh), kOk, "CreateMeshFromBuffers MANAGED buffers");
+
+    remixapi_VertexStream defaultStream = stream;
+    defaultStream.range.buffer = kD3D9DefaultVertices;
+    remixapi_MeshDescInfo defaultDesc = desc;
+    defaultDesc.hash = 0x8000000000000062ull;
+    defaultDesc.streams_values = &defaultStream;
+    remixapi_MeshHandle defaultMesh = nullptr;
+    d3d9Case.expect(g_remix.CreateMeshFromBuffers(&defaultDesc, &defaultMesh), kOk, "CreateMeshFromBuffers DEFAULT vertices");
+
+    remixapi_MeshDescInfo updatableDesc = desc;
+    updatableDesc.hash = 0x8000000000000063ull;
+    updatableDesc.flags = REMIXAPI_MESH_FLAG_UPDATABLE;
+    remixapi_MeshHandle updatableMesh = nullptr;
+    d3d9Case.expect(g_remix.CreateMeshFromBuffers(&updatableDesc, &updatableMesh), kOk, "CreateMeshFromBuffers UPDATABLE");
+
+    // The MANAGED buffer written again: the update uploads it before it reads it.
+    if (!fill(managedVertices, dv.data(), vertexBytes)) {
+      std::printf("FAILED: D3D9 buffer lock for --d3d9-buffers\n");
+      return 1;
+    }
+    remixapi_MeshUpdateInfo update {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = UINT32_MAX;
+    d3d9Case.expect(updatableMesh ? g_remix.UpdateMeshFromBuffers(updatableMesh, &update) : kInvalid, kOk,
+                    "UpdateMeshFromBuffers MANAGED buffers");
+
+    // The runtime keeps the buffers alive, so the host's references can go.
+    managedVertices->Release();
+    managedIndices->Release();
+    defaultVertices->Release();
+    texture->Release();
+    d3d9Case.expect(g_remix.ReleaseBuffer(kD3D9Indices), kOk, "ReleaseBuffer D3D9 indices");
+    d3d9Case.expect(g_remix.ReleaseBuffer(kD3D9DefaultVertices), kOk, "ReleaseBuffer DEFAULT vertices");
+
+    const remixapi_MeshHandle row[4] = {
+      referenceMesh,
+      d3d9BuffersReference || !managedMesh ? referenceMesh : managedMesh,
+      d3d9BuffersReference || !defaultMesh ? referenceMesh : defaultMesh,
+      d3d9BuffersReference || !updatableMesh ? referenceMesh : updatableMesh,
+    };
+    for (int k = 0; k < 4; ++k) {
+      remixapi_InstanceInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      mi.mesh = row[k];
+      mi.transform = translate(-3.f + 2.f * float(k), 0.5f, -8.5f);
+      check(createRetained(&mi, &d3d9BufferInstances[k]), "CreateRetainedInstance d3d9-buffers");
     }
   }
 
@@ -3815,6 +4089,11 @@ int wmain(int argc, wchar_t** argv) {
   if (meshBuffers) {
     std::printf("%s: %d calls, %d unexpected results\n", meshCase.name, meshCase.calls, meshCase.unexpected);
     destroyRetained(meshBufferInstances, 4);
+  }
+  if (d3d9Buffers) {
+    std::printf("%s: %d calls, %d unexpected results\n", d3d9Case.name, d3d9Case.calls, d3d9Case.unexpected);
+    destroyRetained(d3d9BufferInstances, 4);
+    g_remix.ReleaseBuffer(kD3D9Vertices);
   }
   if (meshDeform) {
     std::printf("%s: %d calls, %d unexpected results\n", deformCase.name, deformCase.calls, deformCase.unexpected);

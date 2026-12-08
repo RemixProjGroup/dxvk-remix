@@ -188,7 +188,7 @@ The slots each phase appends, in order (each phase is its own minor version):
 | 1 | `QueryFormatSupport`, `CreateBufferFromData`, `ImportD3D11Buffer`, `ReleaseBuffer`, `CreateMeshFromBuffers` |
 | 2 | `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers` |
 | 3 | `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances` |
-| 4 | `ImportD3D9Buffer`, `UpdateLight`, `ImportD3D9TextureVNext` |
+| 4 | `ImportD3D9Buffer`, `ImportD3D9TextureVNext` (as built, 1.5; `UpdateLight` moved to a later minor, 4.11) |
 
 ### 3.5 Flat extension structs
 
@@ -539,6 +539,18 @@ Each change was made when the code showed that the draft would not work as writt
 - **Asset names are a key only on `CreateMeshFromBuffers`** (5.3). Deriving a key on `CreateMesh` would add a lookup path to an old call.
 - **Not recorded.** `rtx.apiRecord` does not record the four calls yet (risk 11). The runtime's warning names them.
 
+### 4.11 Where Phase 4 departs from the first draft
+
+- **`ImportD3D9TextureVNext` is written fresh.** The draft ports a game-port runtime line's `remixapi_ImportD3D9Texture`, which is not on this branch. The function is new and builds on what the runtime already has: the D3D9 texture's image and sample view (`D3D9CommonTexture`), its first-upload hash (`DxvkImage::getHash`, set by `SetupForRtx`), the managed upload (`PreLoadAll`), and the import that D3D11 textures use (`remix_api::importTexture`). Its signature is `(d3d9Texture, hash, encoding, flags, out_hash, out_handle)`.
+- **`REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` is the opt-in, and `hash` must then be 0.** A zero hash without the flag, or the flag with a nonzero hash, is rejected, so a forgotten hash never turns into the runtime's by accident.
+- **`out_hash` added.** With the runtime's hash the host does not know the hash materials need to name the texture (`"0x..."`). On a 64-bit host the handle's value is the hash, but through the bridge the handle is the bridge's own id. Through the bridge, a call with the flag and a non-null `out_hash` waits for the server; every other call stays asynchronous (R9).
+- **The texture is always copied.** The D3D11 import shares IMMUTABLE images and DEFAULT images copy-on-write through marks on the D3D11 texture object. D3D9 textures have no such marks, and a D3D9 texture can always be locked again, so the import takes the copy path.
+- **D3D9 buffers keep a private reference on the D3D9 object.** MANAGED and SYSTEMMEM buffers need their `D3D9CommonBuffer` to upload pending writes, so holding the `DxvkBuffer` alone, as the D3D11 import does, is not enough. A private reference keeps the object alive after the host releases its last public one, which the bridge server does when the game destroys the buffer. The uploads run on the calling thread before each read is queued (create, update, and the per-frame read of a deforming mesh), never on the command stream, which must not release D3D9 objects.
+- **Instance streams cannot read D3D9 buffers.** The runtime reads streams on the CPU, and a D3D9 buffer's memory is device-local or renamed on discard. They return `UNSUPPORTED_FORMAT`, as D3D11 buffers do.
+- **`UpdateLight` and `LightInfoFixedFunctionEXT` move to a later minor.** Light updates through the bridge already work with `UpdateLightDefinition` (6.5), and the struct needs its own conversion path. Slots are only appended, so the move costs nothing.
+- **Runtime-derived D3D9 geometry asset keys (5.3, step 3) are not built.** The runtime's geometry hash needs the vertex declaration and draw parameters that a D3D9 draw has and a buffer mesh does not, and computing it from the buffers would read device-local memory. Plugins on the D3D9 path pass their keys or names (steps 1 and 2), as D3D11 plugins do.
+- **Not recorded.** `rtx.apiRecord` does not record the two calls yet (risk 11). The runtime's warning names `ImportD3D9Buffer`.
+
 ---
 
 ## 5. Part 2: engine handles instead of hashes
@@ -627,7 +639,7 @@ Identity and asset key are separate. Identity says "the same object as last fram
 
 Step 3 is not possible for D3D11 IMMUTABLE buffers without a GPU readback. Plugins on D3D11 supply keys or names (steps 1–2).
 
-As built (API 1.4), steps 1 and 2 are in place for `CreateMeshFromBuffers`: the name-derived key is appended after the aliases, so a hash key or alias always wins and mods made against hash-keyed content keep matching. The rule is `remixapi_asset_name::key` (`src/util/util_remix_api_asset_name.h`): ASCII lowercase, backslashes to slashes, runs of slashes collapsed, leading `./` and slashes and a trailing slash removed, XXH3-64 with seed 0, and 1 for a hash of 0. `CreateMesh` keeps using the name for logs and captures only. Engine object ids are not asset keys: identity says "the same object", and a mod replaces an asset, which many objects share. Step 3 waits for Phase 4.
+As built (API 1.4), steps 1 and 2 are in place for `CreateMeshFromBuffers`: the name-derived key is appended after the aliases, so a hash key or alias always wins and mods made against hash-keyed content keep matching. The rule is `remixapi_asset_name::key` (`src/util/util_remix_api_asset_name.h`): ASCII lowercase, backslashes to slashes, runs of slashes collapsed, leading `./` and slashes and a trailing slash removed, XXH3-64 with seed 0, and 1 for a hash of 0. `CreateMesh` keeps using the name for logs and captures only. Engine object ids are not asset keys: identity says "the same object", and a mod replaces an asset, which many objects share. Step 3 was not built in Phase 4 (4.11).
 
 ---
 
@@ -641,9 +653,7 @@ As built (API 1.4), steps 1 and 2 are in place for `CreateMeshFromBuffers`: the 
 
 ### 6.2 Light updates
 
-`UpdateLightDefinition` and `AutoInstancePersistentLights` are stubs in the bridge client that return failure. Making them work would change what an existing call returns, so:
-- For clients that initialized with version 1.1 or later (an explicit opt-in), the bridge forwards them with the runtime's documented behavior.
-- For every other client, they stay stubs.
+`UpdateLightDefinition` and `AutoInstancePersistentLights` were stubs in the bridge client that returned failure. The first draft forwarded them only for clients that initialized with version 1.1 or later. Dev forwards them for every client version, with the runtime's documented behavior, so no opt-in is needed.
 
 v-next also adds a light call that does not need the stub at all:
 
@@ -683,6 +693,8 @@ The bridge itself is cheap (measured on one D3D9 wrapper plugin: 0.1 ms per fram
 
 Server-side handling of v-next commands moves off the device thread where possible: decode, hashing and bone conversion go to a worker, and only the scene commands run on the device thread.
 
+As built (Phase 4), mechanism 2 differs: the host's memory is the bridge client's own and `BufferWritten` copies the range into the shared heap (6.6).
+
 ### 6.4 What the bridge does not fix
 
 D3D9 state setters for draws the wrapper later drops still cross the bridge. That is a hook placement problem in the wrapper, not an API problem. Not covered here.
@@ -694,6 +706,18 @@ D3D9 state setters for draws the wrapper later drops still cross the bridge. Tha
 - **`UpdateLightDefinition` does not wait for the server.** Like the other forwarded calls, the client checks what the runtime checks before it queues the update (handle, `info`, `sType`) and returns. A light the runtime then cannot convert shows only in the server's log. A round trip per light update would cost a frame's worth of waits for a scene with many moving lights.
 - **`QueryFormatSupport` answers through the bridge.** It is the one 1.2 slot the client fills, and it answers 0 for every format of a known use, which is true while the bridge has no `CreateMeshFromBuffers`. The answer changes with the bridge build, never with the frame, so caching it is correct.
 - **The D3D9 host path fixes ride along.** `Shutdown` no longer releases a game's own device (only devices made through the API's `IDirect3D9Ex` are released in full), and the game's `Present` ends the frame, so the begin-scene callback fires every frame. Both are runtime fixes, not bridge ones.
+
+### 6.6 Where Phase 4's bridge transport departs from the first draft
+
+- **Host buffers are client memory, and `BufferWritten` copies on the calling thread.** The draft's shared-heap host buffer, which the host writes in place while `BufferWritten` sends only the range, conflicts with 4.9: the host may write again as soon as `BufferWritten` returns, and the server reads later. The client copies the range into a shared-heap block (or into the data channel when the heap is off or full), as the bridge's own buffer uploads snapshot a locked range, and the server frees the block in command order. The copy costs one memcpy of the written range on the game thread; address space for the host buffer is the same as before.
+- **The server copies on its command thread, not on a worker.** The runtime copies the range again into a staging buffer, so a worker would only move one memcpy. Moving it off the thread is left for a measurement (open question 8).
+- **Only clients of 1.5 or later get the transport.** Clients of 1.2 to 1.4 saw null slots through the bridge, and some fall back on that. Filling their slots would change what an existing client sees, as the light stubs would have (6.2), so the opt-in is the version, as for light updates. `QueryFormatSupport` and `QueryStructSupport` answer per client version.
+- **Results are the client's checks.** Every call is asynchronous (R9). The client tracks the buffer ids it named, so `LIVE_OBJECT` and `UNKNOWN_OBJECT` on buffers, and `ALREADY_EXISTS` on conventions, match the runtime. Errors only the runtime finds are logged by the server. `ImportD3D9TextureVNext` with the runtime-hash flag and an `out_hash` is the one call that waits, since the host needs that hash to name the texture.
+- **Flat forwarding is in place.** The client forwards every struct of the flat range on the four v-next functions as `(sType, body)`, and the server rebuilds it with its own header, so a newer runtime behind this bridge gets flat structs the bridge does not know (3.5). `remixapi_AssetKeyEXT`, which holds pointers, is serialized field by field on `CreateMeshFromBuffers`.
+- **Bone palettes and material overrides cross.** Without them a skinned buffer mesh or a per-instance material could not be used through the bridge. They are forwarded on `DescribeInstances` and, for 1.5 clients, on `DrawInstance`. `InstanceInfoGpuInstancingEXT` is not; instance streams replace it.
+- **Instance streams read the last `BufferWritten`.** The runtime reads a host buffer's memory as the host last wrote it (4.10), but through the bridge the server reads after the call returned, when the host may be writing the next frame. It reads what the last `BufferWritten` delivered instead, which is deterministic.
+- **Command values.** The new commands follow the light commands of 6.5 in the command enum, so the values after them move. Client and server come from one build (R9), so no value is read by a build that assigns it differently.
+- **`QueryFormatSupport` answers from a shared table.** The format support of the decode lives in the runtime's compute-shader headers, which the x86 client cannot include. The table in `util_remix_api_discovery.h` is compiled into both, and the runtime accepts a format only when the table and its decode agree (a disagreement is logged), so the bridge's answer cannot claim more than the runtime decodes.
 
 ---
 
@@ -854,10 +878,12 @@ Sizes are rough agent-days for the runtime side, at LLM pace.
 - Asset-key lookup order of 5.3, including path-derived keys.
 - `remix_testhost` cases `--instance-ids`, `--conventions` and `--instance-streams`, each with a reference mode.
 
-**Phase 4: D3D9 sources over the bridge (~4–6 days).**
-- `ImportD3D9Buffer` (bridge object ids, MANAGED dirty-range flush), shared-heap host buffers, `ImportD3D9TextureVNext` (port from the game-port runtime line plus the runtime-hash flag).
-- `UpdateLight` with `LightInfoFixedFunctionEXT`.
-- Runtime-derived D3D9 geometry asset keys on a worker.
+**Phase 4: D3D9 sources over the bridge (~4–6 days). Implemented as API 1.5.**
+- `ImportD3D9Buffer` (bridge object ids, MANAGED dirty-range flush), host buffers whose written ranges cross in the shared heap (6.6), `ImportD3D9TextureVNext` (written fresh with the runtime-hash flag, 4.11).
+- Bridge transport for the v-next calls of Phases 1 to 3 (6.6).
+- `UpdateLight` with `LightInfoFixedFunctionEXT`: moved to a later minor (4.11).
+- Runtime-derived D3D9 geometry asset keys on a worker: not built (4.11).
+- `remix_testhost` case `--d3d9-buffers` with a reference mode.
 
 **Phase 5: materials (~3–4 days for 5a, ~5–8 days for 5b).**
 - 5a: `MaterialInfoMappingEXT` (slots, alpha source, tint, palette, albedo floor, engine alpha state), new BC formats.

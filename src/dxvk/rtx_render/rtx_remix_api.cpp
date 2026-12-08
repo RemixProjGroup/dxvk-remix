@@ -213,7 +213,8 @@ namespace {
   // queued), so a repeated create of a live handle, which the CS would drop, can be dropped
   // before the host thread pays for buffers and copies.
   std::unordered_set<remixapi_MeshHandle> s_liveMeshHandles;
-  // A buffer named by remixapi_CreateBufferFromData, remixapi_ImportD3D11Buffer or remixapi_CreateHostBuffer.
+  // A buffer named by remixapi_CreateBufferFromData, remixapi_ImportD3D11Buffer, remixapi_ImportD3D9Buffer or
+  // remixapi_CreateHostBuffer.
   struct ApiBuffer {
     dxvk::Rc<dxvk::DxvkBuffer> buffer;
     VkDeviceSize size = 0;
@@ -221,6 +222,9 @@ namespace {
     std::unique_ptr<uint8_t[]> hostMemory;
     // remixapi_CreateBufferFromData: buffer is host-visible and holds the host's data, so the CPU can read it.
     bool cpuReadable = false;
+    // remixapi_ImportD3D9Buffer: the D3D9 buffer, whose pending writes are uploaded before each call that reads it.
+    // Only the calling threads hold it, never the command stream.
+    std::shared_ptr<dxvk::RemixApiBufferSource> hostSource;
   };
   // The live buffers by caller id, guarded by s_mutex.
   std::unordered_map<uint64_t, ApiBuffer> s_buffers;
@@ -271,6 +275,9 @@ namespace {
   // The live meshes made with REMIXAPI_MESH_FLAG_UPDATABLE or _DEFORMING, guarded by s_mutex. The calling threads read
   // only the parts of a BufferMesh that never change after the create. The command stream owns the rest.
   std::unordered_map<remixapi_MeshHandle, std::shared_ptr<BufferMesh>> s_updatableMeshes;
+  // The D3D9 buffers each live updatable mesh reads (ApiBuffer::hostSource), uploaded before each read, guarded by
+  // s_mutex. They are kept apart from BufferMesh, which the command stream holds.
+  std::unordered_map<remixapi_MeshHandle, std::vector<std::shared_ptr<dxvk::RemixApiBufferSource>>> s_updatableMeshSources;
   // The live meshes made with REMIXAPI_MESH_FLAG_DEFORMING, guarded by s_mutex. The count is read without it, so a
   // frame without deforming meshes does not take s_mutex for them.
   std::unordered_set<remixapi_MeshHandle> s_deformingMeshes;
@@ -2207,6 +2214,7 @@ namespace {
     }
     s_meshBones.erase(handle);
     s_updatableMeshes.erase(handle);
+    s_updatableMeshSources.erase(handle);
     if (s_deformingMeshes.erase(handle) != 0) {
       s_deformingMeshCount.fetch_sub(1, std::memory_order_relaxed);
     }
@@ -2798,6 +2806,7 @@ namespace {
       s_buffers.clear();
       // Updatable meshes hold device buffers, which must go before the device does.
       s_updatableMeshes.clear();
+      s_updatableMeshSources.clear();
       s_deformingMeshes.clear();
       s_deformingMeshCount.store(0, std::memory_order_relaxed);
       s_vnextInstances.clear();
@@ -3311,8 +3320,8 @@ namespace {
     }
   }
 
-  // Returns true when CreateMeshFromBuffers decodes the VkFormat value for the semantic.
-  bool bufferMeshFormatSupported(uint32_t semantic, uint32_t format) {
+  // Returns true when the decode reads the VkFormat value for the semantic.
+  bool bufferMeshDecodes(uint32_t semantic, uint32_t format) {
     BufferMeshSlot slot = BufferMeshSlot::Count;
     if (!bufferMeshSlot(semantic, slot)) {
       return false;
@@ -3327,6 +3336,22 @@ namespace {
     default:
       return dxvk::RtxGeometryUtils::exactDecodeComponents(VkFormat(format)) >= 3;
     }
+  }
+
+  // Returns true when CreateMeshFromBuffers decodes the VkFormat value for the semantic.
+  // The bridge client answers QueryFormatSupport from the shared table, so a format is accepted only when the table
+  // and the decode agree. A disagreement is logged once.
+  bool bufferMeshFormatSupported(uint32_t semantic, uint32_t format) {
+    const bool decodes = bufferMeshDecodes(semantic, format);
+    const bool listed = remixapi_discovery::vertexFormatSupported(semantic, format);
+    if (decodes != listed) {
+      static std::atomic<bool> s_warned { false };
+      if (!s_warned.exchange(true)) {
+        dxvk::Logger::err(dxvk::str::format("[RemixApi] The format table of util_remix_api_discovery.h disagrees with the "
+                                            "buffer mesh decode for semantic ", semantic, " and format ", format, "."));
+      }
+    }
+    return decodes && listed;
   }
 
   // A range of a host buffer that the command stream copies into a runtime buffer of its own.
@@ -3425,6 +3450,27 @@ namespace {
     out.sourceOffset = range.offset;
     out.size = size;
     return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // Returns the D3D9 buffers among the live buffers that a description's ranges name, each once. The caller holds s_mutex.
+  std::vector<std::shared_ptr<dxvk::RemixApiBufferSource>> meshSources(const remixapi_MeshDescInfo& info) {
+    std::vector<std::shared_ptr<dxvk::RemixApiBufferSource>> sources;
+    const auto add = [&sources](remixapi_BufferId id) {
+      const auto found = s_buffers.find(id);
+      if (found == s_buffers.end() || found->second.hostSource == nullptr) {
+        return;
+      }
+      if (std::find(sources.begin(), sources.end(), found->second.hostSource) == sources.end()) {
+        sources.push_back(found->second.hostSource);
+      }
+    };
+    for (uint32_t i = 0; i < info.streams_count; ++i) {
+      add(info.streams_values[i].range.buffer);
+    }
+    if (info.indices.range.buffer != 0) {
+      add(info.indices.range.buffer);
+    }
+    return sources;
   }
 
   // Checks a description and fills mesh with everything but the runtime buffers.
@@ -3927,6 +3973,20 @@ namespace {
     sceneManager.getAssetReplacer()->registerExternalMesh(mesh.handle, std::move(refreshed), true);
   }
 
+  // Uploads the pending writes of the D3D9 buffers that the meshes read, before their reads are queued.
+  // The caller holds s_mutex.
+  void flushMeshSources(const std::vector<std::shared_ptr<BufferMesh>>& meshes) {
+    for (const std::shared_ptr<BufferMesh>& mesh : meshes) {
+      const auto found = s_updatableMeshSources.find(mesh->handle);
+      if (found == s_updatableMeshSources.end()) {
+        continue;
+      }
+      for (const std::shared_ptr<dxvk::RemixApiBufferSource>& source : found->second) {
+        source->flushWrites();
+      }
+    }
+  }
+
   void emitDeformingReads(dxvk::RemixApiDevice* remixDevice, remixapi_MeshHandle mesh) {
     std::vector<std::shared_ptr<BufferMesh>> reads;
     const auto add = [&reads](remixapi_MeshHandle handle) {
@@ -3948,6 +4008,7 @@ namespace {
     if (reads.empty()) {
       return;
     }
+    flushMeshSources(reads);
     remixDevice->EmitCs<false>([cDevice = remixDevice, cReads = std::move(reads)](dxvk::DxvkContext* ctx) {
       // A deforming mesh is read once per frame, at the first draw that names it.
       const uint32_t frame = ctx->getDevice()->getCurrentFrameId();
@@ -3970,9 +4031,9 @@ namespace {
   void warnUnrecorded() {
     static std::atomic<bool> s_warned { false };
     if (dxvk::ApiRecorder::shouldRecord() && !s_warned.exchange(true)) {
-      dxvk::Logger::warn("[ApiRecord] CreateMeshFromBuffers, UpdateMeshFromBuffers, the buffer calls, SetSceneConventions "
-                         "and the instance calls by id are not recorded. The recording replays without what they make "
-                         "and change.");
+      dxvk::Logger::warn("[ApiRecord] CreateMeshFromBuffers, UpdateMeshFromBuffers, the buffer calls (ImportD3D9Buffer "
+                         "among them), SetSceneConventions and the instance calls by id are not recorded. The recording "
+                         "replays without what they make and change.");
     }
   }
 
@@ -5155,6 +5216,39 @@ extern "C"
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D9Buffer(
+      void* d3d9Buffer, remixapi_BufferId id, uint32_t flags) {
+    warnUnrecorded();
+    constexpr uint32_t kBothFlags = REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES;
+    if (!d3d9Buffer || id == 0 || (flags & ~kBothFlags) != 0 || (flags & kBothFlags) == kBothFlags) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    {
+      std::lock_guard lock { s_mutex };
+      if (s_buffers.count(id) != 0) {
+        return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+      }
+    }
+    dxvk::RemixApiHostBuffer resolved;
+    const remixapi_ErrorCode status = remixDevice->resolveD3D9Buffer(d3d9Buffer, resolved);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    ApiBuffer imported;
+    imported.buffer = std::move(resolved.buffer);
+    imported.size = resolved.size;
+    imported.hostSource = std::move(resolved.source);
+    std::lock_guard lock { s_mutex };
+    if (!s_buffers.emplace(id, std::move(imported)).second) {
+      return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseBuffer(remixapi_BufferId id) {
     std::lock_guard lock { s_mutex };
     if (s_buffers.erase(id) == 0) {
@@ -5220,8 +5314,16 @@ extern "C"
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
     s_vnextContentMade = true;
+    // The D3D9 buffers among the sources upload the host's pending writes before the copies read them.
+    std::vector<std::shared_ptr<dxvk::RemixApiBufferSource>> sources = meshSources(*info);
+    for (const std::shared_ptr<dxvk::RemixApiBufferSource>& source : sources) {
+      source->flushWrites();
+    }
     if (mesh->updatable) {
       s_updatableMeshes[handle] = mesh;
+      if (!sources.empty()) {
+        s_updatableMeshSources[handle] = std::move(sources);
+      }
     }
     if (mesh->deforming && s_deformingMeshes.insert(handle).second) {
       s_deformingMeshCount.fetch_add(1, std::memory_order_relaxed);
@@ -5382,6 +5484,7 @@ extern "C"
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
     }
+    flushMeshSources({ found->second });
     auto devLock = remixDevice->LockDevice();
     remixDevice->EmitCs([cDevice = remixDevice, cMesh = found->second, cSubmesh = info->submesh,
                          cFirst = info->firstVertex, cCount = info->vertexCount](dxvk::DxvkContext* ctx) {
@@ -5730,12 +5833,13 @@ extern "C"
       interf.DescribeInstances = remixapi_DescribeInstances;
       interf.UpdateInstances = remixapi_UpdateInstances;
       interf.DestroyInstances = remixapi_DestroyInstances;
+      interf.ImportD3D9Buffer = remixapi_ImportD3D9Buffer;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 440, "Add/remove function registration");
+    static_assert(sizeof(interf) == 456, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));
@@ -5761,6 +5865,7 @@ namespace dxvk {
         s_liveMaterials.clear();
         fork_hooks::forgetApiTextures();
         s_buffers.clear();
+        s_updatableMeshSources.clear();
         s_vnextInstances.clear();
       }
       s_dxvkDevice = std::move(device);
@@ -5872,6 +5977,7 @@ namespace dxvk {
       s_liveMaterials.clear();
       dxvk::fork_hooks::forgetApiTextures();
       s_buffers.clear();
+      s_updatableMeshSources.clear();
       s_vnextInstances.clear();
       s_dxvkDevice = create();
       g_dxvkDeviceNative = s_dxvkDevice->GetDXVKDevice().ptr();

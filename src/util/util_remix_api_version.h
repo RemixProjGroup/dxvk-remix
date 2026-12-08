@@ -75,11 +75,14 @@ constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(1, 4, 0)) {
     return offsetof(remixapi_Interface, SetSceneConventions);
   }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 5, 0)) {
+    return offsetof(remixapi_Interface, ImportD3D9Buffer);
+  }
   return sizeof(remixapi_Interface);
 }
 
 static_assert(offsetof(remixapi_Interface, QueryStructSupport) == kInterfaceSize1_0, "The 1.1 slots follow GetGameValue");
-static_assert(sizeof(remixapi_Interface) == offsetof(remixapi_Interface, DestroyInstances) + sizeof(void*),
+static_assert(sizeof(remixapi_Interface) == offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
               "Add a branch to clientInterfaceSize for the new interface");
 
 }

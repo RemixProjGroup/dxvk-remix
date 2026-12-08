@@ -2,9 +2,16 @@
 
 #include <fstream>
 #include <iostream>
+#include <type_traits>
 #include <assert.h>
 
 using namespace remixapi::util::serialize;
+
+// remixapi_InstanceUpdate has no sType or pNext.
+template<typename T, typename = void>
+struct HasPNext : std::false_type {};
+template<typename T>
+struct HasPNext<T, std::void_t<decltype(std::declval<T&>().pNext)>> : std::true_type {};
 
 template <typename SerializableT, typename BaseT = SerializableT::BaseT>
 bool read_deserialize_compare(char*& pDeserialize,
@@ -12,7 +19,9 @@ bool read_deserialize_compare(char*& pDeserialize,
                               const expected::Expected<BaseT>& expected,
                               const char* const typeName) {
   serializable.deserialize();
-  serializable.pNext = nullptr;
+  if constexpr (HasPNext<BaseT>::value) {
+    serializable.pNext = nullptr;
+  }
   pDeserialize += serializable.size();
   if(expected != serializable) {
     std::cout << typeName << " failed deserialization!" << std::endl;
@@ -66,6 +75,11 @@ int main(int argc, char * argv[]) {
   READ_DESERIALIZE_COMPARE(pDeserialize, LightInfoDome, lightDome);
   READ_DESERIALIZE_COMPARE(pDeserialize, LightInfoUSD, lightUSD);
   READ_DESERIALIZE_COMPARE(pDeserialize, InstanceInfoParticleSystem, instParticle);
+  READ_DESERIALIZE_COMPARE(pDeserialize, MeshDescInfo, meshDesc);
+  READ_DESERIALIZE_COMPARE(pDeserialize, MeshUpdateInfo, meshUpdate);
+  READ_DESERIALIZE_COMPARE(pDeserialize, SceneConventionsInfo, conventions);
+  READ_DESERIALIZE_COMPARE(pDeserialize, InstanceDescInfo, instDesc);
+  READ_DESERIALIZE_COMPARE(pDeserialize, InstanceUpdate, instUpdate);
 
   delete pDataBegin;
 

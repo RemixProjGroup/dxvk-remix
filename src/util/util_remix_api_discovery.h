@@ -36,12 +36,80 @@
 #undef REMIX_ALLOW_X86
 #endif
 
-// Struct discovery of the Remix API (remixapi_QueryStructSupport, remixapi_TakeIgnoredStructs), shared by the
-// runtime, the bridge client and the unit tests. See docs/api-vnext-design.md, section 3.4.
+// Struct and format discovery of the Remix API (remixapi_QueryStructSupport, remixapi_TakeIgnoredStructs,
+// remixapi_QueryFormatSupport), shared by the runtime, the bridge client and the unit tests.
+// See docs/api-vnext-design.md, section 3.4.
 namespace remixapi_discovery {
 
 constexpr bool isKnownFunction(uint32_t function) {
   return function >= REMIXAPI_FUNCTION_CREATE_MATERIAL && function <= REMIXAPI_FUNCTION_DESCRIBE_INSTANCES;
+}
+
+// The sType range of flat extension structs (docs/api-vnext-design.md, section 3.5).
+constexpr uint32_t kFlatStructFirst = 0x4E561000u;
+constexpr uint32_t kFlatStructLast = 0x4E561FFFu;
+
+constexpr bool isFlatStruct(remixapi_StructType sType) {
+  return uint32_t(sType) >= kFlatStructFirst && uint32_t(sType) <= kFlatStructLast;
+}
+
+// The start of every flat extension struct. The body is the bodySize bytes from bodySize on, and it is the same on x86
+// and x64.
+struct FlatHeader {
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;
+  uint32_t            revision;
+};
+
+// The largest flat body the bridge forwards.
+constexpr uint32_t kMaxFlatBodySize = 4096;
+
+// Returns true when CreateMeshFromBuffers decodes the VkFormat value for the vertex semantic.
+// The runtime's decode (rtx_remix_api.cpp, bufferMeshFormatSupported) checks itself against this table, and the bridge
+// client answers QueryFormatSupport from it.
+constexpr bool vertexFormatSupported(uint32_t semantic, uint32_t format) {
+  // Formats the exact decode reads with three or four components: R8G8B8A8_UNORM, R8G8B8A8_SNORM, B8G8R8A8_UNORM,
+  // A2B10G10R10_UNORM_PACK32, A2B10G10R10_SNORM_PACK32, R16G16B16_SFLOAT, R16G16B16A16_UNORM, R16G16B16A16_SNORM,
+  // R16G16B16A16_SFLOAT, R32G32B32_SFLOAT and R32G32B32A32_SFLOAT.
+  const bool threeOrMore = format == 37 || format == 38 || format == 44 || format == 64 || format == 65 || format == 90 ||
+                           format == 91 || format == 92 || format == 97 || format == 106 || format == 109;
+  // Two-component formats: R16G16_UNORM, R16G16_SNORM, R16G16_SFLOAT and R32G32_SFLOAT.
+  const bool two = format == 77 || format == 78 || format == 83 || format == 103;
+  switch (semantic) {
+  case REMIXAPI_VERTEX_SEMANTIC_POSITION:
+  case REMIXAPI_VERTEX_SEMANTIC_NORMAL:
+  case REMIXAPI_VERTEX_SEMANTIC_COLOR0:
+    return threeOrMore;
+  case REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0:
+    return threeOrMore || two;
+  case REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS:
+    // Unsigned weights: R32_SFLOAT through R32G32B32A32_SFLOAT, R16G16(B16(A16))_SFLOAT, R8G8B8A8_UNORM,
+    // B8G8R8A8_UNORM, R16G16_UNORM and R16G16B16A16_UNORM.
+    return format == 100 || format == 103 || format == 106 || format == 109 || format == 83 || format == 90 ||
+           format == 97 || format == 37 || format == 44 || format == 77 || format == 91;
+  case REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES:
+    // R8_UINT, R8G8_UINT, R8G8B8A8_USCALED, R8G8B8A8_UINT, R16_UINT, R16G16_UINT, R16G16B16A16_UINT and R32_UINT.
+    return format == 13 || format == 20 || format == 39 || format == 41 || format == 74 || format == 81 ||
+           format == 95 || format == 98;
+  default:
+    return false;
+  }
+}
+
+// Returns true when use is a use that QueryFormatSupport knows.
+constexpr bool isKnownFormatUse(uint32_t use) {
+  return use == REMIXAPI_FORMAT_USE_INDEX ||
+         (use >= REMIXAPI_FORMAT_USE_VERTEX_BASE && use <= REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS);
+}
+
+// Returns the answer of QueryFormatSupport for a known use.
+constexpr bool formatSupported(uint32_t use, uint32_t format) {
+  if (use == REMIXAPI_FORMAT_USE_INDEX) {
+    // VK_INDEX_TYPE_UINT16 and VK_INDEX_TYPE_UINT32.
+    return format == 0 || format == 1;
+  }
+  return vertexFormatSupported(use - REMIXAPI_FORMAT_USE_VERTEX_BASE, format);
 }
 
 // Returns the revision of sType that the runtime reads when it is chained on the function.
@@ -157,12 +225,13 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
   }
 }
 
-// Returns true when the 32-bit bridge client forwards sType on the function to the server.
+// Returns true when the 32-bit bridge client forwards sType on the function to the server, for a client of version 1.5
+// or later when vnextClient is true and for an older one otherwise.
 // It must match the pNext switches in bridge/src/client/remix_api.cpp.
-// The bridge has no CreateMeshFromBuffers, UpdateMeshFromBuffers, SetSceneConventions or DescribeInstances, so it
-// forwards nothing for those functions.
+// The bridge carries CreateMeshFromBuffers, UpdateMeshFromBuffers, SetSceneConventions and DescribeInstances only for
+// clients of version 1.5 or later, and forwards every flat struct on them as its bytes.
 // UpdateLightDefinition forwards the same light structs as CreateLight.
-constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType) {
+constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType, bool vnextClient = true) {
   switch (function) {
   case REMIXAPI_FUNCTION_CREATE_MATERIAL:
     switch (sType) {
@@ -186,6 +255,9 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
       return true;
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT:
+      return vnextClient;
     default:
       return false;
     }
@@ -206,6 +278,22 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
     }
   case REMIXAPI_FUNCTION_CREATE_TEXTURE:
     return sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+  case REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS:
+    return vnextClient && (sType == REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO || sType == REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT ||
+                           isFlatStruct(sType));
+  case REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS:
+    return vnextClient && (sType == REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO || isFlatStruct(sType));
+  case REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS:
+    return vnextClient && (sType == REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO || isFlatStruct(sType));
+  case REMIXAPI_FUNCTION_DESCRIBE_INSTANCES:
+    // The description, every flat struct, and the instance extensions that DrawInstance forwards.
+    if (!vnextClient) {
+      return false;
+    }
+    if (sType == REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO || isFlatStruct(sType)) {
+      return true;
+    }
+    return sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO && bridgeForwardsStruct(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType, true);
   default:
     return false;
   }
@@ -213,8 +301,8 @@ constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType
 
 // Returns the revision that a client behind the bridge gets for sType on the function.
 // The server runs the runtime of the same build, so a forwarded struct has the runtime's revision.
-constexpr uint32_t bridgeStructRevision(uint32_t function, remixapi_StructType sType) {
-  return bridgeForwardsStruct(function, sType) ? runtimeStructRevision(function, sType) : 0;
+constexpr uint32_t bridgeStructRevision(uint32_t function, remixapi_StructType sType, bool vnextClient = true) {
+  return bridgeForwardsStruct(function, sType, vnextClient) ? runtimeStructRevision(function, sType) : 0;
 }
 
 // The longest pNext chain that is walked. A longer chain is cut there, which also stops a cyclic chain.

@@ -84,6 +84,7 @@ namespace dxvk {
     constexpr size_t kDiscoveryInterfaceBytes = 43 * sizeof(void*);
     constexpr size_t kBufferMeshInterfaceBytes = 48 * sizeof(void*);
     constexpr size_t kDeformingInterfaceBytes = 51 * sizeof(void*);
+    constexpr size_t kInstanceInterfaceBytes = 55 * sizeof(void*);
 
   }
 
@@ -94,6 +95,7 @@ namespace dxvk {
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 1, 0), kDiscoveryInterfaceBytes, "1.1.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 2, 0), kBufferMeshInterfaceBytes, "1.2.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 3, 0), kDeformingInterfaceBytes, "1.3.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 4, 0), kInstanceInterfaceBytes, "1.4.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),
@@ -305,6 +307,42 @@ namespace dxvk {
     require(interf.DescribeInstances(&desc, 1) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "instances need a device");
     const uint64_t id = 1;
     require(interf.DestroyInstances(&id, 1) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a destroy needs a device");
+    require(interf.ImportD3D9Buffer == nullptr && interf.ImportD3D9TextureVNext == nullptr, "1.4 client gets no 1.5 slots");
+  }
+
+  // A 1.5 client gets the D3D9 import slots. Without a registered device they check their arguments and stop.
+  void testD3D9ImportSlots() {
+    remixapi_InitializeLibraryInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+    info.version = REMIXAPI_VERSION_MAKE(1, 5, 0);
+    remixapi_Interface interf = {};
+    require(remixapi_InitializeLibrary(&info, &interf) == REMIXAPI_ERROR_CODE_SUCCESS, "1.5 client initializes");
+    require(interf.ImportD3D9Buffer != nullptr && interf.ImportD3D9TextureVNext != nullptr, "1.5 client gets the D3D9 import slots");
+
+    // Any non-null pointer passes the argument checks, which come before the device is looked up.
+    uint32_t object = 0;
+    require(interf.ImportD3D9Buffer(nullptr, 1, 0) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "a buffer import needs a buffer");
+    require(interf.ImportD3D9Buffer(&object, 0, 0) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "buffer id 0 is rejected");
+    require(interf.ImportD3D9Buffer(&object, 1, REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES) ==
+            REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "IMMUTABLE and HOST_WRITES together are rejected");
+    require(interf.ImportD3D9Buffer(&object, 1, 0x4) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "reserved buffer flags are rejected");
+    require(interf.ImportD3D9Buffer(&object, 1, 0) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED,
+            "a buffer import needs a device");
+
+    remixapi_TextureHandle handle = nullptr;
+    uint64_t hash = 0;
+    require(interf.ImportD3D9TextureVNext(nullptr, 1, 0, 0, &hash, &handle) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "a texture import needs a texture");
+    require(interf.ImportD3D9TextureVNext(&object, 1, 0, 0, &hash, nullptr) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "a texture import needs a handle");
+    require(interf.ImportD3D9TextureVNext(&object, 0, 0, 0, &hash, &handle) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "hash 0 needs the runtime hash flag");
+    require(interf.ImportD3D9TextureVNext(&object, 1, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &hash, &handle) ==
+            REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "the runtime hash flag needs hash 0");
+    require(interf.ImportD3D9TextureVNext(&object, 1, 9, 0, &hash, &handle) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "an unknown encoding is rejected");
+    require(interf.ImportD3D9TextureVNext(&object, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &hash, &handle) ==
+            REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a texture import needs a device");
   }
 
 }
@@ -316,6 +354,7 @@ int main() {
     dxvk::testBufferMeshSlots();
     dxvk::testDeformingSkinnedSlots();
     dxvk::testInstanceSlots();
+    dxvk::testD3D9ImportSlots();
   } catch (const dxvk::DxvkError& error) {
     std::cerr << "TEST FAILED: " << error.message() << std::endl;
     return -1;

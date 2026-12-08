@@ -223,6 +223,11 @@ namespace remix {
     Result< void >                    DescribeInstances(const remixapi_InstanceDescInfo* infos, uint32_t count);
     Result< void >                    UpdateInstances(const remixapi_InstanceUpdate* updates, uint32_t count);
     Result< void >                    DestroyInstances(const uint64_t* ids, uint32_t count);
+    // Added in 1.5. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    // ImportD3D9TextureVNext returns the texture's handle. Its hash is the handle's value on 64-bit hosts.
+    Result< void >                    ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint32_t flags = 0);
+    Result< remixapi_TextureHandle >  ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding = 0,
+                                                             uint32_t flags = 0, uint64_t* out_hash = nullptr);
     Result< void >                    AddTextureHash(const char* textureCategory, const char* textureHash);
     Result< void >                    RemoveTextureHash(const char* textureCategory, const char* textureHash);
 
@@ -268,7 +273,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 440,
+      static_assert(sizeof(remixapi_Interface) == 456,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -445,6 +450,26 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.DestroyInstances(ids, count);
+  }
+
+  inline Result< void > Interface::ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint32_t flags) {
+    if (!m_CInterface.ImportD3D9Buffer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.ImportD3D9Buffer(d3d9Buffer, id, flags);
+  }
+
+  inline Result< remixapi_TextureHandle > Interface::ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding,
+                                                                         uint32_t flags, uint64_t* out_hash) {
+    if (!m_CInterface.ImportD3D9TextureVNext) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    remixapi_TextureHandle handle = nullptr;
+    remixapi_ErrorCode status = m_CInterface.ImportD3D9TextureVNext(d3d9Texture, hash, encoding, flags, out_hash, &handle);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return handle;
   }
 
   inline Result< void > Interface::AddTextureHash(const char* textureCategory, const char* textureHash) {
