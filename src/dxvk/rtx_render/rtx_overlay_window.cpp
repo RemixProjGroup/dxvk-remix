@@ -5,6 +5,7 @@
 #include "rtx_overlay_window.h"
 #include "../imgui/dxvk_imgui.h"
 #include "imgui/imgui_impl_win32.h"
+#include "../../util/util_env.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -505,11 +506,21 @@ void GameOverlay::windowThreadMain() {
   rid[1].usUsagePage = 0x01;
   rid[1].usUsage = 0x06;
   rid[1].dwFlags = RIDEV_INPUTSINK | RIDEV_NOLEGACY;
+  // NOLEGACY suppresses keyboard messages for the whole process, including a native game's window. With
+  // rtx.holdGameInputInNativeHosts such a game keeps its legacy messages, and the window procedure holds them while
+  // the menu is open. The bridge server has its own process, so its overlay always suppresses them there.
+  const bool keepLegacyKeyboard = !env::isRemixBridgeActive() && GameOverlay::holdGameInputInNativeHosts();
+  if (keepLegacyKeyboard) {
+    rid[1].dwFlags &= ~DWORD(RIDEV_NOLEGACY);
+  }
   rid[1].hwndTarget = m_hwnd;
 
   if (!RegisterRawInputDevices(rid, 2, sizeof(RAWINPUTDEVICE))) {
     Logger::err(str::format("Failed to register raw input for overlay window: ", m_className));
     return;
+  }
+  if (keepLegacyKeyboard) {
+    Logger::info("[Input] Native overlay preserves legacy keyboard messages for the game.");
   }
 
   MSG msg {};

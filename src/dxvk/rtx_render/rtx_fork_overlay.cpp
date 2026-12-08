@@ -53,9 +53,8 @@ namespace fork_hooks {
     HWND targetHwnd = overlayHwnd ? overlayHwnd : gameHwnd;
 
     switch (msg) {
-    // Keyboard, gated like the mouse below. Path B also delivers keyboard input: the ImGui Win32 backend
-    // handles WM_INPUT for RIM_TYPEKEYBOARD (keys and text), and RIDEV_NOLEGACY only suppresses the
-    // overlay's legacy WM_KEY* messages. Forwarding while raw input is recent would double every key.
+    // Path B delivers raw keyboard keys and text. Forwarding the game's legacy messages while raw input is recent
+    // would deliver the same key twice to ImGui.
     case WM_KEYDOWN:
     case WM_KEYUP:
     case WM_SYSKEYDOWN:
