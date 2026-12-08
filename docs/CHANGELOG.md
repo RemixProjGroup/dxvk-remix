@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: crashes at fullscreen start, window close, query polling and failed swap chain recreation
+- **Window hook.** The hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
+- **Query polling.** Polling a query with `D3DGETDATA_FLUSH` takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
+- **Swap chain recreation.** A swap chain that could not be recreated, as when an overlay such as the Xbox Game Bar holds the game's window, no longer crashes the game with a division by zero at the next present. The presenter clears the failed handle and tries again at the next present.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Fix: bridge DirectInput reads, window procedure lock and output folders
 Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure were read past their buffer) and bounds-check keyboard offsets, and the window procedure no longer takes its map lock twice on one thread.
 - Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and the client hands them to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set. The variables are set in the game's process, so programs the game starts inherit them.
