@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `2` |
+| `REMIXAPI_VERSION_MINOR` | `3` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -57,12 +57,21 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION` | `7u` |
 | `REMIXAPI_FUNCTION_RETAINED_INSTANCE` | `8u` |
 | `REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS` | `9u` |
+| `REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS` | `10u` |
 | `REMIXAPI_BUFFER_FLAG_IMMUTABLE` | `0x1u` |
+| `REMIXAPI_BUFFER_FLAG_HOST_WRITES` | `0x2u` |
 | `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA` | `0x1u` |
+| `REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT` | `0x2u` |
+| `REMIXAPI_MESH_FLAG_DEFORMING` | `0x1u` |
 | `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` | `0x2u` |
+| `REMIXAPI_MESH_FLAG_UPDATABLE` | `0x8u` |
 | `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` | `0x80000000u` |
 | `REMIXAPI_FORMAT_USE_VERTEX_BASE` | `0x100u` |
 | `REMIXAPI_FORMAT_USE_INDEX` | `0x200u` |
+| `REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4` | `0u` |
+| `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3` | `1u` |
+| `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4` | `2u` |
+| `REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4` | `3u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -154,6 +163,8 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |  |
 | `REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO` | `0x4E560101` | Added in 1.2. |
+| `REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO` | `0x4E560102` | Added in 1.3. 0x4E560103 and 0x4E560104 are reserved. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT` | `0x4E560105` |  |
 
 ### `remixapi_ErrorCode`
 
@@ -1296,6 +1307,10 @@ One (function, sType) pair that was skipped, with how often.
 One attribute of a vertex. The value is decoded with Vulkan's format rules (UNORM to 0..1, SNORM to -1..1),
 then becomes decoded * scale + bias per component. For example, a UNORM normal takes scale 2 and bias -1.
 Positions and normals keep three components, texture coordinates two. Colors take no scale or bias.
+Since 1.3, blend weights and blend indices skin the mesh (docs/RemixApi.md, "Skinned meshes from buffers"). They
+take no scale or bias. A vertex has as many bones as weights, up to 4. The last weight is always taken as 1 minus
+the sum of the others, so the weights must sum to 1. Blend indices are integer formats, and an index past 255
+becomes bone 0.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |
@@ -1359,6 +1374,34 @@ of its vertex range, and firstIndex, indexCount and baseVertex must be 0.
 | `remixapi_IndexDesc` | `indices` |  |
 | `const remixapi_SubmeshDesc*` | `submeshes_values` |  |
 | `uint32_t` | `submeshes_count` |  |
+
+### `remixapi_MeshUpdateInfo`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO |
+| `void*` | `pNext` |  |
+| `uint32_t` | `flags` | REMIXAPI_VNEXT_FLAG_STRICT_CHAIN, other bits reserved |
+| `uint32_t` | `submesh` | the submesh to update, or ~0u for all of them |
+| `uint32_t` | `firstVertex` | in the numbering of remixapi_SubmeshDesc::firstVertex |
+| `uint32_t` | `vertexCount` | 0 means each updated submesh's whole vertex range |
+
+### `remixapi_InstanceInfoBonePaletteEXT`
+
+Chain on remixapi_InstanceInfo (DrawInstance and the retained instance calls) instead of
+remixapi_InstanceInfoBoneTransformsEXT: the bones in the engine's own layout. Bone i is at data + i * stride.
+The runtime converts them while it copies them, on the calling thread. When both are chained, this one is used.
+Through the bridge, it is dropped (QueryStructSupport reports 0). Added in 1.3.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT |
+| `void*` | `pNext` |  |
+| `const void*` | `data` |  |
+| `uint32_t` | `boneCount` | at most REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT; more are dropped and counted |
+| `uint32_t` | `stride` | bytes, a multiple of 4 and at least the size of one matrix |
+| `uint32_t` | `layout` | REMIXAPI_MATRIX_LAYOUT_* |
+| `uint32_t` | `firstBone` | the lowest bone index the vertices use, or 0 |
 
 ### `remixapi_RetainedInstanceUpdate`
 
@@ -2111,6 +2154,36 @@ Parameters:
 - `uint32_t format`
 - `remixapi_Bool* out_supported`
 
+### `PFN_remixapi_CreateHostBuffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint64_t size`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+- `void** out_mapped`
+
+### `PFN_remixapi_BufferWritten`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_BufferId id`
+- `uint64_t offset`
+- `uint64_t size`
+
+### `PFN_remixapi_UpdateMeshFromBuffers`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_MeshHandle mesh`
+- `const remixapi_MeshUpdateInfo* info`
+
 ---
 
 ## `remixapi_Interface` table
@@ -2171,3 +2244,6 @@ that existed at its own version, and the runtime writes only that prefix.
 | `PFN_remixapi_ImportD3D11Buffer` | `ImportD3D11Buffer` |  |
 | `PFN_remixapi_ReleaseBuffer` | `ReleaseBuffer` |  |
 | `PFN_remixapi_CreateMeshFromBuffers` | `CreateMeshFromBuffers` |  |
+| `PFN_remixapi_CreateHostBuffer` | `CreateHostBuffer` | Added in 1.3. The runtime writes them only for callers that pass 1.3 or later. They stay null through the bridge. |
+| `PFN_remixapi_BufferWritten` | `BufferWritten` |  |
+| `PFN_remixapi_UpdateMeshFromBuffers` | `UpdateMeshFromBuffers` |  |

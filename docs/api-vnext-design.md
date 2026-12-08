@@ -229,8 +229,8 @@ typedef struct remixapi_BufferRange {
 
 // The host promises no further writes. The runtime may reference the buffer instead of copying it.
 #define REMIXAPI_BUFFER_FLAG_IMMUTABLE    0x1u
-// Phase 2: the host rewrites the buffer. Meshes that reference it copy at create, and re-read on
-// UpdateMeshFromBuffers or, with REMIXAPI_MESH_FLAG_DEFORMING, at every draw.
+// Phase 2: the host rewrites the buffer (a DYNAMIC D3D11 buffer). Meshes that reference it copy at create, and
+// read it again on UpdateMeshFromBuffers or, with REMIXAPI_MESH_FLAG_DEFORMING, once per frame that draws them.
 #define REMIXAPI_BUFFER_FLAG_HOST_WRITES  0x2u
 
 // Phase 1: copies size bytes of host memory into a runtime buffer once. The host may free data on return.
@@ -249,12 +249,13 @@ typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ImportD3D9Buffer)(
   void* d3d9Buffer, remixapi_BufferId id, uint32_t flags);
 
 // A buffer the host fills from the CPU. out_mapped stays valid until ReleaseBuffer. Writes become visible to the
-// runtime only through BufferWritten. Through the bridge the memory is a block of the bridge's shared heap, so the
-// host writes straight into memory the server reads.
+// runtime only through BufferWritten. Through the bridge (Phase 4) the memory is a block of the bridge's shared heap,
+// so the host writes straight into memory the server reads.
 typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateHostBuffer)(
   uint64_t size, remixapi_BufferId id, uint32_t flags, void** out_mapped);
 
-// The host changed [offset, offset + size) of a HOST_WRITES or host buffer. Ordered with the calls around it.
+// The host changed [offset, offset + size) of a host buffer. The runtime copies the range on the calling thread.
+// Ordered with the calls around it. D3D11 buffers do not take it (4.9).
 typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_BufferWritten)(
   remixapi_BufferId id, uint64_t offset, uint64_t size);
 
@@ -266,7 +267,7 @@ What the runtime does:
 - **D3D11 import:** checks that the buffer belongs to the registered device and resolves it to its `DxvkBuffer`. Ranges are read when `CreateMeshFromBuffers` copies them, at that call's point in the immediate context's command stream, so a later `UpdateSubresource` does not change a mesh made before it. The copy is required: DXVK creates D3D11 vertex and index buffers without storage-buffer usage, so the decode pass cannot bind them.
 - **Data copy (`CreateBufferFromData`):** a host-visible runtime buffer, filled once on the calling thread. It is the only source a host without a D3D11 device has in Phase 1 (the Startup path, the API's own D3D9 device, test hosts). `CreateHostBuffer` (Phase 2) adds memory the host keeps writing.
 - **D3D9 import:** resolves the D3D9 buffer to its `DxvkBuffer`. MANAGED and SYSTEMMEM buffers flush their dirty ranges to the GPU first, as the D3D9 frontend does at draw time.
-- **Host buffer:** a host-visible allocation. Through the bridge, the server copies the written ranges from shared memory into a `DxvkBuffer` on a worker. Importing the shared block with `VK_EXT_external_memory_host` would remove that copy; it is an option to measure, not part of the first step.
+- **Host buffer:** plain host memory for the host to write, and a device-local `DxvkBuffer` that meshes read. `BufferWritten` copies the range into a staging buffer on the calling thread and records the copy into the device buffer in command-stream order, so the GPU never reads memory the host may be writing (4.9). Through the bridge, the server copies the written ranges from shared memory into a `DxvkBuffer` on a worker. Importing the shared block with `VK_EXT_external_memory_host` would remove that copy; it is an option to measure, not part of the first step.
 
 ### 4.3 Layout and mesh creation
 
@@ -285,7 +286,7 @@ typedef enum remixapi_VertexSemantic {
 
 // Non-affine decode steps, applied before scale and bias.
 #define REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA        0x1u  // read .bgra as .rgba (Phase 1)
-#define REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT 0x2u  // weights: one more weight = 1 - sum(others) (Phase 2)
+#define REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT 0x2u  // weights: one more weight = 1 - sum(others) (Phase 2, built)
 // 0x4u is unused: the canonical layout keeps three components of positions and normals, so a 4th is always dropped.
 #define REMIXAPI_VERTEX_DECODE_OCTAHEDRAL          0x8u  // normals: 2-component octahedral (later)
 
@@ -325,9 +326,10 @@ typedef struct remixapi_SubmeshDesc {
   remixapi_Float3D boundsMax;
 } remixapi_SubmeshDesc;
 
-#define REMIXAPI_MESH_FLAG_DEFORMING       0x1u   // Phase 2: re-read referenced vertex ranges at every draw
+#define REMIXAPI_MESH_FLAG_DEFORMING       0x1u   // Phase 2: re-read the vertex ranges once per frame that draws the mesh
 #define REMIXAPI_MESH_FLAG_FRONT_FACE_CCW  0x2u   // counter-clockwise triangles face the front, clockwise otherwise
 #define REMIXAPI_MESH_FLAG_RUNTIME_BOUNDS  0x4u   // later: the runtime computes bounds; they arrive a frame or two late
+#define REMIXAPI_MESH_FLAG_UPDATABLE       0x8u   // Phase 2: UpdateMeshFromBuffers may re-read the mesh (4.9)
 #define REMIXAPI_VNEXT_FLAG_STRICT_CHAIN   0x80000000u
 
 typedef struct remixapi_MeshDescInfo {
@@ -377,26 +379,28 @@ Validation becomes new `[SceneInput]` reasons: `bufferRange` (reject), `unknownB
 
 ```c
 typedef struct remixapi_MeshUpdateInfo {
-  remixapi_StructType sType;     // REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO (0x4E560102)
+  remixapi_StructType sType;        // REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO (0x4E560102)
   void*               pNext;
-  uint32_t            flags;
-  uint32_t            submesh;   // ~0u = all
-  uint32_t            firstVertex;
-  uint32_t            vertexCount;  // 0 = the submesh's whole range
+  uint32_t            flags;        // REMIXAPI_VNEXT_FLAG_STRICT_CHAIN
+  uint32_t            submesh;      // ~0u = all
+  uint32_t            firstVertex;  // in the numbering of remixapi_SubmeshDesc::firstVertex
+  uint32_t            vertexCount;  // 0 = each selected submesh's whole range
 } remixapi_MeshUpdateInfo;
 
-// Re-reads a vertex range from the mesh's referenced buffers. The topology stays, so the BLAS is refit, the instance
-// keeps its history and motion vectors come from the previous positions. Replaces whole-mesh re-sends through
-// RefreshGeometryEXT, which keeps working as it does.
+// Re-reads a vertex range of an UPDATABLE mesh from the buffers it was made from. The topology stays, so the BLAS is
+// refit, the instance keeps its history and motion vectors come from the previous positions. Replaces whole-mesh
+// re-sends through RefreshGeometryEXT, which keeps working as it does.
 typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_UpdateMeshFromBuffers)(
   remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo* info);
 ```
 
-`REMIXAPI_MESH_FLAG_DEFORMING` re-reads the ranges at every draw instead, for data the engine rewrites every frame. Both run as a GPU decode plus refit. Nothing crosses the bridge except the call.
+`REMIXAPI_MESH_FLAG_DEFORMING` re-reads the ranges once per frame that draws the mesh instead, for data the engine rewrites every frame. Both run as a GPU decode plus refit. Nothing crosses the bridge except the call.
+
+As built (Phase 2): the command stream copies the range again from the mesh's sources into its copies, decodes the touched submeshes into new decoded buffers, and hands the result to `AssetReplacer::registerExternalMesh` as a geometry refresh (the RefreshGeometryEXT path). That path keeps every geometry hash but the position hash, so the draw finds its BLAS entry, `processGeometryInfo` takes `kUpdateBVH`, swaps the entry's history buffers and refits. The entry's previous positions are therefore the last frame's, and a second update in one frame keeps them (`refreshThisFrame`). A deforming mesh is read by the first `DrawInstance` that names it in a frame, and by `DrawRetainedInstances` (all deforming meshes, before the retained scene drains), deduplicated on the command stream by frame id. Its instances are described with `deforming`, so each owns its geometry and gets its own BLAS at once (the accel manager's promotion).
 
 ### 4.5 Skinning as the engine has it
 
-Weights and indices are attributes in the layout: for example `R8G8B8A8_UNORM` weights, `R16G16B16_SFLOAT` weights with `IMPLIED_LAST_WEIGHT`, `R8G8B8A8_UINT` or `R16G16B16A16_UINT` indices. `bonesPerVertex` follows from the component count. The runtime decodes them on the GPU into the float weights and byte indices `gpu_skinning` reads. Indices of 256 or more stay a `boneIndex` fix.
+Weights and indices are attributes in the layout: for example `R8G8B8A8_UNORM` weights, `R16G16B16_SFLOAT` weights with `IMPLIED_LAST_WEIGHT`, `R8G8B8A8_UINT` or `R16G16B16A16_UINT` indices. `bonesPerVertex` follows from the component count. The runtime decodes them on the GPU into the float weights and byte indices `gpu_skinning` reads. Indices of 256 or more become 0, as the `boneIndex` fix does, but are not counted (4.9).
 
 Bones come in the engine's own layout:
 
@@ -407,7 +411,7 @@ Bones come in the engine's own layout:
 #define REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4 3u
 
 // Chain on remixapi_InstanceInfo (DrawInstance, retained calls) or remixapi_InstanceDescInfo, instead of
-// InstanceInfoBoneTransformsEXT. The runtime converts on the CS thread (one strided read per bone).
+// InstanceInfoBoneTransformsEXT. The runtime converts while it copies, on the calling thread (4.9).
 typedef struct remixapi_InstanceInfoBonePaletteEXT {
   remixapi_StructType sType;       // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT (0x4E560105)
   void*               pNext;
@@ -489,6 +493,20 @@ Each change was made when the code showed that the draft would not work as writt
 - **Colors take no scale or bias.** They are packed to 8 bits per channel.
 - **Not recorded.** `rtx.apiRecord` does not record the buffer calls yet (risk 11). The runtime logs a warning once when they are used while recording.
 - **No `position` fix.** `CreateMesh` replaces non-finite positions on the CPU. Buffer meshes are decoded on the GPU, so non-finite positions reach the BLAS as the host sent them.
+
+### 4.9 Where Phase 2 departs from the first draft
+
+- **`REMIXAPI_MESH_FLAG_UPDATABLE` added.** An updatable mesh must keep references to its sources (the D3D11 buffer's memory stays alive after `ReleaseBuffer`) and must not be aliased by its BLAS entry (`rtx.hostImport.deviceLocalStaticMeshes` keeps an aliased buffer as the previous positions, so rewriting it would erase the motion). Making every buffer mesh updatable would cost static meshes both, so the host says which meshes change. `DEFORMING` implies it.
+- **`DEFORMING` reads once per frame, not at every draw.** A mesh drawn several times a frame (instances, shadows, reflections drawn by the engine) would be decoded and refit once per draw for the same data. The runtime reads it at the first `DrawInstance` that names it in a frame and at `DrawRetainedInstances`, which covers both ways a mesh is drawn.
+- **`BufferWritten` copies on the calling thread.** A copy recorded on the command stream from the host's memory would run on the GPU frames later, after the host may have written the next frame's data. The runtime copies the range into a staging buffer during the call, so the host may write again on return, and the device buffer that meshes read changes in command-stream order. That makes host buffers correct without any rule about when the host may write; the cost is one CPU copy of the written range.
+- **`BufferWritten` takes only host buffers.** D3D11 buffers are read in the immediate context's stream order, which already orders them against the host's writes, so there is nothing for the call to do. It returns `INVALID_ARGUMENTS` for them instead of a silent success.
+- **New decoded buffers on each read.** Rewriting the decoded vertices in place would race with GPU skinning, which records into a context of its own and reads the decoded vertices as its bind pose. Each read gets new decoded buffers, as a `RefreshGeometryEXT` mesh does; the copies of the sources are rewritten in place, since only the main context reads them.
+- **The palette converts on the calling thread.** `data` is valid only during the call, so the runtime copies it there anyway. It converts each bone during that copy, which costs what the copy costs.
+- **At most 4 bones per vertex.** The skin decode writes three float weights and one word of byte indices per vertex, which with the implied last weight covers 4 bones. Engines that skin with more per vertex keep the CPU path for those meshes (`UNSUPPORTED_FORMAT`).
+- **A skinned buffer mesh needs normals.** `gpu_skinning` writes skinned normals and reads the bind-pose normals, and has no path for a mesh without them.
+- **No padding of missing bones.** For `CreateMesh` meshes the runtime knows the highest blend index from the CPU copy and pads a short pose with identity (`bonesMissing`). A buffer mesh's indices exist only on the GPU, so the palette must cover them. A bone the palette lacks adds nothing to the vertex, as in `gpu_skinning` for any bone past the sent count.
+- **Indices of 256 or more are not counted.** They become 0 on the GPU, like `boneIndex`, but counting them would need a GPU counter read back a frame late, as for `gpuIndex` (4.8).
+- **Not recorded.** `rtx.apiRecord` records the palette (it is chained on recorded instance calls), but not `CreateHostBuffer`, `BufferWritten` or `UpdateMeshFromBuffers` (risk 11).
 
 ---
 
@@ -783,9 +801,10 @@ Sizes are rough agent-days for the runtime side, at LLM pace.
 
 **Phase 1b, in parallel (bridge, ~1–2 days).** Flat forwarding, opt-in forwarding of `UpdateLightDefinition` and `AutoInstancePersistentLights`. This touches only the bridge and is independent of Phase 1.
 
-**Phase 2: deforming and skinned meshes (~3–4 days).**
-- `UpdateMeshFromBuffers`, `REMIXAPI_MESH_FLAG_DEFORMING`, DYNAMIC D3D11 buffers (slice captured in stream order), host buffers.
-- Skin attribute decode; `InstanceInfoBonePaletteEXT`.
+**Phase 2: deforming and skinned meshes (~3–4 days). Implemented as API 1.3.**
+- `UpdateMeshFromBuffers`, `REMIXAPI_MESH_FLAG_UPDATABLE` and `_DEFORMING`, DYNAMIC D3D11 buffers (slice captured in stream order), host buffers (`CreateHostBuffer`, `BufferWritten`).
+- Skin attribute decode (a skin mode of `interleave_geometry`); `InstanceInfoBonePaletteEXT`.
+- `remix_testhost` cases `--mesh-deform` and `--mesh-skin`, each with a reference mode.
 
 **Phase 3: identity, conventions, instance data (~4–6 days).**
 - `ObjectIdentityEXT`, `DescribeInstances` / `UpdateInstances` / `DestroyInstances`.

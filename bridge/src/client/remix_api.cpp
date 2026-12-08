@@ -628,8 +628,9 @@ extern "C" {
       interf.GetGameValue                 = remixapi_GetGameValue;
       interf.QueryStructSupport           = bridge_QueryStructSupport;
       interf.TakeIgnoredStructs           = bridge_TakeIgnoredStructs;
-      // The 1.2 buffer and mesh-from-buffers slots stay null: the bridge does not carry them, and
-      // QueryStructSupport reports nothing for REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS.
+      // The 1.2 and 1.3 buffer and mesh-from-buffers slots stay null: the bridge does not carry them, and
+      // QueryStructSupport reports nothing for REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS and
+      // REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, or for InstanceInfoBonePaletteEXT on DrawInstance.
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
       // interf.dxvk_GetVkImage = remixapi_dxvk_GetVkImage;
       // interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;

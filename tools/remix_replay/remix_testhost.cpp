@@ -6,7 +6,8 @@
 //                  [--skinned N [--reorder] [--skinned-dense]] [--particles] [--usd-mod [--mod-edit-frame F]] [--light-updates N]
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
 //                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
-//                  [--mesh-buffers [--mesh-buffers-reference]]
+//                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
+//                  [--mesh-skin [--mesh-skin-reference]]
 //   remix_testhost --runtime <dir> --d3d9 <scenario> [--frames N] [--event-frame F] [--hidden-frames N] [--overlay] [--overlay-first] [--precombined]
 //   remix_testhost --d3d9-hashes
 //
@@ -96,6 +97,22 @@
 // rejections of the case (live hash, unknown buffer, ranges, formats, strict chain) and prints
 // "mesh-buffers: N calls, M unexpected results". --mesh-buffers-reference makes the same calls but draws the CreateMesh
 // mesh in all four places, so the two runs' screenshots must match.
+//
+// --mesh-deform: the default scene, plus four cubes in a row at z = 4.5 whose top corners rise and fall each frame:
+// CreateMesh re-created with RefreshGeometryEXT every frame (the reference), an UPDATABLE buffer mesh with two
+// submeshes from a CreateHostBuffer buffer updated with BufferWritten and UpdateMeshFromBuffers, a DEFORMING buffer
+// mesh from a host buffer, and a DEFORMING mesh drawn with DrawInstance (from a DYNAMIC D3D11 buffer mapped with
+// DISCARD each frame with --d3d11, from a host buffer otherwise). It also sends the case's rejections and prints
+// "mesh-deform: N calls, M unexpected results". --mesh-deform-reference makes the same calls but draws the reference
+// mesh in all four places.
+//
+// --mesh-skin: the default scene, plus four two-bone cubes in a row at z = -6.5 whose top half turns and shifts:
+// CreateMesh with skinning and InstanceInfoBoneTransformsEXT (the reference), and three buffer meshes with the
+// engine's blend formats and InstanceInfoBonePaletteEXT in three matrix layouts (float2 weights and UINT8 indices as
+// TRANSFORM_3X4, a compact half and UINT16 layout with the implied last weight as ROW_VECTOR_4X3, and a D3D9-style
+// float weight with BGRA-ordered indices as COLUMN_MAJOR_4X4 on a retained instance). It prints
+// "mesh-skin: N calls, M unexpected results". --mesh-skin-reference draws the reference mesh with
+// InstanceInfoBoneTransformsEXT in all four places.
 //
 // --d3d11 registers a D3D11 device made by the runtime's d3d11.dll (as a D3D11 host
 // plugin does), imports the cube texture with Prepare/ImportD3D11TextureEx and
@@ -352,6 +369,10 @@ int wmain(int argc, wchar_t** argv) {
   bool textureUpdate = false;
   bool meshBuffers = false;
   bool meshBuffersReference = false;
+  bool meshDeform = false;
+  bool meshDeformReference = false;
+  bool meshSkin = false;
+  bool meshSkinReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
   std::wstring d3d9Scenario;
@@ -433,6 +454,16 @@ int wmain(int argc, wchar_t** argv) {
     } else if (a == L"--mesh-buffers-reference") {
       meshBuffers = true;
       meshBuffersReference = true;
+    } else if (a == L"--mesh-deform") {
+      meshDeform = true;
+    } else if (a == L"--mesh-deform-reference") {
+      meshDeform = true;
+      meshDeformReference = true;
+    } else if (a == L"--mesh-skin") {
+      meshSkin = true;
+    } else if (a == L"--mesh-skin-reference") {
+      meshSkin = true;
+      meshSkinReference = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -1366,8 +1397,8 @@ int wmain(int argc, wchar_t** argv) {
     };
     meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_POSITION, 97) ? kOk : kInvalid, kOk,
                     "half4 positions are supported");
-    meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS, 37) ? kInvalid : kOk, kOk,
-                    "blend weights are not supported");
+    meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_TANGENT, 106) ? kInvalid : kOk, kOk,
+                    "tangents are not supported");
 
     // B: the remixapi_HardcodedVertex layout and 32-bit indices, from host data.
     constexpr remixapi_BufferId kFloatVertices = 0xB0F1;
@@ -1436,13 +1467,14 @@ int wmain(int argc, wchar_t** argv) {
 
       d = floatDesc;
       d.hash = 0x8000000000000042ull;
-      remixapi_VertexAttribute withWeights[5] {};
-      std::copy(floatAttributes, floatAttributes + 4, withWeights);
-      withWeights[4].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
-      withWeights[4].format = 37;
-      d.attributes_values = withWeights;
+      remixapi_VertexAttribute withTangents[5] {};
+      std::copy(floatAttributes, floatAttributes + 4, withTangents);
+      withTangents[4].semantic = REMIXAPI_VERTEX_SEMANTIC_TANGENT;
+      withTangents[4].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+      withTangents[4].format = 106;
+      d.attributes_values = withTangents;
       d.attributes_count = 5;
-      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "CreateMeshFromBuffers blend weights");
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "CreateMeshFromBuffers tangents");
 
       d = floatDesc;
       d.hash = 0x8000000000000043ull;
@@ -1624,6 +1656,585 @@ int wmain(int argc, wchar_t** argv) {
       check(createRetained(&mi, &meshBufferInstances[k]), "CreateRetainedInstance mesh-buffers");
     }
   }
+
+  // --mesh-deform (docs/frontend-conformance.md, the mesh-deform row). Four cubes in a row at z = 4.5 whose top four
+  // corners rise and fall each frame, from the same cube data:
+  // 1. CreateMesh, re-created every frame with RefreshGeometryEXT: the reference.
+  // 2. An UPDATABLE buffer mesh (two submeshes) from a host buffer, BufferWritten and UpdateMeshFromBuffers each frame.
+  // 3. A DEFORMING buffer mesh from a host buffer, BufferWritten only.
+  // 4. With --d3d11 a DEFORMING buffer mesh from a DYNAMIC D3D11 buffer mapped with DISCARD each frame, otherwise one
+  //    more host buffer mesh like 3. It is drawn with DrawInstance, the others are retained.
+  CaseCalls deformCase { "mesh-deform" };
+  remixapi_MeshHandle deformReference = nullptr;
+  remixapi_MeshHandle deformMeshes[4] = {};
+  uint64_t deformInstances[3] = {};
+  std::vector<remixapi_HardcodedVertex> deformVertices;
+  std::vector<uint32_t> deformIndices;
+  void* deformMapped[3] = {};
+  ID3D11Buffer* deformDynamic = nullptr;
+  constexpr remixapi_BufferId kDeformHost[3] = { 0xD0F1, 0xD0F2, 0xD0F3 };
+  constexpr remixapi_BufferId kDeformIndices = 0xD0F4;
+  constexpr remixapi_BufferId kDeformDynamic = 0xD0F5;
+  // The cube with its top corners raised by lift, which runs over 0..0.5 and is exact in float.
+  const auto deformedCube = [&](int t) {
+    const float lift = 0.25f + 0.25f * std::sin(0.05f * float(t));
+    std::vector<remixapi_HardcodedVertex> v = deformVertices;
+    for (remixapi_HardcodedVertex& vertex : v) {
+      if (vertex.position[1] > 0.f) {
+        vertex.position[1] = 0.5f + lift;
+      }
+    }
+    return v;
+  };
+  const auto deformReferenceInfo = [&](const std::vector<remixapi_HardcodedVertex>& v, bool refresh,
+                                       remixapi_MeshInfoSurfaceTriangles& s, remixapi_MeshInfoRefreshGeometryEXT& ext,
+                                       remixapi_MeshInfo& mi) {
+    s = {};
+    s.vertices_values = v.data(); s.vertices_count = v.size();
+    s.indices_values = deformIndices.data(); s.indices_count = deformIndices.size();
+    s.material = cubeMat;
+    ext = {};
+    ext.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+    mi = {};
+    mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+    mi.pNext = refresh ? &ext : nullptr;
+    mi.hash = 0x8000000000000050ull;
+    mi.surfaces_values = &s;
+    mi.surfaces_count = 1;
+  };
+  if (meshDeform) {
+    if (!g_remix.CreateHostBuffer || !g_remix.BufferWritten || !g_remix.UpdateMeshFromBuffers || !g_remix.CreateMeshFromBuffers) {
+      std::printf("FAILED: the runtime has no 1.3 mesh update slots\n");
+      return 1;
+    }
+    cube(deformVertices, deformIndices);
+    const uint32_t vertexCount = uint32_t(deformVertices.size());
+    const uint32_t indexCount = uint32_t(deformIndices.size());
+    const size_t vertexBytes = sizeof(remixapi_HardcodedVertex) * vertexCount;
+    const std::vector<remixapi_HardcodedVertex> first = deformedCube(0);
+    {
+      remixapi_MeshInfoSurfaceTriangles s;
+      remixapi_MeshInfoRefreshGeometryEXT ext;
+      remixapi_MeshInfo mi;
+      deformReferenceInfo(first, false, s, ext, mi);
+      check(g_remix.CreateMesh(&mi, &deformReference), "CreateMesh mesh-deform reference");
+    }
+
+    deformCase.expect(g_remix.CreateBufferFromData(deformIndices.data(), sizeof(uint32_t) * indexCount, kDeformIndices,
+                                                   REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "CreateBufferFromData indices");
+    for (int k = 0; k < 3; ++k) {
+      deformCase.expect(g_remix.CreateHostBuffer(vertexBytes, kDeformHost[k], 0, &deformMapped[k]), kOk, "CreateHostBuffer");
+      if (deformMapped[k]) {
+        std::memcpy(deformMapped[k], first.data(), vertexBytes);
+        deformCase.expect(g_remix.BufferWritten(kDeformHost[k], 0, 0), kOk, "BufferWritten whole buffer");
+      }
+    }
+    void* ignoredMapped = nullptr;
+    deformCase.expect(g_remix.CreateHostBuffer(64, kDeformHost[0], 0, &ignoredMapped), REMIXAPI_ERROR_CODE_LIVE_OBJECT,
+                      "CreateHostBuffer live id");
+    deformCase.expect(g_remix.BufferWritten(0xDEAD, 0, 0), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "BufferWritten unknown buffer");
+    deformCase.expect(g_remix.BufferWritten(kDeformHost[0], vertexBytes - 4, 8), kInvalid, "BufferWritten past the end");
+    deformCase.expect(g_remix.BufferWritten(kDeformIndices, 0, 0), kInvalid, "BufferWritten of a data buffer");
+
+    remixapi_VertexAttribute attributes[4] {};
+    attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    attributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    attributes[0].format = 106;  // R32G32B32_SFLOAT
+    attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    attributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    attributes[1].format = 106;
+    attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    attributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    attributes[2].format = 103;  // R32G32_SFLOAT
+    attributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    attributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    attributes[3].format = 44;   // B8G8R8A8_UNORM
+    // The bounds hold every pose.
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = indexCount;
+    whole.vertexCount = vertexCount;
+    whole.material = reinterpret_cast<uint64_t>(cubeMat);
+    whole.boundsMin = { -0.5f, -0.5f, -0.5f };
+    whole.boundsMax = { 0.5f, 1.0f, 0.5f };
+    // Two submeshes, each the faces of its own vertex range: faces 0-2 use vertices 0-11, faces 3-5 vertices 12-23.
+    remixapi_SubmeshDesc halves[2] { whole, whole };
+    halves[0].indexCount = indexCount / 2;
+    halves[0].vertexCount = vertexCount / 2;
+    halves[1].firstIndex = indexCount / 2;
+    halves[1].indexCount = indexCount / 2;
+    halves[1].firstVertex = vertexCount / 2;
+    halves[1].vertexCount = vertexCount / 2;
+
+    const auto deformDesc = [&](remixapi_BufferId buffer, uint64_t hash, uint32_t flags, const remixapi_SubmeshDesc* submeshes,
+                                uint32_t submeshCount, remixapi_VertexStream& stream, remixapi_MeshDescInfo& desc) {
+      stream = {};
+      stream.range.buffer = buffer;
+      stream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+      desc = {};
+      desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+      desc.flags = flags;
+      desc.hash = hash;
+      desc.streams_values = &stream;
+      desc.streams_count = 1;
+      desc.attributes_values = attributes;
+      desc.attributes_count = 4;
+      desc.indices.range.buffer = kDeformIndices;
+      desc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+      desc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+      desc.submeshes_values = submeshes;
+      desc.submeshes_count = submeshCount;
+    };
+    remixapi_VertexStream stream;
+    remixapi_MeshDescInfo desc;
+    deformDesc(kDeformHost[0], 0x8000000000000051ull, REMIXAPI_MESH_FLAG_UPDATABLE, halves, 2, stream, desc);
+    deformCase.expect(g_remix.CreateMeshFromBuffers(&desc, &deformMeshes[1]), kOk, "CreateMeshFromBuffers UPDATABLE");
+    deformDesc(kDeformHost[1], 0x8000000000000052ull, REMIXAPI_MESH_FLAG_DEFORMING, &whole, 1, stream, desc);
+    deformCase.expect(g_remix.CreateMeshFromBuffers(&desc, &deformMeshes[2]), kOk, "CreateMeshFromBuffers DEFORMING");
+    if (d3d11) {
+      D3D11_BUFFER_DESC bd {};
+      bd.ByteWidth = UINT(vertexBytes);
+      bd.Usage = D3D11_USAGE_DYNAMIC;
+      bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+      D3D11_SUBRESOURCE_DATA init {};
+      init.pSysMem = first.data();
+      if (FAILED(device->CreateBuffer(&bd, &init, &deformDynamic))) {
+        std::printf("FAILED: CreateBuffer for the DYNAMIC buffer\n");
+        return 1;
+      }
+      deformCase.expect(g_remix.ImportD3D11Buffer(deformDynamic, kDeformDynamic, 0), kInvalid, "ImportD3D11Buffer DYNAMIC without HOST_WRITES");
+      deformCase.expect(g_remix.ImportD3D11Buffer(deformDynamic, kDeformDynamic, REMIXAPI_BUFFER_FLAG_HOST_WRITES), kOk,
+                        "ImportD3D11Buffer DYNAMIC");
+      deformDesc(kDeformDynamic, 0x8000000000000053ull, REMIXAPI_MESH_FLAG_DEFORMING, &whole, 1, stream, desc);
+    } else {
+      deformDesc(kDeformHost[2], 0x8000000000000053ull, REMIXAPI_MESH_FLAG_DEFORMING, &whole, 1, stream, desc);
+    }
+    deformCase.expect(g_remix.CreateMeshFromBuffers(&desc, &deformMeshes[3]), kOk, "CreateMeshFromBuffers DEFORMING, DrawInstance");
+
+    // The rejections, and an update of one submesh's range.
+    remixapi_MeshUpdateInfo update {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = 0;
+    update.firstVertex = 0;
+    update.vertexCount = 4;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), kOk, "UpdateMeshFromBuffers one range");
+    update.firstVertex = vertexCount / 2;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), kInvalid, "UpdateMeshFromBuffers range outside the submesh");
+    update = {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = 2;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), kInvalid, "UpdateMeshFromBuffers unknown submesh");
+    update.submesh = UINT32_MAX;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformReference, &update), kInvalid, "UpdateMeshFromBuffers static mesh");
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(reinterpret_cast<remixapi_MeshHandle>(0x80000000000000DEull), &update),
+                      REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "UpdateMeshFromBuffers unknown mesh");
+    remixapi_MeshInfoRefreshGeometryEXT notRead {};
+    notRead.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+    update.pNext = &notRead;
+    update.flags = REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT,
+                      "UpdateMeshFromBuffers strict chain");
+
+    // The index buffer can go: the meshes keep their copies. The host buffers stay, since the host keeps writing them.
+    deformCase.expect(g_remix.ReleaseBuffer(kDeformIndices), kOk, "ReleaseBuffer indices");
+
+    for (int k = 0; k < 3; ++k) {
+      remixapi_InstanceInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      mi.mesh = meshDeformReference || !deformMeshes[k] ? deformReference : deformMeshes[k];
+      mi.transform = translate(-3.f + 2.f * float(k), 0.5f, 4.5f);
+      check(createRetained(&mi, &deformInstances[k]), "CreateRetainedInstance mesh-deform");
+    }
+  }
+  // Each frame, before DrawRetainedInstances: the new pose for every mesh, and the fourth cube's draw.
+  const auto meshDeformFrame = [&](int t) {
+    if (!meshDeform) {
+      return;
+    }
+    const std::vector<remixapi_HardcodedVertex> v = deformedCube(t);
+    const size_t vertexBytes = sizeof(remixapi_HardcodedVertex) * v.size();
+    {
+      remixapi_MeshInfoSurfaceTriangles s;
+      remixapi_MeshInfoRefreshGeometryEXT ext;
+      remixapi_MeshInfo mi;
+      deformReferenceInfo(v, true, s, ext, mi);
+      remixapi_MeshHandle refreshed = nullptr;
+      check(g_remix.CreateMesh(&mi, &refreshed), "CreateMesh mesh-deform refresh");
+    }
+    for (int k = 0; k < 3; ++k) {
+      if (deformMapped[k]) {
+        std::memcpy(deformMapped[k], v.data(), vertexBytes);
+        check(g_remix.BufferWritten(kDeformHost[k], 0, 0), "BufferWritten mesh-deform");
+      }
+    }
+    if (deformMeshes[1]) {
+      remixapi_MeshUpdateInfo update {};
+      update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+      update.submesh = UINT32_MAX;
+      check(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), "UpdateMeshFromBuffers mesh-deform");
+    }
+    if (deformDynamic) {
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      if (SUCCEEDED(context->Map(deformDynamic, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, v.data(), vertexBytes);
+        context->Unmap(deformDynamic, 0);
+      }
+    }
+    remixapi_InstanceInfo di {};
+    di.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    di.mesh = meshDeformReference || !deformMeshes[3] ? deformReference : deformMeshes[3];
+    di.transform = translate(3.f, 0.5f, 4.5f);
+    check(g_remix.DrawInstance(&di), "DrawInstance mesh-deform");
+  };
+
+  // --mesh-skin (docs/frontend-conformance.md, the mesh-skin row). Four two-bone cubes in a row at z = -6.5: the
+  // bottom half follows bone 0 (identity), the top half 3/4 bone 1 (a turn about y and a shift in x) and 1/4 bone 0.
+  // 1. CreateMesh with skinning and InstanceInfoBoneTransformsEXT: the reference.
+  // 2. A buffer mesh with float2 weights and R8G8B8A8_UINT indices in a second stream, bones as TRANSFORM_3X4.
+  // 3. A compact buffer mesh: half4 positions, SNORM8 normals, UNORM16 texture coordinates, swizzled colors, half2
+  //    weights with IMPLIED_LAST_WEIGHT and R16G16B16A16_UINT indices in one 32-byte vertex, bones as ROW_VECTOR_4X3.
+  // 4. A D3D9-style buffer mesh: one float weight with IMPLIED_LAST_WEIGHT and BGRA-ordered UINT8 indices, bones as
+  //    COLUMN_MAJOR_4X4 with an 80-byte stride, on a retained instance updated each frame.
+  // All weights (1, 0.75, 0.25, 0) are exact in every format used, so all four skin to the same bits.
+  CaseCalls skinCase { "mesh-skin" };
+  remixapi_MeshHandle skinReference = nullptr;
+  remixapi_MeshHandle skinMeshes[4] = {};
+  uint64_t skinRetained = 0;
+  if (meshSkin) {
+    if (!g_remix.QueryStructSupport || !g_remix.CreateMeshFromBuffers || !g_remix.CreateBufferFromData) {
+      std::printf("FAILED: the runtime has no buffer mesh slots\n");
+      return 1;
+    }
+    uint32_t revision = 0;
+    skinCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT,
+                                               &revision), kOk, "QueryStructSupport bone palette");
+    skinCase.expect(revision == 1 ? kOk : kInvalid, kOk, "DrawInstance reads bone palettes");
+    remixapi_Bool supported = 0;
+    skinCase.expect(g_remix.QueryFormatSupport(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES, 95, &supported),
+                    kOk, "QueryFormatSupport");
+    skinCase.expect(supported == 1 ? kOk : kInvalid, kOk, "R16G16B16A16_UINT indices are supported");
+
+    std::vector<remixapi_HardcodedVertex> sv;
+    std::vector<uint32_t> si;
+    cube(sv, si);
+    const uint32_t vertexCount = uint32_t(sv.size());
+    const uint32_t indexCount = uint32_t(si.size());
+    const auto top = [&](uint32_t v) { return sv[v].position[1] > 0.f; };
+
+    // 1: two bones per vertex. The top's indices are (1, 0) with weights (0.75, 0.25), the bottom's (0, 1) with (1, 0).
+    {
+      std::vector<float> weights;
+      std::vector<uint32_t> bones;
+      for (uint32_t v = 0; v < vertexCount; ++v) {
+        weights.push_back(top(v) ? 0.75f : 1.f);
+        weights.push_back(top(v) ? 0.25f : 0.f);
+        bones.push_back(top(v) ? 1u : 0u);
+        bones.push_back(top(v) ? 0u : 1u);
+      }
+      remixapi_MeshInfoSurfaceTriangles s {};
+      s.vertices_values = sv.data(); s.vertices_count = sv.size();
+      s.indices_values = si.data(); s.indices_count = si.size();
+      s.material = cubeMat;
+      s.skinning_hasvalue = 1;
+      s.skinning_value.bonesPerVertex = 2;
+      s.skinning_value.blendWeights_values = weights.data();
+      s.skinning_value.blendWeights_count = uint32_t(weights.size());
+      s.skinning_value.blendIndices_values = bones.data();
+      s.skinning_value.blendIndices_count = uint32_t(bones.size());
+      remixapi_MeshInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+      mi.hash = 0x8000000000000060ull;
+      mi.surfaces_values = &s;
+      mi.surfaces_count = 1;
+      check(g_remix.CreateMesh(&mi, &skinReference), "CreateMesh mesh-skin reference");
+    }
+
+    constexpr remixapi_BufferId kSkinIndices = 0x5C11;
+    skinCase.expect(g_remix.CreateBufferFromData(si.data(), sizeof(uint32_t) * indexCount, kSkinIndices, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                    kOk, "CreateBufferFromData skin indices");
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = indexCount;
+    whole.vertexCount = vertexCount;
+    whole.material = reinterpret_cast<uint64_t>(cubeMat);
+    // The bounds hold every pose: bone 1 turns the top by up to 0.4 radians and shifts it by up to 0.3.
+    whole.boundsMin = { -1.f, -0.5f, -1.f };
+    whole.boundsMax = { 1.f, 0.5f, 1.f };
+    const auto skinDesc = [&](uint64_t hash, const remixapi_VertexStream* streams, uint32_t streamCount,
+                              const remixapi_VertexAttribute* attributes, uint32_t attributeCount, remixapi_MeshDescInfo& desc) {
+      desc = {};
+      desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+      desc.hash = hash;
+      desc.streams_values = streams;
+      desc.streams_count = streamCount;
+      desc.attributes_values = attributes;
+      desc.attributes_count = attributeCount;
+      desc.indices.range.buffer = kSkinIndices;
+      desc.indices.indexType = 1;
+      desc.indices.topology = 3;
+      desc.submeshes_values = &whole;
+      desc.submeshes_count = 1;
+    };
+
+    // 2: the CreateMesh vertex in stream 0, and { float w[2]; uint8_t i[4]; } in stream 1.
+    constexpr remixapi_BufferId kSkinFloatVertices = 0x5C21;
+    constexpr remixapi_BufferId kSkinFloatBlend = 0x5C22;
+    struct FloatBlend {
+      float   weights[2];
+      uint8_t indices[4];
+    };
+    static_assert(sizeof(FloatBlend) == 12);
+    std::vector<FloatBlend> floatBlend(vertexCount);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      floatBlend[v] = FloatBlend { { top(v) ? 0.75f : 1.f, top(v) ? 0.25f : 0.f },
+                                   { uint8_t(top(v) ? 1 : 0), uint8_t(top(v) ? 0 : 1), 0, 0 } };
+    }
+    skinCase.expect(g_remix.CreateBufferFromData(sv.data(), sizeof(remixapi_HardcodedVertex) * vertexCount, kSkinFloatVertices, 0),
+                    kOk, "CreateBufferFromData skin float vertices");
+    skinCase.expect(g_remix.CreateBufferFromData(floatBlend.data(), sizeof(FloatBlend) * vertexCount, kSkinFloatBlend, 0),
+                    kOk, "CreateBufferFromData skin float blend");
+    remixapi_VertexStream floatStreams[2] {};
+    floatStreams[0].range.buffer = kSkinFloatVertices;
+    floatStreams[0].stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+    floatStreams[1].range.buffer = kSkinFloatBlend;
+    floatStreams[1].stride = uint32_t(sizeof(FloatBlend));
+    remixapi_VertexAttribute floatAttributes[6] {};
+    floatAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    floatAttributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    floatAttributes[0].format = 106;
+    floatAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    floatAttributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    floatAttributes[1].format = 106;
+    floatAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    floatAttributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    floatAttributes[2].format = 103;
+    floatAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    floatAttributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    floatAttributes[3].format = 44;
+    floatAttributes[4].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    floatAttributes[4].stream = 1;
+    floatAttributes[4].offset = uint32_t(offsetof(FloatBlend, weights));
+    floatAttributes[4].format = 103;  // R32G32_SFLOAT: two bones, the second weight implied by the runtime
+    floatAttributes[5].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES;
+    floatAttributes[5].stream = 1;
+    floatAttributes[5].offset = uint32_t(offsetof(FloatBlend, indices));
+    floatAttributes[5].format = 41;   // R8G8B8A8_UINT
+    remixapi_MeshDescInfo desc;
+    skinDesc(0x8000000000000061ull, floatStreams, 2, floatAttributes, 6, desc);
+    skinCase.expect(g_remix.CreateMeshFromBuffers(&desc, &skinMeshes[1]), kOk, "CreateMeshFromBuffers skin float layout");
+
+    // The rejections, each on a new hash, all against layout 2.
+    {
+      remixapi_VertexAttribute bad[6];
+      const auto reject = [&](uint64_t hash, uint32_t count, const char* what) {
+        remixapi_MeshDescInfo d;
+        skinDesc(hash, floatStreams, 2, bad, count, d);
+        remixapi_MeshHandle ignored = nullptr;
+        skinCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, what);
+      };
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4].format = 37;  // R8G8B8A8_UNORM: four weights, five bones with the implied one
+      bad[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+      reject(0x8000000000000068ull, 6, "CreateMeshFromBuffers five bones");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4] = bad[5];
+      reject(0x8000000000000069ull, 5, "CreateMeshFromBuffers indices without weights");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[1] = bad[5];
+      reject(0x800000000000006Aull, 5, "CreateMeshFromBuffers skinning without normals");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4].scale[0] = 2.f;
+      reject(0x800000000000006Bull, 6, "CreateMeshFromBuffers scaled weights");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[0].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+      reject(0x800000000000006Cull, 6, "CreateMeshFromBuffers implied weight on positions");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;  // three bones
+      bad[5].format = 20;  // R8G8_UINT: two indices
+      reject(0x800000000000006Dull, 6, "CreateMeshFromBuffers too few indices");
+    }
+
+    // 3: the whole vertex in 32 bytes of one buffer.
+    struct CompactSkinVertex {
+      uint16_t position[4];
+      int8_t   normal[4];
+      uint16_t texcoord[2];
+      uint8_t  color[4];
+      uint16_t weights[2];
+      uint16_t indices[4];
+    };
+    static_assert(sizeof(CompactSkinVertex) == 32);
+    std::vector<CompactSkinVertex> compact(vertexCount);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      CompactSkinVertex& c = compact[v];
+      c = {};
+      for (int k = 0; k < 3; ++k) {
+        c.position[k] = toHalf(sv[v].position[k]);
+        c.normal[k] = int8_t(std::lround(sv[v].normal[k] * 127.f));
+      }
+      c.position[3] = toHalf(1.f);
+      c.texcoord[0] = uint16_t(std::lround(sv[v].texcoord[0] * 65535.f));
+      c.texcoord[1] = uint16_t(std::lround(sv[v].texcoord[1] * 65535.f));
+      // remixapi_HardcodedVertex::color is B8G8R8A8, read back with the BGRA swizzle.
+      std::memcpy(c.color, &sv[v].color, 4);
+      c.weights[0] = toHalf(top(v) ? 0.75f : 1.f);
+      c.weights[1] = toHalf(top(v) ? 0.25f : 0.f);
+      c.indices[0] = uint16_t(top(v) ? 1 : 0);
+      c.indices[1] = uint16_t(top(v) ? 0 : 1);
+    }
+    constexpr remixapi_BufferId kSkinCompact = 0x5C31;
+    skinCase.expect(g_remix.CreateBufferFromData(compact.data(), sizeof(CompactSkinVertex) * vertexCount, kSkinCompact, 0),
+                    kOk, "CreateBufferFromData skin compact");
+    remixapi_VertexStream compactStream {};
+    compactStream.range.buffer = kSkinCompact;
+    compactStream.stride = uint32_t(sizeof(CompactSkinVertex));
+    remixapi_VertexAttribute compactAttributes[6] {};
+    compactAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    compactAttributes[0].offset = uint32_t(offsetof(CompactSkinVertex, position));
+    compactAttributes[0].format = 97;  // R16G16B16A16_SFLOAT
+    compactAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    compactAttributes[1].offset = uint32_t(offsetof(CompactSkinVertex, normal));
+    compactAttributes[1].format = 38;  // R8G8B8A8_SNORM
+    compactAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    compactAttributes[2].offset = uint32_t(offsetof(CompactSkinVertex, texcoord));
+    compactAttributes[2].format = 77;  // R16G16_UNORM
+    compactAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    compactAttributes[3].offset = uint32_t(offsetof(CompactSkinVertex, color));
+    compactAttributes[3].format = 37;  // R8G8B8A8_UNORM
+    compactAttributes[3].decode = REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA;
+    compactAttributes[4].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    compactAttributes[4].offset = uint32_t(offsetof(CompactSkinVertex, weights));
+    compactAttributes[4].format = 83;  // R16G16_SFLOAT, three bones with the implied one
+    compactAttributes[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+    compactAttributes[5].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES;
+    compactAttributes[5].offset = uint32_t(offsetof(CompactSkinVertex, indices));
+    compactAttributes[5].format = 95;  // R16G16B16A16_UINT
+    skinDesc(0x8000000000000062ull, &compactStream, 1, compactAttributes, 6, desc);
+    skinCase.expect(g_remix.CreateMeshFromBuffers(&desc, &skinMeshes[2]), kOk, "CreateMeshFromBuffers skin compact layout");
+
+    // 4: the CreateMesh vertex, and { float weight; uint8_t indices[4] in B, G, R, A order; } in stream 1.
+    struct D3D9Blend {
+      float   weight;
+      uint8_t indices[4];
+    };
+    static_assert(sizeof(D3D9Blend) == 8);
+    std::vector<D3D9Blend> d3d9Blend(vertexCount);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      const uint8_t i0 = uint8_t(top(v) ? 1 : 0);
+      const uint8_t i1 = uint8_t(top(v) ? 0 : 1);
+      d3d9Blend[v] = D3D9Blend { top(v) ? 0.75f : 1.f, { 0, i1, i0, 0 } };
+    }
+    constexpr remixapi_BufferId kSkinD3D9Blend = 0x5C41;
+    skinCase.expect(g_remix.CreateBufferFromData(d3d9Blend.data(), sizeof(D3D9Blend) * vertexCount, kSkinD3D9Blend, 0),
+                    kOk, "CreateBufferFromData skin D3D9 blend");
+    remixapi_VertexStream d3d9Streams[2] = { floatStreams[0], floatStreams[1] };
+    d3d9Streams[1].range.buffer = kSkinD3D9Blend;
+    d3d9Streams[1].stride = uint32_t(sizeof(D3D9Blend));
+    remixapi_VertexAttribute d3d9Attributes[6];
+    std::copy(floatAttributes, floatAttributes + 6, d3d9Attributes);
+    d3d9Attributes[4].offset = uint32_t(offsetof(D3D9Blend, weight));
+    d3d9Attributes[4].format = 100;  // R32_SFLOAT
+    d3d9Attributes[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+    d3d9Attributes[5].offset = uint32_t(offsetof(D3D9Blend, indices));
+    d3d9Attributes[5].format = 41;
+    d3d9Attributes[5].decode = REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA;
+    skinDesc(0x8000000000000063ull, d3d9Streams, 2, d3d9Attributes, 6, desc);
+    skinCase.expect(g_remix.CreateMeshFromBuffers(&desc, &skinMeshes[3]), kOk, "CreateMeshFromBuffers skin D3D9 layout");
+
+    // The meshes keep their copies.
+    for (remixapi_BufferId id : { kSkinIndices, kSkinFloatVertices, kSkinFloatBlend, kSkinCompact, kSkinD3D9Blend }) {
+      skinCase.expect(g_remix.ReleaseBuffer(id), kOk, "ReleaseBuffer skin");
+    }
+
+    remixapi_InstanceInfo ri {};
+    ri.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ri.mesh = meshSkinReference || !skinMeshes[3] ? skinReference : skinMeshes[3];
+    ri.transform = translate(3.f, 0.5f, -6.5f);
+    check(createRetained(&ri, &skinRetained), "CreateRetainedInstance mesh-skin");
+  }
+  // Bone 1 of the pose at t: a turn of angle radians about y and a shift of shift in x.
+  const auto skinBone = [](int t) {
+    const float angle = 0.4f * std::sin(0.05f * float(t));
+    const float shift = 0.3f * std::sin(0.03f * float(t));
+    remixapi_Transform bone {};
+    bone.matrix[0][0] = std::cos(angle);  bone.matrix[0][2] = std::sin(angle); bone.matrix[0][3] = shift;
+    bone.matrix[1][1] = 1.f;
+    bone.matrix[2][0] = -std::sin(angle); bone.matrix[2][2] = std::cos(angle);
+    return bone;
+  };
+  // Each frame, before DrawRetainedInstances: three skinned draws and the retained instance's new pose.
+  bool skinRejectionsSent = false;
+  const auto meshSkinFrame = [&](int t) {
+    if (!meshSkin) {
+      return;
+    }
+    const remixapi_Transform bones[2] = { translate(0.f, 0.f, 0.f), skinBone(t) };
+    remixapi_InstanceInfoBoneTransformsEXT transforms {};
+    transforms.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT;
+    transforms.boneTransforms_values = bones;
+    transforms.boneTransforms_count = 2;
+
+    // The same bones in the three engine layouts.
+    float rowVector4x3[2][12] = {};
+    float columnMajor4x4[2][20] = {};  // 16 floats and 16 bytes of padding per bone
+    for (int b = 0; b < 2; ++b) {
+      for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+          rowVector4x3[b][c * 3 + r] = bones[b].matrix[r][c];
+          columnMajor4x4[b][c * 4 + r] = bones[b].matrix[r][c];
+        }
+      }
+      columnMajor4x4[b][15] = 1.f;
+    }
+    remixapi_InstanceInfoBonePaletteEXT palettes[3] {};
+    for (remixapi_InstanceInfoBonePaletteEXT& p : palettes) {
+      p.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT;
+      p.boneCount = 2;
+    }
+    palettes[0].data = bones;
+    palettes[0].stride = uint32_t(sizeof(remixapi_Transform));
+    palettes[0].layout = REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4;
+    palettes[1].data = rowVector4x3;
+    palettes[1].stride = uint32_t(sizeof(rowVector4x3[0]));
+    palettes[1].layout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3;
+    palettes[2].data = columnMajor4x4;
+    palettes[2].stride = uint32_t(sizeof(columnMajor4x4[0]));
+    palettes[2].layout = REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4;
+
+    for (int k = 0; k < 3; ++k) {
+      const bool reference = meshSkinReference || !skinMeshes[k];
+      remixapi_InstanceInfo si {};
+      si.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      si.pNext = reference ? static_cast<void*>(&transforms) : static_cast<void*>(&palettes[k == 0 ? 0 : k - 1]);
+      si.mesh = reference ? skinReference : skinMeshes[k];
+      si.transform = translate(-3.f + 2.f * float(k), 0.5f, -6.5f);
+      check(g_remix.DrawInstance(&si), "DrawInstance mesh-skin");
+    }
+    if (skinRetained != 0) {
+      const bool reference = meshSkinReference || !skinMeshes[3];
+      remixapi_InstanceInfo ri {};
+      ri.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      ri.pNext = reference ? static_cast<void*>(&transforms) : static_cast<void*>(&palettes[2]);
+      ri.mesh = reference ? skinReference : skinMeshes[3];
+      ri.transform = translate(3.f, 0.5f, -6.5f);
+      check(updateRetained(skinRetained, &ri), "UpdateRetainedInstance mesh-skin");
+    }
+
+    // A bad layout and a short stride, once.
+    if (!skinRejectionsSent) {
+      skinRejectionsSent = true;
+      remixapi_InstanceInfoBonePaletteEXT bad = palettes[0];
+      remixapi_InstanceInfo bi {};
+      bi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      bi.pNext = &bad;
+      bi.mesh = skinMeshes[1] ? skinMeshes[1] : skinReference;
+      bi.transform = translate(0.f, -20.f, 0.f);
+      bad.layout = 7;
+      skinCase.expect(g_remix.DrawInstance(&bi), kInvalid, "DrawInstance unknown bone layout");
+      bad.layout = REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4;
+      bad.stride = 40;
+      skinCase.expect(g_remix.DrawInstance(&bi), kInvalid, "DrawInstance short bone stride");
+    }
+  };
   uint64_t serviced[3] = {};
   if (particles) {
     remixapi_InstanceInfoParticleSystemEXT ps {};
@@ -2363,6 +2974,9 @@ int wmain(int argc, wchar_t** argv) {
     ii.doubleSided = 0;
     check(g_remix.DrawInstance(&ii), "DrawInstance cubes");
 
+    meshDeformFrame(t);
+    meshSkinFrame(t);
+
     if (!staticScene) {
       remixapi_RetainedInstanceUpdate up {};
       up.handle = retained[0];
@@ -2570,6 +3184,23 @@ int wmain(int argc, wchar_t** argv) {
   if (meshBuffers) {
     std::printf("%s: %d calls, %d unexpected results\n", meshCase.name, meshCase.calls, meshCase.unexpected);
     destroyRetained(meshBufferInstances, 4);
+  }
+  if (meshDeform) {
+    std::printf("%s: %d calls, %d unexpected results\n", deformCase.name, deformCase.calls, deformCase.unexpected);
+    destroyRetained(deformInstances, 3);
+    for (remixapi_BufferId id : kDeformHost) {
+      g_remix.ReleaseBuffer(id);
+    }
+    if (deformDynamic) {
+      g_remix.ReleaseBuffer(kDeformDynamic);
+      deformDynamic->Release();
+    }
+  }
+  if (meshSkin) {
+    std::printf("%s: %d calls, %d unexpected results\n", skinCase.name, skinCase.calls, skinCase.unexpected);
+    if (skinRetained != 0) {
+      destroyRetained(&skinRetained, 1);
+    }
   }
   destroyRetained(retained, 2);
   if (keyedInstance != 0) {

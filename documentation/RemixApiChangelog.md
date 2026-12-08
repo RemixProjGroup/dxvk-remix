@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-11-07: version 1.3.0. Deforming and skinned meshes from the host's own
+  buffers. Three slots appended to `remixapi_Interface`, handed only to callers
+  that pass 1.3 or later and null through the bridge: `CreateHostBuffer`,
+  `BufferWritten` and `UpdateMeshFromBuffers`, also exported by name. New types
+  `remixapi_MeshUpdateInfo` (`REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO` =
+  0x4E560102) and `remixapi_InstanceInfoBonePaletteEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT` = 0x4E560105, chained
+  on `remixapi_InstanceInfo`, read by `DrawInstance` and the retained instance
+  calls, dropped by the bridge), the flags `REMIXAPI_BUFFER_FLAG_HOST_WRITES`,
+  `REMIXAPI_MESH_FLAG_DEFORMING`, `REMIXAPI_MESH_FLAG_UPDATABLE` and
+  `REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT`, the layouts
+  `REMIXAPI_MATRIX_LAYOUT_*` and `REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS`.
+  `CreateMeshFromBuffers` now decodes `BLEND_WEIGHTS` and `BLEND_INDICES`
+  (`QueryFormatSupport` answers for them), and `ImportD3D11Buffer` takes
+  DYNAMIC buffers with `HOST_WRITES`. The C++ wrapper gains the three calls.
+  1.2 callers see no change. See `docs/RemixApi.md`, "Updating meshes from
+  buffers" and "Skinned meshes from buffers", and `docs/api-vnext-design.md`,
+  sections 4.4, 4.5 and 4.9.
 - 2026-11-07: version 1.2.0. Meshes from the host's own buffers. Five slots
   appended to `remixapi_Interface`, handed only to callers that pass 1.2 or
   later and null through the bridge: `QueryFormatSupport`,

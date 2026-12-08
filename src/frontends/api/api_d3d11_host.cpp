@@ -67,9 +67,10 @@ namespace {
       m_context->FlushRemixInitUploads();
     }
 
-    // DYNAMIC buffers are renamed by every discarding map and STAGING buffers are not GPU resources, so neither is
-    // accepted.
-    remixapi_ErrorCode resolveD3D11Buffer(void* d3d11Buffer, RemixApiHostBuffer& out) override {
+    // A discarding map of a DYNAMIC buffer renames it in the immediate context's command stream, so a copy recorded later
+    // in that stream reads the bytes of the last map. DYNAMIC buffers are accepted only with allowDynamic, from callers
+    // that copy again at each update. STAGING buffers are not GPU resources and are never accepted.
+    remixapi_ErrorCode resolveD3D11Buffer(void* d3d11Buffer, bool allowDynamic, RemixApiHostBuffer& out) override {
       auto* buffer = d3d11Buffer ? dynamic_cast<D3D11Buffer*>(static_cast<ID3D11Buffer*>(d3d11Buffer)) : nullptr;
       if (!buffer) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -82,7 +83,8 @@ namespace {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
       const D3D11_BUFFER_DESC* desc = buffer->Desc();
-      if (desc->Usage != D3D11_USAGE_IMMUTABLE && desc->Usage != D3D11_USAGE_DEFAULT) {
+      const bool dynamic = allowDynamic && desc->Usage == D3D11_USAGE_DYNAMIC;
+      if (desc->Usage != D3D11_USAGE_IMMUTABLE && desc->Usage != D3D11_USAGE_DEFAULT && !dynamic) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
       out.buffer = buffer->GetBuffer();

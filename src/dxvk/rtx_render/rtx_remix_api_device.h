@@ -98,10 +98,12 @@ namespace dxvk {
     // Runs on the CS thread.
     virtual void flushDeferredUploads() { }
 
-    // Resolves an ID3D11Buffer of the host's device for remixapi_ImportD3D11Buffer.
+    // Resolves an ID3D11Buffer of the host's device for remixapi_ImportD3D11Buffer. allowDynamic accepts DYNAMIC
+    // buffers (REMIXAPI_BUFFER_FLAG_HOST_WRITES).
     // Returns REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED when the host is not a D3D11 host.
-    virtual remixapi_ErrorCode resolveD3D11Buffer(void* d3d11Buffer, RemixApiHostBuffer& out) {
+    virtual remixapi_ErrorCode resolveD3D11Buffer(void* d3d11Buffer, bool allowDynamic, RemixApiHostBuffer& out) {
       (void) d3d11Buffer;
+      (void) allowDynamic;
       (void) out;
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
     }

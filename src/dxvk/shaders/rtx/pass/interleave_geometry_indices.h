@@ -75,6 +75,12 @@ struct InterleaveGeometryArgs {
 #define INTERLEAVE_DECODE_SWIZZLE_NORMAL   0x4
 #define INTERLEAVE_DECODE_SWIZZLE_TEXCOORD 0x8
 #define INTERLEAVE_DECODE_SWIZZLE_COLOR0   0x10
+// With INTERLEAVE_DECODE_EXACT: the blend weights (read through the position fields) and blend indices (through the
+// color0 fields) decode into the layout gpu_skinning reads, INTERLEAVE_SKIN_STRIDE bytes per vertex: three float
+// weights, then the indices packed into bytes. INTERLEAVE_DECODE_SWIZZLE_POSITION and _COLOR0 swizzle them.
+#define INTERLEAVE_DECODE_SKIN             0x20
+#define INTERLEAVE_SKIN_STRIDE             16
+#define INTERLEAVE_SKIN_INDICES_OFFSET     12
 
 #define INTERLEAVE_GEOMETRY_BINDING_OUTPUT           0
 #define INTERLEAVE_GEOMETRY_BINDING_POSITION_INPUT   1

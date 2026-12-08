@@ -213,6 +213,11 @@ namespace remix {
     Result< void >                    ImportD3D11Buffer(void* d3d11Buffer, remixapi_BufferId id, uint32_t flags = 0);
     Result< void >                    ReleaseBuffer(remixapi_BufferId id);
     Result< remixapi_MeshHandle >     CreateMeshFromBuffers(const remixapi_MeshDescInfo& info);
+    // Added in 1.3. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    // CreateHostBuffer returns the memory the host writes.
+    Result< void* >                   CreateHostBuffer(uint64_t size, remixapi_BufferId id, uint32_t flags = 0);
+    Result< void >                    BufferWritten(remixapi_BufferId id, uint64_t offset, uint64_t size);
+    Result< void >                    UpdateMeshFromBuffers(remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo& info);
     Result< void >                    AddTextureHash(const char* textureCategory, const char* textureHash);
     Result< void >                    RemoveTextureHash(const char* textureCategory, const char* textureHash);
 
@@ -258,7 +263,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 384,
+      static_assert(sizeof(remixapi_Interface) == 408,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -381,6 +386,32 @@ namespace remix {
       return status;
     }
     return handle;
+  }
+
+  inline Result< void* > Interface::CreateHostBuffer(uint64_t size, remixapi_BufferId id, uint32_t flags) {
+    if (!m_CInterface.CreateHostBuffer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    void* mapped = nullptr;
+    remixapi_ErrorCode status = m_CInterface.CreateHostBuffer(size, id, flags, &mapped);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return mapped;
+  }
+
+  inline Result< void > Interface::BufferWritten(remixapi_BufferId id, uint64_t offset, uint64_t size) {
+    if (!m_CInterface.BufferWritten) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.BufferWritten(id, offset, size);
+  }
+
+  inline Result< void > Interface::UpdateMeshFromBuffers(remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo& info) {
+    if (!m_CInterface.UpdateMeshFromBuffers) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.UpdateMeshFromBuffers(mesh, &info);
   }
 
   inline Result< void > Interface::AddTextureHash(const char* textureCategory, const char* textureHash) {

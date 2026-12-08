@@ -56,6 +56,7 @@ namespace {
     REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION,
     REMIXAPI_FUNCTION_RETAINED_INSTANCE,
     REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS,
+    REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS,
   };
 
   // Returns the function that reads structs chained on Root, or 0 for a root no listed function takes.
@@ -75,6 +76,8 @@ namespace {
       return REMIXAPI_FUNCTION_CREATE_TEXTURE;
     } else if constexpr (std::is_same_v<Root, remixapi_MeshDescInfo>) {
       return REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS;
+    } else if constexpr (std::is_same_v<Root, remixapi_MeshUpdateInfo>) {
+      return REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS;
     } else {
       return 0;
     }
@@ -104,7 +107,7 @@ namespace {
     using namespace remixapi_discovery;
 
     check(!isKnownFunction(0), "function 0 is unknown");
-    check(!isKnownFunction(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS + 1), "the function after the last is unknown");
+    check(!isKnownFunction(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS + 1), "the function after the last is unknown");
     for (uint32_t function : kFunctions) {
       check(isKnownFunction(function), "every listed function is known");
     }
@@ -140,6 +143,14 @@ namespace {
           "buffer meshes read asset keys");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT) == 0,
           "buffer meshes skip the refresh extension");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO) == 1,
+          "mesh updates report their root");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 0,
+          "mesh updates skip asset keys");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1,
+          "instances read bone palettes");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1,
+          "retained instances read bone palettes");
 
     // The bridge forwards only structs that the runtime of the same build reads.
     for (uint32_t function : kFunctions) {
@@ -160,6 +171,10 @@ namespace {
           "the bridge does not forward SetupCamera");
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO) == 0,
           "the bridge does not forward CreateMeshFromBuffers");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO) == 0,
+          "the bridge does not forward UpdateMeshFromBuffers");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 0,
+          "the bridge drops bone palettes");
   }
 
   void testChainWalk() {

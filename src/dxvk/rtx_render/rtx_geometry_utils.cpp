@@ -1412,12 +1412,68 @@ namespace dxvk {
     m_pendingVertexUploads.clear();
   }
 
+  void RtxGeometryUtils::decodeSkin(
+    const Rc<DxvkContext>& ctx,
+    const RasterBuffer& weights,
+    const RasterBuffer* indices,
+    uint32_t vertexCount,
+    uint32_t swizzles,
+    const Rc<DxvkBuffer>& output) const {
+    ScopedGpuProfileZone(ctx, "decodeSkin");
+    assert(output->info().size >= VkDeviceSize(INTERLEAVE_SKIN_STRIDE) * vertexCount);
+
+    InterleaveGeometryArgs args {};
+    args.decodeFlags = INTERLEAVE_DECODE_EXACT | INTERLEAVE_DECODE_SKIN |
+                       (swizzles & (INTERLEAVE_DECODE_SWIZZLE_POSITION | INTERLEAVE_DECODE_SWIZZLE_COLOR0));
+    assert(weights.offsetFromSlice() % 4 == 0 && weights.stride() % 4 == 0);
+    args.positionOffset = weights.offsetFromSlice() / 4;
+    args.positionStride = weights.stride() / 4;
+    args.positionFormat = weights.vertexFormat();
+    if (interleaver::exactFormatWords(args.positionFormat) == 0) {
+      ONCE(Logger::err(str::format("[rtx-interleaver] Unsupported blend weight format (", args.positionFormat, ")")));
+      return;
+    }
+    if (indices != nullptr) {
+      assert(indices->offsetFromSlice() % 4 == 0 && indices->stride() % 4 == 0);
+      args.hasColor0 = 1;
+      args.color0Offset = indices->offsetFromSlice() / 4;
+      args.color0Stride = indices->stride() / 4;
+      args.color0Format = indices->vertexFormat();
+      if (interleaver::skinIndexWords(args.color0Format) == 0) {
+        ONCE(Logger::err(str::format("[rtx-interleaver] Unsupported blend index format (", args.color0Format, ")")));
+        return;
+      }
+    }
+    args.minVertexIndex = 0;
+    args.outputStride = INTERLEAVE_SKIN_STRIDE / 4;
+    args.vertexCount = vertexCount;
+
+    ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_OUTPUT, DxvkBufferSlice(output));
+    ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_POSITION_INPUT, weights);
+    if (indices != nullptr) {
+      ctx->bindResourceBuffer(INTERLEAVE_GEOMETRY_BINDING_COLOR0_INPUT, *indices);
+    }
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx->pushConstants(0, sizeof(InterleaveGeometryArgs), &args);
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, InterleaveGeometryShader::getShader());
+    const VkExtent3D workgroups = util::computeBlockCount(VkExtent3D { vertexCount, 1, 1 }, VkExtent3D { 128, 1, 1 });
+    ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+  }
+
   uint32_t RtxGeometryUtils::exactDecodeReadBytes(VkFormat format) {
     return interleaver::exactFormatWords(uint32_t(format)) * 4;
   }
 
   uint32_t RtxGeometryUtils::exactDecodeComponents(VkFormat format) {
     return interleaver::exactFormatComponents(uint32_t(format));
+  }
+
+  uint32_t RtxGeometryUtils::skinIndexReadBytes(VkFormat format) {
+    return interleaver::skinIndexWords(uint32_t(format)) * 4;
+  }
+
+  uint32_t RtxGeometryUtils::skinIndexComponents(VkFormat format) {
+    return interleaver::skinIndexComponents(uint32_t(format));
   }
 
   static_assert(uint32_t(interleaver::VK_FORMAT_R8G8B8A8_SNORM) == uint32_t(::VK_FORMAT_R8G8B8A8_SNORM));
@@ -1428,6 +1484,15 @@ namespace dxvk {
   static_assert(uint32_t(interleaver::VK_FORMAT_R16G16B16A16_UNORM) == uint32_t(::VK_FORMAT_R16G16B16A16_UNORM));
   static_assert(uint32_t(interleaver::VK_FORMAT_R16G16B16A16_SNORM) == uint32_t(::VK_FORMAT_R16G16B16A16_SNORM));
   static_assert(uint32_t(interleaver::VK_FORMAT_R16G16B16A16_SFLOAT) == uint32_t(::VK_FORMAT_R16G16B16A16_SFLOAT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R32_SFLOAT) == uint32_t(::VK_FORMAT_R32_SFLOAT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R8_UINT) == uint32_t(::VK_FORMAT_R8_UINT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R8G8_UINT) == uint32_t(::VK_FORMAT_R8G8_UINT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R8G8B8A8_USCALED) == uint32_t(::VK_FORMAT_R8G8B8A8_USCALED));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R8G8B8A8_UINT) == uint32_t(::VK_FORMAT_R8G8B8A8_UINT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R16_UINT) == uint32_t(::VK_FORMAT_R16_UINT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R16G16_UINT) == uint32_t(::VK_FORMAT_R16G16_UINT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R16G16B16A16_UINT) == uint32_t(::VK_FORMAT_R16G16B16A16_UINT));
+  static_assert(uint32_t(interleaver::VK_FORMAT_R32_UINT) == uint32_t(::VK_FORMAT_R32_UINT));
 
   float RtxGeometryUtils::computeMaxUVTileSize(const RasterGeometry& input, const Matrix4& objectToWorld) {
     ScopedCpuProfileZone();

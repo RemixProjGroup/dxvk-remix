@@ -82,6 +82,7 @@ namespace dxvk {
     constexpr size_t kCurrentInterfaceBytes = sizeof(remixapi_Interface);
     constexpr size_t kBaselineInterfaceBytes = 41 * sizeof(void*);
     constexpr size_t kDiscoveryInterfaceBytes = 43 * sizeof(void*);
+    constexpr size_t kBufferMeshInterfaceBytes = 48 * sizeof(void*);
 
   }
 
@@ -90,6 +91,7 @@ namespace dxvk {
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(0, 1000, 1), kBaselineInterfaceBytes, "0.1000.1 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 0, 0), kBaselineInterfaceBytes, "1.0.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 1, 0), kDiscoveryInterfaceBytes, "1.1.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 2, 0), kBufferMeshInterfaceBytes, "1.2.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),
@@ -155,7 +157,8 @@ namespace dxvk {
     require(supported(kTexcoord, 83), "half2 texture coordinates");
     require(supported(kTexcoord, 77), "UNORM16 texture coordinates");
     require(supported(kColor, 44), "BGRA8 colors");
-    require(!supported(kWeights, 37), "skinning is not decoded in 1.2");
+    require(!supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_TANGENT, 106), "tangents are not decoded");
+    require(supported(kWeights, 37), "UNORM8 blend weights");
     require(!supported(kPosition, 131), "a block format is not a vertex format");
     require(supported(REMIXAPI_FORMAT_USE_INDEX, 0), "16-bit indices");
     require(supported(REMIXAPI_FORMAT_USE_INDEX, 1), "32-bit indices");
@@ -178,6 +181,63 @@ namespace dxvk {
     desc.hash = 1;
     remixapi_MeshHandle handle = nullptr;
     require(interf.CreateMeshFromBuffers(&desc, &handle) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a mesh needs a device");
+    require(interf.CreateHostBuffer == nullptr && interf.UpdateMeshFromBuffers == nullptr, "1.2 client gets no 1.3 slots");
+  }
+
+  // A 1.3 client gets the host buffer and mesh update slots, and the skin formats answer.
+  // Formats are VkFormat values: 100 R32_SFLOAT, 83 R16G16_SFLOAT, 37 R8G8B8A8_UNORM, 38 R8G8B8A8_SNORM,
+  // 41 R8G8B8A8_UINT, 39 R8G8B8A8_USCALED, 13 R8_UINT, 81 R16G16_UINT, 95 R16G16B16A16_UINT and 98 R32_UINT.
+  void testDeformingSkinnedSlots() {
+    remixapi_InitializeLibraryInfo info = {};
+    info.sType = REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO;
+    info.version = REMIXAPI_VERSION_MAKE(1, 3, 0);
+    remixapi_Interface interf = {};
+    require(remixapi_InitializeLibrary(&info, &interf) == REMIXAPI_ERROR_CODE_SUCCESS, "1.3 client initializes");
+    require(interf.CreateHostBuffer != nullptr && interf.BufferWritten != nullptr && interf.UpdateMeshFromBuffers != nullptr,
+            "1.3 client gets the host buffer and mesh update slots");
+
+    const auto supported = [&](uint32_t use, uint32_t format) {
+      remixapi_Bool out = 2;
+      require(interf.QueryFormatSupport(use, format, &out) == REMIXAPI_ERROR_CODE_SUCCESS, "a known use answers");
+      return out == 1;
+    };
+    constexpr uint32_t kWeights = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    constexpr uint32_t kIndices = REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES;
+    require(supported(kWeights, 100), "one float weight");
+    require(supported(kWeights, 83), "half2 weights");
+    require(supported(kWeights, 37), "UNORM8 weights");
+    require(!supported(kWeights, 38), "SNORM weights are not decoded");
+    require(!supported(kWeights, 41), "integer weights are not decoded");
+    require(supported(kIndices, 41), "UINT8 indices");
+    require(supported(kIndices, 39), "USCALED8 indices");
+    require(supported(kIndices, 13), "one UINT8 index");
+    require(supported(kIndices, 81), "two UINT16 indices");
+    require(supported(kIndices, 95), "four UINT16 indices");
+    require(supported(kIndices, 98), "one UINT32 index");
+    require(!supported(kIndices, 37), "UNORM indices are not decoded");
+    require(!supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_POSITION, 100),
+            "one-component positions are not decoded");
+
+    uint32_t revision = 0;
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO, &revision) ==
+            REMIXAPI_ERROR_CODE_SUCCESS && revision == 1, "the runtime reads mesh updates");
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT, &revision) ==
+            REMIXAPI_ERROR_CODE_SUCCESS && revision == 1, "DrawInstance reads bone palettes");
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT, &revision) ==
+            REMIXAPI_ERROR_CODE_SUCCESS && revision == 1, "retained instances read bone palettes");
+
+    void* mapped = reinterpret_cast<void*>(uintptr_t(1));
+    require(interf.CreateHostBuffer(64, 1, 0, nullptr) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS, "a host buffer needs out_mapped");
+    require(interf.CreateHostBuffer(64, 1, REMIXAPI_BUFFER_FLAG_IMMUTABLE, &mapped) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "host buffer flags are reserved");
+    require(interf.CreateHostBuffer(64, 1, 0, &mapped) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED && mapped == nullptr,
+            "a host buffer needs a device and leaves out_mapped null");
+    require(interf.BufferWritten(1, 0, 0) == REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "BufferWritten needs a device");
+    remixapi_MeshUpdateInfo update = {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = UINT32_MAX;
+    require(interf.UpdateMeshFromBuffers(reinterpret_cast<remixapi_MeshHandle>(uintptr_t(1)), &update) ==
+            REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a mesh update needs a device");
   }
 
 }
@@ -187,6 +247,7 @@ int main() {
     dxvk::testVersions();
     dxvk::testDiscoverySlots();
     dxvk::testBufferMeshSlots();
+    dxvk::testDeformingSkinnedSlots();
   } catch (const dxvk::DxvkError& error) {
     std::cerr << "TEST FAILED: " << error.message() << std::endl;
     return -1;

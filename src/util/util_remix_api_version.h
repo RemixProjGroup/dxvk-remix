@@ -69,11 +69,14 @@ constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(1, 2, 0)) {
     return offsetof(remixapi_Interface, QueryFormatSupport);
   }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 3, 0)) {
+    return offsetof(remixapi_Interface, CreateHostBuffer);
+  }
   return sizeof(remixapi_Interface);
 }
 
 static_assert(offsetof(remixapi_Interface, QueryStructSupport) == kInterfaceSize1_0, "The 1.1 slots follow GetGameValue");
-static_assert(sizeof(remixapi_Interface) == offsetof(remixapi_Interface, CreateMeshFromBuffers) + sizeof(void*),
+static_assert(sizeof(remixapi_Interface) == offsetof(remixapi_Interface, UpdateMeshFromBuffers) + sizeof(void*),
               "Add a branch to clientInterfaceSize for the new interface");
 
 }

@@ -41,7 +41,7 @@
 namespace remixapi_discovery {
 
 constexpr bool isKnownFunction(uint32_t function) {
-  return function >= REMIXAPI_FUNCTION_CREATE_MATERIAL && function <= REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS;
+  return function >= REMIXAPI_FUNCTION_CREATE_MATERIAL && function <= REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS;
 }
 
 // Returns the revision of sType that the runtime reads when it is chained on the function.
@@ -100,6 +100,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT:
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
       return 1;
     default:
       return 0;
@@ -135,6 +136,8 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     default:
       return 0;
     }
+  case REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS:
+    return sType == REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO ? 1 : 0;
   default:
     return 0;
   }
@@ -142,7 +145,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
 
 // Returns true when the 32-bit bridge client forwards sType on the function to the server.
 // It must match the pNext switches in bridge/src/client/remix_api.cpp.
-// The bridge has no CreateMeshFromBuffers, so it forwards nothing for that function.
+// The bridge has no CreateMeshFromBuffers or UpdateMeshFromBuffers, so it forwards nothing for those functions.
 constexpr bool bridgeForwardsStruct(uint32_t function, remixapi_StructType sType) {
   switch (function) {
   case REMIXAPI_FUNCTION_CREATE_MATERIAL:

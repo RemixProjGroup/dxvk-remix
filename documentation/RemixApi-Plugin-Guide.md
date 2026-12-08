@@ -159,7 +159,7 @@ mismatch there logs `[RemixApi] RemixApi initialization failed` and leaves the g
 ### Version negotiation
 
 `remixapi_InitializeLibrary` compares the version you pass with the version the runtime was built with. The version
-is three numbers, `major.minor.patch`, packed by `REMIXAPI_VERSION_MAKE`. This runtime is **1.2.0**. The check, in
+is three numbers, `major.minor.patch`, packed by `REMIXAPI_VERSION_MAKE`. This runtime is **1.3.0**. The check, in
 order:
 
 1. Your version is 0.1000.x and the runtime's major is 1: accepted. The 0.1000.x header of the previous Remix Plus
@@ -172,7 +172,8 @@ Anything else returns `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`. The patch is n
 rule.
 
 On success the runtime writes the part of `remixapi_Interface` that your version knows: 41 slots for 1.0 and
-0.1000.x, 43 for 1.1 and 48 for 1.2. Slots added after your version stay as you left them, so zero the struct first.
+0.1000.x, 43 for 1.1, 48 for 1.2 and 51 for 1.3. Slots added after your version stay as you left them, so zero the
+struct first.
 The runtime also remembers your version, and reads struct fields that were added after your version only from newer
 callers: an older caller gets the defaults for those fields. With two plugins in one process, the version of the last
 `remixapi_InitializeLibrary` call is the one remembered.
@@ -598,13 +599,80 @@ Things to know:
   for every format your engine uses, once at startup, and keep the old path for meshes it cannot describe.
 - A submesh of a shared buffer decodes only its own vertices: give each one its `firstVertex` and `vertexCount`.
   Index `i` names vertex `i + baseVertex`.
-- 1.2 decodes positions, normals, one texture coordinate set and one color, from triangle lists. A layout that names
-  tangents, a second texture coordinate set or skinning data fails with `UNSUPPORTED_FORMAT`, so leave those
-  attributes out, or use `CreateMesh` for skinned meshes.
+- 1.2 decodes positions, normals, one texture coordinate set and one color, from triangle lists, and 1.3 adds blend
+  weights and indices (below). A layout that names tangents or a second texture coordinate set fails with
+  `UNSUPPORTED_FORMAT`, so leave those attributes out.
 - The bounds you give are used for culling and anti-culling as they are.
 - A create of a live hash returns `LIVE_OBJECT`, where `CreateMesh` ignores it. Destroy the mesh first.
 - On a D3D11 host, call the buffer and mesh functions on the immediate context's thread. The copy runs at the call's
   place in that context's command stream, so later writes to the buffer do not reach the mesh.
+
+### Deforming and skinned meshes from the engine's buffers (1.3)
+
+From 1.3 a buffer mesh can change after it is made, and it can be skinned with the engine's own blend data.
+[RemixApi.md](../docs/RemixApi.md#updating-meshes-from-buffers-13) has the full rules.
+
+**Geometry the engine rewrites** (morph targets, cloth, wind, CPU skinning). Make the mesh with
+`REMIXAPI_MESH_FLAG_UPDATABLE` or `REMIXAPI_MESH_FLAG_DEFORMING`, from buffers the engine keeps writing:
+
+- On a D3D11 host, import the DYNAMIC or DEFAULT buffer with `REMIXAPI_BUFFER_FLAG_HOST_WRITES` and keep writing it
+  as the engine does. The runtime reads it in the immediate context's order.
+- Anywhere else, `CreateHostBuffer` gives you memory to write. After each write, call `BufferWritten` with the range.
+  The runtime copies it then, so you may write the memory again at once.
+
+Then tell the runtime when to read the buffers again:
+
+- `UPDATABLE`: call `UpdateMeshFromBuffers` with the submesh and vertex range that changed, before the frame's draws.
+- `DEFORMING`: nothing. The runtime reads the whole mesh once in each frame that draws it.
+
+Either way the mesh keeps its handle and its BLAS is refit, so motion vectors and denoiser history stay right. This
+replaces re-creating the mesh every frame with `remixapi_MeshInfoRefreshGeometryEXT`.
+
+```c
+// Once: a mesh whose positions the engine rewrites every frame.
+void* mapped = NULL;
+g_remix.CreateHostBuffer(vertexBytes, kClothVertices, 0, &mapped);
+writeClothVertices(mapped);
+g_remix.BufferWritten(kClothVertices, 0, 0);
+desc.flags = REMIXAPI_MESH_FLAG_DEFORMING;               // streams name kClothVertices
+check(g_remix.CreateMeshFromBuffers(&desc, &g_cloth), "CreateMeshFromBuffers");
+
+// Each frame.
+writeClothVertices(mapped);
+g_remix.BufferWritten(kClothVertices, 0, 0);
+g_remix.DrawInstance(&clothInstance);                    // the runtime reads the new vertices here
+```
+
+**Skinned meshes.** Add the blend weights and indices to the layout as the engine stores them, for example
+`R8G8B8A8_UNORM` weights and `R8G8B8A8_UINT` indices, or D3D9's `R32G32B32_SFLOAT` weights with
+`REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT` and D3DCOLOR indices read with `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA`. A
+vertex has up to 4 bones, and the mesh needs normals. Then send each pose in the engine's matrix layout with
+`remixapi_InstanceInfoBonePaletteEXT`, without converting the bones:
+
+```c
+remixapi_InstanceInfoBonePaletteEXT palette = { 0 };
+palette.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT;
+palette.data = engineBones;                              // the engine's own array
+palette.boneCount = boneCount;
+palette.stride = sizeof(EngineBone);                     // may hold more than the matrix
+palette.layout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3;  // D3D style, translation in the last row
+
+remixapi_InstanceInfo instance = { 0 };
+instance.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+instance.pNext = &palette;
+instance.mesh = g_character;                             // a CreateMeshFromBuffers mesh with blend data
+instance.transform = characterToWorld;
+g_remix.DrawInstance(&instance);
+```
+
+Things to know:
+
+- Check the 1.3 slots for null, and ask `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT, ...)` before relying on the palette. The bridge has neither.
+- The palette must hold every bone the vertices name. The runtime does not see a buffer mesh's indices on the CPU, so
+  it cannot fill missing bones with identity as it does for `CreateMesh` meshes.
+- The runtime takes the last weight as 1 minus the others, so weights must sum to 1.
+- An updatable mesh keeps its buffers alive until `DestroyMesh`, even after `ReleaseBuffer`.
 
 ### Instances and categories
 

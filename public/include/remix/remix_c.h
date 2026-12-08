@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 2
+#define REMIXAPI_VERSION_MINOR 3
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -172,6 +172,9 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT = 0x4E56000D,
     // Added in 1.2.
     REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO                       = 0x4E560101,
+    // Added in 1.3. 0x4E560103 and 0x4E560104 are reserved.
+    REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO                     = 0x4E560102,
+    REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT       = 0x4E560105,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -1695,6 +1698,8 @@ extern "C" {
   #define REMIXAPI_FUNCTION_RETAINED_INSTANCE       8u
   // CreateMeshFromBuffers. Added in 1.2.
   #define REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS 9u
+  // UpdateMeshFromBuffers. Added in 1.3.
+  #define REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS 10u
 
   // Writes the revision of a struct type that the function reads when it is chained, or 0 when the function
   // would skip it. The function's own root struct (e.g. MATERIAL_INFO for CreateMaterial) reports 1.
@@ -1747,8 +1752,11 @@ extern "C" {
     uint64_t          size;     // bytes, or 0 for the rest of the buffer
   } remixapi_BufferRange;
 
-  // The host does not write the buffer again. Other bits are reserved and must be 0.
-  #define REMIXAPI_BUFFER_FLAG_IMMUTABLE 0x1u
+  // Buffer flags. Other bits are reserved and must be 0.
+  // The host does not write the buffer again.
+  #define REMIXAPI_BUFFER_FLAG_IMMUTABLE   0x1u
+  // The host keeps writing the buffer, e.g. a DYNAMIC D3D11 buffer. Added in 1.3.
+  #define REMIXAPI_BUFFER_FLAG_HOST_WRITES 0x2u
 
   // Copies size bytes from data into a new runtime buffer with the given id. The host may free data on return.
   // Returns REMIXAPI_ERROR_CODE_LIVE_OBJECT when id is live.
@@ -1765,9 +1773,11 @@ extern "C" {
     uint32_t          flags);
 
   // Names an ID3D11Buffer of the registered D3D11 device (remixapi_RegisterD3D11Device) with the given id.
-  // IMMUTABLE and DEFAULT buffers are accepted. CreateMeshFromBuffers copies the ranges it reads at its own place in
-  // the immediate context's command stream, so later writes by the host do not change meshes made before them.
-  // The runtime keeps the buffer's memory alive until ReleaseBuffer.
+  // IMMUTABLE and DEFAULT buffers are accepted, and since 1.3 DYNAMIC buffers with REMIXAPI_BUFFER_FLAG_HOST_WRITES.
+  // CreateMeshFromBuffers copies the ranges it reads at its own place in the immediate context's command stream, so
+  // later writes by the host do not change meshes made before them. Updatable meshes read the buffer again at their
+  // updates (UpdateMeshFromBuffers), also in stream order, so a DYNAMIC buffer is read as its last Map left it.
+  // The runtime keeps the buffer's memory alive until ReleaseBuffer, and updatable meshes keep it alive after that.
   // Returns REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED when no D3D11 device is registered.
   // Returns REMIXAPI_ERROR_CODE_LIVE_OBJECT when id is live.
   // Immediate-context thread only. Added in 1.2.
@@ -1781,6 +1791,8 @@ extern "C" {
     uint32_t          flags);
 
   // Frees the id. Meshes made from the buffer keep their own copy of what they read.
+  // An updatable mesh keeps the buffer's last contents and reads them at its updates.
+  // The memory of a CreateHostBuffer buffer is freed.
   // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when id is not live.
   // Any thread. Added in 1.2.
   typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_ReleaseBuffer)(remixapi_BufferId id);
@@ -1800,11 +1812,18 @@ extern "C" {
 
   // Decode steps of remixapi_VertexAttribute::decode, applied before scale and bias. Other bits are reserved.
   // Reads the first and third components swapped, e.g. .bgra as .rgba.
-  #define REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA 0x1u
+  #define REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA        0x1u
+  // Blend weights only: the vertex has one more weight than the format holds, 1 minus the sum of the others.
+  // Added in 1.3.
+  #define REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT 0x2u
 
   // One attribute of a vertex. The value is decoded with Vulkan's format rules (UNORM to 0..1, SNORM to -1..1),
   // then becomes decoded * scale + bias per component. For example, a UNORM normal takes scale 2 and bias -1.
   // Positions and normals keep three components, texture coordinates two. Colors take no scale or bias.
+  // Since 1.3, blend weights and blend indices skin the mesh (docs/RemixApi.md, "Skinned meshes from buffers"). They
+  // take no scale or bias. A vertex has as many bones as weights, up to 4. The last weight is always taken as 1 minus
+  // the sum of the others, so the weights must sum to 1. Blend indices are integer formats, and an index past 255
+  // becomes bone 0.
   typedef struct remixapi_VertexAttribute {
     uint32_t semantic;   // remixapi_VertexSemantic
     uint32_t stream;     // index into remixapi_MeshDescInfo::streams_values
@@ -1844,9 +1863,17 @@ extern "C" {
     remixapi_Float3D boundsMax;
   } remixapi_SubmeshDesc;
 
+  // Mesh flags.
+  // The host rewrites the referenced vertex ranges every frame. The runtime reads them again once in each frame
+  // that draws the mesh (DrawInstance) or draws the retained instances (DrawRetainedInstances), and refits the mesh.
+  // Implies REMIXAPI_MESH_FLAG_UPDATABLE. Added in 1.3.
+  #define REMIXAPI_MESH_FLAG_DEFORMING      0x1u
   // Triangles whose vertices run counter-clockwise face the front. Without it clockwise triangles do, as with
   // CreateMesh.
   #define REMIXAPI_MESH_FLAG_FRONT_FACE_CCW 0x2u
+  // UpdateMeshFromBuffers may read the mesh's vertex ranges again. The mesh keeps references to its buffers for that.
+  // Added in 1.3.
+  #define REMIXAPI_MESH_FLAG_UPDATABLE      0x8u
   // A chained struct the function does not read fails the call with REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT, instead of
   // being skipped.
   #define REMIXAPI_VNEXT_FLAG_STRICT_CHAIN  0x80000000u
@@ -1897,6 +1924,90 @@ extern "C" {
     uint32_t       use,
     uint32_t       format,
     remixapi_Bool* out_supported);
+
+  // ---- Deforming and skinned meshes from buffers (added in 1.3) ------------------------------------------------------
+  // See docs/RemixApi.md, "Updating meshes from buffers" and "Skinned meshes from buffers".
+
+  // Makes a buffer of size bytes that the host fills from the CPU through out_mapped, which stays valid until
+  // ReleaseBuffer. The runtime sees the memory only through BufferWritten, and the buffer reads as zeros before it.
+  // flags is reserved and must be 0.
+  // Returns REMIXAPI_ERROR_CODE_LIVE_OBJECT when id is live.
+  // Any thread. Added in 1.3. Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_CreateHostBuffer)(
+    uint64_t          size,
+    remixapi_BufferId id,
+    uint32_t          flags,
+    void**            out_mapped);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateHostBuffer(
+    uint64_t          size,
+    remixapi_BufferId id,
+    uint32_t          flags,
+    void**            out_mapped);
+
+  // The host changed [offset, offset + size) of a CreateHostBuffer buffer. size 0 means the rest of the buffer.
+  // The runtime copies the range on the calling thread, so the host may write the memory again on return.
+  // Calls that read the buffer after this one in the command stream see the new bytes.
+  // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when id is not live.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a buffer that CreateHostBuffer did not make. A D3D11 buffer is
+  // read in its context's stream order and needs no such call.
+  // Any thread. Added in 1.3. Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_BufferWritten)(
+    remixapi_BufferId id,
+    uint64_t          offset,
+    uint64_t          size);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_BufferWritten(
+    remixapi_BufferId id,
+    uint64_t          offset,
+    uint64_t          size);
+
+  typedef struct remixapi_MeshUpdateInfo {
+    remixapi_StructType sType;        // REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO
+    void*               pNext;
+    uint32_t            flags;        // REMIXAPI_VNEXT_FLAG_STRICT_CHAIN, other bits reserved
+    uint32_t            submesh;      // the submesh to update, or ~0u for all of them
+    uint32_t            firstVertex;  // in the numbering of remixapi_SubmeshDesc::firstVertex
+    uint32_t            vertexCount;  // 0 means each updated submesh's whole vertex range
+  } remixapi_MeshUpdateInfo;
+
+  // Reads a vertex range of an updatable mesh (REMIXAPI_MESH_FLAG_UPDATABLE) again from the buffers it was made from,
+  // and decodes the submeshes the range touches again. The topology stays, so the runtime refits the mesh's BLAS,
+  // the instances keep their history, and their previous positions are the last frame's.
+  // With one submesh, the range must lie inside its vertex range. With all submeshes, those it does not touch keep
+  // their vertices.
+  // Returns REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT when mesh is not live.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS when mesh was made without REMIXAPI_MESH_FLAG_UPDATABLE.
+  // With ranges of D3D11 buffers, immediate-context thread only. Otherwise any thread. Added in 1.3.
+  // Null through the bridge.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_UpdateMeshFromBuffers)(
+    remixapi_MeshHandle            mesh,
+    const remixapi_MeshUpdateInfo* info);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateMeshFromBuffers(
+    remixapi_MeshHandle            mesh,
+    const remixapi_MeshUpdateInfo* info);
+
+  // Layouts of a bone matrix (remixapi_InstanceInfoBonePaletteEXT::layout).
+  // remixapi_Transform: 3 rows of 4 floats for column vectors, translation in the last column.
+  #define REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4    0u
+  // 4 rows of 3 floats for row vectors (D3D style), translation in the last row.
+  #define REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3   1u
+  // 4 rows of 4 floats for row vectors, translation in the last row. The last column is not read.
+  #define REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4   2u
+  // 16 floats in column order for column vectors (OpenGL style). The bytes are those of ROW_VECTOR_4X4.
+  #define REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4 3u
+
+  // Chain on remixapi_InstanceInfo (DrawInstance and the retained instance calls) instead of
+  // remixapi_InstanceInfoBoneTransformsEXT: the bones in the engine's own layout. Bone i is at data + i * stride.
+  // The runtime converts them while it copies them, on the calling thread. When both are chained, this one is used.
+  // Through the bridge, it is dropped (QueryStructSupport reports 0). Added in 1.3.
+  typedef struct remixapi_InstanceInfoBonePaletteEXT {
+    remixapi_StructType sType;      // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT
+    void*               pNext;
+    const void*         data;
+    uint32_t            boneCount;  // at most REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT; more are dropped and counted
+    uint32_t            stride;     // bytes, a multiple of 4 and at least the size of one matrix
+    uint32_t            layout;     // REMIXAPI_MATRIX_LAYOUT_*
+    uint32_t            firstBone;  // the lowest bone index the vertices use, or 0
+  } remixapi_InstanceInfoBonePaletteEXT;
 
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
@@ -1971,6 +2082,12 @@ extern "C" {
     PFN_remixapi_ImportD3D11Buffer          ImportD3D11Buffer;
     PFN_remixapi_ReleaseBuffer              ReleaseBuffer;
     PFN_remixapi_CreateMeshFromBuffers      CreateMeshFromBuffers;
+
+    // Added in 1.3. The runtime writes them only for callers that pass 1.3 or later. They stay null through the
+    // bridge.
+    PFN_remixapi_CreateHostBuffer           CreateHostBuffer;
+    PFN_remixapi_BufferWritten              BufferWritten;
+    PFN_remixapi_UpdateMeshFromBuffers      UpdateMeshFromBuffers;
   } remixapi_Interface;
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(

@@ -469,6 +469,20 @@ namespace remix_record {
     io.pod(s.sortOrder);
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_InstanceInfoBonePaletteEXT& s) {
+    io.pod(s.boneCount);
+    io.pod(s.stride);
+    io.pod(s.layout);
+    io.pod(s.firstBone);
+    // The bones end at the last bone's matrix, which may be shorter than the stride.
+    uint64_t bytes = 0;
+    if (!io.reading() && s.data != nullptr && s.boneCount != 0) {
+      const uint64_t matrixBytes = s.layout <= REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3 ? 12 * sizeof(float) : 16 * sizeof(float);
+      bytes = uint64_t(s.boneCount - 1) * s.stride + matrixBytes;
+    }
+    io.blobBytes(s.data, bytes);
+  }
+
   template<class IO> void ioRetainedUpdate(IO& io, remixapi_RetainedInstanceUpdate& s) {
     io.handle(HandleKind::Retained, s.handle);
     io.pod(s.transform);
@@ -610,6 +624,7 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT,     remixapi_InstanceInfoGpuInstancingEXT)   \
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT,  remixapi_InstanceInfoMaterialOverrideEXT)\
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT,        remixapi_InstanceInfoDecalOrderEXT)      \
+  X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT,       remixapi_InstanceInfoBonePaletteEXT)     \
   X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT,        remixapi_CameraInfoParameterizedEXT)     \
   X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT,         remixapi_CameraInfoFrameEventsEXT)       \
   X(REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT,                        remixapi_AssetKeyEXT)                    \

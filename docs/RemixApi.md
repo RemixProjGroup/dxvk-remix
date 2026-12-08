@@ -496,7 +496,8 @@ nonzero, unique among its live buffers).
 - `CreateBufferFromData` copies `size` bytes of host memory into a runtime
   buffer. The host may free `data` on return. Any thread.
 - `ImportD3D11Buffer` names an `ID3D11Buffer` of the device registered with
-  `remixapi_RegisterD3D11Device`. IMMUTABLE and DEFAULT buffers are accepted.
+  `remixapi_RegisterD3D11Device`. IMMUTABLE and DEFAULT buffers are accepted,
+  and since 1.3 DYNAMIC buffers with `REMIXAPI_BUFFER_FLAG_HOST_WRITES`.
   The runtime keeps the buffer's memory alive until `ReleaseBuffer`. Without a
   registered D3D11 device it returns `REMIX_DEVICE_WAS_NOT_REGISTERED`.
   Immediate-context thread only.
@@ -519,9 +520,10 @@ decode flags, scale and bias), one index description and the submeshes.
   two or more, colors three or four (without scale or bias). The formats are
   `R32G32(B32(A32))_SFLOAT`, `R16G16(B16(A16))_SFLOAT`,
   `R16G16(B16A16)_UNORM/SNORM`, `R8G8B8A8_UNORM/SNORM`, `B8G8R8A8_UNORM` and
-  `A2B10G10R10_UNORM/SNORM_PACK32`. Any other semantic or format fails the
-  call with `UNSUPPORTED_FORMAT`, so a skinned mesh is never drawn in its bind
-  pose by mistake.
+  `A2B10G10R10_UNORM/SNORM_PACK32`. 1.3 adds `BLEND_WEIGHTS` and
+  `BLEND_INDICES` ("Skinned meshes from buffers" below). Any other semantic
+  or format fails the call with `UNSUPPORTED_FORMAT`, so a mesh is never drawn
+  without data it was described with.
 - Strides and attribute offsets are multiples of 4.
 - Indices are `UINT16` or `UINT32` triangle lists. An index range with buffer
   0 means no index buffer: each submesh is then the triangle list of its
@@ -570,6 +572,117 @@ New error codes, returned only by these calls: `UNSUPPORTED_FORMAT`
 (0x4E560005) and `LIVE_OBJECT` (0x4E560006). 0x4E560002 is
 `BUFFER_TOO_SMALL`, which `GetConfigValue` returns.
 
+### Updating meshes from buffers (1.3)
+
+```c
+remixapi_ErrorCode CreateHostBuffer(uint64_t size, remixapi_BufferId id, uint32_t flags, void** out_mapped);
+remixapi_ErrorCode BufferWritten(remixapi_BufferId id, uint64_t offset, uint64_t size);
+remixapi_ErrorCode UpdateMeshFromBuffers(remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo* info);
+```
+
+For meshes whose vertices the engine rewrites: morphs, cloth, CPU-skinned
+or wind-animated geometry. The topology stays. The runtime reads the vertex
+ranges again from the buffers the mesh was made from, decodes them again and
+refits the mesh's BLAS, so the instances keep their history and their
+previous positions are the last frame's (motion vectors and denoiser history
+stay right). Callers that pass a version before 1.3 do not get these slots,
+and they stay null through the bridge.
+
+**Which meshes.** Two flags of `remixapi_MeshDescInfo` make a mesh updatable.
+Both make the mesh keep references to its buffers, so a buffer the engine
+frees stays alive until `DestroyMesh`. A mesh made without them is static and
+is never read again.
+
+- `REMIXAPI_MESH_FLAG_UPDATABLE`: `UpdateMeshFromBuffers` reads it again.
+- `REMIXAPI_MESH_FLAG_DEFORMING`: the runtime reads it again by itself once
+  in each frame that draws it with `DrawInstance` or that calls
+  `DrawRetainedInstances` (for its retained instances). Its instances never
+  share geometry with other instances. Implies `UPDATABLE`.
+
+**Buffers the host writes.**
+
+- `CreateHostBuffer` makes a buffer the host fills from the CPU through
+  `out_mapped`, which stays valid until `ReleaseBuffer`. It reads as zeros
+  until the first `BufferWritten`. `flags` is reserved and must be 0. Any
+  thread.
+- `BufferWritten(id, offset, size)` says that the host changed a range of a
+  `CreateHostBuffer` buffer (`size` 0: to the end). The runtime copies the
+  range on the calling thread, so the host may write the memory again on
+  return, and calls after it in the command stream read the new bytes. It
+  returns `INVALID_ARGUMENTS` for other buffers. Any thread.
+- `ImportD3D11Buffer` takes DYNAMIC buffers with
+  `REMIXAPI_BUFFER_FLAG_HOST_WRITES`. The runtime reads them in the immediate
+  context's stream order, so an update reads what the last `Map` left. D3D11
+  buffers need no `BufferWritten`.
+- `ReleaseBuffer` frees the id (and a host buffer's memory). Updatable meshes
+  keep the buffer's last contents.
+
+**Updates.** `remixapi_MeshUpdateInfo` names a submesh (`~0u` for all) and a
+vertex range in the numbering of `remixapi_SubmeshDesc::firstVertex`
+(`vertexCount` 0: each selected submesh's whole range). The runtime copies
+that range again and decodes the submeshes it touches again. With one
+submesh, the range must lie in its vertex range. Submeshes the range does not
+touch keep their vertices. With ranges of D3D11 buffers, call it on the
+immediate-context thread. `UNKNOWN_OBJECT` means the mesh is not live,
+`INVALID_ARGUMENTS` a static mesh or a range outside the mesh.
+`QueryStructSupport` knows `REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS`.
+
+A typical frame of a deforming mesh from a host buffer:
+
+```c
+float* positions = mapped;               // from CreateHostBuffer
+writeMorphedPositions(positions);        // the engine's own CPU work
+remix.BufferWritten(kMorphBuffer, 0, 0);
+remix.DrawInstance(&instance);           // a DEFORMING mesh: read again here
+```
+
+Without `DEFORMING`, call `UpdateMeshFromBuffers` after `BufferWritten` and
+before the draw.
+
+### Skinned meshes from buffers (1.3)
+
+Blend weights and blend indices are vertex attributes in the engine's own
+formats, and bones come in the engine's own matrix layout. The runtime
+decodes the weights and indices on the GPU into what its GPU skinning reads
+and skins the mesh at every pose, as it skins a `CreateMesh` mesh.
+
+- `BLEND_WEIGHTS`: `R32(G32(B32(A32)))_SFLOAT`, `R16G16(B16(A16))_SFLOAT`,
+  `R8G8B8A8_UNORM`, `B8G8R8A8_UNORM` and `R16G16(B16A16)_UNORM`, without
+  scale or bias.
+- `BLEND_INDICES`: `R8_UINT`, `R8G8_UINT`, `R8G8B8A8_UINT`,
+  `R8G8B8A8_USCALED`, `R16_UINT`, `R16G16_UINT`, `R16G16B16A16_UINT` and
+  `R32_UINT`. An index past 255 becomes bone 0.
+  `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA` reads D3DCOLOR-packed indices.
+- A vertex has as many bones as its weights have components, plus one with
+  `REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT` (the D3D9 convention, the last
+  weight is 1 minus the sum of the others). At most 4 bones. The indices must
+  name at least that many. The runtime always takes the last weight as
+  1 minus the others, so weights without the flag must sum to 1.
+- Without `BLEND_INDICES`, weight `i` belongs to bone `i`.
+- A skinned mesh needs `NORMAL`, because skinning also writes the normals.
+  Weights without normals, indices without weights, more than 4 bones or too
+  few index components fail with `UNSUPPORTED_FORMAT`.
+
+Bones are chained on `remixapi_InstanceInfo` (`DrawInstance` and the
+retained instance calls) with `remixapi_InstanceInfoBonePaletteEXT`, instead
+of `remixapi_InstanceInfoBoneTransformsEXT`:
+
+| Field | Meaning |
+| :-- | :-- |
+| `data`, `stride` | Bone `i` is at `data + i * stride`. `stride` is a multiple of 4 and at least one matrix. |
+| `boneCount` | At most 256. More are dropped and counted (`[SceneInput] bonesLimit`). |
+| `layout` | `REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4` (a `remixapi_Transform`), `_ROW_VECTOR_4X3` (D3D style, translation in the last row), `_ROW_VECTOR_4X4` or `_COLUMN_MAJOR_4X4` (OpenGL style, the same bytes as `ROW_VECTOR_4X4`). |
+| `firstBone` | The lowest bone index the vertices use, or 0. The bone hash starts there. |
+
+The runtime converts the bones while it copies them on the calling thread.
+When both bone structs are chained, the palette is used. A bad layout or
+stride, or null `data` with bones, fails the call with `INVALID_ARGUMENTS`
+(`[SceneInput] data`). The palette must cover every bone the vertices name:
+the runtime cannot see the indices of a buffer mesh on the CPU, so it does
+not pad missing bones with identity as it does for `CreateMesh` meshes.
+Through the bridge the palette is dropped (`QueryStructSupport` reports 0).
+`rtx.apiRecord` records it.
+
 ---
 
 ## Instances (per-frame draw)
@@ -589,6 +702,7 @@ for additional behavior:
 | Extension | Effect |
 | :-- | :-- |
 | `remixapi_InstanceInfoBoneTransformsEXT` | Per-bone skinning transforms for skinned mesh playback, in the mesh's object space. Each one takes a vertex as the mesh stores it to its posed position, so it includes the inverse bind pose. The instance transform then places the result in the world. |
+| `remixapi_InstanceInfoBonePaletteEXT` (1.3) | The bones in the engine's own matrix layout and stride ("Skinned meshes from buffers"). Takes precedence over `BoneTransformsEXT`. |
 | `remixapi_InstanceInfoBlendEXT` | D3D9-style alpha test/blend state, used when the material has `useDrawCallAlphaState=true`. |
 | `remixapi_InstanceInfoObjectPickingEXT` | Tags the instance with a 32-bit ID readable via the picking API. |
 | `remixapi_InstanceInfoParticleSystemEXT` | Spawns a GPU particle system bound to this instance. |
@@ -1184,7 +1298,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.2.0. The runtime accepts a caller with the same major
+The API version is 1.3.0. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of
 `remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the

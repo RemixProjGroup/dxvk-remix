@@ -204,6 +204,11 @@ namespace dxvk {
     static uint32_t exactDecodeReadBytes(VkFormat format);
     // Returns the components one element of format holds, or 0 for a format the exact decode does not read.
     static uint32_t exactDecodeComponents(VkFormat format);
+    // Returns the bytes decodeSkin reads for one element of a blend index format, a multiple of 4.
+    // Returns 0 for a format it does not read.
+    static uint32_t skinIndexReadBytes(VkFormat format);
+    // Returns the blend indices one element of format holds, or 0 for a format decodeSkin does not read.
+    static uint32_t skinIndexComponents(VkFormat format);
 
     struct InterleavedGeometryDescriptor {
       Rc<DxvkBuffer> buffer = nullptr;
@@ -295,6 +300,22 @@ namespace dxvk {
       InterleavedGeometryDescriptor& output,
       bool forceNormals = false,
       const VertexDecode* decode = nullptr) const;
+
+    /**
+      * \brief Decodes blend weights and blend indices into the layout gpu_skinning reads
+      *
+      * Writes INTERLEAVE_SKIN_STRIDE bytes per vertex to output: the first three weights as floats, then the indices
+      * packed into bytes. The weights are read with the exact decode. indices may be null. swizzles takes
+      * INTERLEAVE_DECODE_SWIZZLE_POSITION for the weights and INTERLEAVE_DECODE_SWIZZLE_COLOR0 for the indices.
+      * It always runs on the GPU.
+      */
+    void decodeSkin(
+      const Rc<DxvkContext>& ctx,
+      const RasterBuffer& weights,
+      const RasterBuffer* indices,
+      uint32_t vertexCount,
+      uint32_t swizzles,
+      const Rc<DxvkBuffer>& output) const;
 
     /**
       * \brief Execute a compute shader to generate smooth normals on the GPU

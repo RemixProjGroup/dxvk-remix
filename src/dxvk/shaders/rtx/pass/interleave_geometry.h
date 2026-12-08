@@ -60,6 +60,17 @@ namespace interleaver {
     VK_FORMAT_R16G16B16A16_UNORM = 91,
     VK_FORMAT_R16G16B16A16_SNORM = 92,
     VK_FORMAT_R16G16B16A16_SFLOAT = 97,
+    VK_FORMAT_R32_SFLOAT = 100,
+
+    // Blend indices, read only by the skin decode (INTERLEAVE_DECODE_SKIN)
+    VK_FORMAT_R8_UINT = 13,
+    VK_FORMAT_R8G8_UINT = 20,
+    VK_FORMAT_R8G8B8A8_USCALED = 39,
+    VK_FORMAT_R8G8B8A8_UINT = 41,
+    VK_FORMAT_R16_UINT = 74,
+    VK_FORMAT_R16G16_UINT = 81,
+    VK_FORMAT_R16G16B16A16_UINT = 95,
+    VK_FORMAT_R32_UINT = 98,
   };
 
   // Returns the 32-bit words the exact decode reads for one element of the format.
@@ -75,6 +86,7 @@ namespace interleaver {
     case SupportedVkFormats::VK_FORMAT_R16G16_UNORM:
     case SupportedVkFormats::VK_FORMAT_R16G16_SNORM:
     case SupportedVkFormats::VK_FORMAT_R16G16_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32_SFLOAT:
       return 1;
     case SupportedVkFormats::VK_FORMAT_R16G16B16_SFLOAT:
     case SupportedVkFormats::VK_FORMAT_R16G16B16A16_UNORM:
@@ -94,6 +106,8 @@ namespace interleaver {
   // Returns the components that one element of the format holds, or 0 for a format the exact decode does not read.
   uint32_t exactFormatComponents(uint32_t format) {
     switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R32_SFLOAT:
+      return 1;
     case SupportedVkFormats::VK_FORMAT_R16G16_UNORM:
     case SupportedVkFormats::VK_FORMAT_R16G16_SNORM:
     case SupportedVkFormats::VK_FORMAT_R16G16_SFLOAT:
@@ -104,6 +118,44 @@ namespace interleaver {
       return 3;
     default:
       return exactFormatWords(format) != 0 ? 4 : 0;
+    }
+  }
+
+  // Returns the 32-bit words the skin decode reads for one element of a blend index format.
+  // Returns 0 for a format it does not read.
+  uint32_t skinIndexWords(uint32_t format) {
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R8_UINT:
+    case SupportedVkFormats::VK_FORMAT_R8G8_UINT:
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_USCALED:
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UINT:
+    case SupportedVkFormats::VK_FORMAT_R16_UINT:
+    case SupportedVkFormats::VK_FORMAT_R16G16_UINT:
+    case SupportedVkFormats::VK_FORMAT_R32_UINT:
+      return 1;
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_UINT:
+      return 2;
+    default:
+      return 0;
+    }
+  }
+
+  // Returns the blend indices one element of the format holds, or 0 for a format the skin decode does not read.
+  uint32_t skinIndexComponents(uint32_t format) {
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R8_UINT:
+    case SupportedVkFormats::VK_FORMAT_R16_UINT:
+    case SupportedVkFormats::VK_FORMAT_R32_UINT:
+      return 1;
+    case SupportedVkFormats::VK_FORMAT_R8G8_UINT:
+    case SupportedVkFormats::VK_FORMAT_R16G16_UINT:
+      return 2;
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_USCALED:
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UINT:
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_UINT:
+      return 4;
+    default:
+      return 0;
     }
   }
 
@@ -189,6 +241,8 @@ namespace interleaver {
 
   float4 decodeExactWords(uint32_t format, uint32_t w0, uint32_t w1, uint32_t w2, uint32_t w3) {
     switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R32_SFLOAT:
+      return float4(asfloat(w0), 0.0f, 0.0f, 1.0f);
     case SupportedVkFormats::VK_FORMAT_R32G32_SFLOAT:
       return float4(asfloat(w0), asfloat(w1), 0.0f, 1.0f);
     case SupportedVkFormats::VK_FORMAT_R32G32B32_SFLOAT:
@@ -277,6 +331,68 @@ namespace interleaver {
     return b | (g << 8u) | (r << 16u) | (a << 24u);
   }
 
+  // Returns the blend indices of one vertex packed into bytes, the first in the lowest byte, as gpu_skinning reads them.
+  // An index past 255 becomes 0.
+  uint32_t loadSkinIndices(uint32_t format, ReadBuffer(uint32_t) input, uint32_t index, bool swizzle) {
+    const uint32_t w0 = input[index];
+    uint4 indices = uint4(0u, 0u, 0u, 0u);
+    switch (format) {
+    case SupportedVkFormats::VK_FORMAT_R8_UINT:
+      indices.x = w0 & 0xFFu;
+      break;
+    case SupportedVkFormats::VK_FORMAT_R8G8_UINT:
+      indices = uint4(w0 & 0xFFu, (w0 >> 8u) & 0xFFu, 0u, 0u);
+      break;
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_USCALED:
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UINT:
+      indices = uint4(w0 & 0xFFu, (w0 >> 8u) & 0xFFu, (w0 >> 16u) & 0xFFu, w0 >> 24u);
+      break;
+    case SupportedVkFormats::VK_FORMAT_R16_UINT:
+      indices.x = w0 & 0xFFFFu;
+      break;
+    case SupportedVkFormats::VK_FORMAT_R16G16_UINT:
+      indices = uint4(w0 & 0xFFFFu, w0 >> 16u, 0u, 0u);
+      break;
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_UINT:
+    {
+      const uint32_t w1 = input[index + 1u];
+      indices = uint4(w0 & 0xFFFFu, w0 >> 16u, w1 & 0xFFFFu, w1 >> 16u);
+      break;
+    }
+    case SupportedVkFormats::VK_FORMAT_R32_UINT:
+      indices.x = w0;
+      break;
+    }
+    if (swizzle) {
+      indices = indices.zyxw;
+    }
+    const uint32_t x = indices.x < 256u ? indices.x : 0u;
+    const uint32_t y = indices.y < 256u ? indices.y : 0u;
+    const uint32_t z = indices.z < 256u ? indices.z : 0u;
+    const uint32_t w = indices.w < 256u ? indices.w : 0u;
+    return x | (y << 8u) | (z << 16u) | (w << 24u);
+  }
+
+  // The decode of INTERLEAVE_DECODE_SKIN. The weights are read through the position fields of cb and the indices
+  // through the color0 fields. Per vertex it writes the first three weights as floats and the packed indices.
+  void interleaveSkin(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcWeights, ReadBuffer(uint32_t) srcIndices, const InterleaveGeometryArgs cb) {
+    const uint32_t srcVertexIndex = idx + cb.minVertexIndex;
+    const uint32_t base = idx * cb.outputStride;
+
+    float4 weights = loadExact(cb.positionFormat, srcWeights, srcVertexIndex * cb.positionStride + cb.positionOffset);
+    weights = swizzleExact(weights, cb.decodeFlags, INTERLEAVE_DECODE_SWIZZLE_POSITION);
+    dst[base + 0u] = weights.x;
+    dst[base + 1u] = weights.y;
+    dst[base + 2u] = weights.z;
+
+    uint32_t packed = 0u;
+    if (cb.hasColor0) {
+      const bool swizzle = (cb.decodeFlags & INTERLEAVE_DECODE_SWIZZLE_COLOR0) != 0;
+      packed = loadSkinIndices(cb.color0Format, srcIndices, srcVertexIndex * cb.color0Stride + cb.color0Offset, swizzle);
+    }
+    dst[base + 3u] = asfloat(packed);
+  }
+
   // The interleave of INTERLEAVE_DECODE_EXACT. It writes the same output layout as interleave.
   void interleaveExact(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcPosition, ReadBuffer(float) srcNormal, ReadBuffer(float) srcTexcoord, ReadBuffer(uint32_t) srcColor0, const InterleaveGeometryArgs cb) {
     const uint32_t srcVertexIndex = idx + cb.minVertexIndex;
@@ -318,6 +434,10 @@ namespace interleaver {
 
   void interleave(const uint32_t idx, WriteBuffer(float) dst, ReadBuffer(float) srcPosition, ReadBuffer(float) srcNormal, ReadBuffer(float) srcTexcoord, ReadBuffer(uint32_t) srcColor0, const InterleaveGeometryArgs cb) {
 #ifndef __cplusplus
+    if ((cb.decodeFlags & INTERLEAVE_DECODE_SKIN) != 0) {
+      interleaveSkin(idx, dst, srcPosition, srcColor0, cb);
+      return;
+    }
     if ((cb.decodeFlags & INTERLEAVE_DECODE_EXACT) != 0) {
       interleaveExact(idx, dst, srcPosition, srcNormal, srcTexcoord, srcColor0, cb);
       return;
