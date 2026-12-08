@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### D3D9 shader lab
+`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.
+- Options: none. The tool is not part of the runtime.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLab.md](../documentation/ShaderLab.md)
+
 ### World-space capture for D3D9 shader games
 D3D9 games that keep their transforms in vertex shader constants can be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected. With auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
 - Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.

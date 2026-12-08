@@ -64,6 +64,7 @@ tests/rtx/unit/*
 !tests/rtx/unit/test_external_effect_manifest.cpp
 !tests/rtx/unit/test_dxso_ctab.cpp
 !tests/rtx/unit/test_shader_light.cpp
+!tests/rtx/unit/test_shader_math.cpp
 !tests/rtx/unit/test_shader_matrix.cpp
 !tests/rtx/unit/test_shader_modulation.cpp
 !tests/rtx/unit/test_shader_material.cpp

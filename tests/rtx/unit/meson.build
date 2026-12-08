@@ -56,6 +56,14 @@ exe = executable('test_shader_modulation', files('test_shader_modulation.cpp', '
 test('test_shader_modulation', exe, env: test_env)
 tests += exe
 
+exe = executable('test_shader_math', files('test_shader_math.cpp',
+  '../../../src/dxso/dxso_shader_math.cpp', '../../../src/dxso/dxso_analysis.cpp', '../../../src/dxso/dxso_tables.cpp',
+  '../../../src/dxso/dxso_decoder.cpp', '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_shader_math', exe, env: test_env, args: [join_paths(global_src_root_norm, 'tools', 'shader_lab', 'shaders', 'scene_ps.hlsl'),
+  join_paths(global_src_root_norm, 'tools', 'shader_lab', 'shaders', 'scene_vs.hlsl')])
+tests += exe
+
 exe = executable('test_dxso_ctab', files('test_dxso_ctab.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
   include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_dxso_ctab', exe, env: test_env)
