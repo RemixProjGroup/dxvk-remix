@@ -30,6 +30,10 @@ Entry format:
 
 ## 2026-12-08
 
+### Dead "Highlight Legacy Materials" option removed
+The developer menu's "Highlight Legacy Materials (flash red)" checkbox wrote `rtx.useHighlightLegacyMode`, which nothing in the renderer read, so it had no effect. The option and the checkbox are gone.
+- Options: removed `rtx.useHighlightLegacyMode`. A stale value in a config file is ignored, and the next save of that file drops it.
+
 ### Docs: Linux build and support page
 [`documentation/Linux.md`](../documentation/Linux.md) collects what the Linux cross-build is and is not (x64 `d3d9.dll` for Wine/Proton, no bridge), the packages, xwin and Wine setup, the `build-linux.sh` options, running the unit tests under Wine, running games with the build, and the known differences from MSVC builds. The README's Linux section is shortened to a pointer.
 - Options: none.

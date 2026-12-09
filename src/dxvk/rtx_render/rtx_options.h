@@ -1247,9 +1247,6 @@ namespace dxvk {
 
     RTX_OPTION_ARGS("rtx", bool, useWhiteMaterialMode, false, "Override all objects' materials by white material",
                     args.environment = "RTX_USE_WHITE_MATERIAL_MODE");
-    RTX_OPTION("rtx", bool, useHighlightLegacyMode, false,
-               "The developer menu's Highlight Legacy Materials (flash red) toggle. Nothing in the renderer reads it, so "
-               "it has no effect.");
     RTX_OPTION("rtx", bool, linearizeSrgbTextures, true,
                "Detects opaque albedo and emissive textures that use an sRGB format and skips the path tracer's "
                "software gamma conversion for them, because the texture hardware already converts them on read. This "

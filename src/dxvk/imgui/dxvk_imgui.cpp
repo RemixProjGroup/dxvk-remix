@@ -3214,10 +3214,6 @@ namespace dxvk {
       showModConflicts(replacer->getModConflictReport());
       ImGui::Unindent();
     }
-
-    RemixGui::Separator();
-    RemixGui::Checkbox("Highlight Legacy Materials (flash red)", &RtxOptions::useHighlightLegacyModeObject());
-
   }
 
   namespace {
