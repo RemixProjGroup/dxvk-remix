@@ -38,9 +38,9 @@ namespace bridge_util {
   /**
    * \brief Makes this thread measure and place windows in physical pixels while it lives
    *
-   * A window keeps the DPI awareness its process declared. A system-aware window keeps scaling by the DPI the session
-   * started with after a display mode change, so a monitor rect or window size meant for the new mode would come out
-   * scaled. Full-screen window placement therefore runs per-monitor aware.
+   * A window keeps the DPI awareness its thread had when the window was created. A system-aware window keeps scaling
+   * by the DPI the session started with after a display mode change, so a monitor rect or window size meant for the
+   * new mode would come out scaled. Full-screen window placement therefore runs per-monitor aware.
    * Does nothing when enable is false, or on Windows 10 before version 1703.
    */
   class ScopedPhysicalPixels {
