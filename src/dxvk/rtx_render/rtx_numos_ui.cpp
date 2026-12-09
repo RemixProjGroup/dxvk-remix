@@ -607,6 +607,44 @@ namespace dxvk {
         setting("hazeGlowTileMaxCount", "Lamp Glow Lights Per Tile", 1.0f, 0.0f, 64.0f);
         setting("hazeGlowWindowFroxels", "Lamp Glow Reach", 0.05f, 1.5f, 8.0f, "%.2f froxels");
         ImGui::EndDisabled();
+        ImGui::BeginDisabled(intValue("hazeMode") == 0);
+        setting("hazeFogOctaves", "Fog Scattering Orders", 1.0f, 1.0f, 4.0f);
+        setting("hazeFogOctaveScatter", "Order Strength", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("hazeFogOctaveExtinction", "Order Fog Depth", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("hazeFogOctaveAnisotropy", "Order Forward Scattering", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("fogDropletSizeMicrons", "Fog Droplet Size", 0.1f, 0.0f, 50.0f, "%.1f um");
+        if (ImGui::TreeNode("Rolling fog")) {
+          setting("hazeRollTurbulence", "Turbulence", 0.01f, 0.0f, 1.0f, "%.2f");
+          setting("hazeRollPatchiness", "Patchiness", 0.01f, 0.0f, 1.0f, "%.2f");
+          setting("hazeRollFeatureMeters", "Feature Size", 0.5f, 1.0f, 1000.0f, "%.0f m");
+          setting("hazeRollWindSpeed", "Wind Speed", 0.05f, 0.0f, 50.0f, "%.1f m/s");
+          setting("hazeRollWindDirection", "Wind Direction", 1.0f, -360.0f, 360.0f, "%.0f deg");
+          setting("hazeRollFollowCloudWind", "Follow Cloud Wind");
+          ImGui::TreePop();
+        }
+        if (ImGui::TreeNode("Interior")) {
+          setting("hazeInteriorFogVisibilityMeters", "Interior Fog Visibility", 1.0f, 0.0f, 10000.0f, "%.0f m");
+          setting("hazeInteriorAmbient", "Interior Fog Light", 0.01f, 0.0f, 1.0f, "%.2f");
+          ImGui::TreePop();
+        }
+        if (ImGui::TreeNode("Test fog volume")) {
+          {
+            static const int values[] = { 0, 1, 2 };
+            static const char* names[] = { "Off", "Ellipsoid", "Box" };
+            choice("hazeTestVolume", "Test Volume", values, names, 3);
+          }
+          {
+            static const int values[] = { 0, 1, 2 };
+            static const char* names[] = { "Add", "Subtract", "Replace" };
+            choice("hazeTestVolumeBlend", "Blend", values, names, 3);
+          }
+          setting("hazeTestVolumeOffset", "Offset From Camera", 1.0f, -100000.0f, 100000.0f, "%.0f");
+          setting("hazeTestVolumeSize", "Half Size", 1.0f, 1.0f, 100000.0f, "%.0f");
+          setting("hazeTestVolumeVisibilityMeters", "Visibility", 0.5f, 0.1f, 10000.0f, "%.1f m");
+          setting("hazeTestVolumeSoftness", "Edge Softness", 0.01f, 0.0f, 1.0f, "%.2f");
+          ImGui::TreePop();
+        }
+        ImGui::EndDisabled();
         ImGui::BeginDisabled(intValue("hazeMode") != 2);
         setting("hazeReferenceShadows", "Reference Shadow Rays");
         setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 16.0f);
