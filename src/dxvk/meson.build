@@ -131,6 +131,7 @@ dxvk_src = files([
   'dxvk_options.h',
   'dxvk_pipecache.cpp',
   'dxvk_pipecache.h',
+  'dxvk_pipecache_save_policy.h',
   'dxvk_pipelayout.cpp',
   'dxvk_pipelayout.h',
   'dxvk_pipemanager.cpp',

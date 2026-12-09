@@ -75,6 +75,10 @@ exe = executable('test_omm_request_stats_purge',  files('test_omm_request_stats_
 test('test_omm_request_stats_purge', exe, env: test_env)
 tests += exe
 
+exe = executable('test_pipecache_save_policy',  files('test_pipecache_save_policy.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_pipecache_save_policy', exe, env: test_env)
+tests += exe
+
 exe = executable('test_bindless_buffer_mirror',  files('test_bindless_buffer_mirror.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_bindless_buffer_mirror', exe, env: test_env)
 tests += exe

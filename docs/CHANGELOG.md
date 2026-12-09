@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: the pipeline cache is rewritten only when it can have changed
+The background save ran whenever pipelines had been created, and a pipeline built from a cache hit counts as created, so every burst of hits rewrote the whole `.remix-pipeline-cache` file (about 158 MB in one D3D9 game, at most once per 30 s) without adding anything to it: about 3 GB of writes in a 47-minute session. The background save and the shutdown save now run only when, since the last save, a pipeline missed the cache or was created without creation feedback, when the last save failed (retried up to three times in a row at the 30 s spacing, and at shutdown), or once to restamp a file another runtime build saved (`rtx.pipelineCache.keepAcrossBuilds`). Until the cache holds data from a file this run loaded or saved, cache hits count as changes too, so a driver that reports hits on a cache that started empty still gets its file written. A cache over `rtx.pipelineCache.maxSizeMB` is still removed on purpose and not retried. The first save that changes the file still runs at once, and the per-burst summary line is unchanged.
+- Options: none.
+- Measured (a D3D9 game, by vidrug, different sessions): before, 14 sessions saved 68 times, 53 of them after bursts of hits only; after, 3 sessions of 19-34 minutes saved once each while 271-485 more pipelines came from the cache.
+- Credit: Anton Putrin (vidrug).
+
 ### Fix: opacity micromaps are still baked late in a long session
 The request filter's statistics table lost an entry only when its request passed the filter. A hash whose instances were destroyed first (a batch rebuilt with new geometry, a mesh sent again) stayed for good, and once `rtx.opacityMicromap.buildRequests.maxRequests` entries (5000) had piled up every new request was refused: no micromap was baked for the rest of the session. Entries that no candidate has asked for in 600 traced frames are now dropped, checked every 256 frames. `[OmmChurn]` reports the table's size against its cap, the entries dropped and the requests refused at the cap.
 - Options: none (the `rtx.opacityMicromap.buildRequests.maxRequests` description mentions the purge).
