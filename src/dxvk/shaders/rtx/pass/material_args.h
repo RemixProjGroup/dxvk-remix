@@ -50,7 +50,15 @@ struct OpaqueMaterialArgs {
   // 0: specular occlusion off. Else the estimator (SPECULAR_OCCLUSION_ESTIMATOR_*, shared_constants.h).
   uint specularOcclusionMode = 0;
   float specularOcclusionStrength = 1.f;
+  // ENERGY_CONSERVING_BSDF_MODE_* (shared_constants.h).
+  uint energyConservingBsdfMode = 0;
+  // The energy-conserving BSDF's diffuse roughness as a fraction of the perceptual specular roughness.
+  float energyConservingBsdfDiffuseRoughnessScale = 0.f;
   uint pad0 = 0;
+  uint pad1 = 0;
+  // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+  // Cleared on frames without the layers kernels, since only they write the split flag bits.
+  uint enableSplitCoatPsr = 0;
 };
 
 struct TranslucentMaterialArgs {
@@ -106,6 +114,56 @@ public:
   // The shader's mode: 0 off, else the estimator plus one.
   static uint32_t shaderMode() {
     return enable() ? uint32_t(std::clamp(estimator(), 0, 1)) + 1u : 0u;
+  }
+};
+
+enum class EnergyConservingBsdfMode : int {
+  Legacy = 0,
+  OptIn = 1,
+  All = 2,
+};
+
+static_assert(static_cast<int>(EnergyConservingBsdfMode::Legacy) == ENERGY_CONSERVING_BSDF_MODE_LEGACY &&
+              static_cast<int>(EnergyConservingBsdfMode::OptIn) == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
+              static_cast<int>(EnergyConservingBsdfMode::All) == ENERGY_CONSERVING_BSDF_MODE_ALL,
+              "The mode values are the shader's ENERGY_CONSERVING_BSDF_MODE_* values.");
+
+struct EnergyConservingBsdfOptions {
+  friend class ImGUI;
+
+  RTX_OPTION_ARGS("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::Legacy,
+             "Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 1: Opt-in materials only "
+             "(materials with the USD input bsdf_model 1), 2: All opaque materials. A material's OpenPBR inputs "
+             "(specular weight, colour and IOR, base diffuse roughness, coat, fuzz) apply only where this BSDF shades it.\n"
+             "The energy-conserving BSDF adds back the light a rough specular lobe loses to multiple scattering "
+             "between microfacets, so rough metals keep their brightness, and gives the diffuse lobe only the light "
+             "the specular lobe does not reflect, so a material with a raised F0 no longer reflects more light than "
+             "it receives. Lambert diffuse replaces the legacy rough diffuse term. Materials keep their parameters. "
+             "Rough metals get brighter, glossy non-metals with a raised F0 get darker in the diffuse, standard "
+             "materials change little.",
+             // The mode decides which material entries carry the OpenPBR inputs, so a change rebuilds every instance
+             // (retained API instances are not re-read otherwise).
+             args.flags = RtxOptionFlags::InvalidatesDrawcallTranslation);
+  RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", float, diffuseRoughnessScale, 0.0f,
+             "The diffuse roughness of the energy-conserving BSDF as a fraction of the material's perceptual specular "
+             "roughness, 0 to 1. 0 is Lambert diffuse. Higher values flatten rough surfaces toward the light and "
+             "brighten them at grazing angles (energy-preserving Oren-Nayar), closer to the legacy diffuse term's "
+             "look on rough materials. Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.");
+  RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", bool, enableSplitCoatPsr, false,
+             "Gives reflection PSR to OpenPBR coats where only one of the two specular lobes is a mirror: a mirror "
+             "coat over a rough or diffuse base (wet surfaces, clear lacquer), and a rough coat over a mirror base. The "
+             "mirror lobe is followed as a PSR ray and the rest of the material is kept as a second surface, like the "
+             "two sides of glass, and each frame one of the two is lit. Mirror reflections in such coats get the "
+             "primary-surface quality of PSR mirrors, while the rest of the material accumulates more slowly in the "
+             "denoiser. Pixels where the mirror lobe carries less than a quarter of the reflected light are not split. "
+             "Needs rtx.enablePSRR and the PSR prepare pass (not with NRC). Off, these pixels take no PSR. "
+             "Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.");
+
+public:
+  static void fillShaderParams(OpaqueMaterialArgs& args) {
+    args.enableSplitCoatPsr = enableSplitCoatPsr();
+    args.energyConservingBsdfMode = static_cast<uint32_t>(mode());
+    args.energyConservingBsdfDiffuseRoughnessScale = std::clamp(diffuseRoughnessScale(), 0.0f, 1.0f);
   }
 };
 
@@ -171,6 +229,7 @@ public:
     args.specularOcclusionMode = SpecularOcclusionOptions::shaderMode();
     args.specularOcclusionStrength = std::clamp(SpecularOcclusionOptions::strength(), 0.f, 1.f);
     args.grazingFollowsBaseReflectivity = grazingFollowsBaseReflectivity() || args.specularOcclusionMode != 0;
+    EnergyConservingBsdfOptions::fillShaderParams(args);
   }
 };
 

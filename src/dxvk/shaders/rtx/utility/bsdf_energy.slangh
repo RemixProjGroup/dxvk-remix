@@ -1,0 +1,171 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// Energy terms of the energy-conserving opaque BSDF (rtx.opaqueMaterial.energyConservingBsdf).
+// See documentation/EnergyConservingBsdf.md.
+
+#include "rtx/utility/math.slangh"
+#include "rtx/utility/bsdf_energy_table.slangh"
+
+// Returns the split-sum pair (A, B) of the opaque specular lobe for a view angle and a perceptual roughness.
+// The lobe's directional albedo is F0 * A + f90 * B.
+vec2 bsdfEnergyTableLookup(float normalDotOutputDirection, float perceptualRoughness)
+{
+  const float maxIndex = float(BSDF_ENERGY_TABLE_SIZE - 1);
+  const vec2 coordinate = clamp(vec2(normalDotOutputDirection, perceptualRoughness), 0.0f, 1.0f) * maxIndex;
+  const uvec2 index0 = uvec2(min(coordinate, vec2(maxIndex - 1.0f)));
+  const vec2 fraction = coordinate - vec2(index0);
+  const uint base = index0.y * BSDF_ENERGY_TABLE_SIZE + index0.x;
+
+  const uint word00 = bsdfGgxSplitSumTable[base];
+  const uint word10 = bsdfGgxSplitSumTable[base + 1];
+  const uint word01 = bsdfGgxSplitSumTable[base + BSDF_ENERGY_TABLE_SIZE];
+  const uint word11 = bsdfGgxSplitSumTable[base + BSDF_ENERGY_TABLE_SIZE + 1];
+  const vec2 value00 = vec2(f16tof32(word00), f16tof32(word00 >> 16));
+  const vec2 value10 = vec2(f16tof32(word10), f16tof32(word10 >> 16));
+  const vec2 value01 = vec2(f16tof32(word01), f16tof32(word01 >> 16));
+  const vec2 value11 = vec2(f16tof32(word11), f16tof32(word11 >> 16));
+
+  return mix(mix(value00, value10, fraction.x), mix(value01, value11, fraction.x), fraction.y);
+}
+
+// The energy of the opaque specular lobe for one view direction.
+struct BsdfSpecularEnergy
+{
+  // The factor on the single-scattering lobe that adds the multiply scattered energy back.
+  // [Turquin 2019, "Practical multiple scattering compensation for microfacet models"]
+  vec3 multipleScatteringFactor;
+  // The directional albedo of the compensated lobe. The diffuse lobe takes what is left (1 - albedo).
+  vec3 albedo;
+};
+
+// isotropicRoughness is the non-perceptual roughness (alpha). grazingReflectivity is the f90 the lobe uses.
+BsdfSpecularEnergy bsdfCalcSpecularEnergy(
+  vec3 baseReflectivity, float grazingReflectivity, float isotropicRoughness, float normalDotOutputDirection)
+{
+  const vec2 splitSum = bsdfEnergyTableLookup(normalDotOutputDirection, sqrt(isotropicRoughness));
+  const float whiteAlbedo = max(splitSum.x + splitSum.y, 1e-4f);
+
+  // The hemispherical average of Schlick's Fresnel with this f90.
+  const vec3 averageFresnel = baseReflectivity + (vec3(grazingReflectivity) - baseReflectivity) / 21.0f;
+
+  BsdfSpecularEnergy energy;
+  energy.multipleScatteringFactor = vec3(1.0f) + averageFresnel * ((1.0f - whiteAlbedo) / whiteAlbedo);
+  energy.albedo = saturate((baseReflectivity * splitSum.x + vec3(grazingReflectivity * splitSum.y)) * energy.multipleScatteringFactor);
+
+  return energy;
+}
+
+// The F82-tint terms are used by the layer code only (OPAQUE_MATERIAL_BSDF_LAYERS is 1 unless a //!twin line sets it;
+// shared_constants.h may come later), so the kernels without it do not carry them.
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+// Returns entry i (perceptual roughness index * 32 + n.v index) of the F82-tint integral C.
+float bsdfF82TintTableFetch(uint index)
+{
+  const uint word = bsdfGgxF82TintTable[index >> 1];
+  return f16tof32((index & 1u) != 0u ? word >> 16 : word);
+}
+
+// Returns the lobe's integral C of the F82-tint term v.h (1 - v.h)^6 for a view angle and a perceptual roughness
+// (scripts/gen_bsdf_energy_table.py), bilinear as bsdfEnergyTableLookup.
+float bsdfF82TintTableLookup(float normalDotOutputDirection, float perceptualRoughness)
+{
+  const float maxIndex = float(BSDF_ENERGY_TABLE_SIZE - 1);
+  const vec2 coordinate = clamp(vec2(normalDotOutputDirection, perceptualRoughness), 0.0f, 1.0f) * maxIndex;
+  const uvec2 index0 = uvec2(min(coordinate, vec2(maxIndex - 1.0f)));
+  const vec2 fraction = coordinate - vec2(index0);
+  const uint base = index0.y * BSDF_ENERGY_TABLE_SIZE + index0.x;
+
+  const float value00 = bsdfF82TintTableFetch(base);
+  const float value10 = bsdfF82TintTableFetch(base + 1);
+  const float value01 = bsdfF82TintTableFetch(base + BSDF_ENERGY_TABLE_SIZE);
+  const float value11 = bsdfF82TintTableFetch(base + BSDF_ENERGY_TABLE_SIZE + 1);
+
+  return mix(mix(value00, value10, fraction.x), mix(value01, value11, fraction.x), fraction.y);
+}
+
+// bsdfCalcSpecularEnergy for the F82-tint Fresnel (bsdf_f82.h): f82Coefficient is b per channel for the pixel's
+// metalness (bsdfF82TexelCoefficient, capped so the Fresnel stays at or above 0). The lobe's directional albedo is then
+// F0 * A + f90 * B - b * C, and its average Fresnel, which the multiple-scattering factor uses,
+// F0 + (f90 - F0) / 21 - b / 126. With b = 0 this is bsdfCalcSpecularEnergy.
+BsdfSpecularEnergy bsdfCalcSpecularEnergyF82(
+  vec3 baseReflectivity, float grazingReflectivity, vec3 f82Coefficient, float isotropicRoughness, float normalDotOutputDirection)
+{
+  const float perceptualRoughness = sqrt(isotropicRoughness);
+  const vec2 splitSum = bsdfEnergyTableLookup(normalDotOutputDirection, perceptualRoughness);
+  const float tintIntegral = bsdfF82TintTableLookup(normalDotOutputDirection, perceptualRoughness);
+  const float whiteAlbedo = max(splitSum.x + splitSum.y, 1e-4f);
+
+  const vec3 averageFresnel = baseReflectivity + (vec3(grazingReflectivity) - baseReflectivity) / 21.0f - f82Coefficient / 126.0f;
+
+  BsdfSpecularEnergy energy;
+  energy.multipleScatteringFactor = vec3(1.0f) + max(averageFresnel, vec3(0.0f)) * ((1.0f - whiteAlbedo) / whiteAlbedo);
+  energy.albedo = saturate(
+    (baseReflectivity * splitSum.x + vec3(grazingReflectivity * splitSum.y) - f82Coefficient * tintIntegral) *
+    energy.multipleScatteringFactor);
+
+  return energy;
+}
+#endif
+
+// Energy-preserving Oren-Nayar diffuse (EON), the base diffuse of OpenPBR 1.1. A roughness of 0 is Lambert.
+// Returns the BRDF value without the cosine.
+// [Portsmouth, Kutz and Hill 2025, "EON: A practical energy-preserving rough diffuse BRDF"]
+static const float eonConstant1 = 0.5f - 2.0f / (3.0f * pi);
+static const float eonConstant2 = 2.0f / 3.0f - 28.0f / (15.0f * pi);
+
+float eonCalcDirectionalAlbedoApprox(float cosTheta, float roughness)
+{
+  const float complement = 1.0f - cosTheta;
+  const float gOverPi = complement * (0.0571085289f + complement * (0.491881867f + complement * (-0.332181442f + complement * 0.0714429953f)));
+
+  return (1.0f + roughness * gOverPi) / (1.0f + eonConstant1 * roughness);
+}
+
+vec3 evalEnergyPreservingOrenNayarDiffuse(
+  vec3 albedo, float roughness,
+  float /* l.v */ inputDirectionDotOutputDirection,
+  float /* n.l */ normalDotInputDirection,
+  float /* n.v */ normalDotOutputDirection)
+{
+  if (roughness <= 0.0f)
+  {
+    return albedo / pi;
+  }
+
+  const float s = inputDirectionDotOutputDirection - normalDotInputDirection * normalDotOutputDirection;
+  const float sOverT = s > 0.0f ? s / max(max(normalDotInputDirection, normalDotOutputDirection), 1e-4f) : s;
+  const float aF = 1.0f / (1.0f + eonConstant1 * roughness);
+  const vec3 singleScattering = albedo / pi * aF * (1.0f + roughness * sOverT);
+
+  const float albedoOutput = eonCalcDirectionalAlbedoApprox(normalDotOutputDirection, roughness);
+  const float albedoInput = eonCalcDirectionalAlbedoApprox(normalDotInputDirection, roughness);
+  const float averageAlbedo = aF * (1.0f + eonConstant2 * roughness);
+  const vec3 multipleScatteringAlbedo = albedo * albedo * averageAlbedo / (vec3(1.0f) - albedo * (1.0f - averageAlbedo));
+  const float epsilon = 1e-7f;
+  const vec3 multipleScattering =
+    multipleScatteringAlbedo / pi * max(epsilon, 1.0f - albedoOutput) * max(epsilon, 1.0f - albedoInput) /
+    max(epsilon, 1.0f - averageAlbedo);
+
+  return singleScattering + multipleScattering;
+}

@@ -89,6 +89,26 @@ struct GeometryFlags
     set { _encodedFlags = (_encodedFlags & ~(1 << 9)) | (newValue ? (1 << 9) : 0); }
   }
 
+  // Split coat PSR (documentation/EnergyConservingBsdf.md, "Split coat PSR"): one dirac lobe of the first hit left as a
+  // reflection PSR ray, whose surface is the primary surface, and the first hit's other lobes are the secondary surface.
+  // performPSTR is set as well, so the passes that sum both surfaces see two, but the transmission PSR pass skips the
+  // pixel. Written only by the kernels with the BSDF layer code, so readers also test
+  // cb.opaqueMaterialArgs.enableSplitCoatPsr.
+  property bool splitPSR
+  {
+    get { return (_encodedFlags & (1 << 10)) != 0; }
+    set { _encodedFlags = (_encodedFlags & ~(1 << 10)) | (newValue ? (1 << 10) : 0); }
+  }
+
+  // With splitPSR: the PSR ray follows the coat, and the secondary surface is the first hit without its coat lobe
+  // (still attenuated by the coat).
+  // Without it: the PSR ray follows the base mirror, and the secondary surface has no base specular lobe.
+  property bool splitPSRCoat
+  {
+    get { return (_encodedFlags & (1 << 15)) != 0; }
+    set { _encodedFlags = (_encodedFlags & ~(1 << 15)) | (newValue ? (1 << 15) : 0); }
+  }
+
 #if OBJECT_MASK_ALL_DYNAMIC_NUMBER_OF_ACTIVE_BITS > (16 - 12)
   "There is not enough bits in the encoded geometry flags for dynamic object mask."
 #endif   

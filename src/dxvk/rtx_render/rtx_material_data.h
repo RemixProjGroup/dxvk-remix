@@ -29,7 +29,9 @@
 #include "../../lssusd/mdl_helpers.h"
 
 #include "../../lssusd/usd_include_begin.h"
+#include <pxr/base/gf/vec3f.h>
 #include <pxr/base/vt/value.h>
+#include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usd/tokens.h>
 #include <pxr/usd/usd/prim.h>
 #include "../../lssusd/usd_include_end.h"
@@ -57,7 +59,10 @@
   X(SubsurfaceThicknessTexture,              subsurface_thickness_texture,         TextureRef, void, void, {}) \
   X(SubsurfaceSingleScatteringAlbedoTexture, subsurface_single_scattering_texture, TextureRef, void, void, {}) \
   X(SubsurfaceRadiusTexture,                 subsurface_radius_texture,            TextureRef, void, void, {}) \
-  X(SecondaryTexture,                        secondary_texture,                    TextureRef, void, void, {})
+  X(SecondaryTexture,                        secondary_texture,                    TextureRef, void, void, {}) \
+  /* OpenPBR coat weight map: a channel of it (CoatWeightTextureChannel) multiplies the coat weight where the        */ \
+  /* energy-conserving BSDF shades the material. An empty texture adds nothing to the hash.                           */ \
+  X(CoatWeightTexture,                       clear_coat_weight_texture,            TextureRef, void, void, {})
 
 
 #define LIST_OPAQUE_MATERIAL_CONSTANTS(X) \
@@ -124,7 +129,38 @@
   /* Specular occlusion (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable): the share of open */ \
   /* directions above the surface (1 = none occluded) and how strongly it applies. 1 and 1 = no occlusion.            */ \
   X(SpecularOcclusionConstant,        specular_occlusion_constant,            float,          0.f,                        1.f,                        1.f) \
-  X(SpecularOcclusionStrength,        specular_occlusion_strength,            float,          0.f,                        1.f,                        1.f)
+  X(SpecularOcclusionStrength,        specular_occlusion_strength,            float,          0.f,                        1.f,                        1.f) \
+  /* OpenPBR inputs (rtx.opaqueMaterial.energyConservingBsdf.mode). BsdfModel 1 opts the material in to the           */ \
+  /* energy-conserving BSDF. The others apply only where that BSDF shades the material: the dielectric F0 becomes    */ \
+  /* specular_weight * specular_color * ((ior - 1) / (ior + 1))^2, and base_diffuse_roughness is the EON diffuse      */ \
+  /* roughness (0 = Lambert). The defaults are the legacy look (F0 0.04).                                             */ \
+  X(BsdfModel,                        bsdf_model,                             int,            0,                          1,                          0) \
+  X(SpecularWeight,                   specular_weight,                        float,          0.f,                        1.f,                        1.f) \
+  X(SpecularColor,                    specular_color,                         Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
+  X(SpecularIor,                      specular_ior,                           float,          1.f,                        3.f,                        1.5f) \
+  X(DiffuseRoughness,                 base_diffuse_roughness,                 float,          0.f,                        1.f,                        0.f) \
+  /* OpenPBR coat inputs, for a material with a clear coat (clear_coat_weight, remixapi_MaterialInfoOpaqueClearCoatEXT) */ \
+  /* where the energy-conserving BSDF shades it: the coat's colour, IOR and darkening. The defaults (white, 1.5, 0)     */ \
+  /* give the same coat as dev's clear coat struct alone, not OpenPBR's (1.6, 1). The legacy coat ignores them.          */ \
+  X(CoatColor,                        clear_coat_color,                       Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
+  X(CoatIor,                          clear_coat_ior,                         float,          1.f,                        3.f,                        1.5f) \
+  X(CoatDarkening,                    clear_coat_darkening,                   float,          0.f,                        1.f,                        0.f) \
+  /* Coat weight sources (documentation/EnergyConservingBsdf.md, "Coat weight sources"), where the energy-conserving  */ \
+  /* BSDF shades a coated material: the channel (0-3, R G B A) of CoatWeightTexture, and a ramp over the base         */ \
+  /* perceptual roughness: the coat is full at and below the min, gone at and above the max, smooth in between.       */ \
+  /* min >= max (the default 0, 0) is no ramp. The legacy coat ignores them.                                           */ \
+  X(CoatWeightTextureChannel,         clear_coat_weight_texture_channel,      int,            0,                          3,                          0) \
+  X(CoatRoughnessRampMin,             clear_coat_roughness_ramp_min,          float,          0.f,                        1.f,                        0.f) \
+  X(CoatRoughnessRampMax,             clear_coat_roughness_ramp_max,          float,          0.f,                        1.f,                        0.f) \
+  /* OpenPBR fuzz (documentation/EnergyConservingBsdf.md, "Fuzz"): a sheen layer of fibres over the coat and base, for */ \
+  /* cloth, velvet and dust, where the energy-conserving BSDF shades the material. fuzz_weight 0 (the default) is no    */ \
+  /* fuzz. fuzz_color is linear. The legacy BSDF ignores them.                                                            */ \
+  X(FuzzWeight,                       fuzz_weight,                            float,          0.f,                        1.f,                        0.f) \
+  X(FuzzColor,                        fuzz_color,                             Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
+  X(FuzzRoughness,                    fuzz_roughness,                         float,          0.f,                        1.f,                        0.5f) \
+  /* The OpenPBR thin film's IOR (documentation/EnergyConservingBsdf.md, "Thin film"), for a material with a thin film  */ \
+  /* where the energy-conserving BSDF shades it. The legacy thin film keeps its fixed IOR.                               */ \
+  X(ThinFilmIor,                      thin_film_ior,                          float,          1.f,                        3.f,                        1.5f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -201,7 +237,11 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
   return name == "TextureScrollRate" || name == "TextureScrollAngle" || name == "TextureScale" ||
          name == "TextureOffset" || name == "TextureRotation" ||
          name == "DielectricSpecular" || name == "DielectricSpecularDirectOnly" ||
-         name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength";
+         name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength" ||
+         name == "BsdfModel" || name == "SpecularWeight" || name == "SpecularColor" || name == "SpecularIor" ||
+         name == "DiffuseRoughness" || name == "CoatColor" || name == "CoatIor" || name == "CoatDarkening" ||
+         name == "CoatWeightTextureChannel" || name == "CoatRoughnessRampMin" || name == "CoatRoughnessRampMax" ||
+         name == "FuzzWeight" || name == "FuzzColor" || name == "FuzzRoughness" || name == "ThinFilmIor";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \
@@ -296,6 +336,7 @@ struct name##Data {                                                             
     name##Data target;                                                                               \
     X_CONSTANTS(WRITE_CONSTANT_DESERIALIZER)                                                         \
     X_TEXTURES(WRITE_TEXTURE_DESERIALIZER)                                                           \
+    target.m_layers = LAYERS::deserialize(shader);                                                   \
     target.sanitizeData();                                                                           \
     /* Note: Called after data is sanitized to have the hashed value reflect the adjusted values. */ \
     target.updateCachedHash();                                                                       \
@@ -385,9 +426,32 @@ private:                                                                        
 };
 
 namespace dxvk {
-  // Layers of a material that only the Remix API sets. They are not USD parameters, and a material without them hashes
-  // as before. merge keeps a material's own layers and takes the input's when it has none.
+  // Reads a scalar input of a USD shader into target, casting from any numeric type. An input that is not authored, or
+  // that does not cast, leaves target unchanged.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, float& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<float>()) {
+      target = value.Cast<float>().UncheckedGet<float>();
+    }
+  }
+
+  // Reads a three-component input of a USD shader (color3f, float3 or their double forms) into target.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, Vector3& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<pxr::GfVec3f>()) {
+      const pxr::GfVec3f v = value.Cast<pxr::GfVec3f>().UncheckedGet<pxr::GfVec3f>();
+      target = Vector3(v[0], v[1], v[2]);
+    }
+  }
+
+  // Layers of a material beyond its USD constants and textures, set by the Remix API or by USD inputs that only some
+  // material types read. A material without them hashes as before. merge keeps a material's own layers and takes the
+  // input's when it has none.
   struct NoMaterialLayers {
+    static NoMaterialLayers deserialize(const pxr::UsdPrim&) {
+      return {};
+    }
+
     bool isSet() const {
       return false;
     }
@@ -399,8 +463,21 @@ namespace dxvk {
 
   // The opaque material's layers: the detail normal and the masked layer read with the second texture coordinate set
   // (remixapi_MaterialInfoOpaqueDetailLayersEXT, documentation/SecondaryTexcoordLayers.md), and the clear coat and the
-  // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md).
+  // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md). The clear coat and
+  // the pearlescent tint can also come from USD inputs; the detail layers come only from the Remix API.
   struct OpaqueMaterialLayers {
+    // Reads the clear coat and pearlescent inputs of a USD shader. An input the shader does not author keeps its default.
+    static OpaqueMaterialLayers deserialize(const pxr::UsdPrim& shader) {
+      OpaqueMaterialLayers layers;
+      readUsdInput(shader, "inputs:clear_coat_weight", layers.clearCoatWeight);
+      readUsdInput(shader, "inputs:clear_coat_roughness", layers.clearCoatRoughness);
+      readUsdInput(shader, "inputs:pearlescent_color", layers.pearlescentColor);
+      readUsdInput(shader, "inputs:pearlescent_weight", layers.pearlescentWeight);
+      readUsdInput(shader, "inputs:pearlescent_exponent", layers.pearlescentExponent);
+      layers.sanitize();
+      return layers;
+    }
+
     TextureRef detailNormalTexture;
     float detailNormalStrength = 0.f;
     Vector2 detailNormalTexcoordScale = Vector2(1.f);

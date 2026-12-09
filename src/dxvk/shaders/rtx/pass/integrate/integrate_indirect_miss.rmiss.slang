@@ -112,6 +112,10 @@
 //!>       NEE_CACHE_ENABLE=1
 //!>       UNORDERED_RESOLVE_WBOIT
 
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
+// The other miss kernels (the non-SHaRC and NRC paths) carry the layer code always.
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_indirect_sharc_*
 //!end-variants
 #define ATMOSPHERE_AVAILABLE
 

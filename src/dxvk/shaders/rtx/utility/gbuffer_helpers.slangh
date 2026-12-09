@@ -104,6 +104,80 @@ void minimalSurfaceInteractionWriteToGBuffer(
   positionErrorTexture[position] = gBufferMemoryMinimalSurfaceInteraction.positionError;
 }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// Loads the coat, fuzz and metal tint words of a G-buffer read that has only the interaction flags
+// (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) from the surface's material. Other pixels read nothing, and
+// their layer words are 0. The metalness is 0 until a layer image texel is applied
+// (polymorphicSurfaceMaterialInteractionApplyLayerTexel).
+void polymorphicSurfaceMaterialInteractionLoadLayers(
+  inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, uint surfaceIndex)
+{
+  if (polymorphicSurfaceMaterialInteraction.type != surfaceMaterialTypeOpaque)
+  {
+    return;
+  }
+
+  polymorphicSurfaceMaterialInteraction.idata0 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data2 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data3 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data4 = 0u;
+  polymorphicSurfaceMaterialInteraction.bdata3 = uint8_t(0);
+
+  if ((polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0)
+  {
+    OpaqueSurfaceMaterialInteraction coat;
+    coat.flags = 0;
+    opaqueSurfaceMaterialInteractionLoadClearCoat(coat, surfaceIndex);
+    polymorphicSurfaceMaterialInteraction.idata0 = coat.coatData0;
+    polymorphicSurfaceMaterialInteraction.i32data2 = coat.coatData1;
+    polymorphicSurfaceMaterialInteraction.i32data3 = coat.fuzzData;
+    polymorphicSurfaceMaterialInteraction.i32data4 = coat.metalTintData;
+  }
+}
+
+// True for a pixel whose coat weight varies per pixel or that has a metal tint (opaqueSurfaceMaterialCoatUsesLayerImage):
+// its weight and metalness are in the layer image, and a pass that binds the image takes them from it
+// (polymorphicSurfaceMaterialInteractionApplyLayerTexel). Passes without the image use the material's weight and no
+// metal tint.
+bool polymorphicSurfaceMaterialInteractionUsesLayerImage(
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, uint surfaceIndex)
+{
+  return polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque &&
+    (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+    opaqueSurfaceCoatUsesLayerImage(surfaceIndex);
+}
+
+// Replaces the coat weight and roughness of a G-buffer read with the pixel's, and sets the pixel's metalness for the
+// metal tint, from its layer image texel (RGBA8: coat weight, coat roughness, metalness, spare).
+void polymorphicSurfaceMaterialInteractionApplyLayerTexel(
+  inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, vec4 layerTexel)
+{
+  polymorphicSurfaceMaterialInteraction.idata0 = opaqueCoatDataFromLayerTexel(polymorphicSurfaceMaterialInteraction.idata0, layerTexel.xy);
+  polymorphicSurfaceMaterialInteraction.bdata3 = opaqueLayerTexelToMetalnessByte(layerTexel);
+}
+
+// The layer image's texel for a surface about to be written to the G-buffer, and whether to write it: every pixel with
+// layers writes its coat weight, coat roughness and metalness, so a read that needs them finds them (a pixel without layers writes
+// nothing; no read reaches it). The images exist only once a material needs them; before that the writes go nowhere.
+bool polymorphicSurfaceMaterialInteractionGetLayerTexel(
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, out vec4 layerTexel)
+{
+  layerTexel = vec4(0.0f);
+
+  if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) != surfaceMaterialTypeOpaque ||
+      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) == 0)
+  {
+    return false;
+  }
+
+  layerTexel = vec4(
+    opaqueCoatDataToLayerTexel(polymorphicSurfaceMaterialInteraction.idata0),
+    float(polymorphicSurfaceMaterialInteraction.bdata3) / 255.0f, 0.0f);
+
+  return true;
+}
+#endif
+
 PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadFromGBuffer(
   ivec2 position,
   Texture2D<uint> worldShadingNormalTexture,
@@ -151,17 +225,79 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
     polymorphicSurfaceMaterialInteraction.bdata2 = 0;
   }
 
-  // The G-buffer keeps only the clear coat's flag, so the coat is read from the pixel's material.
-  if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque &&
-      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT))
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The G-buffer keeps only the layers flag, so the coat words are read from the pixel's material.
+  polymorphicSurfaceMaterialInteractionLoadLayers(polymorphicSurfaceMaterialInteraction, surfaceIndexTexture[position]);
+
+  // The OpenPBR base diffuse roughness has no room in the G-buffer either, so it comes from the material's BSDF entry
+  // (B word 31), only for pixels whose material carries it.
+  if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque)
   {
-    OpaqueSurfaceMaterialInteraction coat;
-    opaqueSurfaceMaterialInteractionLoadClearCoat(coat, surfaceIndexTexture[position]);
-    polymorphicSurfaceMaterialInteraction.idata0 = opaqueSurfaceMaterialInteractionPackClearCoat(coat);
+    polymorphicSurfaceMaterialInteraction.idata1 =
+      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) != 0 ?
+      uint16_t(opaqueSurfaceMaterialInteractionLoadOpenPbrDiffuseRoughnessByte(surfaceIndexTexture[position])) :
+      uint16_t(0);
+  }
+#endif
+
+  return polymorphicSurfaceMaterialInteraction;
+}
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// Reads the secondary surface of a split coat PSR pixel (documentation/EnergyConservingBsdf.md, "Split coat PSR"). The
+// Shared images hold the PSR surface there, so the material data 0 and the surface index come from the layer surface
+// image (x, y). The emission word is 0 and the subsurface data is left out, since a split pixel has neither.
+// Otherwise the read is polymorphicSurfaceMaterialInteractionReadFromGBuffer's.
+PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadSplitFromGBuffer(
+  ivec2 position,
+  Texture2D<uint> worldShadingNormalTexture,
+  Texture2D<float> perceptualRoughnessTexture,
+  Texture2D<float4> albedoTexture,
+  RWTexture2D<float4> baseReflectivityTexture,
+  Texture2D<uint2> layerSurfaceTexture)
+{
+  const uint2 layerSurface = layerSurfaceTexture[position];
+
+  GBufferMemoryPolymorphicSurfaceMaterialInteraction memory;
+
+  memory.worldShadingNormal = signedOctahedralToSphereDirection(snorm2x16ToFloat2x32(worldShadingNormalTexture[position]));
+  memory.perceptualRoughness = perceptualRoughnessTexture[position];
+  memory.albedo = f16vec3(albedoTexture[position].rgb);
+  memory.baseReflectivity = f16vec3(baseReflectivityTexture[position].rgb);
+  memory.data0 = layerSurface.x;
+  memory.data1 = 0u;
+
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionCreate(memory);
+
+  polymorphicSurfaceMaterialInteraction.fdata5 = 0.0h;
+  polymorphicSurfaceMaterialInteraction.idata0 = 0;
+  polymorphicSurfaceMaterialInteraction.i32data0 = 0;
+  polymorphicSurfaceMaterialInteraction.i32data1 = 0;
+  polymorphicSurfaceMaterialInteraction.bdata1 = 0;
+  polymorphicSurfaceMaterialInteraction.bdata2 = 0;
+  polymorphicSurfaceMaterialInteraction.i32data2 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data3 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data4 = 0u;
+  polymorphicSurfaceMaterialInteraction.bdata3 = uint8_t(0);
+
+  // The layer words and the OpenPBR base diffuse roughness, as polymorphicSurfaceMaterialInteractionReadFromGBuffer
+  // loads them.
+  if (layerSurface.y != SURFACE_INDEX_INVALID)
+  {
+    polymorphicSurfaceMaterialInteractionLoadLayers(polymorphicSurfaceMaterialInteraction, layerSurface.y);
+
+    if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque)
+    {
+      polymorphicSurfaceMaterialInteraction.idata1 =
+        (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) != 0 ?
+        uint16_t(opaqueSurfaceMaterialInteractionLoadOpenPbrDiffuseRoughnessByte(layerSurface.y)) :
+        uint16_t(0);
+    }
   }
 
   return polymorphicSurfaceMaterialInteraction;
 }
+#endif
 
 void polymorphicSurfaceMaterialInteractionWriteToGBuffer(
   PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction,
@@ -194,17 +330,34 @@ void polymorphicSurfaceMaterialInteractionWriteToGBuffer(
 
   f16vec3 virtualShadingNormal = gBufferMemoryPolymorphicSurfaceMaterialInteraction.worldShadingNormal;
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
   // The denoisers and DLSS-RR filter the specular signal by this roughness. A clear coat's reflection is in the specular
-  // signal, so the roughness blends towards the coat's by its weight. See documentation/ClearCoatMaterial.md.
+  // signal, so the roughness blends towards the coat's: by its weight for the legacy coat
+  // (documentation/ClearCoatMaterial.md), by its share of the specular energy for the OpenPBR coat
+  // (opaqueCoatCalcDenoiserPerceptualRoughness). The material's own roughness in the G-buffer is unchanged.
   float denoisingPerceptualRoughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
   if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&
-      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT))
+      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS))
   {
     OpaqueSurfaceMaterialInteraction coat;
-    opaqueSurfaceMaterialInteractionUnpackClearCoat(coat, polymorphicSurfaceMaterialInteraction.idata0);
-    denoisingPerceptualRoughness =
-      mix(denoisingPerceptualRoughness, roughnessToPerceptualRoughness(coat.clearCoatRoughness), saturate(coat.clearCoatWeight));
+    coat.flags = polymorphicSurfaceMaterialInteraction.bdata0;
+    coat.coatData0 = polymorphicSurfaceMaterialInteraction.idata0;
+    coat.coatData1 = polymorphicSurfaceMaterialInteraction.i32data2;
+    if (opaqueSurfaceMaterialInteractionHasCoat(coat))
+    {
+      denoisingPerceptualRoughness = opaqueCoatCalcDenoiserPerceptualRoughness(
+        coat.coatData0, coat.coatData1, polymorphicSurfaceMaterialInteraction.vdata1, denoisingPerceptualRoughness);
+    }
+    else if (opaqueSurfaceMaterialInteractionHasLegacyCoat(coat))
+    {
+      denoisingPerceptualRoughness = mix(denoisingPerceptualRoughness,
+        roughnessToPerceptualRoughness(opaqueSurfaceMaterialInteractionGetClearCoatRoughness(coat)),
+        saturate(opaqueSurfaceMaterialInteractionGetClearCoatWeight(coat)));
+    }
   }
+#else
+  const float denoisingPerceptualRoughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
+#endif
 
   // If primary ray direction was altered world data needs to be transformed to virtual world space
   if (directionAltered && cb.enableCalculateVirtualShadingNormals)

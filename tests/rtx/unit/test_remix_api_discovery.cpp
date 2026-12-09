@@ -303,6 +303,14 @@ namespace {
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT,
                                          REMIXAPI_VERSION_MAKE(1, 11, 0)) == 1,
           "the bridge forwards the specular occlusion as a flat struct");
+    // OpenPBR inputs (1.12).
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT) == 0,
+          "CreateMaterial reads the OpenPBR inputs");
+    check(isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT) &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT,
+                                         REMIXAPI_VERSION_MAKE(1, 12, 0)) == 1,
+          "the bridge forwards the OpenPBR inputs as a flat struct");
     // Light gobos (1.8).
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT), "the light gobo is a flat struct");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1 &&

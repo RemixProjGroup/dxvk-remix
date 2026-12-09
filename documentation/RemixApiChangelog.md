@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-09: version 1.12.0, OpenPBR material parameters. New flat struct
+  `remixapi_MaterialInfoOpenPbrEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT`, `0x4E56100A`, revision
+  1): the per-material opt-in to the energy-conserving BSDF
+  (`REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF`) and its OpenPBR inputs: diffuse
+  roughness, specular weight, colour (also the F82 metal tint) and IOR, the
+  coat's colour, IOR, darkening, weight texture and roughness ramp (the coat
+  weight and roughness stay in `remixapi_MaterialInfoOpaqueClearCoatEXT`),
+  fuzz and the thin-film IOR. No interface slot added; nothing existing
+  changes. `0x4E561005` stays reserved. See `docs/RemixApi.md`, "OpenPBR
+  material parameters (1.12)".
 - 2026-12-03: version 1.11.0, specular occlusion. New flat struct
   `remixapi_MaterialInfoSpecularOcclusionEXT`
   (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT`, revision 1): an

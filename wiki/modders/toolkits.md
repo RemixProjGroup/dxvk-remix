@@ -56,7 +56,8 @@ What its public version authors for Remix Plus today:
 | Emissive-only sprite animation (`enable_emission_animated_only`) | Yes | Yes |
 | Texture transforms (`texture_*`) | Yes | Yes |
 | DLSS control mask (`enable_dlss_control_mask`, `dlss_control_mask_*`) | Yes | Yes |
-| Clear coat and pearlescent (`clear_coat_*`, `pearlescent_*`) | Yes | No: the viewport shows them, but the runtime does not read them from a mod (see [Materials](materials.md#clear-coat-pearlescent-and-detail-layers-remix-api-only)) |
+| Clear coat and pearlescent (`clear_coat_*`, `pearlescent_*`) | Yes | Yes (see [Materials](materials.md#clear-coat-and-pearlescent-tint)) |
+| Energy-conserving BSDF inputs (`bsdf_model`, `specular_*`, `base_diffuse_roughness`, `fuzz_*`, `thin_film_ior`, the newer `clear_coat_*` inputs) | Not checked | Yes, while `rtx.opaqueMaterial.energyConservingBsdf.mode` is not Legacy (see [Materials](materials.md#energy-conserving-bsdf-and-openpbr-inputs)) |
 | Sky-lit particle (`sky_lit_particle`) | Yes | Yes, in development builds (see [Lights](lights.md#sky-lit-particles)) |
 
 It also opens captures, ingests models and textures, places lights and packages a mod. It does not yet author light

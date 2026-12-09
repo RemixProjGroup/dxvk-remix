@@ -648,14 +648,23 @@ namespace {
       std::filesystem::path subsurfaceRadiusTexture;
       std::filesystem::path detailNormalTexture;
       std::filesystem::path layerMaskTexture;
+      // The coat-weight texture of remixapi_MaterialInfoOpenPbrEXT, by hash; empty without one.
+      std::filesystem::path coatWeightTexture;
     };
+
+    // The "0x<hex>" pseudo-path of an API texture (remixapi_CreateTexture), which the preload resolves by image hash.
+    std::filesystem::path textureHashPath(uint64_t hash) {
+      char text[32];
+      std::snprintf(text, sizeof(text), "0x%016llx", static_cast<unsigned long long>(hash));
+      return std::filesystem::path(text);
+    }
 
     PreloadSource makePreloadSource(const remixapi_MaterialInfo& info) {
       // TODO: C++20 designated initializers
       if (auto extOpaque = pnext::find<remixapi_MaterialInfoOpaqueEXT>(&info)) {
         auto extSubsurface = pnext::find<remixapi_MaterialInfoOpaqueSubsurfaceEXT>(&info);
         auto extDetailLayers = pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info);
-        return PreloadSource {
+        PreloadSource preload {
           topath(info.albedoTexture),   // albedoTexture;
           topath(info.normalTexture),   // normalTexture;
           topath(info.tangentTexture),  // tangentTexture;
@@ -671,6 +680,11 @@ namespace {
           topath(extDetailLayers ? extDetailLayers->detailNormalTexture : nullptr), // detailNormalTexture;
           topath(extDetailLayers ? extDetailLayers->layerMaskTexture    : nullptr), // layerMaskTexture;
         };
+        const remixapi_MaterialInfoOpenPbrEXT* openPbr = dxvk::remix_material::findOpenPbr(info.pNext);
+        if (openPbr != nullptr && (openPbr->flags & REMIXAPI_OPEN_PBR_FLAG_COAT) != 0 && openPbr->coatWeightTexture != 0) {
+          preload.coatWeightTexture = textureHashPath(openPbr->coatWeightTexture);
+        }
+        return preload;
       }
       if (auto extTranslucent = pnext::find<remixapi_MaterialInfoTranslucentEXT>(&info)) {
         return PreloadSource {
@@ -764,6 +778,7 @@ namespace {
           preloadTexture(preload.subsurfaceSingleScatteringAlbedoTexture),
           preloadTexture(preload.subsurfaceRadiusTexture),
           TextureRef(),
+          preloadTexture(preload.coatWeightTexture),
           src.getAnisotropyConstant(),
           src.getEmissiveIntensity(),
           src.getAlbedoConstant(),
@@ -816,7 +831,22 @@ namespace {
           src.getDielectricSpecular(),
           src.getDielectricSpecularDirectOnly(),
           src.getSpecularOcclusionConstant(),
-          src.getSpecularOcclusionStrength()
+          src.getSpecularOcclusionStrength(),
+          src.getBsdfModel(),
+          src.getSpecularWeight(),
+          src.getSpecularColor(),
+          src.getSpecularIor(),
+          src.getDiffuseRoughness(),
+          src.getCoatColor(),
+          src.getCoatIor(),
+          src.getCoatDarkening(),
+          src.getCoatWeightTextureChannel(),
+          src.getCoatRoughnessRampMin(),
+          src.getCoatRoughnessRampMax(),
+          src.getFuzzWeight(),
+          src.getFuzzColor(),
+          src.getFuzzRoughness(),
+          src.getThinFilmIor()
         };
         if (src.getLayers().isSet()) {
           OpaqueMaterialLayers layers = src.getLayers();
@@ -940,6 +970,12 @@ namespace {
           dxvk::remix_material::findDielectricSpecular(info.pNext);
         const remixapi_MaterialInfoSpecularOcclusionEXT* extSpecularOcclusion =
           dxvk::remix_material::findSpecularOcclusion(info.pNext);
+        // OpenPBR inputs (remixapi_MaterialInfoOpenPbrEXT); a field group without its flag keeps the defaults.
+        const remixapi_MaterialInfoOpenPbrEXT* extOpenPbr = dxvk::remix_material::findOpenPbr(info.pNext);
+        const uint32_t openPbrFlags = extOpenPbr != nullptr ? extOpenPbr->flags : 0u;
+        const bool openPbrSpecular = (openPbrFlags & REMIXAPI_OPEN_PBR_FLAG_SPECULAR) != 0;
+        const bool openPbrCoat = (openPbrFlags & REMIXAPI_OPEN_PBR_FLAG_COAT) != 0;
+        const bool openPbrFuzz = (openPbrFlags & REMIXAPI_OPEN_PBR_FLAG_FUZZ) != 0;
         Vector3 albedoTint = extAlbedoTint ? tovec3(extAlbedoTint->albedoTint) : Vector3{ 1.f, 1.f, 1.f };
         if (mappingTint != nullptr) {
           albedoTint.x *= mappingTint[0];
@@ -961,6 +997,7 @@ namespace {
           {},
           {},
           {},
+          {}, // CoatWeightTexture
           extOpaque->anisotropy,
           info.emissiveIntensity,
           tovec3(extOpaque->albedoConstant),
@@ -1024,6 +1061,22 @@ namespace {
           // Specular occlusion. 0 in the struct means 1, so a zero-initialized struct has no effect.
           extSpecularOcclusion && extSpecularOcclusion->occlusionConstant > 0.f ? extSpecularOcclusion->occlusionConstant : 1.f,
           extSpecularOcclusion && extSpecularOcclusion->strength > 0.f ? extSpecularOcclusion->strength : 1.f,
+          // OpenPBR inputs (remixapi_MaterialInfoOpenPbrEXT). Without the struct or a group's flag, the defaults.
+          (openPbrFlags & REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF) != 0 ? 1 : 0, // BsdfModel
+          openPbrSpecular ? extOpenPbr->specularWeight : 1.f, // SpecularWeight
+          openPbrSpecular ? tovec3(extOpenPbr->specularColor) : Vector3{ 1.f, 1.f, 1.f }, // SpecularColor
+          openPbrSpecular ? extOpenPbr->specularIor : 1.5f, // SpecularIor
+          extOpenPbr != nullptr ? extOpenPbr->diffuseRoughness : 0.f, // DiffuseRoughness
+          openPbrCoat ? tovec3(extOpenPbr->coatColor) : Vector3{ 1.f, 1.f, 1.f }, // CoatColor
+          openPbrCoat && extOpenPbr->coatIor > 0.f ? extOpenPbr->coatIor : 1.5f, // CoatIor
+          openPbrCoat ? extOpenPbr->coatDarkening : 0.f, // CoatDarkening
+          openPbrCoat ? int(std::min(extOpenPbr->coatWeightTextureChannel, 3u)) : 0, // CoatWeightTextureChannel
+          openPbrCoat ? extOpenPbr->coatRoughnessRampMin : 0.f, // CoatRoughnessRampMin
+          openPbrCoat ? extOpenPbr->coatRoughnessRampMax : 0.f, // CoatRoughnessRampMax
+          openPbrFuzz ? extOpenPbr->fuzzWeight : 0.f, // FuzzWeight
+          openPbrFuzz ? tovec3(extOpenPbr->fuzzColor) : Vector3{ 1.f, 1.f, 1.f }, // FuzzColor
+          openPbrFuzz ? extOpenPbr->fuzzRoughness : 0.5f, // FuzzRoughness
+          extOpenPbr != nullptr && extOpenPbr->thinFilmIor > 0.f ? extOpenPbr->thinFilmIor : 1.5f, // ThinFilmIor
         };
         const OpaqueMaterialLayers layers = toOpaqueMaterialLayers(
           pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info), pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info),
@@ -1786,6 +1839,11 @@ namespace {
     if (const remixapi_MaterialInfoSpecularOcclusionEXT* occlusion = dxvk::remix_material::findSpecularOcclusion(info.pNext)) {
       pod(occlusion->sType);
       bytes(&occlusion->bodySize, sizeof(*occlusion) - offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize));
+    }
+
+    if (const remixapi_MaterialInfoOpenPbrEXT* openPbr = dxvk::remix_material::findOpenPbr(info.pNext)) {
+      pod(openPbr->sType);
+      bytes(&openPbr->bodySize, sizeof(*openPbr) - offsetof(remixapi_MaterialInfoOpenPbrEXT, bodySize));
     }
 
     if (const remixapi_AssetKeyEXT* assetKey = findAssetKey(info.pNext)) {

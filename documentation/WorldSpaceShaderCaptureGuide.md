@@ -35,7 +35,17 @@ All controls are in the developer menu, **Game Setup → Step 2: Parameter Tunin
 
 ## When auto-detection is not enough
 
-- **Manual camera constants.** With `autoDetect` off, set the constant names under **Camera and Transform Constants**. The names are the ones in each vertex shader's constant table. The `[WorldSpaceCapture] vertex shader` log lines list each shader's matrices with their registers. For an engine that sends a world-to-view matrix and a projection to some shaders and only object-to-view or view-space bones plus the projection to others, naming the view and the projection is enough: shaders with the projection but without the view are placed through the main camera's view-to-world matrix.
+- **Manual camera constants.** With `autoDetect` off, set the constant names under **Camera and Transform Constants**, or in the game's `rtx.conf`. The names are the ones in each vertex shader's constant table. The `[WorldSpaceCapture] vertex shader` log lines list each shader's matrices with their registers. Detection decides by what a matrix does, never by its name (the rules are in [WorldSpaceShaderCapture.md](WorldSpaceShaderCapture.md)), so naming the constants is the way to override a wrong pick. For an engine with a separate view and projection (the names here are examples):
+
+  ```
+  rtx.worldSpaceCapture.enable = True
+  rtx.worldSpaceCapture.autoDetect = False
+  rtx.worldSpaceCapture.worldToViewConstant = g_mView
+  rtx.worldSpaceCapture.viewToProjectionConstant = g_mProj
+  rtx.worldSpaceCapture.cameraConstants = g_mView, g_mProj
+  ```
+
+  For an engine with one combined camera constant, set `worldToProjectionConstant` and list it in `cameraConstants`; a combined object-to-projection constant that each object sets for itself goes in `sharedCameraConstants`. For an engine that sends a world-to-view matrix and a projection to some shaders and only object-to-view or view-space bones plus the projection to others, naming the view and the projection is enough: shaders with the projection but without the view are placed through the main camera's view-to-world matrix.
 - **Materials.** The **Shader Materials** section picks the samplers for albedo, normal, gloss and emissive maps when the automatic sampler roles are wrong. `rtx.useVertexCapturedTexcoords` and `rtx.worldSpaceCapture.captureVertexColor` keep the vertex shader's UVs and color; check both in a playable scene, since vertex color can hold baked lighting.
 - **Effects and passes.** **Draw Selection** decides which draws are ray traced: repeated lighting passes, draws without a plan or an albedo texture, and blended effects.
 - **Lights and emission.** See [ShaderLightingTools.md](ShaderLightingTools.md).
@@ -46,5 +56,6 @@ All controls are in the developer menu, **Game Setup → Step 2: Parameter Tunin
 - Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster.
 - Engines that subtract the camera position before the vertex shader give camera-relative positions. Orientation and placement work, but world lighting is not stable while the camera moves.
 - Pixel shader translation covers recognized products and sampler roles only.
-- Instanced draws stay raster.
+- Instanced draws (stream frequency instancing) stay raster. The log names each such shader once.
+- Geometry placed in view space by the game, such as bones already moved into view space, gets a new identity in every frame the camera moves, so it is rebuilt each frame instead of reused.
 - Software and mixed vertex processing devices are not captured.

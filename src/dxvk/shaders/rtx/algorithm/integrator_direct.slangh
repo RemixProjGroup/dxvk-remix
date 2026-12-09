@@ -567,7 +567,8 @@ void sampleIndirectRayForFirstBounce(
   if (polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
   {
     // Note: Opacity on opaque objects treated as a specular lobe as it should be filtered like a reflection (not blurred).
-    firstSampledLobeIsSpecular = firstRayPathSampledLobe != opaqueLobeTypeDiffuseReflection;
+    // The OpenPBR fuzz lobe counts as diffuse (it goes to the diffuse signal).
+    firstSampledLobeIsSpecular = opaqueLobeTypeIsNotDiffuseReflection(firstRayPathSampledLobe);
   }
 
   // Apply Russian Roulette prior to checking this ray path being valid to integrate

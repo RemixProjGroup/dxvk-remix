@@ -234,6 +234,15 @@ namespace dxvk {
     {"smoothnormalstextures","Smooth Normals (optional)", &RtxOptions::smoothNormalsTexturesObject()}
   };
 
+  RemixGui::ComboWithKey<EnergyConservingBsdfMode> energyConservingBsdfModeCombo {
+    "Energy-Conserving BSDF",
+    RemixGui::ComboWithKey<EnergyConservingBsdfMode>::ComboEntries { {
+        {EnergyConservingBsdfMode::Legacy, "Legacy"},
+        {EnergyConservingBsdfMode::OptIn, "Opt-in Materials Only"},
+        {EnergyConservingBsdfMode::All, "All Opaque Materials"}
+    } }
+  };
+
   RemixGui::ComboWithKey<RenderPassGBufferRaytraceMode> renderPassGBufferRaytraceModeCombo {
     "GBuffer Raytracing Mode",
     RemixGui::ComboWithKey<RenderPassGBufferRaytraceMode>::ComboEntries { {
@@ -5218,6 +5227,13 @@ namespace dxvk {
         ImGui::Indent();
         RemixGui::SliderFloat("Specular Occlusion Strength", &SpecularOcclusionOptions::strengthObject(), 0.0f, 1.0f, "%.2f");
         RemixGui::Combo("Specular Occlusion Estimator", &SpecularOcclusionOptions::estimatorObject(), "Cone-Cone\0Lagarde\0");
+        ImGui::Unindent();
+      }
+      energyConservingBsdfModeCombo.getKey(&EnergyConservingBsdfOptions::modeObject());
+      if (EnergyConservingBsdfOptions::mode() != EnergyConservingBsdfMode::Legacy) {
+        ImGui::Indent();
+        RemixGui::SliderFloat("Energy-Conserving BSDF Diffuse Roughness", &EnergyConservingBsdfOptions::diffuseRoughnessScaleObject(), 0.0f, 1.0f, "%.2f");
+        RemixGui::Checkbox("OpenPBR Coat Split PSR", &EnergyConservingBsdfOptions::enableSplitCoatPsrObject());
         ImGui::Unindent();
       }
       ImGui::Unindent();

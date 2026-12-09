@@ -21,6 +21,7 @@
 */
 #pragma once
 
+#include <atomic>
 #include <vector>
 #include <windows.h>
 
@@ -242,8 +243,18 @@ namespace dxvk {
       return getShaderVariant<T>(T::getStage(), T::getStaticCodeSize(), T::getStaticCodeData(), T::getName());
     }
 
+    // Swaps every variant that has a twin with this suffix (a //!twin line, shader_twins.h) for the twin in
+    // getShaderVariant, until the next call. nullptr binds the variants themselves. RtxContext sets it once per frame,
+    // before the first pass, from RtFrameFeatures::bsdfLayers.
+    void setTwinSuffix(const char* suffix);
+
     template<typename T>
     Rc<DxvkShader> getShaderVariant(VkShaderStageFlagBits stage, size_t codeSize, const uint32_t* staticCode, const char* name) {
+      const char* twinSuffix = m_twinSuffix.load(std::memory_order_relaxed);
+      if (twinSuffix != nullptr) {
+        findTwin(twinSuffix, name, codeSize, staticCode);
+      }
+
       std::string shaderName = name;
       
       m_shaderMapLock.lock();
@@ -384,6 +395,11 @@ namespace dxvk {
 
     std::unordered_map<std::string, ShaderInfo> m_shaderMap;
     dxvk::mutex m_shaderMapLock;
+
+    // See setTwinSuffix. Read by the threads that prewarm pipelines too.
+    std::atomic<const char*> m_twinSuffix { nullptr };
+    // Replaces name, codeSize and staticCode with those of the variant's twin for the suffix, if it has one.
+    static void findTwin(const char* suffix, const char*& name, size_t& codeSize, const uint32_t*& staticCode);
 
     // Runtime Shader Recompilation State
 

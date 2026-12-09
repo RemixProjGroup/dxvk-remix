@@ -2590,6 +2590,7 @@ namespace dxvk {
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceThicknessTexture().isImageEmpty()       ? 0u : (1u << 9);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().isImageEmpty() ? 0u : (1u << 10);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceRadiusTexture().isImageEmpty()          ? 0u : (1u << 11);
+      texturePresenceMask |= opaqueMaterialData.getCoatWeightTexture().isImageEmpty()                ? 0u : (1u << 12);
       preCreationHash = XXH64(&texturePresenceMask, sizeof(texturePresenceMask), preCreationHash);
 
       // Folding in the sRGB-linearization toggle makes a runtime change of rtx.linearizeSrgbTextures rebuild the
@@ -2611,6 +2612,9 @@ namespace dxvk {
       // And the specular occlusion toggle (rtx.specularOcclusion.enable), which decides whether the entry carries it.
       const uint32_t specularOcclusionToggle = SpecularOcclusionOptions::enable() ? 1u : 0u;
       preCreationHash = XXH64(&specularOcclusionToggle, sizeof(specularOcclusionToggle), preCreationHash);
+      // And the energy-conserving BSDF mode, which decides whether the entry carries the OpenPBR inputs.
+      const uint32_t energyConservingBsdfMode = uint32_t(EnergyConservingBsdfOptions::mode());
+      preCreationHash = XXH64(&energyConservingBsdfMode, sizeof(energyConservingBsdfMode), preCreationHash);
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
@@ -2767,8 +2771,8 @@ namespace dxvk {
         && (albedoTint.x != 1.f || albedoTint.y != 1.f || albedoTint.z != 1.f);
 
       // Per-material dielectric F0 (remixapi_MaterialInfoDielectricSpecularEXT), carried by the extension's BSDF entry.
-      const Vector3 dielectricSpecular = opaqueMaterialData.getDielectricSpecular();
-      const bool hasDielectricSpecular = RtxOptions::HostImport::enableMaterialDielectricSpecular()
+      Vector3 dielectricSpecular = opaqueMaterialData.getDielectricSpecular();
+      bool hasDielectricSpecular = RtxOptions::HostImport::enableMaterialDielectricSpecular()
         && (dielectricSpecular.x > 0.f || dielectricSpecular.y > 0.f || dielectricSpecular.z > 0.f);
       const bool dielectricSpecularDirectOnly = hasDielectricSpecular
         && RtxOptions::HostImport::enableDielectricSpecularDirectOnly()
@@ -2780,6 +2784,57 @@ namespace dxvk {
       const float specularOcclusionStrength = opaqueMaterialData.getSpecularOcclusionStrength();
       const bool hasSpecularOcclusion = SpecularOcclusionOptions::enable()
         && specularOcclusionConstant < 1.f && specularOcclusionStrength > 0.f;
+
+      // OpenPBR inputs (the USD inputs on AperturePBR_Opacity), carried by the BSDF entry only where the
+      // energy-conserving BSDF shades the material: an opted-in material (bsdf_model 1) with the mode "Opt-in materials
+      // only", or a material with any OpenPBR input with the mode "All opaque materials". In Legacy mode nothing is
+      // written, so the legacy BSDF never sees them. See documentation/EnergyConservingBsdf.md.
+      const EnergyConservingBsdfMode bsdfMode = EnergyConservingBsdfOptions::mode();
+      const float specularWeight = opaqueMaterialData.getSpecularWeight();
+      const Vector3 specularColor = opaqueMaterialData.getSpecularColor();
+      const float specularIor = opaqueMaterialData.getSpecularIor();
+      const float diffuseRoughness = opaqueMaterialData.getDiffuseRoughness();
+      const bool openPbrSpecular = specularWeight != 1.f || specularIor != 1.5f ||
+        specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f;
+      const bool optsIn = opaqueMaterialData.getBsdfModel() == 1;
+      // The OpenPBR fuzz (fuzz_weight above 0), carried by the BSDF entry where the energy-conserving BSDF shades the
+      // material. With the mode "All opaque materials" a fuzz alone makes the material OpenPBR.
+      const float fuzzWeight = opaqueMaterialData.getFuzzWeight();
+      // An authored thin-film IOR (thin_film_ior), only for a material with a thin film. With the mode "All opaque
+      // materials" it makes the material OpenPBR, as the fuzz does.
+      const bool authoredThinFilmIor = opaqueMaterialData.getEnableThinFilm() && opaqueMaterialData.getThinFilmIor() != 1.5f;
+      const bool hasOpenPbr =
+        (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn) ||
+        (bsdfMode == EnergyConservingBsdfMode::All &&
+         (optsIn || openPbrSpecular || diffuseRoughness > 0.f || fuzzWeight > 0.f || authoredThinFilmIor));
+      const bool hasOpenPbrFuzz = hasOpenPbr && fuzzWeight > 0.f;
+      const bool hasOpenPbrThinFilmIor = hasOpenPbr && authoredThinFilmIor;
+      // The F82-tint metal Fresnel (documentation/EnergyConservingBsdf.md, "Metal tint (F82)"): OpenPBR applies
+      // specular_color to the metal part too, so a material with a non-white specular_color that can have a metal texel
+      // (a metallic constant above 0, a metallic texture, spec/gloss metalness or a metallic masked layer) gets it. There
+      // is no global option: like the coat and the fuzz, it is opted in per material. A tinted dielectric gets no metal
+      // tint, so it does not carry the per-pixel metalness it would never use. rtx.opaqueMaterial.metallicBias, a
+      // debugging option, is not taken into account.
+      const bool canBeMetal = metallicConstant > 0.f || metallicTextureIndex != kSurfaceMaterialInvalidTextureIndex ||
+        (RtxOptions::enableSpecularMetal() && opaqueMaterialData.getSpecularMetalStrength() > 0.f) ||
+        (opaqueMaterialData.getLayers().hasMaskedLayer() && opaqueMaterialData.getLayers().layerMetallic > 0.f);
+      const bool hasOpenPbrMetalTint = hasOpenPbr && canBeMetal &&
+        (specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f);
+      if (hasOpenPbr) {
+        m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
+      }
+      if (hasOpenPbr && openPbrSpecular) {
+        // F0 = specular_weight * specular_color * F0(specular_ior). A per-material dielectric F0
+        // (remixapi_MaterialInfoDielectricSpecularEXT) stands in for F0(specular_ior), so weight and colour scale it and
+        // the IOR applies only to materials without one.
+        const float iorRatio = (specularIor - 1.f) / (specularIor + 1.f);
+        const Vector3 baseF0 = hasDielectricSpecular ? dielectricSpecular : Vector3(iorRatio * iorRatio);
+        dielectricSpecular = Vector3(
+          std::clamp(specularWeight * specularColor.x * baseF0.x, 0.f, 1.f),
+          std::clamp(specularWeight * specularColor.y * baseF0.y, 0.f, 1.f),
+          std::clamp(specularWeight * specularColor.z * baseF0.z, 0.f, 1.f));
+        hasDielectricSpecular = true;
+      }
 
       // The layers (remixapi_MaterialInfoOpaqueDetailLayersEXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
       // remixapi_MaterialInfoOpaqueClearCoatEXT), carried by the surface material extension entry.
@@ -2834,6 +2889,7 @@ namespace dxvk {
 
         if (layers.hasClearCoat()) {
           materialLayers.flags |= SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT;
+          m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
           words[RtSurfaceMaterialLayers::kClearCoat] = uint16_t(
             unorm(layers.clearCoatWeight, 255.0f) | (unorm(layers.clearCoatRoughness, 255.0f) << 8));
         }
@@ -2847,6 +2903,52 @@ namespace dxvk {
           words[RtSurfaceMaterialLayers::kPearlescentExponent] = glm::packHalf1x16(layers.pearlescentExponent);
         }
       }
+
+      // The OpenPBR coat inputs (clear_coat_color, clear_coat_ior, clear_coat_darkening) of a coated material, carried by
+      // the BSDF entry only where the energy-conserving BSDF shades it (the same modes as the OpenPBR inputs above) and
+      // only when one differs from its default: a coat without them gets the defaults in the shader (white, IOR 1.5, no
+      // darkening), so it needs no BSDF entry. See documentation/EnergyConservingBsdf.md, "Coat".
+      const Vector3 coatColor = opaqueMaterialData.getCoatColor();
+      const float coatIor = opaqueMaterialData.getCoatIor();
+      const float coatDarkening = opaqueMaterialData.getCoatDarkening();
+      const bool openPbrShadesCoat = (materialLayers.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0 &&
+        (bsdfMode == EnergyConservingBsdfMode::All || (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn));
+      const bool hasOpenPbrCoat = openPbrShadesCoat &&
+        (coatColor.x != 1.f || coatColor.y != 1.f || coatColor.z != 1.f || coatIor != 1.5f || coatDarkening != 0.f);
+
+      // The coat weight sources (clear_coat_weight_texture and its channel, clear_coat_roughness_ramp_min / _max), also
+      // carried by the BSDF entry only where the energy-conserving BSDF shades the coat. Either one makes the coat weight
+      // vary per pixel, which the G-buffer keeps in the layer images, so they are allocated once such a material exists
+      // (hasCreatedLayerImageMaterial). See documentation/EnergyConservingBsdf.md, "Coat weight sources".
+      uint32_t coatWeightTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+      const uint32_t coatWeightTextureChannel = uint32_t(std::clamp(opaqueMaterialData.getCoatWeightTextureChannel(), 0, 3));
+      const float coatRoughnessRampMin = opaqueMaterialData.getCoatRoughnessRampMin();
+      const float coatRoughnessRampMax = opaqueMaterialData.getCoatRoughnessRampMax();
+      if (openPbrShadesCoat && !RtxOptions::useWhiteMaterialMode()) {
+        trackTexture(opaqueMaterialData.getCoatWeightTexture(), coatWeightTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      }
+      const auto setCoatWeightSources = [&](RtSubsurfaceMaterial& material) {
+        if (!openPbrShadesCoat) {
+          return;
+        }
+        material.setCoatWeightSources(coatWeightTextureIndex, coatWeightTextureChannel, coatRoughnessRampMin, coatRoughnessRampMax);
+        if (material.hasPerPixelCoatWeight()) {
+          m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
+        }
+      };
+      // The metal tint and the thin-film IOR (B words 10-11). The metal tint's metalness is per pixel, kept in the layer
+      // images like a per-pixel coat weight.
+      const auto setMetalTintAndThinFilmIor = [&](RtSubsurfaceMaterial& material) {
+        if (hasOpenPbrMetalTint) {
+          material.setMetalTint(specularColor);
+          if (material.hasMetalTint()) {
+            m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
+          }
+        }
+        if (hasOpenPbrThinFilmIor) {
+          material.setThinFilmIor(opaqueMaterialData.getThinFilmIor());
+        }
+      };
 
       subsurfaceMeasurementDistance = opaqueMaterialData.getSubsurfaceMeasurementDistance() * RtxOptions::SubsurfaceScattering::surfaceThicknessScale();
 
@@ -2895,15 +2997,21 @@ namespace dxvk {
         // rtx.subsurface.transmittanceFollowsAlbedo. Under a diffusion profile the transmittance
         // texture replaces the diffuse lobe, so when it IS the albedo texture it must be read like the albedo: no second
         // gamma decode of an sRGB view, and the albedo tint applied (see subsurfaceMaterialInteractionCreate).
+        // A thin-opaque material's single-scattering albedo texture gets the same flags, which only thin-walled
+        // transmission reads (documentation/FoliageSystem.md, "Thin-walled transmission").
         uint8_t transmittanceFlags = 0;
-        if (isSubsurfaceScatteringDiffusionProfile &&
-            RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() &&
-            subsurfaceTransmittanceTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
-            subsurfaceTransmittanceTextureIndex == albedoOpacityTextureIndex) {
+        const uint32_t followTextureIndex = isSubsurfaceScatteringDiffusionProfile ?
+          subsurfaceTransmittanceTextureIndex :
+          subsurfaceSingleScatteringAlbedoTextureIndex;
+        if (RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() &&
+            followTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
+            followTextureIndex == albedoOpacityTextureIndex) {
           transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT;
-          const DxvkImageView* transmittanceView = opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView();
-          if (RtxOptions::linearizeSrgbTextures() && transmittanceView != nullptr &&
-              TextureUtils::isSRGB(transmittanceView->info().format)) {
+          const DxvkImageView* followView = isSubsurfaceScatteringDiffusionProfile ?
+            opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView() :
+            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().getImageView();
+          if (RtxOptions::linearizeSrgbTextures() && followView != nullptr &&
+              TextureUtils::isSRGB(followView->info().format)) {
             transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB;
           }
         }
@@ -2930,8 +3038,19 @@ namespace dxvk {
         if (hasSpecularOcclusion) {
           subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
         }
+        if (hasOpenPbr) {
+          subsurfaceMaterial.setOpenPbr(diffuseRoughness);
+        }
+        if (hasOpenPbrFuzz) {
+          subsurfaceMaterial.setFuzz(fuzzWeight, opaqueMaterialData.getFuzzColor(), opaqueMaterialData.getFuzzRoughness());
+        }
+        if (hasOpenPbrCoat) {
+          subsurfaceMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
+        }
+        setCoatWeightSources(subsurfaceMaterial);
+        setMetalTintAndThinFilmIor(subsurfaceMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion) {
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
         auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
@@ -2952,6 +3071,17 @@ namespace dxvk {
         if (hasSpecularOcclusion) {
           tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
         }
+        if (hasOpenPbr) {
+          tintOnlyMaterial.setOpenPbr(diffuseRoughness);
+        }
+        if (hasOpenPbrFuzz) {
+          tintOnlyMaterial.setFuzz(fuzzWeight, opaqueMaterialData.getFuzzColor(), opaqueMaterialData.getFuzzRoughness());
+        }
+        if (hasOpenPbrCoat) {
+          tintOnlyMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
+        }
+        setCoatWeightSources(tintOnlyMaterial);
+        setMetalTintAndThinFilmIor(tintOnlyMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 

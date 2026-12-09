@@ -35,6 +35,24 @@ If the entry point already has a complex variant matrix (many axes), adding one 
 
 For the full variant system syntax and C++ integration pattern, see `src/dxvk/shaders/rtx/README.md`.
 
+## Twins: one variant axis for a scene feature
+
+A feature that only some scenes use can give the default kernels a **twin** instead of a new axis:
+
+```slang
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_nee_* !integrate_nee_nrc*
+```
+
+Each named variant (fnmatch patterns allowed; a name starting with `!` drops the variants it matches from those named before it) keeps its name and gets `OPAQUE_MATERIAL_BSDF_LAYERS=0`, so it compiles the feature out. Its twin `<name>_layers` keeps the original defines, with the feature in. The build lists every twin in `shader_twins.h` (`SHADER_TWIN(suffix, base, twin)`), and `ShaderManager::setTwinSuffix("layers")` makes every `getShaderVariant` for a base name return the twin. No call site changes. Kernels without a twin always carry the feature, so the rendering matches between the two. Use it when the feature's code is large and few scenes need it. A pass whose bindings differ with the feature can keep one shader class: it declares and binds the union, and the base compiles the extra declarations out (unused bindings in the layout are fine), as demodulation and the passes that read the layer images do.
+
+A twin is built like any other variant: it has its own `.spv`, its own symbol in `rtx_shaders_data.obj` and its own header. Its cache key is its own compile command, which lacks the define its base gets, so a twin and its base never share a cache entry.
+
+### The `layers` twins
+
+`OPAQUE_MATERIAL_BSDF_LAYERS` (default 1, `shared_constants.h`) holds the BSDF layer code: the clear coat ([ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)) and the per-material OpenPBR inputs of the energy-conserving BSDF ([EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)). `RtxContext` sets the twin suffix once per frame, after `computeFrameFeatures`, from `RtFrameFeatures::bsdfLayers()`. That is the scene bit `kSceneBsdfLayers`, which `SceneManager` sets for good once it creates a material with layers: a clear coat, or OpenPBR inputs the mode lets the new BSDF shade (`hasCreatedBsdfLayersMaterial`). A frame without such a material runs the bases. From the first frame with one, every twinned pass runs its twin, so all passes of a frame agree on which pixels have layers.
+
+Only the kernels the default settings bind have a twin: the direct integrator (the Full, sun, no-SSS and split shade kernels), the SHaRC update kernels of the default deferred flush, the ray query SHaRC query kernels and the SHaRC closest hit kernels, NEE, ReSTIR GI final shading, the three RTXDI passes, the slim and compact PSR G-buffer kernels and the PSR prepare pass (which loads the coat words of coated pixels), the SHaRC miss kernels, the slim decal prepare kernels, ReSTIR GI temporal and spatial reuse, the light BVH selection, the NEE cache update, the RTXDI gradients and demodulation (whose twin adds the coat to the specular albedo guide and binds the material buffers, which the base declares out). NRC, OMM 2-state foliage, inline-flush SHaRC, the non-SHaRC indirect ray tracing kernels, the full (non-slim) G-buffer kernels and the debug kernels have no twin and always carry the layer code. Kernels that read no material (the volumetric passes, the split-trace direct kernel) compile the same with and without it, so they need no twin. The first frame with a layered material compiles the twins it binds.
+
 ## Slim variant tables
 
 The RayQuery G-buffer picks a slim kernel per frame from the table in `src/dxvk/rtx_render/rtx_pathtracer_gbuffer_variants.h`. A feature that changes the G-buffer's feature set (the `gbuffer_rayquery` features axis) or its mode key must either add slim entries for the new combinations or add a case to `kGbufferExpectedFull` with a one-line reason. Otherwise frames with that feature run the Full kernels without saying so.

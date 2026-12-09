@@ -516,6 +516,7 @@ namespace dxvk {
       createTextureRef(ReplacementMaterialTextureType::Metallic),
       createTextureRef(ReplacementMaterialTextureType::Emissive),
       TextureRef(), TextureRef(), TextureRef(), TextureRef(), TextureRef(), // SSS textures
+      TextureRef(), // CoatWeightTexture
       Material::Properties::roughnessAnisotropy(),
       Material::Properties::emissiveIntensity(),
       Vector3(1, 1, 1), // AlbedoConstant - unused since the AlbedoOpacity texture must be always present for baking
@@ -569,7 +570,22 @@ namespace dxvk {
       Vector3(0.f), // DielectricSpecular: the standard F0
       false, // DielectricSpecularDirectOnly
       1.f, // SpecularOcclusionConstant: none
-      1.f // SpecularOcclusionStrength
+      1.f, // SpecularOcclusionStrength
+      0, // BsdfModel: the global mode decides
+      1.f, // SpecularWeight
+      Vector3(1.f), // SpecularColor
+      1.5f, // SpecularIor: F0 0.04
+      0.f, // DiffuseRoughness: Lambert
+      Vector3(1.f), // CoatColor
+      1.5f, // CoatIor
+      0.f, // CoatDarkening
+      0, // CoatWeightTextureChannel
+      0.f, // CoatRoughnessRampMin: no ramp
+      0.f, // CoatRoughnessRampMax
+      0.f, // FuzzWeight: no fuzz
+      Vector3(1.f), // FuzzColor
+      0.5f, // FuzzRoughness
+      1.5f // ThinFilmIor
     ));
 
     m_hasInitializedMaterialDataThisFrame = true;

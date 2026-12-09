@@ -332,6 +332,24 @@
 #define DEBUG_VIEW_HAZE_ENVELOPE 935
 #define DEBUG_VIEW_HAZE_PROFILE 936
 #define DEBUG_VIEW_HAZE_FULL_IDENTITY 937
+// BSDF furnace (bsdf_furnace.slangh): test opaque materials under a uniform white environment, integrated with the
+// material functions. R = sampled lobes, G = evaluated BSDF over its PDF. Layout in documentation/EnergyConservingBsdf.md.
+#define DEBUG_VIEW_BSDF_FURNACE 917
+// The same materials under a white OpenPBR coat (weight 1, IOR 1.6, darkening 1, roughness by row).
+#define DEBUG_VIEW_BSDF_FURNACE_COAT 918
+// The same with a white OpenPBR fuzz over every test material, and with both the coat and the fuzz (bsdf_furnace.slangh).
+#define DEBUG_VIEW_BSDF_FURNACE_FUZZ 919
+#define DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ 920
+// The same with an OpenPBR thin film on every test material, thickness by row (bsdf_furnace.slangh).
+#define DEBUG_VIEW_BSDF_FURNACE_THIN_FILM 922
+// The same with F82-tinted metals (metalness 1), and B = the reflectance the energy table predicts (bsdf_furnace.slangh).
+#define DEBUG_VIEW_BSDF_FURNACE_METAL_TINT 923
+// Thin-walled transmission (bsdf_furnace.slangh): white bases that transmit a share by row, lit from both sides, with
+// rows under a coat, a fuzz or both. B = the closed-form value where there is one.
+#define DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED 924
+// The primary albedo and specular albedo guides as demodulation leaves them (after the OpenPBR layer guides are
+// written back), which composite and DLSS-RR read; debug view 23 shows the G-buffer albedo before that.
+#define DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO 921
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,

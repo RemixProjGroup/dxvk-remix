@@ -50,6 +50,52 @@ NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based heig
 - API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
 - Commits: the NUMOS bump and the haze v3 commits of this change.
 - Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+### Remix API 1.12: OpenPBR material parameters
+A host can now opt a material in to the energy-conserving BSDF and give it the OpenPBR inputs through the API, as USD materials can with the `AperturePBR_Opacity` inputs: `remixapi_MaterialInfoOpenPbrEXT` (flat struct, `0x4E56100A`, revision 1) carries the opt-in flag, the diffuse roughness, the specular weight, colour (which also tints metals at grazing angles, the F82 tint) and IOR, the coat's colour, IOR, darkening, weight texture and roughness ramp, the fuzz, and the thin-film IOR. The coat weight and roughness stay in `remixapi_MaterialInfoOpaqueClearCoatEXT`, which is unchanged. Field groups are read only with their flag, so a zero-initialised struct with the opt-in flag is a plain opt-in. Nothing existing changes: no struct, field, slot or sType is changed or removed, and a 1.11 caller gets the same behaviour. `0x4E561005` stays reserved for the deferred layered materials.
+- API: `remixapi_MaterialInfoOpenPbrEXT` (`0x4E56100A`, revision 1), version 1.12.0. No interface slot. The bridge forwards it as a flat struct.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md) ("OpenPBR material parameters (1.12)"), [RemixApi-Migration.md](RemixApi-Migration.md), [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Energy-conserving BSDF: split coat PSR
+Coated pixels where only one specular lobe is a mirror (a mirror coat over a rough or diffuse base, or a rough coat over a base mirror) can take reflection PSR: the mirror lobe leaves as a PSR ray whose surface is the primary surface, and the first hit with its other lobes stays as a secondary surface, one of the two integrated per frame. Wet surfaces, lacquer over wood and clear coat over rough paint get the mirror quality of PSR instead of none, and the energy matches PSR off. Pixels whose mirror lobe carries less than a quarter of the light are not split. The code is in the `layers` kernels only, so the default kernels are unchanged; the option costs one 8-byte-per-pixel image while it is on.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` (default off; preset-independent, since it changes what a material looks like rather than trading quality for speed).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md) ("Split coat PSR")
+
+### Energy-conserving BSDF: thin-walled diffuse transmission for leaves
+Thin-opaque materials (`remixapi_MaterialInfoOpaqueSubsurfaceEXT` with no diffusion profile) at a measurement distance of 0.05 or less now get OpenPBR's thin-walled diffuse transmission wherever the energy-conserving BSDF shades them: the base diffuse energy is split between reflection and transmission by a share, light sampling and indirect rays see the same lobe, the transmission is scaled by what the specular lobe leaves and passes the coat and the fuzz on both faces, and such surfaces cast cutout shadows. Before, the two estimators disagreed (indirect rays halved the reflection and transmitted the albedo, light sampling saw the full reflection and almost no transmission), so sun through a leaf was nearly absent. The single-scattering albedo is the transmission colour and is multiplied by its texture; when that texture is the albedo texture it is read like the albedo (`rtx.subsurface.transmittanceFollowsAlbedo`). Outside Legacy, the first thin-opaque material selects the `layers` kernels. Legacy shading and the Hanrahan model above 0.05 are unchanged. New furnace debug view 924 checks the energy; `scripts/verify_thin_transmission.py` checks the formulas on the CPU.
+- Options: none added; `rtx.subsurface.transmittanceFollowsAlbedo` also covers the thin-opaque single-scattering albedo texture under the energy-conserving BSDF.
+- Commits: the commit that adds this entry.
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md) ("Thin-walled transmission"), [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md) ("Furnace debug view")
+
+### Energy-conserving BSDF: F82-tint metal Fresnel and authored thin-film IOR
+Metals shaded by the energy-conserving BSDF now take OpenPBR's `specular_color` as the tint of their Fresnel (Hoffman's F82-tint model), so gold, copper and brass get their coloured grazing reflection, with the energy compensation, lobe probabilities, light weights, reflection PSR and the denoiser guide following the tinted Fresnel. It is opt-in per material, like the coat and the fuzz: a material with a non-white `specular_color` that can have a metal texel gets it; there is no global switch. A white tint is Schlick's Fresnel exactly. The new USD input `thin_film_ior` (default 1.5, hashed only when set) sets the OpenPBR thin film's IOR. The per-pixel metalness travels in the third channel of the layer images, which grow from RG8 to RGBA8 and are allocated once a metal-tinted material or a per-pixel coat weight exists. Kernels without the layer code are unchanged. Debug view 923 (BSDF Furnace, metal tint) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), "Metal tint (F82)", "Thin film"
+
+### Energy-conserving BSDF: OpenPBR thin film, and its energy fix
+Where the energy-conserving BSDF shades a thin-film material, the film is now an Airy sum integrated over the spectrum as Belcour and Barla do (the CIE matching functions' Gaussian fits in linear sRGB; IOR 1.5 or the authored `thin_film_ior`, base IOR per channel from F0, the coat as the medium above it, with the light refracted by the coat) instead of the legacy film, and the energy terms use the film's reflectance: before, they used the Schlick F0 while the lobe used the film, so a white dielectric with a film reflected more than 1. Legacy mode and non-OpenPBR materials in Opt-in keep the legacy film. The film is in the `layers` kernels only; a thin-film material selects them outside Legacy, so the default kernels stay identical. Debug view 922 (BSDF Furnace, thin film) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Energy-conserving BSDF: OpenPBR fuzz
+Where the energy-conserving BSDF shades a material, it can now have OpenPBR's fuzz: a sheen layer of fibres over the coat and the base, for cloth, velvet and dust (Zeltner, Burley and Chiang 2022, with MaterialX's fits). Everything under the fuzz gets what it lets through, so a white fuzz over a white base still reflects 1. It is opt-in per material, like the coat; there is no global switch. Materials without a fuzz keep their keys, and the default kernels do not change.
+- USD inputs `fuzz_weight`, `fuzz_color`, `fuzz_roughness` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. Under "All opaque materials" a fuzz alone makes a material OpenPBR.
+- The fuzz goes to the diffuse signal. The `layers` twin of demodulation writes a diffuse albedo guide that includes the fuzz back to the albedo image (composite and DLSS-RR read it), and the specular albedo guide includes the fuzz's transmission.
+- Debug views 919 and 920 (furnace with a fuzz, and with coat and fuzz) and 921 (the primary albedo guide after demodulation).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#fuzz), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
+### Energy-conserving BSDF: OpenPBR coat
+Where the energy-conserving BSDF shades a material with a clear coat, the coat is now OpenPBR's coat: a lobe of its own layered by albedo scaling, which tints, roughens, darkens and rescales the base under it and takes part in light selection, NEE caching and reflection PSR. The legacy BSDF keeps the existing clear coat. Materials without a coat keep their keys, and the default kernels do not change.
+- USD inputs `clear_coat_color`, `clear_coat_ior`, `clear_coat_darkening` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. `clear_coat_weight` and `clear_coat_roughness` (from #62) drive both coats.
+- Debug view 918, the coat's furnace test.
+- The PSR prepare pass now has a `layers` twin.
+- More `layers` twins for kernels the default settings bind and that shade or weigh materials: the SHaRC miss kernels, the slim decal prepare kernels, ReSTIR GI temporal and spatial reuse, the light BVH selection, the NEE cache update and the RTXDI gradients. Without them these kernels carried the coat code in every scene; their bases are now 0 to 4 percent smaller than before the coat. See [ShaderVariants.md](ShaderVariants.md#twins-one-variant-axis-for-a-scene-feature).
+- Coat weight sources, under the energy-conserving BSDF only: USD inputs `clear_coat_weight_texture` with `clear_coat_weight_texture_channel` (a texture channel multiplies the coat weight) and `clear_coat_roughness_ramp_min` / `_max` (the coat fades out over a range of base roughness); hashed only when set, declared in the MDL. The G-buffer keeps the per-pixel coat weight in two RG8 layer images, allocated only once a material uses these inputs. See [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat-weight-sources).
+- The specular albedo guide of demodulation includes the OpenPBR coat (`base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat`), so a mirror coat is not divided by the base's small specular albedo. Demodulation gets a `layers` twin for it; the base kernel is unchanged.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat), [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
 
 ## 2026-12-08
 
@@ -62,6 +108,27 @@ A draw that sampled a texture used as a render target crashed the renderer when 
 In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
 - Options: none.
 - Commits: the commit that adds this entry.
+### Energy-conserving BSDF: per-material opt-in and OpenPBR base inputs
+A material can now opt in to the energy-conserving BSDF and carry OpenPBR inputs: with the new mode "Opt-in materials only" it is shaded by the new BSDF while its neighbours stay legacy. Its `specular_weight`, `specular_color` and `specular_ior` become its dielectric F0 and `base_diffuse_roughness` its EON diffuse roughness, only where the new BSDF shades it; the legacy BSDF ignores them, and materials without them keep their keys and look. The opt-in code is in the `layers` kernels, so scenes without such materials run the kernels they ran before.
+- USD inputs `bsdf_model`, `specular_weight`, `specular_color`, `specular_ior`, `base_diffuse_roughness` on `AperturePBR_Opacity` (also declared in its MDL); other runtimes ignore them. The Remix API struct follows in a later change.
+- Options: `rtx.opaqueMaterial.energyConservingBsdf.mode` 1 (Opt-in materials only). Changing the mode now rebuilds the materials and re-translates every draw, so instances the Remix API retains pick it up.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
+### Energy-conserving opaque BSDF
+The legacy opaque BSDF loses the light that scatters more than once between microfacets (a white rough metal keeps 31 to 64 percent) and its diffuse lobe ignores the material's real F0, so a white non-metal can reflect more light than it receives. A new mode compensates the specular lobe for multiple scattering (Turquin 2019) and couples an energy-preserving Oren-Nayar diffuse (EON, the base diffuse of OpenPBR 1.1) to the specular energy, from a 32 x 32 table baked into the shaders, so a white material reflects exactly 1. It uses the same material data and needs no new binding. Legacy, the default, renders as before.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.mode` (0: Legacy, the default; 2: all opaque materials; 1 is kept for a per-material opt-in) and `rtx.opaqueMaterial.energyConservingBsdf.diffuseRoughnessScale` (0, Lambert).
+- Debug view 917 (BSDF furnace) measures the BSDF in the engine. It has a kernel of its own, `integrate_direct_furnace_rayquery`, so the other kernels carry no furnace code.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Shader twins; the clear coat moves behind the `layers` twins
+A `//!twin` line in a shader file builds each named variant twice: the variant itself with a feature compiled out, and `<name>_layers` with it in. `ShaderManager::setTwinSuffix` swaps every lookup of a base name to its twin, so no call site changes. The first user is the clear coat (`remixapi_MaterialInfoOpaqueClearCoatEXT`): its code now sits behind `OPAQUE_MATERIAL_BSDF_LAYERS` in the kernels the default settings bind, and the `layers` twins are bound from the first frame on which a material with a clear coat exists (sticky). Scenes without a clear coat run kernels without its code; scenes with one render as before.
+- Kernels: 582 to 673 (91 twins). Each twin's SPIR-V is byte-identical to the kernel of the same name before this change, and so is every kernel without a twin (491). The 91 base kernels lose the coat code (1.9 percent less SPIR-V).
+- Build: d3d9.dll 270.0 MB to 326.7 MB; cold shader compile (12 jobs, shader cache off) 218 s to 248 s (+14 percent).
+- The first frame with a coated material compiles the twins it binds, as for any variant seen for the first time.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md), "Twins"; [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
 
 ### D3D9 shader lab
 `tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.

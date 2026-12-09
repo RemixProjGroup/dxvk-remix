@@ -1181,7 +1181,9 @@ namespace dxvk {
         "Diffusion profile subsurface scattering: when a material's subsurface transmittance texture is its albedo "
         "texture, reads it the same way as the albedo. It skips the software gamma decode on sRGB textures (see "
         "rtx.linearizeSrgbTextures) and applies the material's albedo tint (remixapi_MaterialInfoOpaqueAlbedoTintEXT). "
-        "Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost.");
+        "Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost. "
+        "Thin-walled transmission of the energy-conserving BSDF reads a thin-opaque material's single-scattering "
+        "albedo texture the same way when it is the albedo texture.");
     };
 
     // Alpha Test/Blend Options

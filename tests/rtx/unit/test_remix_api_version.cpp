@@ -99,6 +99,8 @@ namespace {
                  "1.10 appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 11, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
                  "1.11 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 12, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.12 appends no slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");

@@ -687,6 +687,81 @@ typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   - `rtx.specularOcclusion.enable` forces the grazing rule on for every
     material, not only those with the struct.
 
+### OpenPBR material parameters (1.12)
+
+```c
+#define REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF 1u
+#define REMIXAPI_OPEN_PBR_FLAG_SPECULAR     2u
+#define REMIXAPI_OPEN_PBR_FLAG_COAT         4u
+#define REMIXAPI_OPEN_PBR_FLAG_FUZZ         8u
+
+typedef struct remixapi_MaterialInfoOpenPbrEXT {
+  remixapi_StructType sType;   // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT
+  void*               pNext;
+  uint32_t            bodySize; // 104
+  uint32_t            revision; // 1
+  uint32_t            flags;    // REMIXAPI_OPEN_PBR_FLAG_*
+  float               diffuseRoughness;          // [0, 1]; 0 = Lambert
+  float               specularWeight;            // FLAG_SPECULAR; [0, 1]
+  remixapi_Float3D    specularColor;             // FLAG_SPECULAR; linear RGB
+  float               specularIor;               // FLAG_SPECULAR; [1, 3]
+  remixapi_Float3D    coatColor;                 // FLAG_COAT; linear RGB
+  float               coatIor;                   // FLAG_COAT; [1, 3], 0 = 1.5
+  float               coatDarkening;             // FLAG_COAT; [0, 1]
+  uint64_t            coatWeightTexture;         // FLAG_COAT; API texture hash, 0 = none
+  uint32_t            coatWeightTextureChannel;  // FLAG_COAT; 0 R, 1 G, 2 B, 3 A
+  float               coatRoughnessRampMin;      // FLAG_COAT; [0, 1]
+  float               coatRoughnessRampMax;      // FLAG_COAT; [0, 1]; min >= max: no ramp
+  float               fuzzWeight;                // FLAG_FUZZ; [0, 1]
+  remixapi_Float3D    fuzzColor;                 // FLAG_FUZZ; linear RGB
+  float               fuzzRoughness;             // FLAG_FUZZ; [0, 1]
+  float               thinFilmIor;               // [1, 3], 0 = 1.5
+  uint32_t            reserved;                  // 0
+} remixapi_MaterialInfoOpenPbrEXT;
+```
+
+- Chained to an opaque material (`remixapi_MaterialInfoOpaqueEXT`). The OpenPBR
+  Surface inputs of the energy-conserving BSDF
+  (`rtx.opaqueMaterial.energyConservingBsdf.mode`,
+  `documentation/EnergyConservingBsdf.md`). They are the same inputs as the USD
+  inputs of `AperturePBR_Opacity` (`bsdf_model`, `specular_*`,
+  `base_diffuse_roughness`, `clear_coat_color`, `clear_coat_ior`,
+  `clear_coat_darkening`, `clear_coat_weight_texture*`,
+  `clear_coat_roughness_ramp_*`, `fuzz_*`, `thin_film_ior`).
+- `REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF` opts the material in: with the mode
+  "Opt-in materials only" it is shaded by the energy-conserving BSDF, and
+  materials without the flag stay legacy. The other fields apply only where
+  that BSDF shades the material (an opted-in material, or any opaque material
+  with the mode "All opaque materials"). The legacy BSDF ignores the struct.
+- A field group is read only when its flag is set, otherwise the defaults
+  apply (specular 1, white, 1.5; coat white, 1.5, 0, no texture, no ramp; fuzz
+  0, white, 0.5). `diffuseRoughness` and `thinFilmIor` are always read. A
+  zero-initialised struct with only `FLAG_USE_NEW_BSDF` is a plain opt-in.
+- Specular: the dielectric F0 becomes `specularWeight * specularColor *
+  ((specularIor - 1) / (specularIor + 1))^2`. On a material that can be metal
+  (a metallic constant above 0, a metallic texture, or spec/gloss metalness), a
+  `specularColor` other than white also tints the Fresnel of its metal texels
+  toward grazing angles (OpenPBR's F82 tint).
+- Coat: the coat itself, its weight and roughness, comes from
+  `remixapi_MaterialInfoOpaqueClearCoatEXT`; chain both for an OpenPBR coat.
+  The coat fields here add its colour, IOR, darkening and where it is: the
+  coat weight is `clearCoatWeight` times a channel of `coatWeightTexture` (a
+  texture created with `CreateTexture`, named by hash) times a ramp over the
+  base perceptual roughness. Without the clear coat struct they change
+  nothing.
+- Fuzz: a sheen layer over the coat and the base, for cloth, velvet and dust.
+- `thinFilmIor`: the IOR of the material's thin film
+  (`remixapi_MaterialInfoOpaqueEXT::thinFilmThickness_hasvalue`).
+- 8-bit precision for every value except the IORs' ranges and the texture.
+- `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...)` reports
+  revision 1. A flat struct; the bridge carries it as bytes. A runtime that
+  does not know it ignores it, so a host can chain it unconditionally.
+- The values fold into the material's content hash only when they differ from
+  the defaults, so the keys of materials without it are unchanged.
+- `rtx.apiRecord` does not record it.
+- Setup, every input with its USD name, and a C example:
+  [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
+
 ## Meshes
 
 ### `CreateMesh` / `CreateMeshBatched` / `DestroyMesh`
