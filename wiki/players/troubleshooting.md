@@ -59,6 +59,15 @@ If the problem stays, report it with the log and a screenshot.
 
 Press **Alt+Delete** to show or hide it.
 
+## A 32-bit game is blurry or the wrong size with display scaling
+
+!!! info "On `dev`, not in a release yet"
+
+With Windows display scaling above 100%, the bridge now makes the game DPI aware as soon as it loads, so the window
+and the image use the display's real pixels. If a game's own dialogs or launcher look wrong after this, set
+`client.enableDpiAwareness = False` in `.trex/bridge.conf` to leave DPI awareness to the game, as before. A game that
+loads `d3d9.dll` only after it has created its window is not changed.
+
 ## Alt-tab
 
 Alt-tab back into a fullscreen 32-bit game no longer shows a garbage frame, and a second game window no longer breaks
