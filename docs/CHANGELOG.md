@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: crash in D3D9 games after switching away from the game
+A draw that sampled a texture used as a render target crashed the renderer when that texture had no image, as while the device is lost after the game loses focus. Such textures are now skipped when checking for ray traced render targets.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Specular occlusion (Remix API 1.11)
 A path tracer traces the mesh and cannot see the relief a normal map stands for, so rough ground such as wood chips or packed dirt kept reflecting the sky at shallow angles where that relief would block most of it. A host can now give an opaque material an occlusion value with `remixapi_MaterialInfoSpecularOcclusionEXT` (or the USD inputs `specular_occlusion_constant` and `specular_occlusion_strength`), and the runtime multiplies the material's F0 by a cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016) that grows toward grazing angles and on smoother surfaces; the grazing reflectance follows. Every path sees the same reflectance, so RTXDI, ReSTIR GI and the denoiser guides need no change. The occluded energy is lost. Lagarde and de Rousiers 2014 is selectable as a second estimator. Materials without an occlusion value, and the option off, render as before, and changing the option at runtime re-translates every draw, so retained API instances pick it up.
 - API: `remixapi_MaterialInfoSpecularOcclusionEXT` (`0x4E561009`, revision 1). No interface slot. The bridge forwards it as a flat struct.
