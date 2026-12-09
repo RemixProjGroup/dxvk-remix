@@ -37,7 +37,9 @@
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/notice.h>
 #include <pxr/usd/usd/attribute.h>
+#include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/sdf/path.h>
+#include <pxr/usd/sdf/primSpec.h>
 #include <pxr/usd/sdf/types.h>
 #include <pxr/base/tf/weakBase.h>
 #include <pxr/base/tf/notice.h>
@@ -894,6 +896,41 @@ static void testBareRootNodeResyncTriggersFullRebuild() {
   Logger::info("testBareRootNodeResyncTriggersFullRebuild passed");
 }
 
+// ─── Test: a resync of "/" (e.g. a sublayer added or removed) forces a full rebuild ──
+// The absolute root's GetPrimPath() is empty, so this case must be tested on the path itself.
+static void testAbsoluteRootResyncTriggersFullRebuild() {
+  auto stage = pxr::UsdStage::CreateInMemory("test.usda");
+  stage->DefinePrim(pxr::SdfPath("/RootNode/meshes/mesh_DEADBEEF01234567"));
+
+  ChangeCapture cap;
+  pxr::TfNotice::Register(pxr::TfWeakPtr<ChangeCapture>(&cap),
+                           &ChangeCapture::OnObjectsChanged, stage);
+  cap.reset();
+
+  classifyChangedPath(pxr::SdfPath::AbsoluteRootPath(), /*isResync=*/true, stage, cap.replacements,
+                      cap.dirtyMeshHashes, cap.dirtyMatHashes, cap.dirtyLightHashes,
+                      cap.rebuildAllMeshes, cap.rebuildAllMats, cap.rebuildAllLights);
+
+  if (!(cap.rebuildAllMeshes && cap.rebuildAllMats && cap.rebuildAllLights)) {
+    throw DxvkError("a resync of \"/\" should force a full rebuild of all sections");
+  }
+
+  // The same through USD: a sublayer is added.
+  cap.reset();
+  pxr::SdfLayerRefPtr sublayer = pxr::SdfLayer::CreateAnonymous("sublayer.usda");
+  // USD treats adding an empty sublayer as an insignificant change and resyncs nothing, so the sublayer has a prim.
+  pxr::SdfCreatePrimInLayer(sublayer, pxr::SdfPath("/RootNode/meshes/mesh_0123456789ABCDEF"));
+  stage->GetRootLayer()->InsertSubLayerPath(sublayer->GetIdentifier());
+
+  // USD may resync "/" or only the prims the sublayer adds. Either one must rebuild the new mesh.
+  const bool fullRebuild = cap.rebuildAllMeshes && cap.rebuildAllMats && cap.rebuildAllLights;
+  if (!fullRebuild && cap.dirtyMeshHashes.count(0x0123456789ABCDEFull) == 0) {
+    throw DxvkError("adding a sublayer should rebuild the meshes it adds");
+  }
+
+  Logger::info("testAbsoluteRootResyncTriggersFullRebuild passed");
+}
+
 // ─── Test: a resync entirely outside /RootNode is ignored, not a full rebuild ─
 static void testUnrelatedResyncOutsideRootNodeIsIgnored() {
   auto stage = pxr::UsdStage::CreateInMemory("test.usda");
@@ -1241,6 +1278,7 @@ int main() {
     dxvk::testRootNodeResyncTriggersFullRebuild();
     dxvk::testDeleteMatPrimDirtiesHash();
     dxvk::testBareRootNodeResyncTriggersFullRebuild();
+    dxvk::testAbsoluteRootResyncTriggersFullRebuild();
     dxvk::testUnrelatedResyncOutsideRootNodeIsIgnored();
     dxvk::testPathOutsideKnownSectionsIsIgnored();
     dxvk::testUnrecognizedPrimNameIsIgnored();

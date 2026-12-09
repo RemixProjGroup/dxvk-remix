@@ -30,6 +30,9 @@ Entry format:
 
 ## 2026-12-08
 
+### Hot reload: a sublayer added or removed rebuilds the whole mod
+A resync of the stage root `/`, which USD reports when a sublayer is added or removed, did not force the full rebuild of meshes, materials and lights that hot reload intends for it, because the root's prim path is empty and never matched. The check now tests the path itself.
+
 ### Linux build: the tools from PATH, one shader pass, a checked Wine prefix
 `scripts/build-linux.sh` builds the shaders in their own ninja run first, as `build.ps1` does, so a new or removed shader variant reaches `d3d9.dll` in one build, and installs with `--no-rebuild`, so the always-stale shader step no longer runs a second time during install. The wrappers in `scripts-common/xwin` run the first `clang-cl`, `lld-link` and `llvm-rc` on `PATH` instead of `/usr/bin`, so a toolchain elsewhere (for example `/usr/lib/llvm-19/bin` on `PATH`) works. Creating the Wine prefix checks for `wineboot` and `wineserver` and stops with a message when it fails, instead of exiting silently.
 

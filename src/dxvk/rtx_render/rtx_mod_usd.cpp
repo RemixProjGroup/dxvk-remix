@@ -491,8 +491,9 @@ void classifyChangedPath(const pxr::SdfPath& path, bool isResync, const pxr::Usd
 
   // "/" or "/RootNode" itself resyncing means the mod's whole tree was just added,
   // removed, or otherwise restructured (e.g. a sublayer add/remove) - unattributable to
-  // any one section, so treat it as touching everything.
-  if (isResync && (primPath == pxr::SdfPath::AbsoluteRootPath() || primPath == kRootNode)) {
+  // any one section, so treat it as touching everything. The absolute root's prim path is
+  // empty, so "/" is tested on the path itself.
+  if (isResync && (path.IsAbsoluteRootPath() || primPath == kRootNode)) {
     rebuildAllMeshes = rebuildAllMats = rebuildAllLights = true;
     return;
   }
