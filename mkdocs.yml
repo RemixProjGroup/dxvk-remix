@@ -153,6 +153,7 @@ nav:
           - Clear coat: documentation/ClearCoatMaterial.md
           - Texture transforms: documentation/TextureTransforms.md
           - Secondary texture coordinates: documentation/SecondaryTexcoordLayers.md
+          - Material data layout (API): documentation/SurfaceMaterialExtension.md
       - Lights:
           - modders/lights.md
           - Light gobos (setup): docs/LightGobos.md
