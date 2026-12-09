@@ -1340,7 +1340,7 @@ namespace dxvk {
       }
       const auto& infos = numos::settingInfos();
       for (size_t i = 0; i < infos.size(); ++i) {
-        if (p.set[i] && !curatedKeys()[i]) {
+        if ((p.set[i] && !curatedKeys()[i]) || p.v3Set[i]) {
           width = std::max(width, ImGui::CalcTextSize(otherLabel(infos[i]).c_str()).x);
         }
       }
@@ -1577,6 +1577,29 @@ namespace dxvk {
       ImGui::PopID();
     }
 
+    // One table row of a v3 override: a setting the preset sets only while Haze Mode is not Legacy.
+    void v3Row(NumosWeather::Preset& p, size_t i) {
+      const numos::SettingInfo& info = numos::settingInfos()[i];
+      ImGui::TableNextRow();
+      ImGui::PushID(info.key.c_str());
+      ImGui::TableSetColumnIndex(0);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(otherLabel(info).c_str());
+      RemixGui::SetTooltipToLastWidgetOnHover(info.key.c_str());
+      ImGui::TableSetColumnIndex(1);
+      ImGui::SetNextItemWidth(presetValueWidth());
+      if (editPresetValue(info, *p.v3Values, "##v3value")) {
+        p.dirty = true;
+      }
+      ImGui::TableSetColumnIndex(2);
+      if (ImGui::SmallButton("x")) {
+        p.v3Set[i] = false;
+        p.dirty = true;
+      }
+      RemixGui::SetTooltipToLastWidgetOnHover("Remove this v3 override. Under v3 the preset then shows its own value.");
+      ImGui::PopID();
+    }
+
     // A searchable list of every setting the preset does not override, by section. A click adds the override.
     void addSettingPopup(NumosWeather& weather, NumosWeather::Preset& p, PresetWindow& window) {
       if (!ImGui::BeginPopup("AddSettingPopup")) {
@@ -1714,20 +1737,35 @@ namespace dxvk {
       }
 
       size_t others = 0;
+      size_t v3Keys = 0;
       for (size_t i = 0; i < infos.size(); ++i) {
         others += p.set[i] && !curatedKeys()[i];
+        v3Keys += p.v3Set[i];
       }
-      if (others == 0) {
-        return;
-      }
-      const std::string title = "Other settings (" + std::to_string(others) + ")###Other settings";
-      if (ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen) && beginSettingTable("Other settings", labelWidth)) {
-        for (size_t i = 0; i < infos.size(); ++i) {
-          if (p.set[i] && !curatedKeys()[i]) {
-            otherRow(weather, p, i);
+      if (others > 0) {
+        const std::string title = "Other settings (" + std::to_string(others) + ")###Other settings";
+        if (ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen) && beginSettingTable("Other settings", labelWidth)) {
+          for (size_t i = 0; i < infos.size(); ++i) {
+            if (p.set[i] && !curatedKeys()[i]) {
+              otherRow(weather, p, i);
+            }
           }
+          ImGui::EndTable();
         }
-        ImGui::EndTable();
+      }
+      if (v3Keys > 0) {
+        const std::string title = "Haze v3 overrides (" + std::to_string(v3Keys) + ")###Haze v3 overrides";
+        const bool open = ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        RemixGui::SetTooltipToLastWidgetOnHover("Settings the preset applies over the rows above only while Haze Mode is v3 or Reference "
+                                                "(v3. lines in the preset file). Legacy haze ignores them.");
+        if (open && beginSettingTable("Haze v3 overrides", labelWidth)) {
+          for (size_t i = 0; i < infos.size(); ++i) {
+            if (p.v3Set[i]) {
+              v3Row(p, i);
+            }
+          }
+          ImGui::EndTable();
+        }
       }
     }
 

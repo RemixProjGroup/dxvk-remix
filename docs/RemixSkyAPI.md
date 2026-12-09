@@ -80,6 +80,11 @@ rtx.atmosphere.lightningStrikesPerMinute = 10
 Any `rtx.atmosphere.*` key may appear (weather fields and others: the sun, cloud colour, a dust layer). While
 it shows, exactly those keys override the user's settings. A number or a colour written `x<value>` is a
 multiplier on the user's own value (`x0.75, 0.9, 0.6` per channel), so the preset follows the user's tuning.
+A key written `v3.rtx.atmosphere.<name> = <value>` applies over the preset's own keys only while
+`rtx.atmosphere.hazeMode` is not Legacy, so one preset can move its fog to the v3 haze (for example cloud layer 2
+off and rolling fog on) and keep its legacy look. These take absolute values only. Under v3 a `key=base` entry
+from `__sky.settings` leaves such a key alone, and tuning under v3 stores such a key back into the v3 lines. The
+editor lists them under Haze v3 overrides.
 `weather.enabled = false` keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
 PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.
