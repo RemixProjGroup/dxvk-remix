@@ -706,6 +706,8 @@ def parse_rtx_options(files, sym):
         "description": description,
         "file": rel,
         "line": line,
+        "flagsExpr": rec.get("flags") or fields.get("flags") or "",
+        "hasOnChange": bool(fields.get("onChangeCallback")),
       })
   return options
 
@@ -724,7 +726,7 @@ def parse_numos_options():
     args, _ = scan_call(text, m.end())
     if len(args) != 8:
       raise GenError("%s:%d: NUMOS setting with %d arguments" % (rel, line, len(args)))
-    ctype, _, value, key, mn, mx, _, desc = args
+    ctype, _, value, key, mn, mx, flags, desc = args
     key = parse_string_concat(key)
     description = parse_string_concat(desc) or ""
     keys = [key] if not m.group(1) else ["rtx.atmosphere.moon%d.%s" % (i, key) for i in range(NUMOS_MAX_MOONS)]
@@ -739,6 +741,8 @@ def parse_numos_options():
         "description": description,
         "file": rel,
         "line": line,
+        "numosFlagsExpr": flags,
+        "hasOnChange": False,
       })
   return options
 

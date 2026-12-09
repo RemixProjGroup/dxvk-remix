@@ -1,0 +1,19 @@
+// The game values (SetGameValue keys) the runtime reads, for the Remix Logic catalogue.
+// It mirrors the Convention namespaces table in docs/RemixApi.md. scripts/gen_logic_catalogue.py --check and
+// test_graph_option_write_policy check that every key in that table is listed here.
+//
+// X(key, type, meaning, reader, enabledBy): a key ending in '*' is a pattern. type is number, bool or text.
+// enabledBy is the option that turns the reader on, or empty when the reader always runs.
+
+X("__sky.lightningStrike", "text", "Each new value is one lightning strike: \"<n>\" or \"<n> <x> <y> <z>\" in render space.", "NUMOS clouds", "rtx.atmosphere.lightningEnable")
+X("__sky.lightningFromGame", "bool", "\"1\" stops the automatic lightning strikes, so the sky flashes only when the game does.", "NUMOS clouds", "rtx.atmosphere.lightningEnable")
+X("__sky.settings", "text", "The game's live sky settings: \"key=value;key=value\" with NUMOS setting names.", "NUMOS weather", "rtx.weather.gameSky")
+X("__sky.exposureBias", "number", "Exposure bias in stops, added to the tone mapper's.", "Tone mapping", "rtx.weather.gameSky")
+X("__mcrtx.world_origin.x", "number", "X of the render origin the host submits the scene relative to.", "Camera origin", "rtx.worldOrigin.enable")
+X("__mcrtx.world_origin.y", "number", "Y of the render origin the host submits the scene relative to.", "Camera origin", "rtx.worldOrigin.enable")
+X("__mcrtx.world_origin.z", "number", "Z of the render origin the host submits the scene relative to.", "Camera origin", "rtx.worldOrigin.enable")
+X("__grade.saturation", "number", "Saturation of the game's colour grade.", "Game grade", "rtx.tonemap.gameGrade")
+X("__grade.contrast", "number", "Contrast of the game's colour grade.", "Game grade", "rtx.tonemap.gameGrade")
+X("__grade.brightness", "number", "Brightness of the game's colour grade.", "Game grade", "rtx.tonemap.gameGrade")
+X("__grade.tint", "text", "Tint of the game's colour grade: \"<r> <g> <b> <amount>\".", "Game grade", "rtx.tonemap.gameGrade")
+X("*", "number", "Any key a RemixFx effect binds a parameter to with param.<id>.gameValue.", "RemixFx effects", "")

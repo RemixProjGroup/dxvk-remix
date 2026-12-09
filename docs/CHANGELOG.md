@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix Logic: the catalogue
+The runtime writes `remix-logic-catalogue.json`: every graph component, every RTX option with the class of write a graph may make to it, and the game values the runtime reads, so a graph editor can offer options and keys by name instead of free text. The golden copy is `src/ogn/remix-logic-catalogue.json`; `scripts/gen_logic_catalogue.py` regenerates it without a build and `test_graph_documentation` compares it.
+- Options: none. `RTX_GRAPH_WRITE_OGN_SCHEMA=1` also writes the catalogue, to `RTX_GRAPH_CATALOGUE_PATH` (default `rtx-remix/remix-logic-catalogue.json`).
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#the-catalogue)
+
 ### Hot reload: a sublayer added or removed rebuilds the whole mod
 A resync of the stage root `/`, which USD reports when a sublayer is added or removed, did not force the full rebuild of meshes, materials and lights that hot reload intends for it, because the root's prim path is empty and never matched. The check now tests the path itself.
 

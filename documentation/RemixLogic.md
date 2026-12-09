@@ -558,6 +558,47 @@ The Toolkit UI for Components is driven by schema files that are auto generated 
     - In the Toolkit's folder, find `exts\lightspeed.trex.logic.ogn\lightspeed\trex\logic\ogn\ogn\python\nodes\` 
     - Copy/Paste the files in `schemas` into that `nodes` folder. Most of them should overwrite existing files.
 
+# The Catalogue
+
+`src/ogn/remix-logic-catalogue.json` describes, in one JSON document, everything a tool needs to edit graphs for this runtime. It is written by `rtx_graph_catalogue_writer.cpp`.
+
+| Section | Content |
+| :-- | :-- |
+| `meta` | `schemaVersion` (1), the component name prefix, and `features`: which Remix Logic features this runtime has (`optionWrites`, `gameValueWrites`, `globalGraphs`), from `rtx_graph_features.inl`. |
+| `components` | Every registered component's `.ogn` document, unchanged, sorted by full name. |
+| `options` | One object per RTX option, sorted by name: `name`, `type`, `default`, `min`, `max` (text in `.conf` syntax, `null` when unset), `flags`, `hasOnChange`, `environment`, `writeClass`, `blends`, `writeReason` and `description`. |
+| `gameValues` | The `SetGameValue` keys the runtime reads, from `rtx_graph_game_values.inl`: `key` (a key ending in `*` is a pattern), `type` (`number`, `bool` or `text`), `meaning`, `reader` and `enabledBy`, the option that turns the reader on. |
+
+The catalogue lists the options' declared flags. The runtime adds `InvalidatesDrawcallTranslation` to some options while it runs, which can move an option from `blend` or `step` to `costly` but never refuses it.
+
+## Regenerating the Catalogue
+
+- Without a build: `python scripts/gen_logic_catalogue.py`. It reads the options from the source as `scripts/gen_rtx_options_md.py` does and the components from the `.ogn` files, so regenerate those first when a component changes. `--check` fails when the file is out of date, when a deny-list entry matches no option, or when a game value in the [Convention namespaces](../docs/RemixApi.md#convention-namespaces) table is missing from `rtx_graph_game_values.inl`.
+- From the runtime: with `RTX_GRAPH_WRITE_OGN_SCHEMA=1` the runtime also writes the catalogue, to `RTX_GRAPH_CATALOGUE_PATH` (default `rtx-remix/remix-logic-catalogue.json`).
+- `test_graph_documentation` compares the runtime's catalogue with the golden copy.
+
+## Which Options a Graph Can Write
+
+The write class of an option is decided from metadata every option has, by `classifyOptionWrite` in `rtx_graph_option_write_policy.h`. The first matching row wins.
+
+| `writeClass` | Options | What a write does |
+| :-- | :-- | :-- |
+| `refused` | String, hash set, hash vector and key binding options | Nothing. No write component has a socket of these types. |
+| `refused` | Flag `NoSave` | Nothing. A write would land in the Derived layer and outlive the graph. |
+| `refused` | Flag `UserSetting` | Nothing. The player's setting: the user and quality layers outrank graphs anyway. |
+| `refused` | On the deny list, `rtx_graph_option_write_deny.inl` | Nothing. The reason is listed per entry. |
+| `costly` | Has an `onChange` callback or the flag `InvalidatesDrawcallTranslation` | Allowed. Each change runs the callback or retranslates the preserved draw calls, so do not change it every frame. `blends` says whether it blends or steps. |
+| `blend` | Float, float2, float3, float4 | Allowed. The value blends over the layers below by strength. |
+| `step` | Bool, int, int2 | Allowed. The value applies once the strength reaches 0.5. |
+
+### The Deny List
+
+Start-up-only options cannot be told apart by their metadata, so they are the one hand-kept list. It also refuses `rtx.graph.*`, so a graph cannot switch graph evaluation itself. An entry ending in `.` covers every option under that prefix.
+
+The list was built from the code. Every `RTX_OPTION*` declaration was parsed with its flags and type, options that are `NoSave`, `UserSetting` or of a refused type were dropped, and every read of the rest (`name()` and `nameObject()`) was mapped to its enclosing function. Candidates came from three places: descriptions and menu labels that mention a restart, start-up, launch or "read once"; reads inside constructors and `initialize`, `init*` or `create*` functions of device-level objects; and `static` locals or once-latches initialised from an option. Every read of each candidate was then checked by hand, with the callers of its function. An option is on the list only if all its non-menu reads run once per process or device, or if its run-time reads assume an allocation made at start-up and no `onChange` callback rebuilds it. Options that are also read per frame, that an `onChange` callback re-applies, or that take effect late (at the next context re-creation or asset import) are not on the list: a graph write to them works, if sometimes late. The NUMOS settings were not searched, as they are resolved again whenever an option changes.
+
+When you add an option that is read only at start-up, add it to the deny list.
+
 # Graph Execution
 
 Components in a graph are executed in topological order based on their connections. The system:

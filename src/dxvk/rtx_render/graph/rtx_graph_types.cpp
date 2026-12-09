@@ -256,6 +256,22 @@ const RtComponentSpec* getAnyComponentSpecVariant(const RtComponentType& compone
   return variantVec[0];
 }
 
+std::vector<const RtComponentSpec*> getRegisteredComponentSpecs() {
+  std::lock_guard<std::mutex> lock(getComponentSpecMapMutex());
+  std::vector<const RtComponentSpec*> specs;
+  std::unordered_set<std::string> names;
+  for (const auto& [componentType, variantVec] : getComponentSpecMap()) {
+    const RtComponentSpec* spec = variantVec.empty() ? nullptr : variantVec[0];
+    if (spec != nullptr && names.insert(spec->name).second) {
+      specs.push_back(spec);
+    }
+  }
+  std::sort(specs.begin(), specs.end(), [](const RtComponentSpec* a, const RtComponentSpec* b) {
+    return a->name < b->name;
+  });
+  return specs;
+}
+
 bool writeAllOGNSchemas(const char* outputFolderPath) {
   std::lock_guard<std::mutex> lock(getComponentSpecMapMutex());
   const auto& map = getComponentSpecMap();

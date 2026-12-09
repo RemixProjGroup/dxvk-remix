@@ -33,6 +33,8 @@
 
 namespace dxvk {
 
+// Writes one component's OGN schema, the text writeOGNSchema puts in its file.
+void writeOGNSchemaText(std::ostream& outputFile, const RtComponentSpec* spec, const ComponentSpecVariantMap& variants);
 bool writeOGNSchema(const RtComponentSpec* spec, RtComponentType componentType, const ComponentSpecVariantMap& variants, const char* outputFolderPath);
 bool writePythonStub(const RtComponentSpec* spec, RtComponentType componentType, const ComponentSpecVariantMap& variants, const char* outputFolderPath);
 

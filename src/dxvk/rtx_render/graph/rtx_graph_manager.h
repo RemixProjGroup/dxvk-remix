@@ -25,6 +25,7 @@
 #include "dxvk_context.h"
 #include "dxvk_scoped_annotation.h"
 #include "rtx_graph_batch.h"
+#include "rtx_graph_catalogue_writer.h"
 #include "rtx_graph_ogn_writer.h"
 #include "rtx_graph_types.h"
 #include "rtx_render/rtx_asset_replacer.h"
@@ -55,8 +56,13 @@ public:
         if (docsPath.empty()) {
           docsPath = "rtx-remix/docs/";
         }
+        std::string cataloguePath = env::getEnvVar("RTX_GRAPH_CATALOGUE_PATH");
+        if (cataloguePath.empty()) {
+          cataloguePath = "rtx-remix/remix-logic-catalogue.json";
+        }
         writeAllOGNSchemas(schemaPath.c_str());
         writeAllMarkdownDocs(docsPath.c_str());
+        writeLogicCatalogue(cataloguePath.c_str());
       }
     });
   }

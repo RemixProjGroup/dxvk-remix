@@ -200,6 +200,8 @@ namespace dxvk {
     const char* getEnvironmentVariable() const { return m_environment; }
     OptionType getType() const { return m_type; }
     uint32_t getFlags() const { return m_flags.load(std::memory_order_relaxed); }
+    bool hasOnChangeCallback() const { return static_cast<bool>(m_onChangeCallback); }
+    const char* getTypeString() const;
 
     // Tags this option with the active RTX_OPTION_INVALIDATION_SCOPE's flags, if any. Call from
     // every accessor that reads the resolved value (getValue(), containsHash(), etc.) so scope
@@ -304,8 +306,6 @@ namespace dxvk {
 
     // Returns pointer to value in layer, creating a new entry if not found
     std::pair<GenericValue*, bool> getOrCreateGenericValue(const RtxOptionLayer* layer);
-
-    const char* getTypeString() const;
 
     // Returns true if the weaker layers resolve to the same value that the layer contains.
     bool isLayerValueRedundant(const RtxOptionLayer* layer) const;

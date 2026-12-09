@@ -45,9 +45,11 @@ namespace {
   // Shared constants for directory paths
   const std::string kGoldenOgnDir = BUILD_SOURCE_ROOT "src/ogn/lightspeed.trex.logic/";
   const std::string kGoldenMdDir = BUILD_SOURCE_ROOT "documentation/components/";
+  const std::string kGoldenCatalogue = BUILD_SOURCE_ROOT "src/ogn/remix-logic-catalogue.json";
   
   const std::string kModifiedOgnDir = "rtx-remix/schemas/";
   const std::string kModifiedMdDir = "rtx-remix/docs/";
+  const std::string kModifiedCatalogue = "rtx-remix/remix-logic-catalogue.json";
   const std::string kWebBaseDir = "rtx-remix";
 
   // ComparisonFailureError class for explicit error handling
@@ -65,6 +67,7 @@ namespace dxvk {
   using pfnWriteAllOGNSchemas = bool (*)(const char*);
   using pfnWriteAllMarkdownDocs = bool (*)(const char*);
   using pfnGetComponentRegistryCounts = void (*)(size_t*, size_t*);
+  using pfnWriteLogicCatalogue = bool (*)(const char*);
 }
 
 namespace test_graph_documentation_app {
@@ -332,6 +335,11 @@ namespace test_graph_documentation_app {
       throw dxvk::DxvkError("Couldn't load writeAllMarkdownDocs function");
     }
 
+    dxvk::pfnWriteLogicCatalogue fnWriteLogicCatalogue = (dxvk::pfnWriteLogicCatalogue) GetProcAddress(hD3D9, "writeLogicCatalogue");
+    if (fnWriteLogicCatalogue == NULL) {
+      throw dxvk::DxvkError("Couldn't load writeLogicCatalogue function");
+    }
+
     // Create output directories
     std::filesystem::create_directories(kModifiedOgnDir);
     std::filesystem::create_directories(kModifiedMdDir);
@@ -346,6 +354,11 @@ namespace test_graph_documentation_app {
     dxvk::Logger::info("Generating markdown documentation to: " + kModifiedMdDir);
     if (!fnWriteAllMarkdownDocs(kModifiedMdDir.c_str())) {
       throw dxvk::DxvkError("Failed to write markdown documentation");
+    }
+
+    dxvk::Logger::info("Generating the Remix Logic catalogue to: " + kModifiedCatalogue);
+    if (!fnWriteLogicCatalogue(kModifiedCatalogue.c_str())) {
+      throw dxvk::DxvkError("Failed to write the Remix Logic catalogue");
     }
 
     // Create directories for web interface
@@ -363,11 +376,16 @@ namespace test_graph_documentation_app {
     dxvk::Logger::info("=== Comparing Markdown Documentation Files ===");
     bool mdFilesMatch = compareDirectories(kGoldenMdDir, kModifiedMdDir, webGoldenDir, webModifiedDir);
 
+    // Compare the catalogue
+    dxvk::Logger::info("=== Comparing the Remix Logic Catalogue ===");
+    bool catalogueMatches = compareFiles(kGoldenCatalogue, kModifiedCatalogue, webGoldenDir, webModifiedDir);
+
     // Check if any files don't match and throw error after processing all files
-    if (!ognFilesMatch || !mdFilesMatch) {
+    if (!ognFilesMatch || !mdFilesMatch || !catalogueMatches) {
       std::string errorMessage = "File differences detected:";
       if (!ognFilesMatch) errorMessage += " OGN schema files do not match.";
       if (!mdFilesMatch) errorMessage += " Markdown documentation files do not match.";
+      if (!catalogueMatches) errorMessage += " The Remix Logic catalogue does not match (python scripts/gen_logic_catalogue.py regenerates it).";
       throw ComparisonFailureError(std::move(errorMessage));
     }
 
@@ -388,9 +406,11 @@ int main(int n, const char* args[]) {
 #ifdef _WIN32
       dxvk::Logger::err("  xcopy /E /Y " + kModifiedOgnDir + "* " + kGoldenOgnDir);
       dxvk::Logger::err("  xcopy /E /Y " + kModifiedMdDir + "* " + kGoldenMdDir);
+      dxvk::Logger::err("  copy /Y " + kModifiedCatalogue + " " + kGoldenCatalogue);
 #else
       dxvk::Logger::err("  cp -r " + kModifiedOgnDir + "* " + kGoldenOgnDir);
       dxvk::Logger::err("  cp -r " + kModifiedMdDir + "* " + kGoldenMdDir);
+      dxvk::Logger::err("  cp " + kModifiedCatalogue + " " + kGoldenCatalogue);
 #endif
       dxvk::Logger::err("  - Run a Remix application with RTX_GRAPH_WRITE_OGN_SCHEMA=1, and copy the generated files to the source directories.");
     return 1;

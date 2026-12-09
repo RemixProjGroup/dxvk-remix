@@ -473,6 +473,9 @@ const ComponentSpecVariantMap& getAllComponentSpecVariants(const RtComponentType
 // Returns nullptr if component type not found
 const RtComponentSpec* getAnyComponentSpecVariant(const RtComponentType& componentType);
 
+// Returns one spec per registered component, sorted by full name. Old names do not add entries.
+std::vector<const RtComponentSpec*> getRegisteredComponentSpecs();
+
 bool writeAllOGNSchemas(const char* outputFolderPath);
 bool writeAllMarkdownDocs(const char* outputFolderPath);
 
