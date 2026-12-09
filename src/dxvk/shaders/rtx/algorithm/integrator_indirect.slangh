@@ -441,6 +441,7 @@ void integratePathVertex(
                                         /*isPrimaryRay=*/ false,
                                         /*applySkyIndirectScale=*/ pathState.skyGatherEligible,
                                         NUMOS_SKY_DISKS_NONE);
+      skyRadiance = skyProviderHazeSky(skyRadiance, pathState.origin, pathState.direction, 1u);
     }
     else
     {

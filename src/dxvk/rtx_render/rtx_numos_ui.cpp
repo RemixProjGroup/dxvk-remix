@@ -612,6 +612,7 @@ namespace dxvk {
         setting("hazeFogOctaveScatter", "Order Strength", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("hazeFogOctaveExtinction", "Order Fog Depth", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("hazeFogOctaveAnisotropy", "Order Forward Scattering", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("hazeFogDiffusion", "Fog Diffusion", 0.01f, 0.0f, 4.0f, "%.2f");
         setting("fogDropletSizeMicrons", "Fog Droplet Size", 0.1f, 0.0f, 50.0f, "%.1f um");
         if (ImGui::TreeNode("Rolling fog")) {
           setting("hazeRollTurbulence", "Turbulence", 0.01f, 0.0f, 1.0f, "%.2f");
@@ -647,7 +648,7 @@ namespace dxvk {
         ImGui::EndDisabled();
         ImGui::BeginDisabled(intValue("hazeMode") != 2);
         setting("hazeReferenceShadows", "Reference Shadow Rays");
-        setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 16.0f);
+        setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 64.0f);
         setting("hazeReferenceSteps", "Reference March Steps", 1.0f, 4.0f, 256.0f);
         ImGui::EndDisabled();
         {

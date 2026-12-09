@@ -766,7 +766,7 @@ void applyAerialPerspective(
     }
     if (gHazePrimaryLayer && cb.debugViewIdx >= DEBUG_VIEW_HAZE_ENVELOPE && cb.debugViewIdx <= DEBUG_VIEW_HAZE_FULL_IDENTITY)
     {
-      // Step 1.3 checks: grey 0.5 + 5 x the signed relative difference; mid-grey (0.18) patch top left.
+      // Far-field checks: grey 0.5 + 5 x the signed relative difference; mid-grey (0.18) patch top left.
       const vec2 checkUV = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
       float difference = 0.0f;
       bool show = true;
@@ -803,6 +803,33 @@ void applyAerialPerspective(
     cloudOverPixel, radianceOutput);
   radianceOutput /= scale;
 #endif
+}
+
+// The v3 haze along a PSR reflection's reflected segment, in Remix's radiance units: the segment's
+// transmittance, and its in-scatter weighted by the reflected path's throughput.
+struct PsrReflectedHaze
+{
+  vec3 inScatter;
+  vec3 transmittance;
+};
+
+PsrReflectedHaze psrReflectedHazeNone()
+{
+  PsrReflectedHaze r;
+  r.inScatter = vec3(0.0f);
+  r.transmittance = vec3(1.0f);
+  return r;
+}
+
+PsrReflectedHaze psrReflectedHaze(vec3 surfacePosition, vec3 reflectedDirection, float segmentLength, vec3 weight)
+{
+  PsrReflectedHaze r = psrReflectedHazeNone();
+#if COMPOSITE_SKY_PROVIDER
+  r.inScatter = numosHazeSegment(skyArgs, surfacePosition, reflectedDirection, max(segmentLength, 0.0f), 2u,
+                                 /*includeAir=*/ true, r.transmittance)
+              * weight / cb.skyRadianceScale;
+#endif
+  return r;
 }
 
 // The sun and moon disks on a camera ray that left the scene (the geometry resolver traced it without
@@ -1148,6 +1175,9 @@ vec4 compositeResult(
   //   * a path that hit something gets it at its own virtual distance, weighted by its own attenuation;
   //   * everything else gets it at the PSR surface's distance, where the air in front of the pixel ends.
   // The PSR surface distance comes from AtmosphereForeground.w, which the geometry resolver writes.
+  // Under v3 haze a reflected path that hit something takes the haze along its reflected segment
+  // (numosHazeSegment, direction in AtmosphereForeground.rgb) and then the haze in front of the PSR surface.
+  // A reflected path that reached the sky had its segment's haze added where it left the scene.
   const bool psrAerialSurface = kSkyProvider &&
                                 geometryFlags.performedAnyPSR() &&
                                 foreground.w > 0.0f &&
@@ -1168,29 +1198,65 @@ vec4 compositeResult(
     const vec3 primaryWeight = primaryHit ? saturate(primaryAttenuation) : vec3(0.0f);
     const vec3 secondaryWeight = secondaryHit ? saturate(secondaryAttenuation) : vec3(0.0f);
 
-    if (primaryHit) {
+    // With both reflection and transmission the transmission is the primary path and the reflection the secondary.
+    const bool v3Reflection = skyArgs.apHazeMode != kHazeModeLegacy && cb.skyCameraInMedium == 0 &&
+                              geometryFlags.performPSRR && dot(foreground.rgb, foreground.rgb) > 0.25f;
+    const bool primaryReflected = v3Reflection && primaryHit && !geometryFlags.performPSTR;
+    const bool secondaryReflected = v3Reflection && secondaryHit && geometryFlags.performPSTR;
+    PsrReflectedHaze primarySegment = psrReflectedHazeNone();
+    PsrReflectedHaze secondarySegment = psrReflectedHazeNone();
+    if (primaryReflected || secondaryReflected) {
+      const vec3 reflectedDirection = normalize(foreground.rgb);
+      const vec3 surfacePosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * psrSurfaceDistance;
+      if (primaryReflected) {
+        primarySegment = psrReflectedHaze(surfacePosition, reflectedDirection, viewDistance - psrSurfaceDistance, primaryWeight);
+      }
+      if (secondaryReflected) {
+        secondarySegment = psrReflectedHaze(surfacePosition, reflectedDirection, secondaryHitDistance - psrSurfaceDistance,
+                                            secondaryWeight);
+      }
+    }
+
+    if (primaryReflected) {
+      primaryPart = primaryPart * primarySegment.transmittance + primarySegment.inScatter;
+      applyAerialPerspective(pixelCoordinate, false, psrSurfaceDistance, psrSurfaceVolumeAttenuation,
+        primaryWeight, vec4(0.0f), primaryPart);
+    } else if (primaryHit) {
       applyAerialPerspective(pixelCoordinate, false, viewDistance, volumeAttenuation,
         primaryWeight, vec4(0.0f), primaryPart);
     }
-    if (secondaryHit) {
+    if (secondaryReflected) {
+      secondaryPart = secondaryPart * secondarySegment.transmittance + secondarySegment.inScatter;
+      applyAerialPerspective(pixelCoordinate, false, psrSurfaceDistance, psrSurfaceVolumeAttenuation,
+        secondaryWeight, vec4(0.0f), secondaryPart);
+    } else if (secondaryHit) {
       applyAerialPerspective(pixelCoordinate, false, secondaryHitDistance, volumeAttenuation,
         secondaryWeight, vec4(0.0f), secondaryPart);
     }
+    // The haze debug views show the haze in front of the PSR surface.
+    gHazePrimaryLayer = true;
     applyAerialPerspective(pixelCoordinate, false, psrSurfaceDistance, psrSurfaceVolumeAttenuation,
       saturate(vec3(1.0f) - primaryWeight - secondaryWeight), vec4(0.0f), restPart);
+    gHazePrimaryLayer = false;
 
     radianceOutput = primaryPart + secondaryPart + restPart;
 
     if (trackSkyLayer) {
       // The layer so far (no clouds are composited over a PSR pixel; foreground is not split there)
       // is split like the radiance: the whole of it rides in restPart.
-      vec3 primaryLayer = vec3(0.0f);
-      vec3 secondaryLayer = vec3(0.0f);
-      if (primaryHit) {
+      vec3 primaryLayer = primarySegment.inScatter;
+      vec3 secondaryLayer = secondarySegment.inScatter;
+      if (primaryReflected) {
+        applyAerialPerspective(pixelCoordinate, false, psrSurfaceDistance, psrSurfaceVolumeAttenuation,
+          primaryWeight, vec4(0.0f), primaryLayer);
+      } else if (primaryHit) {
         applyAerialPerspective(pixelCoordinate, false, viewDistance, volumeAttenuation,
           primaryWeight, vec4(0.0f), primaryLayer);
       }
-      if (secondaryHit) {
+      if (secondaryReflected) {
+        applyAerialPerspective(pixelCoordinate, false, psrSurfaceDistance, psrSurfaceVolumeAttenuation,
+          secondaryWeight, vec4(0.0f), secondaryLayer);
+      } else if (secondaryHit) {
         applyAerialPerspective(pixelCoordinate, false, secondaryHitDistance, volumeAttenuation,
           secondaryWeight, vec4(0.0f), secondaryLayer);
       }
