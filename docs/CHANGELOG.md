@@ -30,12 +30,6 @@ Entry format:
 
 ## 2026-12-08
 
-### Fix: bridge window sizes under display scaling
-With display scaling, the bridge client made the game process DPI aware only when it started the server, after many games had created their window. A window keeps the awareness its thread had when it was created, so the game's window, and the swap chain the server sizes from it, could take the scaled-down size. The client now makes the process per-monitor DPI aware when it loads, before the game's own code runs, and measures full-screen window placement in physical pixels.
-- Behavior change: with display scaling, a bridge game's window and swap chain size can change. A game that loads `d3d9.dll` after creating its window keeps the old behavior.
-- Options: none added. It follows the existing `client.enableDpiAwareness` (default on). `client.enableDpiAwareness = False` in `bridge.conf` leaves the DPI awareness of the game process to the game and places full-screen windows as before. The server process is per-monitor aware through the runtime's `d3d9.dpiAware` in `dxvk.conf`, which this change does not touch.
-- Commits: the commit that adds this entry.
-
 ### Docs: website and wiki
 A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
 - Options: none.
@@ -123,6 +117,12 @@ The request filter's statistics table lost an entry only when its request passed
 - Options: none (the `rtx.opacityMicromap.buildRequests.maxRequests` description mentions the purge).
 - Measured (a D3D9 game, by vidrug, before and after in different sessions): with the table full after about 86 minutes in a vegetation exterior, micromap coverage 0 % and 55 ms a frame. With the fix the table peaked at 651 of 5000 entries in a 76-minute session that dropped 5943 stale ones, and coverage averaged 98 %.
 - Credit: Anton Putrin (vidrug).
+
+### Fix: bridge window sizes under display scaling
+With display scaling, the bridge client made the game process DPI aware only when it started the server, after many games had created their window. A window keeps the awareness its thread had when it was created, so the game's window, and the swap chain the server sizes from it, could take the scaled-down size. The client now makes the process per-monitor DPI aware when it loads, before the game's own code runs, and measures full-screen window placement in physical pixels.
+- Behavior change: with display scaling, a bridge game's window and swap chain size can change. A game that loads `d3d9.dll` after creating its window keeps the old behavior.
+- Options: none added. It follows the existing `client.enableDpiAwareness` (default on). `client.enableDpiAwareness = False` in `bridge.conf` leaves the DPI awareness of the game process to the game and places full-screen windows as before. The server process is per-monitor aware through the runtime's `d3d9.dpiAware` in `dxvk.conf`, which this change does not touch.
+- Commits: the commit that adds this entry.
 
 ### Fix: the bridge sends every subsurface material field
 The bridge serialized only the first 7 of the 12 fields of `remixapi_MaterialInfoOpaqueSubsurfaceEXT`, leaving out `subsurfaceDiffusionProfile`, `subsurfaceRadius`, `subsurfaceRadiusScale`, `subsurfaceMaxSampleRadius` and `subsurfaceRadiusTexture`. The server deserializes into an uninitialized struct, so those fields reached the runtime as stack garbage: the garbage `subsurfaceRadiusTexture` was read as a texture path, the CS thread threw ("No mapping for the Unicode character exists in the target multi-byte code page") and the game hung. Any 32-bit API host that chained the extension hit it; upstream dxvk-remix has the same serializer. The bridge now sends all five fields and frees the radius texture path, and the bridge's Remix API round-trip test checks them. Client and server ship as a pair, so the wire format change needs nothing else.
