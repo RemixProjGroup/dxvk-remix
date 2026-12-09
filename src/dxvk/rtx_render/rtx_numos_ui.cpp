@@ -616,8 +616,10 @@ namespace dxvk {
         setting("fogDropletSizeMicrons", "Fog Droplet Size", 0.1f, 0.0f, 50.0f, "%.1f um");
         if (ImGui::TreeNode("Rolling fog")) {
           setting("hazeRollTurbulence", "Turbulence", 0.01f, 0.0f, 1.0f, "%.2f");
+          setting("hazeRollWispGaps", "Wisp Gaps", 0.01f, 0.0f, 1.0f, "%.2f");
           setting("hazeRollPatchiness", "Patchiness", 0.01f, 0.0f, 1.0f, "%.2f");
-          setting("hazeRollFeatureMeters", "Feature Size", 0.5f, 1.0f, 1000.0f, "%.0f m");
+          setting("hazeRollFeatureMeters", "Feature Size", 0.5f, 0.0f, 1000.0f, "%.1f m");
+          ImGui::TextDisabled("Feature Size 0 sizes the wisps from the fog's visibility. Other values are at least 1 m.");
           setting("hazeRollWindSpeed", "Wind Speed", 0.05f, 0.0f, 50.0f, "%.1f m/s");
           setting("hazeRollWindDirection", "Wind Direction", 1.0f, -360.0f, 360.0f, "%.0f deg");
           setting("hazeRollFollowCloudWind", "Follow Cloud Wind");
