@@ -86,6 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract; `remix_c.h` and `remixapi_Interface` are unchanged.
 
 ### Fixed
+- 2026-12-08: a cyclic or overlong `pNext` chain no longer hangs the runtime or the bridge
+  client. Every chain walk stops after 64 structs and logs a warning once per walk. A struct past
+  that counts as not chained, and `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`
+  for such a chain. The surface is unchanged.
 - 2026-11-21: the bridge client's `CreateMesh` no longer hangs when
   `remixapi_MeshInfo::pNext` is set. It drops each mesh extension with a warning
   and sends the mesh. The surface is unchanged.

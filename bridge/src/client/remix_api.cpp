@@ -20,6 +20,7 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
 
@@ -27,6 +28,7 @@
 #include "util_bridgecommand.h"
 #include "util_devicecommand.h"
 #include "util_remixapi.h"
+#include "../../../src/util/util_remix_api_discovery.h"
 #include "../../../src/util/util_remix_api_version.h"
 
 using namespace remixapi::util;
@@ -44,6 +46,16 @@ bool isRemixApiVersionCompatible(uint64_t appVersion) {
     REMIXAPI_VERSION_PATCH);
 
   return remixapi_version::isClientVersionCompatible(appVersion, kCompiledVersion);
+}
+
+// Logs that a pNext chain was cut at remixapi_discovery::kMaxChainLength, naming the walk in the message.
+// Each walk passes its own flag, so it logs only the first chain it cuts.
+void warnChainTooLong(std::atomic<bool>& warned, const char* walk) {
+  if (!warned.exchange(true, std::memory_order_relaxed)) {
+    Logger::warn(std::string("[") + walk + "] A pNext chain is longer than " +
+                 std::to_string(remixapi_discovery::kMaxChainLength) +
+                 " structs or is cyclic. The structs past that are not sent.");
+  }
 }
 
 }
@@ -119,7 +131,13 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
     // send(c, Bool::True); -> CONTINUE
     // send(c, Bool::False); -> STOP
     const void* infoItr = info;
+    uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_CreateMaterial");
+        break;
+      }
       infoItr = pNext;
       switch (getSType(pNext)) {
         case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT:
@@ -257,7 +275,13 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
     serializeAndSend<serialize::MeshInfo>(c, *info);
 
     const void* infoItr = info;
+    uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_CreateMesh");
+        break;
+      }
       switch (getSType(pNext)) {
         default:
         {
@@ -301,7 +325,13 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
     // send(c, Bool::True); -> CONTINUE
     // send(c, Bool::False); -> STOP
     const void* infoItr = info;
+    uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_DrawInstance");
+        break;
+      }
       infoItr = pNext;
       switch (getSType(pNext)) {
         case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
@@ -355,7 +385,13 @@ static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, cons
   // send(c, Bool::True); -> CONTINUE
   // send(c, Bool::False); -> STOP
   const void* infoItr = &info;
+  uint32_t walked = 0;
   while (auto* const pNext = getPNext(infoItr)) {
+    if (walked++ == remixapi_discovery::kMaxChainLength) {
+      static std::atomic<bool> s_warned { false };
+      warnChainTooLong(s_warned, "remixapi_Light");
+      break;
+    }
     infoItr = pNext;
     switch (getSType(infoItr)) {
       case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT:

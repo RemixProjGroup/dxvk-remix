@@ -1247,7 +1247,13 @@ namespace {
   // typed pnext lookup (one root type per struct) does not allow.
   const remixapi_AssetKeyEXT* findAssetKey(const void* pNext) {
     struct Header { remixapi_StructType sType; void* pNext; };
-    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr; h = static_cast<const Header*>(h->pNext)) {
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr; h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (walked == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        pnext::warnChainTooLong(s_warned, "findAssetKey");
+        break;
+      }
       if (h->sType == REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) {
         return reinterpret_cast<const remixapi_AssetKeyEXT*>(h);
       }

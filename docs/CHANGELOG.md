@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix API: every pNext walk stops at 64 structs
+A cyclic pNext chain from an API plugin, such as one through a struct whose stack slot was reused while still linked, hung the runtime or the 32-bit bridge client in an endless walk. Every walk now stops after `remixapi_discovery::kMaxChainLength` (64) structs and logs a warning once per walk: `pnext::find`, the asset key lookup, the host texture import lookup in `CreateTexture`, the API recorder's chain, and the bridge client's material, mesh, instance and light chains.
+- A cut chain counts as not containing the struct. `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for one. The recorder still writes the chain terminator, and the bridge client still sends the closing marker, so recordings and bridge messages stay well-formed.
+- Options: none.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Fix: a fallback FSR that cannot start moves on to XeSS, then TAA-U
 The DLSS fallback picks FSR when its DLLs are found, but whether FSR starts is known only once it has tried to create its context. Where that failed (a GPU or driver that FFX rejects), the frame rendered at the output resolution with no upscaler. The runtime now remembers that it, not the user, picked FSR, and if FSR then cannot start, the upscaler moves on to XeSS, then TAA-U, with one log line. An FSR the user picked stays, with a warning in the log.
 - Options: none.
