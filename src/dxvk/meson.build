@@ -636,14 +636,18 @@ rtx_shaders = custom_target(
 )
 
 # NV-DXVK start: NUMOS sky provider (submodules/numos): the CPU library, and its passes built with
-# this tree's slangc and checked against the library's pass table (passes.inc changes whenever a
-# submodule bump changes a shader, which re-runs the build).
+# this tree's slangc and checked against the library's pass table. numos_shaders.py writes a depfile
+# naming every file under NUMOS's shaders/ (the passes and their includes, plus the directories, for
+# added or removed files), so any NUMOS shader edit re-runs the build, not only one that also changes
+# passes.inc. Backends without depfiles (vs) still re-run it on a passes.inc or script change.
 numos_shaders = custom_target(
   'numos_shaders',
   build_by_default: true,
   output: ['_numos_shaders.txt'],
-  depend_files: files('../../submodules/numos/src/generated/passes.inc'),
-  command: [ python_interpreter, numos_shader_script, 'build', numos_root, slang_compiler.full_path(), numos_spirv_dir, '@OUTPUT@' ]
+  depfile: 'numos_shaders.d',
+  depend_files: files('../../submodules/numos/src/generated/passes.inc', '../../scripts-common/numos_shaders.py'),
+  command: [ python_interpreter, numos_shader_script, 'build', numos_root, slang_compiler.full_path(), numos_spirv_dir, '@OUTPUT@',
+             '--depfile', '@DEPFILE@' ]
 )
 
 numos_lib = static_library('numos', files([
