@@ -569,7 +569,12 @@ namespace dxvk {
       Vector3(0.f), // DielectricSpecular: the standard F0
       false, // DielectricSpecularDirectOnly
       1.f, // SpecularOcclusionConstant: none
-      1.f // SpecularOcclusionStrength
+      1.f, // SpecularOcclusionStrength
+      0, // BsdfModel: the global mode decides
+      1.f, // SpecularWeight
+      Vector3(1.f), // SpecularColor
+      1.5f, // SpecularIor: F0 0.04
+      0.f // DiffuseRoughness: Lambert
     ));
 
     m_hasInitializedMaterialDataThisFrame = true;

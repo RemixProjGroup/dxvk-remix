@@ -124,7 +124,16 @@
   /* Specular occlusion (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable): the share of open */ \
   /* directions above the surface (1 = none occluded) and how strongly it applies. 1 and 1 = no occlusion.            */ \
   X(SpecularOcclusionConstant,        specular_occlusion_constant,            float,          0.f,                        1.f,                        1.f) \
-  X(SpecularOcclusionStrength,        specular_occlusion_strength,            float,          0.f,                        1.f,                        1.f)
+  X(SpecularOcclusionStrength,        specular_occlusion_strength,            float,          0.f,                        1.f,                        1.f) \
+  /* OpenPBR inputs (rtx.opaqueMaterial.energyConservingBsdf.mode). BsdfModel 1 opts the material in to the           */ \
+  /* energy-conserving BSDF. The others apply only where that BSDF shades the material: the dielectric F0 becomes    */ \
+  /* specular_weight * specular_color * ((ior - 1) / (ior + 1))^2, and base_diffuse_roughness is the EON diffuse      */ \
+  /* roughness (0 = Lambert). The defaults are the legacy look (F0 0.04).                                             */ \
+  X(BsdfModel,                        bsdf_model,                             int,            0,                          1,                          0) \
+  X(SpecularWeight,                   specular_weight,                        float,          0.f,                        1.f,                        1.f) \
+  X(SpecularColor,                    specular_color,                         Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
+  X(SpecularIor,                      specular_ior,                           float,          1.f,                        3.f,                        1.5f) \
+  X(DiffuseRoughness,                 base_diffuse_roughness,                 float,          0.f,                        1.f,                        0.f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -201,7 +210,9 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
   return name == "TextureScrollRate" || name == "TextureScrollAngle" || name == "TextureScale" ||
          name == "TextureOffset" || name == "TextureRotation" ||
          name == "DielectricSpecular" || name == "DielectricSpecularDirectOnly" ||
-         name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength";
+         name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength" ||
+         name == "BsdfModel" || name == "SpecularWeight" || name == "SpecularColor" || name == "SpecularIor" ||
+         name == "DiffuseRoughness";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \

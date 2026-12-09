@@ -394,6 +394,8 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // The G-buffer has no clear coat values, so they come from the material.
   opaqueSurfaceMaterialInteractionLoadClearCoat(surface.opaqueSurfaceMaterialInteraction, primarySurfaceIndex);
+  // The target function may be approximate: Lambert for OpenPBR materials.
+  surface.opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0;
 #endif
 
   GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixel, SharedFlags);

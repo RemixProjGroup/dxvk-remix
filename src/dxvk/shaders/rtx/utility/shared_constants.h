@@ -54,6 +54,7 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SPECULAR_OCCLUSION_ESTIMATOR_LAGARDE 2
 // Energy-conserving opaque BSDF modes (OpaqueMaterialArgs::energyConservingBsdfMode).
 #define ENERGY_CONSERVING_BSDF_MODE_LEGACY 0
+#define ENERGY_CONSERVING_BSDF_MODE_OPT_IN 1
 #define ENERGY_CONSERVING_BSDF_MODE_ALL 2
 // bits for flags field in OpaqueSurfaceMaterial
 #define OPAQUE_SURFACE_MATERIAL_FLAG_USE_THIN_FILM_LAYER (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(0))
@@ -94,7 +95,10 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // The base reflectivity holds a material F0 that applies to light-source highlights only. Sampled reflections use at
 // most the standard dielectric F0 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY).
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR (1 << 3)
-// Bit 4 is free.
+// The material is shaded by the energy-conserving BSDF with its OpenPBR inputs (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR):
+// it opts in under ENERGY_CONSERVING_BSDF_MODE_OPT_IN, and its base diffuse roughness replaces the derived one.
+// Set only in the layers kernels (OPAQUE_MATERIAL_BSDF_LAYERS).
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR (1 << 4)
 // The interaction has a clear coat (OpaqueSurfaceMaterialInteraction::clearCoatWeight). The G-buffer keeps only this bit,
 // and its decode reads the coat from the surface's material. See documentation/ClearCoatMaterial.md.
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT (1 << 5)
@@ -146,6 +150,11 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable). Word 29 is reserved for its texture.
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION (1 << 11)
 #define SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD 30
+// The opaque material is shaded by the energy-conserving BSDF with its OpenPBR inputs: the low byte of word 31 is its
+// base diffuse roughness (unorm8), and its specular inputs arrive as the dielectric F0 (..._FLAG_DIELECTRIC_SPECULAR).
+// Written only while rtx.opaqueMaterial.energyConservingBsdf.mode lets that BSDF shade the material.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR (1 << 12)
+#define SURFACE_MATERIAL_BSDF_ENTRY_OPEN_PBR_WORD 31
 
 // Note: Bits for flags field in TranslucentSurfaceMaterial and TranslucentSurfaceMaterialInteraction
 // If set, then the texture bound to transmittanceOrDiffuseTextureIndex is an albedo map for the diffuse layer

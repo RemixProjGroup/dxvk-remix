@@ -127,6 +127,49 @@ export material AperturePBR_Opacity(
     anno::in_group("Base Material")
   ]],
 
+  // -------------------- OPENPBR (Remix Plus) ----------------------
+  // Read by the Remix Plus runtime's energy-conserving BSDF (rtx.opaqueMaterial.energyConservingBsdf.mode). Other
+  // runtimes and this material's own body ignore them, so the toolkit viewport does not show their look.
+  uniform int bsdf_model = 0
+  [[
+    anno::display_name("BSDF Model"),
+    anno::hard_range(0, 1),
+    anno::description("1 opts the material in to the energy-conserving BSDF (OpenPBR) when the runtime's mode is 'Opt-in materials only'. 0 keeps the global mode."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float specular_weight = 1.0f
+  [[
+    anno::display_name("Specular Weight"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Scales the dielectric reflectance at normal incidence (F0)."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform color specular_color = color(1.0f)
+  [[
+    anno::display_name("Specular Color"),
+    anno::description("Tints the dielectric reflectance at normal incidence (F0)."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float specular_ior = 1.5f
+  [[
+    anno::display_name("Specular IOR"),
+    anno::hard_range(1.0, 3.0),
+    anno::description("Index of refraction of the dielectric; 1.5 gives the standard F0 of 0.04."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float base_diffuse_roughness = 0.0f
+  [[
+    anno::display_name("Diffuse Roughness"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Roughness of the diffuse lobe (energy-preserving Oren-Nayar); 0 is Lambert."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+
   // -------------------- EMISSIVE ----------------------
   uniform bool enable_emission = false
   [[

@@ -816,7 +816,12 @@ namespace {
           src.getDielectricSpecular(),
           src.getDielectricSpecularDirectOnly(),
           src.getSpecularOcclusionConstant(),
-          src.getSpecularOcclusionStrength()
+          src.getSpecularOcclusionStrength(),
+          src.getBsdfModel(),
+          src.getSpecularWeight(),
+          src.getSpecularColor(),
+          src.getSpecularIor(),
+          src.getDiffuseRoughness()
         };
         if (src.getLayers().isSet()) {
           OpaqueMaterialLayers layers = src.getLayers();
@@ -1024,6 +1029,12 @@ namespace {
           // Specular occlusion. 0 in the struct means 1, so a zero-initialized struct has no effect.
           extSpecularOcclusion && extSpecularOcclusion->occlusionConstant > 0.f ? extSpecularOcclusion->occlusionConstant : 1.f,
           extSpecularOcclusion && extSpecularOcclusion->strength > 0.f ? extSpecularOcclusion->strength : 1.f,
+          // OpenPBR inputs: not settable through the API yet (USD only), so the defaults.
+          0, // BsdfModel
+          1.f, // SpecularWeight
+          Vector3{ 1.f, 1.f, 1.f }, // SpecularColor
+          1.5f, // SpecularIor
+          0.f, // DiffuseRoughness
         };
         const OpaqueMaterialLayers layers = toOpaqueMaterialLayers(
           pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info), pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info),

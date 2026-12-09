@@ -58,6 +58,7 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   material.clearCoatWeight = 0.0f;
   material.clearCoatRoughness = 0.0f;
+  material.diffuseRoughness = 0.0f;
 #endif
   material.dlssControlMask = 0;
   material.flags = uint8_t(0);

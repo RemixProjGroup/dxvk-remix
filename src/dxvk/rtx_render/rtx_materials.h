@@ -1896,6 +1896,16 @@ struct RtSubsurfaceMaterial {
     updateCachedHash();
   }
 
+  // Marks the opaque material as shaded by the energy-conserving BSDF with its OpenPBR inputs
+  // (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR): B word 31, the base diffuse roughness (unorm8) in the low byte.
+  // The OpenPBR specular inputs reach the entry as its dielectric F0 (setDielectricSpecular).
+  void setOpenPbr(float diffuseRoughness) {
+    m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_OPEN_PBR_WORD] =
+      uint16_t(std::lround(std::clamp(diffuseRoughness, 0.f, 1.f) * 255.f));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR;
+    updateCachedHash();
+  }
+
   // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
   bool hasBsdfEntry() const {
     return !m_isBsdfEntry && m_bsdfWords[0] != 0;

@@ -24,9 +24,26 @@ Specular occlusion multiplies F0 before this, so the occluded specular energy go
 
 Unchanged: the opacity and thin-surface transmission lobes, PSR (a mirror has a compensation factor of 1), the approximate weight used for light selection, thin-film Fresnel (it replaces the Fresnel term inside the compensated lobe), and translucent materials.
 
-The modes are 0, Legacy (off, the default), and 2, All opaque materials. Value 1 is kept free for a per-material opt-in. Changing the mode needs no material rebuild: the mode is a shader constant.
+The modes are 0, Legacy (off, the default), 1, Opt-in materials only, and 2, All opaque materials. Changing the mode rebuilds the materials and re-translates every draw, because it decides which materials carry their OpenPBR inputs (below).
 
 The clear coat (`documentation/ClearCoatMaterial.md`) is layered over either BSDF unchanged: its lobe and its attenuation of the base are the same in both modes.
+
+## Per-material opt-in and OpenPBR inputs
+
+A material opts in with the USD input `inputs:bsdf_model = 1` on `AperturePBR_Opacity`. With Opt-in materials only, those materials use the energy-conserving BSDF and all others stay legacy.
+
+Its OpenPBR inputs apply only where the energy-conserving BSDF shades it (opted in under mode 1, or any material under mode 2); the legacy BSDF never sees them:
+
+- `specular_weight`, `specular_color`, `specular_ior`: the dielectric F0 becomes `weight * color * ((ior - 1) / (ior + 1))^2`, folded in when the material is built, as dielectric specular is. The defaults (1, white, 1.5) give 0.04. A material that also has a dielectric F0 of its own (`remixapi_MaterialInfoDielectricSpecularEXT`) keeps that F0 in place of the IOR's, and weight and colour scale it.
+- `base_diffuse_roughness`: the EON diffuse roughness (0 = Lambert), 8 bits, instead of `diffuseRoughnessScale` times the specular roughness.
+
+The MDL `AperturePBR_Opacity` declares the inputs (`anno::unused`), so other runtimes ignore them. Materials without them keep their material keys: the inputs enter a material's hash only with a non-default value.
+
+The BSDF entry carries the opt-in (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR`) and the diffuse roughness (B word 31, low byte; `documentation/SurfaceMaterialExtension.md`); the interaction flag bit 4 (`OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR`) carries the opt-in through the G-buffer. The G-buffer has no room for the diffuse roughness, so passes that read a primary surface from it fetch it from the material's BSDF entry for flagged pixels only.
+
+The opt-in code is in the `layers` kernels only (`docs/ShaderVariants.md`): the first material with OpenPBR inputs that the mode lets the new BSDF shade selects them, as a clear coat does, so scenes without such materials run the same kernels as before.
+
+Limits: in mode 1 the denoiser's specular albedo guide stays the legacy fit for opted-in pixels (demodulation has no per-pixel flag; the image's energy is unaffected), and the RTXDI target function uses Lambert for them.
 
 ## Energy table
 

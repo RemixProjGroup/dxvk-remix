@@ -117,24 +117,31 @@ public:
 
 enum class EnergyConservingBsdfMode : int {
   Legacy = 0,
+  OptIn = 1,
   All = 2,
 };
 
 static_assert(static_cast<int>(EnergyConservingBsdfMode::Legacy) == ENERGY_CONSERVING_BSDF_MODE_LEGACY &&
+              static_cast<int>(EnergyConservingBsdfMode::OptIn) == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
               static_cast<int>(EnergyConservingBsdfMode::All) == ENERGY_CONSERVING_BSDF_MODE_ALL,
               "The mode values are the shader's ENERGY_CONSERVING_BSDF_MODE_* values.");
 
 struct EnergyConservingBsdfOptions {
   friend class ImGUI;
 
-  RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::Legacy,
-             "Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 2: All opaque materials.\n"
+  RTX_OPTION_ARGS("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::Legacy,
+             "Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 1: Opt-in materials only "
+             "(materials with the USD input bsdf_model 1), 2: All opaque materials. A material's OpenPBR inputs "
+             "(specular weight, colour and IOR, base diffuse roughness) apply only where this BSDF shades it.\n"
              "The energy-conserving BSDF adds back the light a rough specular lobe loses to multiple scattering "
              "between microfacets, so rough metals keep their brightness, and gives the diffuse lobe only the light "
              "the specular lobe does not reflect, so a material with a raised F0 no longer reflects more light than "
              "it receives. Lambert diffuse replaces the legacy rough diffuse term. Materials keep their parameters. "
              "Rough metals get brighter, glossy non-metals with a raised F0 get darker in the diffuse, standard "
-             "materials change little.");
+             "materials change little.",
+             // The mode decides which material entries carry the OpenPBR inputs, so a change rebuilds every instance
+             // (retained API instances are not re-read otherwise).
+             args.flags = RtxOptionFlags::InvalidatesDrawcallTranslation);
   RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", float, diffuseRoughnessScale, 0.0f,
              "The diffuse roughness of the energy-conserving BSDF as a fraction of the material's perceptual specular "
              "roughness, 0 to 1. 0 is Lambert diffuse. Higher values flatten rough surfaces toward the light and "
