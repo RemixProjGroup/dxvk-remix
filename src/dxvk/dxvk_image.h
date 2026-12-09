@@ -164,6 +164,9 @@ namespace dxvk {
     std::atomic<int64_t> heldAfterReleaseBytes = { 0 };
     std::atomic<uint64_t> created = { 0 };
     std::atomic<uint64_t> destroyed = { 0 };
+    // D3D9 textures the application holds, by their primary images.
+    std::atomic<int64_t> d3d9Textures = { 0 };
+    std::atomic<int64_t> d3d9TextureBytes = { 0 };
 
     static DxvkAppImageStats& get();
   };
@@ -374,8 +377,9 @@ namespace dxvk {
       return m_image.memory.isInDrainingChunk();
     }
 
-    // Counts the image in DxvkAppImageStats::heldAfterRelease until it is destroyed. Called when
-    // the application releases its texture while other references keep the image alive.
+    // Counts the image in DxvkAppImageStats::heldAfterRelease until it is destroyed.
+    // The D3D11 frontend calls it when the application releases an imported texture that other references keep alive.
+    // The D3D9 frontend calls it for every texture the application releases.
     void markHeldAfterAppRelease();
 
     // NV-DXVK start: Hashes to identify textures.

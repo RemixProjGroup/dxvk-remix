@@ -24,6 +24,12 @@ test_unit_deps = [ dxvk_deps, dxvk_extradep, util_dep, tracy_dep ]
 
 test_env = environment({'MALLOC_PERTURB_': '0'})
 
+# The build-tree paths of the DLLs some tests load, compiled in so the tests also run without their arguments
+# (test_dll_path.h). meson test still passes the paths as arguments.
+test_d3d9_dll_define = cpp_define_prefix + 'TEST_D3D9_DLL_PATH="' + fs.as_posix(d3d9_dll.full_path()) + '"'
+test_remix_categories_dll_define = cpp_define_prefix + 'TEST_REMIX_CATEGORIES_DLL_PATH="' + fs.as_posix(remix_categories_plugin.full_path()) + '"'
+test_remix_particle_system_dll_define = cpp_define_prefix + 'TEST_REMIX_PARTICLE_SYSTEM_DLL_PATH="' + fs.as_posix(remix_particle_system_plugin.full_path()) + '"'
+
 # include remix deps on the search path
 foreach external_dll : external_dll_paths
   test_env.append('PATH', external_dll)
@@ -104,6 +110,14 @@ exe = executable('test_pending_slot_queues',  files('test_pending_slot_queues.cp
 test('test_pending_slot_queues', exe, env: test_env)
 tests += exe
 
+exe = executable('test_omm_request_stats_purge',  files('test_omm_request_stats_purge.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_omm_request_stats_purge', exe, env: test_env)
+tests += exe
+
+exe = executable('test_pipecache_save_policy',  files('test_pipecache_save_policy.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_pipecache_save_policy', exe, env: test_env)
+tests += exe
+
 exe = executable('test_bindless_buffer_mirror',  files('test_bindless_buffer_mirror.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_bindless_buffer_mirror', exe, env: test_env)
 tests += exe
@@ -115,6 +129,14 @@ tests += exe
 
 exe = executable('test_color_grade',  files('test_color_grade.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_color_grade', exe, env: test_env)
+tests += exe
+
+exe = executable('test_decal_rank',  files('test_decal_rank.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_decal_rank', exe, env: test_env)
+tests += exe
+
+exe = executable('test_upscaler_fallback',  files('test_upscaler_fallback.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_upscaler_fallback', exe, env: test_env)
 tests += exe
 
 exe = executable('test_config_layer_blend',  files('test_config_layer_blend.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
@@ -141,19 +163,29 @@ exe = executable('test_spatial_map',  files('test_spatial_map.cpp'), include_dir
 test('test_spatial_map', exe, env: test_env)
 tests += exe
 
-exe = executable('test_documentation',  files('test_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_documentation',  files('test_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ], cpp_args : [ test_d3d9_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_documentation', exe, env: test_env, priority : -50, args: d3d9_dll.full_path())
 tests += exe
 
-exe = executable('test_graph_documentation',  files('test_graph_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_graph_documentation',  files('test_graph_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ], cpp_args : [ test_d3d9_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_documentation', exe, env: test_env, priority : -50, args: d3d9_dll.full_path())
 tests += exe
 
-exe = executable('test_remix_categories', files('test_remix_categories.cpp'), dependencies : usd_dep, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+# The Remix Logic option write policy and the catalogue's game value table (self-contained, no runtime link).
+exe = executable('test_graph_option_write_policy',  files('test_graph_option_write_policy.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_graph_option_write_policy', exe, env: test_env)
+tests += exe
+
+# The game value formats and write-on-change logic of the Remix Logic game value components (self-contained).
+exe = executable('test_game_value_components',  files('test_game_value_components.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_game_value_components', exe, env: test_env)
+tests += exe
+
+exe = executable('test_remix_categories', files('test_remix_categories.cpp'), dependencies : usd_dep, cpp_args : [ test_d3d9_dll_define, test_remix_categories_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_remix_categories', exe, env: test_env, priority : -50, args: [ d3d9_dll.full_path(), remix_categories_plugin.full_path() ], depends: [ d3d9_dll, remix_categories_plugin ])
 tests += exe
 
-exe = executable('test_particle_system_schema', files('test_particle_system_schema.cpp'), dependencies : usd_dep, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_particle_system_schema', files('test_particle_system_schema.cpp'), dependencies : usd_dep, cpp_args : [ test_remix_particle_system_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_particle_system_schema', exe, env: test_env, args: remix_particle_system_plugin.full_path(), depends: remix_particle_system_plugin)
 tests += exe
 
@@ -179,6 +211,12 @@ tests += exe
 exe = executable('test_rtx_option',  files('test_rtx_option.cpp'), 
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_rtx_option', exe, env: test_env)
+tests += exe
+
+# The Remix Logic option write components (rtx_option_write_utils.h) and RtxOptionImpl::writeLayerValue.
+exe = executable('test_option_write_components',  files('test_option_write_components.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_option_write_components', exe, env: test_env)
 tests += exe
 
 exe = executable('test_option_layer_export',  files('test_option_layer_export.cpp'), 
@@ -235,9 +273,20 @@ exe = executable('test_light_gobo', files('test_light_gobo.cpp'),
 test('test_light_gobo', exe, env: test_env)
 tests += exe
 
+# Anti-culling with the free camera: the gate, the kept-cut rule and the lifetime policy against the game frustum.
+exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_frustum.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_anticulling_game_frustum', exe, env: test_env)
+tests += exe
+
 # The RayQuery G-buffer slim variant coverage over every feature combination (self-contained, no runtime link).
 exe = executable('test_gbuffer_variant_coverage',  files('test_gbuffer_variant_coverage.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_gbuffer_variant_coverage', exe, env: test_env)
+tests += exe
+
+# The software opacity micromap gating rules (self-contained, no runtime link).
+exe = executable('test_software_omm',  files('test_software_omm.cpp'), include_directories : test_include_path, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_software_omm', exe, env: test_env)
 tests += exe
 
 alias_target('unit_tests', tests)

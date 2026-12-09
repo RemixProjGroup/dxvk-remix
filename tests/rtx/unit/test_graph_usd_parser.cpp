@@ -2021,6 +2021,50 @@ void testFlexibleTypeResolutionViaConnections() {
   Logger::info("testFlexibleTypeResolutionViaConnections passed");
 }
 
+// A global graph lives under /RootNode/logic. It parses like any graph; one that targets a prim is found by
+// findPrimTarget, which the mod loader uses to refuse it.
+void testGlobalGraph() {
+  Logger::info("Testing global graph...");
+
+  GraphUsdParserTest test;
+  test.m_stage->DefinePrim(pxr::SdfPath("/RootNode/meshes/mesh_0123456789ABCDEF"), pxr::TfToken("Xform"));
+
+  // A graph without prim targets.
+  pxr::SdfPath graphPath("/RootNode/logic/dayNight");
+  pxr::UsdPrim graphPrim = test.m_stage->DefinePrim(graphPath, pxr::TfToken("OmniGraph"));
+  pxr::UsdPrim nodePrim = test.createTestAllTypesNode(graphPath, "testNode");
+  test.addInputProperty(nodePrim, "inputFloat", "2.5");
+
+  std::string targetPath;
+  if (GraphUsdParser::findPrimTarget(graphPrim, targetPath)) {
+    throw DxvkError("testGlobalGraph: a graph without prim targets was reported as targeting " + targetPath);
+  }
+  GraphUsdParser::PathToOffsetMap noTargets;
+  RtGraphState graphState = GraphUsdParser::parseGraph(test.m_replacements, graphPrim, noTargets);
+  if (graphState.topology == nullptr || graphState.topology->componentSpecs.size() != 1) {
+    throw DxvkError("testGlobalGraph: the global graph did not parse to one component");
+  }
+  if (graphState.primPath != "/RootNode/logic/dayNight") {
+    throw DxvkError("testGlobalGraph: the parsed graph has the wrong prim path");
+  }
+
+  // The same graph with a Prim input that targets a mesh prim.
+  pxr::SdfPath targetingPath("/RootNode/logic/targeting");
+  pxr::UsdPrim targetingGraph = test.m_stage->DefinePrim(targetingPath, pxr::TfToken("OmniGraph"));
+  pxr::UsdPrim targetingNode = test.createTestAllTypesNode(targetingPath, "testNode");
+  pxr::UsdPrim meshPrim = test.m_stage->GetPrimAtPath(pxr::SdfPath("/RootNode/meshes/mesh_0123456789ABCDEF"));
+  test.addInputRelationship(targetingNode, "inputPrim", meshPrim);
+  targetPath.clear();
+  if (!GraphUsdParser::findPrimTarget(targetingGraph, targetPath)) {
+    throw DxvkError("testGlobalGraph: a graph with a Prim input target was not found");
+  }
+  if (targetPath.find("inputPrim") == std::string::npos) {
+    throw DxvkError("testGlobalGraph: findPrimTarget named the wrong property: " + targetPath);
+  }
+
+  Logger::info("Global graph test passed");
+}
+
 void testAllPropertyTypeConnections() {
   Logger::info("Testing all property type connections...");
   
@@ -2342,6 +2386,7 @@ int main() {
     dxvk::testFlexibleTypeResolutionFromTokenStrings();
     dxvk::testFlexibleTypeResolutionViaConnections();
     dxvk::testAllPropertyTypeConnections();
+    dxvk::testGlobalGraph();
     
     dxvk::Logger::info("\n All tests passed successfully!");
     return 0;

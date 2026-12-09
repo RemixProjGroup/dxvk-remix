@@ -2,9 +2,12 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/find-tool.sh"
+real_tool=$(find_tool llvm-rc)
+
 xwin_root="${DXVK_XWIN_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/xwin/dxvk-remix}"
 
-exec /usr/bin/llvm-rc \
+exec "${real_tool}" \
   "/I${xwin_root}/crt/include" \
   "/I${xwin_root}/sdk/include/ucrt" \
   "/I${xwin_root}/sdk/include/shared" \

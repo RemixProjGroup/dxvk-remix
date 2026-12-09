@@ -66,11 +66,6 @@ D3D9 draws whose color texture is tagged as a glow texture emit that texture's c
 - Options: added `rtx.glowTextures` (empty, "Glow Texture" in the texture tagging menu), `rtx.glow.threshold` (0.6), `softness` (0.15), `intensity` (1), `normalize` (off), `exponent` (0, off) and `warmth` (0, off). They do nothing until a texture is tagged. Preset-independent.
 - Commits: the commit that adds this entry.
 
-### D3D9 textures in the memory diagnostics
-D3D9 textures now count toward the live-game-texture and released-but-held-image numbers of the VRAM budget log, which counted only D3D11 textures, so D3D9 texture retention during scene changes was invisible. Only the log line reads these counters.
-- Options: none.
-- Commits: the commit that adds this entry.
-
 ### Fix: crashes at fullscreen start, window close, query polling and failed swap chain recreation
 - **Window hook.** The hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
 - **Query polling.** Polling a query with `D3DGETDATA_FLUSH` takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
@@ -83,6 +78,153 @@ Buffered DirectInput reads honor the element size the game passes (games using t
 - Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and the client hands them to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set. The variables are set in the game's process, so programs the game starts inherit them.
 - Options: none.
 - Commits: the commit that adds this entry.
+
+### Docs: website and wiki
+A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
+- Options: none.
+- Docs: [contributing-docs.md](../wiki/contributing-docs.md)
+
+### Dead "Highlight Legacy Materials" option removed
+The developer menu's "Highlight Legacy Materials (flash red)" checkbox wrote `rtx.useHighlightLegacyMode`, which nothing in the renderer read, so it had no effect. The option and the checkbox are gone.
+- Options: removed `rtx.useHighlightLegacyMode`. A stale value in a config file is ignored, and the next save of that file drops it.
+
+### Docs: Linux build and support page
+[`documentation/Linux.md`](../documentation/Linux.md) collects what the Linux cross-build is and is not (x64 `d3d9.dll` for Wine/Proton, no bridge), the packages, xwin and Wine setup, the `build-linux.sh` options, running the unit tests under Wine, running games with the build, and the known differences from MSVC builds. The README's Linux section is shortened to a pointer.
+- Options: none.
+- Docs: [Linux.md](../documentation/Linux.md)
+
+### Remix API: every pNext walk stops at 64 structs
+A cyclic pNext chain from an API plugin, such as one through a struct whose stack slot was reused while still linked, hung the runtime or the 32-bit bridge client in an endless walk. Every walk now stops after `remixapi_discovery::kMaxChainLength` (64) structs and logs a warning once per walk: `pnext::find`, the asset key lookup, the host texture import lookup in `CreateTexture`, the API recorder's chain, and the bridge client's material, mesh, instance and light chains.
+- A cut chain counts as not containing the struct. `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for one. The recorder still writes the chain terminator, and the bridge client still sends the closing marker, so recordings and bridge messages stay well-formed.
+- Options: none.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Fix: a fallback FSR that cannot start moves on to XeSS, then TAA-U
+The DLSS fallback picks FSR when its DLLs are found, but whether FSR starts is known only once it has tried to create its context. Where that failed (a GPU or driver that FFX rejects), the frame rendered at the output resolution with no upscaler. The runtime now remembers that it, not the user, picked FSR, and if FSR then cannot start, the upscaler moves on to XeSS, then TAA-U, with one log line. An FSR the user picked stays, with a warning in the log.
+- Options: none.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
+### Build: NUMOS shaders rebuild after any NUMOS shader change
+The `numos_shaders` build step depended only on NUMOS's committed pass table, so after a NUMOS update that changed only `.slang` files an incremental build kept the old SPIR-V. `scripts-common/numos_shaders.py` now writes a depfile listing every file under NUMOS's `shaders/` (and the directories, so added or removed files count), NUMOS's tools, the pass table, the script and slangc, and meson hands it to Ninja.
+
+### Remix API: sky-lit particle materials
+API particles could not take the sky provider's light, because the API always created materials without the sky-lit particle flag. A material that chains `remixapi_MaterialInfoOpaqueSkyLitParticleEXT` with `skyLitParticle` true now carries it, so particles drawn with it are lit by the sky, scaled by `rtx.particles.skyAmbientScale`. It is opt-in per material, so existing API materials keep their hash, and indoor particles stay unlit by the sky. The 32-bit bridge forwards the struct.
+- Options: none. The named export `remixapi_GetSkyLitParticleMaterialVersion` returns 1.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Fix: sky light on particles
+`resolve.slangh` adds the sky provider's light to sky-lit particle materials only under `RESOLVE_SKY_LIT_PARTICLES`, and nothing defined it, so such particles took only the froxel radiance cache and rendered dark against a bright sky. The geometry resolver defines it again.
+- Options: added `rtx.particles.skyAmbientScale` (default 1, the sky's own light; 0 turns it off), in place of a fixed 1.0. Preset-independent: it scales an existing term and costs nothing.
+
+### Sharpening no longer draws a black ring around the sun
+The sharpening pass after DLSS, DLSS Ray Reconstruction, XeSS and TAA-U runs on the linear HDR image before tone mapping. Next to very bright pixels such as the sun, its overshoot went far below zero, which tone mapped to a black ring, and at the sun itself it could overflow the half float target. The pass now sharpens on a reversibly compressed copy of each tap, with the compression knee at the mean brightness of the 3x3 so the strength and edge detection are the same at any exposure. Undershoot is limited to an eighth of the darkest tap and overshoot to a sixteenth of the remaining headroom, NaN and infinite input taps are sanitized, and the result stays finite. HDR values, including the sun's, pass through unclamped. Sharpening of ordinary texture detail is about the same strength as before.
+- Options: none changed (`rtx.sharpening`).
+
+### Anti-culling keeps running with the free camera
+Anti-culling stopped whenever the free camera was on, so everything it kept was dropped and the free camera showed only what the game drew that frame. It now stays on and still judges objects and lights against the game camera's frustum, so the free camera can look at what the game culled. With the free camera off nothing changes.
+- Options: added `rtx.antiCulling.enableWithFreeCamera` (default on, a strict fix: it only acts while the free camera is on).
+- Docs: [anticulling-rewrite.md](anticulling-rewrite.md), [AntiCullingSystem.md](../documentation/AntiCullingSystem.md#free-camera)
+
+### Software OMM: one switch for GPUs without VK_EXT_opacity_micromap
+`rtx.alphaBake.softwareOmmAuto` turns on software opacity micromaps on GPUs without the extension (AMD, Intel) together with the two consumers that reproduce the hardware micromap image and measured neutral on NVIDIA: visibility rays and the primary/PSR resolve skip. It does nothing on GPUs with the extension, so NVIDIA renders as before. The Opacity Micromap menu section is now shown without the extension too, with the switch in it. The gating rules moved into `rtx_software_omm.h` with a unit test (`test_software_omm`). No shader changes.
+- Options: added `rtx.alphaBake.softwareOmmAuto` (default off; preset-independent, since it only acts without the extension and trades no quality).
+- Measured: not on AMD/Intel yet. On NVIDIA the same consumer set under `softwareOmm=2` was scene A +0.08 ms against plain alpha testing (in-run A/B).
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md#gpus-without-vk_ext_opacity_micromap)
+
+### Path Tracing: Performance: denoiser history options and the SHARC deposit limit bias
+Performance mode on the NRD path trails moving shadows and lighting changes, settles too dark where bounce light is rare, and accumulates slowly after disocclusions. Three opt-in options tune the primary NRD instances in performance mode for an in-game A/B, and the SHARC option descriptions now state that the deposit limit pins cells whose bright samples are rarer than one in `maxDepositRatio` deposits near that share of the ceiling, which darkens rooms lit only through a gap. Defaults are unchanged and no shader changed.
+- Options: added `rtx.ptPerformance.denoiserHistoryMs` (0, off), `rtx.ptPerformance.denoiserMinHistoryFrames` (8, applies only with the history cap), `rtx.ptPerformance.denoiserFastHistoryClampSigma` (0, off), `rtx.ptPerformance.denoiserSkipAntiFirefly` (off). Preset-independent until the A/B picks values. Descriptions of `rtx.sharc.maxDepositRatio` and `rtx.sharc.minSampleCount` corrected.
+- Docs: [pt-performance-ghosting.md](pt-performance-ghosting.md), [PtPerformance.md](../documentation/PtPerformance.md)
+
+### SCCR displacement depth matches the other modes
+The same material depth and displacement factors now give the same relief depth in SCCR as in RaymarchPOM and QuadtreePOM: material depth times the world size of one texture repeat. SCCR's world-unit depth rescaled every surface to the depth it would have at `rtx.displacement.referenceWorldUnitsPerUv` (256), so a surface tiled 4 times as densely got relief 4 times as deep as in the other modes, and a stretched one shallower relief. The derivation is in [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes), and `scripts/check_pom_depth_mapping.py` checks it.
+- Options: default flipped `rtx.displacement.enableWorldUnitDepth` → false. Preset-independent: it changes what a depth means, not quality.
+- Migration: content tuned in SCCR mode on the old default looks different on surfaces whose texture density is not 256 world units per repeat. Add `rtx.displacement.enableWorldUnitDepth = True` to the game's `rtx.conf` to keep the old SCCR depths. Shell tracing (`rtx.displacement.shell.enable`) still always uses world-unit depth, so it matches the other modes only at the reference density.
+- No shader change. With the new default, SCCR's depth scale constant is 1.
+- Docs: [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes)
+
+### Subsurface shadow rays can stop at the first hit (A/B switch)
+The three shadow rays of diffusion-profile subsurface scattering searched for the closest hit, although their callers read only occlusion and attenuation; with `rtx.shadowRays.firstHitSubsurface` they stop at the first confirmed opaque hit, which should give the same image for less GPU time on occluded rays. It is a switch for a timing and screenshot A/B, after which the losing behaviour is deleted. From vidrug's pull request "Subsurface shadow rays stop at the first opaque hit".
+- Options: added `rtx.shadowRays.firstHitSubsurface` (default off; dev menu Shadow / Visibility Rays, "Subsurface Shadow Rays Stop at First Hit"). Not set by the graphics presets: it trades no quality, and it is decided by the A/B.
+- Cost while off: kernels without the diffusion-profile path are unchanged; the Full direct kernels read one constant per subsurface shadow ray (+0.04 % SPIR-V, no second traversal).
+- Docs: [SubsurfaceShadowRays.md](../documentation/SubsurfaceShadowRays.md) (with the A/B procedure)
+
+### Fix: decal prims of a D3D9 mesh replacement no longer share draw orders with the next decals
+A D3D9 object whose USD mesh replacement has several decal prims numbered them from the object's decal rank, one step per prim, but the frontend reserved only one rank, so the prims tied with the next decals of the frame; decal prims on an object whose own draw is not a decal took a creation order outside the frame's draw order. The scene now reports the replacement's decal instances to the frontend, which reserves one rank per decal prim in draw order. The replacement itself was already built whole (2026-12-04 entry); this makes its decals stack correctly against the game's.
+- Options: none.
+- Tests: `tests/rtx/unit/test_decal_rank.cpp`.
+- Docs: [MeshReplacementDecals.md](../documentation/MeshReplacementDecals.md)
+
+### Fix: the pipeline cache is rewritten only when it can have changed
+The background save ran whenever pipelines had been created, and a pipeline built from a cache hit counts as created, so every burst of hits rewrote the whole `.remix-pipeline-cache` file (about 158 MB in one D3D9 game, at most once per 30 s) without adding anything to it: about 3 GB of writes in a 47-minute session. The background save and the shutdown save now run only when, since the last save, a pipeline missed the cache or was created without creation feedback, when the last save failed (retried up to three times in a row at the 30 s spacing, and at shutdown), or once to restamp a file another runtime build saved (`rtx.pipelineCache.keepAcrossBuilds`). Until the cache holds data from a file this run loaded or saved, cache hits count as changes too, so a driver that reports hits on a cache that started empty still gets its file written. A cache over `rtx.pipelineCache.maxSizeMB` is still removed on purpose and not retried. The first save that changes the file still runs at once, and the per-burst summary line is unchanged.
+- Options: none.
+- Measured (a D3D9 game, by vidrug, different sessions): before, 14 sessions saved 68 times, 53 of them after bursts of hits only; after, 3 sessions of 19-34 minutes saved once each while 271-485 more pipelines came from the cache.
+- Credit: Anton Putrin (vidrug).
+
+### Fix: opacity micromaps are still baked late in a long session
+The request filter's statistics table lost an entry only when its request passed the filter. A hash whose instances were destroyed first (a batch rebuilt with new geometry, a mesh sent again) stayed for good, and once `rtx.opacityMicromap.buildRequests.maxRequests` entries (5000) had piled up every new request was refused: no micromap was baked for the rest of the session. Entries that no candidate has asked for in 600 traced frames are now dropped, checked every 256 frames. `[OmmChurn]` reports the table's size against its cap, the entries dropped and the requests refused at the cap.
+- Options: none (the `rtx.opacityMicromap.buildRequests.maxRequests` description mentions the purge).
+- Measured (a D3D9 game, by vidrug, before and after in different sessions): with the table full after about 86 minutes in a vegetation exterior, micromap coverage 0 % and 55 ms a frame. With the fix the table peaked at 651 of 5000 entries in a 76-minute session that dropped 5943 stale ones, and coverage averaged 98 %.
+- Credit: Anton Putrin (vidrug).
+
+### Fix: the bridge sends every subsurface material field
+The bridge serialized only the first 7 of the 12 fields of `remixapi_MaterialInfoOpaqueSubsurfaceEXT`, leaving out `subsurfaceDiffusionProfile`, `subsurfaceRadius`, `subsurfaceRadiusScale`, `subsurfaceMaxSampleRadius` and `subsurfaceRadiusTexture`. The server deserializes into an uninitialized struct, so those fields reached the runtime as stack garbage: the garbage `subsurfaceRadiusTexture` was read as a texture path, the CS thread threw ("No mapping for the Unicode character exists in the target multi-byte code page") and the game hung. Any 32-bit API host that chained the extension hit it; upstream dxvk-remix has the same serializer. The bridge now sends all five fields and frees the radius texture path, and the bridge's Remix API round-trip test checks them. Client and server ship as a pair, so the wire format change needs nothing else.
+- Options: none.
+- Credit: Anton Putrin (vidrug).
+
+### VRAM diagnostics: game textures Remix still holds
+The `[VramBudget]` figure "images Remix holds after the game released them" now counts D3D9 textures too; only the D3D11 frontend fed it before, so it read 0 in a D3D9 game. A D3D9 game's log now shows, without a debugger, whether app texture memory grows because Remix keeps game textures after the game released them. Images in flight count for a few frames, so the figure should stay small and flat. The D3D9 frontend also counts the textures the game holds, for the `[VramGrowth]` line.
+- Options: none.
+
+### VRAM diagnostics: a growth line the log's repeat limit does not hide
+`[VramGrowth]` lines in remix-dxvk.log give the driver's device-local usage (VK_EXT_memory_budget) next to the allocator's allocated, dedicated and used bytes, every memory category, how much of the driver's usage lies outside the allocator, the D3D9 textures the game holds, and the images still alive after the game released them, with the change since the last line. A line is written whenever usage or the allocator's used bytes moved by 128 MiB, at most every 5 seconds, and once a minute otherwise. The `[VramBudget]` and `[AccelMem]` lines carry the same figures but fall to one line every 5 minutes after the first minute, so a short session that grew by gigabytes, such as one D3D9 game's 3 GB over 50 pause-menu openings, logged no category figures at all. The line needs `rtx.vramBudget.enable` (on by default) and VK_EXT_memory_budget.
+- Options: none.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md), [RemixApi-Performance.md](RemixApi-Performance.md)
+
+### Remix Logic: global graphs
+`OmniGraph` prims under a mod's `/RootNode/logic` run as global graphs: one instance each while the mod is loaded, instead of one per replaced mesh or light. Hot reload treats `/RootNode/logic` as its own section, so adding, editing and removing a global graph takes effect without touching the rest of the mod. A global graph that targets a prim is refused, and the developer menu lists the instances as `Global: ...`.
+- Options: added `rtx.graph.enableGlobalGraphs` (default off), with the checkbox Run Global Graphs in the Option Layers section.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#global-graphs)
+
+### Remix Logic: graphs write RTX options
+New components Rtx Option Write Bool, Number, Vector2, Vector3, Color3 and Color4 set one RTX option each while their graph runs, with a per-node strength and priority. The values go into in-memory layers named `Remix Logic/Option Writes` that are never saved, and are removed when the node is disabled or its graph is destroyed. Options the catalogue marks `refused` (user settings, `NoSave` options, the deny list) are refused. Graph instances now also run their components' cleanup when all graphs are cleared, which before left option layers referenced and game values set.
+- Options: added `rtx.graph.enableOptionWrites` (default off), with the checkbox Allow Graph Option Writes in the Option Layers section.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#option-writes), [RemixConfig.md](../documentation/RemixConfig.md)
+
+### Remix Logic: graphs write game values
+New components Game Value Write Number, Game Value Write Bool and Game Value Write String, and Game Value Read String. A graph can now drive anything that reads a game value, such as the game grade, the sky conventions and RemixFx parameters bound to a game value, and graphs can share values under `logic.*` keys. Writes happen only when the value changes, and a component removes its key on cleanup unless another writer changed it since.
+- Options: none.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#game-values), the `logic.*` row in [RemixApi.md](RemixApi.md#convention-namespaces)
+
+### Remix Logic: the catalogue
+The runtime writes `remix-logic-catalogue.json`: every graph component, every RTX option with the class of write a graph may make to it, and the game values the runtime reads, so a graph editor can offer options and keys by name instead of free text. The golden copy is `src/ogn/remix-logic-catalogue.json`; `scripts/gen_logic_catalogue.py` regenerates it without a build and `test_graph_documentation` compares it.
+- Options: none. `RTX_GRAPH_WRITE_OGN_SCHEMA=1` also writes the catalogue, to `RTX_GRAPH_CATALOGUE_PATH` (default `rtx-remix/remix-logic-catalogue.json`).
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#the-catalogue)
+
+### Hot reload: a sublayer added or removed rebuilds the whole mod
+A resync of the stage root `/`, which USD reports when a sublayer is added or removed, did not force the full rebuild of meshes, materials and lights that hot reload intends for it, because the root's prim path is empty and never matched. The check now tests the path itself.
+
+### Linux build: the tools from PATH, one shader pass, a checked Wine prefix
+`scripts/build-linux.sh` builds the shaders in their own ninja run first, as `build.ps1` does, so a new or removed shader variant reaches `d3d9.dll` in one build, and installs with `--no-rebuild`, so the always-stale shader step no longer runs a second time during install. The wrappers in `scripts-common/xwin` run the first `clang-cl`, `lld-link` and `llvm-rc` on `PATH` instead of `/usr/bin`, so a toolchain elsewhere (for example `/usr/lib/llvm-19/bin` on `PATH`) works. Creating the Wine prefix checks for `wineboot` and `wineserver` and stops with a message when it fails, instead of exiting silently.
+
+### Tests: Linux fixes
+`test_color_grade` compares the tone curve chart with the shader within a relative 1e-5 instead of exactly (compiler rounding differs by about 3.5e-7; a 0.5 % shoulder change still fails). `test_documentation`, `test_graph_documentation`, `test_remix_categories` and `test_particle_system_schema` find their DLLs themselves when started without arguments (`tests/rtx/unit/test_dll_path.h`). `d3d11-video` includes `<algorithm>`, and the four D3D9 test programs that failed to link with an undefined `___tracy_set_thread_name` get tracy through `util_dep`.
+
+### Remix Logic: the runtime checks that every component is registered
+At startup the runtime compares the component registry with the list in `rtx_component_list.h` and logs an error when components are missing, as in the clang-cl builds that registered none. `test_graph_documentation` checks the same count first, so a broken registry fails with a direct message. `rtx_component_list.h` now holds `kComponentCount`, which must change with the list.
+
+### Linux build: `_MSC_VER` matches the xwin headers
+clang-cl reported `_MSC_VER` 1933 to headers written for the 14.44 toolset that xwin downloads, so any header testing a version between them took the old branch. The cross file and NRD's cross-build now pass `-fms-compatibility-version=19.44`. No code in the tree tests a version in that range; the 14.44 `intrin.h`/`ammintrin.h` now declare the newer SNP intrinsic signatures.
+
+### Linux build: a switch that misses an enum case is an error, as with MSVC
+MSVC builds `libdxvk` with `/we4062`, which clang-cl accepts and ignores, so a switch missing an enum case without a `default` built on Linux and failed on Windows. The clang-cl build now passes `-Werror=switch` there. The current tree has no such switch.
+
+### Linux build: no floating-point contraction, as with MSVC
+The clang-cl cross-build (runtime and NRD) now compiles with `-ffp-contract=off`. clang folded `a*b+c` of constants as one fused multiply-add but computed the same expression at run time as a multiply and an add, so a value could differ by one ulp depending on inlining, and from the MSVC build. This made `test_color_grade` fail on Linux.
+- Options: `build-win64-clang.txt` and `build_nrd.py` pass `/clang:-ffp-contract=off`.
+
+### Remix Logic components register in clang-cl builds
+Builds made with clang-cl (the Linux cross-build) registered no Remix Logic components, so every graph failed to load with unknown node types. Each component's registration is now instantiated explicitly instead of relying on MSVC instantiating unused template members.
 
 ## 2026-12-05
 

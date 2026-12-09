@@ -2,9 +2,11 @@
 
 // Cheaper visibility (shadow/occlusion) rays through alpha-tested geometry.
 //
-// Two independent switches, both read by rtx/algorithm/visibility.slangh:
+// Independent switches, all read by rtx/algorithm/visibility.slangh:
 // - firstHitPrimaryNee: the primary-surface NEE shadow ray (evalNEEPrimary) stops at the first confirmed
 //   opaque hit instead of searching for the closest one, as every other visibility query does.
+// - firstHitSubsurface: the same for the shadow rays of the diffusion-profile subsurface path (rtxcr_material.slangh).
+//   See documentation/SubsurfaceShadowRays.md.
 // - coarseAlphaMip: cutout (alpha-test) reads on any visibility ray use a fixed coarse mip instead of the
 //   ray-cone footprint (which is zero, i.e. mip 0, on RTXDI's visibility rays).
 
@@ -23,6 +25,11 @@ namespace dxvk {
                "opaque hit instead of searching for the closest one, which is cheaper. Visibility and lighting are the "
                "same. Only the hit distance of occluded samples changes, which only NRD reads, so this is ignored while "
                "NRD is the denoiser.");
+    RTX_OPTION("rtx.shadowRays", bool, firstHitSubsurface, false,
+               "The shadow rays of diffusion-profile subsurface scattering (the profile sample, the transmission "
+               "boundary term and the single-scattering sample) stop at the first confirmed opaque hit instead of "
+               "searching for the closest one. Their hit distance is never read, so the image should not change, and "
+               "occluded rays get cheaper. Affects only scenes with diffusion-profile subsurface materials.");
     RTX_OPTION("rtx.shadowRays", bool, coarseAlphaMip, false,
                "Alpha-tested (cutout) texture reads on visibility rays (RTXDI visibility, shadow rays in direct and "
                "indirect lighting, volumetric and gradient visibility) sample a fixed coarse mip "

@@ -331,7 +331,12 @@ using MaterialInfoOpaqueSubsurface = Expected<remixapi_MaterialInfoOpaqueSubsurf
                                          subsurfaceTransmittanceColor, \
                                          subsurfaceMeasurementDistance, \
                                          subsurfaceSingleScatteringAlbedo, \
-                                         subsurfaceVolumetricAnisotropy
+                                         subsurfaceVolumetricAnisotropy, \
+                                         subsurfaceDiffusionProfile, \
+                                         subsurfaceRadius, \
+                                         subsurfaceRadiusScale, \
+                                         subsurfaceMaxSampleRadius, \
+                                         subsurfaceRadiusTexture
 void MaterialInfoOpaqueSubsurface::init() {
   sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT;
   pNext = nullptr;

@@ -113,13 +113,18 @@ namespace dxvk {
                "emission is added separately, so emissive surfaces are left out. At 0, any emission at all excludes a "
                "surface, which also rejects faint emissive maps.");
     RTX_OPTION("rtx.sharc", int, minSampleCount, 2,
-               "Cells holding this many accumulated samples or fewer, 0 to 32, are left out of the deposit limit "
-               "(rtx.sharc.maxDepositRatio) and of blending with neighbouring levels. Lookups accept a cell from its "
-               "first sample.");
+               "Cells holding this many accumulated samples or fewer, 0 to 32, are left out of blending with "
+               "neighbouring levels, and their deposits are limited to rtx.sharc.minDepositCeiling alone, because "
+               "they have no mean yet for rtx.sharc.maxDepositRatio to scale. Lookups accept a cell from its first "
+               "sample.");
     RTX_OPTION("rtx.sharc", float, maxDepositRatio, 20.0f,
                "Limits a single sample added to a cell to this multiple of what the cell already holds, which keeps "
                "bright outliers (fireflies) out of the cache. Because the limit scales with the cell's value, bright "
-               "cells keep their headroom while dark ones refuse spikes. 0 = no limit.");
+               "cells keep their headroom while dark ones refuse spikes. 0 = no limit. The limit biases cells dark "
+               "where bright samples are rare: a cell that receives a bright sample in fewer than one in this many "
+               "deposits settles near that share of rtx.sharc.minDepositCeiling instead of its true value, as in "
+               "rooms lit only by bounce light through a small opening. Raise it, or the ceiling, where such rooms "
+               "look too dark.");
     RTX_OPTION("rtx.sharc", float, minDepositCeiling, 2.0f,
                "The lowest luminance the rtx.sharc.maxDepositRatio limit can go down to. Without it, a cell near black "
                "could never brighten when the lighting changes.");

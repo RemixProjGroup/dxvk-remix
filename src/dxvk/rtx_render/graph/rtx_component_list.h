@@ -56,6 +56,10 @@
 #include "components/fog_hash_checker.h"
 #include "components/game_value_read_bool.h"
 #include "components/game_value_read_number.h"
+#include "components/game_value_read_string.h"
+#include "components/game_value_write_bool.h"
+#include "components/game_value_write_number.h"
+#include "components/game_value_write_string.h"
 #include "components/greater_than.h"
 #include "components/invert.h"
 #include "components/keyboard_input.h"
@@ -82,6 +86,12 @@
 #include "components/rtx_option_read_number.h"
 #include "components/rtx_option_read_vector2.h"
 #include "components/rtx_option_read_vector3.h"
+#include "components/rtx_option_write_bool.h"
+#include "components/rtx_option_write_color3.h"
+#include "components/rtx_option_write_color4.h"
+#include "components/rtx_option_write_number.h"
+#include "components/rtx_option_write_vector2.h"
+#include "components/rtx_option_write_vector3.h"
 #include "components/select.h"
 #include "components/smooth.h"
 #include "components/sphere_light_override.h"
@@ -94,6 +104,10 @@
 
 namespace dxvk {
 namespace components {
+
+// The number of components included above. Keep it equal to the list: at startup the registry is checked against it
+// (checkComponentRegistry), and test_graph_documentation fails when the two differ.
+constexpr size_t kComponentCount = 80;
 
 // Forward declaration for function in rtx_component_list.cpp
 void forceComponentListLinking();

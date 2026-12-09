@@ -1,0 +1,10 @@
+# Tools to build the website from the repository (see wiki/contributing-docs.md).
+#   pip install -r wiki/requirements.txt
+#   mkdocs serve
+mkdocs==1.6.1
+mkdocs-material==9.8.2
+pymdown-extensions==13.1.2
+Markdown==3.11.4
+Pygments==2.21.0
+mdx-truly-sane-lists==1.3
+mike==2.2.0

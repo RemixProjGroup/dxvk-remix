@@ -11,7 +11,7 @@ Unit tests live in `tests/rtx/unit/`. New test files must be added to `tests/rtx
 
 **IMPORTANT:** Unit tests use a **separate dedicated build directory** (`_Comp64UnitTest`). Do NOT run unit tests from game build directories (`_Comp64DebugOptimized`, `_Comp64Release`, etc.) — they will fail.
 
-The build traps in the `rtx-build` skill (`.claude/skills/rtx-build/SKILL.md`) apply here too: meson must be on `PATH`, the toolchain is fixed per build dir, and the job count is capped at 4. Do not use `build_dxvk.ps1`; its VS setup can report success after failing.
+The build traps in the `rtx-build` skill (`.claude/skills/rtx-build/SKILL.md`) apply here too: meson must be on `PATH`, the toolchain is fixed per build dir, and the job count must fit the RAM (`scripts/build.ps1` picks one job per 4 GB, at most the CPU count and 16). Do not use `build_dxvk.ps1`; its VS setup can report success after failing.
 
 ## First-Time Setup
 

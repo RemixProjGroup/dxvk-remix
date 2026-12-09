@@ -89,9 +89,8 @@ namespace dxvk {
 
     if (m_image != nullptr) {
       DxvkAppImageStats& stats = DxvkAppImageStats::get();
-      stats.textures += 1;
-      stats.textureBytes += int64_t(m_image->memSize());
-      stats.created += 1;
+      stats.d3d9Textures += 1;
+      stats.d3d9TextureBytes += int64_t(m_image->memSize());
     }
   }
 
@@ -102,18 +101,21 @@ namespace dxvk {
 
     // Release this texture from ImGUI 
     if (m_image != nullptr) {
-      DxvkAppImageStats& stats = DxvkAppImageStats::get();
-      stats.textures -= 1;
-      stats.textureBytes -= int64_t(m_image->memSize());
-      stats.destroyed += 1;
-      // The image removes this count when its remaining view and GPU references are released.
-      m_image->markHeldAfterAppRelease();
       if (m_image->getHash() != kEmptyHash) {
         ImGUI::ReleaseTexture(m_image->getHash());
       }
       if (m_image->getDescriptorHash() != kEmptyHash) {
         ImGUI::ReleaseTexture(m_image->getDescriptorHash());
       }
+    }
+
+    // The image counts as held until its last reference goes. Its own views drop theirs right after this,
+    // and frames in flight hold it for a few frames, so a count that keeps rising means Remix keeps game textures.
+    if (m_image != nullptr) {
+      DxvkAppImageStats& stats = DxvkAppImageStats::get();
+      stats.d3d9Textures -= 1;
+      stats.d3d9TextureBytes -= int64_t(m_image->memSize());
+      m_image->markHeldAfterAppRelease();
     }
   }
 

@@ -279,6 +279,35 @@ RtGraphState GraphUsdParser::parseGraph(AssetReplacements& replacements, const p
   return { replacements.storeTopology(topology.graphHash, RtGraphTopology{topology}), initialValues, graphPrim.GetPath().GetString() };
 }
 
+bool GraphUsdParser::findPrimTarget(const pxr::UsdPrim& graphPrim, std::string& outPropertyPath) {
+  static const pxr::TfToken omniGraphNodeType("OmniGraphNode");
+  for (const pxr::UsdPrim& child : graphPrim.GetFilteredChildren(pxr::UsdPrimIsActive)) {
+    if (child.GetTypeName() != omniGraphNodeType) {
+      continue;
+    }
+    const RtComponentSpec* componentSpec = getComponentSpecForPrim(child);
+    if (componentSpec == nullptr) {
+      continue;
+    }
+    for (const RtComponentPropertySpec& property : componentSpec->properties) {
+      if (property.type != RtComponentPropertyType::Prim) {
+        continue;
+      }
+      pxr::UsdRelationship rel = child.GetRelationshipAtPath(resolvePropertyPath(child, property));
+      if (!rel || !rel.IsValid()) {
+        continue;
+      }
+      pxr::SdfPathVector targets;
+      rel.GetTargets(&targets);
+      if (!targets.empty()) {
+        outPropertyPath = rel.GetPath().GetString();
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 std::vector<GraphUsdParser::DAGNode> GraphUsdParser::getDAGSortedNodes(const pxr::UsdPrim& graphPrim) {
   ScopedCpuProfileZone();
   static const pxr::TfToken omniGraphNodeType("OmniGraphNode");

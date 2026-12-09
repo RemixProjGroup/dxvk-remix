@@ -14,6 +14,8 @@ Each mod replaces game assets by hash, named by its prims under `/RootNode`:
 | Mesh | children of `/RootNode/meshes` named `mesh_<HASH>` | `mesh_<HASH>` |
 | Light | children of `/RootNode/lights` named `light_<HASH>` (or the legacy `sphereLight_<HASH>`) | `light_<HASH>` |
 
+Global graphs (`OmniGraph` prims under `/RootNode/logic`, see [Remix Logic](RemixLogic.md#global-graphs)) replace nothing, so they never clash: every loaded mod's global graphs run, in precedence order.
+
 `<HASH>` is the hash as 16 upper-case hex digits. `src/lssusd/mod_asset_keys.h` reads these names from a composed stage, so the runtime and the `remix_mod_owners` tool agree on what a mod replaces. Two mods clash on an asset when both replace it.
 
 ## Precedence

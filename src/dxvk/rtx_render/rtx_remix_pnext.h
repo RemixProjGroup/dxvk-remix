@@ -24,11 +24,25 @@
 
 #include <remix/remix_c.h>
 
+#include <atomic>
 #include <cassert>
 #include <type_traits>
 #include <vector>
 
+#include "../../util/log/log.h"
+#include "../../util/util_remix_api_discovery.h"
+
 namespace pnext{
+  // Logs that a pNext chain was cut at remixapi_discovery::kMaxChainLength, naming the walk in the message.
+  // Each walk passes its own flag, so it logs only the first chain it cuts.
+  inline void warnChainTooLong(std::atomic<bool>& warned, const char* walk) {
+    if (!warned.exchange(true, std::memory_order_relaxed)) {
+      dxvk::Logger::warn(std::string("[RemixAPI] ") + walk + ": a pNext chain is longer than " +
+                         std::to_string(remixapi_discovery::kMaxChainLength) +
+                         " structs or is cyclic, and the walk stops there.");
+    }
+  }
+
   namespace detail {
     template< typename... Types >
     struct TypeList { };
@@ -146,7 +160,14 @@ namespace pnext {
   detail::TryConst< T*, Root > find(Root* listStart) noexcept {
     // NOTE: if compilation fails here, please ensure the structure is defined in rules: rtx_remix_specialization.inl
     auto next = static_cast< detail::TryConst< void*, Root > >(listStart);
+    uint32_t walked = 0;
     while (next) {
+      if (walked == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "pnext::find");
+        return nullptr;
+      }
+      ++walked;
       remixapi_StructType sType = detail::getStructType(next);
       if (sType == detail::ToEnum< T >) {
         return static_cast< detail::TryConst< T*, Root > >(next);

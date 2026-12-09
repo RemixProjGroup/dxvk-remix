@@ -209,6 +209,7 @@ namespace dxvk {
       return str::format("mode=", LightBvh::mode() == LightSamplingMode::Auto ? "Auto:" : "", modeName(LightBvh::effectiveMode()),
         " dedicatedSun=", LightBvh::dedicatedSunActive() ? 1 : 0,
         " firstHitPrimaryNee=", ShadowRays::firstHitPrimaryNee() ? 1 : 0,
+        " firstHitSubsurface=", ShadowRays::firstHitSubsurface() ? 1 : 0,
         " coarseAlphaMip=", ShadowRays::coarseAlphaMip() ? 1 : 0,
         " alphaMipRes=", ShadowRays::alphaMipTargetResolution());
     }

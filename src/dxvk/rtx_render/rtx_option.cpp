@@ -653,6 +653,74 @@ namespace dxvk {
     }
   }
 
+  RtxOptionImpl::LayerWriteResult RtxOptionImpl::writeLayerValue(GenericValue& value, float blendStrength, float blendThreshold,
+                                                                 const GenericValue* previous, float previousStrength,
+                                                                 const RtxOptionLayer* layer) {
+    switch (m_type) {
+    case OptionType::Bool:
+    case OptionType::Int:
+    case OptionType::Float:
+    case OptionType::Vector2:
+    case OptionType::Vector3:
+    case OptionType::Vector4:
+    case OptionType::Vector2i:
+      break;
+    default:
+      return LayerWriteResult::Blocked;
+    }
+    if (layer == nullptr) {
+      return LayerWriteResult::Blocked;
+    }
+
+    std::lock_guard<std::mutex> lock(getUpdateMutex());
+    clampValue(value);
+
+    auto it = m_optionLayerValueQueue.find(layer->getLayerKey());
+    if (it != m_optionLayerValueQueue.end()) {
+      PrioritizedValue& stored = it->second;
+      if (isEqual(stored.value, value) && stored.blendStrength == blendStrength && stored.blendThreshold == blendThreshold) {
+        return LayerWriteResult::Unchanged;
+      }
+      const bool isOwnValue = previous != nullptr && isEqual(stored.value, *previous) &&
+                              stored.blendStrength == previousStrength;
+      if (!isOwnValue && stored.blendStrength >= blendStrength) {
+        return LayerWriteResult::Blocked;
+      }
+      copyValue(value, stored.value);
+      stored.blendStrength = blendStrength;
+      stored.blendThreshold = blendThreshold;
+    } else {
+      auto [created, isNew] = getOrCreateGenericValue(layer);
+      if (created == nullptr) {
+        return LayerWriteResult::Blocked;
+      }
+      copyValue(value, *created);
+      PrioritizedValue& stored = m_optionLayerValueQueue.find(layer->getLayerKey())->second;
+      stored.blendStrength = blendStrength;
+      stored.blendThreshold = blendThreshold;
+    }
+    layer->onLayerValueChanged();
+    markDirty();
+    return LayerWriteResult::Written;
+  }
+
+  bool RtxOptionImpl::removeLayerValueIfEqual(const GenericValue& expected, float expectedStrength,
+                                              const RtxOptionLayer* layer) {
+    if (layer == nullptr) {
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(getUpdateMutex());
+    auto it = m_optionLayerValueQueue.find(layer->getLayerKey());
+    if (it == m_optionLayerValueQueue.end() || !isEqual(it->second.value, expected) ||
+        it->second.blendStrength != expectedStrength) {
+      return false;
+    }
+    m_optionLayerValueQueue.erase(it);
+    layer->onLayerValueChanged();
+    markDirty();
+    return true;
+  }
+
   void RtxOptionImpl::forEachLayerValue(std::function<bool(const RtxOptionLayer*, const GenericValue&)> callback,
                                          std::optional<XXH64_hash_t> hash,
                                          bool includeInactiveLayers) const {

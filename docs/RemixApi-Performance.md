@@ -529,6 +529,7 @@ memory the old scene held.
 | `[PerfSlow]`, `[PerfSummary]` | Always, on slow stretches and every 10 minutes | Whether a slowdown is local |
 | `[AccelMem]` | `rtx.accelMemoryLogIntervalFrames` (300; 0 = off) | BLAS memory, what dirtied merged buckets, and the heap |
 | `[VramBudget]` | `rtx.vramBudget.logIntervalFrames` (300) and on level change | Demand against budget, what was freed, allocation time |
+| `[VramGrowth]` | When usage moved by 128 MiB (at most every 5 s), else every minute; never held back by the repeat limit | Driver usage, allocator totals and every category, D3D9 textures the game holds, images alive after the game released them, change since the last line |
 | `[SceneRetained]` | Every 600 frames | Direct and legacy counts, why entries are legacy |
 | `[SceneInput]` | Every 300 frames, when anything was counted | Rejected and fixed input, and `liveMesh` repeats |
 | `[PerfFrame]`, `[PerfGpu]`, `[PerfCpu]`, `[PerfApi]`, `[SceneStats]`, `[Spike]` | `rtx.profile.detailedLogging` | The detail below |

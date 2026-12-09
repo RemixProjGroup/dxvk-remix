@@ -47,6 +47,9 @@ static const uint visibilityModePomIndirect = (1 << 7);
 // cb.secondaryAlphaOpaqueDistance along the ray occlude without an alpha test.
 // Secondary NEE sets it, and primary shadow rays never do.
 static const uint visibilityModeSimpleCutouts = (1 << 8);
+// With visibilityModeAccurateHitDistance, the closest-hit search is only kept while cb.shadowRayFirstHitSubsurface is 0.
+// The diffusion-profile subsurface shadow rays set it: their callers read only hasOpaqueHit and the attenuation.
+static const uint visibilityModeAccurateHitDistanceOptionalSubsurface = (1 << 9);
 
 // Alpha-tests visibility rays at a fixed coarse footprint (rtx.shadowRays.coarseAlphaMip).
 // cb.shadowRayAlphaGradient is 1 / rtx.shadowRays.alphaMipTargetResolution. A UV-space gradient of that length makes
@@ -377,10 +380,12 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
   result.hasOpaqueHit = false;
   result.hasPOMHit = false;
 
-  // An optional closest-hit search is dropped while cb.shadowRayFirstHitPrimaryNee is set, so the query ends at the
-  // first confirmed opaque hit (an opaque or OMM-opaque triangle, or a cutout that passes the alpha test).
+  // An optional closest-hit search is dropped while its switch (cb.shadowRayFirstHitPrimaryNee or
+  // cb.shadowRayFirstHitSubsurface) is set, so the query ends at the first confirmed opaque hit (an opaque or OMM-opaque
+  // triangle, or a cutout that passes the alpha test). Modes without an optional flag read neither switch.
   const bool closestHitSearch = (VisibilityMode & visibilityModeAccurateHitDistance) &&
-    !((VisibilityMode & visibilityModeAccurateHitDistanceOptional) && cb.shadowRayFirstHitPrimaryNee != 0);
+    !((VisibilityMode & visibilityModeAccurateHitDistanceOptional) && cb.shadowRayFirstHitPrimaryNee != 0) &&
+    !((VisibilityMode & visibilityModeAccurateHitDistanceOptionalSubsurface) && cb.shadowRayFirstHitSubsurface != 0);
   uint rayFlags = closestHitSearch
     ? RAY_FLAG_NONE
     : RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH;

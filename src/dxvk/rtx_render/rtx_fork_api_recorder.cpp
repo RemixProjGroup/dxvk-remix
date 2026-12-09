@@ -5,6 +5,7 @@
 #include "rtx_context.h"
 #include "rtx_imgui.h"
 #include "rtx_option.h"
+#include "rtx_remix_pnext.h"
 
 #include "../dxvk_image.h"
 #include "../dxvk_objects.h"
@@ -457,7 +458,13 @@ namespace dxvk {
     }
 
     void chain(void* const& pNext) {
-      for (auto* p = static_cast<StructHeader*>(pNext); p != nullptr; p = static_cast<StructHeader*>(p->pNext)) {
+      uint32_t walked = 0;
+      for (auto* p = static_cast<StructHeader*>(pNext); p != nullptr; p = static_cast<StructHeader*>(p->pNext), ++walked) {
+        if (walked == remixapi_discovery::kMaxChainLength) {
+          static std::atomic<bool> s_warned { false };
+          pnext::warnChainTooLong(s_warned, "API recorder chain");
+          break;
+        }
         if (extensionSize(p->sType) == 0) {
           m_session.noteUnknown(p->sType);
           continue;

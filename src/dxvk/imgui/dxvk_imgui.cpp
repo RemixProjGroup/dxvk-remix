@@ -2188,7 +2188,8 @@ namespace dxvk {
       RemixGui::DragInt("Pipeline Cache Max Size (MB)", &DxvkPipelineCache::maxSizeMBObject(), 16.f, 64, 65536);
       RemixGui::SetTooltipToLastWidgetOnHover(
         "rtx.pipelineCache.maxSizeMB. A cache larger than this is not saved, and the old file is removed so the next run\n"
-        "starts a fresh one. Applies at the next save (when shader compiles settle, and at shutdown).");
+        "starts a fresh one. Applies at the next save: when shader compiles that changed the cache settle, or at\n"
+        "shutdown if the cache changed since the last save.");
 
       ImGui::Indent();
       showDeveloperSection(ctx);
@@ -2261,6 +2262,21 @@ namespace dxvk {
         ImGui::SetTooltip(
           "Many graphs set `enable`, `blendStrength`, and `blendThreshold` every frame.\n"
           "Pausing the graph execution will allow controlling these values without interference.");
+      }
+
+      RemixGui::Checkbox("Run Global Graphs", &GraphManager::enableGlobalGraphsObject());
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+          "Runs the global graphs of the loaded mods (OmniGraph prims under /RootNode/logic) once each,\n"
+          "instead of once per replaced mesh or light. The graph instance list shows them as 'Global: ...'.");
+      }
+
+      RemixGui::Checkbox("Allow Graph Option Writes", &GraphManager::enableOptionWritesObject());
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+          "Lets the Rtx Option Write components of Remix Logic graphs write RTX options.\n"
+          "Their values appear in the 'Remix Logic/Option Writes' layers and are never saved.\n"
+          "Turning this off removes the values they wrote.");
       }
 
         // Pre-compute lowercased filter once for efficiency
@@ -3199,10 +3215,6 @@ namespace dxvk {
       showModConflicts(replacer->getModConflictReport());
       ImGui::Unindent();
     }
-
-    RemixGui::Separator();
-    RemixGui::Checkbox("Highlight Legacy Materials (flash red)", &RtxOptions::useHighlightLegacyModeObject());
-
   }
 
   namespace {
@@ -4419,8 +4431,11 @@ namespace dxvk {
     ImGui::BeginDisabled(sccrShellOn);
     RemixGui::Checkbox("World-Unit Depth", &RtxOptions::Displacement::enableWorldUnitDepthObject());
     ImGui::EndDisabled();
+    // Only world-unit depth and shell tracing read these two.
+    ImGui::BeginDisabled(!RtxOptions::Displacement::enableWorldUnitDepth() && !sccrShellOn);
     RemixGui::DragFloat("Reference World Units per UV", &RtxOptions::Displacement::referenceWorldUnitsPerUvObject(), 1.0f, 1.0f, 100000.0f, "%.1f", sliderFlags);
     RemixGui::DragFloat("Max World Depth Scale", &RtxOptions::Displacement::maxWorldUnitDepthScaleObject(), 0.05f, 1.0f, 16.0f, "%.2f", sliderFlags);
+    ImGui::EndDisabled();
     ImGui::BeginDisabled(sccrShellOn);
     RemixGui::DragFloat("Zero Plane (-1 = as authored)", &RtxOptions::Displacement::zeroPlaneObject(), 0.01f, -1.0f, 1.0f, "%.2f", sliderFlags);
     ImGui::EndDisabled();
@@ -4558,6 +4573,12 @@ namespace dxvk {
       RemixGui::Checkbox("Reduced Volumetrics", &PtPerformance::reducedVolumetricsObject());
       RemixGui::Checkbox("Combined Denoiser", &PtPerformance::combinedDenoiserObject());
       RemixGui::Checkbox("Reduced Denoiser", &PtPerformance::reducedDenoiserObject());
+      RemixGui::DragFloat("Denoiser History (ms, 0 = default)##ptPerformance", &PtPerformance::denoiserHistoryMsObject(), 5.0f, 0.0f, 1000.0f, "%.0f");
+      ImGui::BeginDisabled(PtPerformance::denoiserHistoryMs() <= 0.0f);
+      RemixGui::DragInt("Denoiser Min History Frames##ptPerformance", &PtPerformance::denoiserMinHistoryFramesObject(), 0.1f, 2, 32);
+      ImGui::EndDisabled();
+      RemixGui::DragFloat("Denoiser Fast History Clamp (sigma, 0 = default)##ptPerformance", &PtPerformance::denoiserFastHistoryClampSigmaObject(), 0.05f, 0.0f, 4.0f, "%.2f");
+      RemixGui::Checkbox("Denoiser Skips Anti-Firefly##ptPerformance", &PtPerformance::denoiserSkipAntiFireflyObject());
 
       ImGui::TextSeparator("Cache");
       RemixGui::Checkbox("Adaptive Cache Update Interval", &PtPerformance::cacheUpdateAdaptiveObject());
@@ -4799,12 +4820,22 @@ namespace dxvk {
         ImGui::Unindent();
       }
 
-      if (RtxOptions::getIsOpacityMicromapSupported() && 
-          RemixGui::CollapsingHeader("Opacity Micromap", collapsingHeaderClosedFlags)) {
+      // Shown without VK_EXT_opacity_micromap too, where software micromaps can stand in.
+      if (RemixGui::CollapsingHeader("Opacity Micromap", collapsingHeaderClosedFlags)) {
         ImGui::Indent();
 
         RemixGui::Checkbox("Enable Opacity Micromap", &RtxOptions::OpacityMicromap::enableObject());
-        
+        RemixGui::Checkbox("Software Micromaps Without the Extension", &RtxOptions::softwareOmmAutoObject());
+        RemixGui::SetTooltipToLastWidgetOnHover(
+          "rtx.alphaBake.softwareOmmAuto. On GPUs without VK_EXT_opacity_micromap, bakes the micromaps into shader-readable\n"
+          "stores and turns on the software micromaps in visibility rays and the primary / PSR resolve loops.\n"
+          "Does nothing on GPUs with the extension. More software micromap options are under Opacity Micromap Diagnostics.");
+        if (!RtxOptions::getIsOpacityMicromapSupported()) {
+          ImGui::TextWrapped(RtxOptions::getEnableSoftwareOmm()
+            ? "VK_EXT_opacity_micromap is unavailable. Software micromaps are in use."
+            : "VK_EXT_opacity_micromap is unavailable. No micromaps are in use.");
+        }
+
         if (common->getOpacityMicromapManager()) {
           common->getOpacityMicromapManager()->showImguiSettings();
         }
@@ -5456,7 +5487,8 @@ namespace dxvk {
 
       ImGui::Indent();
 
-      if (RtCamera::enableFreeCamera()) {
+      RemixGui::Checkbox("Keep Anti-Culling With Free Camera", &RtxOptions::AntiCulling::enableWithFreeCameraObject());
+      if (RtCamera::enableFreeCamera() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
         ImGui::TextUnformatted("Off while the free camera is on.");
       } else if (ctx->getCommonObjects()->getSceneManager().isAntiCullingSupported()) {
         RemixGui::Checkbox("Anti-Culling Objects", &RtxOptions::AntiCulling::Object::enableObject());

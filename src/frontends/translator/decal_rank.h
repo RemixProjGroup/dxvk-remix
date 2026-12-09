@@ -33,7 +33,16 @@ namespace dxvk {
     public:
       // The rank of the frame's next decal. The GPU stores 8 bits, so the rank wraps.
       uint8_t next() {
-        return uint8_t(m_count++ & 0xFFu);
+        return next(1);
+      }
+
+      // The first of `count` consecutive ranks for an object with that many decal instances (a mesh replacement with
+      // several decal prims takes rank, rank + 1, ... in prim order), so the next decal of the frame comes after all of
+      // them. A count of 0 takes one rank.
+      uint8_t next(uint32_t count) {
+        const uint8_t first = uint8_t(m_count & 0xFFu);
+        m_count += count != 0 ? count : 1u;
+        return first;
       }
 
       // True when an object's rank must be sent: it changed, or the object was built or rebuilt, which assigns a

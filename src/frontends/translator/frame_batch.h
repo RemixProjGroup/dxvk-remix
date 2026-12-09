@@ -44,10 +44,13 @@ namespace dxvk {
                    // nothing disappears while the draw thread still skips the draw.
         Retry,     // it cannot be built yet (a 3D-skybox draw before the first main camera): handed back without a
                    // back-off, so the next draw is handed over again.
+        DecalParts,  // it was built with a mesh replacement of `count` decal instances, which take consecutive decal
+                     // orders from the object's (DecalRank::next(count)). The object stays scene-owned.
       };
       struct Result {
         uint64_t handle;
         Kind kind;
+        uint32_t count = 0;  // DecalParts: the number of decal instances
       };
       std::mutex mutex;
       std::vector<Result> results;
@@ -55,9 +58,9 @@ namespace dxvk {
       // again at its next draw.
       bool reprepare = false;
 
-      void push(uint64_t handle, Kind kind) {
+      void push(uint64_t handle, Kind kind, uint32_t count = 0) {
         std::lock_guard<std::mutex> lock(mutex);
-        results.push_back({ handle, kind });
+        results.push_back({ handle, kind, count });
       }
 
       void requestReprepare() {
