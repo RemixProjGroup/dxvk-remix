@@ -151,6 +151,7 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
     polymorphicSurfaceMaterialInteraction.bdata2 = 0;
   }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
   // The G-buffer keeps only the clear coat's flag, so the coat is read from the pixel's material.
   if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque &&
       (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT))
@@ -159,6 +160,7 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
     opaqueSurfaceMaterialInteractionLoadClearCoat(coat, surfaceIndexTexture[position]);
     polymorphicSurfaceMaterialInteraction.idata0 = opaqueSurfaceMaterialInteractionPackClearCoat(coat);
   }
+#endif
 
   return polymorphicSurfaceMaterialInteraction;
 }
@@ -194,6 +196,7 @@ void polymorphicSurfaceMaterialInteractionWriteToGBuffer(
 
   f16vec3 virtualShadingNormal = gBufferMemoryPolymorphicSurfaceMaterialInteraction.worldShadingNormal;
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
   // The denoisers and DLSS-RR filter the specular signal by this roughness. A clear coat's reflection is in the specular
   // signal, so the roughness blends towards the coat's by its weight. See documentation/ClearCoatMaterial.md.
   float denoisingPerceptualRoughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
@@ -205,6 +208,9 @@ void polymorphicSurfaceMaterialInteractionWriteToGBuffer(
     denoisingPerceptualRoughness =
       mix(denoisingPerceptualRoughness, roughnessToPerceptualRoughness(coat.clearCoatRoughness), saturate(coat.clearCoatWeight));
   }
+#else
+  const float denoisingPerceptualRoughness = gBufferMemoryPolymorphicSurfaceMaterialInteraction.perceptualRoughness;
+#endif
 
   // If primary ray direction was altered world data needs to be transformed to virtual world space
   if (directionAltered && cb.enableCalculateVirtualShadingNormals)

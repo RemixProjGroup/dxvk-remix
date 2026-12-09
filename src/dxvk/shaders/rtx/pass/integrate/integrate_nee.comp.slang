@@ -76,6 +76,11 @@
 //!>       RAB_HAS_RESTIR_GI_RESERVOIRS=1
 //!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
 
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers). The other
+// kernels carry the layer code always.
+// The NRC kernels get no twin: NRC is not the default indirect integrator.
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 * !integrate_nee_nrc*
 //!end-variants
 // NV-DXVK end
 

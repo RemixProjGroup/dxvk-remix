@@ -30,6 +30,14 @@ Entry format:
 
 ## 2026-12-08
 
+### Shader twins; the clear coat moves behind the `layers` twins
+A `//!twin` line in a shader file builds each named variant twice: the variant itself with a feature compiled out, and `<name>_layers` with it in. `ShaderManager::setTwinSuffix` swaps every lookup of a base name to its twin, so no call site changes. The first user is the clear coat (`remixapi_MaterialInfoOpaqueClearCoatEXT`): its code now sits behind `OPAQUE_MATERIAL_BSDF_LAYERS` in the kernels the default settings bind, and the `layers` twins are bound from the first frame on which a material with a clear coat exists (sticky). Scenes without a clear coat run kernels without its code; scenes with one render as before.
+- Kernels: 582 to 673 (91 twins). Each twin's SPIR-V is byte-identical to the kernel of the same name before this change, and so is every kernel without a twin (491). The 91 base kernels lose the coat code (1.9 percent less SPIR-V).
+- Build: d3d9.dll 270.0 MB to 326.7 MB; cold shader compile (12 jobs, shader cache off) 218 s to 248 s (+14 percent).
+- The first frame with a coated material compiles the twins it binds, as for any variant seen for the first time.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md), "Twins"; [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
+
 ### Specular occlusion (Remix API 1.11)
 A path tracer traces the mesh and cannot see the relief a normal map stands for, so rough ground such as wood chips or packed dirt kept reflecting the sky at shallow angles where that relief would block most of it. A host can now give an opaque material an occlusion value with `remixapi_MaterialInfoSpecularOcclusionEXT` (or the USD inputs `specular_occlusion_constant` and `specular_occlusion_strength`), and the runtime multiplies the material's F0 by a cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016) that grows toward grazing angles and on smoother surfaces; the grazing reflectance follows. Every path sees the same reflectance, so RTXDI, ReSTIR GI and the denoiser guides need no change. The occluded energy is lost. Lagarde and de Rousiers 2014 is selectable as a second estimator. Materials without an occlusion value, and the option off, render as before, and changing the option at runtime re-translates every draw, so retained API instances pick it up.
 - API: `remixapi_MaterialInfoSpecularOcclusionEXT` (`0x4E561009`, revision 1). No interface slot. The bridge forwards it as a flat struct.

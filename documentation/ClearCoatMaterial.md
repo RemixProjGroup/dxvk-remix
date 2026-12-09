@@ -74,6 +74,10 @@ not the perceptual one), and `OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR
 All lighting paths go through these functions: direct lighting and its RTXDI resampling, indirect sampling, ReSTIR GI,
 NEE caching and NRC.
 
+The coat code is compiled only into kernels with `OPAQUE_MATERIAL_BSDF_LAYERS`. The default kernels have a `layers`
+twin with the code, and the runtime binds the twins from the first frame after a coated material is created
+([ShaderVariants.md](../docs/ShaderVariants.md#the-layers-twins)). Until then the kernels without the coat code run.
+
 ### G-buffer
 
 The G-buffer has no room for the coat, so it stores only the flag (bit 5 of the material flags in data0). Passes that
