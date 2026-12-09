@@ -365,6 +365,7 @@ dxvk_src = files([
   'rtx_render/rtx_nsight_capture.h',
   'rtx_render/rtx_objectpicking.h',
   'rtx_render/rtx_objectpicking.cpp',
+  'rtx_render/rtx_omm_request_stats_purge.h',
   'rtx_render/rtx_opacity_micromap_manager.cpp',
   'rtx_render/rtx_opacity_micromap_manager.h',
   'rtx_render/rtx_option.cpp',

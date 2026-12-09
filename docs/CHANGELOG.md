@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: opacity micromaps are still baked late in a long session
+The request filter's statistics table lost an entry only when its request passed the filter. A hash whose instances were destroyed first (a batch rebuilt with new geometry, a mesh sent again) stayed for good, and once `rtx.opacityMicromap.buildRequests.maxRequests` entries (5000) had piled up every new request was refused: no micromap was baked for the rest of the session. Entries that no candidate has asked for in 600 traced frames are now dropped, checked every 256 frames. `[OmmChurn]` reports the table's size against its cap, the entries dropped and the requests refused at the cap.
+- Options: none (the `rtx.opacityMicromap.buildRequests.maxRequests` description mentions the purge).
+- Measured (a D3D9 game, by vidrug, before and after in different sessions): with the table full after about 86 minutes in a vegetation exterior, micromap coverage 0 % and 55 ms a frame. With the fix the table peaked at 651 of 5000 entries in a 76-minute session that dropped 5943 stale ones, and coverage averaged 98 %.
+- Credit: Anton Putrin (vidrug).
+
 ### Fix: the bridge sends every subsurface material field
 The bridge serialized only the first 7 of the 12 fields of `remixapi_MaterialInfoOpaqueSubsurfaceEXT`, leaving out `subsurfaceDiffusionProfile`, `subsurfaceRadius`, `subsurfaceRadiusScale`, `subsurfaceMaxSampleRadius` and `subsurfaceRadiusTexture`. The server deserializes into an uninitialized struct, so those fields reached the runtime as stack garbage: the garbage `subsurfaceRadiusTexture` was read as a texture path, the CS thread threw ("No mapping for the Unicode character exists in the target multi-byte code page") and the game hung. Any 32-bit API host that chained the extension hit it; upstream dxvk-remix has the same serializer. The bridge now sends all five fields and frees the radius texture path, and the bridge's Remix API round-trip test checks them. Client and server ship as a pair, so the wire format change needs nothing else.
 - Options: none.

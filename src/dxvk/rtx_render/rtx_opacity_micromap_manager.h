@@ -29,6 +29,7 @@
 #include "rtx_option.h"
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
+#include "rtx_omm_request_stats_purge.h"
 #include <vector>
 #include <list>
 #include <unordered_map>
@@ -105,7 +106,8 @@ namespace dxvk {
       RTX_OPTION("rtx.opacityMicromap.buildRequests", int, maxRequests, 5 * 1000,
                  "Max number of staged unique Opacity Micromap build requests.\n"
                  "Any further requests will simply be discarded until the number of staged requests decreases below this threshold.\n"
-                 "Once a staged request passes filters for building, it is removed from the staging list.");
+                 "Once a staged request passes filters for building, it is removed from the staging list.\n"
+                 "A staged request that no instance has asked for in 600 traced frames is removed as well, checked every 256 frames.");
       RTX_OPTION("rtx.opacityMicromap.buildRequests", bool, enableParticles, true, "Enables Opacity Micromaps for particles.");
       RTX_OPTION("rtx.opacityMicromap.buildRequests", bool, enableAnimatedInstances, false, "Enables Opacity Micromaps for animated instances.");
 
@@ -653,7 +655,11 @@ namespace dxvk {
       uint32_t evictions = 0;             // LRU evictions
       uint32_t evictedYoungerThan900 = 0; // evictions forced by a budget decrease
       uint32_t mergedTouches = 0;         // keepMergedBlasMicromapsInUse refreshes
+      uint32_t requestStatsPurged = 0;    // purgeStaleRequestStatistics: entries no candidate asked for any more
+      uint32_t requestsRefusedAtCap = 0;  // requests refused because the statistics table was at maxRequests
     };
+    // Hashes waiting in the request filter (rtx.opacityMicromap.buildRequests.maxRequests caps it).
+    uint32_t getRequestStatisticsCount() const { return static_cast<uint32_t>(m_ommBuildRequestStatistics.size()); }
     ChurnStats takeChurnStats() {
       const ChurnStats s = m_churn;
       m_churn = {};
@@ -787,7 +793,11 @@ namespace dxvk {
       uint16_t numTimesRequested = 0;
       uint32_t lastRequestFrameId = kInvalidFrameIndex;
       uint32_t advanceTick = 0; // m_statsTick when numFramesRequested was last advanced
+      uint32_t lastSeenTick = 0; // m_statsTick when a candidate last asked for this hash (purgeStaleRequestStatistics)
     };
+    // Drops the entries no candidate has asked for in OmmRequestStatsPurge::kMaxIdleTicks traced frames
+    // (see rtx_omm_request_stats_purge.h). Runs every OmmRequestStatsPurge::kPurgeEveryTicks.
+    void purgeStaleRequestStatistics();
     // Frames counted into numFramesRequested: the retain-mode auto-advance ("one more frame
     // requested" per onFrameStart). rtx.ommIncrementalBookkeeping applies it when an entry is read
     // instead of walking every entry each frame; the count is the same.

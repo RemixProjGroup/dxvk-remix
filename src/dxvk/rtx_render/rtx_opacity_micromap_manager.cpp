@@ -1387,8 +1387,10 @@ namespace dxvk {
   bool OpacityMicromapManager::addNewOmmBuildRequest(RtInstance& instance, const OmmRequest& ommRequest) {
     
     // Prevent host getting overloaded
-    if (m_ommBuildRequestStatistics.size() >= OpacityMicromapOptions::BuildRequests::maxRequests())
+    if (m_ommBuildRequestStatistics.size() >= OpacityMicromapOptions::BuildRequests::maxRequests()) {
+      ++m_churn.requestsRefusedAtCap;
       return false;
+    }
 
     XXH64_hash_t ommSrcHash = ommRequest.ommSrcHash;
 
@@ -1417,6 +1419,7 @@ namespace dxvk {
 
           OMMBuildRequestStatistics& ommBuildRequestStatistics = m_ommBuildRequestStatistics[ommSrcHash];
           advanceRequestStatistics(ommBuildRequestStatistics, currentFrameIndex);
+          ommBuildRequestStatistics.lastSeenTick = m_statsTick;
           ommBuildRequestStatistics.numTimesRequested = 1 + std::min<uint16_t>(UINT16_MAX - 1, ommBuildRequestStatistics.numTimesRequested);
 
           if (currentFrameIndex != ommBuildRequestStatistics.lastRequestFrameId) {
@@ -1855,6 +1858,7 @@ namespace dxvk {
           // Check capacity — if stats map is full and this hash isn't tracked yet, defer.
           if (m_ommBuildRequestStatistics.size() >= OpacityMicromapOptions::BuildRequests::maxRequests() &&
               m_ommBuildRequestStatistics.find(cachedHash) == m_ommBuildRequestStatistics.end()) {
+            ++m_churn.requestsRefusedAtCap;
             ommInstanceData.ommRetryAfterFrame = currentFrameIndex + 1 + (numRegisterFailed % 32);
             ++numRegisterFailed;
             noteGate(inst, D3d9Alpha::OmmGate::StatsFull);
@@ -1865,6 +1869,7 @@ namespace dxvk {
           // Accumulate stats cheaply.
           OMMBuildRequestStatistics& stats = m_ommBuildRequestStatistics[cachedHash];
           advanceRequestStatistics(stats, currentFrameIndex);
+          stats.lastSeenTick = m_statsTick;
           stats.numTimesRequested = 1 + std::min<uint16_t>(UINT16_MAX - 1, stats.numTimesRequested);
           if (currentFrameIndex != stats.lastRequestFrameId) {
             stats.lastRequestFrameId = currentFrameIndex;
@@ -3140,6 +3145,10 @@ namespace dxvk {
     }
   }
 
+  void OpacityMicromapManager::purgeStaleRequestStatistics() {
+    m_churn.requestStatsPurged += OmmRequestStatsPurge::purge(m_ommBuildRequestStatistics, m_statsTick);
+  }
+
   void OpacityMicromapManager::onFrameStart(Rc<DxvkContext> ctx) {
     ScopedCpuProfileZone();
     const uint32_t currentFrameIndex = m_device->getCurrentFrameId();
@@ -3211,13 +3220,15 @@ namespace dxvk {
       }
     }
 
-    // Retain mode: build request statistics are no longer purged by frame age.
-    // They persist until the request passes the filter (erased in addNewOmmBuildRequest)
-    // or the instance is destroyed (erased in destroyInstance).
-    // Instead, auto-advance numFramesRequested so deferred candidates can
-    // accumulate enough "frames requested" to pass the filter without
-    // requiring per-frame registration calls.
+    // Retain mode: build request statistics persist until the request passes the filter (erased in
+    // addNewOmmBuildRequest), and numFramesRequested auto-advances so deferred candidates can accumulate
+    // enough "frames requested" to pass the filter without requiring per-frame registration calls.
+    // Entries no candidate has asked for in a while are dropped (purgeStaleRequestStatistics): nothing else
+    // erases the entry of a hash whose instances are gone, and a full table refuses every new request.
     ++m_statsTick;
+    if (OmmRequestStatsPurge::isDue(m_statsTick)) {
+      purgeStaleRequestStatistics();
+    }
     const bool incremental = RtxOptions::ommIncrementalBookkeeping();
     if (incremental && !m_ommIncrementalActive) {
       // Instances created while the walk was in charge were never added to the candidate set.
