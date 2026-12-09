@@ -237,6 +237,18 @@
          <lastmod>2026-12-09</lastmod>
     </url>
     <url>
+         <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/ShaderLab/</loc>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
+         <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/ShaderLightingCapture/</loc>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
+         <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/ShaderLightingTools/</loc>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
          <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/SharcRadianceCache/</loc>
          <lastmod>2026-12-09</lastmod>
     </url>
@@ -258,6 +270,14 @@
     </url>
     <url>
          <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/UnitTest/</loc>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
+         <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/WorldSpaceShaderCapture/</loc>
+         <lastmod>2026-12-09</lastmod>
+    </url>
+    <url>
+         <loc>https://remixprojgroup.github.io/dxvk-remix/dev/documentation/WorldSpaceShaderCaptureGuide/</loc>
          <lastmod>2026-12-09</lastmod>
     </url>
     <url>

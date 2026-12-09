@@ -955,6 +955,8 @@
       
         
       
+        
+      
     
     
     
@@ -1806,7 +1808,7 @@
   <span class="md-ellipsis">
     
   
-    Post-processing
+    Shader games (world-space capture)
   
 
     
@@ -1819,6 +1821,128 @@
         
         <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_11_label" aria-expanded="false">
           <label class="md-nav__title" for="__nav_3_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Shader games (world-space capture)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/WorldSpaceShaderCaptureGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Setting up a game
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/ShaderLightingTools/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader lighting tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_12" id="__nav_3_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_12">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -1940,6 +2064,10 @@
       
         
           
+        
+      
+        
+      
         
       
         
@@ -2376,6 +2504,62 @@
     
   
     NTSC/VHS effect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/WorldSpaceShaderCapture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World-space capture for shader games
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/ShaderLightingCapture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader lighting capture
   
 
     
@@ -3316,6 +3500,8 @@
       
         
       
+        
+      
     
     
     
@@ -3516,6 +3702,34 @@
     
   
     Bridge input neutralization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/ShaderLab/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D3D9 shader lab
   
 
     
@@ -3893,6 +4107,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#d3d9-shader-games" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        D3D9 shader games
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#image-and-post-processing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4025,6 +4250,28 @@ where you set it. The full list of changes is in the <a href="../docs/CHANGELOG/
 <td style="text-align: left;">Bakes the game's layered terrain into one material for ray tracing. From RTX Remix.</td>
 <td style="text-align: left;"><a href="../documentation/TerrainSystem/">TerrainSystem.md</a></td>
 <td style="text-align: left;">A game's <code>rtx.conf</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="d3d9-shader-games">D3D9 shader games<a class="headerlink" href="#d3d9-shader-games" title="Permanent link">&para;</a></h2>
+<div class="admonition info">
+<p class="admonition-title">On <code>dev</code>, not in a release yet</p>
+</div>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Feature</th>
+<th style="text-align: left;">What it does</th>
+<th style="text-align: left;">How it works</th>
+<th style="text-align: left;">Where you set it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><strong>World-space capture</strong></td>
+<td style="text-align: left;">Path traces D3D9 games that place their geometry with vertex shaders, by replaying each draw with its camera constants replaced. Materials come from the pixel shaders' samplers; lights from shader constants, light volumes and baked vertex colors. Off by default.</td>
+<td style="text-align: left;"><a href="../documentation/WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>, <a href="../documentation/ShaderLightingCapture/">ShaderLightingCapture.md</a></td>
+<td style="text-align: left;"><a href="../documentation/WorldSpaceShaderCaptureGuide/">Setting up a game</a>; developer menu, Game Setup &gt; Step 2 &gt; Shader Support (Experimental)</td>
 </tr>
 </tbody>
 </table>
