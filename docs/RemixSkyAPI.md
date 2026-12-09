@@ -80,6 +80,11 @@ rtx.atmosphere.lightningStrikesPerMinute = 10
 Any `rtx.atmosphere.*` key may appear (weather fields and others: the sun, cloud colour, a dust layer). While
 it shows, exactly those keys override the user's settings. A number or a colour written `x<value>` is a
 multiplier on the user's own value (`x0.75, 0.9, 0.6` per channel), so the preset follows the user's tuning.
+A key written `v3.rtx.atmosphere.<name> = <value>` applies over the preset's own keys only while
+`rtx.atmosphere.hazeMode` is not Legacy, so one preset can move its fog to the v3 haze (for example cloud layer 2
+off and rolling fog on) and keep its legacy look. These take absolute values only. Under v3 a `key=base` entry
+from `__sky.settings` leaves such a key alone, and tuning under v3 stores such a key back into the v3 lines. The
+editor lists them under Haze v3 overrides.
 `weather.enabled = false` keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
 PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.
@@ -185,7 +190,8 @@ The game's light level can also set the exposure:
 | :-- | :-- |
 | `__sky.exposureBias` | `"<stops>"`: an exposure bias on top of `rtx.tonemap.exposureBias` while `rtx.weather.gameSky` is on, clamped to +-8. Auto exposure meters every weather to about the same brightness, while a game's own image is darker under an overcast sky than in sunshine; the game reports by how much, for example log2 of its light over a clear day's. |
 
-The mapping from a game's quantities to NUMOS settings is the integration's.
+The mapping from a game's quantities to NUMOS settings is the integration's. Fog that is a color rather than a
+lit medium maps onto `fogTint` (the fog's albedo per channel), so NUMOS still lights it by the sun and sky.
 
 ## Lightning from the game: `__sky.*`
 
@@ -197,6 +203,12 @@ A game that flashes its own sky can have the clouds' lightning flash with it, th
 | `__sky.lightningFromGame` | `"1"` | The automatic strikes stop (`rtx.atmosphere.lightningStrikesPerMinute` and the weather presets' rates read as 0), so the sky flashes only when the game does. Any other value or no value leaves them on. |
 
 A strike follows `rtx.atmosphere.lightningEnable` and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.
+
+## Interiors: `__sky.interior`
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__sky.interior` | `"1"` or `"0"` | `"1"` while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The weather itself is untouched, so the exterior look is back the frame the value returns to `"0"`. No value reads as `"0"`. |
 
 ## Other controls
 

@@ -212,3 +212,17 @@ uniform struct AliasedData2
   Texture2D<float> SecondaryPositionError;
   RWTexture2D<uint> IndirectFirstSampledLobeData;
 } aliasedData2;
+
+// OPAQUE_MATERIAL_BSDF_LAYERS is 1 unless a //!twin line sets it (shared_constants.h, which may come later), so the
+// twinned bases declare no layer image.
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+#define HAS_LAYER_IMAGES 1
+layout(binding = INTEGRATE_DIRECT_BINDING_PRIMARY_LAYERS_INPUT)
+Texture2D<float4> PrimaryLayers;
+
+layout(binding = INTEGRATE_DIRECT_BINDING_SECONDARY_LAYERS_INPUT)
+Texture2D<float4> SecondaryLayers;
+
+layout(binding = INTEGRATE_DIRECT_BINDING_SECONDARY_LAYER_SURFACE_INPUT)
+Texture2D<uint2> SecondaryLayerSurface;
+#endif

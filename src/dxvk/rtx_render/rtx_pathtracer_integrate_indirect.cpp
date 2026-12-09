@@ -628,6 +628,7 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE_TASK)
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE_SAMPLE)
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_NEE_CACHE_THREAD_TASK)
+        TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_LAYERS_INPUT)
       END_PARAMETER()
     };
 
@@ -685,6 +686,7 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE_TASK)
         RW_STRUCTURED_BUFFER(INTEGRATE_NEE_BINDING_NEE_CACHE_SAMPLE)
         RW_TEXTURE2D(INTEGRATE_NEE_BINDING_NEE_CACHE_THREAD_TASK)
+        TEXTURE2D(INTEGRATE_NEE_BINDING_PRIMARY_LAYERS_INPUT)
       END_PARAMETER()
     };
 
@@ -2013,6 +2015,12 @@ namespace dxvk {
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_NEE_CACHE_TASK, DxvkBufferSlice(resources.neeCacheTask, 0, resources.neeCacheTask->info().size));
     ctx->bindResourceBuffer(INTEGRATE_NEE_BINDING_NEE_CACHE_SAMPLE, DxvkBufferSlice(resources.neeCacheSample, 0, resources.neeCacheSample->info().size));
     ctx->bindResourceView(INTEGRATE_NEE_BINDING_NEE_CACHE_THREAD_TASK, resources.neeCacheThreadTask.view, nullptr);
+    {
+      // The layer image (null until a material's coat weight varies per pixel; only the layers kernels read it).
+      const Resources::RaytracingOutput& layersOutput = ctx->getResourceManager().getRaytracingOutput();
+      ctx->bindResourceView(INTEGRATE_NEE_BINDING_PRIMARY_LAYERS_INPUT,
+        layersOutput.m_primaryLayers.isValid() ? layersOutput.m_primaryLayers.view : nullptr, nullptr);
+    }
 
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getAssemblyShader(nrcEnabled, restirGiEnabled, slimLevel));
     sparseRendering.dispatchLaunch(*ctx, resources.sparseRenderingArgs, COMPACT_ACTIVE_PIXELS_LAUNCH_INTEGRATE_NEE, workgroups);

@@ -101,6 +101,7 @@ namespace dxvk {
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT)
+        TEXTURE2D(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT)
       END_PARAMETER()
     };
 
@@ -145,6 +146,7 @@ namespace dxvk {
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT)
+        TEXTURE2D(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT)
       END_PARAMETER()
     };
 
@@ -190,6 +192,7 @@ namespace dxvk {
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT)
+        TEXTURE2D(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT)
 
       END_PARAMETER()
     };
@@ -509,6 +512,7 @@ namespace dxvk {
 
       ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_reprojectionConfidence.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_bsdfFactor.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT,
         rtOutput.m_primaryRtxdiTemporalPosition.empty()
           ? nullptr
@@ -567,6 +571,7 @@ namespace dxvk {
 
       ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_reprojectionConfidence.view, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_bsdfFactor.view, nullptr);
+      ctx->bindResourceView(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
       ctx->bindResourceView(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT,
         rtOutput.m_primaryRtxdiTemporalPosition.empty()
           ? nullptr

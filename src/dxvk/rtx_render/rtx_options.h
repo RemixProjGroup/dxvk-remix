@@ -321,6 +321,10 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, raytracedRenderTargetTextures, {},
                     "DescriptorHashes for Render Targets. (Screens that should display the output of another camera).");
     RTX_OPTION("rtx", fast_unordered_set, particleEmitterTextures, {}, "Objects rendered with these textures will emit particles that inherit the material of the object itself.");
+    RTX_OPTION("rtx", fast_unordered_set, glowTextures, {},
+               "Textures of light sources that have no emissive map, such as torches, lava and lamps. A draw with one of them "
+               "emits the texture's color where its brightest channel is above rtx.glow.threshold, so the dark parts of the "
+               "texture, such as a torch's stick or a lamp's frame, do not glow. Applies to D3D9 draws.");
     RTX_OPTION("rtx", fast_unordered_set, smoothNormalsTextures, {},
                   "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\n"
                   "This is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\n"
@@ -1177,7 +1181,9 @@ namespace dxvk {
         "Diffusion profile subsurface scattering: when a material's subsurface transmittance texture is its albedo "
         "texture, reads it the same way as the albedo. It skips the software gamma decode on sRGB textures (see "
         "rtx.linearizeSrgbTextures) and applies the material's albedo tint (remixapi_MaterialInfoOpaqueAlbedoTintEXT). "
-        "Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost.");
+        "Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost. "
+        "Thin-walled transmission of the energy-conserving BSDF reads a thin-opaque material's single-scattering "
+        "albedo texture the same way when it is the albedo texture.");
     };
 
     // Alpha Test/Blend Options
@@ -1808,6 +1814,17 @@ namespace dxvk {
                  "inputs:albedo_tint for USD materials) to its albedo texture, so a host can share one untinted texture "
                  "between differently tinted materials. "
                  "Materials without a tint are unaffected. Takes effect immediately.");
+      RTX_OPTION("rtx.hostImport", bool, enableMaterialDielectricSpecular, false,
+                 "Uses the dielectric reflectance an API material declares (remixapi_MaterialInfoDielectricSpecularEXT) as "
+                 "the F0 of its non-metal texels in place of the standard 0.04, scaled by the specular level of a "
+                 "specular/gloss map. For hosts whose content authors a specular level per material. Materials "
+                 "without the struct are unaffected. Takes effect immediately.");
+      RTX_OPTION("rtx.hostImport", bool, enableDielectricSpecularDirectOnly, false,
+                 "Honours REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY: a material's own dielectric F0 then lights its "
+                 "highlights from light sources only, and its reflections of the surroundings use at most the standard "
+                 "0.04. For content whose shading has light highlights but no reflections on such materials (for example "
+                 "materials without an environment map). Needs rtx.hostImport.enableMaterialDielectricSpecular. Takes "
+                 "effect immediately.");
       RTX_OPTION("rtx.hostImport", bool, shareGeometryAcrossMaterials, true,
                  "API instances with a per-instance material override (remixapi_InstanceInfoMaterialOverrideEXT) share "
                  "one geometry copy and one BLAS per mesh across materials, which saves memory and BLAS builds. "

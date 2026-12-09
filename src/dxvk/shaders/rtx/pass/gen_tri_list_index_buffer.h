@@ -94,6 +94,7 @@ void generateIndices(const uint32_t idx, RWStructuredBuffer<uint16_t> dst, Struc
 
     // degen, or invalid
     if (idx0 == idx1 || idx0 == idx2 || idx1 == idx2 ||
+        idx0 < cb.minVertex || idx1 < cb.minVertex || idx2 < cb.minVertex ||
         idx0 > cb.maxVertex || idx1 > cb.maxVertex || idx2 > cb.maxVertex)
     {
       idx0 = cb.minVertex;

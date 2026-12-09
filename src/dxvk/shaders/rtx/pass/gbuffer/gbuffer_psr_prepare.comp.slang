@@ -34,6 +34,9 @@
 //!>       GBUFFER_SLIM_NO_THIN_FILM
 //!>       GBUFFER_SLIM_NO_PORTALS
 
+// A `layers` twin, as the G-buffer kernels have: the variants compile out the BSDF layer code and are bound until a
+// material with layers exists (RtFrameFeatures::bsdfLayers). The twins load a coated pixel's coat words for its PSR test.
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
 //!end-variants
 
 #define RAY_TRACING_PRIMARY_RAY

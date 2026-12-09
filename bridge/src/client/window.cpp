@@ -172,6 +172,9 @@ void windowMsg(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
       }
     } else if (!window->second.closing) {
       struct WindowDisplayData data = window->second;
+      // The window calls below send messages to this window procedure on this thread before they return, and taking
+      // the map lock again on the same thread throws.
+      lock.unlock();
       D3DPRESENT_PARAMETERS presParams = data.presParam;
       if (msg == WM_ACTIVATEAPP && !presParams.Windowed && !(msg == WM_NCCALCSIZE && wParam == TRUE)) {
         D3DDEVICE_CREATION_PARAMETERS create_parms = data.createParam;

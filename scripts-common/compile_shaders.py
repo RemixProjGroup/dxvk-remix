@@ -11,6 +11,7 @@ import time
 import threading
 import ctypes
 import depfile
+import fnmatch
 import hashlib
 import json
 import shutil
@@ -48,7 +49,11 @@ args = parser.parse_args()
 # Set to True to generate Slang repro file when compiling shaders
 generateSlangRepro = False
 
-includePaths = ' '.join([f'-I{path}' for path in args.includes])
+# Quotes a path for the shell, so that paths with spaces stay one argument.
+def q(path):
+    return f'"{path}"'
+
+includePaths = ' '.join([f'-I{q(path)}' for path in args.includes])
 slangDll = os.path.join(os.path.dirname(args.slangc), 'slang.dll')
 if not os.path.exists(slangDll):
     slangDll = os.path.join(os.path.dirname(__file__), '..', 'external', 'slang', 'slang.dll')
@@ -187,7 +192,7 @@ class Task:
 
             duration = time.time() - timeStart
 
-            commandName = os.path.basename(command.split(' ')[0])
+            commandName = os.path.basename(command.split('" ')[0].strip('"')) if command.startswith('"') else os.path.basename(command.split(' ')[0])
             printFromThread(f'[{duration:5.2f}s] {commandName}: {self.getName()}')
             if not self.fromCache:
                 taskTimes[self.getName()] = taskTimes.get(self.getName(), 0.0) + duration
@@ -500,8 +505,8 @@ def createGlslangTask(inputFile):
     task = createBasicTask(inputFile, destFile, destFile, depFile)
     variableName = '' if args.binary else f'--vn {shaderName}'
 
-    command = f'{args.glslang} {glslangFlags} {includePaths} -V {variableName} -o {destFile} ' \
-            + f'--depfile {depFile} {inputFile}'
+    command = f'{q(args.glslang)} {glslangFlags} {includePaths} -V {variableName} -o {q(destFile)} ' \
+            + f'--depfile {q(depFile)} {q(inputFile)}'
     task.commands = [command]
     return task
 
@@ -529,8 +534,8 @@ def createSlangTask(inputFile, variantSpec):
     if variantName != inputName:
         task.customName = f'{os.path.basename(inputFile)} ({variantName})'
 
-    command1 = f'{args.slangc} -entry main -target spirv -zero-initialize -emit-spirv-directly -verbose-paths {includePaths} ' \
-            + f'-depfile {depFile} {inputFile} -D__SLANG__ {variantDefines} ' \
+    command1 = f'{q(args.slangc)} -entry main -target spirv -zero-initialize -emit-spirv-directly -verbose-paths {includePaths} ' \
+            + f'-depfile {q(depFile)} {q(inputFile)} -D__SLANG__ {variantDefines} ' \
             + f'-matrix-layout-column-major ' \
             + f'-Wno-30081 '
 
@@ -543,15 +548,15 @@ def createSlangTask(inputFile, variantSpec):
 
     if generateSlangRepro:
       reproFile = os.path.join(args.output, variantName + ".slangRepro")
-      command1 += f'-dump-repro {reproFile}'
+      command1 += f'-dump-repro {q(reproFile)} '
 
-    command1 += f'-o {slangOutputFile}'
+    command1 += f'-o {q(slangOutputFile)}'
 
     compileCommands = [command1]
     task.cacheTarget = slangOutputFile
     if args.spirvopt:
-        compileCommands.append(f'{args.spirvopt} {spirvOptFlags} {slangOutputFile} -o {destFile}')
-        compileCommands.append(f'{args.spirvval} {spirvValFlags} {destFile}')
+        compileCommands.append(f'{q(args.spirvopt)} {spirvOptFlags} {q(slangOutputFile)} -o {q(destFile)}')
+        compileCommands.append(f'{q(args.spirvval)} {spirvValFlags} {q(destFile)}')
 
     # -binary switch just writes the SPV binary. With -object the headers are written for all variants at the end.
     if args.binary or args.object:
@@ -563,7 +568,7 @@ def createSlangTask(inputFile, variantSpec):
         # Command to convert SPV into c array header
         script_dir = os.path.dirname(os.path.realpath(__file__))
         shader_xxd = os.path.join(script_dir, 'shader_xxd.py')
-        command2 = f'"{sys.executable}" {shader_xxd} -i {destFile} -o {headerFile}'
+        command2 = f'{q(sys.executable)} {q(shader_xxd)} -i {q(destFile)} -o {q(headerFile)}'
 
         task.commands = compileCommands + [command2]
         task.headerCommand = command2
@@ -619,6 +624,15 @@ def createSlangTask(inputFile, variantSpec):
 #
 # Matrix variants can still use `//!>` continuation lines. A continuation line
 # extends the previous `common` or `axis` declaration with more defines.
+#
+# `//!twin <suffix> <define> <variant-names...>` gives each named variant (its name without the stage
+# extension; fnmatch patterns such as `*` select several) a twin named `<name>_<suffix>` with the variant's defines.
+# The variant itself gets <define> on top, so it keeps its name and the twin carries the code that <define>
+# compiles out. A name starting with `!` removes the variants it matches from those selected before it (for variants
+# the define does not change, whose twin would be a copy). All names go on the twin line, which takes no `//!>`
+# continuation. Every twin is listed in
+# `shader_twins.h` in the output directory as SHADER_TWIN(<suffix>, <name>, <twin name>), with the twins' header
+# includes, so the C++ side can swap a variant for its twin by name (ShaderManager::setTwinSuffix).
 #
 # Each generated variant receives all common defines plus the defines from one
 # value on each axis. If no axis suffix gives a shader extension, the input
@@ -792,6 +806,32 @@ def expandVariantMatrix(inputFile, lineno, inputType, matrix):
 
     return result
 
+# (base name, twin name, suffix) of every twin, for shader_twins.h.
+shaderTwins = []
+
+# Adds the twins of //!twin lines to a parsed variant list (see the format notes above).
+def applyTwins(inputFile, result, twinSpecs):
+    for suffix, define, names, lineno in twinSpecs:
+        known = [os.path.splitext(variant[0])[0] for variant in result]
+        selected = []
+        for pattern in names:
+            if pattern.startswith('!'):
+                selected = [name for name in selected if not fnmatch.fnmatchcase(name, pattern[1:])]
+                continue
+            matches = [name for name in known if fnmatch.fnmatchcase(name, pattern) and name not in selected]
+            if len(matches) == 0:
+                print(f'{inputFile}:{lineno}: twin pattern "{pattern}" matches no variant')
+                return False
+            selected += matches
+        for name in selected:
+            variant = result[known.index(name)]
+            variantName, variantType = os.path.splitext(variant[0])
+            twinName = f'{variantName}_{suffix}'
+            result.append([twinName + variantType] + variant[1:])
+            variant.append(define)
+            shaderTwins.append((variantName, twinName, suffix))
+    return True
+
 def parseShaderVariants(inputFile):
     result = []
     lineno = 0
@@ -799,6 +839,7 @@ def parseShaderVariants(inputFile):
     inputName, inputType = os.path.splitext(inputWithType)
     endvariantsFound = False
     matrix = None
+    twinSpecs = []
     with open(inputFile, "r") as file:
         for line in file:
             lineno += 1
@@ -841,6 +882,13 @@ def parseShaderVariants(inputFile):
 
                 # Concatenate the variant name back with the defines
                 result.append([variantWithType] + parts[2:])
+
+            elif line.startswith("//!twin"):
+                parts = line.split()
+                if len(parts) < 4:
+                    print(f'{inputFile}:{lineno}: invalid twin specification')
+                    return []
+                twinSpecs.append((parts[1], parts[2], parts[3:], lineno))
 
             elif line.startswith("//!>"):
                 parts = line.split()
@@ -892,6 +940,8 @@ def parseShaderVariants(inputFile):
                 endvariantsFound = True
                 if matrix is not None:
                     result = expandVariantMatrix(inputFile, lineno, inputType, matrix)
+                if not applyTwins(inputFile, result, twinSpecs):
+                    return []
                 break
 
             elif (line.startswith("//!") or line.startswith("//>")) and len(result) != 0:
@@ -1066,6 +1116,24 @@ if len(taskTimes):
 if terminate:
     sys.exit(1)
 
+# The twin list, rewritten only when it changes so the C++ that includes it does not rebuild.
+# With SHADER_TWIN_INCLUDES defined it includes the twins' headers, otherwise it expands SHADER_TWIN once per twin.
+twinLines = ['// Generated by compile_shaders.py from the //!twin lines of the shader sources.', '#ifdef SHADER_TWIN_INCLUDES']
+for baseName, twinName, suffix in sorted(shaderTwins):
+    twinLines.append(f'#include <rtx_shaders/{twinName}.h>')
+twinLines.append('#else')
+for baseName, twinName, suffix in sorted(shaderTwins):
+    twinLines.append(f'SHADER_TWIN({suffix}, {baseName}, {twinName})')
+twinLines.append('#endif')
+twinText = '\n'.join(twinLines) + '\n'
+twinHeader = os.path.join(args.output, 'shader_twins.h')
+if not os.path.exists(twinHeader) or open(twinHeader).read() != twinText:
+    with open(twinHeader, 'w') as twinFile:
+        twinFile.write(twinText)
+
+# The twins are ordinary entries of slangVariants (applyTwins adds them to the variant list), so the object holds a
+# symbol for each and each twin header declares it like any other variant: shader_twins.h's includes and sizeof(twin)
+# in kShaderTwins work unchanged.
 if args.object and not args.binary:
     writeShaderObject()
 

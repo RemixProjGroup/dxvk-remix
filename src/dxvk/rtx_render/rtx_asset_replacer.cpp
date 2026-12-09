@@ -296,6 +296,23 @@ void AssetReplacer::destroyExternalMaterial(remixapi_MaterialHandle handle) {
   ++m_externalAssetEpoch;
   noteChangedExternalAsset(reinterpret_cast<uint64_t>(handle));
   m_extMaterials.erase(handle);
+  m_extMaterialVertexColors.erase(handle);
+}
+
+void AssetReplacer::setExternalMaterialVertexColor(remixapi_MaterialHandle handle, uint32_t use) {
+  if (use == REMIXAPI_VERTEX_COLOR_IGNORE) {
+    m_extMaterialVertexColors.erase(handle);
+  } else {
+    m_extMaterialVertexColors[handle] = use;
+  }
+}
+
+uint32_t AssetReplacer::externalMaterialVertexColor(remixapi_MaterialHandle handle) const {
+  if (m_extMaterialVertexColors.empty()) {
+    return REMIXAPI_VERTEX_COLOR_IGNORE;
+  }
+  const auto found = m_extMaterialVertexColors.find(handle);
+  return found != m_extMaterialVertexColors.end() ? found->second : REMIXAPI_VERTEX_COLOR_IGNORE;
 }
 
 void AssetReplacer::noteTextureReplaced(const TextureRef& ref) {
@@ -343,6 +360,7 @@ uint32_t AssetReplacer::applyTextureRefreshes() {
       refresh(m.getSubsurfaceSingleScatteringAlbedoTexture());
       refresh(m.getSubsurfaceRadiusTexture());
       refresh(m.getSecondaryTexture());
+      refresh(m.getCoatWeightTexture());
       refresh(m.getLayers().detailNormalTexture);
       refresh(m.getLayers().layerMaskTexture);
       break;

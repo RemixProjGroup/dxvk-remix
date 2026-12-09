@@ -25,8 +25,10 @@
 #include <atomic>
 #include <mutex>
 #include <string>
+#include <memory>
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include "../util/rc/util_rc_ptr.h"
 #include "rtx_types.h"
 #include "rtx/utility/shader_types.h"
@@ -38,6 +40,7 @@
 #include "rtx/pass/raytrace_args.h"
 #include "rtx_fork_light_bvh.h"
 #include "rtx_frontend_interface.h"
+#include "rtx_asset_resolver.h"
 
 #ifndef REMIXAPI_LIGHTHANDLE_DEFINED
 #define REMIXAPI_LIGHTHANDLE_DEFINED
@@ -49,8 +52,10 @@ struct RaytraceArgs;
 namespace dxvk {
 class DxvkContext;
 class DxvkDevice;
+struct AssetReplacer;
 struct RtLight;
 struct LightManager;
+struct ReplacementBucket;
 
 // Forward declarations of fork_hooks functions that require friend access to
 // LightManager private members. Implementations live in rtx_fork_light.cpp.
@@ -246,6 +251,11 @@ public:
   void registerPersistentExternalLight(remixapi_LightHandle handle);
   void unregisterPersistentExternalLight(remixapi_LightHandle handle);
   void queueAutoInstancePersistent();
+  // Sets the asset key (remixapi_AssetKeyEXT) that an API light's replacement is looked up by.
+  // The key stays until the light is destroyed.
+  void setExternalLightKey(remixapi_LightHandle handle, AssetResolver::AssetKey key);
+  // Returns how many API lights a light replacement replaced in the last prepareSceneData.
+  uint32_t getExternalLightsReplaced() const { return m_externalLightsReplaced; }
 
   void setRaytraceArgs(RaytraceArgs& raytraceArgs, uint32_t rtxdiInitialLightSamples, uint32_t volumeRISInitialLightSamples, uint32_t risLightSamples) const;
   
@@ -276,6 +286,28 @@ private:
   std::vector<std::pair<remixapi_LightHandle, RtLight>> m_pendingExternalLightUpdates{};
   std::unordered_set<remixapi_LightHandle> m_pendingExternalActiveLights{};
   std::unordered_set<remixapi_LightHandle> m_persistentExternalLights{};
+
+  // Light replacements (light_<key> prims) of API lights.
+  // See docs/RemixApi.md, "Light replacements".
+  struct ExternalLightReplacement {
+    std::shared_ptr<const ReplacementBucket> bucket;
+    // The lights that render in place of the API light. None when the replacement turns it off.
+    std::vector<RtLight> lights;
+  };
+  void resolveExternalLightReplacements();
+  void resolveExternalLightReplacement(AssetReplacer& replacer, remixapi_LightHandle handle, const RtLight& source);
+  uint64_t externalLightKey(remixapi_LightHandle handle) const;
+  // Looks the light up when pLight is null.
+  void markExternalLightChanged(remixapi_LightHandle handle, RtLight* pLight = nullptr);
+  void forgetExternalLight(remixapi_LightHandle handle);
+  std::unordered_map<remixapi_LightHandle, ExternalLightReplacement> m_externalLightReplacements{};
+  std::unordered_map<remixapi_LightHandle, AssetResolver::AssetKey> m_externalLightKeys{};
+  // API lights whose definition or key changed since the last resolve.
+  std::unordered_set<remixapi_LightHandle> m_changedExternalLights{};
+  std::unordered_set<remixapi_LightHandle> m_loggedExternalLightReplacements{};
+  uint64_t m_externalLightReplacementEpoch = ~0ull;
+  bool m_externalLightReplacementsEnabled = false;
+  uint32_t m_externalLightsReplaced = 0;
 
   Rc<DxvkBuffer> m_lightBuffer;
   Rc<DxvkBuffer> m_previousLightBuffer;

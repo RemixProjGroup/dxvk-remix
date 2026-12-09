@@ -177,6 +177,7 @@ namespace dxvk {
     uint32_t token = iter.read();
 
     m_ctx.instructionIdx++;
+    m_ctx.srcCount = 0;
 
     m_ctx.instruction.opcode = static_cast<DxsoOpcode>(
       token & 0x0000ffff);
@@ -208,6 +209,7 @@ namespace dxvk {
 
           sourceIdx++;
         }
+        m_ctx.srcCount = sourceIdx;
         return true;
       }
 
@@ -254,6 +256,7 @@ namespace dxvk {
             sourceIdx++;
           }
         }
+        m_ctx.srcCount = sourceIdx;
         return true;
       }
 

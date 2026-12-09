@@ -27,6 +27,9 @@
 //!variant light_bvh_select_slim_all.comp
 //!>       LIGHT_BVH_SELECT_SLIM=1
 
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
 //!end-variants
 
 #define USE_32BIT_RAY_DIRECTION 1

@@ -27,7 +27,11 @@
 
 #include "rtx_fork_hooks.h"
 #include "rtx_light_manager.h"
+#include "rtx_asset_replacer.h"
 #include "rtx_context.h"
+#include "rtx_light_utils.h"
+#include "rtx_lights_data.h"
+#include "rtx_scene_manager.h"
 #include "rtx_options.h"
 #include "rtx_utils.h"
 
@@ -240,6 +244,7 @@ namespace dxvk {
 
     // Ensure external light updates/removals are applied before we linearize and draw UI
     fork_hooks::flushPendingLightMutations(*this);
+    resolveExternalLightReplacements();
     // Note: Early outing in this function (via returns) should be done carefully (or not at all ideally) as it may skip important
     // logic such as swapping the current/previous frame light buffer, updating light count information or allocating/updating the
     // light buffer which may cause issues in some cases (or rather already has, which is why this warning exists).
@@ -373,11 +378,23 @@ namespace dxvk {
       m_linearizedLights.emplace_back(&pair.second);
     }
 
+    m_externalLightsReplaced = 0;
     for (auto& handle : m_externalActiveLightList) {
       auto found = m_externalLights.find(handle);
-      if (found != m_externalLights.end()) {
-        m_linearizedLights.emplace_back(&found->second);
-     }
+      if (found == m_externalLights.end()) {
+        continue;
+      }
+      if (!m_externalLightReplacements.empty()) {
+        auto replaced = m_externalLightReplacements.find(handle);
+        if (replaced != m_externalLightReplacements.end()) {
+          for (RtLight& light : replaced->second.lights) {
+            m_linearizedLights.emplace_back(&light);
+          }
+          ++m_externalLightsReplaced;
+          continue;
+        }
+      }
+      m_linearizedLights.emplace_back(&found->second);
     }
 
     // Count the active light of each type
@@ -711,7 +728,8 @@ namespace dxvk {
           return kNotSimilar;
         }
 
-        if (pGoboA != nullptr && pGoboA->texture.getUniqueKey() != pGoboB->texture.getUniqueKey()) {
+        if (pGoboA != nullptr && (pGoboA->texture.getUniqueKey() != pGoboB->texture.getUniqueKey() ||
+                                  pGoboA->textureHash != pGoboB->textureHash)) {
           return kNotSimilar;
         }
       }
@@ -900,10 +918,143 @@ namespace dxvk {
       light.setBufferIdx(bufferIdx);
       light.setStableIdentity(stableIdentity);
       light.setFrameLastTouched(m_device->getCurrentFrameId());
+      markExternalLightChanged(handle, &light);
       return;
     }
     // New light - copy it and set initial frame
     fork_hooks::setExternalLightEmplace(*this, handle, rtlight);
+    markExternalLightChanged(handle);
+  }
+
+  void LightManager::setExternalLightKey(remixapi_LightHandle handle, AssetResolver::AssetKey key) {
+    m_externalLightKeys[handle] = std::move(key);
+    markExternalLightChanged(handle);
+  }
+
+  uint64_t LightManager::externalLightKey(remixapi_LightHandle handle) const {
+    if (!m_externalLightKeys.empty()) {
+      auto found = m_externalLightKeys.find(handle);
+      if (found != m_externalLightKeys.end() && found->second.key != 0) {
+        return found->second.key;
+      }
+    }
+    return reinterpret_cast<uint64_t>(handle);
+  }
+
+  void LightManager::markExternalLightChanged(remixapi_LightHandle handle, RtLight* pLight) {
+    if (pLight == nullptr) {
+      auto found = m_externalLights.find(handle);
+      pLight = found != m_externalLights.end() ? &found->second : nullptr;
+    }
+    if (pLight != nullptr) {
+      pLight->setInitialHash(externalLightKey(handle));
+    }
+    // Turning replacements on resolves every API light, so changes are only collected while they are on.
+    if (m_externalLightReplacementsEnabled) {
+      m_changedExternalLights.insert(handle);
+    }
+  }
+
+  void LightManager::forgetExternalLight(remixapi_LightHandle handle) {
+    m_externalLightReplacements.erase(handle);
+    m_externalLightKeys.erase(handle);
+    m_changedExternalLights.erase(handle);
+  }
+
+  // Runs once per frame, after the queued API light changes are applied and before the lights are linearized.
+  // Every API light is looked up again when the mods change (a load, a hot reload, a clash or a variant change) or
+  // when replacement lights are turned on. Otherwise only the lights the host changed are looked up.
+  void LightManager::resolveExternalLightReplacements() {
+    const std::unique_ptr<AssetReplacer>& replacer = device()->getCommon()->getSceneManager().getAssetReplacer();
+    const bool enabled = replacer != nullptr && RtxOptions::getEnableReplacementLights() && replacer->hasAnyMods();
+    if (!enabled) {
+      m_externalLightReplacementsEnabled = false;
+      m_externalLightReplacements.clear();
+      m_changedExternalLights.clear();
+      return;
+    }
+    const uint64_t epoch = replacer->getExternalAssetGlobalEpoch();
+    const bool resolveAll = !m_externalLightReplacementsEnabled || epoch != m_externalLightReplacementEpoch;
+    m_externalLightReplacementsEnabled = true;
+    m_externalLightReplacementEpoch = epoch;
+    if (resolveAll) {
+      for (const auto& [handle, light] : m_externalLights) {
+        resolveExternalLightReplacement(*replacer, handle, light);
+      }
+    } else {
+      for (const remixapi_LightHandle handle : m_changedExternalLights) {
+        auto found = m_externalLights.find(handle);
+        if (found != m_externalLights.end()) {
+          resolveExternalLightReplacement(*replacer, handle, found->second);
+        }
+      }
+    }
+    m_changedExternalLights.clear();
+  }
+
+  // Looks the light up by the host's asset key, then by each of its aliases, then by the light handle (the hash the
+  // host created the light with), and builds the lights that render in its place.
+  void LightManager::resolveExternalLightReplacement(AssetReplacer& replacer, remixapi_LightHandle handle, const RtLight& source) {
+    const uint64_t handleKey = reinterpret_cast<uint64_t>(handle);
+    uint64_t matchedKey = 0;
+    const auto lookup = [&replacer, &matchedKey](uint64_t key) {
+      std::shared_ptr<const ReplacementBucket> bucket = replacer.getReplacementsForLight(key);
+      if (bucket != nullptr) {
+        matchedKey = key;
+      }
+      return bucket;
+    };
+    const AssetResolver::AssetKey* key = nullptr;
+    if (!m_externalLightKeys.empty()) {
+      auto found = m_externalLightKeys.find(handle);
+      if (found != m_externalLightKeys.end()) {
+        key = &found->second;
+      }
+    }
+    const std::shared_ptr<const ReplacementBucket> bucket = AssetResolver::resolve(key, handleKey, lookup);
+    if (bucket == nullptr) {
+      m_externalLightReplacements.erase(handle);
+      return;
+    }
+
+    ExternalLightReplacement& entry = m_externalLightReplacements[handle];
+    entry.bucket = bucket;
+    const Matrix4 transform = LightUtils::getLightTransform(source);
+    size_t slot = 0;
+    for (const AssetReplacement& replacement : bucket->replacements) {
+      if (replacement.type != AssetReplacement::eLight || !replacement.lightData.has_value()) {
+        continue;  // Meshes under lights are not supported.
+      }
+      LightData replacementLight = replacement.lightData.value();
+      // Merged before the transform, since a replacement can take its type, position and shape from the API light.
+      replacementLight.merge(source);
+      RtLight light = replacementLight.toRtLight();
+      if (replacementLight.relativeTransform()) {
+        light.applyTransform(transform);
+      }
+      light.isDynamic = source.isDynamic;
+      light.ignoreViewModel = source.ignoreViewModel;
+      light.setInitialHash(matchedKey);
+      light.setFrameLastTouched(source.getFrameLastTouched());
+      if (slot < entry.lights.size()) {
+        // A light in the same slot keeps its buffer index and identity, so temporal reuse follows it.
+        RtLight& kept = entry.lights[slot];
+        const uint16_t bufferIdx = kept.getBufferIdx();
+        const uint32_t stableIdentity = kept.getStableIdentity();
+        kept = light;
+        kept.setBufferIdx(bufferIdx);
+        kept.setStableIdentity(stableIdentity);
+      } else {
+        entry.lights.push_back(light);
+      }
+      ++slot;
+    }
+    entry.lights.erase(entry.lights.begin() + slot, entry.lights.end());
+
+    if (m_loggedExternalLightReplacements.insert(handle).second) {
+      Logger::info(str::format("[LightReplacement] API light ", hashToString(handleKey), " matched light_",
+                               hashToString(matchedKey), " with ", slot, slot == 1 ? " light." : " lights."));
+    }
   }
 
   void LightManager::removeExternalLight(remixapi_LightHandle handle) {
@@ -954,24 +1105,33 @@ namespace dxvk {
     }
 
     SceneManager& sceneManager = device()->getCommon()->getSceneManager();
+    const RtxTextureManager& textureManager = device()->getCommon()->getTextureManager();
 
     // Note: Every gobo index is resolved again each frame, so no light keeps an index from an earlier texture table.
     // A light that is updated after this call has no index and renders without its gobo for that frame.
-    const auto trackGoboTexture = [&sceneManager](const RtLight& light) {
+    const auto trackGoboTexture = [&sceneManager, &textureManager](const RtLight& light) {
       const RtLightGobo* pGobo = light.getGobo();
       if (pGobo == nullptr) {
         return;
       }
 
+      TextureRef texture = pGobo->texture;
+      if (!texture.isValid() && pGobo->textureHash != 0) {
+        TextureRef keyed;
+        if (textureManager.findTextureByUniqueKey(pGobo->textureHash, keyed) && keyed.getImageHash() == pGobo->textureHash) {
+          texture = keyed;
+        }
+      }
+
       // Note: Tracked synchronously like the dome light texture so all of its mips stay resident.
       uint32_t textureIndex = BINDING_INDEX_INVALID;
-      sceneManager.trackTexture(pGobo->texture, textureIndex, true, false);
+      sceneManager.trackTexture(texture, textureIndex, true, false);
 
       // Note: A texture without an image would sample the black dummy texture and turn the light off,
       // so the light renders without its gobo until the texture has an image.
-      const DxvkImageView* pImageView = pGobo->texture.getImageView();
+      const DxvkImageView* pImageView = texture.getImageView();
       if (textureIndex >= BINDING_INDEX_INVALID || pImageView == nullptr) {
-        const Rc<ManagedTexture>& managedTexture = pGobo->texture.getManagedTexture();
+        const Rc<ManagedTexture>& managedTexture = texture.getManagedTexture();
         if (managedTexture != nullptr && managedTexture->m_state.load() == ManagedTexture::State::kFailed) {
           ONCE(Logger::warn("A light gobo texture failed to load. Lights using it are rendered without their gobo."));
         }
@@ -981,7 +1141,7 @@ namespace dxvk {
       }
 
       // Note: The automatic aspect uses the asset's size, as smaller mips round the sides of the image.
-      const Rc<ManagedTexture>& managedTexture = pGobo->texture.getManagedTexture();
+      const Rc<ManagedTexture>& managedTexture = texture.getManagedTexture();
       const bool hasAssetData = managedTexture != nullptr && managedTexture->m_assetData != nullptr;
       const VkExtent3D extent = hasAssetData ? managedTexture->m_assetData->info().extent : pImageView->mipLevelExtent(0);
       light.setGoboTexture(static_cast<uint16_t>(textureIndex), extent.width, extent.height, pImageView->info().format);
@@ -997,6 +1157,13 @@ namespace dxvk {
 
     for (auto&& pair : m_externalLights) {
       trackGoboTexture(pair.second);
+    }
+
+    // A replaced API light renders from its replacement lights, so their gobos need indices too.
+    for (auto&& pair : m_externalLightReplacements) {
+      for (const RtLight& light : pair.second.lights) {
+        trackGoboTexture(light);
+      }
     }
 
     // Note: An image without flipbook cells wraps or clamps in its sampler, so anisotropic taps past its edge follow its wrap mode.

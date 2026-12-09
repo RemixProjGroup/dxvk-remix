@@ -45,7 +45,42 @@ struct InterleaveGeometryArgs {
   uint32_t outputStride;
   uint32_t vertexCount;
   uint32_t forceNormals; // When set, reserve normal space in output even if hasNormals is false (writes zeros)
+
+  // INTERLEAVE_DECODE_* bits. Without INTERLEAVE_DECODE_EXACT the input formats decode as the D3D9 path reads them.
+  uint32_t decodeFlags;
+  // With INTERLEAVE_DECODE_EXACT, each component becomes decoded * scale + bias.
+  float positionScaleX;
+  float positionScaleY;
+  float positionScaleZ;
+  float positionBiasX;
+  float positionBiasY;
+  float positionBiasZ;
+  float normalScaleX;
+  float normalScaleY;
+  float normalScaleZ;
+  float normalBiasX;
+  float normalBiasY;
+  float normalBiasZ;
+  float texcoordScaleX;
+  float texcoordScaleY;
+  float texcoordBiasX;
+  float texcoordBiasY;
 };
+
+// Every input format decodes with Vulkan's rules (UNORM to 0..1, SNORM to -1..1), followed by scale and bias.
+// This decode runs only on the GPU.
+#define INTERLEAVE_DECODE_EXACT            0x1
+// The attribute's first and third components swap before scale and bias.
+#define INTERLEAVE_DECODE_SWIZZLE_POSITION 0x2
+#define INTERLEAVE_DECODE_SWIZZLE_NORMAL   0x4
+#define INTERLEAVE_DECODE_SWIZZLE_TEXCOORD 0x8
+#define INTERLEAVE_DECODE_SWIZZLE_COLOR0   0x10
+// With INTERLEAVE_DECODE_EXACT: the blend weights (read through the position fields) and blend indices (through the
+// color0 fields) decode into the layout gpu_skinning reads, INTERLEAVE_SKIN_STRIDE bytes per vertex: three float
+// weights, then the indices packed into bytes. INTERLEAVE_DECODE_SWIZZLE_POSITION and _COLOR0 swizzle them.
+#define INTERLEAVE_DECODE_SKIN             0x20
+#define INTERLEAVE_SKIN_STRIDE             16
+#define INTERLEAVE_SKIN_INDICES_OFFSET     12
 
 #define INTERLEAVE_GEOMETRY_BINDING_OUTPUT           0
 #define INTERLEAVE_GEOMETRY_BINDING_POSITION_INPUT   1

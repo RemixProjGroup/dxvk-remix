@@ -441,6 +441,7 @@ void integratePathVertex(
                                         /*isPrimaryRay=*/ false,
                                         /*applySkyIndirectScale=*/ pathState.skyGatherEligible,
                                         NUMOS_SKY_DISKS_NONE);
+      skyRadiance = skyProviderHazeSky(skyRadiance, pathState.origin, pathState.direction, 1u);
     }
     else
     {
@@ -671,7 +672,7 @@ void integratePathVertex(
       // never eligible, and an opaque alpha cutout (opacity transmission) is a straight-through view.
       pathState.skyGatherEligible =
         (materialType == surfaceMaterialTypeOpaque) &&
-        (continuationLobe == opaqueLobeTypeDiffuseReflection ||
+        (opaqueLobeTypeIsDiffuseReflection(continuationLobe) ||
          continuationLobe == opaqueLobeTypeDiffuseTransmission);
     }
     
@@ -958,7 +959,7 @@ void integratePathVertex(
       const float continueProbability = calculateRussianRouletteContinueProbability(
         pathState,
         isOpaqueMaterial,
-        continuationLobe != opaqueLobeTypeDiffuseReflection,
+        opaqueLobeTypeIsNotDiffuseReflection(continuationLobe),
         continuationThroughput,
         opaqueSurfaceMaterialInteraction.isotropicRoughness,
         rayInteraction.hitDistance / pathState.accumulatedHitDistance);
@@ -1086,7 +1087,7 @@ void integratePathVertex(
         else
         {
           // For low roughness surface, restir gi cannot sample specular light effectively, so we need to trace specular ray.
-          pathState.continuePath = pathState.continuePath && (continuationLobe != opaqueLobeTypeDiffuseReflection);
+          pathState.continuePath = pathState.continuePath && opaqueLobeTypeIsNotDiffuseReflection(continuationLobe);
         }
     
         updateReSTIRGIHitDistance(oldLuminance, calcBt709Luminance(pathState.radiance), restirHitT, pathState.accumulatedHitDistance);
@@ -1099,7 +1100,7 @@ void integratePathVertex(
         restirHitT > 0.0f)
     {
       if (opaqueSurfaceMaterialInteraction.isotropicRoughness > cb.reSTIRGIVirtualSampleRoughnessThreshold ||
-          continuationLobe == opaqueLobeTypeDiffuseReflection)
+          opaqueLobeTypeIsDiffuseReflection(continuationLobe))
       {
         restirHitT = max(restirHitT, pathState.accumulatedHitDistance);
         pathState.restirGiHasFoundRoughSurface = true;

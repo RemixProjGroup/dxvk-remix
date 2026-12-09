@@ -36,6 +36,12 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
     XXH64_hash_t colorTextureHash1;
     XXH64_hash_t samplerHash0;
     XXH64_hash_t samplerHash1;
+    XXH64_hash_t normalTextureHash;
+    XXH64_hash_t roughnessTextureHash;
+    XXH64_hash_t emissiveTextureHash;
+    float emissiveIntensity;
+    std::array<float,3> shaderEmissionColor;
+    uint32_t hasShaderEmission;
     uint32_t alphaTestCompareOp;
     uint32_t tFactor;
     uint32_t blendEnableBlending;
@@ -55,7 +61,9 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
     uint8_t textureAlphaOperation;
     uint8_t isTextureFactorBlend;
     uint8_t isVertexColorBakedLighting;
-    uint8_t padding[7];
+    uint8_t roughnessEncoding;
+    uint8_t specularMetalStrength;
+    uint8_t padding[1];
   };
 
   LegacyMaterialIdentityHashData data{};
@@ -63,6 +71,12 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
   data.colorTextureHash1 = colorTextures[1].getImageHash();
   data.samplerHash0 = samplers[0].ptr() != nullptr ? samplers[0]->info().calculateHash() : kEmptyHash;
   data.samplerHash1 = samplers[1].ptr() != nullptr ? samplers[1]->info().calculateHash() : kEmptyHash;
+  data.normalTextureHash = normalTexture.getImageHash();
+  data.roughnessTextureHash = roughnessTexture.getImageHash();
+  data.emissiveTextureHash = emissiveTexture.getImageHash();
+  data.emissiveIntensity = emissiveIntensity;
+  data.shaderEmissionColor = { shaderEmissionColor.x,shaderEmissionColor.y,shaderEmissionColor.z };
+  data.hasShaderEmission = hasShaderEmission;
   data.alphaTestCompareOp = static_cast<uint32_t>(alphaTestCompareOp);
   data.tFactor = tFactor;
   data.blendEnableBlending = static_cast<uint32_t>(blendMode.enableBlending);
@@ -82,12 +96,20 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
   data.textureAlphaOperation = static_cast<uint8_t>(textureAlphaOperation);
   data.isTextureFactorBlend = isTextureFactorBlend ? 1u : 0u;
   data.isVertexColorBakedLighting = isVertexColorBakedLighting ? 1u : 0u;
+  data.roughnessEncoding = roughnessEncoding;
+  data.specularMetalStrength = static_cast<uint8_t>(std::clamp(specularMetalStrength, 0.f, 1.f) * 255.f + 0.5f);
 
   return hashStructByMemory<LegacyMaterialIdentityHashData,
       &LegacyMaterialIdentityHashData::colorTextureHash0,
       &LegacyMaterialIdentityHashData::colorTextureHash1,
       &LegacyMaterialIdentityHashData::samplerHash0,
       &LegacyMaterialIdentityHashData::samplerHash1,
+      &LegacyMaterialIdentityHashData::normalTextureHash,
+      &LegacyMaterialIdentityHashData::roughnessTextureHash,
+      &LegacyMaterialIdentityHashData::emissiveTextureHash,
+      &LegacyMaterialIdentityHashData::emissiveIntensity,
+      &LegacyMaterialIdentityHashData::shaderEmissionColor,
+      &LegacyMaterialIdentityHashData::hasShaderEmission,
       &LegacyMaterialIdentityHashData::alphaTestCompareOp,
       &LegacyMaterialIdentityHashData::tFactor,
       &LegacyMaterialIdentityHashData::blendEnableBlending,
@@ -107,6 +129,8 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
       &LegacyMaterialIdentityHashData::textureAlphaOperation,
       &LegacyMaterialIdentityHashData::isTextureFactorBlend,
       &LegacyMaterialIdentityHashData::isVertexColorBakedLighting,
+      &LegacyMaterialIdentityHashData::roughnessEncoding,
+      &LegacyMaterialIdentityHashData::specularMetalStrength,
       &LegacyMaterialIdentityHashData::padding>(data);
 }
 
@@ -252,6 +276,22 @@ template<> OpaqueMaterialData LegacyMaterialData::as() const {
   }
   if (getColorTexture2().isValid()) {
     opaqueMat.setSecondaryTexture(getColorTexture2());
+  }
+  if (normalTexture.isValid()) {
+    opaqueMat.setNormalTexture(normalTexture);
+  }
+  if (roughnessTexture.isValid()) {
+    opaqueMat.setRoughnessTexture(roughnessTexture);
+    opaqueMat.setRoughnessEncoding(roughnessEncoding);
+    if (specularMetalStrength > 0.f) {
+      opaqueMat.setSpecularMetalStrength(specularMetalStrength);
+    }
+  }
+  if ((emissiveTexture.isValid() || hasShaderEmission) && emissiveIntensity > 0.f) {
+    opaqueMat.setEmissiveColorTexture(emissiveTexture);
+    opaqueMat.setEnableEmission(true);
+    opaqueMat.setEmissiveIntensity(emissiveIntensity);
+    if (hasShaderEmission) { opaqueMat.setEmissiveColorConstant(shaderEmissionColor); }
   }
   // Indicate that we have an exact sampler to use on this material, directly from game
   if (getSampler().ptr()) {

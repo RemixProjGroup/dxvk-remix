@@ -131,6 +131,10 @@ template<> constexpr auto ToRemixApiStructEnum< remixapi_InstanceInfoParticleSys
 template<> constexpr auto ToRemixApiStructEnum< remixapi_InstanceInfoGpuInstancingEXT   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_CameraInfo                     > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_CameraInfoParameterizedEXT     > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
+template<> constexpr auto ToRemixApiStructEnum< remixapi_MeshDescInfo                   > = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+template<> constexpr auto ToRemixApiStructEnum< remixapi_MeshUpdateInfo                 > = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+template<> constexpr auto ToRemixApiStructEnum< remixapi_SceneConventionsInfo           > = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+template<> constexpr auto ToRemixApiStructEnum< remixapi_InstanceDescInfo               > = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
 
 
 namespace serialize {
@@ -164,6 +168,14 @@ using LightInfoCylinder = bridge_util::Serializable<remixapi_LightInfoCylinderEX
 using LightInfoDistant = bridge_util::Serializable<remixapi_LightInfoDistantEXT,true>;
 using LightInfoDome = bridge_util::Serializable<remixapi_LightInfoDomeEXT,false>;
 using LightInfoUSD = bridge_util::Serializable<remixapi_LightInfoUSDEXT,false>;
+
+// The v-next calls (docs/api-vnext-design.md, section 6.6). The arrays of a mesh description cross as their bytes,
+// which are the same on x86 and x64.
+using MeshDescInfo = bridge_util::Serializable<remixapi_MeshDescInfo,false>;
+using MeshUpdateInfo = bridge_util::Serializable<remixapi_MeshUpdateInfo,true>;
+using SceneConventionsInfo = bridge_util::Serializable<remixapi_SceneConventionsInfo,true>;
+using InstanceDescInfo = bridge_util::Serializable<remixapi_InstanceDescInfo,true>;
+using InstanceUpdate = bridge_util::Serializable<remixapi_InstanceUpdate,true>;
 
 }
 

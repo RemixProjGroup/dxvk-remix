@@ -638,7 +638,7 @@ one of these numbers.
 | 14 | `SamplerState RemixFxSceneLinearSampler` | Linear, clamp-to-edge |
 | 15 | `RWTexture1D<float> RemixFxFocusState` | Tracked DoF auto-focus distance; read element 0. Treat as read-only |
 | 16 | `Texture2D<float> RemixFxProjectedDepth` | Projection-space `z / w`. Prefer linear depth for physical distances |
-| 17 | *reserved* | Held free so a future scene binding cannot move binding 18 out from under shipped effects |
+| 17 | `StructuredBuffer<RemixFxDistortionVolume> RemixFxDistortionVolumes` | The distortion volumes a host set with `remixapi_SetDistortionVolumes`, `remixFxFrame.distortionVolumeCount` of them (section 7, "Distortion volumes") |
 | 18 | `ConstantBuffer<RemixFxParameters> remixFxParams` | Declared parameter values |
 
 None of the G-buffers is guaranteed to exist: which ones the renderer produced
@@ -743,6 +743,26 @@ Position helpers: `remixFxScreenUvToNdc`, `remixFxViewDirection`,
 preserve the signed depth convention, so feed them linear depth as it comes.
 
 ---
+
+### Distortion volumes
+
+A host can describe screen distortion, a game's refraction or heat-haze shells,
+as spheres with `remixapi_SetDistortionVolumes` (Remix API 1.9; up to 64). The
+runtime does not trace or draw them. Every effect sees them at binding 17, with
+their number in `remixFxFrame.distortionVolumeCount` and
+`REMIXFX_INPUT_DISTORTION_VOLUMES` set while there are any:
+
+```hlsl
+for (uint i = 0u; i < remixFxFrame.distortionVolumeCount; i++) {
+  const RemixFxDistortionVolume volume = RemixFxDistortionVolumes[i];
+  const float3 center = mul(remixFxFrame.worldToView, float4(volume.position, 0.0f)).xyz;
+  // Intersect the view ray with the sphere, compare with remixFxLoadLinearDepth, offset the lookup.
+}
+```
+
+`position` is relative to the camera, in world axes and units, so the effect
+needs only the rotation of `worldToView` (`w = 0`) and no origin. How a volume
+bends the view is the effect's choice; `strength` is the host's scale for it.
 
 ## 8. `historyInvalid` vs `cameraCut`
 

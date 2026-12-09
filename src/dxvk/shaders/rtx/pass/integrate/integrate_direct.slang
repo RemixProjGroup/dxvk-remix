@@ -79,6 +79,16 @@
 //!variant integrate_direct_sun_validate_rayquery.comp
 //!>       LIGHT_BVH_DEDICATED_SUN=1 FRAME_FEATURES_VALIDATE=1
 
+// The BSDF furnace debug views (bsdf_furnace.slangh), bound only while one is selected, so no other kernel carries the
+// furnace code.
+//!variant integrate_direct_furnace_rayquery.comp
+//!>       BSDF_FURNACE=1
+
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers). The other
+// kernels carry the layer code always.
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_direct_rayquery integrate_direct_sun_rayquery integrate_direct_nosss_rayquery integrate_direct_sun_nosss_rayquery
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_direct_split_shade_lean_rayquery integrate_direct_split_shade_sun_lean_rayquery
 //!end-variants
 #define ATMOSPHERE_AVAILABLE
 // The [LightSamplingStats] counters, gated at runtime by cb.lightSamplingStatsEnabled.

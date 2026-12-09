@@ -67,6 +67,11 @@ namespace dxvk {
     // True while rtx.skyMode selects NUMOS and its shaders loaded.
     bool active() const;
 
+    // True while rtx.skyMode selects NUMOS and rtx.atmosphere.hazeMode selects its v3 haze or the haze
+    // reference. The haze then owns the air in front of every pixel: Remix's volumetrics are off (only the
+    // consumer cache stays, for particles and decals) and the depth-based fog is not applied. Render thread.
+    static bool hazeReplacesVolumetrics();
+
     // Registers every NUMOS pass the settings can dispatch for compilation while rtx.skyMode selects NUMOS
     // (RtxInitializer's shader prewarm). Only the selected cloud render variant is registered.
     void prewarmShaders();
@@ -106,6 +111,8 @@ namespace dxvk {
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
     void dropLights();
     void gatherLocalLights(RtxContext& ctx);
+    // Bakes the gobos of the lights gatherLocalLights gave a layer into the haze's light shaping atlas.
+    void bakeShapingAtlas(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput);
     // Reads the strikes the game reports (__sky.lightningStrike) into this frame's inputs.
     void readGameLightning(numos::Settings& settings, numos::FrameInputs& in);
 
