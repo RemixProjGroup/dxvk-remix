@@ -349,6 +349,7 @@ namespace dxvk {
         setting("atmosphereThickness", "Atmosphere Thickness", 1.0f, 10.0f, 500.0f, "%.0f km");
         setting("mieAnisotropy", "Mie Anisotropy", 0.01f, -1.0f, 1.0f, "%.2f");
         colour("sunIlluminance", "Sun Illuminance");
+        colour("sunGroundColor", "Sunlight on the Ground");
         setting("rayleighScattering", "Air Scattering", 0.0005f, 0.0f, 0.1f, "%.4f /km");
         setting("mieScattering", "Dust Scattering", 0.0005f, 0.0f, 0.05f, "%.4f /km");
         setting("mieAbsorption", "Dust Absorption", 0.0005f, 0.0f, 0.05f, "%.4f /km");
@@ -588,6 +589,8 @@ namespace dxvk {
         setting("fogBaseHeightMeters", "Fog Base Height", 1.0f, -10000.0f, 10000.0f, "%.0f m");
         setting("fogHeightFalloffMeters", "Fog Height Falloff", 1.0f, 1.0f, 10000.0f, "%.0f m");
         setting("fogAlbedo", "Fog Albedo", 0.01f, 0.0f, 1.0f, "%.2f");
+        colour("fogTint", "Fog Tint");
+        setting("fogMultipleScattering", "Fog Multiple Scattering");
         setting("fogAnisotropy", "Fog Anisotropy", 0.01f, -0.95f, 0.95f, "%.2f");
         setting("fogNearFadeMeters", "Fog Near Clear Zone", 1.0f, 0.0f, 1000.0f, "%.0f m");
         ImGui::TreePop();
@@ -595,6 +598,7 @@ namespace dxvk {
 
       if (ImGui::TreeNode("Sun shadows")) {
         setting("aerialPerspectiveSceneShadow", "Scene Shadows");
+        setting("aerialPerspectiveFarCarryVisibility", "Shadow Beyond Froxel Range");
         ImGui::TreePop();
       }
 
@@ -1202,6 +1206,7 @@ namespace dxvk {
           { "fogBaseHeightMeters", "Base height", RowKind::Number, 1.0f, -10000.0f, 10000.0f, "%.0f m", 0, 0, true },
           { "fogHeightFalloffMeters", "Height falloff", RowKind::Number, 1.0f, 1.0f, 10000.0f, "%.0f m", 0, 0 },
           { "fogAlbedo", "Albedo", RowKind::Number, 0.01f, 0.0f, 1.0f, "%.2f", 0, 0 },
+          { "fogTint", "Color", RowKind::Colour, 0, 0, 0, nullptr, 0, 0 },
         } },
       };
       return sections;
