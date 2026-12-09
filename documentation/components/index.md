@@ -8,6 +8,9 @@ This documentation provides detailed information about all available components 
 
 | Component | Description | Version |
 |-----------|-------------|---------|
+| [Game Value Write Bool](GameValueWriteBool.md) | Writes a bool to a game value \(remixapi\_SetGameValue\)\.<br/><br/>Writes the value under the key only when it \.\.\. | 1 |
+| [Game Value Write Number](GameValueWriteNumber.md) | Writes a number to a game value \(remixapi\_SetGameValue\)\.<br/><br/>Writes the value under the key only when i\.\.\. | 1 |
+| [Game Value Write String](GameValueWriteString.md) | Writes text to a game value \(remixapi\_SetGameValue\)\.<br/><br/>Writes the value under the key only when it ch\.\.\. | 1 |
 | [Rtx Option Layer Action](RtxOptionLayerAction.md) | Activates and controls configuration layers at runtime based on game conditions\.<br/><br/>Controls an RtxOpt\.\.\. | 1 |
 
 ### Transform
@@ -60,6 +63,7 @@ This documentation provides detailed information about all available components 
 | [Fog Hash Checker](FogHashChecker.md) | Detects if a specific fog state is currently active in the scene\.<br/><br/>Checks if a given fog hash matche\.\.\. | 1 |
 | [Game Value Read Bool](GameValueReadBool.md) | Reads a plugin\-injected game\-state value as a bool\.<br/><br/>Plugins write values via remixapi\_SetGameValue\(\.\.\. | 1 |
 | [Game Value Read Number](GameValueReadNumber.md) | Reads a plugin\-injected game\-state value as a float\.<br/><br/>Plugins write values via remixapi\_SetGameValue\.\.\. | 1 |
+| [Game Value Read String](GameValueReadString.md) | Reads a game value as text\.<br/><br/>Plugins write values via remixapi\_SetGameValue\(key, value\) in remix\_c\.h\.\.\. | 1 |
 | [Keyboard Input](KeyboardInput.md) | Detects when keyboard keys are pressed, held, or released\.<br/><br/>Checks the state of a keyboard key or ke\.\.\. | 1 |
 | [Light Hash Checker](LightHashChecker.md) | Detects if a specific light is currently active in the scene\.<br/><br/>Checks if a specific light hash is pr\.\.\. | 1 |
 | [Mesh Hash Checker](MeshHashChecker.md) | Detects if a specific mesh is currently being drawn in the scene\.<br/><br/>This checks all meshes that the g\.\.\. | 1 |
@@ -101,8 +105,8 @@ This documentation provides detailed information about all available components 
 
 ## Statistics
 
-- **Total Components:** 70
-- **Categorized Components:** 70
+- **Total Components:** 74
+- **Categorized Components:** 74
 - **Categories:** 5
 
 ---

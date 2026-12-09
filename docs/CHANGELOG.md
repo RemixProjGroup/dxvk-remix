@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix Logic: graphs write game values
+New components Game Value Write Number, Game Value Write Bool and Game Value Write String, and Game Value Read String. A graph can now drive anything that reads a game value, such as the game grade, the sky conventions and RemixFx parameters bound to a game value, and graphs can share values under `logic.*` keys. Writes happen only when the value changes, and a component removes its key on cleanup unless another writer changed it since.
+- Options: none.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#game-values), the `logic.*` row in [RemixApi.md](RemixApi.md#convention-namespaces)
+
 ### Remix Logic: the catalogue
 The runtime writes `remix-logic-catalogue.json`: every graph component, every RTX option with the class of write a graph may make to it, and the game values the runtime reads, so a graph editor can offer options and keys by name instead of free text. The golden copy is `src/ogn/remix-logic-catalogue.json`; `scripts/gen_logic_catalogue.py` regenerates it without a build and `test_graph_documentation` compares it.
 - Options: none. `RTX_GRAPH_WRITE_OGN_SCHEMA=1` also writes the catalogue, to `RTX_GRAPH_CATALOGUE_PATH` (default `rtx-remix/remix-logic-catalogue.json`).

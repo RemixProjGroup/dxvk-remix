@@ -558,6 +558,16 @@ The Toolkit UI for Components is driven by schema files that are auto generated 
     - In the Toolkit's folder, find `exts\lightspeed.trex.logic.ogn\lightspeed\trex\logic\ogn\ogn\python\nodes\` 
     - Copy/Paste the files in `schemas` into that `nodes` folder. Most of them should overwrite existing files.
 
+# Game Values
+
+Game values are the text key-value store a game plugin writes with `remixapi_SetGameValue`. Graphs read them with the Game Value Read components (Number, Bool, String) and write them with the Game Value Write components (Number, Bool, String). A written value reaches every reader of that key: the Game Value Read components, the runtime's own conventions (the `__sky.*`, `__grade.*` and `__mcrtx.*` keys in the [Convention namespaces](../docs/RemixApi.md#convention-namespaces) table), and any RemixFx effect parameter bound with `param.<id>.gameValue`.
+
+- **Formats.** Numbers are written with 9 significant digits (`%.9g`), which Game Value Read Number reads back as the same float. Infinity and NaN are never written. Bools are written as `1` or `0`. Game Value Read Number accepts a C floating-point literal with optional trailing white space; Game Value Read Bool accepts `1`, `0`, `true` and `false` in any case. Anything else gives the reader's default.
+- **Write on change.** A write component writes only when its key or text differs from what it last wrote. A plugin or another graph can therefore set the same key, and the last writer wins. A component that is disabled writes nothing, and writes again once it is enabled.
+- **Clear on cleanup.** With Clear On Cleanup on (the default), the component removes its key when its graph instance is destroyed or its key input changes, but only while the key still holds the component's own value. Game values are not layered, so a removed key reads as unset, not as an earlier value.
+- **Graph-owned keys.** Use the prefix `logic.` for values only graphs use, such as a value one graph computes and others read. Writing a `__<ns>.*` key works, but the game's plugin may write the same key every frame.
+- Graphs read game values at the end of a frame and a written value is visible to readers that run later, so a value written by one graph reaches another graph in the same or the next frame, depending on batch order.
+
 # The Catalogue
 
 `src/ogn/remix-logic-catalogue.json` describes, in one JSON document, everything a tool needs to edit graphs for this runtime. It is written by `rtx_graph_catalogue_writer.cpp`.

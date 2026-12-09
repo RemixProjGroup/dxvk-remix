@@ -4,5 +4,5 @@
 // X(name, present)
 
 X("optionWrites", false)
-X("gameValueWrites", false)
+X("gameValueWrites", true)
 X("globalGraphs", false)

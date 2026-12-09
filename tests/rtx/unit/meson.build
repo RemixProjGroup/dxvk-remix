@@ -121,6 +121,11 @@ exe = executable('test_graph_option_write_policy',  files('test_graph_option_wri
 test('test_graph_option_write_policy', exe, env: test_env)
 tests += exe
 
+# The game value formats and write-on-change logic of the Remix Logic game value components (self-contained).
+exe = executable('test_game_value_components',  files('test_game_value_components.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_game_value_components', exe, env: test_env)
+tests += exe
+
 exe = executable('test_remix_categories', files('test_remix_categories.cpp'), dependencies : usd_dep, cpp_args : [ test_d3d9_dll_define, test_remix_categories_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_remix_categories', exe, env: test_env, priority : -50, args: [ d3d9_dll.full_path(), remix_categories_plugin.full_path() ], depends: [ d3d9_dll, remix_categories_plugin ])
 tests += exe

@@ -4,7 +4,7 @@
     "componentPrefix": "lightspeed.trex.logic.",
     "features": {
       "optionWrites": false,
-      "gameValueWrites": false,
+      "gameValueWrites": true,
       "globalGraphs": false
     }
   },
@@ -1095,6 +1095,173 @@
             "type": "float",
             "default": 0.000000,
             "uiName": "Value"
+          }
+        }
+      }
+    },
+    {
+      "lightspeed.trex.logic.GameValueReadString": {
+        "description": ["Reads a game value as text.\n\nPlugins write values via remixapi_SetGameValue(key, value) in remix_c.h, and graphs with the Game Value Write components. This component outputs the text under the given key, or the default when the key has not been set."],
+        "version": 1,
+        "uiName": "Game Value Read String",
+        "language": "python",
+        "categoryDefinitions": "config/CategoryDefinition.json",
+        "categories": "Sense",
+        "inputs": {
+          "key": {
+            "description": ["The game-value key to read (e.g. 'logic.weatherName'). Plugins publish values under this key via remixapi_SetGameValue in remix_c.h."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Key"
+          },
+          "defaultValue": {
+            "description": ["Value emitted when the key has not been set."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Default"
+          }
+        },
+        "outputs": {
+          "value": {
+            "description": ["The current text of the game value, unchanged."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Value"
+          }
+        }
+      }
+    },
+    {
+      "lightspeed.trex.logic.GameValueWriteBool": {
+        "description": ["Writes a bool to a game value (remixapi_SetGameValue).\n\nWrites the value under the key only when it changes, so other writers of the same key, such as the game's plugin, are not overwritten every frame. The last writer wins."],
+        "version": 1,
+        "uiName": "Game Value Write Bool",
+        "language": "python",
+        "categoryDefinitions": "config/CategoryDefinition.json",
+        "categories": "Act",
+        "inputs": {
+          "key": {
+            "description": ["The game-value key to write. Use the prefix 'logic.' for values only graphs use, such as a value one graph writes and another reads."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Key"
+          },
+          "value": {
+            "description": ["A bool. It is written as 1 or 0, which Game Value Read Bool reads."],
+            "type": "bool",
+            "default": false,
+            "uiName": "Value"
+          },
+          "enabled": {
+            "description": ["If false, nothing is written and the key keeps its last value."],
+            "type": "bool",
+            "default": true,
+            "optional": true,
+            "uiName": "Enabled"
+          },
+          "clearOnCleanup": {
+            "description": ["If true, the key is removed when the graph is unloaded or the key input changes, unless something else has written the key since."],
+            "type": "bool",
+            "default": true,
+            "optional": true,
+            "uiName": "Clear On Cleanup"
+          }
+        }
+      }
+    },
+    {
+      "lightspeed.trex.logic.GameValueWriteNumber": {
+        "description": ["Writes a number to a game value (remixapi_SetGameValue).\n\nWrites the value under the key only when it changes, so other writers of the same key, such as the game's plugin, are not overwritten every frame. The last writer wins."],
+        "version": 1,
+        "uiName": "Game Value Write Number",
+        "language": "python",
+        "categoryDefinitions": "config/CategoryDefinition.json",
+        "categories": "Act",
+        "inputs": {
+          "key": {
+            "description": ["The game-value key to write. Use the prefix 'logic.' for values only graphs use, such as a value one graph writes and another reads."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Key"
+          },
+          "value": {
+            "description": ["A number. It is written with 9 significant digits, which Game Value Read Number reads back unchanged. Infinity and NaN are never written."],
+            "type": "float",
+            "default": 0.000000,
+            "uiName": "Value"
+          },
+          "enabled": {
+            "description": ["If false, nothing is written and the key keeps its last value."],
+            "type": "bool",
+            "default": true,
+            "optional": true,
+            "uiName": "Enabled"
+          },
+          "clearOnCleanup": {
+            "description": ["If true, the key is removed when the graph is unloaded or the key input changes, unless something else has written the key since."],
+            "type": "bool",
+            "default": true,
+            "optional": true,
+            "uiName": "Clear On Cleanup"
+          }
+        }
+      }
+    },
+    {
+      "lightspeed.trex.logic.GameValueWriteString": {
+        "description": ["Writes text to a game value (remixapi_SetGameValue).\n\nWrites the value under the key only when it changes, so other writers of the same key, such as the game's plugin, are not overwritten every frame. The last writer wins."],
+        "version": 1,
+        "uiName": "Game Value Write String",
+        "language": "python",
+        "categoryDefinitions": "config/CategoryDefinition.json",
+        "categories": "Act",
+        "inputs": {
+          "key": {
+            "description": ["The game-value key to write. Use the prefix 'logic.' for values only graphs use, such as a value one graph writes and another reads."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Key"
+          },
+          "value": {
+            "description": ["The text to write."],
+            "type": "token",
+            "default": "",
+            "metadata": {
+              "tokenCategory": "String"
+            },
+            "uiName": "Value"
+          },
+          "enabled": {
+            "description": ["If false, nothing is written and the key keeps its last value."],
+            "type": "bool",
+            "default": true,
+            "optional": true,
+            "uiName": "Enabled"
+          },
+          "clearOnCleanup": {
+            "description": ["If true, the key is removed when the graph is unloaded or the key input changes, unless something else has written the key since."],
+            "type": "bool",
+            "default": true,
+            "optional": true,
+            "uiName": "Clear On Cleanup"
           }
         }
       }
@@ -4053,6 +4220,7 @@
     {"key": "__grade.contrast", "type": "number", "meaning": "Contrast of the game's colour grade.", "reader": "Game grade", "enabledBy": "rtx.tonemap.gameGrade"},
     {"key": "__grade.brightness", "type": "number", "meaning": "Brightness of the game's colour grade.", "reader": "Game grade", "enabledBy": "rtx.tonemap.gameGrade"},
     {"key": "__grade.tint", "type": "text", "meaning": "Tint of the game's colour grade: \"<r> <g> <b> <amount>\".", "reader": "Game grade", "enabledBy": "rtx.tonemap.gameGrade"},
+    {"key": "logic.*", "type": "text", "meaning": "Values graphs share: one graph writes logic.<name> with a Game Value Write component, others read it.", "reader": "Remix Logic graphs", "enabledBy": null},
     {"key": "*", "type": "number", "meaning": "Any key a RemixFx effect binds a parameter to with param.<id>.gameValue.", "reader": "RemixFx effects", "enabledBy": null}
   ]
 }
