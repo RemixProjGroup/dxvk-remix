@@ -650,6 +650,7 @@ namespace dxvk {
         setting("hazeReferenceShadows", "Reference Shadow Rays");
         setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 64.0f);
         setting("hazeReferenceSteps", "Reference March Steps", 1.0f, 4.0f, 256.0f);
+        setting("hazeReferenceLights", "Reference Lights", 1.0f, 0.0f, 2.0f);
         ImGui::EndDisabled();
         {
           static const int values[] = { 0, 1, 2, 3 };
