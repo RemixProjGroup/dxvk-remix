@@ -95,6 +95,10 @@
 namespace dxvk {
 namespace components {
 
+// The number of components included above. Keep it equal to the list: at startup the registry is checked against it
+// (checkComponentRegistry), and test_graph_documentation fails when the two differ.
+constexpr size_t kComponentCount = 70;
+
 // Forward declaration for function in rtx_component_list.cpp
 void forceComponentListLinking();
 

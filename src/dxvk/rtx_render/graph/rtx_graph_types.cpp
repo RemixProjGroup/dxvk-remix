@@ -316,6 +316,17 @@ bool writeAllMarkdownDocs(const char* outputFolderPath) {
   return success;
 }
 
+size_t getRegisteredComponentCount() {
+  std::lock_guard<std::mutex> lock(getComponentSpecMapMutex());
+  std::unordered_set<std::string> names;
+  for (const auto& [componentType, variantVec] : getComponentSpecMap()) {
+    if (!variantVec.empty()) {
+      names.insert(variantVec[0]->name);
+    }
+  }
+  return names.size();
+}
+
 std::ostream& operator << (std::ostream& os, RtComponentPropertyType type) {
   switch (type) {
     case RtComponentPropertyType::Bool: return os << "Bool";

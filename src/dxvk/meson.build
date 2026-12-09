@@ -708,13 +708,21 @@ build_tag_conf = configuration_data()
 build_tag_conf.set_quoted('REMIX_BUILD_TAG', build_tag)
 configure_file(output : 'build_tag.h', configuration : build_tag_conf)
 
+# Force switch statements over enums to either cover all cases or have a default case.
+# clang-cl accepts /we4062 and ignores it, so it gets the same rule as an error through -Werror=switch.
+dxvk_switch_args = ['-Wswitch']
+if dxvk_compiler.get_id() == 'clang-cl'
+  dxvk_switch_args = ['/clang:-Werror=switch']
+elif dxvk_is_msvc
+  dxvk_switch_args = ['/we4062']
+endif
+
 dxvk_lib = static_library('dxvk', dxvk_src, dxvk_version, [generated_dxvk_shaders, rtx_shaders, numos_shaders, dxvk_generated_embedded_files],
   link_with           : [ util_lib, spirv_lib, usd_plugins ], 
   dependencies        : [ dxvk_deps ],
   include_directories : [ dxvk_include_path, dxvk_shader_include_path, rtxdi_include_path, remix_api_include_path, rtxcr_include_path, submodules_include_path ],
   override_options    : ['cpp_std='+dxvk_cpp_std],
-  # Force switch statements over enums to either cover all cases or have a default case.
-  cpp_args            : dxvk_is_msvc ? ['/we4062'] : ['-Wswitch'],
+  cpp_args            : dxvk_switch_args,
   cpp_pch             : ['pch/dxvk.pch.h']
   )
 

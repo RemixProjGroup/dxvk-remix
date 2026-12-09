@@ -30,6 +30,25 @@ Entry format:
 
 ## 2026-12-08
 
+### Linux build: the tools from PATH, one shader pass, a checked Wine prefix
+`scripts/build-linux.sh` builds the shaders in their own ninja run first, as `build.ps1` does, so a new or removed shader variant reaches `d3d9.dll` in one build, and installs with `--no-rebuild`, so the always-stale shader step no longer runs a second time during install. The wrappers in `scripts-common/xwin` run the first `clang-cl`, `lld-link` and `llvm-rc` on `PATH` instead of `/usr/bin`, so a toolchain elsewhere (for example `/usr/lib/llvm-19/bin` on `PATH`) works. Creating the Wine prefix checks for `wineboot` and `wineserver` and stops with a message when it fails, instead of exiting silently.
+
+### Tests: Linux fixes
+`test_color_grade` compares the tone curve chart with the shader within a relative 1e-5 instead of exactly (compiler rounding differs by about 3.5e-7; a 0.5 % shoulder change still fails). `test_documentation`, `test_graph_documentation`, `test_remix_categories` and `test_particle_system_schema` find their DLLs themselves when started without arguments (`tests/rtx/unit/test_dll_path.h`). `d3d11-video` includes `<algorithm>`, and the four D3D9 test programs that failed to link with an undefined `___tracy_set_thread_name` get tracy through `util_dep`.
+
+### Remix Logic: the runtime checks that every component is registered
+At startup the runtime compares the component registry with the list in `rtx_component_list.h` and logs an error when components are missing, as in the clang-cl builds that registered none. `test_graph_documentation` checks the same count first, so a broken registry fails with a direct message. `rtx_component_list.h` now holds `kComponentCount`, which must change with the list.
+
+### Linux build: `_MSC_VER` matches the xwin headers
+clang-cl reported `_MSC_VER` 1933 to headers written for the 14.44 toolset that xwin downloads, so any header testing a version between them took the old branch. The cross file and NRD's cross-build now pass `-fms-compatibility-version=19.44`. No code in the tree tests a version in that range; the 14.44 `intrin.h`/`ammintrin.h` now declare the newer SNP intrinsic signatures.
+
+### Linux build: a switch that misses an enum case is an error, as with MSVC
+MSVC builds `libdxvk` with `/we4062`, which clang-cl accepts and ignores, so a switch missing an enum case without a `default` built on Linux and failed on Windows. The clang-cl build now passes `-Werror=switch` there. The current tree has no such switch.
+
+### Linux build: no floating-point contraction, as with MSVC
+The clang-cl cross-build (runtime and NRD) now compiles with `-ffp-contract=off`. clang folded `a*b+c` of constants as one fused multiply-add but computed the same expression at run time as a multiply and an add, so a value could differ by one ulp depending on inlining, and from the MSVC build. This made `test_color_grade` fail on Linux.
+- Options: `build-win64-clang.txt` and `build_nrd.py` pass `/clang:-ffp-contract=off`.
+
 ### Remix Logic components register in clang-cl builds
 Builds made with clang-cl (the Linux cross-build) registered no Remix Logic components, so every graph failed to load with unknown node types. Each component's registration is now instantiated explicitly instead of relying on MSVC instantiating unused template members.
 

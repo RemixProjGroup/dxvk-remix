@@ -24,6 +24,12 @@ test_unit_deps = [ dxvk_deps, dxvk_extradep, util_dep, tracy_dep ]
 
 test_env = environment({'MALLOC_PERTURB_': '0'})
 
+# The build-tree paths of the DLLs some tests load, compiled in so the tests also run without their arguments
+# (test_dll_path.h). meson test still passes the paths as arguments.
+test_d3d9_dll_define = cpp_define_prefix + 'TEST_D3D9_DLL_PATH="' + fs.as_posix(d3d9_dll.full_path()) + '"'
+test_remix_categories_dll_define = cpp_define_prefix + 'TEST_REMIX_CATEGORIES_DLL_PATH="' + fs.as_posix(remix_categories_plugin.full_path()) + '"'
+test_remix_particle_system_dll_define = cpp_define_prefix + 'TEST_REMIX_PARTICLE_SYSTEM_DLL_PATH="' + fs.as_posix(remix_particle_system_plugin.full_path()) + '"'
+
 # include remix deps on the search path
 foreach external_dll : external_dll_paths
   test_env.append('PATH', external_dll)
@@ -102,19 +108,19 @@ exe = executable('test_spatial_map',  files('test_spatial_map.cpp'), include_dir
 test('test_spatial_map', exe, env: test_env)
 tests += exe
 
-exe = executable('test_documentation',  files('test_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_documentation',  files('test_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ], cpp_args : [ test_d3d9_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_documentation', exe, env: test_env, priority : -50, args: d3d9_dll.full_path())
 tests += exe
 
-exe = executable('test_graph_documentation',  files('test_graph_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_graph_documentation',  files('test_graph_documentation.cpp'), include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll ], cpp_args : [ test_d3d9_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_documentation', exe, env: test_env, priority : -50, args: d3d9_dll.full_path())
 tests += exe
 
-exe = executable('test_remix_categories', files('test_remix_categories.cpp'), dependencies : usd_dep, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_remix_categories', files('test_remix_categories.cpp'), dependencies : usd_dep, cpp_args : [ test_d3d9_dll_define, test_remix_categories_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_remix_categories', exe, env: test_env, priority : -50, args: [ d3d9_dll.full_path(), remix_categories_plugin.full_path() ], depends: [ d3d9_dll, remix_categories_plugin ])
 tests += exe
 
-exe = executable('test_particle_system_schema', files('test_particle_system_schema.cpp'), dependencies : usd_dep, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+exe = executable('test_particle_system_schema', files('test_particle_system_schema.cpp'), dependencies : usd_dep, cpp_args : [ test_remix_particle_system_dll_define ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_particle_system_schema', exe, env: test_env, args: remix_particle_system_plugin.full_path(), depends: remix_particle_system_plugin)
 tests += exe
 

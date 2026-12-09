@@ -75,6 +75,8 @@ util_lib = static_library('util', util_src,
   include_directories : [ dxvk_include_path ],
   override_options    : ['cpp_std='+dxvk_cpp_std])
 
+# util_env.cpp names threads for Tracy (TracyCSetThreadName, defined in the tracy library whether or not
+# TRACY_ENABLE is set), so everything that links util links tracy too.
 util_dep = declare_dependency(
   link_with           : [ util_lib ],
-  dependencies        : [ sentry_dep, aftermath_dep ])
+  dependencies        : [ sentry_dep, aftermath_dep, tracy_dep ])

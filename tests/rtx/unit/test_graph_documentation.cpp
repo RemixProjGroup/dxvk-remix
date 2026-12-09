@@ -32,6 +32,7 @@
 #include <windows.h>
 #include "../../test_utils.h"
 #include "../../../src/util/util_filesys.h"
+#include "test_dll_path.h"
 
 #ifndef BUILD_SOURCE_ROOT
 // Fallback for when BUILD_SOURCE_ROOT is not defined (e.g., during static analysis)
@@ -63,6 +64,7 @@ namespace dxvk {
 
   using pfnWriteAllOGNSchemas = bool (*)(const char*);
   using pfnWriteAllMarkdownDocs = bool (*)(const char*);
+  using pfnGetComponentRegistryCounts = void (*)(size_t*, size_t*);
 }
 
 namespace test_graph_documentation_app {
@@ -299,6 +301,25 @@ namespace test_graph_documentation_app {
     GetModuleFileNameA(hD3D9, path, sizeof(path));
     dxvk::Logger::info("Loaded D3D9 at: " + std::string(path));
 
+    // Every component in rtx_component_list.h must be registered. clang-cl builds once registered none, which made
+    // every file comparison below fail; this names the cause directly.
+    dxvk::pfnGetComponentRegistryCounts fnGetComponentRegistryCounts =
+      (dxvk::pfnGetComponentRegistryCounts) GetProcAddress(hD3D9, "getComponentRegistryCounts");
+    if (fnGetComponentRegistryCounts == NULL) {
+      throw dxvk::DxvkError("Couldn't load getComponentRegistryCounts function");
+    }
+    size_t registeredComponents = 0;
+    size_t expectedComponents = 0;
+    fnGetComponentRegistryCounts(&registeredComponents, &expectedComponents);
+    dxvk::Logger::info("Registered components: " + std::to_string(registeredComponents) +
+                       ", listed in rtx_component_list.h: " + std::to_string(expectedComponents));
+    if (expectedComponents == 0 || registeredComponents != expectedComponents) {
+      throw dxvk::DxvkError("The component registry holds " + std::to_string(registeredComponents) +
+                            " components, but rtx_component_list.h lists " + std::to_string(expectedComponents) +
+                            ". Either the build did not register some components, or kComponentCount in "
+                            "rtx_component_list.h was not updated with the list.");
+    }
+
     // Load OGN schema writer function
     dxvk::pfnWriteAllOGNSchemas fnWriteAllOGNSchemas = (dxvk::pfnWriteAllOGNSchemas) GetProcAddress(hD3D9, "writeAllOGNSchemas");
     if (fnWriteAllOGNSchemas == NULL) {
@@ -356,11 +377,7 @@ namespace test_graph_documentation_app {
 
 int main(int n, const char* args[]) {
   try {
-    if (n < 2) {
-      throw dxvk::DxvkError("Expected D3D9 runtime path as argument.");
-    }
-
-    test_graph_documentation_app::run_test(args[1]);
+    test_graph_documentation_app::run_test(test_dll_path::find(n, args, 1, TEST_D3D9_DLL_PATH).c_str());
   }
   catch (const ComparisonFailureError& error) {
     dxvk::Logger::err(error.message());

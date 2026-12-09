@@ -287,6 +287,9 @@ sudo ln -sf /usr/lib/llvm-19/bin/llvm-ar /usr/bin/llvm-lib
 sudo ln -sf /usr/lib/llvm-19/bin/llvm-rc /usr/bin/llvm-rc
 ```
 
+The build runs the first `clang-cl`, `lld-link`, `llvm-lib` and `llvm-rc` on `PATH`, so instead of the links above
+you can also put `/usr/lib/llvm-19/bin` (or any other LLVM install) first on `PATH`.
+
 Install [xwin](https://github.com/Jake-Shadle/xwin) (`cargo install xwin`, or its prebuilt release binary) and use it
 to get the Microsoft CRT and Windows SDK files. Passing `--accept-license` accepts Microsoft's license terms for those
 downloads (https://go.microsoft.com/fwlink/?LinkId=2086102), so read them first.
@@ -308,6 +311,15 @@ scripts/build-linux.sh -c -j 16            # clean build with 16 jobs
 
 Set `DXVK_XWIN_ROOT` if the xwin files are somewhere other than the default cache path, `WINEPREFIX` to choose the
 Wine prefix, and `PM_PACKAGES_ROOT` to choose the packman cache. Deploy the whole `_output/` folder, as on Windows.
+
+The cross file sets clang-cl flags that keep its output close to MSVC's: `/clang:-ffp-contract=off`, because MSVC's
+`/fp:precise` never fuses `a*b+c` and clang folds such an expression of constants as one fused multiply-add. NRD's
+cross-build uses the same flags. As MSVC's `/we4062` does, `/clang:-Werror=switch` makes a switch over an enum that
+misses a case and has no `default` an error in `libdxvk`. clang-cl still accepts code that MSVC's `/W2 /WX`
+rejects, so keep a Windows build as the check before merging. `/clang:-fms-compatibility-version=19.44` sets `_MSC_VER` to
+1944, the version of the CRT and STL headers xwin downloads, instead of clang-cl's default of 1933. If xwin gets a
+newer toolset, raise it to match. Floating-point results still differ in the last bit in places (MathLib takes its
+SSE4.1 path under clang-cl), so compare Linux and Windows images with that in mind.
 
 To deploy builds to games automatically, copy `gametargets.example.conf` to `gametargets.conf` and edit the paths.
 [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) has the full walkthrough. Contributors should also read

@@ -11,9 +11,13 @@ cpp_ld = '@GLOBAL_SOURCE_ROOT@/scripts-common/xwin/lld-link'
 # clang-cl reports many warnings that MSVC's default warning level does not, so they stay warnings here;
 # MSVC builds keep werror.
 werror = false
-c_args = ['/clang:-fuse-ld=lld']
+# clang-cl contracts a*b+c by default, and it folds such an expression of constants as one fused multiply-add
+# while the same expression computed at run time is a separate multiply and add (no FMA at this target).
+# MSVC's /fp:precise does not contract, so contraction is off here too.
+# clang-cl reports _MSC_VER 1933 by default. 19.44 matches the CRT and STL headers that xwin downloads (14.44).
+c_args = ['/clang:-fuse-ld=lld', '/clang:-ffp-contract=off', '/clang:-fms-compatibility-version=19.44']
 # MSVC's default warning level leaves deprecation warnings (C4996) off, so they are off here too.
-cpp_args = ['/clang:-fuse-ld=lld', '/clang:-msse4.1', '/clang:-Wno-deprecated-declarations']
+cpp_args = ['/clang:-fuse-ld=lld', '/clang:-msse4.1', '/clang:-Wno-deprecated-declarations', '/clang:-ffp-contract=off', '/clang:-fms-compatibility-version=19.44']
 
 [properties]
 needs_exe_wrapper = true

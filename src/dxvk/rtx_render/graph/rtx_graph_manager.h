@@ -45,6 +45,7 @@ public:
   GraphManager() {
     static std::once_flag schemaWriteFlag;
     std::call_once(schemaWriteFlag, [this]() {
+      checkComponentRegistry();
       if (env::getEnvVar("RTX_GRAPH_WRITE_OGN_SCHEMA") == "1") {
         std::string schemaPath = env::getEnvVar("RTX_GRAPH_SCHEMA_PATH");
         if (schemaPath.empty()) {

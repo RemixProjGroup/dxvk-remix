@@ -2,6 +2,9 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/find-tool.sh"
+real_tool=$(find_tool clang-cl)
+
 xwin_root="${DXVK_XWIN_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/xwin/dxvk-remix}"
 export LIB="${xwin_root}/crt/lib/x86_64;${xwin_root}/sdk/lib/ucrt/x86_64;${xwin_root}/sdk/lib/um/x86_64${LIB:+;${LIB}}"
 
@@ -25,14 +28,14 @@ for arg in "$@"; do
 done
 
 if ${compile_only}; then
-  exec /usr/bin/clang-cl "${xwin_include_args[@]}" "$@"
+  exec "${real_tool}" "${xwin_include_args[@]}" "$@"
 elif ${has_link}; then
-  exec /usr/bin/clang-cl "${xwin_include_args[@]}" "$@" \
+  exec "${real_tool}" "${xwin_include_args[@]}" "$@" \
     "/libpath:${xwin_root}/crt/lib/x86_64" \
     "/libpath:${xwin_root}/sdk/lib/ucrt/x86_64" \
     "/libpath:${xwin_root}/sdk/lib/um/x86_64"
 else
-  exec /usr/bin/clang-cl "${xwin_include_args[@]}" "$@" /link \
+  exec "${real_tool}" "${xwin_include_args[@]}" "$@" /link \
     "/libpath:${xwin_root}/crt/lib/x86_64" \
     "/libpath:${xwin_root}/sdk/lib/ucrt/x86_64" \
     "/libpath:${xwin_root}/sdk/lib/um/x86_64"

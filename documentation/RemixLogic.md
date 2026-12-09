@@ -540,6 +540,8 @@ Components are automatically registered when they are defined using the `REMIX_C
 2. Stores the component specification for runtime lookup
 3. Enables automatic generation of documentation and schemas
 
+When you add or remove a component in `rtx_component_list.h`, change `kComponentCount` there to match. At startup the runtime logs an error if fewer components are registered than that count (a compiler that skips the registration, as clang-cl did, leaves graphs unable to load), and `test_graph_documentation` fails when the two differ.
+
 # Component Schema
 
 Remix Components are using a subset of the OmniGraph system to enable the Toolkit UI and USD encoding.  It's important to note that while we expose .ogn schema for Remix Components, they are not functional OmniGraph nodes, and the Remix Runtime does not support non-remix OmniGraph components.
