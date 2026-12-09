@@ -51,7 +51,28 @@ How to write one, step by step: the [plugin guide](../../documentation/RemixApi-
 - **Stable asset keys** (`remixapi_AssetKeyEXT`) before mods start replacing the plugin's meshes and materials, so
   mods keep matching across plugin versions.
 
-## Examples and test hosts in this repository
+## Known integrations
+
+This public integration uses Remix Plus. It has its own repository, release packages and issue tracker for
+game-specific problems.
+
+### New Vegas RTX
+
+[New Vegas RTX](https://github.com/Kim2091/New-Vegas-RTX) renders Fallout: New Vegas, a 32-bit D3D9 game, through
+Remix. It has two parts:
+
+- **A D3D9 wrapper** (`d3d9.dll`), built on xoxor4d's
+  [remix-comp-base](https://github.com/xoxor4d/remix-comp-base). It loads the Remix bridge behind itself and sends
+  every ray-traced draw through the Remix API. D3D9 carries only what is never traced: the HUD, menus and offscreen
+  passes.
+- **An xNVSE plugin**, which tells the wrapper what the engine is doing: loaded cells and references, camera cuts,
+  loading screens, lights, and the menu state.
+
+Its [design note on API-only draws](https://github.com/Kim2091/New-Vegas-RTX/blob/main/docs/fnv-api-only.md) is a
+worked example of the D3D9 wrapper shape: which draws go through the API, which stay D3D9, and how to check that in
+the log. New Vegas RTX ships its own runtime and bridge build, so install them from its release package.
+
+### Examples and test hosts in this repository
 
 | Program | What it shows |
 | :-- | :-- |
