@@ -55,6 +55,7 @@ Where the energy-conserving BSDF shades a material with a clear coat, the coat i
 - USD inputs `clear_coat_color`, `clear_coat_ior`, `clear_coat_darkening` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. `clear_coat_weight` and `clear_coat_roughness` (from #62) drive both coats.
 - Debug view 918, the coat's furnace test.
 - The PSR prepare pass now has a `layers` twin.
+- More `layers` twins for kernels the default settings bind and that shade or weigh materials: the SHaRC miss kernels, the slim decal prepare kernels, ReSTIR GI temporal and spatial reuse, the light BVH selection, the NEE cache update and the RTXDI gradients. Without them these kernels carried the coat code in every scene; their bases are now 0 to 4 percent smaller than before the coat. See [ShaderVariants.md](ShaderVariants.md#twins-one-variant-axis-for-a-scene-feature).
 - Commits: the commit that adds this entry.
 - Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat), [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
 
