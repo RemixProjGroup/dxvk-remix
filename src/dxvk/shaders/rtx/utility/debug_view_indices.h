@@ -327,6 +327,11 @@
 #define DEBUG_VIEW_HAZE_REFERENCE_ERROR 932
 #define DEBUG_VIEW_HAZE_ONLY 933
 #define DEBUG_VIEW_HAZE_GATE 934
+// Step 1.3 checks, each a signed relative luminance difference encoded as grey 0.5 + 5 x difference (0 at -10 %,
+// 1 at +10 %; numosHazeEnvelopeError, numosHazeProfileStep, numosHazeFullIdentityError).
+#define DEBUG_VIEW_HAZE_ENVELOPE 935
+#define DEBUG_VIEW_HAZE_PROFILE 936
+#define DEBUG_VIEW_HAZE_FULL_IDENTITY 937
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,

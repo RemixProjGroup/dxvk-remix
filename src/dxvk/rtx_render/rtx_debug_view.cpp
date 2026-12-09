@@ -118,6 +118,17 @@ namespace dxvk {
                                "On sky pixels: the haze over the sky against the haze over a surface standing at the near range that "
                                "shows what lies beyond it, with the sky and with a black sky behind the clouds. Grey where they agree "
                                "to 0.1 %, red rising to full at 10 %. Surfaces are black."},
+        {DEBUG_VIEW_HAZE_ENVELOPE, "Haze Far Envelope Check",
+                                   "The far field's analytic envelope evaluated from the camera against the froxel haze at the pixel's "
+                                   "depth inside the range (the sky: at the range). Grey 0.5 + 5 x the relative luminance difference: "
+                                   "0 at -10 %, 1 at +10 %. In clear air the two must agree within 1 %."},
+        {DEBUG_VIEW_HAZE_PROFILE, "Haze Range Profile Check",
+                                  "Along each pixel's ray, a surface as bright as the air at the froxel range composited at seven "
+                                  "distances around the range: the largest second difference over the luminance, as grey 0.5 + 5 x "
+                                  "the value. A step of x % at the range reads about x %."},
+        {DEBUG_VIEW_HAZE_FULL_IDENTITY, "Haze Full Sky Identity",
+                                        "On sky pixels: a black surface at infinite distance against the sky composite, as grey 0.5 + 5 x "
+                                        "the relative luminance difference. Surfaces are black."},
         {DEBUG_VIEW_TRIANGLE_NORMAL, "Triangle Normal"},
         {DEBUG_VIEW_INTERPOLATED_VERTEX_NORMAL, "Interpolated Vertex Normal"},
         {DEBUG_VIEW_GEOMETRY_NORMAL, "Geometry Normal"},

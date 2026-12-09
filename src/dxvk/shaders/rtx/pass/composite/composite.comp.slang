@@ -763,6 +763,36 @@ void applyAerialPerspective(
     {
       storeInDebugView(pixelCoordinate, vec3(0.0f));
     }
+    if (gHazePrimaryLayer && cb.debugViewIdx >= DEBUG_VIEW_HAZE_ENVELOPE && cb.debugViewIdx <= DEBUG_VIEW_HAZE_FULL_IDENTITY)
+    {
+      // Step 1.3 checks: grey 0.5 + 5 x the signed relative difference; mid-grey (0.18) patch top left.
+      const vec2 checkUV = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
+      float difference = 0.0f;
+      bool show = true;
+      if (cb.debugViewIdx == DEBUG_VIEW_HAZE_ENVELOPE)
+      {
+        difference = numosHazeEnvelopeError(cb.camera, skyArgs, SkyApNearScatter, SkyApFarScatter, SkyApFarTransmittance,
+          SkyApSampler, pixelCoordinate, primaryMiss, viewDistance);
+      }
+      else if (cb.debugViewIdx == DEBUG_VIEW_HAZE_PROFILE)
+      {
+        difference = numosHazeProfileStep(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter, SkyApFarTransmittance,
+          SkyApSampler, pixelCoordinate);
+      }
+      else
+      {
+        show = primaryMiss;
+        if (show)
+        {
+          difference = numosHazeFullIdentityError(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter,
+            SkyApFarTransmittance, SkyApSampler, pixelCoordinate, volumeAttenuation, radianceThroughput, cloudOverPixel,
+            skyInput);
+        }
+      }
+      const vec3 color = checkUV.x < 0.04f && checkUV.y < 0.07f ? vec3(0.18f)
+                       : show ? vec3(saturate(0.5f + 5.0f * difference)) : vec3(0.0f);
+      storeInDebugView(pixelCoordinate, color);
+    }
     radianceOutput /= scale;
     return;
   }
