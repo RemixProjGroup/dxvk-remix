@@ -60,6 +60,29 @@ Texture2D<uint> SparseRenderingActivePixelMask;
 layout(binding = DEMODULATE_BINDING_PIXEL_SAMPLING_RATE_INPUT)
 Texture2D<float> SparseRenderingPixelSamplingRate;
 
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+// The integration surface's material and per-pixel coat weight (calcLayeredSpecularAlbedoGuide).
+#include "rtx/concept/surface_material/surface_material.h"
+
+layout(r32ui, binding = DEMODULATE_BINDING_SHARED_MATERIAL_DATA0_INPUT)
+Texture2D<uint> SharedMaterialData0;
+
+layout(r32ui, binding = DEMODULATE_BINDING_SHARED_SURFACE_INDEX_INPUT)
+Texture2D<uint> SharedSurfaceIndex;
+
+layout(binding = DEMODULATE_BINDING_SURFACE_MATERIAL_DATA_INPUT)
+StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterials;
+
+layout(binding = DEMODULATE_BINDING_SURFACE_MATERIAL_EXT_DATA_INPUT)
+StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterialExtensions;
+
+layout(binding = DEMODULATE_BINDING_PRIMARY_LAYERS_INPUT)
+Texture2D<float2> PrimaryLayers;
+
+layout(binding = DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT)
+Texture2D<float2> SecondaryLayers;
+#endif
+
 // Input/Outputs
 
 layout(rgba16f, binding = DEMODULATE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT)

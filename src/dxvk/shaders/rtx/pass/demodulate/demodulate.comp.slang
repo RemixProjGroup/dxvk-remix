@@ -19,6 +19,12 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+//!variant demodulate.comp
+// A `layers` twin: the variant itself compiles out the coat in the specular albedo guide (OPAQUE_MATERIAL_BSDF_LAYERS=0)
+// and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
+//!end-variants
+
 #include "rtx/pass/demodulate/demodulate_bindings.slangh"
 
 #include "rtx/pass/raytrace_args.h"
@@ -611,6 +617,116 @@ vec3 calcSpecularAlbedoGuide(vec3 baseReflectivity, float perceptualRoughness, f
     calcSpecularAlbedoGrazingReflectance(baseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
 }
 
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+// The packed coat words (coatData0, coatData1; documentation/EnergyConservingBsdf.md, "Coat") of the integration
+// surface's material (the Shared G-buffer textures), as opaqueSurfaceMaterialLoadCoatWords reads them, with the pixel's
+// coat weight from the layer image where the material has coat weight sources. False where the energy-conserving BSDF
+// does not shade a coat there: no coat, the legacy BSDF, or a material that does not opt in under "Opt-in materials
+// only". The legacy coat keeps dev's guide.
+bool loadOpenPbrCoatWords(uvec2 pixelCoordinate, Texture2D<float2> layerImage, out uint coatData0, out uint coatData1)
+{
+  coatData0 = 0u;
+  coatData1 = 0u;
+
+  if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY)
+  {
+    return false;
+  }
+
+  // Bits 24 to 31 of the G-buffer's material data 0: the interaction flags, and the material type in the top 2 bits.
+  const uint flagsAndType = SharedMaterialData0[pixelCoordinate] >> 24;
+
+  if ((flagsAndType >> 6) != uint(surfaceMaterialTypeOpaque) ||
+      (flagsAndType & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) == 0)
+  {
+    return false;
+  }
+
+  if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
+      (flagsAndType & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) == 0)
+  {
+    return false;
+  }
+
+  const uint surfaceIndex = SharedSurfaceIndex[pixelCoordinate];
+
+  if (surfaceIndex == SURFACE_INDEX_INVALID)
+  {
+    return false;
+  }
+
+  const uint subsurfaceMaterialIndex = reinterpret<OpaqueSurfaceMaterial>(surfaceMaterials[surfaceIndex]).subsurfaceMaterialIndex;
+
+  if (subsurfaceMaterialIndex == SURFACE_INDEX_INVALID)
+  {
+    return false;
+  }
+
+  const SubsurfaceMaterial extensionMaterial = reinterpret<SubsurfaceMaterial>(surfaceMaterialExtensions[subsurfaceMaterialIndex]);
+
+  if ((extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) == 0)
+  {
+    return false;
+  }
+
+  // White, IOR 1.5 ((1.5 - 1) / 2 as unorm8 is 64) and no darkening, unless the BSDF entry has the coat inputs.
+  coatData0 = (uint(extensionMaterial.clearCoat) & 0xFFFFu) | 0xFFFF0000u;
+  coatData1 = 0xFFu | (64u << 8);
+
+  if ((extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0)
+  {
+    const uvec4 bsdfWords0To7 = surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0];
+
+    if ((bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) != 0)
+    {
+      coatData0 = (bsdfWords0To7.y & 0xFFFF0000u) | (coatData0 & 0xFFFFu);
+      coatData1 = bsdfWords0To7.z;
+    }
+
+    // The per-pixel coat weight (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL), which the G-buffer wrote.
+    if ((bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0)
+    {
+      const uvec2 bytes = uvec2(round(saturate(layerImage[pixelCoordinate]) * 255.0f));
+      coatData0 = (coatData0 & 0xFFFF0000u) | bytes.x | (bytes.y << 8);
+    }
+  }
+
+  return true;
+}
+
+// The specular albedo guide of a pixel with an OpenPBR coat. Its specular signal holds the coat lobe as well as the base
+// specular lobe, which the coat attenuates and tints (opaqueCoatCalcEnergy), so the guide is
+// base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat. Without the coat in the guide, demodulation divides a
+// mirror coat's reflection by the base's small specular albedo, and the denoisers show bright blotches along the normal
+// detail. The base part keeps the guide computed from the denoiser roughness. Other pixels keep their guide.
+vec3 calcLayeredSpecularAlbedoGuide(uvec2 pixelCoordinate, Texture2D<float2> layerImage, vec3 specularAlbedo, float normalDotViewDirection)
+{
+  uint coatData0, coatData1;
+
+  if (!loadOpenPbrCoatWords(pixelCoordinate, layerImage, coatData0, coatData1))
+  {
+    return specularAlbedo;
+  }
+
+  // Decoded as opaqueCoatCreate does.
+  const float coatWeight = float(coatData0 & 0xFFu) / 255.0f;
+
+  if (coatWeight == 0.0f)
+  {
+    return specularAlbedo;
+  }
+
+  const float coatPerceptualRoughness = float((coatData0 >> 8) & 0xFFu) / 255.0f;
+  const vec3 coatColor = vec3(float((coatData0 >> 16) & 0xFFu), float(coatData0 >> 24), float(coatData1 & 0xFFu)) / 255.0f;
+  const float coatIor = 1.0f + 2.0f * float((coatData1 >> 8) & 0xFFu) / 255.0f;
+  const float coatBaseReflectivity = square((coatIor - 1.0f) / (coatIor + 1.0f));
+  const float coatReflectance = coatWeight * bsdfCalcSpecularEnergy(
+    vec3(coatBaseReflectivity), 1.0f, calcRoughness(coatPerceptualRoughness), saturate(normalDotViewDirection)).albedo.x;
+
+  return specularAlbedo * (1.0f - coatReflectance) * mix(vec3(1.0f), coatColor, coatWeight) + vec3(coatReflectance);
+}
+#endif
+
 PrimaryDemodulationSignals demodulatePrimaryPath(
   uvec2 pixelCoordinate,
   uvec2 localIndex,
@@ -637,6 +753,13 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     // can be re-derived since virtual normals are oriented with respect to the camera.
     const float primaryNormalDotViewDirection = dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
     primarySpecularAlbedo = calcSpecularAlbedoGuide(primaryBaseReflectivity, primaryPerceptualRoughness, primaryNormalDotViewDirection);
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+    // With an OpenPBR coat the guide covers it too, where the primary surface is the one integrated.
+    if (geometryFlags.primarySelectedIntegrationSurface)
+    {
+      primarySpecularAlbedo = calcLayeredSpecularAlbedoGuide(pixelCoordinate, PrimaryLayers, primarySpecularAlbedo, primaryNormalDotViewDirection);
+    }
+#endif
   }
 
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
@@ -775,8 +898,16 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   // Note: Virtual world normal used so direction does not need to be read from the GBuffer; the camera direction
   // can be re-derived since virtual normals are oriented with respect to the camera.
   const float secondaryNormalDotViewDirection = dot(secondaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
-  const vec3 secondarySpecularAlbedo =
+  vec3 secondarySpecularAlbedo =
     calcSpecularAlbedoGuide(secondaryBaseReflectivity, secondaryPerceptualRoughness, secondaryNormalDotViewDirection);
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  // With an OpenPBR coat the guide covers it too, where the secondary surface is the one integrated.
+  if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
+  {
+    secondarySpecularAlbedo =
+      calcLayeredSpecularAlbedoGuide(pixelCoordinate, SecondaryLayers, secondarySpecularAlbedo, secondaryNormalDotViewDirection);
+  }
+#endif
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData1.SecondarySpecularAlbedo[pixelCoordinate].xyz = secondarySpecularAlbedo;
 

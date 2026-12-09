@@ -132,4 +132,5 @@ The coat's reflection is specular, so it is integrated into the specular signals
 The roughness written for the denoisers and DLSS-RR (the virtual normal and roughness textures) blends from the base
 roughness to the coat roughness by the coat weight (by the coat's energy share for the OpenPBR coat), so a glossy coat over a rough base keeps sharp reflections. The
 specular albedo the demodulation divides by is derived from that roughness, and the composite remodulates with the same
-value, so the result is consistent.
+value, so the result is consistent. For the OpenPBR coat the guide also holds the coat's own reflectance
+([EnergyConservingBsdf.md](EnergyConservingBsdf.md#coat)).
