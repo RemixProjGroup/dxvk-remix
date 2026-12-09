@@ -360,9 +360,10 @@ public:
   // Sticky, set once any material with BSDF layers (a clear coat, or OpenPBR inputs the energy-conserving BSDF shades) is
   // created. Until then no surface has them, so the kernels without the layer code serve (RtFrameFeatures::bsdfLayers).
   bool hasCreatedBsdfLayersMaterial() const { return m_bsdfLayersMaterialCreated.load(std::memory_order_relaxed); }
-  // Sticky, set once a material whose coat weight varies per pixel (a coat-weight texture or a roughness ramp, where the
-  // energy-conserving BSDF shades it) is created. From then on the G-buffer keeps the pixel's coat weight in the layer
-  // images (Resources::RaytracingOutput::m_primaryLayers), which RtxContext allocates then.
+  // Sticky, set once a material whose coat weight varies per pixel (a coat-weight texture or a roughness ramp) or that
+  // has an F82 metal tint is created (both only where the energy-conserving BSDF shades it). From then on the G-buffer
+  // keeps the pixel's coat weight and metalness in the layer images (Resources::RaytracingOutput::m_primaryLayers),
+  // which RtxContext allocates then.
   bool hasCreatedLayerImageMaterial() const { return m_layerImageMaterialCreated.load(std::memory_order_relaxed); }
   const LightManager& getLightManager() const { return m_lightManager; }
   const GraphManager& getGraphManager() const { return m_graphManager; }

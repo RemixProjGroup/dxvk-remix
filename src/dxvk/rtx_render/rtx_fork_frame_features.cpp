@@ -152,7 +152,12 @@ namespace dxvk {
     scene |= args.pomMode != DisplacementMode::Off ? RtFrameFeatures::kScenePom : 0u;
     scene |= sceneManager.getInstanceManager().hasTranslucentDynamicInstance(frameId) ? RtFrameFeatures::kSceneTranslucentDynamic : 0u;
     scene |= sceneManager.getAccelManager().isUnorderedTlasEmpty() ? RtFrameFeatures::kSceneUnorderedEmpty : 0u;
-    scene |= sceneManager.hasCreatedBsdfLayersMaterial() ? RtFrameFeatures::kSceneBsdfLayers : 0u;
+    // A thin-film material (sticky, or the thickness override) also selects the layers kernels outside Legacy: the
+    // OpenPBR thin film is compiled there only, so its look never depends on an unrelated layered material.
+    scene |= (sceneManager.hasCreatedBsdfLayersMaterial() ||
+              ((f.counts.stickyThinFilm || args.opaqueMaterialArgs.enableThinFilmOverride) &&
+               args.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_LEGACY))
+      ? RtFrameFeatures::kSceneBsdfLayers : 0u;
     // Material bits. The direct integrator's variant table reads kSceneRaytracedRenderTarget.
     scene |= f.counts.translucent > 0 ? RtFrameFeatures::kSceneTranslucentInstance : 0u;
     scene |= f.counts.raytracedRenderTarget > 0 ? RtFrameFeatures::kSceneRaytracedRenderTarget : 0u;

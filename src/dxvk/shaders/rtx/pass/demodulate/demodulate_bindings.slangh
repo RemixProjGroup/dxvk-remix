@@ -77,10 +77,10 @@ layout(binding = DEMODULATE_BINDING_SURFACE_MATERIAL_EXT_DATA_INPUT)
 StructuredBuffer<MemoryPolymorphicSurfaceMaterial> surfaceMaterialExtensions;
 
 layout(binding = DEMODULATE_BINDING_PRIMARY_LAYERS_INPUT)
-Texture2D<float2> PrimaryLayers;
+Texture2D<float4> PrimaryLayers;
 
 layout(binding = DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT)
-Texture2D<float2> SecondaryLayers;
+Texture2D<float4> SecondaryLayers;
 
 // The same images as PrimaryAlbedo and SecondaryAlbedo: pixels with an OpenPBR fuzz get the diffuse albedo guide
 // (calcDiffuseAlbedoGuide), which composite and DLSS-RR then read as the albedo. Each pixel reads its own texel before

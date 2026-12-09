@@ -45,6 +45,19 @@ static const float bsdfFurnaceCoatRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.0f };
 #define BSDF_FURNACE_COAT_IOR_BYTE 77u
 // DEBUG_VIEW_BSDF_FURNACE_FUZZ: the fuzz roughness by row (row % 4).
 static const float bsdfFurnaceFuzzRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.1f };
+// DEBUG_VIEW_BSDF_FURNACE_THIN_FILM: the film thickness by row (row % 4), normalised (times
+// OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS: 150, 375, 600 and 1200 nm).
+static const float bsdfFurnaceThinFilmThickness[4] = { 0.1f, 0.25f, 0.4f, 0.8f };
+// DEBUG_VIEW_BSDF_FURNACE_METAL_TINT: rows 8 to 23 are metals of F0 0.8 with these grey tints by row group
+// ((row - 8) / 4), at the dielectric rows' roughness (row % 4). Tint 1 is plain Schlick.
+static const float bsdfFurnaceMetalTint[4] = { 0.0f, 0.5f, 0.8f, 1.0f };
+#define BSDF_FURNACE_TINTED_METAL_BASE_REFLECTIVITY 0.8f
+// Rows 2 to 4 are full metals of these low F0 with tint 0 (where the F82 coefficient is capped), rows 5 to 7 partly
+// metal texels of these metalness (base colour 0.9 over a dielectric F0 of 0.04, tint 0.5), with no diffuse.
+static const float bsdfFurnaceTintedLowBaseReflectivity[3] = { 0.04f, 0.1f, 0.2f };
+static const float bsdfFurnaceTintedMetalness[3] = { 0.25f, 0.5f, 0.75f };
+#define BSDF_FURNACE_TINTED_LOW_ROUGHNESS 0.25f
+#define BSDF_FURNACE_TINTED_MIXED_ROUGHNESS 0.5f
 #endif
 
 OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float baseReflectivity, float perceptualRoughness)
@@ -69,6 +82,8 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
   material.coatData1 = 0u;
   material.fuzzData = 0u;
   material.diffuseRoughness = 0.0f;
+  material.metalTintData = 0u;
+  material.metalness = 0.0f;
 #endif
   material.dlssControlMask = 0;
   material.flags = uint8_t(0);
@@ -79,6 +94,11 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
 // Writes R = the furnace value from the sampled lobes (throughput over lobe probability, as indirect rays use it)
 // and G = the value from the evaluated BSDF over its solid angle PDF (as light sampling and MIS use them).
 // The two calibration rows write known constants into R and G.
+// DEBUG_VIEW_BSDF_FURNACE_THIN_FILM puts an OpenPBR thin film (thickness by row) on them: the white dielectrics reflect
+// 1 (at most 1.02), the metals at most 1.
+// DEBUG_VIEW_BSDF_FURNACE_METAL_TINT replaces every row with tinted metals: low-F0 and partly metal texels in rows 2 to
+// 7, F0 0.8 metals in rows 8 to 23. They reflect less than 1, so B holds the reflectance the energy table predicts for
+// them (the compensated lobe's directional albedo): R and G should match B.
 void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
 {
   const uvec2 resolution = cb.camera.resolution;
@@ -127,6 +147,39 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
     material.fuzzData = 0xFFFFFFFFu;
     material.coatData1 |= fuzzRoughnessByte << 24;
   }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_FILM)
+  {
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
+    material.thinFilmThickness = bsdfFurnaceThinFilmThickness[row % 4];
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_METAL_TINT)
+  {
+    float tint = 0.0f;
+    float metalness = 1.0f;
+    if (row < 5)
+    {
+      material = bsdfFurnaceCreateMaterial(vec3(0.0f), bsdfFurnaceTintedLowBaseReflectivity[row - 2], BSDF_FURNACE_TINTED_LOW_ROUGHNESS);
+    }
+    else if (row < 8)
+    {
+      metalness = bsdfFurnaceTintedMetalness[row - 5];
+      material = bsdfFurnaceCreateMaterial(vec3(0.0f), mix(0.04f, 0.9f, metalness), BSDF_FURNACE_TINTED_MIXED_ROUGHNESS);
+      tint = 0.5f;
+    }
+    else
+    {
+      const uint dielectricIndex = row - 8;
+      material = bsdfFurnaceCreateMaterial(vec3(0.0f), BSDF_FURNACE_TINTED_METAL_BASE_REFLECTIVITY, bsdfFurnaceDielectricRoughness[dielectricIndex % 4]);
+      tint = bsdfFurnaceMetalTint[dielectricIndex / 4];
+    }
+    const uint tintByte = uint(round(tint * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    // The metal tint words (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT): a grey tint, no film IOR.
+    material.metalTintData = tintByte | (tintByte << 8) | (tintByte << 16);
+    material.metalness = metalness;
+  }
 #endif
 
   const float normalDotView = bsdfFurnaceNormalDotView[column];
@@ -169,5 +222,16 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
     }
   }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  vec3 furnaceValue = vec3(sampledSum, evaluatedSum, 0.0f) / float(BSDF_FURNACE_SAMPLES);
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_METAL_TINT)
+  {
+    furnaceValue.b = calcBt709Luminance(
+      opaqueSurfaceMaterialInteractionCalcSpecularEnergy(material, material.baseReflectivity, normalDotView).albedo);
+  }
+
+  storeInDebugView(pixelCoordinate, furnaceValue);
+#else
   storeInDebugView(pixelCoordinate, vec3(sampledSum, evaluatedSum, 0.0f) / float(BSDF_FURNACE_SAMPLES));
+#endif
 }

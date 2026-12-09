@@ -100,7 +100,8 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // Set only in the layers kernels (OPAQUE_MATERIAL_BSDF_LAYERS).
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR (1 << 4)
 // The interaction has BSDF layers: a clear coat (OpaqueSurfaceMaterialInteraction::coatData0 and coatData1, weight in
-// the low byte), an OpenPBR fuzz (fuzzData, weight in the low byte) or both. The legacy BSDF shades the coat as dev's
+// the low byte), an OpenPBR fuzz (fuzzData, weight in the low byte), an F82 metal tint or a thin-film IOR (metalTintData),
+// or several. The legacy BSDF shades the coat as dev's
 // clear coat (documentation/ClearCoatMaterial.md) and ignores the fuzz; the energy-conserving BSDF shades the OpenPBR
 // coat and fuzz (documentation/EnergyConservingBsdf.md, "Coat", "Fuzz"). The G-buffer keeps only this bit, and its
 // decode reads the layer words from the surface's material. Set only in the layers kernels.
@@ -140,7 +141,7 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // See documentation/SurfaceMaterialExtension.md.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY (1 << 13)
 
-// Bits for word 0 of a BSDF entry. Bits 4 to 7 are reserved for the energy-conserving BSDF's inputs.
+// Bits for word 0 of a BSDF entry. Bits 6 and 7 are reserved for the energy-conserving BSDF's inputs.
 // The entry carries the OpenPBR coat inputs of a coated material (documentation/EnergyConservingBsdf.md, "Coat"):
 // words 2-3 (coatData0) are the coat weight and perceptual roughness (the same two bytes as the extension entry's
 // SubsurfaceMaterial::clearCoat) and the coat colour R and G, words 4-5 (coatData1) the coat colour B, the coat IOR
@@ -164,6 +165,13 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP (1 << 3)
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL \
   (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP)
+// The F82-tint metal Fresnel (OpenPBR specular_color on the metal part, documentation/EnergyConservingBsdf.md, "Metal
+// tint"): the metal tint R, G, B in words 10 and 11 (metalTintData, unorm8 each, linear). The pixel's metalness is not
+// stored here: the G-buffer keeps it in the layer images' third channel.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT (1 << 4)
+// An authored thin-film IOR (OpenPBR thin_film_ior) in the high byte of word 11: (ior - 1) / 2, 0 = BSDF_THIN_FILM_DEFAULT_IOR.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR (1 << 5)
+#define SURFACE_MATERIAL_BSDF_ENTRY_METAL_TINT_WORD 10
 #define SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD 1
 #define SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD 8
 #define SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD 9

@@ -285,6 +285,12 @@ struct OpaqueSurfaceMaterialInteraction
   uint32_t fuzzData;
   // The OpenPBR base diffuse roughness (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR), 0 otherwise. 8-bit precision.
   float diffuseRoughness;
+  // Words 10-11 of the BSDF entry as they are (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS), 0 otherwise:
+  // the metal tint R, G, B (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT) and the thin-film IOR byte
+  // (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR, 0 = the default).
+  uint32_t metalTintData;
+  // The pixel's metalness for the F82 metal tint (8-bit precision), 0 without a metal tint, which turns the tint off.
+  float metalness;
 #endif
   uint32_t dlssControlMask;
   uint8_t flags;
@@ -388,12 +394,18 @@ struct PolymorphicSurfaceMaterialInteraction
   uint32_t i32data2;
   // Opaque: the OpenPBR fuzz words (fuzzData).
   uint32_t i32data3;
+  // Opaque: the metal tint and thin-film IOR words (metalTintData).
+  uint32_t i32data4;
 #endif
   uint32_t dlssControlMask;
 
   uint8_t bdata0;
   uint8_t bdata1;
   uint8_t bdata2;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Opaque: the metalness for the metal tint, unorm8 (metalness).
+  uint8_t bdata3;
+#endif
 
   uint8_t type;
 

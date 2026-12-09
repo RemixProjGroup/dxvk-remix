@@ -241,11 +241,11 @@ RWTexture2D<uint> PrimaryObjectPicking;
 // twinned bases declare no layer image.
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
 #define GBUFFER_HAS_LAYER_IMAGES 1
-layout(rg8, binding = GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT)
-RWTexture2D<float2> PrimaryLayers;
+layout(rgba8, binding = GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT)
+RWTexture2D<float4> PrimaryLayers;
 
-layout(rg8, binding = GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT)
-RWTexture2D<float2> SecondaryLayers;
+layout(rgba8, binding = GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT)
+RWTexture2D<float4> SecondaryLayers;
 #endif
 
 layout(binding = GBUFFER_BINDING_NRC_QUERY_PATH_INFO_OUTPUT)

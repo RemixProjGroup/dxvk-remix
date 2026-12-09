@@ -2800,10 +2800,26 @@ namespace dxvk {
       // The OpenPBR fuzz (fuzz_weight above 0), carried by the BSDF entry where the energy-conserving BSDF shades the
       // material. With the mode "All opaque materials" a fuzz alone makes the material OpenPBR.
       const float fuzzWeight = opaqueMaterialData.getFuzzWeight();
+      // An authored thin-film IOR (thin_film_ior), only for a material with a thin film. With the mode "All opaque
+      // materials" it makes the material OpenPBR, as the fuzz does.
+      const bool authoredThinFilmIor = opaqueMaterialData.getEnableThinFilm() && opaqueMaterialData.getThinFilmIor() != 1.5f;
       const bool hasOpenPbr =
         (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn) ||
-        (bsdfMode == EnergyConservingBsdfMode::All && (optsIn || openPbrSpecular || diffuseRoughness > 0.f || fuzzWeight > 0.f));
+        (bsdfMode == EnergyConservingBsdfMode::All &&
+         (optsIn || openPbrSpecular || diffuseRoughness > 0.f || fuzzWeight > 0.f || authoredThinFilmIor));
       const bool hasOpenPbrFuzz = hasOpenPbr && fuzzWeight > 0.f;
+      const bool hasOpenPbrThinFilmIor = hasOpenPbr && authoredThinFilmIor;
+      // The F82-tint metal Fresnel (documentation/EnergyConservingBsdf.md, "Metal tint (F82)"): OpenPBR applies
+      // specular_color to the metal part too, so a material with a non-white specular_color that can have a metal texel
+      // (a metallic constant above 0, a metallic texture, spec/gloss metalness or a metallic masked layer) gets it. There
+      // is no global option: like the coat and the fuzz, it is opted in per material. A tinted dielectric gets no metal
+      // tint, so it does not carry the per-pixel metalness it would never use. rtx.opaqueMaterial.metallicBias, a
+      // debugging option, is not taken into account.
+      const bool canBeMetal = metallicConstant > 0.f || metallicTextureIndex != kSurfaceMaterialInvalidTextureIndex ||
+        (RtxOptions::enableSpecularMetal() && opaqueMaterialData.getSpecularMetalStrength() > 0.f) ||
+        (opaqueMaterialData.getLayers().hasMaskedLayer() && opaqueMaterialData.getLayers().layerMetallic > 0.f);
+      const bool hasOpenPbrMetalTint = hasOpenPbr && canBeMetal &&
+        (specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f);
       if (hasOpenPbr) {
         m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
       }
@@ -2920,6 +2936,19 @@ namespace dxvk {
           m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
         }
       };
+      // The metal tint and the thin-film IOR (B words 10-11). The metal tint's metalness is per pixel, kept in the layer
+      // images like a per-pixel coat weight.
+      const auto setMetalTintAndThinFilmIor = [&](RtSubsurfaceMaterial& material) {
+        if (hasOpenPbrMetalTint) {
+          material.setMetalTint(specularColor);
+          if (material.hasMetalTint()) {
+            m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
+          }
+        }
+        if (hasOpenPbrThinFilmIor) {
+          material.setThinFilmIor(opaqueMaterialData.getThinFilmIor());
+        }
+      };
 
       subsurfaceMeasurementDistance = opaqueMaterialData.getSubsurfaceMeasurementDistance() * RtxOptions::SubsurfaceScattering::surfaceThicknessScale();
 
@@ -3013,6 +3042,7 @@ namespace dxvk {
           subsurfaceMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
         }
         setCoatWeightSources(subsurfaceMaterial);
+        setMetalTintAndThinFilmIor(subsurfaceMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
       } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
@@ -3045,6 +3075,7 @@ namespace dxvk {
           tintOnlyMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
         }
         setCoatWeightSources(tintOnlyMaterial);
+        setMetalTintAndThinFilmIor(tintOnlyMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 

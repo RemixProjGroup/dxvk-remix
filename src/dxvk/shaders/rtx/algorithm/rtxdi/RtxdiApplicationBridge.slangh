@@ -395,13 +395,20 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
   // The G-buffer has no clear coat values, so they come from the material. The target function includes the coat: the
   // OpenPBR coat where the energy-conserving BSDF shades the material, which needs its opt-in flag here too.
   opaqueSurfaceMaterialInteractionLoadClearCoat(surface.opaqueSurfaceMaterialInteraction, primarySurfaceIndex);
+  surface.opaqueSurfaceMaterialInteraction.metalness = 0.0f;
 #ifdef HAS_LAYER_IMAGES
-  // The pixel's coat weight where it varies per pixel (the layer image). Passes without the image use the material's.
+  // The pixel's coat weight where it varies per pixel and its metalness for the metal tint (the layer image). Passes
+  // without the image use the material's coat weight and no metal tint. PrimaryLayers holds the primary surface's texel,
+  // so it is read only where the primary surface is integrated; where a PSR secondary is, the target uses the material's
+  // coat weight and no metal tint (target function only: noise, not bias).
   if ((surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
-      opaqueSurfaceMaterialCoatUsesLayerImage(subsurfaceMaterialIndex))
+      opaqueSurfaceMaterialCoatUsesLayerImage(subsurfaceMaterialIndex) &&
+      geometryFlagsReadFromGBuffer(pixel, SharedFlags).primarySelectedIntegrationSurface)
   {
+    const vec4 layerTexel = PrimaryLayers[pixel];
     surface.opaqueSurfaceMaterialInteraction.coatData0 =
-      opaqueCoatDataFromLayerTexel(surface.opaqueSurfaceMaterialInteraction.coatData0, PrimaryLayers[pixel]);
+      opaqueCoatDataFromLayerTexel(surface.opaqueSurfaceMaterialInteraction.coatData0, layerTexel.xy);
+    surface.opaqueSurfaceMaterialInteraction.metalness = float(opaqueLayerTexelToMetalnessByte(layerTexel)) / 255.0f;
   }
 #endif
   if (subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&

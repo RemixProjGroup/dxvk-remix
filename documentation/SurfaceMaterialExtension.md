@@ -39,10 +39,11 @@ Entry B holds inputs that do not fit in entry A. Word 0 is its own flags word (`
 | 0 | B flags | |
 | 1 | coat-weight texture index ([EnergyConservingBsdf.md](EnergyConservingBsdf.md), "Coat weight sources") | `COAT_WEIGHT_TEXTURE` (2) |
 | 2-5 | OpenPBR coat, unorm8 each: weight and perceptual roughness (word 2, the same bytes as entry A's word 26), colour R and G (3), colour B and IOR as `(ior - 1) / 2` (4), darkening (5, low byte) ([EnergyConservingBsdf.md](EnergyConservingBsdf.md), "Coat") | `COAT` (0) |
-| 5 (high byte), 6-7 | OpenPBR fuzz, unorm8 each: roughness (word 5's high byte), weight and colour R (6), colour G and B (7) ([EnergyConservingBsdf.md](EnergyConservingBsdf.md), "Fuzz") | `FUZZ` (1); bits 4-7 reserved |
+| 5 (high byte), 6-7 | OpenPBR fuzz, unorm8 each: roughness (word 5's high byte), weight and colour R (6), colour G and B (7) ([EnergyConservingBsdf.md](EnergyConservingBsdf.md), "Fuzz") | `FUZZ` (1); bits 6-7 reserved |
 | 8 | coat roughness ramp: lower bound (low byte) and upper bound (high byte) of the base perceptual roughness, unorm8 | `COAT_ROUGHNESS_RAMP` (3) |
 | 9 | the coat-weight texture's channel, 0-3 (R G B A) | `COAT_WEIGHT_TEXTURE` (2) |
-| 10-15 | reserved for the energy-conserving BSDF's inputs | |
+| 10-11 | metal tint R and G (word 10), metal tint B (word 11, low byte), unorm8 linear ([EnergyConservingBsdf.md](EnergyConservingBsdf.md), "Metal tint (F82)"); thin-film IOR as `(ior - 1) / 2`, unorm8, 0 = the default 1.5 (word 11, high byte; "Thin film") | `METAL_TINT` (4), `THIN_FILM_IOR` (5) |
+| 12-15 | reserved for the energy-conserving BSDF's inputs | |
 | 16-25 | reserved for the layer list of the deferred layered materials (sType `0x4E561005`) | bit 8 reserved |
 | 26-28 | dielectric F0, f16 linear RGB (`remixapi_MaterialInfoDielectricSpecularEXT`) | `DIELECTRIC_SPECULAR` (9), `DIELECTRIC_SPECULAR_DIRECT_ONLY` (10) |
 | 29 | reserved for a specular occlusion texture | |

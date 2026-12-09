@@ -118,5 +118,5 @@ RWTexture2D<uint> TemporalPosition;
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
 #define HAS_LAYER_IMAGES 1
 layout(binding = RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT)
-Texture2D<float2> PrimaryLayers;
+Texture2D<float4> PrimaryLayers;
 #endif

@@ -296,8 +296,9 @@ namespace dxvk
       Resource m_primaryDisocclusionThresholdMix;
       AliasedResource m_primaryDisocclusionMaskForRR;
       Resource m_primaryObjectPicking;
-      // The layer images (RG8: the pixel's coat weight and coat perceptual roughness) of the primary and secondary
-      // surfaces, for coats whose weight varies per pixel (documentation/EnergyConservingBsdf.md, "Coat weight sources").
+      // The layer images (RGBA8: the pixel's coat weight, coat perceptual roughness and metalness for the F82 metal tint;
+      // A is spare) of the primary and secondary surfaces, for coats whose weight varies per pixel and metal-tinted
+      // materials (documentation/EnergyConservingBsdf.md, "Coat weight sources", "Metal tint (F82)").
       // Allocated on the first frame after such a material is created (SceneManager::hasCreatedLayerImageMaterial,
       // sticky) and kept; null before.
       Resource m_primaryLayers;

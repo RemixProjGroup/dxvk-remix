@@ -76,6 +76,58 @@ BsdfSpecularEnergy bsdfCalcSpecularEnergy(
   return energy;
 }
 
+// The F82-tint terms are used by the layer code only (OPAQUE_MATERIAL_BSDF_LAYERS is 1 unless a //!twin line sets it;
+// shared_constants.h may come later), so the kernels without it do not carry them.
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+// Returns entry i (perceptual roughness index * 32 + n.v index) of the F82-tint integral C.
+float bsdfF82TintTableFetch(uint index)
+{
+  const uint word = bsdfGgxF82TintTable[index >> 1];
+  return f16tof32((index & 1u) != 0u ? word >> 16 : word);
+}
+
+// Returns the lobe's integral C of the F82-tint term v.h (1 - v.h)^6 for a view angle and a perceptual roughness
+// (scripts/gen_bsdf_energy_table.py), bilinear as bsdfEnergyTableLookup.
+float bsdfF82TintTableLookup(float normalDotOutputDirection, float perceptualRoughness)
+{
+  const float maxIndex = float(BSDF_ENERGY_TABLE_SIZE - 1);
+  const vec2 coordinate = clamp(vec2(normalDotOutputDirection, perceptualRoughness), 0.0f, 1.0f) * maxIndex;
+  const uvec2 index0 = uvec2(min(coordinate, vec2(maxIndex - 1.0f)));
+  const vec2 fraction = coordinate - vec2(index0);
+  const uint base = index0.y * BSDF_ENERGY_TABLE_SIZE + index0.x;
+
+  const float value00 = bsdfF82TintTableFetch(base);
+  const float value10 = bsdfF82TintTableFetch(base + 1);
+  const float value01 = bsdfF82TintTableFetch(base + BSDF_ENERGY_TABLE_SIZE);
+  const float value11 = bsdfF82TintTableFetch(base + BSDF_ENERGY_TABLE_SIZE + 1);
+
+  return mix(mix(value00, value10, fraction.x), mix(value01, value11, fraction.x), fraction.y);
+}
+
+// bsdfCalcSpecularEnergy for the F82-tint Fresnel (bsdf_f82.h): f82Coefficient is b per channel for the pixel's
+// metalness (bsdfF82TexelCoefficient, capped so the Fresnel stays at or above 0). The lobe's directional albedo is then
+// F0 * A + f90 * B - b * C, and its average Fresnel, which the multiple-scattering factor uses,
+// F0 + (f90 - F0) / 21 - b / 126. With b = 0 this is bsdfCalcSpecularEnergy.
+BsdfSpecularEnergy bsdfCalcSpecularEnergyF82(
+  vec3 baseReflectivity, float grazingReflectivity, vec3 f82Coefficient, float isotropicRoughness, float normalDotOutputDirection)
+{
+  const float perceptualRoughness = sqrt(isotropicRoughness);
+  const vec2 splitSum = bsdfEnergyTableLookup(normalDotOutputDirection, perceptualRoughness);
+  const float tintIntegral = bsdfF82TintTableLookup(normalDotOutputDirection, perceptualRoughness);
+  const float whiteAlbedo = max(splitSum.x + splitSum.y, 1e-4f);
+
+  const vec3 averageFresnel = baseReflectivity + (vec3(grazingReflectivity) - baseReflectivity) / 21.0f - f82Coefficient / 126.0f;
+
+  BsdfSpecularEnergy energy;
+  energy.multipleScatteringFactor = vec3(1.0f) + max(averageFresnel, vec3(0.0f)) * ((1.0f - whiteAlbedo) / whiteAlbedo);
+  energy.albedo = saturate(
+    (baseReflectivity * splitSum.x + vec3(grazingReflectivity * splitSum.y) - f82Coefficient * tintIntegral) *
+    energy.multipleScatteringFactor);
+
+  return energy;
+}
+#endif
+
 // Energy-preserving Oren-Nayar diffuse (EON), the base diffuse of OpenPBR 1.1. A roughness of 0 is Lambert.
 // Returns the BRDF value without the cosine.
 // [Portsmouth, Kutz and Hill 2025, "EON: A practical energy-preserving rough diffuse BRDF"]

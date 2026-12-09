@@ -157,7 +157,10 @@
   /* fuzz. fuzz_color is linear. The legacy BSDF ignores them.                                                            */ \
   X(FuzzWeight,                       fuzz_weight,                            float,          0.f,                        1.f,                        0.f) \
   X(FuzzColor,                        fuzz_color,                             Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
-  X(FuzzRoughness,                    fuzz_roughness,                         float,          0.f,                        1.f,                        0.5f)
+  X(FuzzRoughness,                    fuzz_roughness,                         float,          0.f,                        1.f,                        0.5f) \
+  /* The OpenPBR thin film's IOR (documentation/EnergyConservingBsdf.md, "Thin film"), for a material with a thin film  */ \
+  /* where the energy-conserving BSDF shades it. The legacy thin film keeps its fixed IOR.                               */ \
+  X(ThinFilmIor,                      thin_film_ior,                          float,          1.f,                        3.f,                        1.5f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -238,7 +241,7 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
          name == "BsdfModel" || name == "SpecularWeight" || name == "SpecularColor" || name == "SpecularIor" ||
          name == "DiffuseRoughness" || name == "CoatColor" || name == "CoatIor" || name == "CoatDarkening" ||
          name == "CoatWeightTextureChannel" || name == "CoatRoughnessRampMin" || name == "CoatRoughnessRampMax" ||
-         name == "FuzzWeight" || name == "FuzzColor" || name == "FuzzRoughness";
+         name == "FuzzWeight" || name == "FuzzColor" || name == "FuzzRoughness" || name == "ThinFilmIor";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \

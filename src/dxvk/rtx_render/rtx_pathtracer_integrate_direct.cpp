@@ -621,7 +621,8 @@ namespace dxvk {
 
   bool DxvkPathtracerIntegrateDirect::isBsdfFurnaceDebugView(const uint32_t debugView) {
     return debugView == DEBUG_VIEW_BSDF_FURNACE || debugView == DEBUG_VIEW_BSDF_FURNACE_COAT ||
-           debugView == DEBUG_VIEW_BSDF_FURNACE_FUZZ || debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ;
+           debugView == DEBUG_VIEW_BSDF_FURNACE_FUZZ || debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ ||
+           debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_FILM || debugView == DEBUG_VIEW_BSDF_FURNACE_METAL_TINT;
   }
 
   bool DxvkPathtracerIntegrateDirect::isSplitLevel(const SlimLevel level) {

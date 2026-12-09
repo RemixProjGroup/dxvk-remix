@@ -340,8 +340,12 @@
 // The same with a white OpenPBR fuzz over every test material, and with both the coat and the fuzz (bsdf_furnace.slangh).
 #define DEBUG_VIEW_BSDF_FURNACE_FUZZ 919
 #define DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ 920
-// The primary albedo guide as demodulation leaves it (with the OpenPBR fuzz's diffuse albedo guide written back), which
-// composite and DLSS-RR read; debug view 23 shows the G-buffer albedo before that. Shown by the layers kernels only.
+// The same with an OpenPBR thin film on every test material, thickness by row (bsdf_furnace.slangh).
+#define DEBUG_VIEW_BSDF_FURNACE_THIN_FILM 922
+// The same with F82-tinted metals (metalness 1), and B = the reflectance the energy table predicts (bsdf_furnace.slangh).
+#define DEBUG_VIEW_BSDF_FURNACE_METAL_TINT 923
+// The primary albedo and specular albedo guides as demodulation leaves them (after the OpenPBR layer guides are
+// written back), which composite and DLSS-RR read; debug view 23 shows the G-buffer albedo before that.
 #define DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO 921
 
 enum class CompositeDebugView : uint32_t {

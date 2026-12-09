@@ -77,8 +77,8 @@ namespace dxvk {
   }
 
   void Resources::RaytracingOutput::createLayerImages(Rc<DxvkContext>& ctx, const VkExtent3D& extent) {
-    m_primaryLayers = Resources::createImageResource(ctx, "primary layers", extent, VK_FORMAT_R8G8_UNORM);
-    m_secondaryLayers = Resources::createImageResource(ctx, "secondary layers", extent, VK_FORMAT_R8G8_UNORM);
+    m_primaryLayers = Resources::createImageResource(ctx, "primary layers", extent, VK_FORMAT_R8G8B8A8_UNORM);
+    m_secondaryLayers = Resources::createImageResource(ctx, "secondary layers", extent, VK_FORMAT_R8G8B8A8_UNORM);
   }
 
   Resources::Resource Resources::createImageResource(Rc<DxvkContext>& ctx,

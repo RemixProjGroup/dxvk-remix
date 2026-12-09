@@ -33,6 +33,7 @@
 #include "../../util/util_pack.h"
 #include "../../util/util_struct_hash.h"
 #include "rtx/utility/shared_constants.h"
+#include "rtx/utility/bsdf_thin_film.h"
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/instance_definitions.h"
@@ -1935,6 +1936,46 @@ struct RtSubsurfaceMaterial {
     m_bsdfWords[r] = uint16_t((m_bsdfWords[r] & 0x00FFu) | (unorm(roughness) << 8));
     m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ;
     updateCachedHash();
+  }
+
+  // The F82-tint metal Fresnel of a material that can have a metal texel (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT;
+  // documentation/EnergyConservingBsdf.md, "Metal tint (F82)"): the tint (OpenPBR specular_color) in B word 10 and the
+  // low byte of word 11, unorm8 each. A tint that quantises to white sets nothing, since white is Schlick's Fresnel
+  // exactly. The per-pixel metalness reaches the G-buffer through the layer images.
+  void setMetalTint(const Vector3& tint) {
+    const auto unorm = [](float value) { return uint16_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    const uint16_t r = unorm(tint.x);
+    const uint16_t g = unorm(tint.y);
+    const uint16_t b = unorm(tint.z);
+    if (r == 255 && g == 255 && b == 255) {
+      return;
+    }
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_METAL_TINT_WORD;
+    m_bsdfWords[w + 0] = uint16_t(r | (g << 8));
+    m_bsdfWords[w + 1] = uint16_t((m_bsdfWords[w + 1] & 0xFF00u) | b); // The high byte is the thin-film IOR.
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT;
+    updateCachedHash();
+  }
+
+  bool hasMetalTint() const {
+    return (m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT) != 0;
+  }
+
+  // An authored thin-film IOR (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR): the high byte of B word 11, (ior - 1) / 2
+  // as unorm8 with 0 raised to 1, since byte 0 is the default (bsdfThinFilmIorFromByte). The default, 1.5, sets nothing.
+  void setThinFilmIor(float ior) {
+    if (ior == BSDF_THIN_FILM_DEFAULT_IOR) {
+      return;
+    }
+    const uint16_t iorByte = std::max<uint16_t>(uint16_t(std::lround(std::clamp((ior - 1.f) * 0.5f, 0.f, 1.f) * 255.f)), 1);
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_METAL_TINT_WORD + 1;
+    m_bsdfWords[w] = uint16_t((m_bsdfWords[w] & 0x00FFu) | (iorByte << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR;
+    updateCachedHash();
+  }
+
+  bool hasThinFilmIor() const {
+    return (m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR) != 0;
   }
 
   // The coat weight sources of a coated material (documentation/EnergyConservingBsdf.md, "Coat weight sources"): a channel

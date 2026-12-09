@@ -246,6 +246,14 @@ export material AperturePBR_Opacity(
     anno::in_group("OpenPBR (Remix Plus)"),
     anno::unused()
   ]],
+  uniform float thin_film_ior = 1.5f
+  [[
+    anno::display_name("Thin Film IOR"),
+    anno::hard_range(1.0, 3.0),
+    anno::description("Index of refraction of the thin film where Enable Thin Film is on; higher values give stronger, faster-cycling colours. Used by the energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
 
   // -------------------- EMISSIVE ----------------------
   uniform bool enable_emission = false

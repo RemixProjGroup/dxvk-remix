@@ -60,6 +60,8 @@ vec3 opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(OpaqueSurfaceMat
 #if OPAQUE_MATERIAL_BSDF_LAYERS
 #include "rtx/utility/bsdf_coat_ramp.h"
 #include "rtx/utility/bsdf_fuzz.slangh"
+#include "rtx/utility/bsdf_thin_film.h"
+#include "rtx/utility/bsdf_f82.h"
 
 // True when the energy-conserving BSDF shades the material: opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf,
 // for the layer helpers below, which need it first.
@@ -179,12 +181,15 @@ float opaqueSurfaceMaterialInteractionCalcClearCoatSelectionProbability(
 // perceptual roughness of the extension entry's clearCoat (SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT), with the OpenPBR
 // coat inputs of the BSDF entry (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) or their defaults: white, IOR 1.5, no darkening.
 // The OpenPBR fuzz (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ): words 6-7, and its roughness in the top byte of coatData1.
-// Returns false, with all words 0, when the entry has neither.
-bool opaqueSurfaceMaterialLoadLayerWords(uint subsurfaceMaterialIndex, out uint coatData0, out uint coatData1, out uint fuzzData)
+// The metal tint and the thin-film IOR (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT, ..._THIN_FILM_IOR): words 10-11.
+// Returns false, with all words 0, when the entry has none of them.
+bool opaqueSurfaceMaterialLoadLayerWords(uint subsurfaceMaterialIndex, out uint coatData0, out uint coatData1, out uint fuzzData,
+                                         out uint metalTintData)
 {
   coatData0 = 0u;
   coatData1 = 0u;
   fuzzData = 0u;
+  metalTintData = 0u;
 
   const SubsurfaceMaterial extensionMaterial = subsurfaceMaterialCreate(surfaceMaterialExtensions[subsurfaceMaterialIndex]);
   const bool hasClearCoat = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0;
@@ -196,9 +201,16 @@ bool opaqueSurfaceMaterialLoadLayerWords(uint subsurfaceMaterialIndex, out uint 
 
   const uvec4 bsdfWords0To7 = hasBsdfEntry ? surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0] : uvec4(0u);
   const bool hasFuzz = (bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ) != 0;
-  if (!hasClearCoat && !hasFuzz)
+  const bool hasMetalTintWords =
+    (bsdfWords0To7.x & (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR)) != 0;
+  if (!hasClearCoat && !hasFuzz && !hasMetalTintWords)
   {
     return false;
+  }
+
+  if (hasMetalTintWords)
+  {
+    metalTintData = surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[1].y;
   }
 
   if (hasClearCoat)
@@ -226,14 +238,15 @@ bool opaqueSurfaceMaterialLoadLayerWords(uint subsurfaceMaterialIndex, out uint 
   return true;
 }
 
-// Loads the clear coat and the OpenPBR fuzz of a surface's opaque material into an interaction decoded from the
-// G-buffer, which keeps only OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS. Sets that flag when the material has
-// either, and clears the layer words when it has none.
+// Loads the clear coat, the OpenPBR fuzz and the metal tint words of a surface's opaque material into an interaction
+// decoded from the G-buffer, which keeps only OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS. Sets that flag when
+// the material has any, and clears the layer words when it has none. The metalness stays as it is (the layer image).
 void opaqueSurfaceMaterialInteractionLoadClearCoat(inout OpaqueSurfaceMaterialInteraction material, uint surfaceIndex)
 {
   material.coatData0 = 0u;
   material.coatData1 = 0u;
   material.fuzzData = 0u;
+  material.metalTintData = 0u;
 
   if (surfaceIndex == SURFACE_INDEX_INVALID || !surfaceMaterials[surfaceIndex].isOpaque())
   {
@@ -247,7 +260,7 @@ void opaqueSurfaceMaterialInteractionLoadClearCoat(inout OpaqueSurfaceMaterialIn
   }
 
   if (opaqueSurfaceMaterialLoadLayerWords(opaqueSurfaceMaterial.subsurfaceMaterialIndex, material.coatData0, material.coatData1,
-                                          material.fuzzData))
+                                          material.fuzzData, material.metalTintData))
   {
     material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
   }
@@ -316,8 +329,8 @@ uint opaqueCoatDataSetWeightAndRoughness(uint coatData0, uint weightAndRoughness
   return (coatData0 & 0xFFFF0000u) | (weightAndRoughness & 0xFFFFu);
 }
 
-// The layer image's texel (RG8: coat weight, coat perceptual roughness) for the packed coat words, and back. unorm8 both
-// ways, so the bytes survive the image unchanged.
+// The layer image's first two channels (coat weight, coat perceptual roughness) for the packed coat words, and back.
+// unorm8 both ways, so the bytes survive the image unchanged.
 vec2 opaqueCoatDataToLayerTexel(uint coatData0)
 {
   return vec2(float(coatData0 & 0xFFu), float((coatData0 >> 8) & 0xFFu)) / 255.0f;
@@ -329,14 +342,22 @@ uint opaqueCoatDataFromLayerTexel(uint coatData0, vec2 layerTexel)
   return opaqueCoatDataSetWeightAndRoughness(coatData0, bytes.x | (bytes.y << 8));
 }
 
-// True when a material's coat weight varies per pixel (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL), so the G-buffer
-// keeps it in the layer images and reads with them take it from there. The CPU sets those flags only where the
-// energy-conserving BSDF shades the material.
+// The metalness byte for the metal tint from the layer image's third channel (0 without a metal tint).
+uint8_t opaqueLayerTexelToMetalnessByte(vec4 layerTexel)
+{
+  return uint8_t(round(saturate(layerTexel.z) * 255.0f));
+}
+
+// True when a material's coat weight varies per pixel (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) or it has a
+// metal tint (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT, whose metalness is per pixel), so the G-buffer keeps them in
+// the layer images and reads with them take them from there. The CPU sets those flags only where the energy-conserving
+// BSDF shades the material.
 bool opaqueSurfaceMaterialCoatUsesLayerImage(uint subsurfaceMaterialIndex)
 {
   return subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
     (surfaceMaterialExtensions[subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
-    (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0;
+    (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x &
+     (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT)) != 0;
 }
 
 // The same for a surface (an index into surfaceMaterials).
@@ -576,11 +597,130 @@ bool opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(OpaqueSurfaceMater
 #endif
 }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// The F82-tint metal Fresnel (documentation/EnergyConservingBsdf.md, "Metal tint (F82)"): b per channel for the pixel's
+// metalness and the F0 and f90 of a path (bsdfF82TexelCoefficient). Returns 0 without a metal tint.
+vec3 opaqueSurfaceMaterialInteractionCalcF82Coefficient(
+  OpaqueSurfaceMaterialInteraction material, vec3 baseReflectivity, float grazingReflectivity)
+{
+  const vec3 tint = vec3(
+    float(material.metalTintData & 0xFFu), float((material.metalTintData >> 8) & 0xFFu),
+    float((material.metalTintData >> 16) & 0xFFu)) / 255.0f;
+
+  return vec3(
+    bsdfF82TexelCoefficient(baseReflectivity.r, grazingReflectivity, tint.r, material.metalness),
+    bsdfF82TexelCoefficient(baseReflectivity.g, grazingReflectivity, tint.g, material.metalness),
+    bsdfF82TexelCoefficient(baseReflectivity.b, grazingReflectivity, tint.b, material.metalness));
+}
+
+// The base specular lobe's Fresnel for a cosine (v.h): Schlick with the material's f90, minus the F82 metal tint term
+// where the pixel has one. Without a metal tint it is evalOpaqueSchlickFresnel exactly.
+vec3 opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+  OpaqueSurfaceMaterialInteraction material, vec3 baseReflectivity, float cosine)
+{
+  const float grazingReflectivity = opaqueSurfaceMaterialInteractionGetFresnelGrazing(material);
+  const vec3 fresnel = evalOpaqueSchlickFresnel(baseReflectivity, cosine, grazingReflectivity);
+
+  if (!(material.metalness > 0.0f))
+  {
+    return fresnel;
+  }
+
+  return max(
+    fresnel - opaqueSurfaceMaterialInteractionCalcF82Coefficient(material, baseReflectivity, grazingReflectivity) * bsdfF82Basis(cosine),
+    vec3(0.0f));
+}
+#endif
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(OPAQUE_MATERIAL_USE_THIN_FILM)
+// The OpenPBR thin film (documentation/EnergyConservingBsdf.md, "Thin film"), used instead of the legacy thin film
+// wherever the energy-conserving BSDF shades a material with a film (thinFilmThickness > 0). The film IOR is the
+// material's thin_film_ior, or BSDF_THIN_FILM_DEFAULT_IOR. Under a coat the medium above the film is the coat, blended
+// by the coat weight (OpenPBR): the light reaches the film refracted by it, and the base's F0, already relative to the
+// coat, gives the base IOR in the coat's medium. Without a coat the base IOR comes per channel from its F0 over air.
+// cosine is v.h for the lobe and n.v for the energy terms, in air.
+vec3 opaqueSurfaceMaterialInteractionEvalOpenPbrThinFilm(
+  OpaqueSurfaceMaterialInteraction material, vec3 baseReflectivity, float cosine)
+{
+  float outsideIor = materialIoRVacuum;
+
+  if ((material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0)
+  {
+    // The coat's weight and IOR bytes (coatData0 byte 0, coatData1 byte 1: (ior - 1) / 2).
+    const float coatWeight = float(material.coatData0 & 0xFFu) / 255.0f;
+    const float coatIor = 1.0f + 2.0f * float((material.coatData1 >> 8) & 0xFFu) / 255.0f;
+    outsideIor = mix(materialIoRVacuum, coatIor, coatWeight);
+  }
+
+  const float outsideCosine = bsdfThinFilmCosineBelow(outsideIor, cosine);
+  const float thicknessNm = material.thinFilmThickness * OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS;
+  // The authored film IOR (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR), the top byte of metalTintData.
+  const float filmIor = bsdfThinFilmIorFromByte(float(material.metalTintData >> 24));
+  const float opd = bsdfThinFilmOpticalPathDifference(outsideIor, filmIor, thicknessNm, outsideCosine);
+
+  // The spectral response of the first three interference orders, evaluated once for the three channels.
+  vec3 sensitivity[3];
+  [unroll]
+  for (int order = 0; order < 3; ++order)
+  {
+    const float orderOpd = float(order + 1) * opd;
+    const float x0 = bsdfThinFilmLobeX0(orderOpd);
+    const float x1 = bsdfThinFilmLobeX1(orderOpd);
+    const float y = bsdfThinFilmLobeY(orderOpd);
+    const float z = bsdfThinFilmLobeZ(orderOpd);
+    sensitivity[order] = vec3(
+      bsdfThinFilmChannelFromLobes(x0, x1, y, z, 0), bsdfThinFilmChannelFromLobes(x0, x1, y, z, 1),
+      bsdfThinFilmChannelFromLobes(x0, x1, y, z, 2));
+  }
+
+  vec3 reflectance;
+  [unroll]
+  for (int channel = 0; channel < 3; ++channel)
+  {
+    reflectance[channel] = bsdfThinFilmReflectanceFromSensitivities(
+      outsideIor, filmIor, bsdfThinFilmBaseIor(outsideIor, baseReflectivity[channel]), outsideCosine,
+      sensitivity[0][channel], sensitivity[1][channel], sensitivity[2][channel]);
+  }
+
+  return reflectance;
+}
+#endif
+
 // The specular energy of the energy-conserving BSDF for a view angle. baseReflectivity is the F0 of the path:
 // the sampled base reflectivity for sampled reflections, the full one for light evaluation.
 BsdfSpecularEnergy opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
   OpaqueSurfaceMaterialInteraction material, vec3 baseReflectivity, float normalDotOutputDirection)
 {
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(OPAQUE_MATERIAL_USE_THIN_FILM)
+  // With a film the lobe's Fresnel is the film's (opaqueSurfaceMaterialInteractionEvalOpenPbrThinFilm), so the energy
+  // terms use the film's reflectance at n.v as a constant Fresnel: the diffuse gets what the film does not reflect.
+  // (Before Stage 5 they used the Schlick F0 while the lobe used the film, and a white dielectric with a film
+  // reflected more than 1.)
+  if (material.thinFilmThickness > 0.0f)
+  {
+    const vec3 filmReflectance = opaqueSurfaceMaterialInteractionEvalOpenPbrThinFilm(material, baseReflectivity, saturate(normalDotOutputDirection));
+    const vec2 splitSum = bsdfEnergyTableLookup(saturate(normalDotOutputDirection), sqrt(material.isotropicRoughness));
+    const float whiteAlbedo = max(splitSum.x + splitSum.y, 1e-4f);
+
+    BsdfSpecularEnergy filmEnergy;
+    filmEnergy.multipleScatteringFactor = vec3(1.0f) + filmReflectance * ((1.0f - whiteAlbedo) / whiteAlbedo);
+    filmEnergy.albedo = saturate(filmReflectance * whiteAlbedo * filmEnergy.multipleScatteringFactor);
+
+    return filmEnergy;
+  }
+#endif
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The F82 metal tint: the third table channel and the average-Fresnel correction (bsdfCalcSpecularEnergyF82).
+  if (material.metalness > 0.0f)
+  {
+    const float grazingReflectivity = opaqueSurfaceMaterialInteractionGetFresnelGrazing(material);
+    return bsdfCalcSpecularEnergyF82(
+      baseReflectivity, grazingReflectivity,
+      opaqueSurfaceMaterialInteractionCalcF82Coefficient(material, baseReflectivity, grazingReflectivity),
+      material.isotropicRoughness, saturate(normalDotOutputDirection));
+  }
+#endif
+
   return bsdfCalcSpecularEnergy(
     baseReflectivity, opaqueSurfaceMaterialInteractionGetFresnelGrazing(material),
     material.isotropicRoughness, saturate(normalDotOutputDirection));
@@ -1831,6 +1971,8 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   opaqueSurfaceMaterialInteraction.coatData1 = 0u;
   opaqueSurfaceMaterialInteraction.fuzzData = 0u;
   opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0f;
+  opaqueSurfaceMaterialInteraction.metalTintData = 0u;
+  opaqueSurfaceMaterialInteraction.metalness = 0.0f;
   // An OpenPBR coat changes the base under it (documentation/EnergyConservingBsdf.md, "Coat"): a lower dielectric F0
   // (and f90, opaqueSurfaceMaterialInteractionGetFresnelGrazing), a rougher base, the darkening in the albedo and the
   // emission seen through the coat. Read with the coat below, before the F0 is mixed with the metal.
@@ -1859,7 +2001,8 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
 #if OPAQUE_MATERIAL_BSDF_LAYERS
     if (opaqueSurfaceMaterialLoadLayerWords(opaqueSurfaceMaterial.subsurfaceMaterialIndex,
                                             opaqueSurfaceMaterialInteraction.coatData0, opaqueSurfaceMaterialInteraction.coatData1,
-                                            opaqueSurfaceMaterialInteraction.fuzzData))
+                                            opaqueSurfaceMaterialInteraction.fuzzData,
+                                            opaqueSurfaceMaterialInteraction.metalTintData))
     {
       opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS;
 
@@ -1989,6 +2132,15 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR;
       opaqueSurfaceMaterialInteraction.diffuseRoughness = float((bsdfWords24To31.w >> 16) & 0xFFu) / 255.0f;
     }
+
+    // The F82 metal tint (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT, written only where the energy-conserving BSDF shades
+    // the material; its words are in metalTintData): the metalness it applies to, quantised as the layer image keeps it,
+    // so this hit and later G-buffer reads agree.
+    if (cb.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_LEGACY &&
+        (bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT) != 0)
+    {
+      opaqueSurfaceMaterialInteraction.metalness = round(saturate(metallic) * 255.0f) / 255.0f;
+    }
 #endif
   }
    
@@ -2117,6 +2269,8 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(Polymorp
   opaqueSurfaceMaterialInteraction.coatData1 = polymorphicSurfaceMaterialInteraction.i32data2;
   opaqueSurfaceMaterialInteraction.fuzzData = polymorphicSurfaceMaterialInteraction.i32data3;
   opaqueSurfaceMaterialInteraction.diffuseRoughness = float(polymorphicSurfaceMaterialInteraction.idata1) / 255.0f;
+  opaqueSurfaceMaterialInteraction.metalTintData = polymorphicSurfaceMaterialInteraction.i32data4;
+  opaqueSurfaceMaterialInteraction.metalness = float(polymorphicSurfaceMaterialInteraction.bdata3) / 255.0f;
 #endif
 
   return opaqueSurfaceMaterialInteraction;
@@ -2168,12 +2322,14 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   // We don't store this in the G-buffer
   opaqueSurfaceMaterialInteraction.normalDetail = float(0.0f);
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  // Nor these. polymorphicSurfaceMaterialInteractionReadFromGBuffer loads the coat and fuzz words for HAS_LAYERS and the
-  // diffuse roughness for OPEN_PBR.
+  // Nor these. polymorphicSurfaceMaterialInteractionReadFromGBuffer loads the coat, fuzz and metal tint words for
+  // HAS_LAYERS and the diffuse roughness for OPEN_PBR; the metalness comes from the layer image.
   opaqueSurfaceMaterialInteraction.coatData0 = 0u;
   opaqueSurfaceMaterialInteraction.coatData1 = 0u;
   opaqueSurfaceMaterialInteraction.fuzzData = 0u;
   opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0f;
+  opaqueSurfaceMaterialInteraction.metalTintData = 0u;
+  opaqueSurfaceMaterialInteraction.metalness = 0.0f;
 #endif
   opaqueSurfaceMaterialInteraction.dlssControlMask = float4x32ToUnorm4x8(1.0f.rrrr);
 
@@ -2242,9 +2398,15 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   // in the albedo approximations below.
   const vec3 albedo = opaqueSurfaceMaterialInteraction.albedo;
   // NV-DXVK start: Material-scoped Fresnel controls.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  const vec3 fresnel = opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+    opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+    normalDotOutputDirection);
+#else
   const vec3 fresnel =
     evalOpaqueSchlickFresnel(opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), normalDotOutputDirection,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
+#endif
   // NV-DXVK end
 
   // Note: I think these should be using a preintegrated albedo calculation (e.g. the EnvBRDF approximation for specular
@@ -2688,9 +2850,15 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcSpecularRef
   // Calculate the throughput of the sample
 
   // NV-DXVK start: Material-scoped Fresnel controls.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  const vec3 fresnel = opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+    opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+    outputDirectionDotMicrofacetNormal);
+#else
   const vec3 fresnel = evalOpaqueSchlickFresnel(
     opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), outputDirectionDotMicrofacetNormal,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
+#endif
   // NV-DXVK end
 
   // Todo: Pass in a material mode similar to the resolve mode to control this sort of material simplification option.
@@ -2699,6 +2867,16 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcSpecularRef
   // surrounded by a vacuum (not true in all cases but good enough for this approximation).
   vec3 finalFresnel = fresnel;
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The OpenPBR thin film where the energy-conserving BSDF shades the material, the legacy one elsewhere.
+  if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0 &&
+      opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    finalFresnel = opaqueSurfaceMaterialInteractionEvalOpenPbrThinFilm(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), outputDirectionDotMicrofacetNormal);
+  }
+  else
+#endif
   if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0)
   {
     const float refractiveIndex = baseReflectivityToIoR(
@@ -3144,10 +3322,15 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
   // mirror; the attenuation still includes it.
   const bool coatInGate = coatPresent &&
     (coatDirac || coat.weight * opaqueCoatCalcAverageFresnel(coat.ior) >= baseReflectivityThreshold.x);
-  const bool basePresent = lobeInformation.specularReflectionPresent;
+  // Under a coat, a thin film reflects well above a base F0 below the threshold, so the film makes the base lobe present.
+  const bool basePresent =
+    lobeInformation.specularReflectionPresent || (coatInGate && opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0);
+  // A flagged pixel whose layer words did not load (all 0) fails closed. A metal tint alone (no coat) keeps PSR: its
+  // F82 Fresnel is in the attenuation below.
   const bool layersBlockPsr = (opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
     (!opaqueSurfaceMaterialInteractionLayersUseEnergyConservingBsdf(opaqueSurfaceMaterialInteraction) ||
-     !opaqueSurfaceMaterialInteractionHasCoatData(opaqueSurfaceMaterialInteraction));
+     (opaqueSurfaceMaterialInteraction.coatData0 | opaqueSurfaceMaterialInteraction.coatData1 |
+      opaqueSurfaceMaterialInteraction.fuzzData | opaqueSurfaceMaterialInteraction.metalTintData) == 0u);
 
   if (
     layersBlockPsr ||
@@ -3209,9 +3392,15 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
   // Calculate the attenuation of the sample
 
   // NV-DXVK start: Material-scoped Fresnel controls.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  const vec3 fresnel = opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+    opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+    outputDirectionDotMicrofacetNormal);
+#else
   const vec3 fresnel = evalOpaqueSchlickFresnel(
     opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), outputDirectionDotMicrofacetNormal,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
+#endif
   // NV-DXVK end
 
   // Todo: Pass in a material mode similar to the resolve mode to control this sort of material simplification option.
@@ -3220,6 +3409,16 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
   // surrounded by a vacuum (not true in all cases but good enough for this approximation).
   vec3 finalFresnel = fresnel;
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The OpenPBR thin film where the energy-conserving BSDF shades the material, the legacy one elsewhere.
+  if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0 &&
+      opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    finalFresnel = opaqueSurfaceMaterialInteractionEvalOpenPbrThinFilm(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), outputDirectionDotMicrofacetNormal);
+  }
+  else
+#endif
   if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0)
   {
     const float refractiveIndex = baseReflectivityToIoR(
@@ -3527,9 +3726,14 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
 
   // Calculate the weight
   // NV-DXVK start: Material-scoped Fresnel controls.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  const vec3 fresnel = opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+    opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal);
+#else
   const vec3 fresnel = evalOpaqueSchlickFresnel(
     opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
+#endif
   // NV-DXVK end
   const float normalDistributionFunction = evalGGXNormalDistributionIsotropic(opaqueSurfaceMaterialInteraction.isotropicRoughness, normalDotMicrofacetNormal);
   // Note: Actual shadowing/masking (G) function omitted from visibility calculation for a cheaper approximation.
@@ -3648,9 +3852,14 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
   // Calculate the weight
 
   // NV-DXVK start: Material-scoped Fresnel controls.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  const vec3 fresnel = opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+    opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal);
+#else
   const vec3 fresnel = evalOpaqueSchlickFresnel(
     opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
+#endif
   // NV-DXVK end
 
   // Todo: Pass in a material mode similar to the resolve mode to control this sort of material simplification option.
@@ -3659,6 +3868,16 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
   // surrounded by a vacuum (not true in all cases but good enough for this approximation).
   vec3 finalFresnel = fresnel;
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The OpenPBR thin film where the energy-conserving BSDF shades the material, the legacy one elsewhere.
+  if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0 &&
+      opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    finalFresnel = opaqueSurfaceMaterialInteractionEvalOpenPbrThinFilm(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal);
+  }
+  else
+#endif
   if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0)
   {
     const float refractiveIndex = baseReflectivityToIoR(

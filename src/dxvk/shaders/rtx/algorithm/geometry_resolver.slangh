@@ -490,8 +490,8 @@ void geometryResolverOutputSurface<
       PrimaryAlbedo, PrimaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
 #if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
-    // The pixel's coat weight and roughness, for the passes that read this surface from the G-buffer.
-    vec2 primaryLayerTexel;
+    // The pixel's coat weight, coat roughness and metalness, for the passes that read this surface from the G-buffer.
+    vec4 primaryLayerTexel;
     if (polymorphicSurfaceMaterialInteractionGetLayerTexel(polymorphicSurfaceMaterialInteraction, primaryLayerTexel))
     {
       PrimaryLayers[ivec2(pixelCoordinate)] = primaryLayerTexel;
@@ -510,7 +510,7 @@ void geometryResolverOutputSurface<
       SecondaryAlbedo, SecondaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
 #if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
-    vec2 secondaryLayerTexel;
+    vec4 secondaryLayerTexel;
     if (polymorphicSurfaceMaterialInteractionGetLayerTexel(polymorphicSurfaceMaterialInteraction, secondaryLayerTexel))
     {
       SecondaryLayers[ivec2(pixelCoordinate)] = secondaryLayerTexel;

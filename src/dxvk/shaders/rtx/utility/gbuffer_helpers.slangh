@@ -105,9 +105,10 @@ void minimalSurfaceInteractionWriteToGBuffer(
 }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-// Loads the coat and fuzz words of a G-buffer read that has only the interaction flags
+// Loads the coat, fuzz and metal tint words of a G-buffer read that has only the interaction flags
 // (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) from the surface's material. Other pixels read nothing, and
-// their layer words are 0.
+// their layer words are 0. The metalness is 0 until a layer image texel is applied
+// (polymorphicSurfaceMaterialInteractionApplyLayerTexel).
 void polymorphicSurfaceMaterialInteractionLoadLayers(
   inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, uint surfaceIndex)
 {
@@ -119,6 +120,8 @@ void polymorphicSurfaceMaterialInteractionLoadLayers(
   polymorphicSurfaceMaterialInteraction.idata0 = 0u;
   polymorphicSurfaceMaterialInteraction.i32data2 = 0u;
   polymorphicSurfaceMaterialInteraction.i32data3 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data4 = 0u;
+  polymorphicSurfaceMaterialInteraction.bdata3 = uint8_t(0);
 
   if ((polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0)
   {
@@ -128,12 +131,14 @@ void polymorphicSurfaceMaterialInteractionLoadLayers(
     polymorphicSurfaceMaterialInteraction.idata0 = coat.coatData0;
     polymorphicSurfaceMaterialInteraction.i32data2 = coat.coatData1;
     polymorphicSurfaceMaterialInteraction.i32data3 = coat.fuzzData;
+    polymorphicSurfaceMaterialInteraction.i32data4 = coat.metalTintData;
   }
 }
 
-// True for a pixel whose coat weight varies per pixel (opaqueSurfaceMaterialCoatUsesLayerImage): its weight is in the
-// layer image, and a pass that binds the image replaces the material's weight with it
-// (polymorphicSurfaceMaterialInteractionApplyLayerTexel). Passes without the image use the material's weight.
+// True for a pixel whose coat weight varies per pixel or that has a metal tint (opaqueSurfaceMaterialCoatUsesLayerImage):
+// its weight and metalness are in the layer image, and a pass that binds the image takes them from it
+// (polymorphicSurfaceMaterialInteractionApplyLayerTexel). Passes without the image use the material's weight and no
+// metal tint.
 bool polymorphicSurfaceMaterialInteractionUsesLayerImage(
   PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, uint surfaceIndex)
 {
@@ -142,20 +147,22 @@ bool polymorphicSurfaceMaterialInteractionUsesLayerImage(
     opaqueSurfaceCoatUsesLayerImage(surfaceIndex);
 }
 
-// Replaces the coat weight and roughness of a G-buffer read with the pixel's, from its layer image texel (RG8).
+// Replaces the coat weight and roughness of a G-buffer read with the pixel's, and sets the pixel's metalness for the
+// metal tint, from its layer image texel (RGBA8: coat weight, coat roughness, metalness, spare).
 void polymorphicSurfaceMaterialInteractionApplyLayerTexel(
-  inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, vec2 layerTexel)
+  inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, vec4 layerTexel)
 {
-  polymorphicSurfaceMaterialInteraction.idata0 = opaqueCoatDataFromLayerTexel(polymorphicSurfaceMaterialInteraction.idata0, layerTexel);
+  polymorphicSurfaceMaterialInteraction.idata0 = opaqueCoatDataFromLayerTexel(polymorphicSurfaceMaterialInteraction.idata0, layerTexel.xy);
+  polymorphicSurfaceMaterialInteraction.bdata3 = opaqueLayerTexelToMetalnessByte(layerTexel);
 }
 
 // The layer image's texel for a surface about to be written to the G-buffer, and whether to write it: every pixel with
-// layers writes its coat weight and roughness, so a read that needs them finds them (a pixel without layers writes
+// layers writes its coat weight, coat roughness and metalness, so a read that needs them finds them (a pixel without layers writes
 // nothing; no read reaches it). The images exist only once a material needs them; before that the writes go nowhere.
 bool polymorphicSurfaceMaterialInteractionGetLayerTexel(
-  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, out vec2 layerTexel)
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, out vec4 layerTexel)
 {
-  layerTexel = vec2(0.0f);
+  layerTexel = vec4(0.0f);
 
   if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) != surfaceMaterialTypeOpaque ||
       (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) == 0)
@@ -163,7 +170,9 @@ bool polymorphicSurfaceMaterialInteractionGetLayerTexel(
     return false;
   }
 
-  layerTexel = opaqueCoatDataToLayerTexel(polymorphicSurfaceMaterialInteraction.idata0);
+  layerTexel = vec4(
+    opaqueCoatDataToLayerTexel(polymorphicSurfaceMaterialInteraction.idata0),
+    float(polymorphicSurfaceMaterialInteraction.bdata3) / 255.0f, 0.0f);
 
   return true;
 }

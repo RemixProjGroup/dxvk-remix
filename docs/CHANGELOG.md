@@ -50,6 +50,16 @@ NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based heig
 - API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
 - Commits: the NUMOS bump and the haze v3 commits of this change.
 - Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+### Energy-conserving BSDF: F82-tint metal Fresnel and authored thin-film IOR
+Metals shaded by the energy-conserving BSDF now take OpenPBR's `specular_color` as the tint of their Fresnel (Hoffman's F82-tint model), so gold, copper and brass get their coloured grazing reflection, with the energy compensation, lobe probabilities, light weights, reflection PSR and the denoiser guide following the tinted Fresnel. It is opt-in per material, like the coat and the fuzz: a material with a non-white `specular_color` that can have a metal texel gets it; there is no global switch. A white tint is Schlick's Fresnel exactly. The new USD input `thin_film_ior` (default 1.5, hashed only when set) sets the OpenPBR thin film's IOR. The per-pixel metalness travels in the third channel of the layer images, which grow from RG8 to RGBA8 and are allocated once a metal-tinted material or a per-pixel coat weight exists. Kernels without the layer code are unchanged. Debug view 923 (BSDF Furnace, metal tint) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), "Metal tint (F82)", "Thin film"
+
+### Energy-conserving BSDF: OpenPBR thin film, and its energy fix
+Where the energy-conserving BSDF shades a thin-film material, the film is now an Airy sum integrated over the spectrum as Belcour and Barla do (the CIE matching functions' Gaussian fits in linear sRGB; IOR 1.5 or the authored `thin_film_ior`, base IOR per channel from F0, the coat as the medium above it, with the light refracted by the coat) instead of the legacy film, and the energy terms use the film's reflectance: before, they used the Schlick F0 while the lobe used the film, so a white dielectric with a film reflected more than 1. Legacy mode and non-OpenPBR materials in Opt-in keep the legacy film. The film is in the `layers` kernels only; a thin-film material selects them outside Legacy, so the default kernels stay identical. Debug view 922 (BSDF Furnace, thin film) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
 ### Energy-conserving BSDF: OpenPBR fuzz
 Where the energy-conserving BSDF shades a material, it can now have OpenPBR's fuzz: a sheen layer of fibres over the coat and the base, for cloth, velvet and dust (Zeltner, Burley and Chiang 2022, with MaterialX's fits). Everything under the fuzz gets what it lets through, so a white fuzz over a white base still reflects 1. It is opt-in per material, like the coat; there is no global switch. Materials without a fuzz keep their keys, and the default kernels do not change.
 - USD inputs `fuzz_weight`, `fuzz_color`, `fuzz_roughness` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. Under "All opaque materials" a fuzz alone makes a material OpenPBR.
