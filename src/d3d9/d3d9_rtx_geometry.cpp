@@ -207,11 +207,6 @@ namespace dxvk {
       }
     }
 
-    // The instances of an instanced world-space draw are placed by vertex data the position hash does not cover.
-    if (m_worldSpaceInstanceHash != kEmptyHash) {
-      vertexShaderHash = XXH3_64bits_withSeed(&m_worldSpaceInstanceHash, sizeof(m_worldSpaceInstanceHash), vertexShaderHash);
-    }
-
     // Calculate this based on the RasterGeometry input data
     XXH64_hash_t geometryDescriptorHash = kEmptyHash;
     if (RtxOptions::geometryHashGenerationRule().test(HashComponents::GeometryDescriptor)) {

@@ -502,8 +502,7 @@ namespace dxvk {
         floatType,// jitterY
         uintType, // worldSpace
         uintType, // texcoordSelector
-        uintType, // unlitVertexColor
-        uintType  // instanceVertices
+        uintType  // unlitVertexColor
       };
 
       static_assert(uint32_t(D3D9RtxVertexCaptureMembers::MemberCount) == std::size(members), "Member count mismatch with D3D9RtxVertexCaptureData");
@@ -536,7 +535,6 @@ namespace dxvk {
       SetMemberName("worldSpace", offsetof(D3D9RtxVertexCaptureData, worldSpace));
       SetMemberName("texcoordSelector", offsetof(D3D9RtxVertexCaptureData, texcoordSelector));
       SetMemberName("unlitVertexColor", offsetof(D3D9RtxVertexCaptureData, unlitVertexColor));
-      SetMemberName("instanceVertices", offsetof(D3D9RtxVertexCaptureData, instanceVertices));
 
       m_vs.vertexCaptureConstants = m_module.newVar(
         m_module.defPointerType(structType, spv::StorageClassUniform),
@@ -3849,18 +3847,7 @@ void DxsoCompiler::emitControlFlowGenericLoop(
     const uint32_t baseVertex = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::BaseVertex);
 
     // Compute vertex index in the CapturedVertex array
-    uint32_t vertexIndex = m_module.opISub(uintType, uVertexId, baseVertex);
-    if (m_moduleInfo.options.worldSpaceCapture) {
-      // The replay of an instanced draw gives each instance its own range of the capture (instanceVertices is zero
-      // otherwise). See documentation/WorldSpaceShaderCapture.md, "Instanced draws".
-      DxsoRegisterInfo instanceIdReg;
-      instanceIdReg.type = { DxsoScalarType::Uint32, 1, 0 };
-      instanceIdReg.sclass = spv::StorageClassInput;
-      const uint32_t instanceIdVar = emitNewBuiltinVariable(instanceIdReg, spv::BuiltInInstanceIndex, "uInstanceId", 0);
-      const uint32_t instanceVertices = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::InstanceVertices);
-      const uint32_t instanceOffset = m_module.opIMul(uintType, m_module.opLoad(uintType, instanceIdVar), instanceVertices);
-      vertexIndex = m_module.opIAdd(uintType, vertexIndex, instanceOffset);
-    }
+    const uint32_t vertexIndex = m_module.opISub(uintType, uVertexId, baseVertex);
 
     // Load matrices we actually use for capture
     const uint32_t invProj = LoadConstant(mat4TypeId, (uint32_t) D3D9RtxVertexCaptureMembers::InvProj);

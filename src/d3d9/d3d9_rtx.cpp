@@ -256,7 +256,7 @@ namespace dxvk {
     // Re-issues the draw bound on the context with the patched vertex shader constants and the capture in world space,
     // then restores both constant buffers. The vertex shader moves the replay's vertices out of view.
     void replayWorldSpaceCapture(DxvkContext& ctx, const DrawParameters& params, const std::vector<std::pair<uint32_t, Vector4>>& patches,
-                                 const DxvkBufferSlice& capturedVertices, uint32_t instanceVertices) {
+                                 const DxvkBufferSlice& capturedVertices) {
       if (capturedVertices.defined()) {
         ctx.bindResourceBuffer(getVertexCaptureBufferSlot(), capturedVertices);
       }
@@ -313,7 +313,6 @@ namespace dxvk {
       D3D9RtxVertexCaptureData& capture = *static_cast<D3D9RtxVertexCaptureData*>(worldSpaceCapture.mapPtr);
       capture = previousCapture;
       capture.worldSpace = 1;
-      capture.instanceVertices = instanceVertices;
 
       drawOnce();
 
@@ -884,7 +883,6 @@ namespace dxvk {
     m_worldSpaceDraw.vertexLightingResolved = false;
     m_worldSpaceDraw.deferSubmission = false;
     m_worldSpaceDraw.deferredSerial = 0;
-    m_worldSpaceDraw.instanceVertices = 0;
     m_worldSpaceDraw.placement = Matrix4();
     m_worldSpaceDraw.patches.clear();
     m_worldSpaceDraw.unhashed.clear();
@@ -2021,7 +2019,6 @@ namespace dxvk {
     data.worldSpace = 0;
     data.texcoordSelector = captureTexcoordSelector();
     data.unlitVertexColor = m_worldSpaceDraw.vertexLightingResolved;
-    data.instanceVertices = 0;
 
     // A replayed draw's own capture goes to the scratch buffer, and only the replay writes the captured vertices. Both
     // write the same vertices with no ordering between them, and in motion the draw's own capture, rebuilt with the main
@@ -2048,8 +2045,7 @@ namespace dxvk {
     }
     for (const auto& element : d3d9State().vertexDecl->GetElements()) {
       const VertexContext& ctx = vertexContext[element.Stream];
-      if (ctx.mappedSlice.handle == VK_NULL_HANDLE || !takenForRayTracing(element, m_texcoordIndex) ||
-          isInstanceDataStream(element.Stream)) {
+      if (ctx.mappedSlice.handle == VK_NULL_HANDLE || !takenForRayTracing(element, m_texcoordIndex)) {
         continue;
       }
       // 64-bit, so a large index or a negative base vertex cannot wrap around. The last vertex has to hold the element,
@@ -2064,53 +2060,6 @@ namespace dxvk {
     return true;
   }
 
-  bool D3D9Rtx::isInstanceDataStream(uint32_t stream) const {
-    const auto& frequencies = d3d9State().streamFreq;
-    return worldSpaceCaptureEnabled() && (frequencies[0] & D3DSTREAMSOURCE_INDEXEDDATA) != 0 &&
-      (frequencies[stream] & D3DSTREAMSOURCE_INSTANCEDATA) != 0;
-  }
-
-  XXH64_hash_t D3D9Rtx::hashInstanceData(const VertexContext vertexContext[caps::MaxStreams], uint32_t instances) const {
-    XXH64_hash_t hash = XXH3_64bits(&instances, sizeof(instances));
-    for (uint32_t stream = 0; stream < caps::MaxStreams; ++stream) {
-      const VertexContext& ctx = vertexContext[stream];
-      if (!isInstanceDataStream(stream) || ctx.mappedSlice.mapPtr == nullptr) {
-        continue;
-      }
-      // An instance-data stream advances one element per divider instances.
-      const uint32_t divider = std::max(d3d9State().streamFreq[stream] & 0x7FFFFFu, 1u);
-      const size_t elements = (size_t(instances) + divider - 1) / divider;
-      const size_t first = std::min<size_t>(ctx.offset, ctx.mappedSlice.length);
-      const size_t size = std::min<size_t>(size_t(ctx.stride) * elements, ctx.mappedSlice.length - first);
-      hash = XXH3_64bits_withSeed(static_cast<const uint8_t*>(ctx.mappedSlice.mapPtr) + first, size, hash);
-    }
-    return hash;
-  }
-
-  bool D3D9Rtx::repeatIndicesPerInstance(RasterGeometry& geoData, uint32_t instances) {
-    const void* pSource = geoData.indexBuffer.defined() ? geoData.indexBuffer.mapPtr(0) : nullptr;
-    if (pSource == nullptr) {
-      return false;
-    }
-    const uint32_t indexCount = geoData.indexCount;
-    const bool shortIndices = geoData.indexBuffer.stride() == 2;
-    DxvkBufferSlice slice = m_rtStagingData.alloc(CACHE_LINE_SIZE, size_t(indexCount) * instances * sizeof(uint32_t));
-    // Acquire prevents the staging allocator from re-using this memory.
-    slice.buffer()->acquire(DxvkAccess::Read);
-    uint32_t* pDest = static_cast<uint32_t*>(slice.mapPtr(0));
-    for (uint32_t instance = 0; instance < instances; ++instance) {
-      const uint32_t base = instance * geoData.vertexCount;
-      for (uint32_t i = 0; i < indexCount; ++i) {
-        const uint32_t index = shortIndices ? static_cast<const uint16_t*>(pSource)[i] : static_cast<const uint32_t*>(pSource)[i];
-        *pDest++ = index + base;
-      }
-    }
-    geoData.indexBuffer = RasterBuffer(slice, 0, sizeof(uint32_t), VK_INDEX_TYPE_UINT32);
-    geoData.indexCount = indexCount * instances;
-    geoData.vertexCount *= instances;
-    return true;
-  }
-
   void D3D9Rtx::processVertices(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, RasterGeometry& geoData) {
     DxvkBufferSlice streamCopies[caps::MaxStreams] {};
 
@@ -2119,8 +2068,7 @@ namespace dxvk {
       // Get vertex context
       const VertexContext& ctx = vertexContext[element.Stream];
 
-      // Per-instance data holds one element per instance, not per vertex. The capture writes what the shader made of it.
-      if (ctx.mappedSlice.handle == VK_NULL_HANDLE || isInstanceDataStream(element.Stream))
+      if (ctx.mappedSlice.handle == VK_NULL_HANDLE)
         continue;
 
       ScopedCpuProfileZoneN("Process Vertices");
@@ -2926,20 +2874,13 @@ namespace dxvk {
       m_worldSpaceDraw = WorldSpaceCaptureDraw();
       return WorldSpaceCapture::skipUnplannedDraws() ? prepareFlagsForIgnoredDraws : PrepareDrawFlag::PreserveDrawCallAndItsState;
     }
-    // The replay of an instanced draw writes each instance's vertices to a range of its own, and the mesh is ray traced
-    // with its indices repeated per instance. See documentation/WorldSpaceShaderCapture.md, "Instanced draws".
-    uint32_t captureInstances = 1;
+    // Every instance of an instanced draw writes the same captured vertices, so the captured mesh would switch between
+    // instances from frame to frame. The draw stays raster.
     if (m_worldSpaceDraw.active && m_parent->GetInstanceCount() > 1) {
-      constexpr uint64_t kMaxInstancedVertices = 1u << 22;
-      const uint32_t instances = m_parent->GetInstanceCount();
-      const bool replayed = !m_worldSpaceDraw.patches.empty();
-      const bool supported = replayed && geoData.indexBuffer.defined() && geoData.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
-        uint64_t(geoData.vertexCount) * instances <= kMaxInstancedVertices;
       const uint64_t shader = d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash();
       if (m_worldSpaceInstancedShaders.size() < 64 && m_worldSpaceInstancedShaders.insert(shader).second) {
-        Logger::info(str::format("[WorldSpaceCapture] vertex shader ", std::hex, shader, std::dec, " draws ", instances,
-                                 " instances in one draw -> ", supported ? "world space, one mesh with every instance"
-                                 : "raster (not replayed, not an indexed triangle list, or too many vertices)"));
+        Logger::info(str::format("[WorldSpaceCapture] vertex shader ", std::hex, shader, std::dec, " draws ",
+                                 m_parent->GetInstanceCount(), " instances in one draw -> raster"));
         // rtx.worldSpaceCapture.logChangingConstants: what places the instances, for checking a new engine's layout.
         if (WorldSpaceCapture::logChangingConstants()) {
           std::string details;
@@ -2963,11 +2904,8 @@ namespace dxvk {
           Logger::info(str::format("[WorldSpaceCapture] instanced vertex shader ", std::hex, shader, std::dec, ":", details));
         }
       }
-      if (!supported) {
-        m_worldSpaceDraw = WorldSpaceCaptureDraw();
-        return PrepareDrawFlag::PreserveDrawCallAndItsState;
-      }
-      captureInstances = instances;
+      m_worldSpaceDraw = WorldSpaceCaptureDraw();
+      return PrepareDrawFlag::PreserveDrawCallAndItsState;
     }
     if (m_worldSpaceDraw.active && WorldSpaceCapture::logChangingConstants()) {
       trackChangingConstants(vertexContext, drawContext);
@@ -3045,33 +2983,12 @@ namespace dxvk {
     // Identify every input this draw call's geometry hash is derived from, so an unchanged draw can
     // reuse the previous result instead of re-hashing identical bytes. Returns 0 when the draw is
     // not eligible, which forces the original full re-hash.
-    // An instanced draw's hash also covers its instances, which the memoization key does not, so it is not memoized.
-    const XXH64_hash_t geometryHashMemoizationKey = captureInstances > 1 ? 0
-      : buildGeometryHashMemoizationKey(geoData, vertexContext, indexContext, drawContext.StartIndex,
-                                        vertexIndexOffset, maxOffsetedIndex);
+    const XXH64_hash_t geometryHashMemoizationKey =
+      buildGeometryHashMemoizationKey(geoData, vertexContext, indexContext, drawContext.StartIndex,
+                                      vertexIndexOffset, maxOffsetedIndex);
 
-    m_worldSpaceInstanceHash = captureInstances > 1 ? hashInstanceData(vertexContext, captureInstances) : kEmptyHash;
     m_activeDrawCallState.futureGeometryHashes = computeHash(geoData, maxOffsetedIndex, geometryHashMemoizationKey);
-    m_worldSpaceInstanceHash = kEmptyHash;
     m_activeDrawCallState.futureBoundingBox = computeAxisAlignedBoundingBox(geoData);
-
-    // The ray traced mesh of an instanced draw holds every instance. Its vertex attributes come from the capture only,
-    // since the vertex buffers hold one instance.
-    if (captureInstances > 1) {
-      const uint32_t instanceVertices = geoData.vertexCount;
-      if (!repeatIndicesPerInstance(geoData, captureInstances)) {
-        m_worldSpaceDraw = WorldSpaceCaptureDraw();
-        return PrepareDrawFlag::PreserveDrawCallAndItsState;
-      }
-      m_worldSpaceDraw.instanceVertices = instanceVertices;
-      m_activeDrawCallState.futureBoundingBox = Future<AxisAlignedBoundingBox>();
-      geoData.texcoordBuffer = RasterBuffer();
-      geoData.texcoord1Buffer = RasterBuffer();
-      geoData.normalBuffer = RasterBuffer();
-      geoData.color0Buffer = RasterBuffer();
-      geoData.blendWeightBuffer = RasterBuffer();
-      geoData.blendIndicesBuffer = RasterBuffer();
-    }
     
     // Process skinning data
     m_activeDrawCallState.futureSkinningData = processSkinning(geoData);
@@ -3104,8 +3021,7 @@ namespace dxvk {
     // already has: the capture and its replay are skipped, and the frontend keeps the scene's geometry.
     bool captureSkipped = false;
 #if REMIX_D3D9_FRONTEND
-    // An instanced draw's mesh is rebuilt from its capture every time, since its index buffer holds every instance.
-    if (m_activeDrawCallState.worldSpaceCaptured && m_worldSpaceDraw.instanceVertices == 0) {
+    if (m_activeDrawCallState.worldSpaceCaptured) {
       const XXH64_hash_t inputs = captureInputsKey(indexContext, vertexContext, drawContext);
       if (inputs != kEmptyHash) {
         const uint64_t slotParts[2] = { meshRangeKey(vertexContext, drawContext), d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash() };
@@ -3399,7 +3315,6 @@ namespace dxvk {
     const bool deferWorldCapture = m_worldSpaceDraw.active && m_worldSpaceDraw.deferSubmission;
     const auto captureReference = m_worldSpaceDraw.reference;
     const auto captureSerial = m_worldSpaceDraw.deferredSerial;
-    const uint32_t instanceVertices = m_worldSpaceDraw.instanceVertices;
     const bool cameraReady = m_worldSpaceFrameCamera.committed;
     const auto frameCamera = m_worldSpaceFrameCamera.camera;
     std::vector<std::pair<uint32_t, Vector4>> worldSpacePatches;
@@ -3414,14 +3329,14 @@ namespace dxvk {
     }
 
     m_parent->EmitCs([params, this, mode = decision.mode, handle = decision.handle,
-                      deferWorldCapture, captureReference, captureSerial, instanceVertices, cameraReady, frameCamera,
+                      deferWorldCapture, captureReference, captureSerial, cameraReady, frameCamera,
                       cWorldSpacePatches = std::move(worldSpacePatches), cCapturedVertices = capturedVertices,
                       cScratch = captureScratch()](DxvkContext* ctx) {
       assert(dynamic_cast<RtxContext*>(ctx));
       // The draw's own capture went to the scratch buffer. The replay binds the captured vertices and writes them with
       // the camera removed.
       if (!cWorldSpacePatches.empty()) {
-        replayWorldSpaceCapture(*ctx, params, cWorldSpacePatches, cCapturedVertices, instanceVertices);
+        replayWorldSpaceCapture(*ctx, params, cWorldSpacePatches, cCapturedVertices);
       }
       // Every vertex shader writes its capture on every draw, so later raster draws write to the scratch buffer instead
       // of this draw's vertices.
@@ -5324,9 +5239,8 @@ namespace dxvk {
       const uint64_t parts[2] = { indexContext.ibo->remixResourceId, indexContext.ibo->remixContentVersion };
       mix(parts);
     }
-    const int64_t range[7] = { drawContext.BaseVertexIndex, drawContext.StartIndex, drawContext.PrimitiveCount,
-                               drawContext.MinVertexIndex, drawContext.NumVertices, int64_t(drawContext.PrimitiveType),
-                               int64_t(m_parent->GetInstanceCount()) };
+    const int64_t range[6] = { drawContext.BaseVertexIndex, drawContext.StartIndex, drawContext.PrimitiveCount,
+                               drawContext.MinVertexIndex, drawContext.NumVertices, int64_t(drawContext.PrimitiveType) };
     mix(range);
     mix(reinterpret_cast<uintptr_t>(d3d9State().vertexDecl.ptr()));
 
@@ -5397,11 +5311,6 @@ namespace dxvk {
         m_frontendVsConstantsHash = h;
       }
       in.vsConstants = m_frontendVsConstantsHash;
-      // The instance count decides how many copies of the mesh an instanced world-space capture holds.
-      const uint32_t instances = m_parent->GetInstanceCount();
-      if (instances > 1) {
-        in.vsConstants = XXH3_64bits_withSeed(&instances, sizeof(instances), in.vsConstants);
-      }
       if (m_parent->m_vsShaderMasks.samplerMask & m_parent->m_activeTextures) {
         in.flags |= DrawInputs::kVertexTextures;
       }

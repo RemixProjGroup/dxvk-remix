@@ -816,17 +816,12 @@ namespace dxvk {
       std::vector<std::pair<std::string, std::string>> substitutes;
     } m_worldSpaceNames;
 
-    // The instance count and per-instance vertex data of an instanced world-space draw, mixed into its geometry hash.
-    XXH64_hash_t m_worldSpaceInstanceHash = kEmptyHash;
-
     // The world-space capture of the draw being prepared.
     struct WorldSpaceCaptureDraw {
       bool active = false;
       bool vertexLightingResolved = false;
       bool deferSubmission = false;
       uint64_t deferredSerial = 0;
-      // The vertices of one instance of an instanced draw, each instance's range in the capture. Zero when not instanced.
-      uint32_t instanceVertices = 0;
       ShaderCameraPose reference;
       // Vertex shader float constant registers and the values the capture replay writes to them.
       std::vector<std::pair<uint32_t, Vector4>> patches;
@@ -1011,13 +1006,6 @@ namespace dxvk {
 
     // True when every vertex element the draw reads lies inside its stream's buffer.
     bool verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, uint32_t vertexCount) const;
-    // True for a stream of per-instance data in an instanced draw, with world-space capture on.
-    bool isInstanceDataStream(uint32_t stream) const;
-    // Hashes the instance count and the per-instance vertex data of an instanced draw.
-    XXH64_hash_t hashInstanceData(const VertexContext vertexContext[caps::MaxStreams], uint32_t instances) const;
-    // Repeats the draw's indices once per instance, each copy offset by one instance's vertices, as the replay of an
-    // instanced draw lays out its capture. Returns false when the indices cannot be read.
-    bool repeatIndicesPerInstance(RasterGeometry& geoData, uint32_t instances);
     void processVertices(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, RasterGeometry& geoData);
 
     bool processRenderState(XXH64_hash_t meshKey);

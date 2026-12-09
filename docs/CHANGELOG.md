@@ -36,8 +36,8 @@ Camera auto-detection found no camera in D3D9 shader games that send a three-reg
 - Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
 
-### World-space capture: per-object combined matrices and instanced draws
-Engines that draw each object with one object-view-projection constant and no view constant had their objects captured in object space, each reporting its own object-times-view matrix as a camera, so the ray traced view tilted and skewed whenever such an object was drawn first (often while turning). Those constants are now divided by the frame's camera, like traced camera registers, so every draw writes world positions and shares one camera. Shaders without a combined or view constant have their projection replaced with view-to-world and keep their object-to-view or view constants, and projections are told apart by value. Instanced draws are now captured instead of staying raster: each instance's replay writes its own range of the capture and the mesh is ray traced with its indices repeated per instance.
+### World-space capture: per-object combined matrices
+Engines that draw each object with one object-view-projection constant and no view constant had their objects captured in object space, each reporting its own object-times-view matrix as a camera, so the ray traced view tilted and skewed whenever such an object was drawn first (often while turning). Those constants are now divided by the frame's camera, like traced camera registers, so every draw writes world positions and shares one camera. Shaders without a combined or view constant have their projection replaced with view-to-world and keep their object-to-view or view constants, and projections are told apart by value. Instanced draws still stay raster: capturing each instance into its own range of one mesh was tried and drew stretched, misplaced geometry in the test game, so it was taken out again.
 - Options: none.
 - Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)

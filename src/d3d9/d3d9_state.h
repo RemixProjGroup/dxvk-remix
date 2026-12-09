@@ -65,8 +65,6 @@ namespace dxvk {
     uint32_t worldSpace = 0;
     uint32_t texcoordSelector = 0;
     uint32_t unlitVertexColor = 0;
-    // Set only for the replay of an instanced draw: each instance writes its vertices this many slots after the last's.
-    uint32_t instanceVertices = 0;
   };
 
   enum class D3D9RtxVertexCaptureMembers {
@@ -81,7 +79,6 @@ namespace dxvk {
     WorldSpace,
     TexcoordSelector,
     UnlitVertexColor,
-    InstanceVertices,
 
     MemberCount
   };
