@@ -160,6 +160,7 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT  = 0x4E56000A,
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT = 0x4E56000B,
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT       = 0x4E56000C,
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT = 0x4E56000D,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -447,6 +448,24 @@ extern "C" {
   // absent on older runtimes.
   typedef uint32_t(REMIXAPI_PTR* PFN_remixapi_GetClearCoatMaterialVersion)(void);
   REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetClearCoatMaterialVersion(void);
+
+  // Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. With skyLitParticle
+  // true, a particle drawn with the material also takes the sky provider's light (NUMOS, clouds included), scaled by
+  // rtx.particles.skyAmbientScale, on top of the froxel radiance cache, which holds the analytic lights but no sky.
+  // It acts only when the material is drawn as a particle. Set it only for particles that see open sky, such as rain,
+  // snow or outdoor dust: indoor smoke with it glows in the sky's colour. Without the struct, or with skyLitParticle
+  // false, the material is not sky-lit and its hash is unchanged.
+  // Check remixapi_GetSkyLitParticleMaterialVersion() before relying on it: a runtime that predates it ignores the
+  // struct and lights the particles without the sky.
+  typedef struct remixapi_MaterialInfoOpaqueSkyLitParticleEXT {
+    remixapi_StructType sType;                // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT
+    void*               pNext;
+    remixapi_Bool       skyLitParticle;
+  } remixapi_MaterialInfoOpaqueSkyLitParticleEXT;
+  // Returns the supported revision of remixapi_MaterialInfoOpaqueSkyLitParticleEXT (currently 1). Optional named
+  // export; absent on older runtimes.
+  typedef uint32_t(REMIXAPI_PTR* PFN_remixapi_GetSkyLitParticleMaterialVersion)(void);
+  REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetSkyLitParticleMaterialVersion(void);
 
   // Chained onto remixapi_MaterialInfo, next to remixapi_MaterialInfoOpaqueEXT or
   // remixapi_MaterialInfoTranslucentEXT, to scale, rotate, offset and scroll all of the material's textures.

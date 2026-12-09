@@ -143,7 +143,8 @@ The client also exports `remixapi_RegisterCallbacks` and the color grading funct
 and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)). It exports none of the other named
 exports, such as retained instances or host settings.
 
-Chained structs: the client forwards the opaque, subsurface, translucent and portal extensions of a material; the
+Chained structs: the client forwards the opaque, subsurface, translucent, portal and sky-lit particle
+(`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the
 object picking, blend, bone transform and particle system extensions of an instance; and every light shape. It drops
 every other extension with a warning, including every extension chained to `remixapi_MeshInfo::pNext`. The client forwards each surface's skinning data (`remixapi_MeshInfoSkinning`), with
 `blendWeights_count` and `blendIndices_count` set to `bonesPerVertex * vertices_count` as `remix_c.h` requires.
@@ -180,7 +181,7 @@ Newer features are named exports rather than table slots. Look each one up with 
 and treat a null pointer as "this runtime does not have it". Extensions that come with a version query
 (`remixapi_GetSpecGlossMaterialVersion`, `remixapi_GetMaterialAlbedoTintVersion`,
 `remixapi_GetInstanceMaterialOverrideVersion`, `remixapi_GetSecondaryTexcoordVersion`,
-`remixapi_GetClearCoatMaterialVersion`) should be chained only when the query exists and returns a revision
+`remixapi_GetClearCoatMaterialVersion`, `remixapi_GetSkyLitParticleMaterialVersion`) should be chained only when the query exists and returns a revision
 you support. [RemixApi-Migration.md](../docs/RemixApi-Migration.md#2-version-and-compatibility) has the version
 table and the probing pattern.
 

@@ -307,6 +307,22 @@ namespace pnext_test_app {
     }
   }
 
+  void test_materialSkyLitParticle() {
+    remix::MaterialInfoOpaqueSkyLitParticleEXT skyLit {};
+    if (skyLit.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT || skyLit.skyLitParticle) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sky-lit particle wrapper must default to not sky-lit" };
+    }
+    remixapi_MaterialInfoOpaqueEXT opaque {};
+    opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+    opaque.pNext = &skyLit;
+    remixapi_MaterialInfo material {};
+    material.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+    material.pNext = &opaque;
+    if (pnext::find<remixapi_MaterialInfoOpaqueSkyLitParticleEXT>(&material) != &skyLit) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sky-lit particle struct must be found next to the opaque extension" };
+    }
+  }
+
   void test_materialTextureTransform() {
     remix::MaterialInfoTextureTransformEXT transform {};
     if (transform.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT ||
@@ -348,6 +364,7 @@ int main() {
     pnext_test_app::test_wrapper();
     pnext_test_app::test_materialTextureTransform();
     pnext_test_app::test_materialSpriteSheet();
+    pnext_test_app::test_materialSkyLitParticle();
   }
   catch (const dxvk::DxvkError& error) {
     std::cerr << error.message() << std::endl;

@@ -146,8 +146,8 @@ const bool hasMaterialOverride = pfnOverrideVersion != NULL && pfnOverrideVersio
 
 Versioned extensions have a version query: `remixapi_GetSpecGlossMaterialVersion`,
 `remixapi_GetMaterialAlbedoTintVersion`, `remixapi_GetInstanceMaterialOverrideVersion`,
-`remixapi_GetSecondaryTexcoordVersion` and `remixapi_GetClearCoatMaterialVersion`.
-`remixapi_GetSecondaryTexcoordVersion` returns 2, as revision 2 adds the detail layers' vertex weights, and the others
+`remixapi_GetSecondaryTexcoordVersion`, `remixapi_GetClearCoatMaterialVersion` and
+`remixapi_GetSkyLitParticleMaterialVersion`. `remixapi_GetSecondaryTexcoordVersion` returns 2, as revision 2 adds the detail layers' vertex weights, and the others
 return 1. Chain the matching struct only when the query exists and returns a revision you support. A runtime
 without the struct skips it, and the result is then wrong rather than an error: an untinted texture, a spec map read as roughness, or the
 mesh's own material.
@@ -394,6 +394,8 @@ checking their version export:
   roughness encoding and an optional metalness ramp from the specular level.
 - `remixapi_MaterialInfoOpaqueAlbedoTintEXT`: multiplies the albedo texture by `albedoTint`, so one texture serves
   differently tinted materials.
+- `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`: a particle drawn with the material also takes the sky provider's
+  light. Only for particles that see open sky.
 - `remixapi_InstanceInfoMaterialOverrideEXT` (on `remixapi_InstanceInfo`): draws a mesh with another material, so
   you create one mesh per unique geometry. Opaque instances of one mesh share one geometry copy and BLAS across
   materials (`rtx.hostImport.shareGeometryAcrossMaterials`, default on).

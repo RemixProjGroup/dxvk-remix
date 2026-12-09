@@ -420,6 +420,22 @@ void MaterialInfoPortal::_deserialize(void*& pDeserialize) {
 void MaterialInfoPortal::_dtor() {
 }
 
+
+#define MaterialInfoOpaqueSkyLitParticleVars sType, \
+                                             skyLitParticle
+uint32_t MaterialInfoOpaqueSkyLitParticle::_calcSize() const {
+  return fold_helper::calcSize(MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_dtor() {
+}
+
 //////////////
 // MeshInfo //
 //////////////

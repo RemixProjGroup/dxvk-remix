@@ -457,6 +457,15 @@ namespace remix {
     }
   };
 
+  // Can be linked to MaterialInfoOpaqueEXT. Check remixapi_GetSkyLitParticleMaterialVersion first.
+  struct MaterialInfoOpaqueSkyLitParticleEXT : remixapi_MaterialInfoOpaqueSkyLitParticleEXT {
+    MaterialInfoOpaqueSkyLitParticleEXT() {
+      sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT;
+      pNext = nullptr;
+      skyLitParticle = false;
+    }
+  };
+
   // Can be linked to MaterialInfoOpaqueEXT
   struct MaterialInfoTextureTransformEXT : remixapi_MaterialInfoTextureTransformEXT {
     MaterialInfoTextureTransformEXT() {
