@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: a fallback FSR that cannot start moves on to XeSS, then TAA-U
+The DLSS fallback picks FSR when its DLLs are found, but whether FSR starts is known only once it has tried to create its context. Where that failed (a GPU or driver that FFX rejects), the frame rendered at the output resolution with no upscaler. The runtime now remembers that it, not the user, picked FSR, and if FSR then cannot start, the upscaler moves on to XeSS, then TAA-U, with one log line. An FSR the user picked stays, with a warning in the log.
+- Options: none.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
 ### Build: NUMOS shaders rebuild after any NUMOS shader change
 The `numos_shaders` build step depended only on NUMOS's committed pass table, so after a NUMOS update that changed only `.slang` files an incremental build kept the old SPIR-V. `scripts-common/numos_shaders.py` now writes a depfile listing every file under NUMOS's `shaders/` (and the directories, so added or removed files count), NUMOS's tools, the pass table, the script and slangc, and meson hands it to Ninja.
 
