@@ -354,7 +354,15 @@ void MaterialInfoOpaque::_dtor() {
                                          subsurfaceTransmittanceColor, \
                                          subsurfaceMeasurementDistance, \
                                          subsurfaceSingleScatteringAlbedo, \
-                                         subsurfaceVolumetricAnisotropy
+                                         subsurfaceVolumetricAnisotropy, \
+                                         subsurfaceDiffusionProfile, \
+                                         subsurfaceRadius, \
+                                         subsurfaceRadiusScale, \
+                                         subsurfaceMaxSampleRadius, \
+                                         subsurfaceRadiusTexture
+// Every field of remixapi_MaterialInfoOpaqueSubsurfaceEXT after pNext is listed: the server deserializes into an
+// uninitialized struct, so a field left out here reaches the runtime as garbage (a garbage subsurfaceRadiusTexture
+// is read as a path and kills the CS thread).
 uint32_t MaterialInfoOpaqueSubsurface::_calcSize() const {
   return fold_helper::calcSize(MaterialInfoOpaqueSubsurfaceVars);
 }
@@ -369,6 +377,7 @@ void MaterialInfoOpaqueSubsurface::_dtor() {
   delete subsurfaceTransmittanceTexture;
   delete subsurfaceThicknessTexture;
   delete subsurfaceSingleScatteringAlbedoTexture;
+  delete subsurfaceRadiusTexture;
 }
 
 

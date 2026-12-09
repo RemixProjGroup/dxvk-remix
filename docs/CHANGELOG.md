@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: the bridge sends every subsurface material field
+The bridge serialized only the first 7 of the 12 fields of `remixapi_MaterialInfoOpaqueSubsurfaceEXT`, leaving out `subsurfaceDiffusionProfile`, `subsurfaceRadius`, `subsurfaceRadiusScale`, `subsurfaceMaxSampleRadius` and `subsurfaceRadiusTexture`. The server deserializes into an uninitialized struct, so those fields reached the runtime as stack garbage: the garbage `subsurfaceRadiusTexture` was read as a texture path, the CS thread threw ("No mapping for the Unicode character exists in the target multi-byte code page") and the game hung. Any 32-bit API host that chained the extension hit it; upstream dxvk-remix has the same serializer. The bridge now sends all five fields and frees the radius texture path, and the bridge's Remix API round-trip test checks them. Client and server ship as a pair, so the wire format change needs nothing else.
+- Options: none.
+- Credit: Anton Putrin (vidrug).
+
 ### VRAM diagnostics: game textures Remix still holds
 The `[VramBudget]` figure "images Remix holds after the game released them" now counts D3D9 textures too; only the D3D11 frontend fed it before, so it read 0 in a D3D9 game. A D3D9 game's log now shows, without a debugger, whether app texture memory grows because Remix keeps game textures after the game released them. Images in flight count for a few frames, so the figure should stay small and flat. The D3D9 frontend also counts the textures the game holds, for the `[VramGrowth]` line.
 - Options: none.
