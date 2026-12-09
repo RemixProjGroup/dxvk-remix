@@ -23,6 +23,7 @@
 #include "rtx_fork_camera_origin.h"
 #include "rtx_fork_game_state.h"
 #include "rtx/pass/common_binding_indices.h"
+#include "rtx/pass/instance_definitions.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
 #include "rtx/pass/raytrace_args.h"
 #include "rtx/pass/numos/haze_shaping_bake_indices.h"
@@ -514,6 +515,8 @@ namespace dxvk {
     in.outputHeight = outputExtent.height;
 
     in.opaqueTlas = m_impl->gpu.setExternalAccel(resources.getTLAS(Tlas::Opaque).accelStructure);
+    // Water is a translucent instance in the opaque TLAS, so the ground probes stand on its surface, not the bed.
+    in.groundSurfaceMask = OBJECT_MASK_TRANSLUCENT;
     in.blueNoise = m_impl->gpu.setExternalView(kBlueNoiseView, resources.getBlueNoiseTexture(dxvkCtx));
 
     gatherLocalLights(ctx);
