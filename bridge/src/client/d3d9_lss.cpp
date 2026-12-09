@@ -259,20 +259,23 @@ static void setProcessDpiAware() {
   const auto setContext = user32 != nullptr
     ? (PFN_SetProcessDpiAwarenessContext) ::GetProcAddress(user32, "SetProcessDpiAwarenessContext")
     : nullptr;
+  if (setContext == nullptr) {
+    if (::SetProcessDPIAware()) {
+      Logger::info("Process set as system DPI aware");
+    } else {
+      Logger::warn("Process DPI awareness was not changed, error " + std::to_string(::GetLastError()) + ".");
+    }
+    return;
+  }
+
   // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE
   const HANDLE kPerMonitorAware = (HANDLE) (LONG_PTR) -3;
-  if (setContext != nullptr && setContext(kPerMonitorAware)) {
+  if (setContext(kPerMonitorAware)) {
     Logger::info("Process set as per-monitor DPI aware");
     return;
   }
-  // A DPI manifest in the executable or a compatibility setting makes both calls fail with access denied.
-  const DWORD contextError = setContext != nullptr ? ::GetLastError() : 0;
-  if (::SetProcessDPIAware()) {
-    Logger::info("Process set as system DPI aware");
-    return;
-  }
-  const DWORD error = contextError != 0 ? contextError : ::GetLastError();
-  Logger::warn("Process DPI awareness was not changed, error " + std::to_string(error) +
+  // A DPI manifest in the executable or a compatibility setting makes the call fail with access denied.
+  Logger::warn("Process DPI awareness was not changed, error " + std::to_string(::GetLastError()) +
                ". The executable's manifest or a compatibility setting decides it.");
 }
 
