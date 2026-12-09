@@ -214,6 +214,35 @@ namespace dxvk {
     return matrices;
   }
 
+  std::vector<uint8_t> DxsoModule::constantReadKinds() const {
+    std::vector<uint8_t> kinds(caps::MaxFloatConstantsVS, 0);
+    DxsoDecodeContext decoder(m_header.info());
+    DxsoCodeIter iter = m_code.iter();
+    while (decoder.decodeInstruction(iter)) {
+      const DxsoInstructionContext& ctx = decoder.getInstructionContext();
+      const DxsoOpcode op = ctx.instruction.opcode;
+      if (op == DxsoOpcode::Dcl || op == DxsoOpcode::Def || op == DxsoOpcode::DefI || op == DxsoOpcode::DefB) {
+        continue;
+      }
+      const bool dot = op == DxsoOpcode::Dp3 || op == DxsoOpcode::Dp4 || op == DxsoOpcode::M4x4 || op == DxsoOpcode::M4x3 ||
+                       op == DxsoOpcode::M3x4 || op == DxsoOpcode::M3x3 || op == DxsoOpcode::M3x2;
+      const bool macro = dot && op != DxsoOpcode::Dp3 && op != DxsoOpcode::Dp4;
+      const uint32_t rows = op == DxsoOpcode::M4x4 || op == DxsoOpcode::M3x4 ? 4u : op == DxsoOpcode::M3x2 ? 2u : 3u;
+      for (uint32_t s = 0; s < std::min<uint32_t>(ctx.srcCount, uint32_t(ctx.src.size())); ++s) {
+        const DxsoRegister& source = ctx.src[s];
+        if (source.id.type != DxsoRegisterType::Const || source.hasRelative) {
+          continue;
+        }
+        for (uint32_t r = 0; r < (macro && s == 1 ? rows : 1u); ++r) {
+          if (source.id.num + r < kinds.size()) {
+            kinds[source.id.num + r] |= dot ? 1u : 2u;
+          }
+        }
+      }
+    }
+    return kinds;
+  }
+
   bool DxsoModule::traceNormalOutput(DxsoUsage& usage, uint32_t& usageIndex) const {
     std::vector<DxsoInstructionContext> code;
     {

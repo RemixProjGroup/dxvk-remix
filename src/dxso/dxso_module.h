@@ -89,6 +89,14 @@ namespace dxvk {
     std::vector<DxsoCtab::Constant> tracePositionMatrices() const;
 
     /**
+     * \brief How the whole shader reads each float constant register
+     *
+     * Bit 1: read by a dot product (dp3, dp4 or a matrix macro), so the register holds a row of the transform.
+     * Bit 2: read component-wise (scaled, added or moved). Relative reads are left out.
+     */
+    std::vector<uint8_t> constantReadKinds() const;
+
+    /**
      * \brief Finds the output that holds the vertex normal
      *
      * Follows the normal input forward and returns the first non-color output whose x, y and z all come from it.

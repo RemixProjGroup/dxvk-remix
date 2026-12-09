@@ -35,14 +35,41 @@ namespace dxvk {
         return;
       }
 
+      // The table's matrix class does not say how the code multiplies by the registers (see below), so every named
+      // matrix the code reads only one way takes its layout from the code: registers read by dot products hold rows,
+      // registers scaled component-wise hold columns. This covers matrices off the position's path too, such as a
+      // world-to-view matrix a shader applies before a separate projection.
+      const std::vector<uint8_t> reads = module.constantReadKinds();
+      std::string readOriented;
+      for (DxsoCtab::Constant& constant : info.ctab) {
+        if (!constant.isMatrix() || constant.registerIndex + constant.registerCount > reads.size()) {
+          continue;
+        }
+        uint8_t kinds = 0;
+        bool allRead = true;
+        for (uint32_t row = 0; row < constant.registerCount; ++row) {
+          kinds |= reads[constant.registerIndex + row];
+          allRead &= reads[constant.registerIndex + row] != 0;
+        }
+        if (!allRead || (kinds != 1u && kinds != 2u)) {
+          continue;
+        }
+        const bool rows = kinds == 1u;
+        if (constant.transposed != rows) {
+          constant.transposed = rows;
+          readOriented += str::format(" ", constant.name, rows ? "(dp4)" : "(mad)");
+        }
+      }
+      info.tracedCtab = info.ctab;
       // Matrices on the position's path that the constant table leaves unnamed, as in shaders whose table was
       // stripped, are named by their first register.
-      info.tracedCtab = info.ctab;
       std::string traced;
       for (const DxsoCtab::Constant& matrix : module.tracePositionMatrices()) {
+        // A named matrix that starts at the traced block's first register names it, also when the block runs on into the
+        // next register, as a three-register affine matrix followed by another constant read the same way does.
         const auto namedMatrix = std::find_if(info.tracedCtab.begin(), info.tracedCtab.end(), [&](const DxsoCtab::Constant& constant) {
           return constant.isMatrix() && constant.registerSet == matrix.registerSet && constant.registerIndex == matrix.registerIndex &&
-                 constant.registerCount == matrix.registerCount;
+                 constant.registerCount <= matrix.registerCount;
         });
         const bool named = namedMatrix != info.tracedCtab.end();
         const bool reoriented = named && namedMatrix->transposed != matrix.transposed;
@@ -61,7 +88,8 @@ namespace dxvk {
       static std::atomic<uint32_t> s_traceLogs { 0 };
       if (D3D9Rtx::WorldSpaceCapture::autoDetect() && s_traceLogs.fetch_add(1) < 64) {
         Logger::info(str::format("[ShaderTrace] ", GetName(), ": position <-", traced.empty() ? std::string(" no matrix found") : traced,
-                                 " (+ = named by register)"));
+                                 " (+ = named by register)",
+                                 readOriented.empty() ? std::string() : str::format("; layout from the code's reads:", readOriented)));
       }
     });
     return m_captureInfo->info;
