@@ -30,6 +30,10 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: sky light on particles
+`resolve.slangh` adds the sky provider's light to sky-lit particle materials only under `RESOLVE_SKY_LIT_PARTICLES`, and nothing defined it, so such particles took only the froxel radiance cache and rendered dark against a bright sky. The geometry resolver defines it again.
+- Options: added `rtx.particles.skyAmbientScale` (default 1, the sky's own light; 0 turns it off), in place of a fixed 1.0. Preset-independent: it scales an existing term and costs nothing.
+
 ### Sharpening no longer draws a black ring around the sun
 The sharpening pass after DLSS, DLSS Ray Reconstruction, XeSS and TAA-U runs on the linear HDR image before tone mapping. Next to very bright pixels such as the sun, its overshoot went far below zero, which tone mapped to a black ring, and at the sun itself it could overflow the half float target. The pass now sharpens on a reversibly compressed copy of each tap, with the compression knee at the mean brightness of the 3x3 so the strength and edge detection are the same at any exposure. Undershoot is limited to an eighth of the darkest tap and overshoot to a sixteenth of the remaining headroom, NaN and infinite input taps are sanitized, and the result stays finite. HDR values, including the sun's, pass through unclamped. Sharpening of ordinary texture detail is about the same strength as before.
 - Options: none changed (`rtx.sharpening`).
