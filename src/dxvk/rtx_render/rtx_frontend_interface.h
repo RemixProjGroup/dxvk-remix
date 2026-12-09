@@ -172,6 +172,9 @@ namespace dxvk {
       std::shared_ptr<const LegacyMaterialData> legacyMaterial;
       // The blend and texture-combiner state of the default legacy material. Only without legacyMaterial.
       std::optional<LegacyBlendDesc> blend;
+      // A tint of the instance (remixapi_InstanceTintEXT), applied as the default legacy material's texture factor.
+      // Components in [0, 1]. Only without legacyMaterial.
+      std::optional<Vector4> tint;
       std::optional<RtxParticleSystemDesc> particles;
       // Per-copy transforms of a GPU-instanced draw, relative to objectToWorld.
       std::vector<Matrix4> gpuInstancing;
@@ -250,6 +253,9 @@ namespace dxvk {
       AxisAlignedBoundingBox lightBounds;  // the replacement's lights
       uint32_t lights = 0;                 // the replacement's lights, which the instance owns
       uint32_t lightsCreated = 0;          // the lights this build created; the rest carried over from the last one
+      // The replacement's decal instances. They take consecutive decal orders from the object's (setSortOrder), so a
+      // frontend that ranks its decals reserves this many ranks for the object.
+      uint32_t decalParts = 0;
     };
 
     // What the asset resolver has for a description's asset keys. A frontend reads it only to choose what it sends:

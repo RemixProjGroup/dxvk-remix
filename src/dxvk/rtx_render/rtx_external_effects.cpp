@@ -17,6 +17,7 @@
 #include "rtx_auto_exposure.h"
 #include "rtx_context.h"
 #include "rtx_external_effects.h"
+#include "rtx_fork_game_state.h"
 #include "rtx_imgui.h"
 #include "rtx_postFx.h"
 
@@ -45,7 +46,7 @@ namespace dxvk {
     constexpr uint32_t kFocusStateBinding = 15;
     constexpr uint32_t kProjectedDepthBinding = 16;
     // Binding 17 is kept free so that a new scene binding never moves the parameter buffer.
-    constexpr uint32_t kReservedBinding = 17;
+    constexpr uint32_t kDistortionVolumesBinding = 17;
     constexpr uint32_t kParameterDataBinding = 18;
     // A declared texture with index i is a sampled image at kUserTextureReadBinding + i
     // and a storage image at kUserTextureWriteBinding + i.
@@ -77,6 +78,7 @@ namespace dxvk {
       ExternalEffectInputExposure = 1 << 9,
       ExternalEffectInputFocusState = 1 << 10,
       ExternalEffectInputProjectedDepth = 1 << 11,
+      ExternalEffectInputDistortionVolumes = 1 << 12,
     };
 
     // Per-dispatch push constants. Parameters live in their own uniform buffer.
@@ -146,8 +148,19 @@ namespace dxvk {
       // preExposureHistoryRatio is this frame's pre-exposure over last frame's, and is 1 unless it changed.
       float preExposure;
       float preExposureHistoryRatio;
-      uint32_t padding[1];
+      // The number of volumes in the distortion volume buffer (binding 17).
+      uint32_t distortionVolumeCount;
     };
+
+    // One entry of the distortion volume buffer: the sphere's center relative to the camera in world axes and units,
+    // its radius, and its strength.
+    struct ExternalEffectDistortionVolume {
+      float position[3];
+      float radius;
+      float strength;
+      float padding[3];
+    };
+    static_assert(sizeof(ExternalEffectDistortionVolume) == 32);
 
     static_assert(sizeof(ExternalEffectFrameData) == 1360);
     // std140 rounds the block to a multiple of 16 and scalar layout does not,
@@ -494,6 +507,7 @@ namespace dxvk {
       { kSceneLinearSamplerBinding, VK_DESCRIPTOR_TYPE_SAMPLER },
       { kFocusStateBinding, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_IMAGE_VIEW_TYPE_1D, VK_ACCESS_SHADER_READ_BIT },
       { kProjectedDepthBinding, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_IMAGE_VIEW_TYPE_2D },
+      { kDistortionVolumesBinding, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT },
       { kParameterDataBinding, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER },
     };
 
@@ -558,11 +572,7 @@ namespace dxvk {
           continue;
         }
         if (binding < kUserTextureReadBinding) {
-          // Scene bindings are always present, except the reserved one, which gets no descriptor.
-          if (binding == kReservedBinding) {
-            error = "binding " + std::to_string(kReservedBinding) + " is reserved";
-            return false;
-          }
+          // Scene bindings are always present.
           continue;
         }
         if (binding < kUserTextureWriteBinding) {
@@ -1479,6 +1489,7 @@ namespace dxvk {
     }
     effect.enabled = enabled;
     effect.historyInvalid = true;
+    Logger::info(str::format("External effect '", effect.manifest.id, "' ", enabled ? "enabled" : "disabled", "."));
     return true;
   }
 
@@ -1935,6 +1946,44 @@ namespace dxvk {
     return result;
   }
 
+  void RtxExternalEffects::noteBlockedByPostFx() {
+    if (m_postFxOffLogged) {
+      return;
+    }
+    for (const Effect& effect : m_effects) {
+      if (effect.enabled && !(runGameDrivenWithPostFxOff() && isGameDriven(effect))) {
+        m_postFxOffLogged = true;
+        Logger::warn(str::format("External effect '", effect.manifest.id, "' is enabled but does not run: rtx.postfx.enable is off ",
+                                 "(the Medium and Low graphics presets turn it off)."));
+        return;
+      }
+    }
+  }
+
+  bool RtxExternalEffects::isGameDriven(const Effect& effect) {
+    auto& gameState = fork_game_state::GameStateStore::get();
+    std::string text;
+    for (const RtxExternalEffectParameter& parameter : effect.manifest.parameters) {
+      if (!parameter.gameValue.empty() && gameState.tryGet(parameter.gameValue, text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool RtxExternalEffects::runsWithPostFxOff(const std::string& id) const {
+    if (!runGameDrivenWithPostFxOff()) {
+      return false;
+    }
+    const Effect* effect = findEffect(id);
+    return effect != nullptr && effect->enabled && isGameDriven(*effect);
+  }
+
+  void RtxExternalEffects::setDistortionVolumes(std::vector<remixapi_DistortionVolume>&& volumes) {
+    std::lock_guard<std::mutex> lock(m_distortionMutex);
+    m_distortionVolumes = std::move(volumes);
+  }
+
   bool RtxExternalEffects::hasEffect(const std::string& id) const {
     return findEffect(id) != nullptr;
   }
@@ -2070,6 +2119,29 @@ namespace dxvk {
       mergeUnknownPersistedEntries(stream.str(), effectParameterValues(), knownEffectIds));
   }
 
+  void RtxExternalEffects::applyGameValues(Effect& effect, float* values) {
+    const std::vector<RtxExternalEffectParameter>& parameters = effect.manifest.parameters;
+    const std::vector<uint8_t> wasLive = effect.gameValueLive;
+    effect.gameValueLive.assign(parameters.size(), 0);
+    auto& gameState = fork_game_state::GameStateStore::get();
+    std::string text;
+    for (size_t i = 0; i < parameters.size(); i++) {
+      const RtxExternalEffectParameter& parameter = parameters[i];
+      if (parameter.gameValue.empty() || !gameState.tryGet(parameter.gameValue, text)) {
+        continue;
+      }
+      if (parseRtxExternalEffectGameValue(text, parameter, values + parameter.valueOffset)) {
+        std::copy_n(values + parameter.valueOffset, parameter.valueCount,
+                    effect.gameValues.data() + parameter.valueOffset);
+        effect.gameValueLive[i] = 1;
+        if (i >= wasLive.size() || !wasLive[i]) {
+          Logger::info(str::format("External effect '", effect.manifest.id, "': parameter '", parameter.id,
+                                   "' follows game value ", parameter.gameValue, " = '", text, "'."));
+        }
+      }
+    }
+  }
+
   void RtxExternalEffects::dispatch(
     Rc<RtxContext> ctx,
     Resources::RaytracingOutput& rtOutput,
@@ -2078,6 +2150,11 @@ namespace dxvk {
     Effect* effect = findEffect(id);
     if (effect == nullptr) {
       return;
+    }
+    if (effect->enabled && (!enabled() || effect->passes.empty()) && !effect->skipLogged) {
+      effect->skipLogged = true;
+      Logger::warn(str::format("External effect '", effect->manifest.id, "' is enabled but does not run: ",
+                               !enabled() ? "rtx.postfx.external.enabled is off." : "it has no compiled passes."));
     }
     if (!enabled() || !effect->enabled || effect->passes.empty()) {
       // An effect that is not running has no reason to hold its working set;
@@ -2183,9 +2260,24 @@ namespace dxvk {
     frameData.preExposure = PreExposure::get();
     frameData.preExposureHistoryRatio = PreExposure::historyRatio();
 
+    std::array<ExternalEffectDistortionVolume, REMIXAPI_MAX_DISTORTION_VOLUMES> distortionVolumes = {};
+    {
+      std::lock_guard<std::mutex> lock(m_distortionMutex);
+      frameData.distortionVolumeCount = static_cast<uint32_t>(m_distortionVolumes.size());
+      for (size_t i = 0; i < m_distortionVolumes.size(); i++) {
+        const remixapi_DistortionVolume& v = m_distortionVolumes[i];
+        distortionVolumes[i] = { { v.position.x, v.position.y, v.position.z }, v.radius, v.strength, {} };
+      }
+    }
+    if (frameData.distortionVolumeCount != 0) {
+      availableInputs |= ExternalEffectInputDistortionVolumes;
+      frameData.availableInputs = availableInputs;
+    }
+
     ExternalEffectParameterData parameterData = {};
     parameterData.valueCount = effect->manifest.parameterValueCount;
     std::copy(effect->values.begin(), effect->values.end(), parameterData.values);
+    applyGameValues(*effect, parameterData.values);
 
     DxvkDevice* device = ctx->getDevice().ptr();
     if (m_frameDataBuffer == nullptr || m_uniformBufferDevice != device) {
@@ -2208,6 +2300,19 @@ namespace dxvk {
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(m_frameDataBuffer);
     ctx->writeToBuffer(m_parameterBuffer, 0, sizeof(parameterData), &parameterData);
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(m_parameterBuffer);
+    if (m_distortionBuffer == nullptr || m_distortionBufferDevice != device) {
+      DxvkBufferCreateInfo info = {};
+      info.size = sizeof(distortionVolumes);
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      m_distortionBuffer = device->createBuffer(
+        info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        DxvkMemoryStats::Category::RTXBuffer, "RemixFX Distortion Volumes");
+      m_distortionBufferDevice = device;
+    }
+    ctx->writeToBuffer(m_distortionBuffer, 0, sizeof(distortionVolumes), distortionVolumes.data());
+    ctx->getCommandList()->trackResource<DxvkAccess::Read>(m_distortionBuffer);
 
     ExternalEffectArgs args = {};
     args.imageSize[0] = extent.width;
@@ -2244,6 +2349,9 @@ namespace dxvk {
       kProjectedDepthBinding,
       rtOutput.m_primaryDepth.isValid() ? rtOutput.m_primaryDepth.view : nullptr,
       nullptr);
+    ctx->bindResourceBuffer(
+      kDistortionVolumesBinding,
+      DxvkBufferSlice(m_distortionBuffer, 0, m_distortionBuffer->info().size));
     ctx->bindResourceBuffer(
       kParameterDataBinding,
       DxvkBufferSlice(m_parameterBuffer, 0, m_parameterBuffer->info().size));
@@ -2336,6 +2444,10 @@ namespace dxvk {
 
   void RtxExternalEffects::showGlobalSettings(DxvkDevice* device) {
     RemixGui::Checkbox("External Effects Enabled", &enabledObject());
+    RemixGui::Checkbox("Run Game-Driven Effects With Post FX Off", &runGameDrivenWithPostFxOffObject());
+    RemixGui::SetTooltipToLastWidgetOnHover(
+      "Runs enabled effects that follow a game value the game currently sets (param.<id>.gameValue) even while "
+      "Post FX Enabled is off, as the Medium and Low graphics presets set it. The other optional effects stay off.");
     RemixGui::Checkbox("Recompile On Save", &hotReloadObject());
     RemixGui::SetTooltipToLastWidgetOnHover(
       "Watches the search path and rebuilds an effect when its source, or a file it includes, "
@@ -2451,6 +2563,14 @@ namespace dxvk {
       bool parameterChanged = false;
       ImGui::PushID(parameter.id.c_str());
 
+      // A parameter bound to a game value shows the game's value while the game sets it.
+      const size_t parameterIndex = static_cast<size_t>(&parameter - effect->manifest.parameters.data());
+      const bool gameDriven = parameterIndex < effect->gameValueLive.size() && effect->gameValueLive[parameterIndex];
+      if (gameDriven) {
+        values = effect->gameValues.data() + parameter.valueOffset;
+        ImGui::BeginDisabled();
+      }
+
       switch (parameter.type) {
       case RtxExternalEffectParameterType::Bool: {
         bool value = values[0] >= 0.5f;
@@ -2535,6 +2655,13 @@ namespace dxvk {
       // must not be read as a format specifier.
       if (!parameter.tooltip.empty()) {
         RemixGui::SetTooltipToLastWidgetOnHover(parameter.tooltip.c_str());
+      }
+      if (gameDriven) {
+        ImGui::EndDisabled();
+        parameterChanged = false;
+      }
+      if (!parameter.gameValue.empty()) {
+        ImGui::TextDisabled(gameDriven ? "  Set by the game (%s)" : "  Game value %s not set", parameter.gameValue.c_str());
       }
 
       ImGui::PopID();

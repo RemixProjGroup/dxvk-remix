@@ -90,6 +90,67 @@ namespace pnext_test_app {
     }
   }
 
+  // A cyclic chain, such as one through a struct whose stack slot was reused, must not hang the walk.
+  void test_findCyclic() {
+    auto ext = remixapi_MaterialInfoTranslucentEXT {};
+    auto info = remixapi_MaterialInfo {};
+    {
+      ext.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
+      ext.pNext = &info;
+      info.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+      info.pNext = &ext;
+    }
+
+    if (pnext::find< remixapi_MaterialInfoOpaqueEXT >(&info) != nullptr) {
+      throw dxvk::DxvkError { ERROR_INTRO
+        "pnext::find on a cyclic chain without the struct must return null" };
+    }
+    if (pnext::find< remixapi_MaterialInfoTranslucentEXT >(&info) != &ext) {
+      throw dxvk::DxvkError { ERROR_INTRO
+        "pnext::find on a cyclic chain must still return a struct that is in the cycle" };
+    }
+
+    info.pNext = &info;
+    if (pnext::find< remixapi_MaterialInfoOpaqueEXT >(&info) != nullptr) {
+      throw dxvk::DxvkError { ERROR_INTRO
+        "pnext::find on a self-linked struct must return null" };
+    }
+  }
+
+  // The root counts as the first struct, so a target at index kMaxChainLength - 1 is found and one past it is not.
+  void test_findChainLimit() {
+    constexpr uint32_t kLimit = remixapi_discovery::kMaxChainLength;
+    std::vector< remixapi_MaterialInfoTranslucentEXT > fillers(kLimit);
+    auto ext = remixapi_MaterialInfoOpaqueEXT {};
+    ext.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+    ext.pNext = nullptr;
+    auto info = remixapi_MaterialInfo {};
+    info.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+
+    // Links the root, then fillerCount fillers, then ext.
+    auto link = [&](uint32_t fillerCount) {
+      void* pNext = &ext;
+      for (uint32_t i = fillerCount; i > 0; --i) {
+        fillers[i - 1].sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
+        fillers[i - 1].pNext = pNext;
+        pNext = &fillers[i - 1];
+      }
+      info.pNext = pNext;
+    };
+
+    link(kLimit - 2);
+    if (pnext::find< remixapi_MaterialInfoOpaqueEXT >(&info) != &ext) {
+      throw dxvk::DxvkError { ERROR_INTRO
+        "pnext::find must find a struct at the last index within kMaxChainLength" };
+    }
+
+    link(kLimit - 1);
+    if (pnext::find< remixapi_MaterialInfoOpaqueEXT >(&info) != nullptr) {
+      throw dxvk::DxvkError { ERROR_INTRO
+        "pnext::find must stop at kMaxChainLength structs" };
+    }
+  }
+
   void test_const() {
     auto ext = remixapi_MaterialInfoOpaqueEXT {};
     {
@@ -294,6 +355,35 @@ namespace pnext_test_app {
     }
   }
 
+  void test_materialSpriteSheet() {
+    remix::MaterialInfoSpriteSheetEXT sheet {};
+    if (sheet.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT || sheet.emissionAnimatedOnly) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sprite sheet wrapper must default to animating every texture" };
+    }
+    remixapi_MaterialInfo material {};
+    material.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+    material.pNext = &sheet;
+    if (pnext::find<remixapi_MaterialInfoSpriteSheetEXT>(&material) != &sheet) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sprite sheet struct must be found on a material chain" };
+    }
+  }
+
+  void test_materialSkyLitParticle() {
+    remix::MaterialInfoOpaqueSkyLitParticleEXT skyLit {};
+    if (skyLit.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT || skyLit.skyLitParticle) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sky-lit particle wrapper must default to not sky-lit" };
+    }
+    remixapi_MaterialInfoOpaqueEXT opaque {};
+    opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+    opaque.pNext = &skyLit;
+    remixapi_MaterialInfo material {};
+    material.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+    material.pNext = &opaque;
+    if (pnext::find<remixapi_MaterialInfoOpaqueSkyLitParticleEXT>(&material) != &skyLit) {
+      throw dxvk::DxvkError { ERROR_INTRO "Sky-lit particle struct must be found next to the opaque extension" };
+    }
+  }
+
   void test_materialTextureTransform() {
     remix::MaterialInfoTextureTransformEXT transform {};
     if (transform.sType != REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT ||
@@ -327,6 +417,8 @@ namespace pnext_test_app {
 int main() {
   try {
     pnext_test_app::test_find();
+    pnext_test_app::test_findCyclic();
+    pnext_test_app::test_findChainLimit();
     pnext_test_app::test_const();
     pnext_test_app::test_getPNext();
     pnext_test_app::test_memberDetection();
@@ -334,6 +426,8 @@ int main() {
     pnext_test_app::test_decalOrderRecord();
     pnext_test_app::test_wrapper();
     pnext_test_app::test_materialTextureTransform();
+    pnext_test_app::test_materialSpriteSheet();
+    pnext_test_app::test_materialSkyLitParticle();
   }
   catch (const dxvk::DxvkError& error) {
     std::cerr << error.message() << std::endl;

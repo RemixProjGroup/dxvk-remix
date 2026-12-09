@@ -43,10 +43,12 @@
 #include "rtx_dlss.h"
 #include "rtx_materials.h"
 #include "rtx/pass/material_args.h"
+#include "rtx_anti_culling_view.h"
 #include "rtx_option.h"
 #include "rtx_option_manager.h"
 #include "rtx_hashing.h"
 #include "rtx_mod_manager.h"
+#include "rtx_software_omm.h"
 
 enum _NV_GPU_ARCHITECTURE_ID;
 typedef enum _NV_GPU_ARCHITECTURE_ID NV_GPU_ARCHITECTURE_ID;
@@ -319,6 +321,10 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, raytracedRenderTargetTextures, {},
                     "DescriptorHashes for Render Targets. (Screens that should display the output of another camera).");
     RTX_OPTION("rtx", fast_unordered_set, particleEmitterTextures, {}, "Objects rendered with these textures will emit particles that inherit the material of the object itself.");
+    RTX_OPTION("rtx", fast_unordered_set, glowTextures, {},
+               "Textures of light sources that have no emissive map, such as torches, lava and lamps. A draw with one of them "
+               "emits the texture's color where its brightest channel is above rtx.glow.threshold, so the dark parts of the "
+               "texture, such as a torch's stick or a lamp's frame, do not glow. Applies to D3D9 draws.");
     RTX_OPTION("rtx", fast_unordered_set, smoothNormalsTextures, {},
                   "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\n"
                   "This is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\n"
@@ -495,7 +501,11 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", bool, enableReSTIRGI, true, "Whether ReSTIR GI accounts for displacement mapping");
       RTX_OPTION("rtx.displacement", bool, enableIndirectHit, false, "Whether indirect ray hits account for displacement mapping (Enabling this is expensive.  Without it, non-perfect reflections of displaced objects will not show displacement.)");
       RTX_OPTION("rtx.displacement", bool, enablePSR, false, "Enable PSR (perfect reflections) for materials with displacement.  Rays that have been perfectly reflected off a POM surface will not collide correctly with other parts of that same surface.");
-      RTX_OPTION("rtx.displacement", float, displacementFactor, 1.0f, "Scaling factor for all displacement maps");
+      RTX_OPTION("rtx.displacement", float, displacementFactor, 1.0f,
+                 "Scaling factor for all displacement maps. The relief depth is the material's displace-in plus "
+                 "displace-out depth times this factor, in units of the world size of one texture repeat, and it "
+                 "means the same in every mode. SCCR differs only with rtx.displacement.enableWorldUnitDepth or "
+                 "shell tracing on.");
       RTX_OPTION("rtx.displacement", float, displacementInFactor, 1.0f, "Scale factor for inwards displacement");
       RTX_OPTION("rtx.displacement", float, displacementOutFactor, 1.0f, "Scale factor for outwards displacement");
       RTX_OPTION("rtx.displacement", uint, maxIterations, 64, "The max number of times the POM raymarch will iterate.");
@@ -531,12 +541,15 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", float, curvatureScale, 1.0f,
                  "SCCR: the strength of rtx.displacement.enableCurvatureCorrection. 1 follows the vertex normals (a "
                  "circular arc between two vertices). 0 is the flat triangle.");
-      RTX_OPTION("rtx.displacement", bool, enableWorldUnitDepth, true,
+      RTX_OPTION("rtx.displacement", bool, enableWorldUnitDepth, false,
                  "SCCR: keeps the displacement depth constant in world units, whatever the texture tiling. Material "
-                 "depths are given in UV units, so without this a densely tiled surface gets shallow relief and a "
-                 "stretched one deep relief. The depth is scaled by rtx.displacement.referenceWorldUnitsPerUv divided "
-                 "by the triangle's world units per UV, limited by rtx.displacement.maxWorldUnitDepthScale. "
-                 "Self-shadows use the same depth.");
+                 "depths are given in UV units (a ratio of the world size of one texture repeat), so without this a "
+                 "densely tiled surface gets shallow relief and a stretched one deep relief, exactly as in the "
+                 "RaymarchPOM and QuadtreePOM modes. With it, the depth is scaled by "
+                 "rtx.displacement.referenceWorldUnitsPerUv divided by the triangle's world units per UV, limited by "
+                 "rtx.displacement.maxWorldUnitDepthScale, so the same material depth only gives the same relief as "
+                 "the other modes at the reference density. Self-shadows use the same depth. Shell tracing "
+                 "(rtx.displacement.shell.enable) always uses world-unit depth.");
       RTX_OPTION("rtx.displacement", float, referenceWorldUnitsPerUv, 256.0f,
                  "SCCR: the texture density, in world units per UV unit (the world size of one texture repeat), at "
                  "which rtx.displacement.enableWorldUnitDepth leaves material depths unchanged. This depends on the "
@@ -862,12 +875,17 @@ namespace dxvk {
         RTX_OPTION("rtx.antiCulling.light", float, fovScale, 1.0f, "Scalar of the FOV of lights Anti-Culling Frustum.");
       };
 
+      RTX_OPTION("rtx.antiCulling", bool, enableWithFreeCamera, true,
+                 "Keeps object and light anti-culling running while the free camera is on.\n"
+                 "Objects are always judged against the game camera's frustum, so the free camera can look at what the game culled.\n"
+                 "When off, anti-culling stops while the free camera is on and the objects it kept are dropped.");
+
       inline static bool isObjectAntiCullingEnabled() {
-        return RtxOptions::AntiCulling::Object::enable() && !RtCamera::enableFreeCamera();
+        return anti_culling::active(Object::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
       }
 
       inline static bool isLightAntiCullingEnabled() {
-        return RtxOptions::AntiCulling::Light::enable() && !RtCamera::enableFreeCamera();
+        return anti_culling::active(Light::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
       }
     };
 
@@ -1163,7 +1181,9 @@ namespace dxvk {
         "Diffusion profile subsurface scattering: when a material's subsurface transmittance texture is its albedo "
         "texture, reads it the same way as the albedo. It skips the software gamma decode on sRGB textures (see "
         "rtx.linearizeSrgbTextures) and applies the material's albedo tint (remixapi_MaterialInfoOpaqueAlbedoTintEXT). "
-        "Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost.");
+        "Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost. "
+        "Thin-walled transmission of the energy-conserving BSDF reads a thin-opaque material's single-scattering "
+        "albedo texture the same way when it is the albedo texture.");
     };
 
     // Alpha Test/Blend Options
@@ -1233,7 +1253,6 @@ namespace dxvk {
 
     RTX_OPTION_ARGS("rtx", bool, useWhiteMaterialMode, false, "Override all objects' materials by white material",
                     args.environment = "RTX_USE_WHITE_MATERIAL_MODE");
-    RTX_OPTION("rtx", bool, useHighlightLegacyMode, false, "");
     RTX_OPTION("rtx", bool, linearizeSrgbTextures, true,
                "Detects opaque albedo and emissive textures that use an sRGB format and skips the path tracer's "
                "software gamma conversion for them, because the texture hardware already converts them on read. This "
@@ -1241,8 +1260,9 @@ namespace dxvk {
                "software conversion.\n"
                "Turn it off to always apply the software conversion, whatever the texture format.");
     RTX_OPTION("rtx", bool, enableSpecularMetal, true,
-               "For API materials that describe a specular/gloss roughness map (remixapi_MaterialInfoOpaqueSpecGlossEXT "
-               "with a non-zero metal strength), derives a per-pixel metalness from the map's red (specular) channel. "
+               "For materials that describe a specular/gloss roughness map with a non-zero metal strength (API materials "
+               "through remixapi_MaterialInfoOpaqueSpecGlossEXT, and USD materials through "
+               "inputs:specular_metal_strength), derives a per-pixel metalness from the map's red (specular) channel. "
                "Turn it off to keep such materials dielectric, using only the constant metalness. Roughness is "
                "unaffected.");
     RTX_OPTION("rtx", float, nativeMipBias, 0.0f,
@@ -1477,6 +1497,13 @@ namespace dxvk {
                     "rtx.opacityMicromap.enable. They have no effect until a consumer option such as "
                     "rtx.alphaBake.softwareOmmVisibility is on. [SoftOmm] log lines report them every 300 frames.",
                     args.minValue = 0, args.maxValue = 2);
+    RTX_OPTION("rtx.alphaBake", bool, softwareOmmAuto, false,
+               "On GPUs without VK_EXT_opacity_micromap, turns on software opacity micromaps together with the "
+               "consumers that reproduce the hardware micromap image: visibility rays "
+               "(rtx.alphaBake.softwareOmmVisibility) and the primary and PSR resolve skip "
+               "(rtx.alphaBake.softwareOmmResolveSkip). Does nothing on GPUs with the extension, unless "
+               "rtx.alphaBake.softwareOmmSimulateNoExtension is on. Needs rtx.opacityMicromap.enable. The other "
+               "software micromap options still add to it.");
     RTX_OPTION("rtx.alphaBake", bool, softwareOmmSimulateNoExtension, false,
                "Testing: treats VK_EXT_opacity_micromap as unsupported, as on a GPU without the extension. With "
                "rtx.alphaBake.softwareOmm = 1, software micromaps then take over. Takes effect after a restart.");
@@ -1682,7 +1709,7 @@ namespace dxvk {
       // If the option is changed to WaitingForImplicitSwapchain, just leave the computed state as it was.
     }
     RTX_OPTION_ARGS("rtx", EnableVsync, enableVsync, EnableVsync::WaitingForImplicitSwapchain, "Controls the game's V-Sync setting. Native game's V-Sync settings are ignored.", 
-                    args.flags = RtxOptionFlags::NoSave | RtxOptionFlags::UserSetting,
+                    args.flags = RtxOptionFlags::UserSetting,
                     args.onChangeCallback = &EnableVsyncOnChange);
 
     // Replacement options
@@ -1703,6 +1730,10 @@ namespace dxvk {
     RTX_OPTION("rtx", bool, enableReplacementInstancerMeshRendering, true,
                "Enables or disables rendering GeomPointInstancer meshes using an optimized path.\n"
                "Requires reloading replacement assets.");
+    RTX_OPTION("rtx", uint32_t, maxReplacementLightsPerInstancedDraw, 256,
+               "The most lights a mesh replacement places on one draw that the host GPU-instances through the Remix API. "
+               "Each placement of such a draw gets the replacement's lights. When there are more placements than this "
+               "allows, the placements nearest the camera get them. 0 lights every placement.");
     RTX_OPTION("rtx", uint, adaptiveResolutionReservedGPUMemoryGiB, 2,
                "The amount of GPU memory in gibibytes to reserve away from consideration for adaptive resolution replacement textures.\n"
                "This value should only be changed to reflect the estimated amount of memory Remix itself consumes on the GPU (aside from texture loading, mostly from rendering-related buffers) and should not be changed otherwise.\n"
@@ -1779,9 +1810,21 @@ namespace dxvk {
                  "When off, the export returns an error so the host uses its own path, and a repeated import keeps the "
                  "first image.");
       RTX_OPTION("rtx.hostImport", bool, enableMaterialAlbedoTint, true,
-                 "Applies the albedo tint an API material declares (remixapi_MaterialInfoOpaqueAlbedoTintEXT) to its "
-                 "albedo texture, so a host can share one untinted texture between differently tinted materials. "
+                 "Applies the albedo tint a material declares (remixapi_MaterialInfoOpaqueAlbedoTintEXT for API materials, "
+                 "inputs:albedo_tint for USD materials) to its albedo texture, so a host can share one untinted texture "
+                 "between differently tinted materials. "
                  "Materials without a tint are unaffected. Takes effect immediately.");
+      RTX_OPTION("rtx.hostImport", bool, enableMaterialDielectricSpecular, false,
+                 "Uses the dielectric reflectance an API material declares (remixapi_MaterialInfoDielectricSpecularEXT) as "
+                 "the F0 of its non-metal texels in place of the standard 0.04, scaled by the specular level of a "
+                 "specular/gloss map. For hosts whose content authors a specular level per material. Materials "
+                 "without the struct are unaffected. Takes effect immediately.");
+      RTX_OPTION("rtx.hostImport", bool, enableDielectricSpecularDirectOnly, false,
+                 "Honours REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY: a material's own dielectric F0 then lights its "
+                 "highlights from light sources only, and its reflections of the surroundings use at most the standard "
+                 "0.04. For content whose shading has light highlights but no reflections on such materials (for example "
+                 "materials without an environment map). Needs rtx.hostImport.enableMaterialDielectricSpecular. Takes "
+                 "effect immediately.");
       RTX_OPTION("rtx.hostImport", bool, shareGeometryAcrossMaterials, true,
                  "API instances with a per-instance material override (remixapi_InstanceInfoMaterialOverrideEXT) share "
                  "one geometry copy and one BLAS per mesh across materials, which saves memory and BLAS builds. "
@@ -2023,6 +2066,7 @@ namespace dxvk {
     static void resetUpscaler();
 
     // Replaces DLSS when it is selected but unsupported, with FSR, then XeSS, then TAA-U, whichever the device supports first.
+    // When FSR was picked here and then cannot start, replaces it with XeSS, then TAA-U. An FSR the user picked stays.
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
 
     static void Create() {
@@ -2128,13 +2172,20 @@ namespace dxvk {
     // Hardware opacity micromaps (built, bound to BLASes, micromap pipeline flags). False while software micromaps
     // replace them (rtx.alphaBake.softwareOmm).
     static bool getEnableOpacityMicromap() { return s_instance->opacityMicromap.enable() && s_instance->opacityMicromap.isSupported && !getEnableSoftwareOmm(); }
-    // Whether rtx.alphaBake.softwareOmm is in effect (1: the extension is missing, 2: forced).
-    static bool getEnableSoftwareOmm() {
-      if (!s_instance->opacityMicromap.enable()) {
-        return false;
-      }
-      const int mode = softwareOmm();
-      return mode == 2 || (mode == 1 && !s_instance->opacityMicromap.isSupported);
+    // Whether software micromaps are in effect (rtx.alphaBake.softwareOmm, rtx.alphaBake.softwareOmmAuto).
+    static bool getEnableSoftwareOmm() { return softOmmActive(getSoftwareOmmSettings()); }
+    static SoftOmmSettings getSoftwareOmmSettings() {
+      SoftOmmSettings settings;
+      settings.opacityMicromapEnabled = s_instance->opacityMicromap.enable();
+      settings.extensionSupported = s_instance->opacityMicromap.isSupported;
+      settings.mode = softwareOmm();
+      settings.autoEnable = softwareOmmAuto();
+      settings.visibility = softwareOmmVisibility();
+      settings.counters = softwareOmmCounters();
+      settings.resolveSkip = softwareOmmResolveSkip();
+      settings.resolveSkipIndirect = softwareOmmResolveSkipIndirect();
+      settings.traversal = softwareOmmTraversal();
+      return settings;
     }
 
     static bool getEnableAnyReplacements() { return enableReplacementAssets() && (enableReplacementLights() || enableReplacementMeshes() || enableReplacementMaterials()); }

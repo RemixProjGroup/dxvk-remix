@@ -99,7 +99,8 @@ struct VolumeArgs {
   uint resetHistory;
   // Translucent shadows for volumetrics.
   uint16_t enableTranslucentShadows;
-  uint16_t pad0;
+  // Fogs the emission of camera-ray hits by the volumetric transmittance in front of them.
+  uint16_t attenuateSurfaceEmission;
   uint pad1;
   // Gain on the froxel cache as surface consumers (particles, decals, PSR) read it through evalVolumetricConsumerNEE.
   float volumetricConsumerGain;

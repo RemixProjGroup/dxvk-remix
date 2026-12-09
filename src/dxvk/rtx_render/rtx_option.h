@@ -200,6 +200,8 @@ namespace dxvk {
     const char* getEnvironmentVariable() const { return m_environment; }
     OptionType getType() const { return m_type; }
     uint32_t getFlags() const { return m_flags.load(std::memory_order_relaxed); }
+    bool hasOnChangeCallback() const { return static_cast<bool>(m_onChangeCallback); }
+    const char* getTypeString() const;
 
     // Tags this option with the active RTX_OPTION_INVALIDATION_SCOPE's flags, if any. Call from
     // every accessor that reads the resolved value (getValue(), containsHash(), etc.) so scope
@@ -238,6 +240,26 @@ namespace dxvk {
     void readOption(const Config& options, const RtxOptionLayer* layer);
     bool loadFromEnvironmentVariable(const RtxOptionLayer* envLayer, std::string* outValue = nullptr);
     void disableLayerValue(const RtxOptionLayer* layer);
+
+    enum class LayerWriteResult {
+      Unchanged,  // The layer already held the value with this blend. Nothing was dirtied.
+      Written,
+      Blocked,    // The layer holds another writer's value with a strength at least as high.
+    };
+
+    // Writes value with its own blend strength and threshold into layer, for writers that do not know the option's
+    // C++ type (Remix Logic's option write components). value is clamped to the option's limits in place first.
+    // Several writers can share one layer. A stored value is the caller's own when it equals previous with strength
+    // previousStrength (what the caller last wrote; previous is null when it holds nothing). Any other stored value
+    // is another writer's, and it is kept while its strength is at least blendStrength.
+    // Only bool, int, float and vector options are supported. Takes the option update mutex.
+    LayerWriteResult writeLayerValue(GenericValue& value, float blendStrength, float blendThreshold,
+                                     const GenericValue* previous, float previousStrength,
+                                     const RtxOptionLayer* layer);
+
+    // Removes the layer's value only while it equals expected with strength expectedStrength, so a writer never
+    // removes another writer's value. Returns true when the value was removed. Takes the option update mutex.
+    bool removeLayerValueIfEqual(const GenericValue& expected, float expectedStrength, const RtxOptionLayer* layer);
     void updateLayerBlendStrength(const RtxOptionLayer& optionLayer);
     void moveLayerValue(const RtxOptionLayer* sourceLayer, const RtxOptionLayer* destLayer);
     void clearFromStrongerLayers(const RtxOptionLayer* targetLayer = nullptr,
@@ -304,8 +326,6 @@ namespace dxvk {
 
     // Returns pointer to value in layer, creating a new entry if not found
     std::pair<GenericValue*, bool> getOrCreateGenericValue(const RtxOptionLayer* layer);
-
-    const char* getTypeString() const;
 
     // Returns true if the weaker layers resolve to the same value that the layer contains.
     bool isLayerValueRedundant(const RtxOptionLayer* layer) const;
@@ -417,7 +437,7 @@ namespace dxvk {
     // Add a hash to a hash set option in a specific layer.
     // This layer will contribute this hash to the resolved set.
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
-    template<typename = std::enable_if_t<std::is_same_v<T, fast_unordered_set>>>
+    template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     void addHash(const XXH64_hash_t& value, const RtxOptionLayer* layer = nullptr) {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       
@@ -439,7 +459,7 @@ namespace dxvk {
     // Remove a hash from a hash set option in a specific layer.
     // This layer will exclude this hash from the resolved set, overriding lower priority layers.
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
-    template<typename = std::enable_if_t<std::is_same_v<T, fast_unordered_set>>>
+    template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     void removeHash(const XXH64_hash_t& value, const RtxOptionLayer* layer = nullptr) {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       
@@ -461,7 +481,7 @@ namespace dxvk {
     // Clear any opinion about a hash from a specific layer.
     // The hash will be neither added nor removed by this layer.
     // If layer is nullptr, uses the current target layer from RtxOptionLayerTarget.
-    template<typename = std::enable_if_t<std::is_same_v<T, fast_unordered_set>>>
+    template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     void clearHash(const XXH64_hash_t& value, const RtxOptionLayer* layer = nullptr) {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       
@@ -486,7 +506,7 @@ namespace dxvk {
       markDirty();
     }
 
-    template<typename = std::enable_if_t<std::is_same_v<T, fast_unordered_set>>>
+    template<typename U = T, typename = std::enable_if_t<std::is_same_v<U, fast_unordered_set>>>
     bool containsHash(const XXH64_hash_t& value) const {
       tagInvalidationScope();
       return m_resolvedValue.hashSet->count(value) > 0;
@@ -548,7 +568,7 @@ namespace dxvk {
       return OptionType::Int;
     }
 
-    template<typename = std::enable_if_t<isClampable()>>
+    template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     void setMinValue(const T& v) {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       
@@ -558,13 +578,13 @@ namespace dxvk {
       }
     }
 
-    template<typename = std::enable_if_t<isClampable()>>
+    template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     std::optional<T> getMinValue() const {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       return getMinMaxValueHelper(minValue);
     }
 
-    template<typename = std::enable_if_t<isClampable()>>
+    template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     void setMaxValue(const T& v) {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       bool changed = setMinMaxValueHelper(v, maxValue);
@@ -573,7 +593,7 @@ namespace dxvk {
       }
     }
 
-    template<typename = std::enable_if_t<isClampable()>>
+    template<typename U = T, typename = std::enable_if_t<RtxOption<U>::isClampable()>>
     std::optional<T> getMaxValue() const {
       std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
       return getMinMaxValueHelper(maxValue);
@@ -582,11 +602,11 @@ namespace dxvk {
   private:
     // Prevent `new RtxOption` from being used.  Use the RTX_OPTION macro to create RtxOptions.
     static void* operator new(size_t size) = delete;
-    static void operator delete(void* ptr) = delete;
+    static void operator delete(void* ptr) { ::operator delete(ptr); }
 
     // Prevent `new RtxOption[N]` from being used.  Use the RTX_OPTION macro to create RtxOptions.
     static void* operator new[](size_t size) = delete;
-    static void operator delete[](void* ptr) = delete;
+    static void operator delete[](void* ptr) { ::operator delete[](ptr); }
 
     // Delete copy constructor and assignment operator to prevent accidental copying of RtxOption objects
     RtxOption(const RtxOption&) = delete;

@@ -20,13 +20,22 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 
+#include "d3d9_indexbuffer.h"
+#include "d3d9_texture.h"
+#include "d3d9_vertexbuffer.h"
 #include "log/log.h"
 #include "util_bridgecommand.h"
 #include "util_devicecommand.h"
 #include "util_remixapi.h"
+#include "util_sharedheap.h"
+#include "../../../src/util/util_remix_api_discovery.h"
 #include "../../../src/util/util_remix_api_version.h"
 
 using namespace remixapi::util;
@@ -37,6 +46,9 @@ namespace {
 
 uint64_t g_appRemixApiVersion = 0;
 
+// Chained structs that this client dropped instead of forwarding (remixapi_TakeIgnoredStructs).
+remixapi_discovery::IgnoredStructLog g_ignoredStructs;
+
 bool isRemixApiVersionCompatible(uint64_t appVersion) {
   constexpr uint64_t kCompiledVersion = REMIXAPI_VERSION_MAKE(
     REMIXAPI_VERSION_MAJOR,
@@ -45,6 +57,45 @@ bool isRemixApiVersionCompatible(uint64_t appVersion) {
 
   return remixapi_version::isClientVersionCompatible(appVersion, kCompiledVersion);
 }
+
+// Logs that a pNext chain was cut at remixapi_discovery::kMaxChainLength, naming the walk in the message.
+// Each walk passes its own flag, so it logs only the first chain it cuts.
+void warnChainTooLong(std::atomic<bool>& warned, const char* walk) {
+  if (!warned.exchange(true, std::memory_order_relaxed)) {
+    Logger::warn(std::string("[") + walk + "] A pNext chain is longer than " +
+                 std::to_string(remixapi_discovery::kMaxChainLength) +
+                 " structs or is cyclic. The structs past that are not sent.");
+  }
+}
+
+// The v-next calls, and the structs that they and DrawInstance forward from 1.5 on, are carried only for clients of
+// version 1.5 or later, so older clients keep their null slots and their wire format.
+constexpr uint64_t kVNextBridgeVersion = REMIXAPI_VERSION_MAKE(1, 5, 0);
+
+bool carriesVNext() {
+  return g_appRemixApiVersion >= kVNextBridgeVersion;
+}
+
+// Material descriptions, instance tints and texture formats are carried only for clients of version 1.6 or later.
+bool carriesMaterials() {
+  return g_appRemixApiVersion >= remixapi_discovery::kBridgeMaterialVersion;
+}
+
+// A buffer id that this client named. Only the client's checks read it: the server keeps the buffer itself.
+struct ClientBuffer {
+  uint64_t size = 0;
+  // The memory CreateHostBuffer hands the host. BufferWritten copies its ranges to the server.
+  std::unique_ptr<uint8_t[]> hostMemory;
+};
+
+// Guards g_buffers, g_conventionsSent and g_vnextContentSent, and keeps a host buffer's memory alive while
+// BufferWritten copies it.
+std::mutex g_vnextMutex;
+std::unordered_map<uint64_t, ClientBuffer> g_buffers;
+// SetSceneConventions was sent, or v-next content that fixes the conventions was. A later SetSceneConventions returns
+// ALREADY_EXISTS, as it does in the runtime.
+bool g_conventionsSent = false;
+bool g_vnextContentSent = false;
 
 }
 
@@ -99,6 +150,139 @@ auto serializeAndSend(ClientMessage& msg, const SerializableT& serializable) {
   }
 }
 
+// A 64-bit value crosses as two words, the low one first.
+inline void sendU64(ClientMessage& msg, uint64_t value) {
+  msg.send_many(static_cast<uint32_t>(value & 0xFFFFFFFFull), static_cast<uint32_t>(value >> 32));
+}
+
+namespace {
+
+// Returns true when a chained struct is forwarded on the function: a struct the bridge forwards for this client, and
+// for a flat struct one whose body has a size the bridge accepts.
+bool chainedStructForwarded(uint32_t function, const void* pStruct) {
+  const remixapi_StructType sType = getSType(pStruct);
+  if (!remixapi_discovery::bridgeForwardsStructForVersion(function, sType, g_appRemixApiVersion)) {
+    return false;
+  }
+  if (remixapi_discovery::isFlatStruct(sType)) {
+    const auto* pFlat = static_cast<const remixapi_discovery::FlatHeader*>(pStruct);
+    return pFlat->bodySize >= 2 * sizeof(uint32_t) && pFlat->bodySize <= remixapi_discovery::kMaxFlatBodySize;
+  }
+  return true;
+}
+
+// Calls onStruct for each struct chained from pNext, in order, as remixapi_discovery::forEachChained walks a chain.
+template<typename Fn>
+void forEachChainedStruct(const void* pNext, Fn&& onStruct) {
+  const void* pStruct = pNext;
+  for (uint32_t i = 0; pStruct != nullptr && i < remixapi_discovery::kMaxChainLength; ++i) {
+    if (getSType(pStruct) == REMIXAPI_STRUCT_TYPE_NONE) {
+      break;
+    }
+    onStruct(pStruct);
+    pStruct = getPNext(pStruct);
+  }
+}
+
+// Checks the chain of a v-next call before anything is sent.
+// Returns false when strict is set and a chained struct is not forwarded. Otherwise counts each struct that is not
+// forwarded as dropped by the bridge and returns true.
+bool checkVNextChain(uint32_t function, const void* pNext, bool strict) {
+  bool allForwarded = true;
+  forEachChainedStruct(pNext, [&](const void* pStruct) {
+    allForwarded &= chainedStructForwarded(function, pStruct);
+  });
+  if (allForwarded) {
+    return true;
+  }
+  if (strict) {
+    return false;
+  }
+  forEachChainedStruct(pNext, [&](const void* pStruct) {
+    if (!chainedStructForwarded(function, pStruct)) {
+      g_ignoredStructs.note(function, getSType(pStruct), true);
+    }
+  });
+  return true;
+}
+
+// Sends a flat struct after the Bool that announces it: its sType, then its body.
+void sendFlatStruct(ClientMessage& c, const void* pStruct) {
+  const auto* pFlat = static_cast<const remixapi_discovery::FlatHeader*>(pStruct);
+  send(c, Bool::True);
+  c.send_data(static_cast<uint32_t>(pFlat->sType));
+  c.send_data(pFlat->bodySize, &pFlat->bodySize);
+}
+
+// Sends a remixapi_AssetKeyEXT after the Bool that announces it: the key, the aliases and the asset name.
+void sendAssetKey(ClientMessage& c, const remixapi_AssetKeyEXT& key) {
+  send(c, Bool::True);
+  c.send_data(static_cast<uint32_t>(key.sType));
+  sendU64(c, key.key);
+  const uint32_t aliasCount = key.aliases_values != nullptr ? key.aliases_count : 0;
+  c.send_data(aliasCount);
+  c.send_data(aliasCount * static_cast<uint32_t>(sizeof(uint64_t)), aliasCount != 0 ? key.aliases_values : nullptr);
+  if (key.assetName != nullptr) {
+    c.send_data(static_cast<uint32_t>(strlen(key.assetName)) + 1, key.assetName);
+  } else {
+    c.send_data(0, nullptr);
+  }
+}
+
+// The most bytes of bones that one remixapi_InstanceInfoBonePaletteEXT sends. A larger palette crosses without bones.
+constexpr uint64_t kMaxBonePaletteBytes = 1ull << 24;
+
+// Sends an instance extension that the bridge forwards on DrawInstance or DescribeInstances, after the Bool that
+// announces it.
+void sendInstanceExtension(ClientMessage& c, const void* pStruct) {
+  switch (getSType(pStruct)) {
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
+      send(c, Bool::True);
+      serializeAndSend<serialize::InstanceInfoObjectPicking>(c, *static_cast<const remixapi_InstanceInfoObjectPickingEXT*>(pStruct));
+      break;
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT:
+      send(c, Bool::True);
+      serializeAndSend<serialize::InstanceInfoBlend>(c, *static_cast<const remixapi_InstanceInfoBlendEXT*>(pStruct));
+      break;
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
+      send(c, Bool::True);
+      serializeAndSend<serialize::InstanceInfoTransforms>(c, *static_cast<const remixapi_InstanceInfoBoneTransformsEXT*>(pStruct));
+      break;
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
+      send(c, Bool::True);
+      serializeAndSend<serialize::InstanceInfoParticleSystem>(c, *static_cast<const remixapi_InstanceInfoParticleSystemEXT*>(pStruct));
+      break;
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
+    {
+      // The fields as words, then the bones' bytes.
+      const auto& palette = *static_cast<const remixapi_InstanceInfoBonePaletteEXT*>(pStruct);
+      const uint64_t bytes = uint64_t(palette.boneCount) * palette.stride;
+      const bool sendBones = palette.data != nullptr && bytes != 0 && bytes <= kMaxBonePaletteBytes;
+      send(c, Bool::True);
+      c.send_data(static_cast<uint32_t>(palette.sType));
+      c.send_many(palette.boneCount, palette.stride, palette.layout, palette.firstBone);
+      c.send_data(sendBones ? static_cast<uint32_t>(bytes) : 0, sendBones ? palette.data : nullptr);
+      break;
+    }
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT:
+    {
+      // The bridge's own material handle, which the server maps to the runtime's.
+      const auto& materialOverride = *static_cast<const remixapi_InstanceInfoMaterialOverrideEXT*>(pStruct);
+      send(c, Bool::True);
+      c.send_data(static_cast<uint32_t>(materialOverride.sType));
+      c.send_data(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(materialOverride.material)));
+      break;
+    }
+    default:
+      if (remixapi_discovery::isFlatStruct(getSType(pStruct))) {
+        sendFlatStruct(c, pStruct);
+      }
+      break;
+  }
+}
+
+}
+
 
 remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
   const remixapi_MaterialInfo* info,
@@ -119,7 +303,13 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
     // send(c, Bool::True); -> CONTINUE
     // send(c, Bool::False); -> STOP
     const void* infoItr = info;
+    uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_CreateMaterial");
+        break;
+      }
       infoItr = pNext;
       switch (getSType(pNext)) {
         case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT:
@@ -163,9 +353,23 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
           serializeAndSend<serialize::MaterialInfoPortal>(c, *pPortalMat);
           break;
         }
+        case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
+        {
+          auto* pSkyLitParticle = static_cast<const remixapi_MaterialInfoOpaqueSkyLitParticleEXT* const>(infoItr);
+          send(c, Bool::True);
+          serializeAndSend<serialize::MaterialInfoOpaqueSkyLitParticle>(c, *pSkyLitParticle);
+          break;
+        }
         default:
         {
+          // Flat structs (remixapi_MaterialInfoMappingEXT among them) cross as their bytes for clients of 1.6 or later.
+          if (remixapi_discovery::isFlatStruct(getSType(pNext)) &&
+              chainedStructForwarded(REMIXAPI_FUNCTION_CREATE_MATERIAL, pNext)) {
+            sendFlatStruct(c, pNext);
+            break;
+          }
           Logger::warn("[remixapi_CreateMaterial] Unknown sType. Skipping.");
+          g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_MATERIAL, getSType(pNext), true);
           break;
         }
       }
@@ -206,6 +410,26 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
 
+  // The texture command carries remixapi_TextureInfoHostImportEXT as three words, all zero without it, for clients of
+  // 1.6 or later. Other extension structs are dropped.
+  const remixapi_TextureInfoHostImportEXT* hostImport = nullptr;
+  {
+    const void* pStruct = info->pNext;
+    for (uint32_t i = 0; pStruct != nullptr && i < remixapi_discovery::kMaxChainLength; ++i) {
+      const remixapi_StructType sType = getSType(pStruct);
+      if (sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+      if (hostImport == nullptr && sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT &&
+          remixapi_discovery::bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, g_appRemixApiVersion)) {
+        hostImport = static_cast<const remixapi_TextureInfoHostImportEXT*>(pStruct);
+      } else {
+        g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, true);
+      }
+      pStruct = getPNext(pStruct);
+    }
+  }
+
   TextureHandle newHandle;
   {
     // Plain words, exactly as the server PULLs them (sv/main.cpp RemixApi_CreateTexture). send(c, x) would write each
@@ -215,6 +439,9 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
     c.send_many(static_cast<uint32_t>(info->hash & 0xFFFFFFFFull), static_cast<uint32_t>(info->hash >> 32));
     c.send_many(info->width, info->height, info->depth, info->mipLevels,
                 static_cast<uint32_t>(info->format), static_cast<uint32_t>(info->dataSize));
+    c.send_many(hostImport != nullptr ? hostImport->encoding : 0u,
+                hostImport != nullptr ? hostImport->vkFormat : 0u,
+                hostImport != nullptr ? hostImport->flags : 0u);
     c.send_data(static_cast<uint32_t>(info->dataSize), info->data);
     sendHandle(c, newHandle);
   }
@@ -250,11 +477,18 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
     serializeAndSend<serialize::MeshInfo>(c, *info);
 
     const void* infoItr = info;
+    uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_CreateMesh");
+        break;
+      }
       switch (getSType(pNext)) {
         default:
         {
           Logger::warn("[remixapi_CreateMesh] Unknown sType. Skipping.");
+          g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_MESH, getSType(pNext), true);
           break;
         }
       }
@@ -293,43 +527,22 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
     // is done reading.
     // send(c, Bool::True); -> CONTINUE
     // send(c, Bool::False); -> STOP
+    // Clients of version 1.5 or later also get their bone palettes and material overrides forwarded, and clients of
+    // 1.6 or later their flat structs (remixapi_InstanceTintEXT among them).
     const void* infoItr = info;
+    uint32_t walked = 0;
     while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_DrawInstance");
+        break;
+      }
       infoItr = pNext;
-      switch (getSType(pNext)) {
-        case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
-        {
-          auto* pObjectPicking = static_cast<const remixapi_InstanceInfoObjectPickingEXT* const>(infoItr);
-          send(c, Bool::True);
-          serializeAndSend<serialize::InstanceInfoObjectPicking>(c, *pObjectPicking);
-          break;
-        }
-        case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT:
-        {
-          auto* pBlend = static_cast<const remixapi_InstanceInfoBlendEXT* const>(infoItr);
-          send(c, Bool::True);
-          serializeAndSend<serialize::InstanceInfoBlend>(c, *pBlend);
-          break;
-        }
-        case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
-        {
-          auto* pXforms = static_cast<const remixapi_InstanceInfoBoneTransformsEXT* const>(infoItr);
-          send(c, Bool::True);
-          serializeAndSend<serialize::InstanceInfoTransforms>(c, *pXforms);
-          break;
-        }
-        case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
-        {
-          auto* pParticle = static_cast<const remixapi_InstanceInfoParticleSystemEXT* const>(infoItr);
-          send(c, Bool::True);
-          serializeAndSend<serialize::InstanceInfoParticleSystem>(c, *pParticle);
-          break;
-        }
-        default:
-        {
-          Logger::warn("[remixapi_DrawInstance] Unknown sType. Skipping.");
-          break;
-        }
+      if (chainedStructForwarded(REMIXAPI_FUNCTION_DRAW_INSTANCE, pNext)) {
+        sendInstanceExtension(c, pNext);
+      } else {
+        Logger::warn("[remixapi_DrawInstance] Unknown sType. Skipping.");
+        g_ignoredStructs.note(REMIXAPI_FUNCTION_DRAW_INSTANCE, getSType(pNext), true);
       }
     }
     send(c, Bool::False);
@@ -338,8 +551,9 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceIn
 }
 
 // Sends a light description as CreateLight and UpdateLightDefinition take it: the LightInfo, then each forwarded
-// extension after a true Bool, then a false Bool. caller names the API function in the log.
-static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, const char* caller) {
+// extension after a true Bool, then a false Bool. caller names the API function in the log, and function
+// (REMIXAPI_FUNCTION_*) is the one an unknown extension is noted for.
+static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, const char* caller, uint32_t function) {
   serializeAndSend<serialize::LightInfo>(c, info);
   
   // For each valid pNext, we will send a true-valued bool to indicate that
@@ -348,7 +562,13 @@ static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, cons
   // send(c, Bool::True); -> CONTINUE
   // send(c, Bool::False); -> STOP
   const void* infoItr = &info;
+  uint32_t walked = 0;
   while (auto* const pNext = getPNext(infoItr)) {
+    if (walked++ == remixapi_discovery::kMaxChainLength) {
+      static std::atomic<bool> s_warned { false };
+      warnChainTooLong(s_warned, "remixapi_Light");
+      break;
+    }
     infoItr = pNext;
     switch (getSType(infoItr)) {
       case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT:
@@ -403,6 +623,7 @@ static void sendLightInfo(ClientMessage& c, const remixapi_LightInfo& info, cons
       default:
       {
         Logger::warn(std::string("[") + caller + "] Unknown sType. Skipping.");
+        g_ignoredStructs.note(function, getSType(infoItr), true);
         break;
       }
     }
@@ -421,7 +642,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateLight(
   {
     ClientMessage c(Commands::RemixApi_CreateLight);
 
-    sendLightInfo(c, *info, "remixapi_CreateLight");
+    sendLightInfo(c, *info, "remixapi_CreateLight", REMIXAPI_FUNCTION_CREATE_LIGHT);
     sendHandle(c, newHandle);
   }
 
@@ -467,6 +688,468 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, con
     send(c, value);
   }
   return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+// The server runs the runtime of the same build, so the client answers from its own tables without a round trip.
+remixapi_ErrorCode REMIXAPI_CALL bridge_QueryStructSupport(
+  uint32_t            function,
+  remixapi_StructType sType,
+  uint32_t*           out_revision) {
+  static_assert(std::is_same_v<decltype(&bridge_QueryStructSupport), PFN_remixapi_QueryStructSupport>);
+  if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_revision = remixapi_discovery::bridgeStructRevisionForVersion(function, sType, g_appRemixApiVersion);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_TakeIgnoredStructs(
+  remixapi_IgnoredStruct* out_entries,
+  uint32_t                capacity,
+  uint32_t*               out_count) {
+  static_assert(std::is_same_v<decltype(&bridge_TakeIgnoredStructs), PFN_remixapi_TakeIgnoredStructs>);
+  if (!out_count) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_count = g_ignoredStructs.take(out_entries, capacity);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+// The server runtime's table is compiled in (remixapi_discovery::formatSupported). A client before 1.5 has no
+// CreateMeshFromBuffers through the bridge, so no format is supported for it. REMIXAPI_FORMAT_USE_TEXTURE is known to
+// clients of 1.6 or later, which get remixapi_TextureInfoHostImportEXT through the bridge. Unknown uses fail as in the
+// runtime.
+remixapi_ErrorCode REMIXAPI_CALL bridge_QueryFormatSupport(
+  uint32_t       use,
+  uint32_t       format,
+  remixapi_Bool* out_supported) {
+  static_assert(std::is_same_v<decltype(&bridge_QueryFormatSupport), PFN_remixapi_QueryFormatSupport>);
+  if (!out_supported || !remixapi_discovery::isKnownFormatUse(use, carriesMaterials())) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_supported = carriesVNext() && remixapi_discovery::formatSupported(use, format) ? 1 : 0;
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+// ---- v-next calls (docs/RemixApi.md, "v-next through the bridge") ----
+// The client checks what it can and returns without waiting, so a failure that only the runtime finds shows only in
+// the server's log. Buffer ids are checked here, since the client knows which ones it named.
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_CreateBufferFromData(
+  const void*       data,
+  uint64_t          size,
+  remixapi_BufferId id,
+  uint32_t          flags) {
+  static_assert(std::is_same_v<decltype(&bridge_CreateBufferFromData), PFN_remixapi_CreateBufferFromData>);
+  if (!data || size == 0 || size > UINT32_MAX || id == 0 || (flags & ~REMIXAPI_BUFFER_FLAG_IMMUTABLE) != 0) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  std::lock_guard<std::mutex> lock { g_vnextMutex };
+  ClientBuffer named;
+  named.size = size;
+  if (!g_buffers.emplace(id, std::move(named)).second) {
+    return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+  }
+  // The bytes cross through the data channel, streamed when they are larger than one of its items.
+  ClientMessage c(Commands::RemixApi_CreateBufferFromData);
+  sendU64(c, id);
+  c.send_many(flags, static_cast<uint32_t>(size));
+  c.send_data(static_cast<uint32_t>(size), data);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_ImportD3D9Buffer(
+  void*             d3d9Buffer,
+  remixapi_BufferId id,
+  uint32_t          flags) {
+  static_assert(std::is_same_v<decltype(&bridge_ImportD3D9Buffer), PFN_remixapi_ImportD3D9Buffer>);
+  constexpr uint32_t kBothFlags = REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES;
+  if (!d3d9Buffer || id == 0 || (flags & ~kBothFlags) != 0 || (flags & kBothFlags) == kBothFlags) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // The object must be a buffer of the bridge's device. Its interface starts with the IDirect3DResource9 one, so
+  // GetType tells which kind it is, and only the object's id crosses to the server.
+  auto* const pResource = static_cast<IDirect3DResource9*>(d3d9Buffer);
+  uintptr_t objectId = 0;
+  uint64_t size = 0;
+  switch (pResource->GetType()) {
+    case D3DRTYPE_VERTEXBUFFER:
+    {
+      auto* const pBuffer = static_cast<Direct3DVertexBuffer9_LSS*>(static_cast<IDirect3DVertexBuffer9*>(pResource));
+      objectId = pBuffer->getId();
+      size = pBuffer->getDesc().Size;
+      break;
+    }
+    case D3DRTYPE_INDEXBUFFER:
+    {
+      auto* const pBuffer = static_cast<Direct3DIndexBuffer9_LSS*>(static_cast<IDirect3DIndexBuffer9*>(pResource));
+      objectId = pBuffer->getId();
+      size = pBuffer->getDesc().Size;
+      break;
+    }
+    default:
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  std::lock_guard<std::mutex> lock { g_vnextMutex };
+  ClientBuffer named;
+  named.size = size;
+  if (!g_buffers.emplace(id, std::move(named)).second) {
+    return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+  }
+  ClientMessage c(Commands::RemixApi_ImportD3D9Buffer, objectId);
+  sendU64(c, id);
+  c.send_data(flags);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_ReleaseBuffer(remixapi_BufferId id) {
+  static_assert(std::is_same_v<decltype(&bridge_ReleaseBuffer), PFN_remixapi_ReleaseBuffer>);
+  std::lock_guard<std::mutex> lock { g_vnextMutex };
+  if (g_buffers.erase(id) == 0) {
+    return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+  }
+  ClientMessage c(Commands::RemixApi_ReleaseBuffer);
+  sendU64(c, id);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_CreateHostBuffer(
+  uint64_t          size,
+  remixapi_BufferId id,
+  uint32_t          flags,
+  void**            out_mapped) {
+  static_assert(std::is_same_v<decltype(&bridge_CreateHostBuffer), PFN_remixapi_CreateHostBuffer>);
+  if (!out_mapped || size == 0 || size > UINT32_MAX || id == 0 || flags != 0) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_mapped = nullptr;
+  // The host writes memory of its own process, which starts zeroed as the runtime's buffer does. BufferWritten copies
+  // the ranges it names.
+  ClientBuffer named;
+  named.size = size;
+  try {
+    named.hostMemory = std::make_unique<uint8_t[]>(static_cast<size_t>(size));
+  } catch (const std::bad_alloc&) {
+    return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+  }
+  void* const pMapped = named.hostMemory.get();
+  std::lock_guard<std::mutex> lock { g_vnextMutex };
+  if (!g_buffers.emplace(id, std::move(named)).second) {
+    return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
+  }
+  ClientMessage c(Commands::RemixApi_CreateHostBuffer);
+  sendU64(c, id);
+  c.send_many(static_cast<uint32_t>(size), flags);
+  *out_mapped = pMapped;
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_BufferWritten(
+  remixapi_BufferId id,
+  uint64_t          offset,
+  uint64_t          size) {
+  static_assert(std::is_same_v<decltype(&bridge_BufferWritten), PFN_remixapi_BufferWritten>);
+  // The lock keeps the memory alive while it is copied, against a ReleaseBuffer on another thread.
+  std::lock_guard<std::mutex> lock { g_vnextMutex };
+  const auto found = g_buffers.find(id);
+  if (found == g_buffers.end()) {
+    return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+  }
+  const ClientBuffer& buffer = found->second;
+  if (buffer.hostMemory == nullptr || offset > buffer.size) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const uint64_t bytes = size != 0 ? size : buffer.size - offset;
+  if (bytes == 0 || bytes > buffer.size - offset) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // The range is copied here, so the host may write the memory again on return, as without the bridge: into a block of
+  // the shared heap that the server reads, or into the data channel when the heap is off or full.
+  const uint8_t* const pRange = buffer.hostMemory.get() + offset;
+  SharedHeap::AllocId snapshot = SharedHeap::kInvalidId;
+  if (GlobalOptions::getUseSharedHeap()) {
+    snapshot = SharedHeap::allocate(static_cast<size_t>(bytes));
+    if (snapshot != SharedHeap::kInvalidId) {
+      memcpy(SharedHeap::getBuf(snapshot), pRange, static_cast<size_t>(bytes));
+    }
+  }
+  {
+    ClientMessage c(Commands::RemixApi_BufferWritten);
+    sendU64(c, id);
+    c.send_many(static_cast<uint32_t>(offset), static_cast<uint32_t>(bytes));
+    if (snapshot != SharedHeap::kInvalidId) {
+      c.send_many(1u, snapshot);
+    } else {
+      c.send_data(0u);
+      c.send_data(static_cast<uint32_t>(bytes), pRange);
+    }
+  }
+  if (snapshot != SharedHeap::kInvalidId) {
+    // The server frees the block in command order, after it has read it.
+    SharedHeap::deallocate(snapshot);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_CreateMeshFromBuffers(
+  const remixapi_MeshDescInfo* info,
+  remixapi_MeshHandle*         out_handle) {
+  static_assert(std::is_same_v<decltype(&bridge_CreateMeshFromBuffers), PFN_remixapi_CreateMeshFromBuffers>);
+  if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO || info->hash == 0 ||
+      !info->streams_values || info->streams_count == 0 || !info->attributes_values || info->attributes_count == 0 ||
+      !info->submeshes_values || info->submeshes_count == 0) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  if (!checkVNextChain(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, info->pNext,
+                       (info->flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0)) {
+    return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+  }
+  {
+    std::lock_guard<std::mutex> lock { g_vnextMutex };
+    g_vnextContentSent = true;
+  }
+  MeshHandle newHandle;
+  {
+    // The description, then each forwarded extension after a true Bool, then a false Bool and the bridge's handle.
+    // Submesh materials cross as the bridge's own handles, which the server maps to the runtime's.
+    ClientMessage c(Commands::RemixApi_CreateMeshFromBuffers);
+    serializeAndSend<serialize::MeshDescInfo>(c, *info);
+    forEachChainedStruct(info->pNext, [&](const void* pStruct) {
+      if (!chainedStructForwarded(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, pStruct)) {
+        return;
+      }
+      if (getSType(pStruct) == REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) {
+        sendAssetKey(c, *static_cast<const remixapi_AssetKeyEXT*>(pStruct));
+      } else {
+        sendFlatStruct(c, pStruct);
+      }
+    });
+    send(c, Bool::False);
+    sendHandle(c, newHandle);
+  }
+  *out_handle = newHandle;
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_UpdateMeshFromBuffers(
+  remixapi_MeshHandle            mesh,
+  const remixapi_MeshUpdateInfo* info) {
+  static_assert(std::is_same_v<decltype(&bridge_UpdateMeshFromBuffers), PFN_remixapi_UpdateMeshFromBuffers>);
+  if (!mesh || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO ||
+      (info->flags & ~REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  MeshHandle meshHandle(mesh);
+  if (!meshHandle.isValid()) {
+    return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
+  }
+  if (!checkVNextChain(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, info->pNext,
+                       (info->flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0)) {
+    return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+  }
+  ClientMessage c(Commands::RemixApi_UpdateMeshFromBuffers);
+  sendHandle(c, meshHandle);
+  serializeAndSend<serialize::MeshUpdateInfo>(c, *info);
+  forEachChainedStruct(info->pNext, [&](const void* pStruct) {
+    if (chainedStructForwarded(REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS, pStruct)) {
+      sendFlatStruct(c, pStruct);
+    }
+  });
+  send(c, Bool::False);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_SetSceneConventions(const remixapi_SceneConventionsInfo* info) {
+  static_assert(std::is_same_v<decltype(&bridge_SetSceneConventions), PFN_remixapi_SetSceneConventions>);
+  constexpr uint32_t kKnownFlags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD | REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW |
+                                   REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+  if (!info || info->sType != REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO || (info->flags & ~kKnownFlags) != 0 ||
+      info->matrixLayout > REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4 || info->uvOrigin > REMIXAPI_UV_ORIGIN_BOTTOM_LEFT) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const bool convertWorld = (info->flags & REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD) != 0;
+  if (convertWorld && (!std::isfinite(info->unitsPerMeter) || info->unitsPerMeter < 0.f)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  if (!checkVNextChain(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, info->pNext,
+                       (info->flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0)) {
+    return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+  }
+  std::lock_guard<std::mutex> lock { g_vnextMutex };
+  if (g_conventionsSent || g_vnextContentSent) {
+    return REMIXAPI_ERROR_CODE_ALREADY_EXISTS;
+  }
+  g_conventionsSent = true;
+  ClientMessage c(Commands::RemixApi_SetSceneConventions);
+  serializeAndSend<serialize::SceneConventionsInfo>(c, *info);
+  forEachChainedStruct(info->pNext, [&](const void* pStruct) {
+    if (chainedStructForwarded(REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS, pStruct)) {
+      sendFlatStruct(c, pStruct);
+    }
+  });
+  send(c, Bool::False);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_DescribeInstances(
+  const remixapi_InstanceDescInfo* infos,
+  uint32_t                         count) {
+  static_assert(std::is_same_v<decltype(&bridge_DescribeInstances), PFN_remixapi_DescribeInstances>);
+  if (count == 0) {
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+  if (!infos) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // Nothing is sent unless every description passes the client's checks, as the runtime describes all or nothing.
+  for (uint32_t i = 0; i < count; ++i) {
+    if (infos[i].sType != REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO || infos[i].id == 0 || !infos[i].mesh) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+  }
+  for (uint32_t i = 0; i < count; ++i) {
+    if (!checkVNextChain(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, infos[i].pNext,
+                         (infos[i].flags & REMIXAPI_VNEXT_FLAG_STRICT_CHAIN) != 0)) {
+      return REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT;
+    }
+  }
+  {
+    std::lock_guard<std::mutex> lock { g_vnextMutex };
+    g_vnextContentSent = true;
+  }
+  // The count, then each description with its forwarded extensions, each list ended by a false Bool.
+  ClientMessage c(Commands::RemixApi_DescribeInstances);
+  c.send_data(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    serializeAndSend<serialize::InstanceDescInfo>(c, infos[i]);
+    forEachChainedStruct(infos[i].pNext, [&](const void* pStruct) {
+      if (chainedStructForwarded(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, pStruct)) {
+        sendInstanceExtension(c, pStruct);
+      }
+    });
+    send(c, Bool::False);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_UpdateInstances(
+  const remixapi_InstanceUpdate* updates,
+  uint32_t                       count) {
+  static_assert(std::is_same_v<decltype(&bridge_UpdateInstances), PFN_remixapi_UpdateInstances>);
+  if (count == 0) {
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+  if (!updates) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  constexpr uint32_t kKnownFlags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM | REMIXAPI_INSTANCE_UPDATE_VISIBILITY |
+                                   REMIXAPI_INSTANCE_UPDATE_MATERIAL | REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM |
+                                   REMIXAPI_INSTANCE_UPDATE_CATEGORIES | REMIXAPI_INSTANCE_UPDATE_STREAM;
+  // The tint bit was reserved before 1.6, as in the runtime.
+  const uint32_t knownFlags = kKnownFlags | (carriesMaterials() ? REMIXAPI_INSTANCE_UPDATE_TINT : 0u);
+  for (uint32_t i = 0; i < count; ++i) {
+    if (updates[i].id == 0 || (updates[i].flags & ~knownFlags) != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    if ((updates[i].flags & REMIXAPI_INSTANCE_UPDATE_TINT) != 0 &&
+        !(std::isfinite(updates[i].tint[0]) && std::isfinite(updates[i].tint[1]) &&
+          std::isfinite(updates[i].tint[2]) && std::isfinite(updates[i].tint[3]))) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+  }
+  // The count, then one item that holds the serialized updates one after another. Materials cross as the bridge's
+  // own handles, which the server maps to the runtime's.
+  ClientMessage c(Commands::RemixApi_UpdateInstances);
+  c.send_data(count);
+  const uint32_t itemSize = serialize::InstanceUpdate::s_kSize;
+  if (uint8_t* const pBlob = c.begin_data_blob(size_t(itemSize) * count)) {
+    for (uint32_t i = 0; i < count; ++i) {
+      const serialize::InstanceUpdate update(updates[i]);
+      update.serialize(pBlob + size_t(itemSize) * i);
+    }
+    c.end_data_blob();
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_DestroyInstances(
+  const uint64_t* ids,
+  uint32_t        count) {
+  static_assert(std::is_same_v<decltype(&bridge_DestroyInstances), PFN_remixapi_DestroyInstances>);
+  if (count == 0) {
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+  if (!ids) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  ClientMessage c(Commands::RemixApi_DestroyInstances);
+  c.send_data(count);
+  c.send_data(count * static_cast<uint32_t>(sizeof(uint64_t)), ids);
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_ImportD3D9TextureVNext(
+  void*                   d3d9Texture,
+  uint64_t                hash,
+  uint32_t                encoding,
+  uint32_t                flags,
+  uint64_t*               out_hash,
+  remixapi_TextureHandle* out_handle) {
+  static_assert(std::is_same_v<decltype(&bridge_ImportD3D9TextureVNext), PFN_remixapi_ImportD3D9TextureVNext>);
+  if (!d3d9Texture || !out_handle || (flags & ~REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH) != 0 ||
+      encoding > REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_GREEN) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const bool runtimeHash = (flags & REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH) != 0;
+  if (runtimeHash != (hash == 0)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_handle = nullptr;
+  if (out_hash) {
+    *out_hash = 0;
+  }
+  // The object must be a 2D texture of the bridge's device, and only its id crosses to the server.
+  auto* const pResource = static_cast<IDirect3DResource9*>(d3d9Texture);
+  if (pResource->GetType() != D3DRTYPE_TEXTURE) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  auto* const pTexture = static_cast<Direct3DTexture9_LSS*>(static_cast<IDirect3DTexture9*>(pResource));
+  const uintptr_t objectId = pTexture->getId();
+
+  // Only the runtime knows its hash, so a call that asks for it waits for the server's answer.
+  const bool waits = runtimeHash && out_hash != nullptr;
+  TextureHandle newHandle;
+  if (!waits) {
+    ClientMessage c(Commands::RemixApi_ImportD3D9TextureVNext, objectId);
+    sendU64(c, hash);
+    c.send_many(encoding, flags, 0u);
+    sendHandle(c, newHandle);
+    *out_handle = newHandle;
+    if (out_hash) {
+      *out_hash = hash;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  DeviceBridge::ResponseTransaction responseTransaction;
+  UID currentUID = 0;
+  {
+    ClientMessage c(Commands::RemixApi_ImportD3D9TextureVNext, objectId);
+    currentUID = c.get_uid();
+    sendU64(c, hash);
+    c.send_many(encoding, flags, 1u);
+    sendHandle(c, newHandle);
+  }
+  WAIT_FOR_SERVER_RESPONSE("remixapi_ImportD3D9TextureVNext", REMIXAPI_ERROR_CODE_GENERAL_FAILURE, currentUID);
+  const remixapi_ErrorCode result = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+  const uint32_t hashLo = DeviceBridge::get_data();
+  const uint32_t hashHi = DeviceBridge::get_data();
+  DeviceBridge::pop_front();
+  if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+    *out_handle = newHandle;
+    *out_hash = (uint64_t(hashHi) << 32) | uint64_t(hashLo);
+  }
+  return result;
 }
 
 remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_CreateD3D9(
@@ -519,6 +1202,7 @@ extern "C" {
     }
 
     auto interf = remixapi_Interface {};
+    const bool vnext = info->version >= kVNextBridgeVersion;
     {
       // interf.Startup = remixapi_Startup;
       // interf.Shutdown = remixapi_Shutdown;
@@ -545,6 +1229,26 @@ extern "C" {
       interf.UpdateLightDefinition        = remixapi_UpdateLightDefinition;
       interf.SetGameValue                 = remixapi_SetGameValue;
       interf.GetGameValue                 = remixapi_GetGameValue;
+      interf.QueryStructSupport           = bridge_QueryStructSupport;
+      interf.TakeIgnoredStructs           = bridge_TakeIgnoredStructs;
+      interf.QueryFormatSupport           = bridge_QueryFormatSupport;
+      // The v-next slots are filled for clients of version 1.5 or later. Older clients keep them null, and
+      // QueryStructSupport and QueryFormatSupport answer them as before. ImportD3D11Buffer stays null: a 32-bit game
+      // has no D3D11 device behind the bridge.
+      if (vnext) {
+        interf.CreateBufferFromData       = bridge_CreateBufferFromData;
+        interf.ReleaseBuffer              = bridge_ReleaseBuffer;
+        interf.CreateMeshFromBuffers      = bridge_CreateMeshFromBuffers;
+        interf.CreateHostBuffer           = bridge_CreateHostBuffer;
+        interf.BufferWritten              = bridge_BufferWritten;
+        interf.UpdateMeshFromBuffers      = bridge_UpdateMeshFromBuffers;
+        interf.SetSceneConventions        = bridge_SetSceneConventions;
+        interf.DescribeInstances          = bridge_DescribeInstances;
+        interf.UpdateInstances            = bridge_UpdateInstances;
+        interf.DestroyInstances           = bridge_DestroyInstances;
+        interf.ImportD3D9Buffer           = bridge_ImportD3D9Buffer;
+        interf.ImportD3D9TextureVNext     = bridge_ImportD3D9TextureVNext;
+      }
       // interf.dxvk_GetExternalSwapchain = remixapi_dxvk_GetExternalSwapchain;
       // interf.dxvk_GetVkImage = remixapi_dxvk_GetVkImage;
       // interf.dxvk_CopyRenderingOutput = remixapi_dxvk_CopyRenderingOutput;
@@ -622,7 +1326,7 @@ extern "C" {
     }
     {
       ClientMessage c(Commands::RemixApi_UpdateLightDefinition);
-      sendLightInfo(c, *info, "remixapi_UpdateLightDefinition");
+      sendLightInfo(c, *info, "remixapi_UpdateLightDefinition", REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION);
       sendHandle(c, lightHandle);
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;

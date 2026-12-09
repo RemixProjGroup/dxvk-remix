@@ -30,6 +30,7 @@
 #include <pxr/usd/usd/primDefinition.h>
 #include <pxr/usd/usd/schemaRegistry.h>
 #include "../../../src/lssusd/usd_include_end.h"
+#include "test_dll_path.h"
 
 
 namespace {
@@ -104,12 +105,9 @@ namespace {
 }
 
 int main(int argc, char* argv[]) {
-  if (argc != 2) {
-    std::cerr << "Expected the RemixParticleSystem plugin DLL path.\n";
-    return -1;
-  }
-
-  const std::filesystem::path pluginDir = std::filesystem::path(argv[1]).parent_path() / "resources";
+  // The RemixParticleSystem plugin DLL path; without an argument, the build's (test_dll_path.h).
+  const std::filesystem::path pluginDir =
+    std::filesystem::path(test_dll_path::find(argc, argv, 1, TEST_REMIX_PARTICLE_SYSTEM_DLL_PATH)).parent_path() / "resources";
   pxr::PlugRegistry::GetInstance().RegisterPlugins(pluginDir.string());
 
   const pxr::UsdPrimDefinition* primDef = pxr::UsdSchemaRegistry::GetInstance()

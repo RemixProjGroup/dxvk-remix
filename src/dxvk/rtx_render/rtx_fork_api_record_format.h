@@ -220,6 +220,9 @@ namespace remix_record {
     }
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_MaterialInfoSpriteSheetEXT& s) {
+    io.pod(s.emissionAnimatedOnly);
+  }
   template<class IO> void ioExt(IO& io, remixapi_MaterialInfoTextureTransformEXT& s) {
     io.pod(s.textureScrollRate);
     io.pod(s.textureScrollAngle);
@@ -255,6 +258,10 @@ namespace remix_record {
 
   template<class IO> void ioExt(IO& io, remixapi_MaterialInfoOpaqueAlbedoTintEXT& s) {
     io.pod(s.albedoTint);
+  }
+
+  template<class IO> void ioExt(IO& io, remixapi_MaterialInfoOpaqueSkyLitParticleEXT& s) {
+    io.pod(s.skyLitParticle);
   }
 
   template<class IO> void ioExt(IO& io, remixapi_MaterialInfoOpaqueDetailLayersEXT& s) {
@@ -462,6 +469,20 @@ namespace remix_record {
     io.pod(s.sortOrder);
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_InstanceInfoBonePaletteEXT& s) {
+    io.pod(s.boneCount);
+    io.pod(s.stride);
+    io.pod(s.layout);
+    io.pod(s.firstBone);
+    // The bones end at the last bone's matrix, which may be shorter than the stride.
+    uint64_t bytes = 0;
+    if (!io.reading() && s.data != nullptr && s.boneCount != 0) {
+      const uint64_t matrixBytes = s.layout <= REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3 ? 12 * sizeof(float) : 16 * sizeof(float);
+      bytes = uint64_t(s.boneCount - 1) * s.stride + matrixBytes;
+    }
+    io.blobBytes(s.data, bytes);
+  }
+
   template<class IO> void ioRetainedUpdate(IO& io, remixapi_RetainedInstanceUpdate& s) {
     io.handle(HandleKind::Retained, s.handle);
     io.pod(s.transform);
@@ -566,6 +587,18 @@ namespace remix_record {
     io.pod(s.flags);
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_LightInfoGoboEXT& s) {
+    io.pod(s.bodySize);
+    io.pod(s.revision);
+    io.pod(s.textureHash);
+    io.pod(s.up);
+    io.pod(s.fovDegrees);
+    io.pod(s.rotationDegrees);
+    io.pod(s.wrapMode);
+    io.pod(s.invert);
+    io.pod(s.useAlpha);
+  }
+
   template<class IO> void ioPresentInfo(IO& io, remixapi_PresentInfo& s) {
     io.chain(s.pNext);
     uint64_t hwnd = handleBits(s.hwndOverride);
@@ -584,9 +617,11 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT,  remixapi_MaterialInfoOpaqueSpecGlossEXT) \
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT, remixapi_MaterialInfoOpaqueAlbedoTintEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT,  remixapi_MaterialInfoTextureTransformEXT)\
+  X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT,       remixapi_MaterialInfoSpriteSheetEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT, remixapi_MaterialInfoOpaqueDetailLayersEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT,  remixapi_MaterialInfoOpaqueClearCoatEXT) \
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT)\
+  X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT, remixapi_MaterialInfoOpaqueSkyLitParticleEXT)\
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT,               remixapi_LightInfoDistantEXT)            \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT,              remixapi_LightInfoCylinderEXT)           \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT,                  remixapi_LightInfoDiskEXT)               \
@@ -601,12 +636,14 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT,     remixapi_InstanceInfoGpuInstancingEXT)   \
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT,  remixapi_InstanceInfoMaterialOverrideEXT)\
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT,        remixapi_InstanceInfoDecalOrderEXT)      \
+  X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT,       remixapi_InstanceInfoBonePaletteEXT)     \
   X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT,        remixapi_CameraInfoParameterizedEXT)     \
   X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT,         remixapi_CameraInfoFrameEventsEXT)       \
   X(REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT,                        remixapi_AssetKeyEXT)                    \
   X(REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT,       remixapi_MeshInfoRefreshGeometryEXT)     \
   X(REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT,     remixapi_MeshInfoSecondaryTexcoordEXT)   \
-  X(REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT,         remixapi_TextureInfoHostImportEXT)
+  X(REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT,         remixapi_TextureInfoHostImportEXT)       \
+  X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT,                  remixapi_LightInfoGoboEXT)
 
   // 0 for an sType the format does not know.
   inline size_t extensionSize(remixapi_StructType sType) {

@@ -7,6 +7,7 @@
 // - blends converge to their target, end exactly on it, and a new target during a blend does not jump;
 // - a two-preset mix is exact at its ends.
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -134,7 +135,40 @@ namespace {
   }
 }
 
+namespace {
+  void checkGameGrade() {
+    const Params base = warmAmber();
+    check(withGameGrade(base, GameGrade {}) == clamped(base), "the neutral game grade leaves the preset unchanged");
+
+    GameGrade g;
+    g.saturation = 0.5f;
+    g.contrast = 2.0f;
+    g.brightness = 1.5f;
+    const Params r = withGameGrade(Params {}, g);
+    check(r.saturation == 0.5f && r.contrast == 2.0f, "the game's saturation and contrast multiply the preset's");
+    check(r.balance[0] == 1.5f && r.balance[1] == 1.5f && r.balance[2] == 1.5f, "brightness scales the balance");
+
+    // A full tint maps any color to its luminance times the tint color.
+    GameGrade t;
+    t.tint = { 1.0f, 0.5f, 0.25f };
+    t.tintAmount = 1.0f;
+    const Params tinted = withGameGrade(Params {}, t);
+    const Vec3 c { 0.2f, 0.6f, 0.9f };
+    const float lum = kLuminance[0] * c[0] + kLuminance[1] * c[1] + kLuminance[2] * c[2];
+    for (int i = 0; i < 3; ++i) {
+      const float out = tinted.matrix[i][0] * c[0] + tinted.matrix[i][1] * c[1] + tinted.matrix[i][2] * c[2];
+      check(std::fabs(out - lum * t.tint[i]) < 1e-5f, "a full tint gives the luminance times the tint");
+    }
+
+    GameGrade bad;
+    bad.saturation = NAN;
+    bad.tintAmount = NAN;
+    check(withGameGrade(Params {}, bad) == Params {}, "non-finite game values are ignored");
+  }
+}
+
 int main() {
+  checkGameGrade();
   // Built-ins: the folded constants are bit for bit the reference matrices, with no contrast.
   const auto& presets = builtIns();
   check(presets.size() == 3, "three built-in presets");
@@ -187,10 +221,14 @@ int main() {
     }
   }
 
-  // The chart and the shader agree for a grade with its own anchor and shoulder.
+  // The chart and the shader agree for a grade with its own anchor and shoulder. They are the same math through
+  // different code (the chart folds the grade's constants, the shader takes literals), so a compiler may round them
+  // differently: clang-cl folds a constant a*b+c as one fused operation, and MSVC and clang-cl differ in their exp.
+  // A few ulps are allowed; a wrong anchor, shoulder, matrix or basis is off by orders of magnitude more.
   {
     const Params p = someGrade();
     const Gpu g = toGpu(p);
+    float worst = 0.0f;
     for (int i = 0; i < 192; ++i) {
       const float x = 0.18f * std::exp2(-8.0f + 20.0f * static_cast<float>(i) / 191.0f);
       Vec3 color = mul(kPrimaries1, apply(g, { x, x, x }));
@@ -199,7 +237,13 @@ int main() {
       }
       color = mul(kPrimariesInverse1, color);
       const float shader = 0.2126f * color[0] + 0.7152f * color[1] + 0.0722f * color[2];
-      check(newChart(x, 4.926f, p, true) == shader, "the chart matches the shader for a non-default anchor and shoulder");
+      const float chart = newChart(x, 4.926f, p, true);
+      const float error = std::abs(chart - shader) / std::max(std::abs(shader), 1e-4f);
+      worst = std::max(worst, error);
+      check(error <= 1e-5f, "the chart matches the shader for a non-default anchor and shoulder");
+    }
+    if (worst > 1e-5f) {
+      std::printf("chart against shader: largest relative difference %.3g (allowed 1e-5)\n", worst);
     }
   }
 

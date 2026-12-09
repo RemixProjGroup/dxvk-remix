@@ -133,11 +133,12 @@ namespace dxvk {
     return entry.external || descriptor(entry.builtInId).reorderable;
   }
 
+  // Bloom follows the lens blurs, so it spreads light from the image the lens formed and is not blurred again by them.
   std::vector<RtxPostProcessingStack::EffectEntry> RtxPostProcessingStack::defaultOrder() {
     return {
-      { false, EffectId::Bloom, {} },
-      { false, EffectId::MotionBlur, {} },
       { false, EffectId::DepthOfField, {} },
+      { false, EffectId::MotionBlur, {} },
+      { false, EffectId::Bloom, {} },
       { false, EffectId::Tonemapping, {} },
       { false, EffectId::NtscVhs, {} },
       { false, EffectId::LensEffects, {} },
@@ -347,9 +348,13 @@ namespace dxvk {
     // conversion always run, because skipping either would change the output format.
     const bool optionalEffectsEnabled = ctx->getCommonObjects()->metaPostFx().enable();
 
+    if (!optionalEffectsEnabled) {
+      RtxExternalEffects::instance().noteBlockedByPostFx();
+    }
+
     for (const EffectEntry& entry : resolvedOrder()) {
       if (entry.external) {
-        if (optionalEffectsEnabled) {
+        if (optionalEffectsEnabled || RtxExternalEffects::instance().runsWithPostFxOff(entry.externalId)) {
           RtxExternalEffects::instance().dispatch(ctx, rtOutput, entry.externalId);
         }
         continue;

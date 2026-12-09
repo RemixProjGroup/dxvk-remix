@@ -82,7 +82,10 @@ namespace dxvk {
       const Resources::RaytracingOutput& rtOutput);
 
     void updateAdaptiveScaling(const VkExtent3D& renderSize);
-    
+
+    // Applies performance mode's history length, fast history clamp and anti-firefly options to copies of the settings.
+    void applyPtPerformanceHistorySettings(nrd::ReblurSettings& reblurSettings, nrd::RelaxSettings& relaxSettings) const;
+
     struct ComputePipeline
     {
       static constexpr uint32_t kInvalidIndex = UINT32_MAX;

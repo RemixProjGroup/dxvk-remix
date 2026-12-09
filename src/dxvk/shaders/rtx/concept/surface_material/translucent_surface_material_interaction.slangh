@@ -107,7 +107,8 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
   // Note: Premultiplied alpha should really be used here for the transmittance or diffuse color as without it "transparent" regions of the texture in the diffuse color case for
   // example may cause incorrect coloration on the edges of more opaque regions due to texture filtering. This is hard to ensure on the art pipeline side of things however.
   const bool transmittanceOrDiffuseLoaded = surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.transmittanceOrDiffuseTextureIndex, translucentSurfaceMaterial.samplerIndex, surfaceInteraction, transmittanceOrDiffuseSample);
-  const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.emissiveColorTextureIndex, translucentSurfaceMaterial.samplerIndex, surfaceInteraction, emissiveColorSample);
+  const bool emissiveColorLoaded = surfaceMaterialInteractionTextureReadHelper(translucentSurfaceMaterial.emissiveColorTextureIndex, translucentSurfaceMaterial.samplerIndex,
+    emissiveSurfaceInteraction(surface, surfaceInteraction, cb.timeSinceStartSeconds), emissiveColorSample);
 
   // Create a tangent to world space matrix for future calculations
   const f16mat3 tangentToWorld = transpose(f16mat3(surfaceInteraction.geometryTangent, surfaceInteraction.geometryBitangent, surfaceInteraction.geometryNormal));
@@ -125,7 +126,10 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
     {
       const vec3 tangentNormal2 = unsignedOctahedralToHemisphereDirection(vec2(secondNormalSample.xy), cb.translucentMaterialArgs.normalIntensity);
 
+      // Two steep samples can blend to a normal below the surface, which every translucent lobe rejects as black.
+      // Keep the blend in the upper hemisphere.
       tangentNormal = normalBlendRNM(tangentNormal2, tangentNormal);
+      tangentNormal = normalize(vec3(tangentNormal.xy, max(tangentNormal.z, 1e-3f)));
     }
     normal = normalize(mul(tangentToWorld, tangentNormal));
   }
@@ -179,6 +183,11 @@ TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteractionCreat
 
   translucentSurfaceMaterialInteraction.isAnimatedWater = surface.isAnimatedWater;
   translucentSurfaceMaterialInteraction.shadingNormal = getBentNormal(surfaceInteraction.geometryNormal, normal, -minimalRayInteraction.viewDirection);
+  // A shading normal facing away from the viewer makes every lobe return zero, so the geometry normal is used instead.
+  if (dot(translucentSurfaceMaterialInteraction.shadingNormal, minimalRayInteraction.viewDirection) <= 0.0f)
+  {
+    translucentSurfaceMaterialInteraction.shadingNormal = surfaceInteraction.geometryNormal;
+  }
   translucentSurfaceMaterialInteraction.normalDetail = float(1.0 - dot(float3(translucentSurfaceMaterialInteraction.shadingNormal), float3(surfaceInteraction.geometryNormal)));
   translucentSurfaceMaterialInteraction.baseReflectivity = translucentSurfaceMaterial.baseReflectivity;
   translucentSurfaceMaterialInteraction.refractiveIndex = translucentSurfaceMaterial.refractiveIndex;

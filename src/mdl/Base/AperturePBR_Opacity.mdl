@@ -127,6 +127,134 @@ export material AperturePBR_Opacity(
     anno::in_group("Base Material")
   ]],
 
+  // -------------------- OPENPBR (Remix Plus) ----------------------
+  // Read by the Remix Plus runtime's energy-conserving BSDF (rtx.opaqueMaterial.energyConservingBsdf.mode). Other
+  // runtimes and this material's own body ignore them, so the toolkit viewport does not show their look.
+  uniform int bsdf_model = 0
+  [[
+    anno::display_name("BSDF Model"),
+    anno::hard_range(0, 1),
+    anno::description("1 opts the material in to the energy-conserving BSDF (OpenPBR) when the runtime's mode is 'Opt-in materials only'. 0 keeps the global mode."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float specular_weight = 1.0f
+  [[
+    anno::display_name("Specular Weight"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Scales the dielectric reflectance at normal incidence (F0)."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform color specular_color = color(1.0f)
+  [[
+    anno::display_name("Specular Color"),
+    anno::description("Tints the dielectric reflectance at normal incidence (F0)."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float specular_ior = 1.5f
+  [[
+    anno::display_name("Specular IOR"),
+    anno::hard_range(1.0, 3.0),
+    anno::description("Index of refraction of the dielectric; 1.5 gives the standard F0 of 0.04."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float base_diffuse_roughness = 0.0f
+  [[
+    anno::display_name("Diffuse Roughness"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Roughness of the diffuse lobe (energy-preserving Oren-Nayar); 0 is Lambert."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform color clear_coat_color = color(1.0f)
+  [[
+    anno::display_name("Clear Coat Color"),
+    anno::description("Tints the light that crosses the clear coat (clear_coat_weight). Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_ior = 1.5f
+  [[
+    anno::display_name("Clear Coat IOR"),
+    anno::hard_range(1.0, 3.0),
+    anno::description("Index of refraction of the clear coat; 1.5 is the legacy coat's. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_darkening = 0.0f
+  [[
+    anno::display_name("Clear Coat Darkening"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("How much light the inside of the clear coat reflects back into the base darkens its diffuse colour. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform texture_2d clear_coat_weight_texture = texture_2d("", tex::gamma_linear)
+  [[
+    anno::display_name("Clear Coat Weight Map"),
+    anno::description("A channel of this texture (clear_coat_weight_texture_channel) multiplies the clear coat weight per pixel. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform int clear_coat_weight_texture_channel = 0
+  [[
+    anno::display_name("Clear Coat Weight Map Channel"),
+    anno::hard_range(0, 3),
+    anno::description("The channel of the clear coat weight map: 0 red, 1 green, 2 blue, 3 alpha."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_roughness_ramp_min = 0.0f
+  [[
+    anno::display_name("Clear Coat Roughness Ramp Min"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Where the base roughness is below this the clear coat keeps its full weight; above clear_coat_roughness_ramp_max it has none, with a smooth fade between. Off while min is not below max. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_roughness_ramp_max = 0.0f
+  [[
+    anno::display_name("Clear Coat Roughness Ramp Max"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("The base roughness at and above which the clear coat has no weight (see clear_coat_roughness_ramp_min). Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float fuzz_weight = 0.0f
+  [[
+    anno::display_name("Fuzz Weight"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Presence of a fuzz layer of fibres over the coat and base (cloth, velvet, dust); 0 is no fuzz."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform color fuzz_color = color(1.0f)
+  [[
+    anno::display_name("Fuzz Color"),
+    anno::description("Colour of the fuzz's sheen."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float fuzz_roughness = 0.5f
+  [[
+    anno::display_name("Fuzz Roughness"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Roughness of the fuzz: low values give a thin rim at grazing angles, high values a broad sheen."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float thin_film_ior = 1.5f
+  [[
+    anno::display_name("Thin Film IOR"),
+    anno::hard_range(1.0, 3.0),
+    anno::description("Index of refraction of the thin film where Enable Thin Film is on; higher values give stronger, faster-cycling colours. Used by the energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+
   // -------------------- EMISSIVE ----------------------
   uniform bool enable_emission = false
   [[

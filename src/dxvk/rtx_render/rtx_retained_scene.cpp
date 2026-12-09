@@ -156,6 +156,13 @@ namespace dxvk {
       return &(*desc.inlineSubmeshParts)[i];
     }
 
+    // The draw order of an object's decal part: the object's order, then one more per decal part before it
+    // (8 bits on the GPU, so it wraps). The frontend reserves that many orders for the object
+    // (InstanceFeedback::decalParts), so the parts do not share an order with the next decal object.
+    uint32_t decalPartOrder(uint8_t objectOrder, uint32_t decalPart) {
+      return (uint32_t(objectOrder) + decalPart) & 0xFFu;
+    }
+
     Matrix4 submeshTransform(const ExternalDrawState& desc, size_t i, const Matrix4& objectToWorld) {
       const ExternalDrawState::SubmeshPart* part = submeshPart(desc, i);
       return part != nullptr ? objectToWorld * part->submeshToObject : objectToWorld;
@@ -279,9 +286,13 @@ namespace dxvk {
       return;  // a pending build reads the description
     }
     // The surface is written to the GPU every frame (AccelManager::uploadSurfaceData), so the next frame has it.
+    // The decal parts of an expanded replacement take consecutive orders, as buildDirect gave them.
+    const bool hasParts = entry.hasDesc && submeshPart(entry.desc, 0) != nullptr;
+    uint32_t decalParts = 0;
     for (Submesh& sub : entry.subs) {
       if (sub.instance != nullptr && sub.instance->surface.alphaState.isDecal) {
-        sub.instance->surface.decalSortOrder = order;
+        sub.instance->surface.decalSortOrder = decalPartOrder(order, hasParts ? decalParts : 0);
+        ++decalParts;
       }
     }
   }
@@ -408,6 +419,11 @@ namespace dxvk {
     m_buildingNow = false;
     if (entry.lane == Lane::Direct) {
       result.kind = frontend::InstanceFeedback::Kind::Accepted;
+      if (result.replaced) {
+        for (const Submesh& sub : entry.subs) {
+          result.decalParts += sub.instance != nullptr && sub.instance->surface.alphaState.isDecal ? 1 : 0;
+        }
+      }
       adoptExpansion(ctx, entry, std::move(expansion), result);
     } else {
       result.kind = frontend::InstanceFeedback::Kind::Rejected;
@@ -458,7 +474,7 @@ namespace dxvk {
   // buildReplacementMeshDrawCallState, including their running material: a mesh prim with its own material sets it
   // for the prims after it that have none. The original geometry is the description's one inline submesh, kept by
   // every includeOriginal prim. Prims with particle systems, particle materials or portal materials are allowed, since
-  // the scene's services spawn the particles and stamp the portals.
+  // the scene's services spawn the particles and stamp the portals, and so are decal and emissive-blend prims.
   const char* RetainedScene::expandReplacement(ExternalDrawState& state, const ReplacementBucket& bucket,
                                                Entry::Expansion& out, AxisAlignedBoundingBox& bounds,
                                                AxisAlignedBoundingBox& lightBounds) const {
@@ -516,13 +532,8 @@ namespace dxvk {
       }
       part.material = running;
       part.categories = replacement.categories.applyCategoryFlags(drawCall.getCategoryFlags());
-      // Submesh parts cannot be unordered instances (decals or emissive blends).
-      SceneDraw probe = drawCall;
-      probe.modifyCategoryFlags() = part.categories;
-      const RtSurface::AlphaState alpha = InstanceManager::predictAlphaState(probe, *running);
-      if (alpha.isDecal || alpha.emissiveBlend) {
-        return "replacement: unordered";
-      }
+      // Decal and emissive-blend parts are unordered instances of the entry, as on a plain description: buildDirect
+      // gives each decal part its own draw order and refreshes the billboards of the others per frame.
       drawnParts += running->getIgnored() ? 0 : 1;
       parts.push_back(std::move(part));
     }
@@ -910,6 +921,7 @@ namespace dxvk {
     // Parts of an expanded mesh replacement start from the entry's transforms and categories.
     const DrawCallTransforms baseTransforms = state.drawCall.getTransformData();
     const bool hasParts = state.frontendResolved && state.inlineSubmeshParts != nullptr;
+    uint32_t decalParts = 0;  // the decal instances built so far, in submesh order
 
     for (size_t i = 0; i < count; ++i) {
       std::shared_ptr<MaterialData> keepAlive;
@@ -1006,6 +1018,11 @@ namespace dxvk {
       if (instance == nullptr) {
         continue;
       }
+      if (instance == existing) {
+        ++m_instancesRebuilt;
+      } else {
+        ++m_instancesMade;
+      }
       if (jumped) {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
       }
@@ -1071,8 +1088,12 @@ namespace dxvk {
       if (instance->surface.alphaState.isDecal) {
         // The host's order (ExternalDrawState::sortOrder), else a stable order per decal assigned at creation
         // (8 bits on the GPU, so it wraps); the per-frame counter updateInstance used gives each creation batch its own
-        // numbering.
-        instance->surface.decalSortOrder = state.sortOrder.has_value() ? uint32_t(*state.sortOrder) : (m_decalOrder++) & 0xFFu;
+        // numbering. The decal parts of an expanded replacement follow the host's order in prim order, as the per-draw
+        // replacement path numbers them.
+        instance->surface.decalSortOrder = state.sortOrder.has_value()
+          ? decalPartOrder(*state.sortOrder, hasParts ? decalParts : 0)
+          : (m_decalOrder++) & 0xFFu;
+        ++decalParts;
       } else if (instance->usesUnorderedApproximations()) {
         m_billboardRefresh.push_back(instance);
       }
@@ -1514,7 +1535,7 @@ namespace dxvk {
     const AssetResolver& resolver = m_scene.m_pReplacer->assetResolver();
     const uint64_t mesh = reinterpret_cast<uint64_t>(entry.desc.mesh);
     const AssetResolver::AssetKey* meshKey = resolver.meshKey(mesh);
-    if (meshKey != nullptr ? AssetResolver::touches(*meshKey, changes.dirtyMeshHashes) : changes.dirtyMeshHashes.count(mesh) != 0) {
+    if (AssetResolver::touches(meshKey, mesh, changes.dirtyMeshHashes)) {
       return true;
     }
     if (changes.dirtyMatHashes.empty()) {
@@ -1530,7 +1551,7 @@ namespace dxvk {
         continue;
       }
       const AssetResolver::AssetKey* key = resolver.materialKey(material->getHash());
-      if (key != nullptr ? AssetResolver::touches(*key, changes.dirtyMatHashes) : changes.dirtyMatHashes.count(material->getHash()) != 0) {
+      if (AssetResolver::touches(key, material->getHash(), changes.dirtyMatHashes)) {
         return true;
       }
     }
@@ -2058,7 +2079,8 @@ namespace dxvk {
     }
     Logger::info(str::format("[SceneRetained] frame ", frame, ": ", m_directCount, " direct, ", m_legacyCount,
                              " legacy (", text, ") | direct instances ", directInstances, ": not on the preserve path ",
-                             notPreserved, ", not static ", notStatic, ", BLAS-dirty ", blasDirty));
+                             notPreserved, ", not static ", notStatic, ", BLAS-dirty ", blasDirty, " | instances made ",
+                             m_instancesMade, ", rebuilt in place ", m_instancesRebuilt));
   }
 
   // ---- runtime events -------------------------------------------------------------------------------------------

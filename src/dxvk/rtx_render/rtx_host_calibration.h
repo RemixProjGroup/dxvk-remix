@@ -33,6 +33,22 @@ namespace dxvk {
                "The level of emissive surfaces relative to the lights, in stops: emissives are scaled by 2^(lightsEv + "
                "emissiveOffsetEv). Games author emissives and lights on different scales, and this sets the difference.");
 
+    RTX_OPTION("rtx.hostCalibration", bool, exposureRelativeEmissiveBlends, false,
+               "Caps the brightest colour channel of blended surfaces that emit (the alpha-blended, additive and "
+               "screen-blended effects a game adds on top of its lit image: fire, explosions, muzzle flashes, sparks, "
+               "glows) at emissiveBlendDisplayLevel for the current exposure, scaling the other channels with it. An "
+               "over-driven coloured effect keeps its colour instead of the tone mapper turning it white; effects below "
+               "the cap keep their physical emission.");
+    RTX_OPTION("rtx.hostCalibration", float, emissiveBlendDisplayLevel, 0.5f,
+               "With exposureRelativeEmissiveBlends: the exposed level, before tone mapping, that a blended emitter's "
+               "brightest channel may reach. Range 0 to 16; around 1 is display white.");
+
+    RTX_OPTION("rtx", bool, emissiveFollowsAlphaBlend, false,
+               "A surface with standard (or reverse) alpha blending emits in proportion to its opacity, as the game's "
+               "blend (source x alpha) shows it. Off, its emission ignores the opacity, so a glowing particle card glows "
+               "over its whole rectangle, transparent texels included. The additive blend modes already scale emission "
+               "by alpha.");
+
     static float lightScale() { return std::exp2(lightsEv()); }
     static float emissiveScale() { return std::exp2(lightsEv() + emissiveOffsetEv()); }
   };

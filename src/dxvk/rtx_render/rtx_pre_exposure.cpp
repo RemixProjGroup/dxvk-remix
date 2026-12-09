@@ -65,7 +65,7 @@ namespace dxvk {
     }
 
     const float autoExposure = DxvkAutoExposure::enabled() ? s.exposure : 1.0f;
-    s.tracked = autoExposure * std::exp2(DxvkToneMapping::exposureBias());
+    s.tracked = autoExposure * std::exp2(DxvkToneMapping::effectiveExposureBias());
 
     const int32_t lo = std::min(minLog2(), maxLog2());
     const int32_t hi = std::max(minLog2(), maxLog2());

@@ -1045,7 +1045,10 @@ namespace dxvk {
 
         // Note: Skip the spritesheet adjustment logic in the surface interaction when using Ray Portal materials as this logic
         // is done later in the Surface Material Interaction (and doing it in both places will just double up the animation).
-        currentInstance.surface.skipSurfaceInteractionSpritesheetAdjustment = (currentInstance.m_materialType == MaterialDataType::RayPortal);
+        // The same holds for materials that animate only their emissive texture, which the material interaction adjusts alone.
+        currentInstance.surface.spriteSheetEmissiveOnly = materialData->getSpriteSheetEmissiveOnly();
+        currentInstance.surface.skipSurfaceInteractionSpritesheetAdjustment =
+          currentInstance.m_materialType == MaterialDataType::RayPortal || currentInstance.surface.spriteSheetEmissiveOnly;
 
         currentInstance.surface.blendModeState = drawCall.getMaterialData().blendMode;
 

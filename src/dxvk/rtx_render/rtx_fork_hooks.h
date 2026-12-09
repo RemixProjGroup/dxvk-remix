@@ -384,7 +384,7 @@ namespace dxvk {
     uint32_t fsrJitterSequenceLength(uint32_t finalWidth, uint32_t renderWidth);
 
     // Returns true when FSR frame generation is selected and supported on this device, and has not failed for the session.
-    // Backs DxvkContext::isFSRFGEnabled, which D3D9SwapChainEx uses to choose its presenter.
+    // Backs DxvkContext::isFSRFGEnabled, which the D3D9 and D3D11 swapchains use to choose their presenter.
     // Implementation in rtx_fork_fsr_framegen.cpp.
     bool isFsrFrameGenEnabled(DxvkDevice* device);
 

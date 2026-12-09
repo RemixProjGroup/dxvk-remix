@@ -66,6 +66,18 @@ Texture3D<float4> SkyApFarTransmittance;
 layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
 Texture3D<float4> SkyApFroxelAux;
 
+layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
+Texture2D<float> SkyApTileDepth;
+
+layout(binding = COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
+Texture2D<float4> SkyHazeReference;
+
+layout(binding = COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT)
+Texture2DArray<float4> SkyHazeShapingAtlas;
+
+layout(binding = COMPOSITE_SKY_HAZE_SHAPING_SAMPLER)
+SamplerState SkyHazeShapingSampler;
+
 layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
 StructuredBuffer<AerialPerspectiveLight> SkyApLights;
 

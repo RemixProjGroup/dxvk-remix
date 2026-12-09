@@ -5,7 +5,262 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- 2026-12-09: `__sky.settings` `key=base`. While `rtx.atmosphere.hazeMode` is not Legacy, a
+  `key=base` entry leaves a key that the shown weather preset overrides on a `v3.` line.
+  No interface change. See `docs/RemixSkyAPI.md`.
+
 ### Added
+- 2026-12-09: version 1.12.0, OpenPBR material parameters. New flat struct
+  `remixapi_MaterialInfoOpenPbrEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT`, `0x4E56100A`, revision
+  1): the per-material opt-in to the energy-conserving BSDF
+  (`REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF`) and its OpenPBR inputs: diffuse
+  roughness, specular weight, colour (also the F82 metal tint) and IOR, the
+  coat's colour, IOR, darkening, weight texture and roughness ramp (the coat
+  weight and roughness stay in `remixapi_MaterialInfoOpaqueClearCoatEXT`),
+  fuzz and the thin-film IOR. No interface slot added; nothing existing
+  changes. `0x4E561005` stays reserved. See `docs/RemixApi.md`, "OpenPBR
+  material parameters (1.12)".
+- 2026-12-03: version 1.11.0, specular occlusion. New flat struct
+  `remixapi_MaterialInfoSpecularOcclusionEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT`, revision 1): an
+  occlusion constant and a strength for an opaque material; the runtime reduces
+  its F0 by a view- and roughness-dependent estimate. Applied while
+  `rtx.specularOcclusion.enable` is on. No interface slot added. See
+  `docs/RemixApi.md`, "Specular occlusion (1.11)".
+- 2026-12-03: `remixapi_MaterialInfoDielectricSpecularEXT` revision 2: the
+  former `reserved` field is `flags`, with
+  `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (the F0 lights highlights
+  only; sampled reflections use at most 0.04). Same body size; a revision 1
+  body has 0 there. Applied while
+  `rtx.hostImport.enableDielectricSpecularDirectOnly` is on. No version change.
+  See `docs/RemixApi.md`, "Dielectric specular (1.10)".
+- 2026-12-02: version 1.10.0, dielectric specular. New flat struct
+  `remixapi_MaterialInfoDielectricSpecularEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT`, revision 1): the
+  F0 of an opaque material's non-metal texels, times the specular level of a
+  `SMOOTHNESS_IN_GREEN` spec/gloss map, in place of 0.04. Applied while
+  `rtx.hostImport.enableMaterialDielectricSpecular` is on. No interface slot
+  change. See `docs/RemixApi.md`, "Dielectric specular (1.10)".
+- 2026-12-02: version 1.9.0, distortion volumes. New `remixapi_DistortionVolume`,
+  `REMIXAPI_MAX_DISTORTION_VOLUMES` (64) and `SetDistortionVolumes`, appended to
+  `remixapi_Interface` (written for callers of 1.9 or later; not through the
+  bridge). The volumes reach RemixFX effects at binding 17 (formerly reserved),
+  with their count in the frame data's former padding word
+  (`distortionVolumeCount`). See `docs/RemixApi.md`, "Distortion volumes", and
+  `docs/RemixFx.md`, "Distortion volumes".
+- 2026-12-02: `remixapi_MaterialInfoMappingAlbedoEXT` revision 2 (body 40
+  bytes): `paletteBands` and `paletteRowEnd` make a palette albedo as bands of
+  palette rows stacked along V, so a host gives each vertex (each particle) its
+  own palette row through its V coordinate. `REMIXAPI_MAX_PALETTE_BANDS` (64).
+  `QueryStructSupport` reports revision 2. Revision 1 bodies read as before.
+  See `docs/RemixApi.md`, "The made albedo".
+- 2026-12-01: version 1.8.0, light gobos. New flat struct
+  `remixapi_LightInfoGoboEXT` (`REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT` =
+  0x4E561007, revision 1, 48-byte body) and the `REMIXAPI_LIGHT_GOBO_WRAP_*`
+  values. Chained on the `remixapi_LightInfo` of a sphere light with shaping
+  (`CreateLight`, `CreateLightBatched`, `UpdateLightDefinition`), it projects a
+  texture named by its hash from the light: texture, up direction, field of view,
+  rotation, wrap mode, invert and alpha. `QueryStructSupport` reports it on both
+  light functions. The bridge does not forward it. See `docs/RemixApi.md`, "Light
+  gobos (1.8)".
+- 2026-11-17: version 1.7.0. Light replacements apply to API lights: a
+  `light_<key>` prim in a mod replaces, tunes or turns off the light created
+  with that `remixapi_LightInfo::hash`. `remixapi_AssetKeyEXT` can be chained
+  on `remixapi_LightInfo` (`CreateLight`, `CreateLightBatched`,
+  `UpdateLightDefinition`); the replacement is looked up by its key, then each
+  alias, then the hash. `QueryStructSupport` reports it on both light
+  functions. The bridge does not forward it on lights. No struct or slot
+  changes. See `docs/RemixApi.md`, "Light replacements".
+- 2026-11-08: version 1.7.0, material descriptions. No slot is appended to
+  `remixapi_Interface`. New flat struct
+  `remixapi_MaterialInfoMappingAlbedoEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT` = 0x4E561006),
+  chained with `remixapi_MaterialInfoMappingEXT`: `madeHash` registers the
+  made albedo under the caller's hash (materials that give the same hash share
+  one made texture), and `paletteInput` (`REMIXAPI_PALETTE_INPUT_*`),
+  `paletteFlags` (`REMIXAPI_PALETTE_FLAG_INPUT_SRGB`, `_LINEAR`),
+  `paletteGamma` and `paletteShade` describe a shader's palette lookup. A
+  zero-filled body changes nothing. New alpha source
+  `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` (4), the largest of the albedo's R, G
+  and B; `QueryStructSupport` reports revision 2 of
+  `remixapi_MaterialInfoMappingEXT` on a runtime that takes it (the body is
+  unchanged). The bridge forwards the struct as it forwards every flat struct
+  on `CreateMaterial`. See `docs/RemixApi.md`, "Material descriptions", and
+  `docs/api-vnext-design.md`, section 7.7.
+  The sType 0x4E561005 is reserved for layered materials, which are deferred
+  to a later version: `QueryStructSupport` reports revision 0 for it on every
+  function, and no other struct will take it.
+- 2026-11-07: version 1.6.0. Material descriptions, instance tints and
+  compressed textures as is. No slot is appended to `remixapi_Interface`.
+  New flat structs `remixapi_MaterialInfoMappingEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT` = 0x4E561003), chained on
+  `remixapi_MaterialInfo` with `remixapi_MaterialInfoOpaqueEXT`, with
+  `remixapi_TextureSlot`, `REMIXAPI_TEXTURE_CHANNEL_*`,
+  `REMIXAPI_TEXTURE_SLOT_FLAG_*`, `REMIXAPI_ALPHA_SOURCE_*` and
+  `REMIXAPI_VERTEX_COLOR_*`; and `remixapi_InstanceTintEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT` = 0x4E561004), chained on
+  `remixapi_InstanceDescInfo` or `remixapi_InstanceInfo`.
+  `REMIXAPI_INSTANCE_UPDATE_TINT` (0x10) reads `remixapi_InstanceUpdate::tint`
+  for callers that pass 1.6 or later; older callers still get
+  `INVALID_ARGUMENTS` for it. `QueryFormatSupport` takes
+  `REMIXAPI_FORMAT_USE_TEXTURE` (0x300) with a `VkFormat` value, for the formats
+  `CreateTexture` takes through `remixapi_TextureInfoHostImportEXT::vkFormat`
+  (BC1 to BC7 in every variant among them). The bridge forwards flat structs on
+  `CreateMaterial` and `DrawInstance` and `remixapi_TextureInfoHostImportEXT` on
+  `CreateTexture` for callers of 1.6 or later. See `docs/RemixApi.md`,
+  "Material descriptions", "Instance tints" and "Textures", and
+  `docs/api-vnext-design.md`, section 7.5.
+- 2026-11-07: the bridge carries the v-next calls for clients that pass 1.5 or
+  later: the buffer, buffer mesh, scene convention and instance-by-id slots of
+  1.2 to 1.4 and both 1.5 slots, all but `ImportD3D11Buffer`. Flat structs are
+  forwarded as bytes on those calls, `remixapi_AssetKeyEXT` on
+  `CreateMeshFromBuffers`, and bone palettes and material overrides on
+  `DescribeInstances` and `DrawInstance`. `QueryFormatSupport` and
+  `QueryStructSupport` answer per client version. Clients before 1.5 are
+  unchanged. See `docs/RemixApi.md`, "v-next through the bridge".
+- 2026-11-07: version 1.5.0. D3D9 buffers and textures. Two slots appended
+  to `remixapi_Interface`, handed only to callers that pass 1.5 or later, and
+  also exported by name: `ImportD3D9Buffer` names a vertex or index buffer of
+  the registered D3D9 device for `CreateMeshFromBuffers` and
+  `UpdateMeshFromBuffers` (MANAGED and SYSTEMMEM buffers upload their pending
+  writes before each read), and `ImportD3D9TextureVNext` makes a texture from a
+  D3D9 texture, under the caller's hash or, with the new
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH`, under the hash the D3D9 path
+  gives the image. The C++ wrapper gains both calls. See `docs/RemixApi.md`,
+  "D3D9 buffers and textures", and `docs/api-vnext-design.md`, section 4.11.
+- 2026-11-07: version 1.4.0. Scene conventions, instances by id and instance
+  streams. Four slots appended to `remixapi_Interface`, handed only to callers
+  that pass 1.4 or later and null through the bridge: `SetSceneConventions`,
+  `DescribeInstances`, `UpdateInstances` and `DestroyInstances`, also exported
+  by name. New types `remixapi_SceneConventionsInfo`
+  (`REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO` = 0x4E560103),
+  `remixapi_InstanceDescInfo` (`REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO` =
+  0x4E560104), `remixapi_InstanceUpdate`, and the first flat structs,
+  `remixapi_ObjectIdentityEXT` (`REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT` =
+  0x4E561001) and `remixapi_InstanceStreamEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT` = 0x4E561002), both chained on
+  `remixapi_InstanceDescInfo`. New flags and values:
+  `REMIXAPI_SCENE_CONVENTIONS_FLAG_*`, `REMIXAPI_UV_ORIGIN_*`,
+  `REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY`,
+  `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN`, `REMIXAPI_INSTANCE_UPDATE_*` (0x10 is
+  reserved for a tint), `REMIXAPI_INSTANCE_STREAM_*`,
+  `REMIXAPI_MESH_FLAG_FRONT_FACE_CW`, and the functions
+  `REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS` and
+  `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES`. The conventions apply only to content
+  made through the v-next calls. The C++ wrapper gains the four calls. See
+  `docs/RemixApi.md`, "Scene conventions and instances by id", and
+  `docs/api-vnext-design.md`, sections 4.6, 4.7, 4.10 and 5.
+
+### Fixed
+- 2026-11-07: `Shutdown` no longer releases a game's own D3D9 device that a
+  plugin registered with `dxvk_RegisterD3D9Device`. It releases only the
+  reference registering took. Devices made through `Startup` or
+  `dxvk_CreateD3D9` are released as before. On the D3D9 host path, the
+  begin-scene callback fires on every frame, not only the first: the
+  device's own `Present` ends the frame.
+- 2026-11-07: the bridge sends skinned meshes. Its serializer read
+  `bonesPerVertex` times too many blend weights and indices per vertex, past
+  the end of the caller's arrays. `blendWeights_count` and
+  `blendIndices_count` are the totals, as `remix_c.h` defines them.
+- 2026-11-07: the bridge client's `CreateMesh` no longer loops forever when a
+  struct is chained on `remixapi_MeshInfo`. It skips the chained structs, as the
+  other functions do.
+
+### Changed
+- 2026-11-17: an asset with a `remixapi_AssetKeyEXT` key falls back to its
+  default key (the mesh hash or the material's content hash) after the key
+  and the aliases miss, so replacements made against the default keep
+  matching once a host sends keys.
+- 2026-11-07: the comments of `remixapi_Format` say that its BC3 and BC5 values
+  are not their `VkFormat` values (135, 136 and 139 are BC2 and BC4 in Vulkan).
+  The values are unchanged.
+- 2026-11-07: `CreateMeshFromBuffers` derives an asset key from
+  `remixapi_AssetKeyEXT::assetName` (normalized path, XXH3-64) and looks it up
+  after `key` and the aliases, and takes its default front face from
+  `SetSceneConventions`. Meshes without a declaration or a name behave as in
+  1.3. `CreateMesh` is unchanged. See `docs/RemixApi.md`, "Asset keys".
+- 2026-11-07: version 1.3.0. Deforming and skinned meshes from the host's own
+  buffers. Three slots appended to `remixapi_Interface`, handed only to callers
+  that pass 1.3 or later and null through the bridge: `CreateHostBuffer`,
+  `BufferWritten` and `UpdateMeshFromBuffers`, also exported by name. New types
+  `remixapi_MeshUpdateInfo` (`REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO` =
+  0x4E560102) and `remixapi_InstanceInfoBonePaletteEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT` = 0x4E560105, chained
+  on `remixapi_InstanceInfo`, read by `DrawInstance` and the retained instance
+  calls, dropped by the bridge), the flags `REMIXAPI_BUFFER_FLAG_HOST_WRITES`,
+  `REMIXAPI_MESH_FLAG_DEFORMING`, `REMIXAPI_MESH_FLAG_UPDATABLE` and
+  `REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT`, the layouts
+  `REMIXAPI_MATRIX_LAYOUT_*` and `REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS`.
+  `CreateMeshFromBuffers` now decodes `BLEND_WEIGHTS` and `BLEND_INDICES`
+  (`QueryFormatSupport` answers for them), and `ImportD3D11Buffer` takes
+  DYNAMIC buffers with `HOST_WRITES`. The C++ wrapper gains the three calls.
+  1.2 callers see no change. See `docs/RemixApi.md`, "Updating meshes from
+  buffers" and "Skinned meshes from buffers", and `docs/api-vnext-design.md`,
+  sections 4.4, 4.5 and 4.9.
+- 2026-11-07: version 1.2.0. Meshes from the host's own buffers. Five slots
+  appended to `remixapi_Interface`, handed only to callers that pass 1.2 or
+  later and null through the bridge: `QueryFormatSupport`,
+  `CreateBufferFromData`, `ImportD3D11Buffer`, `ReleaseBuffer` and
+  `CreateMeshFromBuffers`, also exported by name. New types
+  `remixapi_BufferId`, `remixapi_BufferRange`, `remixapi_VertexSemantic`,
+  `remixapi_VertexAttribute`, `remixapi_VertexStream`, `remixapi_IndexDesc`,
+  `remixapi_SubmeshDesc` and `remixapi_MeshDescInfo`
+  (`REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO` = 0x4E560101), the flags
+  `REMIXAPI_BUFFER_FLAG_IMMUTABLE`, `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA`,
+  `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` and `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`,
+  the uses `REMIXAPI_FORMAT_USE_VERTEX_BASE` and `REMIXAPI_FORMAT_USE_INDEX`,
+  `REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS`, and the error codes
+  `UNSUPPORTED_STRUCT`, `UNSUPPORTED_FORMAT`, `UNKNOWN_OBJECT` and
+  `LIVE_OBJECT`, which only the new calls return. The C++ wrapper gains the
+  five calls. Existing calls are unchanged. See `docs/RemixApi.md`, "Meshes
+  from buffers", and `docs/api-vnext-design.md`, section 4.
+  The new error codes are `UNSUPPORTED_FORMAT` = 0x4E560003,
+  `UNSUPPORTED_STRUCT` = 0x4E560004, `UNKNOWN_OBJECT` = 0x4E560005 and
+  `LIVE_OBJECT` = 0x4E560006; 0x4E560002 stays `BUFFER_TOO_SMALL`.
+- 2026-11-07: version 1.1.0, struct discovery. Two slots appended to
+  `remixapi_Interface`, handed only to callers that pass 1.1 or later:
+  `QueryStructSupport` (whether a function reads a chained sType, also through
+  the bridge) and `TakeIgnoredStructs` (the chained structs that the functions
+  skipped, with counts, including the bridge client's drops). New
+  `REMIXAPI_FUNCTION_*` values and `remixapi_IgnoredStruct`.
+  `REMIXAPI_VERSION_BASELINE` (1.0.0) and the inline loader
+  `remixapi_lib_loadRemixDllAndInitializeMinVersion`, which retries with a
+  minimum version on an older runtime. The C++ wrapper gains
+  `QueryStructSupport` and `TakeIgnoredStructs`. The header states the sType
+  and error-code ranges reserved for later additions. Skipping of unknown
+  structs on existing calls is unchanged. See `docs/api-vnext-design.md`.
+- 2026-12-08: `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT`, `0x4E56000D`) chains next to
+  `remixapi_MaterialInfoOpaqueEXT`. With `skyLitParticle` true, a particle drawn with the material also takes the sky
+  provider's light, scaled by `rtx.particles.skyAmbientScale`. Materials without it, or with it false, keep their
+  hash. The 32-bit bridge forwards it. The named export `remixapi_GetSkyLitParticleMaterialVersion` returns 1.
+- 2026-12-02: `remixapi_MaterialInfoSpriteSheetEXT` (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT`, `0x4E56000C`)
+  chains on `remixapi_MaterialInfo` and carries `emissionAnimatedOnly`: the sprite sheet plays on the emissive
+  texture only, as a USD material's `inputs:enable_emission_animated_only` does. API materials could not set it.
+- 2026-12-04: `__sky.exposureBias` (`SetGameValue`): an exposure bias in stops from the
+  game's own light level, added to `rtx.tonemap.exposureBias` while `rtx.weather.gameSky`
+  is on. No interface change. See `docs/RemixSkyAPI.md`.
+- 2026-12-04: `__sky.settings` (`SetGameValue`): a game reports NUMOS settings from its own
+  live weather (`"key=value;..."`), laid over the weather presets while
+  `rtx.weather.gameSky` is on. No interface change. See `docs/RemixSkyAPI.md`,
+  "Live sky settings from the game".
+- 2026-12-04: the `__sky.lightningStrike` and `__sky.lightningFromGame` game
+  values (`SetGameValue`). No struct, slot or version change. A new
+  `__sky.lightningStrike` value triggers one lightning strike, at an optional
+  render-space position. `__sky.lightningFromGame` = `1` stops the automatic
+  strikes. See `docs/RemixSkyAPI.md`, "Lightning from the game".
+- 2026-12-04: the `__grade.saturation`, `__grade.contrast`, `__grade.brightness` and
+  `__grade.tint` game values (`SetGameValue`). No struct, slot or version change.
+  While `rtx.tonemap.gameGrade` is on, they apply a game's own grade on top of the
+  color grade on screen every frame. See `documentation/RemixGradeAPI.md`.
+- 2026-12-04: RemixFx parameters bound to game values. No struct, slot or
+  version change. An effect file's `param.<id>.gameValue = <key>` makes the
+  value a plugin sets with `SetGameValue` under that key replace the
+  parameter while the key is set (whitespace-separated numbers, one per
+  component or one for all). See `docs/RemixFx.md`, "Binding a parameter to a
+  game value".
 - 2026-11-18: a second texture coordinate set for API meshes and two material layers that read it.
   `remixapi_MeshInfoSecondaryTexcoordEXT` (`REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT`, `0x4E560008`)
   chains on `remixapi_MeshInfo` with one `remixapi_MeshInfoSurfaceSecondaryTexcoord` per surface.
@@ -39,6 +294,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `remixapi_ConfigLayerBlend` and `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` (`0x4E560002`).
 
 ### Changed
+- 2026-11-07: the bridge client fills `QueryFormatSupport`, which answers 0
+  for every format (the bridge has no `CreateMeshFromBuffers`), and
+  `QueryStructSupport` reports the light structs on
+  `REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION`, which the bridge forwards.
 - 2026-11-18: `remixapi_InitializeLibrary` writes only the part of
   `remixapi_Interface` that the caller's version knows, in the runtime and in the
   bridge client. Every accepted version knows the whole current table, so callers
@@ -56,6 +315,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract; `remix_c.h` and `remixapi_Interface` are unchanged.
 
 ### Fixed
+- 2026-12-08: a cyclic or overlong `pNext` chain no longer hangs the runtime or the bridge
+  client. Every chain walk stops after 64 structs and logs a warning once per walk. A struct past
+  that counts as not chained, and `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`
+  for such a chain. The surface is unchanged.
 - 2026-11-21: the bridge client's `CreateMesh` no longer hangs when
   `remixapi_MeshInfo::pNext` is set. It drops each mesh extension with a warning
   and sends the mesh. The surface is unchanged.

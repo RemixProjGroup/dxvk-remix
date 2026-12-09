@@ -36,30 +36,30 @@
 #include "../../../src/lssusd/usd_include_end.h"
 
 #include "../../../src/lssusd/remix_category_names.h"
+#include "test_dll_path.h"
 
 #ifndef BUILD_SOURCE_ROOT
 #define BUILD_SOURCE_ROOT "./"
 #endif
 
 int main(int argc, char* argv[]) {
-  if (argc != 3) {
-    std::cerr << "Expected the D3D9 and RemixCategories plugin DLL paths.\n";
-    return -1;
-  }
+  // The D3D9 and RemixCategories plugin DLL paths; without arguments, the build's (test_dll_path.h).
+  const std::string d3d9Path = test_dll_path::find(argc, argv, 1, TEST_D3D9_DLL_PATH);
+  const std::string pluginPath = test_dll_path::find(argc, argv, 2, TEST_REMIX_CATEGORIES_DLL_PATH);
 
   const std::filesystem::path goldenSchema = BUILD_SOURCE_ROOT "src/usd-plugins/RemixCategories/resources/generatedSchema.usda";
   const std::filesystem::path generatedSchema = std::filesystem::absolute("remix_categories_generatedSchema.usda");
 
-  HMODULE d3d9 = LoadLibraryA(argv[1]);
+  HMODULE d3d9 = LoadLibraryA(d3d9Path.c_str());
   if (d3d9 == nullptr) {
-    std::cerr << "Unable to load D3D9 from " << argv[1] << ".\n";
+    std::cerr << "Unable to load D3D9 from " << d3d9Path << ".\n";
     return -1;
   }
 
   using WriteSchema = bool (*)(const char*);
   WriteSchema writeSchema = reinterpret_cast<WriteSchema>(GetProcAddress(d3d9, "writeRemixCategoriesSchemaUsda"));
   if (writeSchema == nullptr || !writeSchema(generatedSchema.string().c_str())) {
-    std::cerr << "Failed to generate category schema from " << argv[1] << ".\n";
+    std::cerr << "Failed to generate category schema from " << d3d9Path << ".\n";
     return -1;
   }
 
@@ -82,7 +82,7 @@ int main(int argc, char* argv[]) {
     return -1;
   }
 
-  const std::filesystem::path pluginDir = std::filesystem::path(argv[2]).parent_path() / "resources";
+  const std::filesystem::path pluginDir = std::filesystem::path(pluginPath).parent_path() / "resources";
   pxr::PlugRegistry::GetInstance().RegisterPlugins(pluginDir.string());
 
   const pxr::UsdPrimDefinition* primDef = pxr::UsdSchemaRegistry::GetInstance()

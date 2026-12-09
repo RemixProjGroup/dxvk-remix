@@ -119,28 +119,28 @@
 #include <rtx_shaders/gbuffer_psr_miss.h>
 #include <rtx_shaders/gbuffer_psr_nrc_miss.h>
 
-#include <rtx_shaders/gbuffer_material_opaque_translucent_closesthit.h>
-#include <rtx_shaders/gbuffer_material_rayPortal_closesthit.h>
-#include <rtx_shaders/gbuffer_nrc_material_opaque_translucent_closesthit.h>
-#include <rtx_shaders/gbuffer_nrc_material_rayPortal_closesthit.h>
-#include <rtx_shaders/gbuffer_psr_material_opaque_translucent_closesthit.h>
-#include <rtx_shaders/gbuffer_psr_material_rayPortal_closesthit.h>
-#include <rtx_shaders/gbuffer_psr_nrc_material_opaque_translucent_closesthit.h>
-#include <rtx_shaders/gbuffer_psr_nrc_material_rayPortal_closesthit.h>
+#include <rtx_shaders/gbuffer_material_opaque_translucent_closestHit.h>
+#include <rtx_shaders/gbuffer_material_rayportal_closestHit.h>
+#include <rtx_shaders/gbuffer_nrc_material_opaque_translucent_closestHit.h>
+#include <rtx_shaders/gbuffer_nrc_material_rayportal_closestHit.h>
+#include <rtx_shaders/gbuffer_psr_material_opaque_translucent_closestHit.h>
+#include <rtx_shaders/gbuffer_psr_material_rayportal_closestHit.h>
+#include <rtx_shaders/gbuffer_psr_nrc_material_opaque_translucent_closestHit.h>
+#include <rtx_shaders/gbuffer_psr_nrc_material_rayportal_closestHit.h>
 
 #include <rtx_shaders/gbuffer_miss_wboit.h>
 #include <rtx_shaders/gbuffer_nrc_miss_wboit.h>
 #include <rtx_shaders/gbuffer_psr_miss_wboit.h>
 #include <rtx_shaders/gbuffer_psr_nrc_miss_wboit.h>
 
-#include <rtx_shaders/gbuffer_material_opaque_translucent_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_material_rayPortal_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_nrc_material_opaque_translucent_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_nrc_material_rayPortal_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_psr_material_opaque_translucent_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_psr_material_rayPortal_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_psr_nrc_material_opaque_translucent_closesthit_wboit.h>
-#include <rtx_shaders/gbuffer_psr_nrc_material_rayPortal_closesthit_wboit.h>
+#include <rtx_shaders/gbuffer_material_opaque_translucent_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_material_rayportal_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_nrc_material_opaque_translucent_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_nrc_material_rayportal_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_psr_material_opaque_translucent_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_psr_material_rayportal_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_psr_nrc_material_opaque_translucent_closestHit_wboit.h>
+#include <rtx_shaders/gbuffer_psr_nrc_material_rayportal_closestHit_wboit.h>
 
 #include "dxvk_scoped_annotation.h"
 #include "rtx_context.h"
@@ -252,6 +252,11 @@ namespace dxvk {
 
         // The raster first hit's visibility buffer.
         TEXTURE2D(GBUFFER_BINDING_RASTER_FIRST_HIT_INPUT)
+
+        // The layer images (the kernels with the BSDF layer code; null until a material needs them).
+        RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SECONDARY_LAYER_SURFACE_OUTPUT)
 
       END_PARAMETER()
     };
@@ -966,8 +971,8 @@ namespace dxvk {
         // above already request these (they warm every level of the configured feature set); this adds the Full PSR
         // Prepare kernel with portals configured and follows the table when entries are added.
         prewarmGbufferVariantTable(nrcEnabled, CompositePass::enableStochasticAlphaBlend(), wboitEnabled);
-        // The raster first hit kernels, when the option is set at startup.
-        if (PtPerformance::firstHitRaster() && wboitEnabled && !nrcEnabled) {
+        // The raster first hit kernels, which Auto can bind in any frame.
+        if (PtPerformance::firstHitMayRaster() && wboitEnabled && !nrcEnabled) {
           prewarmGbufferVisibilityComputeShaders(CompositePass::enableStochasticAlphaBlend());
         }
         break;
@@ -1070,6 +1075,11 @@ namespace dxvk {
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DISOCCLUSION_THRESHOLD_MIX_OUTPUT, rtOutput.m_primaryDisocclusionThresholdMix.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_DEPTH_OUTPUT, rtOutput.m_primaryDepth.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_OBJECT_PICKING_OUTPUT, rtOutput.m_primaryObjectPicking.view, nullptr);
+    // The layer images: allocated once a material's coat weight varies per pixel (RtxContext), null before. Only the
+    // layers kernels write and read them.
+    ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT, rtOutput.m_secondaryLayers.isValid() ? rtOutput.m_secondaryLayers.view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_LAYER_SURFACE_OUTPUT, rtOutput.m_secondaryLayerSurface.isValid() ? rtOutput.m_secondaryLayerSurface.view : nullptr, nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_ATTENUATION_OUTPUT, rtOutput.m_secondaryAttenuation.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_secondaryWorldShadingNormal.view, nullptr);

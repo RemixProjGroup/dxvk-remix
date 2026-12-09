@@ -25,6 +25,7 @@
 #include "dxvk_context.h"
 #include "dxvk_scoped_annotation.h"
 #include "rtx_graph_batch.h"
+#include "rtx_graph_catalogue_writer.h"
 #include "rtx_graph_ogn_writer.h"
 #include "rtx_graph_types.h"
 #include "rtx_render/rtx_asset_replacer.h"
@@ -41,10 +42,15 @@ class GraphManager {
 public:
   RTX_OPTION("rtx.graph", bool, enable, true, "Enable graph loading.  If disabled, all graphs will be unloaded, losing any state.");
   RTX_OPTION("rtx.graph", bool, pauseGraphUpdates, false, "Pause graph updating.  If enabled, graphs logic will not be updated, but graph state will be retained.");
+  RTX_OPTION("rtx.graph", bool, enableGlobalGraphs, false, "Run the global graphs of the loaded mods: OmniGraph prims under /RootNode/logic, which run once while their mod is loaded instead of once per replaced mesh or light.\n"
+             "A global graph cannot target prims.  Turning this off destroys their instances, which runs their components' cleanup.");
+  RTX_OPTION("rtx.graph", bool, enableOptionWrites, false, "Let Remix Logic graphs write RTX options.  If disabled, the Rtx Option Write components write nothing and remove the values they wrote.\n"
+             "Their values go into in-memory option layers named 'Remix Logic/Option Writes', which are never saved.  Options a graph cannot write are listed in the Remix Logic catalogue.");
 
   GraphManager() {
     static std::once_flag schemaWriteFlag;
     std::call_once(schemaWriteFlag, [this]() {
+      checkComponentRegistry();
       if (env::getEnvVar("RTX_GRAPH_WRITE_OGN_SCHEMA") == "1") {
         std::string schemaPath = env::getEnvVar("RTX_GRAPH_SCHEMA_PATH");
         if (schemaPath.empty()) {
@@ -54,8 +60,13 @@ public:
         if (docsPath.empty()) {
           docsPath = "rtx-remix/docs/";
         }
+        std::string cataloguePath = env::getEnvVar("RTX_GRAPH_CATALOGUE_PATH");
+        if (cataloguePath.empty()) {
+          cataloguePath = "rtx-remix/remix-logic-catalogue.json";
+        }
         writeAllOGNSchemas(schemaPath.c_str());
         writeAllMarkdownDocs(docsPath.c_str());
+        writeLogicCatalogue(cataloguePath.c_str());
       }
     });
   }
@@ -125,7 +136,11 @@ public:
     m_instanceResetQueue.push_back(instanceId);
   }
 
+  // Runs every instance's cleanup callbacks, so components release what they hold (option layers, written values).
   void clear() {
+    for (auto& batch : m_batches) {
+      batch.second.removeAllInstances();
+    }
     m_batches.clear();
     m_graphInstances.clear();
   }

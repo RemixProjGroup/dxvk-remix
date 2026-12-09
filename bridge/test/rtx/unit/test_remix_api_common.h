@@ -331,7 +331,12 @@ using MaterialInfoOpaqueSubsurface = Expected<remixapi_MaterialInfoOpaqueSubsurf
                                          subsurfaceTransmittanceColor, \
                                          subsurfaceMeasurementDistance, \
                                          subsurfaceSingleScatteringAlbedo, \
-                                         subsurfaceVolumetricAnisotropy
+                                         subsurfaceVolumetricAnisotropy, \
+                                         subsurfaceDiffusionProfile, \
+                                         subsurfaceRadius, \
+                                         subsurfaceRadiusScale, \
+                                         subsurfaceMaxSampleRadius, \
+                                         subsurfaceRadiusTexture
 void MaterialInfoOpaqueSubsurface::init() {
   sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT;
   pNext = nullptr;
@@ -407,6 +412,10 @@ void MeshInfo::init() {
     surface.indices_values = pIndices;
     // Skinning
     populateVal(surface.skinning_hasvalue);
+    // The first surface is always skinned, so every run covers the blend arrays.
+    if(iSurface == 0) {
+      surface.skinning_hasvalue = true;
+    }
     if(surface.skinning_hasvalue) {
       remixapi_MeshInfoSkinning& skinning = surface.skinning_value;
       populateReasonableVal(skinning.bonesPerVertex);
@@ -828,6 +837,181 @@ bool InstanceInfoParticleSystem::compare(const RemixApiT& me, const RemixApiT& o
 }
 
 
+// The v-next structs (docs/api-vnext-design.md, section 6.6).
+template<typename T, size_t arrLen>
+static void populateArray(T (&values)[arrLen]) {
+  for (size_t i = 0; i < arrLen; ++i) {
+    populateVal(values[i]);
+  }
+}
+
+using MeshDescInfo = Expected<remixapi_MeshDescInfo>;
+void MeshDescInfo::init() {
+  sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+  pNext = nullptr;
+  populateVals(flags, _reserved, hash);
+  populateReasonableVal(streams_count);
+  auto* pStreams = new remixapi_VertexStream[streams_count];
+  for (uint32_t i = 0; i < streams_count; ++i) {
+    populateVals(pStreams[i].range.buffer, pStreams[i].range.offset, pStreams[i].range.size, pStreams[i].stride,
+                 pStreams[i]._reserved);
+  }
+  streams_values = pStreams;
+  populateReasonableVal(attributes_count);
+  auto* pAttributes = new remixapi_VertexAttribute[attributes_count];
+  for (uint32_t i = 0; i < attributes_count; ++i) {
+    populateVals(pAttributes[i].semantic, pAttributes[i].stream, pAttributes[i].offset, pAttributes[i].format,
+                 pAttributes[i].decode, pAttributes[i]._reserved);
+    populateArray(pAttributes[i].scale);
+    populateArray(pAttributes[i].bias);
+  }
+  attributes_values = pAttributes;
+  populateVals(indices.range.buffer, indices.range.offset, indices.range.size, indices.indexType, indices.topology);
+  populateReasonableVal(submeshes_count);
+  auto* pSubmeshes = new remixapi_SubmeshDesc[submeshes_count];
+  for (uint32_t i = 0; i < submeshes_count; ++i) {
+    populateVals(pSubmeshes[i].firstIndex, pSubmeshes[i].indexCount, pSubmeshes[i].baseVertex, pSubmeshes[i].firstVertex,
+                 pSubmeshes[i].vertexCount, pSubmeshes[i].flags, pSubmeshes[i].material, pSubmeshes[i].boundsMin,
+                 pSubmeshes[i].boundsMax);
+  }
+  submeshes_values = pSubmeshes;
+}
+bool MeshDescInfo::compare(const RemixApiT& me, const RemixApiT& other) const {
+  SIMPLE_COMPARE(me, other, sType);
+  SIMPLE_COMPARE(me, other, flags);
+  SIMPLE_COMPARE(me, other, _reserved);
+  SIMPLE_COMPARE(me, other, hash);
+  SIMPLE_COMPARE(me, other, streams_count);
+  SIMPLE_COMPARE(me, other, attributes_count);
+  SIMPLE_COMPARE(me, other, submeshes_count);
+  PTR_COMPARE(me, other, streams_values, streams_count * sizeof(remixapi_VertexStream));
+  PTR_COMPARE(me, other, attributes_values, attributes_count * sizeof(remixapi_VertexAttribute));
+  if (memcmp(&me.indices, &other.indices, sizeof(remixapi_IndexDesc)) != 0) {
+    return false;
+  }
+  PTR_COMPARE(me, other, submeshes_values, submeshes_count * sizeof(remixapi_SubmeshDesc));
+  return true;
+}
+
+
+#define MeshUpdateInfoVars flags, \
+                           submesh, \
+                           firstVertex, \
+                           vertexCount
+using MeshUpdateInfo = Expected<remixapi_MeshUpdateInfo>;
+void MeshUpdateInfo::init() {
+  sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+  pNext = nullptr;
+  populateVals(MeshUpdateInfoVars);
+}
+bool MeshUpdateInfo::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, sType, MeshUpdateInfoVars);
+}
+
+
+#define SceneConventionsInfoVars flags, \
+                                 matrixLayout, \
+                                 uvOrigin, \
+                                 zUp, \
+                                 leftHanded, \
+                                 unitsPerMeter
+using SceneConventionsInfo = Expected<remixapi_SceneConventionsInfo>;
+void SceneConventionsInfo::init() {
+  sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+  pNext = nullptr;
+  populateVals(SceneConventionsInfoVars);
+}
+bool SceneConventionsInfo::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, sType, SceneConventionsInfoVars);
+}
+
+
+#define InstanceDescInfoVars id, \
+                             flags, \
+                             categoryFlags, \
+                             mesh, \
+                             doubleSided, \
+                             _reserved
+using InstanceDescInfo = Expected<remixapi_InstanceDescInfo>;
+void InstanceDescInfo::init() {
+  sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+  pNext = nullptr;
+  populateVals(InstanceDescInfoVars);
+  populateArray(transform);
+  populateArray(textureTransform);
+}
+bool InstanceDescInfo::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, sType, InstanceDescInfoVars, transform, textureTransform);
+}
+
+
+#define InstanceUpdateVars id, \
+                           flags, \
+                           visible, \
+                           material, \
+                           categoryFlags, \
+                           _reserved
+using InstanceUpdate = Expected<remixapi_InstanceUpdate>;
+void InstanceUpdate::init() {
+  populateVals(InstanceUpdateVars);
+  populateArray(transform);
+  populateArray(textureTransform);
+  populateArray(tint);
+}
+bool InstanceUpdate::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, InstanceUpdateVars, transform, textureTransform, tint);
+}
+
+
+// The flat structs of 1.6, which cross the bridge as their body bytes (docs/api-vnext-design.md, section 3.5).
+template<>
+static void populateVal(remixapi_TextureSlot& val) {
+  populateVals(val.texture, val.channel, val.flags, val.scale, val.bias, val.encoding, val.texcoordSet);
+}
+
+static bool compare(const remixapi_TextureSlot& a, const remixapi_TextureSlot& b) {
+  return memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+#define MaterialInfoMappingVars albedo, \
+                                normal, \
+                                roughness, \
+                                metallic, \
+                                emissive, \
+                                alpha, \
+                                height, \
+                                alphaSource, \
+                                vertexColor, \
+                                albedoFloor, \
+                                paletteTexture, \
+                                paletteRow, \
+                                _reserved
+using MaterialInfoMapping = Expected<remixapi_MaterialInfoMappingEXT>;
+void MaterialInfoMapping::init() {
+  sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT;
+  pNext = nullptr;
+  bodySize = uint32_t(sizeof(remixapi_MaterialInfoMappingEXT) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
+  revision = 1;
+  populateVals(MaterialInfoMappingVars);
+  populateArray(albedoTint);
+}
+bool MaterialInfoMapping::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, bodySize, revision, MaterialInfoMappingVars, albedoTint);
+}
+
+using InstanceTint = Expected<remixapi_InstanceTintEXT>;
+void InstanceTint::init() {
+  sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+  pNext = nullptr;
+  bodySize = uint32_t(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize));
+  revision = 1;
+  populateArray(tint);
+}
+bool InstanceTint::compare(const RemixApiT& me, const RemixApiT& other) const {
+  return compareVals(me, other, bodySize, revision, tint);
+}
+
+
 MaterialInfo mat;
 MaterialInfoOpaque matOpaque;
 MaterialInfoOpaqueSubsurface matOpaqueSubSurf;
@@ -848,5 +1032,12 @@ LightInfoDistant lightDist;
 LightInfoDome lightDome;
 LightInfoUSD lightUSD;
 InstanceInfoParticleSystem instParticle;
+MeshDescInfo meshDesc;
+MeshUpdateInfo meshUpdate;
+SceneConventionsInfo conventions;
+InstanceDescInfo instDesc;
+InstanceUpdate instUpdate;
+MaterialInfoMapping matMapping;
+InstanceTint instTint;
 
 }

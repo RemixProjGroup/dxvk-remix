@@ -27,7 +27,7 @@ namespace dxvk {
   public:
     RTX_OPTION_ENV("rtx.apiRecord", bool, enable, false, "RTX_API_RECORD",
                    "Records every Remix API call the host makes, from device registration until shutdown or the Stop "
-                   "Recording button (Developer > Performance Logging > API Recording), into a new "
+                   "Recording button (Dev Settings > Developer Options > Remix API Recording), into a new "
                    "recording-YYYYMMDD-HHMMSS folder that tools/remix_replay can play back. Takes effect after a "
                    "restart.\n"
                    "D3D11 texture imports are copied and saved as DDS files, and mesh and texture data are written on "
@@ -70,7 +70,7 @@ namespace dxvk {
     // Writes a SceneMarker record (index 1, 2, ...) at the current frame; tools/remix_replay --marker N measures
     // from marker N to marker N+1.
     static void addSceneMarker();
-    // Developer > Performance Logging > API Recording.
+    // Dev Settings > Developer Options > Remix API Recording.
     static void showImguiSettings();
 
     // Import path (calling thread): reserves a texture file for the import in progress, id 0 when not recording.

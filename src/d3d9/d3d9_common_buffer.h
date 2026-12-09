@@ -249,6 +249,10 @@ namespace dxvk {
     // Counts the honoured D3DLOCK_DISCARD locks. A buffer discarded more than once is a ring the CPU refills, so the
     // D3D9 v2 frontend treats its draws as dynamic sources (a single discard is often just the initial fill).
     uint32_t remixDiscards = 0;
+    // Counts the frames in which the CPU wrote to the buffer without discarding it. A buffer written in more than two
+    // frames is a ring the CPU refills in place, which the D3D9 v2 frontend treats as a dynamic source too.
+    uint32_t remixRewriteFrames = 0;
+    uint32_t remixLastRewriteFrame = UINT32_MAX;
 
   private:
 

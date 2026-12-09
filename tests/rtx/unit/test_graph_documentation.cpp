@@ -32,6 +32,7 @@
 #include <windows.h>
 #include "../../test_utils.h"
 #include "../../../src/util/util_filesys.h"
+#include "test_dll_path.h"
 
 #ifndef BUILD_SOURCE_ROOT
 // Fallback for when BUILD_SOURCE_ROOT is not defined (e.g., during static analysis)
@@ -44,9 +45,11 @@ namespace {
   // Shared constants for directory paths
   const std::string kGoldenOgnDir = BUILD_SOURCE_ROOT "src/ogn/lightspeed.trex.logic/";
   const std::string kGoldenMdDir = BUILD_SOURCE_ROOT "documentation/components/";
+  const std::string kGoldenCatalogue = BUILD_SOURCE_ROOT "src/ogn/remix-logic-catalogue.json";
   
   const std::string kModifiedOgnDir = "rtx-remix/schemas/";
   const std::string kModifiedMdDir = "rtx-remix/docs/";
+  const std::string kModifiedCatalogue = "rtx-remix/remix-logic-catalogue.json";
   const std::string kWebBaseDir = "rtx-remix";
 
   // ComparisonFailureError class for explicit error handling
@@ -63,6 +66,8 @@ namespace dxvk {
 
   using pfnWriteAllOGNSchemas = bool (*)(const char*);
   using pfnWriteAllMarkdownDocs = bool (*)(const char*);
+  using pfnGetComponentRegistryCounts = void (*)(size_t*, size_t*);
+  using pfnWriteLogicCatalogue = bool (*)(const char*);
 }
 
 namespace test_graph_documentation_app {
@@ -299,6 +304,25 @@ namespace test_graph_documentation_app {
     GetModuleFileNameA(hD3D9, path, sizeof(path));
     dxvk::Logger::info("Loaded D3D9 at: " + std::string(path));
 
+    // Every component in rtx_component_list.h must be registered. clang-cl builds once registered none, which made
+    // every file comparison below fail; this names the cause directly.
+    dxvk::pfnGetComponentRegistryCounts fnGetComponentRegistryCounts =
+      (dxvk::pfnGetComponentRegistryCounts) GetProcAddress(hD3D9, "getComponentRegistryCounts");
+    if (fnGetComponentRegistryCounts == NULL) {
+      throw dxvk::DxvkError("Couldn't load getComponentRegistryCounts function");
+    }
+    size_t registeredComponents = 0;
+    size_t expectedComponents = 0;
+    fnGetComponentRegistryCounts(&registeredComponents, &expectedComponents);
+    dxvk::Logger::info("Registered components: " + std::to_string(registeredComponents) +
+                       ", listed in rtx_component_list.h: " + std::to_string(expectedComponents));
+    if (expectedComponents == 0 || registeredComponents != expectedComponents) {
+      throw dxvk::DxvkError("The component registry holds " + std::to_string(registeredComponents) +
+                            " components, but rtx_component_list.h lists " + std::to_string(expectedComponents) +
+                            ". Either the build did not register some components, or kComponentCount in "
+                            "rtx_component_list.h was not updated with the list.");
+    }
+
     // Load OGN schema writer function
     dxvk::pfnWriteAllOGNSchemas fnWriteAllOGNSchemas = (dxvk::pfnWriteAllOGNSchemas) GetProcAddress(hD3D9, "writeAllOGNSchemas");
     if (fnWriteAllOGNSchemas == NULL) {
@@ -309,6 +333,11 @@ namespace test_graph_documentation_app {
     dxvk::pfnWriteAllMarkdownDocs fnWriteAllMarkdownDocs = (dxvk::pfnWriteAllMarkdownDocs) GetProcAddress(hD3D9, "writeAllMarkdownDocs");
     if (fnWriteAllMarkdownDocs == NULL) {
       throw dxvk::DxvkError("Couldn't load writeAllMarkdownDocs function");
+    }
+
+    dxvk::pfnWriteLogicCatalogue fnWriteLogicCatalogue = (dxvk::pfnWriteLogicCatalogue) GetProcAddress(hD3D9, "writeLogicCatalogue");
+    if (fnWriteLogicCatalogue == NULL) {
+      throw dxvk::DxvkError("Couldn't load writeLogicCatalogue function");
     }
 
     // Create output directories
@@ -327,6 +356,11 @@ namespace test_graph_documentation_app {
       throw dxvk::DxvkError("Failed to write markdown documentation");
     }
 
+    dxvk::Logger::info("Generating the Remix Logic catalogue to: " + kModifiedCatalogue);
+    if (!fnWriteLogicCatalogue(kModifiedCatalogue.c_str())) {
+      throw dxvk::DxvkError("Failed to write the Remix Logic catalogue");
+    }
+
     // Create directories for web interface
     const std::string webGoldenDir = kWebBaseDir + "/golden";
     const std::string webModifiedDir = kWebBaseDir + "/modified";
@@ -342,11 +376,16 @@ namespace test_graph_documentation_app {
     dxvk::Logger::info("=== Comparing Markdown Documentation Files ===");
     bool mdFilesMatch = compareDirectories(kGoldenMdDir, kModifiedMdDir, webGoldenDir, webModifiedDir);
 
+    // Compare the catalogue
+    dxvk::Logger::info("=== Comparing the Remix Logic Catalogue ===");
+    bool catalogueMatches = compareFiles(kGoldenCatalogue, kModifiedCatalogue, webGoldenDir, webModifiedDir);
+
     // Check if any files don't match and throw error after processing all files
-    if (!ognFilesMatch || !mdFilesMatch) {
+    if (!ognFilesMatch || !mdFilesMatch || !catalogueMatches) {
       std::string errorMessage = "File differences detected:";
       if (!ognFilesMatch) errorMessage += " OGN schema files do not match.";
       if (!mdFilesMatch) errorMessage += " Markdown documentation files do not match.";
+      if (!catalogueMatches) errorMessage += " The Remix Logic catalogue does not match (python scripts/gen_logic_catalogue.py regenerates it).";
       throw ComparisonFailureError(std::move(errorMessage));
     }
 
@@ -356,11 +395,7 @@ namespace test_graph_documentation_app {
 
 int main(int n, const char* args[]) {
   try {
-    if (n < 2) {
-      throw dxvk::DxvkError("Expected D3D9 runtime path as argument.");
-    }
-
-    test_graph_documentation_app::run_test(args[1]);
+    test_graph_documentation_app::run_test(test_dll_path::find(n, args, 1, TEST_D3D9_DLL_PATH).c_str());
   }
   catch (const ComparisonFailureError& error) {
     dxvk::Logger::err(error.message());
@@ -371,9 +406,11 @@ int main(int n, const char* args[]) {
 #ifdef _WIN32
       dxvk::Logger::err("  xcopy /E /Y " + kModifiedOgnDir + "* " + kGoldenOgnDir);
       dxvk::Logger::err("  xcopy /E /Y " + kModifiedMdDir + "* " + kGoldenMdDir);
+      dxvk::Logger::err("  copy /Y " + kModifiedCatalogue + " " + kGoldenCatalogue);
 #else
       dxvk::Logger::err("  cp -r " + kModifiedOgnDir + "* " + kGoldenOgnDir);
       dxvk::Logger::err("  cp -r " + kModifiedMdDir + "* " + kGoldenMdDir);
+      dxvk::Logger::err("  cp " + kModifiedCatalogue + " " + kGoldenCatalogue);
 #endif
       dxvk::Logger::err("  - Run a Remix application with RTX_GRAPH_WRITE_OGN_SCHEMA=1, and copy the generated files to the source directories.");
     return 1;

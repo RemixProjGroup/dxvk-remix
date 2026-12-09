@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "dxvk_include.h"
+#include "dxvk_pipecache_save_policy.h"
 
 #include "../util/sha1/sha1_util.h"
 #include "../util/util_env.h"
@@ -31,10 +32,13 @@ namespace dxvk {
    * (<exe>.dxvk-cache) it complements: the state cache records which pipelines a game needs, this one holds their
    * compiled code, so a run no longer depends on the driver's shared disk cache (on NVIDIA one 1 GiB LRU for every
    * Vulkan/OpenGL application). The file starts with a header checked against the device (vendor, device, driver
-   * version, pipelineCacheUUID) and a checksum of the data; any mismatch, a short file or a bad checksum discards it
-   * and the cache is rebuilt. It is not tied to the runtime build: the driver keys each pipeline by its shader code and
-   * state, so a new runtime reuses the pipelines of every shader it did not change. It is saved after the runtime's
-   * compiles settle and at shutdown, through a temporary file renamed over the old one.
+   * version, pipelineCacheUUID), the runtime build (version, build tag, and the module's size and write time) and a
+   * checksum of the data; any mismatch, a short file or a bad checksum discards it and the cache is rebuilt.
+   * rtx.pipelineCache.keepAcrossBuilds skips the build check. While loaded data is in use, a marker file
+   * (<cache>.loading) exists until the startup prewarm finishes, no compile has run for a minute, or the device is
+   * destroyed; a marker left by another process means that run ended there, and the saved cache is discarded instead
+   * of loaded. The cache is saved after the runtime's compiles settle and at shutdown, through a temporary file
+   * renamed over the old one.
    */
   class DxvkPipelineCache : public RcObject {
 
@@ -42,8 +46,13 @@ namespace dxvk {
     RTX_OPTION("rtx.pipelineCache", bool, persist, true,
                "Keeps the runtime's compiled compute and ray tracing pipelines on disk between runs "
                "(<exe>.remix-pipeline-cache, next to the DXVK state cache), so startup does not recompile pipelines the "
-               "driver's shader cache has evicted. The file is checked against the GPU and driver, and a "
-               "mismatched or damaged file is discarded and rebuilt. Read when the device is created.");
+               "driver's shader cache has evicted. The file is checked against the GPU, the driver and the runtime build, "
+               "and a mismatched or damaged file is discarded and rebuilt. Read when the device is created.");
+    RTX_OPTION("rtx.pipelineCache", bool, keepAcrossBuilds, false,
+               "Loads a pipeline cache saved by another runtime build, as long as the GPU and driver match, so an update "
+               "compiles only the shaders it changed. Off discards the cache whenever the runtime build changes, which "
+               "costs a full compile after an update but cannot carry pipelines from an older build into a newer one. "
+               "Read when the device is created.");
     RTX_OPTION("rtx.pipelineCache", uint32_t, maxSizeMB, 2048,
                "The largest pipeline cache file kept, in MB. A cache that grows past this is not saved and the old file "
                "is removed, so the next run starts a new one.");
@@ -69,9 +78,11 @@ namespace dxvk {
     enum class LoadResult {
       Disabled,       // rtx.pipelineCache.persist is off.
       Missing,        // No file was saved yet.
-      Loaded,         // The file matched this GPU and driver.
+      Loaded,         // The file matched this GPU, driver and runtime build.
       DeviceChanged,  // The file came from another GPU or driver.
+      BuildChanged,   // The file came from another runtime build, and rtx.pipelineCache.keepAcrossBuilds is off.
       Damaged,        // The file was short, corrupt or refused by the driver.
+      Abandoned,      // An earlier run that loaded the file ended before its startup prewarm finished.
     };
     LoadResult loadResult() const { return m_loadResult; }
     static const char* describe(LoadResult result);
@@ -94,15 +105,17 @@ namespace dxvk {
     CompileCounts compileCounts() const;
 
     // Once per frame (render thread): logs the hit / miss summary and saves in the background once the
-    // runtime's compiles have settled (`compilesInFlight` 0) after pipelines were added since the last save.
+    // runtime's compiles have settled (`compilesInFlight` 0) after the driver cache can have gained data since the
+    // last save (a pipeline missed it or reported no creation feedback), or to retry a save that failed
+    // (see PipelineCacheSavePolicy).
     void onFrame(uint32_t compilesInFlight);
 
     // Whether creation feedback (core in Vulkan 1.3) can be chained into pipeline create infos.
     bool feedbackSupported() const { return m_feedbackSupported; }
 
     // Set by RtxInitializer once the startup shader prewarm has finished. Pipelines compiled after it are
-    // late compiles: the prewarm did not cover them.
-    void setStartupPrewarmDone() { m_startupPrewarmDone.store(true); }
+    // late compiles: the prewarm did not cover them. It also removes the load marker.
+    void setStartupPrewarmDone();
     bool startupPrewarmDone() const { return m_startupPrewarmDone.load(); }
 
     // Counts a late compile and keeps the first kLoggedLateCompiles of the run by name for lateCompileList.
@@ -123,19 +136,29 @@ namespace dxvk {
     Rc<vk::DeviceFn>        m_vkd;
     VkPipelineCache         m_handle = VK_NULL_HANDLE;
     std::wstring            m_path;
-    std::vector<uint8_t>    m_identity;   // header fields the file must match
+    std::wstring            m_markerPath; // exists while loaded data is in use before the startup prewarm finished
+    std::atomic<bool>       m_markerActive { false };
+    std::vector<uint8_t>    m_identity;   // header fields the file must match: the device part, then the build text
+    std::string             m_build;      // the build text: version, build tag, module size and write time
     bool                    m_feedbackSupported = false;
 
     std::atomic<uint32_t>   m_created { 0 };       // pipelines created this session
     std::atomic<uint32_t>   m_hits { 0 };
     std::atomic<uint32_t>   m_misses { 0 };
     std::atomic<uint32_t>   m_unknown { 0 };
+    std::atomic<uint32_t>   m_untrustedHits { 0 };   // hits before the cache held a loaded or saved file
+    std::atomic<bool>       m_hitsTrusted { false }; // the cache was loaded from its file, or saved once this run
     std::atomic<uint64_t>   m_missMicroseconds { 0 };
-    uint32_t                m_createdAtLastSave = 0;
+    uint32_t                m_changesAtLastSave = 0;   // PipelineCacheSavePolicy::cacheChanges when the last save started
     uint32_t                m_createdAtLastSummary = 0;
     dxvk::high_resolution_clock::time_point m_lastSave;
+    dxvk::high_resolution_clock::time_point m_settledSince;  // when compilesInFlight last became 0
+    bool                    m_settled = false;
     dxvk::thread            m_saveThread;
     std::atomic<bool>       m_saving { false };
+    std::atomic<bool>       m_saveFailed { false };    // the last save did not reach the file
+    std::atomic<uint32_t>   m_failedSaves { 0 };       // failed saves in a row (retried up to kMaxSaveRetries)
+    std::atomic<bool>       m_restampPending { false }; // the file loaded was saved by another runtime build
     std::atomic<bool>       m_startupPrewarmDone { false };
     std::atomic<uint32_t>   m_lateCompiles { 0 };
     mutable dxvk::mutex     m_lateCompileMutex;
@@ -151,7 +174,11 @@ namespace dxvk {
 
     void computeIdentity(DxvkDevice* device);
     std::vector<uint8_t> load();
-    void save();
+    void createLoadMarker();
+    void clearLoadMarker();
+    // True when the cache reached the file, or was over maxSizeMB and the file was removed on purpose.
+    bool save();
+    PipelineCacheSavePolicy::State saveState() const;
     void logSummary();
 
   };

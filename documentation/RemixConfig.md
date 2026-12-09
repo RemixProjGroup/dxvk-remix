@@ -57,6 +57,7 @@ This means:
 - User preferences override mod developer settings
 - When a quality preset is selected (not "Custom"), the settings it applies override user preferences
 - Remix Logic graphs can activate dynamic layers to temporarily merge with or override settings
+- Remix Logic graphs can also set single options, into in-memory dynamic layers named `Remix Logic/Option Writes` that are never saved, while `rtx.graph.enableOptionWrites` is on (see [Option Writes](RemixLogic.md#option-writes))
 
 ### Layer Blending
 
@@ -119,7 +120,7 @@ Dynamic layers are controlled through the Remix Logic system using `RtxOptionLay
 
 #### Creating a Config File for Dynamic Layers
 
-To create a `.conf` file that can be loaded by a dynamic layer:
+To create a `.conf` file that can be loaded by a dynamic layer (the Remix Logic side of this is in [RemixLogic.md](RemixLogic.md#conf-file-creation)):
 
 1. Launch the game.
 2. Open the Developer Menu and make the changes you want for your dynamic layer (e.g., indoor lighting settings). Avoid changing user settings like graphics quality or UI preferences.

@@ -64,6 +64,8 @@ util_src = files([
   'util_renderprocessor.h',
   
   'util_version.h',
+  'util_remix_api_asset_name.h',
+  'util_remix_api_discovery.h',
   'util_remix_api_version.h',
 
   'util_global_time.cpp',
@@ -75,6 +77,8 @@ util_lib = static_library('util', util_src,
   include_directories : [ dxvk_include_path ],
   override_options    : ['cpp_std='+dxvk_cpp_std])
 
+# util_env.cpp names threads for Tracy (TracyCSetThreadName, defined in the tracy library whether or not
+# TRACY_ENABLE is set), so everything that links util links tracy too.
 util_dep = declare_dependency(
   link_with           : [ util_lib ],
-  dependencies        : [ sentry_dep, aftermath_dep ])
+  dependencies        : [ sentry_dep, aftermath_dep, tracy_dep ])

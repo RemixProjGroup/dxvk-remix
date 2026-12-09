@@ -1,0 +1,321 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/utility/debug_view_helpers.slangh"
+
+// The BSDF furnace debug view (DEBUG_VIEW_BSDF_FURNACE), compiled only into integrate_direct_furnace_rayquery
+// (BSDF_FURNACE=1): the share of a uniform white environment that test opaque
+// materials reflect, integrated with the path tracer's own material functions and options.
+// The layout and the readback are in documentation/EnergyConservingBsdf.md, "Furnace debug view".
+
+#define BSDF_FURNACE_COLUMNS 4
+#define BSDF_FURNACE_ROWS 24
+#define BSDF_FURNACE_SAMPLES 8
+
+static const float bsdfFurnaceNormalDotView[BSDF_FURNACE_COLUMNS] = { 1.0f, 0.7f, 0.4f, 0.2f };
+static const float bsdfFurnaceCalibration[2 * BSDF_FURNACE_COLUMNS] = { 0.0f, 0.5f, 1.0f, 1.5f, 0.25f, 0.75f, 1.25f, 2.0f };
+static const float bsdfFurnaceMetalRoughness[6] = { 0.1f, 0.3f, 0.5f, 0.7f, 0.85f, 1.0f };
+static const float bsdfFurnaceDielectricBaseReflectivity[4] = { 0.04f, 0.2f, 0.5f, 0.86f };
+static const float bsdfFurnaceDielectricRoughness[4] = { 0.2f, 0.5f, 0.8f, 1.0f };
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// DEBUG_VIEW_BSDF_FURNACE_COAT: the coat's perceptual roughness by row (row % 4), so the dielectric rows pair a sharp
+// coat with the roughest base and a rough coat with the sharpest one.
+static const float bsdfFurnaceCoatRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.0f };
+// The coat's IOR, 1.6 (the OpenPBR default), as its byte: (ior - 1) / 2 * 255.
+#define BSDF_FURNACE_COAT_IOR_BYTE 77u
+// DEBUG_VIEW_BSDF_FURNACE_FUZZ: the fuzz roughness by row (row % 4).
+static const float bsdfFurnaceFuzzRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.1f };
+// DEBUG_VIEW_BSDF_FURNACE_THIN_FILM: the film thickness by row (row % 4), normalised (times
+// OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS: 150, 375, 600 and 1200 nm).
+static const float bsdfFurnaceThinFilmThickness[4] = { 0.1f, 0.25f, 0.4f, 0.8f };
+// DEBUG_VIEW_BSDF_FURNACE_METAL_TINT: rows 8 to 23 are metals of F0 0.8 with these grey tints by row group
+// ((row - 8) / 4), at the dielectric rows' roughness (row % 4). Tint 1 is plain Schlick.
+static const float bsdfFurnaceMetalTint[4] = { 0.0f, 0.5f, 0.8f, 1.0f };
+#define BSDF_FURNACE_TINTED_METAL_BASE_REFLECTIVITY 0.8f
+// Rows 2 to 4 are full metals of these low F0 with tint 0 (where the F82 coefficient is capped), rows 5 to 7 partly
+// metal texels of these metalness (base colour 0.9 over a dielectric F0 of 0.04, tint 0.5), with no diffuse.
+static const float bsdfFurnaceTintedLowBaseReflectivity[3] = { 0.04f, 0.1f, 0.2f };
+static const float bsdfFurnaceTintedMetalness[3] = { 0.25f, 0.5f, 0.75f };
+#define BSDF_FURNACE_TINTED_LOW_ROUGHNESS 0.25f
+#define BSDF_FURNACE_TINTED_MIXED_ROUGHNESS 0.5f
+// DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED: the transmitted share by row (row % 4), the dielectric F0 of rows 18 to 21, and
+// the transmission albedo of the dark rows 22 and 23 (albedo 0.25, where the share clamps to 1).
+static const float bsdfFurnaceThinWalledShare[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+static const float bsdfFurnaceThinWalledDarkTransmission[2] = { 0.5f, 1.0f };
+#define BSDF_FURNACE_THIN_WALLED_DISTANCE 0.01f
+#define BSDF_FURNACE_THIN_WALLED_ROUGHNESS 0.5f
+#define BSDF_FURNACE_THIN_WALLED_DARK_ALBEDO 0.25f
+#endif
+
+OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float baseReflectivity, float perceptualRoughness)
+{
+  OpaqueSurfaceMaterialInteraction material;
+
+  material.shadingNormal = materialTangentSpaceNormal;
+  material.opacity = 1.0f;
+  material.albedo = albedo;
+  material.normalDetail = 0.0f;
+  material.baseReflectivity = vec3(baseReflectivity);
+  calcRoughness(perceptualRoughness, 0.0f, material.isotropicRoughness, material.anisotropicRoughness);
+  material.emissiveRadiance = vec3(0.0f);
+  material.subsurfaceMaterialInteraction.packedTransmittanceColor = 0;
+  material.subsurfaceMaterialInteraction.measurementDistance = float16_t(0.0f);
+  material.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo = 0;
+  material.subsurfaceMaterialInteraction.volumetricAnisotropy = uint8_t(0);
+  material.subsurfaceMaterialInteraction.maxSampleRadius = uint8_t(0);
+  material.thinFilmThickness = 0.0f;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  material.coatData0 = 0u;
+  material.coatData1 = 0u;
+  material.fuzzData = 0u;
+  material.diffuseRoughness = 0.0f;
+  material.metalTintData = 0u;
+  material.metalness = 0.0f;
+#endif
+  material.dlssControlMask = 0;
+  material.flags = uint8_t(0);
+
+  return material;
+}
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// A thin-opaque test material of DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED for a row (2 to 23). It has OpenPBR inputs, so the
+// energy-conserving BSDF shades it in both of its modes. layered is true for the coated and fuzzed rows.
+OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateThinWalledMaterial(uint row, out bool layered)
+{
+  float albedo = 1.0f;
+  float baseReflectivity = 0.04f;
+  float transmission = bsdfFurnaceThinWalledShare[row % 4];
+
+  if (row >= 22)
+  {
+    albedo = BSDF_FURNACE_THIN_WALLED_DARK_ALBEDO;
+    transmission = bsdfFurnaceThinWalledDarkTransmission[row - 22];
+  }
+  else if (row >= 18)
+  {
+    baseReflectivity = bsdfFurnaceDielectricBaseReflectivity[row - 18];
+    transmission = 0.5f;
+  }
+
+  OpaqueSurfaceMaterialInteraction material =
+    bsdfFurnaceCreateMaterial(vec3(albedo), baseReflectivity, BSDF_FURNACE_THIN_WALLED_ROUGHNESS);
+  material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
+  // Thin opaque: a distance at or below the Lambert limit, no diffusion profile, a clear transmittance colour.
+  material.subsurfaceMaterialInteraction.measurementDistance = float16_t(BSDF_FURNACE_THIN_WALLED_DISTANCE);
+  material.subsurfaceMaterialInteraction.packedTransmittanceColor = colorToR11G11B10(vec3(1.0f));
+  material.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo = colorToR11G11B10(vec3(transmission));
+
+  // Rows 6 to 9 are coated, 10 to 13 fuzzed, 14 to 17 both, with the white coat and fuzz of the other views.
+  const bool coated = (row >= 6 && row < 10) || (row >= 14 && row < 18);
+  const bool fuzzed = row >= 10 && row < 18;
+  layered = coated || fuzzed;
+
+  if (coated)
+  {
+    const uint coatRoughnessByte = uint(round(bsdfFurnaceCoatRoughness[1] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    material.coatData0 = 0xFFu | (coatRoughnessByte << 8) | (0xFFu << 16) | (0xFFu << 24);
+    material.coatData1 = 0xFFu | (BSDF_FURNACE_COAT_IOR_BYTE << 8) | (0xFFu << 16);
+  }
+
+  if (fuzzed)
+  {
+    const uint fuzzRoughnessByte = uint(round(bsdfFurnaceFuzzRoughness[0] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    material.fuzzData = 0xFFFFFFFFu;
+    material.coatData1 |= fuzzRoughnessByte << 24;
+  }
+
+  return material;
+}
+#endif
+
+// Writes R = the furnace value from the sampled lobes (throughput over lobe probability, as indirect rays use it)
+// and G = the value from the evaluated BSDF over its solid angle PDF (as light sampling and MIS use them).
+// The two calibration rows write known constants into R and G.
+// DEBUG_VIEW_BSDF_FURNACE_THIN_FILM puts an OpenPBR thin film (thickness by row) on them: the white dielectrics reflect
+// 1 (at most 1.02), the metals at most 1.
+// DEBUG_VIEW_BSDF_FURNACE_METAL_TINT replaces every row with tinted metals: low-F0 and partly metal texels in rows 2 to
+// 7, F0 0.8 metals in rows 8 to 23. They reflect less than 1, so B holds the reflectance the energy table predicts for
+// them (the compensated lobe's directional albedo): R and G should match B.
+// DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED replaces every row with thin-walled materials (bsdfFurnaceCreateThinWalledMaterial).
+// R and G count the transmitted light too. B holds the closed form E_spec + (1 - E_spec) * ((1 - s) * albedo + t) for
+// the rows without layers and 0 for the layered rows, which should stay at or below 1.02.
+void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
+{
+  const uvec2 resolution = cb.camera.resolution;
+  const uint column = min(pixelCoordinate.x * BSDF_FURNACE_COLUMNS / resolution.x, BSDF_FURNACE_COLUMNS - 1);
+  const uint row = min(pixelCoordinate.y * BSDF_FURNACE_ROWS / resolution.y, BSDF_FURNACE_ROWS - 1);
+
+  if (row < 2)
+  {
+    const float value = bsdfFurnaceCalibration[row * BSDF_FURNACE_COLUMNS + column];
+    storeInDebugView(pixelCoordinate, vec3(value, value, 0.0f));
+    return;
+  }
+
+  OpaqueSurfaceMaterialInteraction material;
+
+  if (row < 8)
+  {
+    material = bsdfFurnaceCreateMaterial(vec3(0.0f), 1.0f, bsdfFurnaceMetalRoughness[row - 2]);
+  }
+  else
+  {
+    const uint dielectricIndex = row - 8;
+    material = bsdfFurnaceCreateMaterial(
+      vec3(1.0f), bsdfFurnaceDielectricBaseReflectivity[dielectricIndex / 4], bsdfFurnaceDielectricRoughness[dielectricIndex % 4]);
+  }
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // DEBUG_VIEW_BSDF_FURNACE_COAT puts a white coat over the same materials: the OpenPBR coat with the energy-conserving
+  // BSDF on (mode 1 or 2), where every cell reflects 1; dev's clear coat in Legacy. DEBUG_VIEW_BSDF_FURNACE_FUZZ puts a
+  // white OpenPBR fuzz (weight 1, roughness by row) over them, and DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ both; with the
+  // energy-conserving BSDF on every cell again reflects 1 (Legacy has no fuzz).
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT || cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ)
+  {
+    const uint coatRoughnessByte = uint(round(bsdfFurnaceCoatRoughness[row % 4] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    // Weight 1 and the roughness, colour white, IOR 1.6, darkening 1 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT layout).
+    material.coatData0 = 0xFFu | (coatRoughnessByte << 8) | (0xFFu << 16) | (0xFFu << 24);
+    material.coatData1 = 0xFFu | (BSDF_FURNACE_COAT_IOR_BYTE << 8) | (0xFFu << 16);
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_FUZZ || cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ)
+  {
+    const uint fuzzRoughnessByte = uint(round(bsdfFurnaceFuzzRoughness[row % 4] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    // Weight 1, colour white (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ layout); the roughness is coatData1's top byte.
+    material.fuzzData = 0xFFFFFFFFu;
+    material.coatData1 |= fuzzRoughnessByte << 24;
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_FILM)
+  {
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
+    material.thinFilmThickness = bsdfFurnaceThinFilmThickness[row % 4];
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_METAL_TINT)
+  {
+    float tint = 0.0f;
+    float metalness = 1.0f;
+    if (row < 5)
+    {
+      material = bsdfFurnaceCreateMaterial(vec3(0.0f), bsdfFurnaceTintedLowBaseReflectivity[row - 2], BSDF_FURNACE_TINTED_LOW_ROUGHNESS);
+    }
+    else if (row < 8)
+    {
+      metalness = bsdfFurnaceTintedMetalness[row - 5];
+      material = bsdfFurnaceCreateMaterial(vec3(0.0f), mix(0.04f, 0.9f, metalness), BSDF_FURNACE_TINTED_MIXED_ROUGHNESS);
+      tint = 0.5f;
+    }
+    else
+    {
+      const uint dielectricIndex = row - 8;
+      material = bsdfFurnaceCreateMaterial(vec3(0.0f), BSDF_FURNACE_TINTED_METAL_BASE_REFLECTIVITY, bsdfFurnaceDielectricRoughness[dielectricIndex % 4]);
+      tint = bsdfFurnaceMetalTint[dielectricIndex / 4];
+    }
+    const uint tintByte = uint(round(tint * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    // The metal tint words (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT): a grey tint, no film IOR.
+    material.metalTintData = tintByte | (tintByte << 8) | (tintByte << 16);
+    material.metalness = metalness;
+  }
+
+  bool thinWalledLayered = false;
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED)
+  {
+    material = bsdfFurnaceCreateThinWalledMaterial(row, thinWalledLayered);
+  }
+#endif
+
+  const float normalDotView = bsdfFurnaceNormalDotView[column];
+  MinimalRayInteraction minimalRayInteraction;
+  minimalRayInteraction.coneRadius = 0.0f;
+  minimalRayInteraction.viewDirection = vec3(sqrt(1.0f - normalDotView * normalDotView), 0.0f, normalDotView);
+
+  const vec4 tangentToWorldSpaceQuaternion = quaternionCreateOrientation(materialTangentSpaceNormal, material.shadingNormal);
+  RNG randomState = createRNG(pixelCoordinate, cb.frameIdx);
+
+  float sampledSum = 0.0f;
+  float evaluatedSum = 0.0f;
+
+  for (uint sampleIndex = 0; sampleIndex < BSDF_FURNACE_SAMPLES; ++sampleIndex)
+  {
+    SurfaceMaterialInteractionSample materialSample;
+    SurfaceMaterialInteractionLobeSample lobeSample;
+    bool insideMedium = false;
+    bool penetrateSurface = false;
+
+    opaqueSurfaceMaterialInteractionCalcSample(
+      material, getNextSampleBlueNoise(randomState), randomState, tangentToWorldSpaceQuaternion, minimalRayInteraction,
+      materialSample, lobeSample, insideMedium, penetrateSurface);
+
+    if (lobeSample.pdf <= 0.0f || materialSample.solidAnglePdf <= 0.0f)
+    {
+      continue;
+    }
+
+    sampledSum += calcBt709Luminance(materialSample.throughput) / lobeSample.pdf;
+
+    const SurfaceMaterialInteractionSplitWeight splitWeight =
+      opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, materialSample.inputDirection);
+    const float solidAnglePdf =
+      opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(material, minimalRayInteraction, materialSample.inputDirection);
+
+    if (solidAnglePdf > 0.0f)
+    {
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+      evaluatedSum += calcBt709Luminance(
+        splitWeight.diffuseReflectionWeight + splitWeight.specularReflectionWeight + splitWeight.diffuseTransmissionWeight) / solidAnglePdf;
+#else
+      evaluatedSum += calcBt709Luminance(splitWeight.diffuseReflectionWeight + splitWeight.specularReflectionWeight) / solidAnglePdf;
+#endif
+    }
+  }
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  vec3 furnaceValue = vec3(sampledSum, evaluatedSum, 0.0f) / float(BSDF_FURNACE_SAMPLES);
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_METAL_TINT)
+  {
+    furnaceValue.b = calcBt709Luminance(
+      opaqueSurfaceMaterialInteractionCalcSpecularEnergy(material, material.baseReflectivity, normalDotView).albedo);
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED && !thinWalledLayered)
+  {
+    const vec3 specularAlbedo =
+      opaqueSurfaceMaterialInteractionCalcSpecularEnergy(material, material.baseReflectivity, normalDotView).albedo;
+    const vec3 transmission = opaqueSurfaceMaterialInteractionGetThinWalledTransmission(material);
+    const float share = opaqueSurfaceMaterialInteractionCalcThinWalledShare(material, transmission);
+    furnaceValue.b = calcBt709Luminance(
+      specularAlbedo + (vec3(1.0f) - specularAlbedo) * ((1.0f - share) * material.albedo + transmission));
+  }
+
+  storeInDebugView(pixelCoordinate, furnaceValue);
+#else
+  storeInDebugView(pixelCoordinate, vec3(sampledSum, evaluatedSum, 0.0f) / float(BSDF_FURNACE_SAMPLES));
+#endif
+}

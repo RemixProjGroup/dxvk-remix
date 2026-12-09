@@ -4,13 +4,10 @@
 // (written via remixapi_SetGameValue) and emits it as a Float.
 // See rtx_fork_game_state.h for the backing store.
 
-#include <cctype>
-#include <cerrno>
-#include <cstdlib>
 #include <string>
 
 #include "../rtx_graph_component_macros.h"
-#include "../../rtx_fork_game_state.h"
+#include "game_value_utils.h"
 
 namespace dxvk {
 namespace components {
@@ -48,30 +45,8 @@ void GameValueReadNumber::updateRange(const Rc<DxvkContext>& context, const size
     const std::string& key = m_key[i];
     if (!key.empty()) {
       std::string raw;
-      if (store.tryGet(key, raw)) {
-        char* endPtr = nullptr;
-        errno = 0;
-        const float parsed = std::strtof(raw.c_str(), &endPtr);
-
-        // strtof returns 0 and leaves endPtr == c_str() if no conversion was
-        // possible; errno is set to ERANGE on over/underflow. Require at
-        // least one consumed char, no errno, and only trailing whitespace
-        // (or nul) past the parsed prefix.
-        const bool consumedSomething = (endPtr != raw.c_str());
-        bool trailingOk = false;
-        if (consumedSomething && errno == 0) {
-          const char* tail = endPtr;
-          while (tail && *tail && std::isspace(static_cast<unsigned char>(*tail))) {
-            ++tail;
-          }
-          trailingOk = (tail && *tail == '\0');
-        }
-
-        if (trailingOk) {
-          value = parsed;
-        } else {
-          ONCE(Logger::warn(str::format("GameValueReadNumber: value for key '", key, "' is not a number ('", raw, "').")));
-        }
+      if (store.tryGet(key, raw) && !game_value::parseNumber(raw, value)) {
+        ONCE(Logger::warn(str::format("GameValueReadNumber: value for key '", key, "' is not a number ('", raw, "').")));
       }
     }
 

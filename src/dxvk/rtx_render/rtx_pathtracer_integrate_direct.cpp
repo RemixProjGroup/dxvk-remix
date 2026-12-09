@@ -25,6 +25,7 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/integrate/integrate_direct_binding_indices.h"
+#include "rtx/utility/debug_view_indices.h"
 
 #include <rtx_shaders/integrate_direct_rayquery.h>
 #include <rtx_shaders/integrate_direct_rayquery_raygen.h>
@@ -35,6 +36,7 @@
 #include <rtx_shaders/integrate_direct_sun_nosss_rayquery.h>
 #include <rtx_shaders/integrate_direct_validate_rayquery.h>
 #include <rtx_shaders/integrate_direct_sun_validate_rayquery.h>
+#include <rtx_shaders/integrate_direct_furnace_rayquery.h>
 #include <rtx_shaders/integrate_direct_split_shade_lean_rayquery.h>
 #include <rtx_shaders/integrate_direct_split_shade_sun_lean_rayquery.h>
 #include <rtx_shaders/integrate_direct_split_trace_lean_rayquery.h>
@@ -92,6 +94,9 @@ namespace dxvk {
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_WORLD_SHADING_NORMAL_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_PERCEPTUAL_ROUGHNESS_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_ALBEDO_INPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_PRIMARY_LAYERS_INPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_LAYERS_INPUT)
+        TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_LAYER_SURFACE_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_VIEW_DIRECTION_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_CONE_RADIUS_INPUT)
         TEXTURE2D(INTEGRATE_DIRECT_BINDING_SECONDARY_WORLD_POSITION_WORLD_TRIANGLE_NORMAL_INPUT)
@@ -316,6 +321,10 @@ namespace dxvk {
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_WORLD_SHADING_NORMAL_INPUT, rtOutput.m_secondaryWorldShadingNormal.view, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_PERCEPTUAL_ROUGHNESS_INPUT, rtOutput.m_secondaryPerceptualRoughness.view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_ALBEDO_INPUT, rtOutput.m_secondaryAlbedo.view, nullptr);
+    // The layer images (null until a material's coat weight varies per pixel; only the layers kernels read them).
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_PRIMARY_LAYERS_INPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_LAYERS_INPUT, rtOutput.m_secondaryLayers.isValid() ? rtOutput.m_secondaryLayers.view : nullptr, nullptr);
+    ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_LAYER_SURFACE_INPUT, rtOutput.m_secondaryLayerSurface.isValid() ? rtOutput.m_secondaryLayerSurface.view : nullptr, nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_VIEW_DIRECTION_INPUT, rtOutput.m_secondaryViewDirection.view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_CONE_RADIUS_INPUT, rtOutput.m_secondaryConeRadius.view(Resources::AccessType::Read), nullptr);
     ctx->bindResourceView(INTEGRATE_DIRECT_BINDING_SECONDARY_WORLD_POSITION_WORLD_TRIANGLE_NORMAL_INPUT, rtOutput.m_secondaryWorldPositionWorldTriangleNormal.view(Resources::AccessType::Read), nullptr);
@@ -369,6 +378,13 @@ namespace dxvk {
     switch (RtxOptions::renderPassIntegrateDirectRaytraceMode()) {
     case RaytraceMode::RayQuery:
     {
+      // The BSDF furnace views have their own kernel (integrate_direct_furnace_rayquery).
+      if (isBsdfFurnaceDebugView(rtOutput.m_raytraceArgs.debugView)) {
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT,
+          GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateDirectRayGenShader, integrate_direct_furnace_rayquery));
+        sparseRendering.dispatchLaunch(*ctx, sparseArgs, COMPACT_ACTIVE_PIXELS_LAUNCH_INTEGRATE_DIRECT, workgroups);
+        break;
+      }
       SlimLevel slimLevel = selectSlimLevel(ctx->getFrameFeatures());
       // The core forms (Lean only).
       const bool coreTableValid = rtOutput.m_raytraceArgs.coreMaterialTable != UINT32_MAX;
@@ -603,6 +619,13 @@ namespace dxvk {
     return full
       ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateDirectRayGenShader, integrate_direct_rayquery)
       : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateDirectRayGenShader, integrate_direct_nosss_rayquery);
+  }
+
+  bool DxvkPathtracerIntegrateDirect::isBsdfFurnaceDebugView(const uint32_t debugView) {
+    return debugView == DEBUG_VIEW_BSDF_FURNACE || debugView == DEBUG_VIEW_BSDF_FURNACE_COAT ||
+           debugView == DEBUG_VIEW_BSDF_FURNACE_FUZZ || debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ ||
+           debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_FILM || debugView == DEBUG_VIEW_BSDF_FURNACE_METAL_TINT ||
+           debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED;
   }
 
   bool DxvkPathtracerIntegrateDirect::isSplitLevel(const SlimLevel level) {

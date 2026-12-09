@@ -500,11 +500,12 @@ namespace dxvk {
         uintType, // baseVertex
         floatType,// jitterX
         floatType,// jitterY
-        uintType  // padding
+        uintType, // worldSpace
+        uintType, // texcoordSelector
+        uintType  // unlitVertexColor
       };
 
-      // NOTE: enum doesn't include 'padding', so +1 here
-      static_assert(uint32_t(D3D9RtxVertexCaptureMembers::MemberCount) + 1 == std::size(members), "Member count mismatch with D3D9RtxVertexCaptureData");
+      static_assert(uint32_t(D3D9RtxVertexCaptureMembers::MemberCount) == std::size(members), "Member count mismatch with D3D9RtxVertexCaptureData");
 
       const uint32_t structType = m_module.defStructType(std::size(members), members);
 
@@ -531,7 +532,9 @@ namespace dxvk {
       SetMemberName("baseVertex", offsetof(D3D9RtxVertexCaptureData, baseVertex));
       SetMemberName("jitterX",  offsetof(D3D9RtxVertexCaptureData, jitterX));
       SetMemberName("jitterY", offsetof(D3D9RtxVertexCaptureData, jitterY));
-      SetMemberName("padding", offsetof(D3D9RtxVertexCaptureData, padding));
+      SetMemberName("worldSpace", offsetof(D3D9RtxVertexCaptureData, worldSpace));
+      SetMemberName("texcoordSelector", offsetof(D3D9RtxVertexCaptureData, texcoordSelector));
+      SetMemberName("unlitVertexColor", offsetof(D3D9RtxVertexCaptureData, unlitVertexColor));
 
       m_vs.vertexCaptureConstants = m_module.newVar(
         m_module.defPointerType(structType, spv::StorageClassUniform),
@@ -574,7 +577,7 @@ namespace dxvk {
 
       // Runtime array of CapturedVertex with 48B stride
       const uint32_t capArrayType = m_module.defRuntimeArrayTypeUnique(capturedVertexType);
-      m_module.decorateArrayStride(capArrayType, sizeof CapturedVertex);
+      m_module.decorateArrayStride(capArrayType, sizeof(CapturedVertex));
 
       // SSBO block: layout(std430) CapturedVertex data[];
       const uint32_t capBlockType = m_module.defStructTypeUnique(1, &capArrayType);
@@ -604,7 +607,7 @@ namespace dxvk {
       uav.sampledTypeId = floatType;
       // NOTE: we won't use imageTypeId for member stores anymore, but keep it valid
       uav.imageTypeId = m_module.defPointerType(capturedVertexType, spv::StorageClassUniform);
-      uav.structStride = sizeof CapturedVertex;
+      uav.structStride = sizeof(CapturedVertex);
       uav.structAlign = 16;
       m_vs.vertexOutBuf = uav;
 
@@ -3875,7 +3878,35 @@ void DxsoCompiler::emitControlFlowGenericLoop(
     const uint32_t wy = m_module.opCompositeExtract(floatType, world3, 1, &lit1);
     const uint32_t wz = m_module.opCompositeExtract(floatType, world3, 1, &lit2);
     uint32_t world4Comps[4] = { wx, wy, wz, oneF };
-    const uint32_t world4 = m_module.opCompositeConstruct(vec4TypeId, 4, world4Comps);
+    const uint32_t unprojectedWorld4 = m_module.opCompositeConstruct(vec4TypeId, 4, world4Comps);
+
+    // The world-space capture's code is emitted only for a device created with rtx.worldSpaceCapture.enable on. Without
+    // it the shader is the one the vertex capture always had.
+    const bool worldSpaceCapture = m_moduleInfo.options.worldSpaceCapture;
+    const uint32_t boolTypeId = m_module.defBoolType();
+    uint32_t worldSpace4 = 0;
+    uint32_t world4 = unprojectedWorld4;
+    if (worldSpaceCapture) {
+      // In the world-space capture replay the camera constants are identity, so oPos already holds the world position.
+      // See documentation/WorldSpaceShaderCapture.md.
+      const uint32_t worldSpaceFlag = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::WorldSpace);
+      const uint32_t worldSpace = m_module.opINotEqual(boolTypeId, worldSpaceFlag, c0);
+      const std::array<uint32_t, 4> worldSpaceIds = { worldSpace, worldSpace, worldSpace, worldSpace };
+      worldSpace4 = m_module.opCompositeConstruct(bvec4TypeId, worldSpaceIds.size(), worldSpaceIds.data());
+
+      const uint32_t clipW = m_module.opCompositeExtract(floatType, clipPos, 1, &lit3);
+      const uint32_t invClipW = m_module.opFDiv(floatType, oneF, clipW);
+      const uint32_t clip3 = m_module.opVectorShuffle(vec3TypeId, clipPos, clipPos, 3, lit012);
+      const uint32_t direct3 = m_module.opVectorTimesScalar(vec3TypeId, clip3, invClipW);
+      uint32_t direct4Comps[4] = {
+        m_module.opCompositeExtract(floatType, direct3, 1, &lit0),
+        m_module.opCompositeExtract(floatType, direct3, 1, &lit1),
+        m_module.opCompositeExtract(floatType, direct3, 1, &lit2),
+        oneF
+      };
+      const uint32_t directWorld4 = m_module.opCompositeConstruct(vec4TypeId, 4, direct4Comps);
+      world4 = m_module.opSelect(vec4TypeId, worldSpace4, directWorld4, unprojectedWorld4);
+    }
 
     // world -> object (affine)
     const uint32_t objH = m_module.opVectorTimesMatrix(vec4TypeId, world4, worldToObject);
@@ -3897,11 +3928,47 @@ void DxsoCompiler::emitControlFlowGenericLoop(
         const uint32_t vec2TypeId = getVectorTypeId({ DxsoScalarType::Float32, 2 });
         tex2 = m_module.opVectorShuffle(vec2TypeId, tex4, tex4, 2, lit01);
       }
+      if (worldSpaceCapture) {
+        const uint32_t selector = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::TexcoordSelector);
+        const uint32_t index = m_module.opBitwiseAnd(uintType, selector, m_module.constu32(255));
+        const uint32_t components = m_module.opShiftRightLogical(uintType, selector, m_module.constu32(8));
+        const uint32_t u = m_module.opBitwiseAnd(uintType, components, m_module.constu32(3));
+        const uint32_t v = m_module.opBitwiseAnd(uintType,
+          m_module.opShiftRightLogical(uintType, components, m_module.constu32(2)), m_module.constu32(3));
+        for (uint32_t i = 0; i < m_vs.oTexcoords.size(); ++i) {
+          if (m_vs.oTexcoords[i].id == 0) { continue; }
+          const uint32_t value = m_module.opLoad(vec4TypeId, m_vs.oTexcoords[i].id);
+          const uint32_t uv[2] = { m_module.opVectorExtractDynamic(floatType, value, u),
+                                   m_module.opVectorExtractDynamic(floatType, value, v) };
+          const uint32_t vec2 = getVectorTypeId({ DxsoScalarType::Float32, 2 });
+          const uint32_t selected = m_module.opIEqual(boolTypeId, index, m_module.constu32(i + 1));
+          const uint32_t selectedIds[2] = { selected, selected };
+          const uint32_t selected2 = m_module.opCompositeConstruct(m_module.defVectorType(boolTypeId, 2), 2, selectedIds);
+          tex2 = m_module.opSelect(vec2, selected2, m_module.opCompositeConstruct(vec2, 2, uv), tex2);
+        }
+      }
       // tex0.xy (vec2) @ member 1
       emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::Texcoord0, tex2, getVectorTypeId({ DxsoScalarType::Float32, 2 }));
     }
 
-    if (m_vs.oNormal0.id > 0) {
+    if (m_vs.oWorldNormal.id > 0) {
+      // The output holds a world-space normal. It takes the positions' world-to-object rotation.
+      const uint32_t vec3typeId = getVectorTypeId({ DxsoScalarType::Float32, 3 });
+      const uint32_t floatTypeId = getScalarTypeId(DxsoScalarType::Float32);
+      const uint32_t zeroF = m_module.constf32(0.0f);
+      const uint32_t worldNormal4 = m_module.opLoad(vec4TypeId, m_vs.oWorldNormal.id);
+      uint32_t direction4Comps[4] = {
+        m_module.opCompositeExtract(floatTypeId, worldNormal4, 1, &lit0),
+        m_module.opCompositeExtract(floatTypeId, worldNormal4, 1, &lit1),
+        m_module.opCompositeExtract(floatTypeId, worldNormal4, 1, &lit2),
+        zeroF
+      };
+      const uint32_t direction4 = m_module.opCompositeConstruct(vec4TypeId, 4, direction4Comps);
+      const uint32_t objectNormal4 = m_module.opVectorTimesMatrix(vec4TypeId, direction4, worldToObject);
+      const uint32_t objectNormal3 = m_module.opVectorShuffle(vec3typeId, objectNormal4, objectNormal4, 3, lit012);
+      const uint32_t normal = m_module.opNormalize(vec3typeId, objectNormal3);
+      emitVertexCaptureWrite(vertexIndex, CapturedVertexMembers::Normal0, normal, vec3typeId);
+    } else if (m_vs.oNormal0.id > 0) {
       // Load normal matrix from constants
       const uint32_t vec3typeId = getVectorTypeId({ DxsoScalarType::Float32, 3 });
       const uint32_t mat3typeId = m_module.defMatrixType(vec3typeId, 3);
@@ -3941,7 +4008,19 @@ void DxsoCompiler::emitControlFlowGenericLoop(
       uint32_t colorU32 = m_module.constu32(0xFFFFFFFFu); // default opaque white
 
       if (m_vs.oColor0.id > 0) {
-        const uint32_t c4 = m_module.opLoad(vec4TypeId, m_vs.oColor0.id);
+        uint32_t c4 = m_module.opLoad(vec4TypeId, m_vs.oColor0.id);
+        if (m_moduleInfo.options.removeVertexLighting && m_analysis->math && m_analysis->math->unlitColorInput >= 0) {
+          DxsoBaseRegister input;
+          input.id = { DxsoRegisterType::Input, uint32_t(m_analysis->math->unlitColorInput) };
+          const uint32_t raw = emitValueLoad(emitGetOperandPtr(input, nullptr)).id;
+          const uint32_t rgbAndOriginalAlpha[4] = { 0,1,2,7 };
+          const uint32_t materialColor = m_module.opVectorShuffle(vec4TypeId,raw,c4,4,rgbAndOriginalAlpha);
+          const uint32_t enabled = LoadConstant(uintType, (uint32_t) D3D9RtxVertexCaptureMembers::UnlitVertexColor);
+          const uint32_t condition = m_module.opINotEqual(m_module.defBoolType(), enabled, m_module.constu32(0));
+          const uint32_t flags[4] = { condition,condition,condition,condition };
+          const uint32_t condition4 = m_module.opCompositeConstruct(m_module.defVectorType(m_module.defBoolType(),4),4,flags);
+          c4 = m_module.opSelect(vec4TypeId, condition4, materialColor, c4);
+        }
 
         auto clamp01 = [&](uint32_t f) {
           const uint32_t z = m_module.constf32(0.0f);
@@ -4030,7 +4109,15 @@ void DxsoCompiler::emitControlFlowGenericLoop(
       const std::array<uint32_t, 4> jitterOnIds = { jitterOn, jitterOn, jitterOn, jitterOn };
       const uint32_t jitterOn4 = m_module.opCompositeConstruct(bvec4TypeId, jitterOnIds.size(), jitterOnIds.data());
       const uint32_t finalPos = m_module.opSelect(vec4TypeId, jitterOn4, jittered, pos0);
-      m_module.opStore(m_vs.oPos.id, finalPos);
+
+      // The world-space capture replay must not draw anything. Every vertex lands on one point outside the view, so
+      // each triangle has no area and is clipped.
+      uint32_t outPos = finalPos;
+      if (worldSpaceCapture) {
+        const uint32_t hiddenPos = m_module.constvec4f32(2.0f, 2.0f, 2.0f, 1.0f);
+        outPos = m_module.opSelect(vec4TypeId, worldSpace4, hiddenPos, finalPos);
+      }
+      m_module.opStore(m_vs.oPos.id, outPos);
     }
   }
   // NV-DXVK end
@@ -4077,6 +4164,9 @@ void DxsoCompiler::emitControlFlowGenericLoop(
         m_module.setDebugName(outputPtr.id, name.c_str());
 
         // NV-DXVK start: vertex shader data capture implementation
+        if (elem.semantic.usage == DxsoUsage::Texcoord && elem.semantic.usageIndex < m_vs.oTexcoords.size()) {
+          m_vs.oTexcoords[elem.semantic.usageIndex] = outputPtr;
+        }
         if (elem.semantic.usage == DxsoUsage::Texcoord && elem.semantic.usageIndex == 0) {
           m_vs.oTex0 = outputPtr;
         } else if (elem.semantic.usage == DxsoUsage::Color && elem.semantic.usageIndex == 0) {
@@ -4084,6 +4174,11 @@ void DxsoCompiler::emitControlFlowGenericLoop(
         } else if (elem.semantic.usage == DxsoUsage::Normal && elem.semantic.usageIndex == 0) {
           // If this output sematic exists, replace the pointer, since output normals are preferred (will have undergone transforms)
           m_vs.oNormal0 = outputPtr;
+        }
+        if (m_moduleInfo.options.captureOutputNormal &&
+            elem.semantic.usage == m_moduleInfo.options.outputNormalUsage &&
+            elem.semantic.usageIndex == m_moduleInfo.options.outputNormalUsageIndex) {
+          m_vs.oWorldNormal = outputPtr;
         }
         // NV-DXVK end
       }

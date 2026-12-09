@@ -8,6 +8,7 @@
 #include "rtx_option.h"                   // RtxOption, RtxOptionImpl, fast_unordered_set
 #include "rtx_option_layer.h"             // RtxOptionLayer::getUserLayer()
 #include "rtx_options.h"                  // RtxOptions::showUI(), UIType
+#include "rtx_remix_pnext.h"              // pnext::warnChainTooLong, remixapi_discovery::kMaxChainLength
 #include "rtx_texture.h"                  // TextureRef
 #include "rtx_texture_manager.h"          // RtxTextureManager::getTextureTable()
 
@@ -535,8 +536,14 @@ namespace fork_hooks {
     }
 
     const remixapi_TextureInfoHostImportEXT* hostImport = nullptr;
+    uint32_t walked = 0;
     for (auto* p = static_cast<const remixapi_TextureInfoHostImportEXT*>(info->pNext); p != nullptr;
-         p = static_cast<const remixapi_TextureInfoHostImportEXT*>(p->pNext)) {
+         p = static_cast<const remixapi_TextureInfoHostImportEXT*>(p->pNext), ++walked) {
+      if (walked == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        pnext::warnChainTooLong(s_warned, "createTexture host import");
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
       if (p->sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT) {
         hostImport = p;
         break;

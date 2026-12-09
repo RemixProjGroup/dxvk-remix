@@ -19,6 +19,12 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+//!variant restir_gi_spatial_reuse.comp
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
+//!end-variants
+
 #define RAB_HAS_CURRENT_GBUFFER 1
 #define RAB_HAS_RESTIR_GI_RESERVOIRS 1
 

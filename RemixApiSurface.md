@@ -25,18 +25,28 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `0` |
+| `REMIXAPI_VERSION_MINOR` | `12` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
+| `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` | `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` |
 | `REMIX_WINAPI_MAX_PATH` | `MAX_PATH` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `0x00000100` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` | `0x00001000` |
 | `REMIX_WINAPI_MAX_PATH` | `260` |
+| `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` | `1u  // the F0 lights highlights only; reflections use at most 0.04` |
+| `REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF` | `1u  // shade with the energy-conserving BSDF in "Opt-in materials only"` |
+| `REMIXAPI_OPEN_PBR_FLAG_SPECULAR` | `2u  // specularWeight, specularColor and specularIor are set` |
+| `REMIXAPI_OPEN_PBR_FLAG_COAT` | `4u  // the coat fields are set` |
+| `REMIXAPI_OPEN_PBR_FLAG_FUZZ` | `8u  // the fuzz fields are set` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_CAMERA_CUT` | `0x1u` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_HISTORY_INVALID` | `0x2u` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT` | `0x8u` |
 | `REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT` | `256` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_CLAMP` | `0u // Black.` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_REPEAT` | `1u // The image tiles.` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_MIRROR` | `2u // The image tiles, every other copy flipped.` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_EXTEND` | `3u // The edge texels continue.` |
 | `REMIXAPI_TEXTURE_HOST_IMPORT_FLAG_REPLACE` | `0x1u` |
 | `REMIXAPI_TEXTURE_ENCODING_NONE` | `0u` |
 | `REMIXAPI_TEXTURE_ENCODING_NORMAL_TANGENT_XY` | `1u  // normal: unsigned X/Y, Z rebuilt` |
@@ -47,6 +57,76 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_HOST_SETTING_FLAG_USER_MENU` | `0x4u` |
 | `REMIXAPI_COLOR_GRADE_VERSION` | `1u` |
 | `REMIXAPI_EXTERNAL_FRAME_VERSION` | `1u` |
+| `REMIXAPI_FUNCTION_CREATE_MATERIAL` | `1u` |
+| `REMIXAPI_FUNCTION_CREATE_MESH` | `2u` |
+| `REMIXAPI_FUNCTION_SETUP_CAMERA` | `3u` |
+| `REMIXAPI_FUNCTION_DRAW_INSTANCE` | `4u` |
+| `REMIXAPI_FUNCTION_CREATE_LIGHT` | `5u` |
+| `REMIXAPI_FUNCTION_CREATE_TEXTURE` | `6u` |
+| `REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION` | `7u` |
+| `REMIXAPI_FUNCTION_RETAINED_INSTANCE` | `8u` |
+| `REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS` | `9u` |
+| `REMIXAPI_FUNCTION_UPDATE_MESH_FROM_BUFFERS` | `10u` |
+| `REMIXAPI_FUNCTION_SET_SCENE_CONVENTIONS` | `11u` |
+| `REMIXAPI_FUNCTION_DESCRIBE_INSTANCES` | `12u` |
+| `REMIXAPI_BUFFER_FLAG_IMMUTABLE` | `0x1u` |
+| `REMIXAPI_BUFFER_FLAG_HOST_WRITES` | `0x2u` |
+| `REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA` | `0x1u` |
+| `REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT` | `0x2u` |
+| `REMIXAPI_MESH_FLAG_DEFORMING` | `0x1u` |
+| `REMIXAPI_MESH_FLAG_FRONT_FACE_CCW` | `0x2u` |
+| `REMIXAPI_MESH_FLAG_UPDATABLE` | `0x8u` |
+| `REMIXAPI_MESH_FLAG_FRONT_FACE_CW` | `0x10u` |
+| `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` | `0x80000000u` |
+| `REMIXAPI_FORMAT_USE_VERTEX_BASE` | `0x100u` |
+| `REMIXAPI_FORMAT_USE_INDEX` | `0x200u` |
+| `REMIXAPI_FORMAT_USE_TEXTURE` | `0x300u` |
+| `REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4` | `0u` |
+| `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3` | `1u` |
+| `REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4` | `2u` |
+| `REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4` | `3u` |
+| `REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD` | `0x1u` |
+| `REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW` | `0x2u` |
+| `REMIXAPI_UV_ORIGIN_TOP_LEFT` | `0u` |
+| `REMIXAPI_UV_ORIGIN_BOTTOM_LEFT` | `1u` |
+| `REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY` | `0x1u` |
+| `REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX` | `0u` |
+| `REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE` | `1u` |
+| `REMIXAPI_INSTANCE_STREAM_NO_FIELD` | `0xFFFFFFFFu` |
+| `REMIXAPI_INSTANCE_STREAM_MAX_COUNT` | `65536u` |
+| `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` | `0x1u` |
+| `REMIXAPI_INSTANCE_UPDATE_TRANSFORM` | `0x01u` |
+| `REMIXAPI_INSTANCE_UPDATE_VISIBILITY` | `0x02u` |
+| `REMIXAPI_INSTANCE_UPDATE_MATERIAL` | `0x04u` |
+| `REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM` | `0x08u` |
+| `REMIXAPI_INSTANCE_UPDATE_TINT` | `0x10u` |
+| `REMIXAPI_INSTANCE_UPDATE_CATEGORIES` | `0x20u` |
+| `REMIXAPI_INSTANCE_UPDATE_STREAM` | `0x40u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` | `0x1u` |
+| `REMIXAPI_TEXTURE_CHANNEL_R` | `0u` |
+| `REMIXAPI_TEXTURE_CHANNEL_G` | `1u` |
+| `REMIXAPI_TEXTURE_CHANNEL_B` | `2u` |
+| `REMIXAPI_TEXTURE_CHANNEL_A` | `3u` |
+| `REMIXAPI_TEXTURE_CHANNEL_LUMINANCE` | `4u` |
+| `REMIXAPI_TEXTURE_SLOT_FLAG_INVERT` | `0x1u` |
+| `REMIXAPI_TEXTURE_SLOT_FLAG_SRGB` | `0x2u` |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_ALPHA` | `0u  // the albedo texture's alpha` |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE` | `1u  // the luminance of the albedo texture's sample` |
+| `REMIXAPI_ALPHA_SOURCE_SLOT` | `2u  // the alpha slot's texture` |
+| `REMIXAPI_ALPHA_SOURCE_NONE` | `3u  // opaque, e.g. BC1 data whose alpha means something else` |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` | `4u` |
+| `REMIXAPI_VERTEX_COLOR_IGNORE` | `0u` |
+| `REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO` | `1u  // albedo and emissive by RGB, opacity by A` |
+| `REMIXAPI_VERTEX_COLOR_ALPHA_ONLY` | `2u  // opacity by A` |
+| `REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB` | `3u  // albedo and emissive by RGB` |
+| `REMIXAPI_PALETTE_INPUT_LUMINANCE` | `0u  // the luminance of the stored values, as without the struct` |
+| `REMIXAPI_PALETTE_INPUT_R` | `1u` |
+| `REMIXAPI_PALETTE_INPUT_G` | `2u` |
+| `REMIXAPI_PALETTE_INPUT_B` | `3u` |
+| `REMIXAPI_PALETTE_FLAG_INPUT_SRGB` | `0x1u` |
+| `REMIXAPI_PALETTE_FLAG_LINEAR` | `0x2u` |
+| `REMIXAPI_MAX_PALETTE_BANDS` | `64u` |
+| `REMIXAPI_MAX_DISTORTION_VOLUMES` | `64u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -80,6 +160,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `remixapi_DetailLayerWeightFlags` | `uint32_t` |
 | `remixapi_InstanceCategoryFlags` | `uint32_t` |
 | `remixapi_D3D11TextureToken` | `void*` |
+| `remixapi_BufferId` | `uint64_t` |
 
 ---
 
@@ -123,7 +204,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT` | `31` |  |
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT` | `32` |  |
 | `REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT` | `33` |  |
-| `REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT` | `0x4E560001` | Remix Plus struct types live from 0x4E560000 on, a range upstream never uses, so a new upstream sType cannot collide with them. |
+| `REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT` | `0x4E560001` | Remix Plus struct types live from 0x4E560000 on, a range upstream never uses, so a new upstream sType cannot collide with them. 0x4E560001 to 0x4E5600FF hold the extensions from before 1.1. 0x4E560100 to 0x4E560FFF are for structs that the bridge serializes field by field. 0x4E561000 to 0x4E561FFF are for flat structs, which hold no pointers and cross the bridge as bytes. See docs/api-vnext-design.md, sections 3.3 (R6) and 3.5. |
 | `REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT` | `0x4E560002` |  |
 | `REMIXAPI_STRUCT_TYPE_EXTERNAL_FRAME_EXT` | `0x4E560003` |  |
 | `REMIXAPI_STRUCT_TYPE_COLOR_GRADE_EXT` | `0x4E560004` |  |
@@ -134,6 +215,22 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT` | `0x4E560009` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT` | `0x4E56000A` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT` | `0x4E56000B` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |  |
+| `REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO` | `0x4E560101` | Added in 1.2. |
+| `REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO` | `0x4E560102` | Added in 1.3. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT` | `0x4E560105` |  |
+| `REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO` | `0x4E560103` | Added in 1.4. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO` | `0x4E560104` |  |
+| `REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT` | `0x4E561001` |  |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT` | `0x4E561002` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT` | `0x4E561003` | Added in 1.6. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT` | `0x4E561004` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT` | `0x4E561006` | Added in 1.7. 0x4E561005 is reserved for the deferred layered materials; never give it to another struct. |
+| `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT` | `0x4E561007` | Added in 1.8. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT` | `0x4E561008` | Added in 1.10. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT` | `0x4E561009` | Added in 1.11. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT` | `0x4E56100A` | Added in 1.12. |
 
 ### `remixapi_ErrorCode`
 
@@ -157,8 +254,12 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_ERROR_CODE_HRESULT_VK_CREATE_INSTANCE_FAIL` | `0x88960004` |  |
 | `REMIXAPI_ERROR_CODE_HRESULT_VK_CREATE_DEVICE_FAIL` | `0x88960005` |  |
 | `REMIXAPI_ERROR_CODE_HRESULT_GRAPHICS_QUEUE_FAMILY_MISSING` | `0x88960006` |  |
-| `REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE` | `0x4E560001` | Remix Plus error codes live from 0x4E560000 on, like the Remix Plus struct types. The device or the current output does not support the requested feature. |
+| `REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE` | `0x4E560001` | Remix Plus error codes live from 0x4E560000 on, like the Remix Plus struct types. They are returned only by functions added with them, never by older functions. The device or the current output does not support the requested feature. |
 | `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` | `0x4E560002` | The output buffer is too small. The call reports the size it needs. |
+| `REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT` | `0x4E560003` | A vertex semantic, vertex or index format, decode step or layout that the runtime cannot decode. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` | `0x4E560004` | A chained struct that the function does not read, on a call with REMIXAPI_VNEXT_FLAG_STRICT_CHAIN. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT` | `0x4E560005` | A buffer, mesh or instance id that is not live. Added in 1.2. |
+| `REMIXAPI_ERROR_CODE_LIVE_OBJECT` | `0x4E560006` | A create of an id or hash that is live. Added in 1.2. |
 
 ### `remixapi_DetailLayerWeightFlagBits`
 
@@ -233,6 +334,10 @@ InstanceCategories order.
 ### `remixapi_Format`
 
 Texture upload API
+The values are this enum's own. Each names the VkFormat in its comment, but BC3 and BC5 do not have that VkFormat's
+value (135, 136 and 139 are BC2_UNORM, BC2_SRGB and BC4_UNORM in Vulkan). Other formats, BC1 with alpha, BC2, BC4,
+BC5_SNORM and BC6H among them, go through remixapi_TextureInfoHostImportEXT::vkFormat, and QueryFormatSupport with
+REMIXAPI_FORMAT_USE_TEXTURE says which ones a runtime takes.
 
 | Member | Value | Notes |
 | :-- | :-: | :-- |
@@ -269,6 +374,20 @@ may be called from any thread.
 | `REMIXAPI_HOST_SETTING_TYPE_FLOAT` | `2` |  |
 | `REMIXAPI_HOST_SETTING_TYPE_ENUM` | `3,` |  |
 | `REMIXAPI_HOST_SETTING_TYPE_ACTION` | `4,` |  |
+
+### `remixapi_VertexSemantic`
+
+| Member | Value | Notes |
+| :-- | :-: | :-- |
+| `REMIXAPI_VERTEX_SEMANTIC_POSITION` | `0` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_NORMAL` | `1` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_TANGENT` | `2` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0` | `3` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_COLOR0` | `4` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS` | `5` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES` | `6` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_TEXCOORD1` | `7` |  |
+| `REMIXAPI_VERTEX_SEMANTIC_LAYER_WEIGHTS` | `8` |  |
 
 ---
 
@@ -495,6 +614,23 @@ renders the base material alone. See documentation/ClearCoatMaterial.md.
 | `float` | `pearlescentWeight` | 0..1 |
 | `float` | `pearlescentExponent` | 0.1..32. 0 is read as 3. |
 
+### `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`
+
+Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. With skyLitParticle
+true, a particle drawn with the material also takes the sky provider's light (NUMOS, clouds included), scaled by
+rtx.particles.skyAmbientScale, on top of the froxel radiance cache, which holds the analytic lights but no sky.
+It acts only when the material is drawn as a particle. Set it only for particles that see open sky, such as rain,
+snow or outdoor dust: indoor smoke with it glows in the sky's colour. Without the struct, or with skyLitParticle
+false, the material is not sky-lit and its hash is unchanged.
+Check remixapi_GetSkyLitParticleMaterialVersion() before relying on it: a runtime that predates it ignores the
+struct and lights the particles without the sky.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT |
+| `void*` | `pNext` |  |
+| `remixapi_Bool` | `skyLitParticle` |  |
+
 ### `remixapi_MaterialInfoTextureTransformEXT`
 
 Chained onto remixapi_MaterialInfo, next to remixapi_MaterialInfoOpaqueEXT or
@@ -512,6 +648,78 @@ the struct ignores it and renders the textures untransformed. See documentation/
 | `remixapi_Float2D` | `textureScale_value` | Per-axis scale applied before rotation. Default: (1, 1). |
 | `remixapi_Float2D` | `textureOffset` | UV units, added after scale and rotation. |
 | `float` | `textureRotation` | Degrees around the UV origin, after scale and before offset. |
+
+### `remixapi_MaterialInfoSpriteSheetEXT`
+
+Chained onto remixapi_MaterialInfo, next to remixapi_MaterialInfoOpaqueEXT or
+remixapi_MaterialInfoTranslucentEXT: how the material's sprite sheet (spriteSheetRow, spriteSheetCol,
+spriteSheetFps) plays, as a USD material's inputs:enable_emission_animated_only does. A runtime that
+predates the struct ignores it and animates every texture.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT |
+| `void*` | `pNext` |  |
+| `remixapi_Bool` | `emissionAnimatedOnly` | Play the sheet on the emissive texture only; the others keep the whole UV range. |
+
+### `remixapi_MaterialInfoDielectricSpecularEXT`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revisions 1 and 2 |
+| `uint32_t` | `revision` | 2 |
+| `remixapi_Float3D` | `dielectricSpecular` |  |
+| `uint32_t` | `flags` | REMIXAPI_DIELECTRIC_SPECULAR_FLAG_*; revision 1: 0 |
+
+### `remixapi_MaterialInfoSpecularOcclusionEXT`
+
+Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. Specular occlusion:
+how much of the material's reflection survives the small relief its normal map stands for (gaps, pores, cracks),
+which a path tracer cannot see. occlusionConstant is the share of open directions above the surface (an ambient
+occlusion value, 1 = none occluded); the runtime turns it into a reduction of F0 (and so of the grazing
+reflectance) that grows toward grazing view angles and on smoother surfaces. strength scales the effect.
+A zero field means 1, so a zero-initialised struct has no effect. Applied while rtx.specularOcclusion.enable is
+on. Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or
+later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.11.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `float` | `occlusionConstant` | [0, 1]; 0 means 1 |
+| `float` | `strength` | [0, 1]; 0 means 1 |
+| `uint32_t` | `flags` | reserved, 0 |
+| `uint32_t` | `reserved` | 0 |
+
+### `remixapi_MaterialInfoOpenPbrEXT`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 104 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint32_t` | `flags` | REMIXAPI_OPEN_PBR_FLAG_* |
+| `float` | `diffuseRoughness` | OpenPBR base_diffuse_roughness, [0, 1]; 0 = Lambert |
+| `float` | `specularWeight` | With REMIXAPI_OPEN_PBR_FLAG_SPECULAR (otherwise 1, white, 1.5). The dielectric F0 becomes specularWeight * specularColor * ((specularIor - 1) / (specularIor + 1))^2, clamped to [0, 1]. On a material that can be metal (a metallic constant above 0, a metallic texture, or spec/gloss metalness), a specularColor other than white also tints the Fresnel of its metal texels toward grazing angles (OpenPBR's F82 tint, 8 bits per channel). |
+| `remixapi_Float3D` | `specularColor` | linear RGB [0, 1] |
+| `float` | `specularIor` | [1, 3] |
+| `remixapi_Float3D` | `coatColor` | With REMIXAPI_OPEN_PBR_FLAG_COAT (otherwise white, 1.5, 0): OpenPBR coat_color (linear RGB, tints the base seen through the coat), coat_ior ([1, 3]; 0 = 1.5) and coat_darkening ([0, 1]). The coat weight is the clear coat struct's clearCoatWeight times a channel of coatWeightTexture (the OpenPBR coat_weight map) times the roughness ramp. coatWeightTexture is the hash of a texture created through the API (as remixapi_MaterialInfoMappingEXT names textures); 0 = none. coatWeightTextureChannel: 0 R, 1 G, 2 B, 3 A. The ramp reads the base perceptual roughness of each texel: the coat is full at and below coatRoughnessRampMin, none at and above coatRoughnessRampMax, and smooth in between; min >= max (0 and 0) is no ramp. 8-bit precision each. |
+| `float` | `coatIor` |  |
+| `float` | `coatDarkening` |  |
+| `uint64_t` | `coatWeightTexture` |  |
+| `uint32_t` | `coatWeightTextureChannel` |  |
+| `float` | `coatRoughnessRampMin` |  |
+| `float` | `coatRoughnessRampMax` |  |
+| `float` | `fuzzWeight` | With REMIXAPI_OPEN_PBR_FLAG_FUZZ (otherwise 0, white, 0.5): OpenPBR fuzz_weight ([0, 1]; 0 = no fuzz), fuzz_color (linear RGB) and fuzz_roughness ([0, 1]). A sheen layer over the coat and the base, for cloth, velvet and dust. 8-bit precision each. |
+| `remixapi_Float3D` | `fuzzColor` |  |
+| `float` | `fuzzRoughness` |  |
+| `float` | `thinFilmIor` | OpenPBR thin_film_ior, the IOR of the material's thin film ([1, 3], 8-bit precision). It applies where the material has a thin film (remixapi_MaterialInfoOpaqueEXT thinFilmThickness_hasvalue). 0 = the default, 1.5. |
+| `uint32_t` | `reserved` | 0 |
 
 ### `remixapi_MaterialInfoTranslucentEXT`
 
@@ -690,8 +898,10 @@ See documentation/SecondaryTexcoordLayers.md.
 Remix Plus scene interface. Chain on remixapi_MeshInfo or remixapi_MaterialInfo: the asset
 key mods, captures and caches use for this asset instead of the default (the mesh hash / the material's runtime
 content hash), and aliases, the keys older host versions produced, so mods made against them keep matching.
-Replacements are looked up by key, then by each alias in order. 0 is never a key. assetName is optional (logs,
-captures). A runtime that predates the struct ignores it.
+Replacements are looked up by key, then by each alias in order, then by the default. 0 is never a key.
+assetName is optional (logs, captures). A runtime that predates the struct ignores it.
+Chained on remixapi_LightInfo (CreateLight, CreateLightBatched, UpdateLightDefinition), it is the key of the
+light's light_<key> replacement, looked up before the light's hash. The bridge does not forward it on lights.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |
@@ -880,6 +1090,28 @@ New particle system struct with animated curve support
 | `remixapi_Bool` | `shaping_hasvalue` |  |
 | `remixapi_LightInfoLightShaping` | `shaping_value` |  |
 | `float` | `volumetricRadianceScale` |  |
+
+### `remixapi_LightInfoGoboEXT`
+
+Chain on the remixapi_LightInfo of a sphere light (remixapi_LightInfoSphereEXT) to project a texture (a gobo) from
+the light along its shaping direction, as the USD gobo attributes of documentation/LightGobos.md do. The light
+needs shaping, or the gobo is ignored. Other fields left zero keep the default of their USD attribute.
+A flat struct (docs/api-vnext-design.md, section 3.5). CreateLight and UpdateLightDefinition read it; the 32-bit
+bridge does not carry it yet.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 48 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint64_t` | `textureHash` | The hash of a texture created with CreateTexture or imported, as the material "0x<hash>" paths name it. The light renders without its gobo until a texture with this hash exists and is resident. |
+| `remixapi_Float3D` | `up` | The direction the top of the image faces, across the shaping direction. Zero uses the world up axis. |
+| `float` | `fovDegrees` | The full angle the longer side of the image spans, in degrees. Zero uses twice the shaping cone angle. |
+| `float` | `rotationDegrees` | Turns the image around the shaping direction, counterclockwise as seen from the light, in degrees. |
+| `uint32_t` | `wrapMode` | REMIXAPI_LIGHT_GOBO_WRAP_*. |
+| `remixapi_Bool` | `invert` | Projects the inverse of the image. |
+| `remixapi_Bool` | `useAlpha` | Takes the image from the texture's alpha channel instead of its color. |
 
 ### `remixapi_LightInfoRectEXT`
 
@@ -1204,6 +1436,327 @@ not included.
 | `uint64_t` | `driverBudgetBytes` |  |
 | `uint32_t` | `forkTextureCacheCount` | Size of the runtime RtxTextureManager's SparseUniqueCache. Grows with both D3D9-native and plugin-created textures tracked by Remix. If this climbs while plugin's own texture count is stable, the growth is in runtime streaming/native textures, not plugin uploads. |
 
+### `remixapi_IgnoredStruct`
+
+One (function, sType) pair that was skipped, with how often.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `function` | REMIXAPI_FUNCTION_* |
+| `remixapi_StructType` | `sType` |  |
+| `uint32_t` | `count` |  |
+| `uint32_t` | `droppedByBridge` | 1 when the bridge client dropped the struct, 0 when the runtime skipped it. |
+
+### `remixapi_BufferRange`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_BufferId` | `buffer` |  |
+| `uint64_t` | `offset` | bytes from the start of the buffer |
+| `uint64_t` | `size` | bytes, or 0 for the rest of the buffer |
+
+### `remixapi_VertexAttribute`
+
+One attribute of a vertex. The value is decoded with Vulkan's format rules (UNORM to 0..1, SNORM to -1..1),
+then becomes decoded * scale + bias per component. For example, a UNORM normal takes scale 2 and bias -1.
+Positions and normals keep three components, texture coordinates two. Colors take no scale or bias.
+Since 1.3, blend weights and blend indices skin the mesh (docs/RemixApi.md, "Skinned meshes from buffers"). They
+take no scale or bias. A vertex has as many bones as weights, up to 4. The last weight is always taken as 1 minus
+the sum of the others, so the weights must sum to 1. Blend indices are integer formats, and an index past 255
+becomes bone 0.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `semantic` | remixapi_VertexSemantic |
+| `uint32_t` | `stream` | index into remixapi_MeshDescInfo::streams_values |
+| `uint32_t` | `offset` | bytes from the start of the vertex in that stream, a multiple of 4 |
+| `uint32_t` | `format` | VkFormat value, e.g. 97 = R16G16B16A16_SFLOAT, 37 = R8G8B8A8_UNORM |
+| `uint32_t` | `decode` | REMIXAPI_VERTEX_DECODE_* |
+| `uint32_t` | `_reserved` | must be 0 |
+| `float` | `scale[4]` | an all-zero scale means 1 |
+| `float` | `bias[4]` |  |
+
+### `remixapi_VertexStream`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_BufferRange` | `range` |  |
+| `uint32_t` | `stride` | bytes, a nonzero multiple of 4 |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_IndexDesc`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_BufferRange` | `range` | buffer 0 means no index buffer |
+| `uint32_t` | `indexType` | VkIndexType: 0 = UINT16, 1 = UINT32 |
+| `uint32_t` | `topology` | VkPrimitiveTopology: 3 = TRIANGLE_LIST, the only value accepted in 1.2 |
+
+### `remixapi_SubmeshDesc`
+
+One surface: a range of the shared indices with its own material.
+Index i names vertex i + baseVertex, which must lie in [firstVertex, firstVertex + vertexCount).
+A triangle with an index outside that range collapses. Without an index buffer, the submesh is the triangle list
+of its vertex range, and firstIndex, indexCount and baseVertex must be 0.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `firstIndex` |  |
+| `uint32_t` | `indexCount` | a multiple of 3 |
+| `int32_t` | `baseVertex` | 0 or more, and at most firstVertex |
+| `uint32_t` | `firstVertex` |  |
+| `uint32_t` | `vertexCount` |  |
+| `uint32_t` | `flags` | reserved, must be 0 |
+| `uint64_t` | `material` | a remixapi_MaterialHandle value, 0 = none |
+| `remixapi_Float3D` | `boundsMin` | object space |
+| `remixapi_Float3D` | `boundsMax` |  |
+
+### `remixapi_MeshDescInfo`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO |
+| `void*` | `pNext` | remixapi_AssetKeyEXT |
+| `uint32_t` | `flags` | REMIXAPI_MESH_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN |
+| `uint32_t` | `_reserved` | must be 0 |
+| `uint64_t` | `hash` | the handle value, as remixapi_MeshInfo::hash |
+| `const remixapi_VertexStream*` | `streams_values` |  |
+| `uint32_t` | `streams_count` |  |
+| `const remixapi_VertexAttribute*` | `attributes_values` |  |
+| `uint32_t` | `attributes_count` |  |
+| `remixapi_IndexDesc` | `indices` |  |
+| `const remixapi_SubmeshDesc*` | `submeshes_values` |  |
+| `uint32_t` | `submeshes_count` |  |
+
+### `remixapi_MeshUpdateInfo`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO |
+| `void*` | `pNext` |  |
+| `uint32_t` | `flags` | REMIXAPI_VNEXT_FLAG_STRICT_CHAIN, other bits reserved |
+| `uint32_t` | `submesh` | the submesh to update, or ~0u for all of them |
+| `uint32_t` | `firstVertex` | in the numbering of remixapi_SubmeshDesc::firstVertex |
+| `uint32_t` | `vertexCount` | 0 means each updated submesh's whole vertex range |
+
+### `remixapi_InstanceInfoBonePaletteEXT`
+
+Chain on remixapi_InstanceInfo (DrawInstance and the retained instance calls) instead of
+remixapi_InstanceInfoBoneTransformsEXT: the bones in the engine's own layout. Bone i is at data + i * stride.
+The runtime converts them while it copies them, on the calling thread. When both are chained, this one is used.
+Through the bridge, it is forwarded for callers that pass 1.5 or later, with the bones' bytes. Added in 1.3.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT |
+| `void*` | `pNext` |  |
+| `const void*` | `data` |  |
+| `uint32_t` | `boneCount` | at most REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT; more are dropped and counted |
+| `uint32_t` | `stride` | bytes, a multiple of 4 and at least the size of one matrix |
+| `uint32_t` | `layout` | REMIXAPI_MATRIX_LAYOUT_* |
+| `uint32_t` | `firstBone` | the lowest bone index the vertices use, or 0 |
+
+### `remixapi_SceneConventionsInfo`
+
+How the host's v-next data is laid out. A zero-initialized struct declares what the runtime assumes without it.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO |
+| `void*` | `pNext` |  |
+| `uint32_t` | `flags` | REMIXAPI_SCENE_CONVENTIONS_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN |
+| `uint32_t` | `matrixLayout` | REMIXAPI_MATRIX_LAYOUT_* of the transforms of the v-next instance calls |
+| `uint32_t` | `uvOrigin` | REMIXAPI_UV_ORIGIN_* |
+| `remixapi_Bool` | `zUp` | CONVERT_WORLD: the Z axis points up, otherwise the Y axis does |
+| `remixapi_Bool` | `leftHanded` | CONVERT_WORLD: the world is left-handed, otherwise right-handed |
+| `float` | `unitsPerMeter` | CONVERT_WORLD: world units in one meter, or 0 to keep the runtime's |
+
+### `remixapi_ObjectIdentityEXT`
+
+Chain on remixapi_InstanceDescInfo: the engine object the instance draws. engineObject is the engine's own stable
+id (an object pointer, a form id, a resource id), and generation changes when the engine reuses that id for other
+content. A flat struct (docs/api-vnext-design.md, section 3.5): bodySize counts the bytes from bodySize to the end.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint64_t` | `engineObject` |  |
+| `uint32_t` | `generation` |  |
+| `uint32_t` | `flags` | REMIXAPI_OBJECT_IDENTITY_FLAG_* |
+
+### `remixapi_InstanceStreamEXT`
+
+Chain on remixapi_InstanceDescInfo: count copies of the instance, one per element of a buffer range, each placed
+relative to the instance's transform, as remixapi_InstanceInfoGpuInstancingEXT places them. Not together with that
+struct. The runtime reads the elements on the calling thread during DescribeInstances, and again at
+UpdateInstances with REMIXAPI_INSTANCE_UPDATE_STREAM: from a CreateBufferFromData buffer, or from the memory of a
+CreateHostBuffer buffer as the host last wrote it, whether or not BufferWritten was called for it.
+A D3D11 buffer returns REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, since the runtime cannot read it on the CPU.
+A flat struct (docs/api-vnext-design.md, section 3.5).
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 64 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `remixapi_BufferRange` | `range` |  |
+| `uint32_t` | `stride` | bytes between copies, a nonzero multiple of 4 |
+| `uint32_t` | `count` | copies, 1 to REMIXAPI_INSTANCE_STREAM_MAX_COUNT |
+| `uint32_t` | `layout` | REMIXAPI_INSTANCE_STREAM_LAYOUT_* |
+| `uint32_t` | `matrixOffset` | MATRIX: bytes from the start of an element, a multiple of 4 |
+| `uint32_t` | `positionOffset` | POS_ROT_SCALE, a multiple of 4 |
+| `uint32_t` | `rotationOffset` | POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD |
+| `uint32_t` | `scaleOffset` | POS_ROT_SCALE, a multiple of 4 or REMIXAPI_INSTANCE_STREAM_NO_FIELD |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_InstanceTintEXT`
+
+Chain on remixapi_InstanceDescInfo or remixapi_InstanceInfo: a tint of the instance, which multiplies its albedo and
+emissive color by tint[0..2] and its opacity by tint[3], in the gamma space of the albedo texture, as a D3D9 texture
+factor does. Components are clamped to [0, 1] and kept at 8 bits. (1, 1, 1, 1) is no tint. It replaces the texture
+factor of a remixapi_InstanceInfoBlendEXT. The opacity is tinted only while the alpha stage of the instance reads
+the texture alone, so a material whose vertex color multiplies the opacity keeps the vertex alpha instead.
+REMIXAPI_INSTANCE_UPDATE_TINT changes it in place. A flat struct (docs/api-vnext-design.md, section 3.5).
+Added in 1.6. Through the bridge on DrawInstance for callers of 1.6 or later.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `float` | `tint[4]` |  |
+
+### `remixapi_InstanceDescInfo`
+
+A retained instance keyed by an id the caller chooses.
+transform holds 12 floats for the 3x4 layouts and 16 for the 4x4 ones (REMIXAPI_MATRIX_LAYOUT_*).
+textureTransform maps TEXCOORD0 as u' = t[0] u + t[1] v + t[2], v' = t[3] u + t[4] v + t[5]. All zero means identity.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO |
+| `void*` | `pNext` | remixapi_ObjectIdentityEXT, remixapi_InstanceStreamEXT, and |
+| `uint64_t` | `id` | the remixapi_InstanceInfo extensions (QueryStructSupport) |
+| `uint32_t` | `flags` | REMIXAPI_INSTANCE_DESC_FLAG_*, REMIXAPI_VNEXT_FLAG_STRICT_CHAIN |
+| `remixapi_InstanceCategoryFlags` | `categoryFlags` |  |
+| `remixapi_MeshHandle` | `mesh` |  |
+| `float` | `transform[16]` | object to world, in the declared matrix layout |
+| `float` | `textureTransform[6]` |  |
+| `remixapi_Bool` | `doubleSided` |  |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_InstanceUpdate`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint64_t` | `id` |  |
+| `uint32_t` | `flags` | REMIXAPI_INSTANCE_UPDATE_* |
+| `remixapi_Bool` | `visible` | VISIBILITY |
+| `float` | `transform[16]` | TRANSFORM, as remixapi_InstanceDescInfo::transform |
+| `uint64_t` | `material` | MATERIAL: a remixapi_MaterialHandle value, 0 = each submesh's own |
+| `float` | `textureTransform[6]` | TEXTURE_TRANSFORM, as remixapi_InstanceDescInfo's |
+| `float` | `tint[4]` | TINT, as remixapi_InstanceTintEXT's |
+| `remixapi_InstanceCategoryFlags` | `categoryFlags` | CATEGORIES |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_TextureSlot`
+
+A texture and how a material input reads it. The texture is named by its hash, the value that CreateTexture,
+ImportD3D11TextureEx and ImportD3D9TextureVNext register it under ("0x" and the hash in materials' paths), which
+is also its handle's value on a 64-bit host. 0 leaves the material's own field for the input as it is.
+Color slots (albedo, emissive) read R, G and B and apply scale and bias to each. Scalar slots (roughness, metallic,
+alpha, height) read channel. The normal slot reads X from R, or from A with channel A (two-channel normal maps that
+keep X in alpha), and Y from G.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint64_t` | `texture` | a texture's hash, 0 = the material's own field |
+| `uint32_t` | `channel` | REMIXAPI_TEXTURE_CHANNEL_* |
+| `uint32_t` | `flags` | REMIXAPI_TEXTURE_SLOT_FLAG_* |
+| `float` | `scale` | value = sample * scale + bias. 0 means 1. Not read on the normal slot. |
+| `float` | `bias` |  |
+| `uint32_t` | `encoding` | the normal slot: REMIXAPI_TEXTURE_ENCODING_NONE (the texture's own) or _NORMAL_TANGENT_XY. |
+| `uint32_t` | `texcoordSet` | Other slots: 0. |
+
+### `remixapi_MaterialInfoMappingEXT`
+
+Chain on remixapi_MaterialInfo, together with remixapi_MaterialInfoOpaqueEXT: how the material reads the engine's
+own textures and parameters. A runtime without it uses the base fields, so the plugin fills those with a usable
+fallback; QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) says whether it is read.
+A slot that the material reads as it is (an albedo with alpha in A and no scale, bias, palette or floor; a scalar
+slot reading R with no scale, bias or flag; an emissive with no scale or bias; a normal reading X from R without
+INVERT) uses the texture itself, compressed or not. Any other slot is made once, when the material is created, into
+an RGBA8 texture on the GPU, from the textures as they are then. The textures must exist before the material.
+Tints: albedoTint multiplies the albedo texture as remixapi_MaterialInfoOpaqueAlbedoTintEXT does, and with that
+struct chained too the two multiply. All zero means (1, 1, 1).
+albedoFloor: with a nonzero value, the albedo is max(albedo * albedoTint, albedoFloor) per channel, in gamma space.
+paletteTexture: a nonzero hash makes the albedo palette(u = luminance(albedo), v = paletteRow); its alpha stays.
+The alpha slot (its texture, or with alphaSource ALBEDO_ALPHA or ALBEDO_LUMINANCE its channel-less scale, bias and
+INVERT) gives the opacity. Alpha test and blending stay remixapi_MaterialInfoOpaqueEXT's.
+The vertex color applies to an instance whose texture stage state is the default (no InstanceInfoBlendEXT that
+changes it), as a D3D9 stage that modulates the texture by the diffuse color does.
+Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping it cannot read, or without
+remixapi_MaterialInfoOpaqueEXT. A flat struct (docs/api-vnext-design.md, section 3.5).
+Added in 1.6. Through the bridge for callers of 1.6 or later. Revision 2 (1.7) has the same body and adds
+REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB. remixapi_MaterialInfoMappingAlbedoEXT says how the made albedo is made and named.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 272 for revisions 1 and 2 |
+| `uint32_t` | `revision` | 1 or 2 |
+| `remixapi_TextureSlot` | `albedo` |  |
+| `remixapi_TextureSlot` | `normal` |  |
+| `remixapi_TextureSlot` | `roughness` |  |
+| `remixapi_TextureSlot` | `metallic` |  |
+| `remixapi_TextureSlot` | `emissive` |  |
+| `remixapi_TextureSlot` | `alpha` |  |
+| `remixapi_TextureSlot` | `height` |  |
+| `uint32_t` | `alphaSource` | REMIXAPI_ALPHA_SOURCE_* |
+| `uint32_t` | `vertexColor` | REMIXAPI_VERTEX_COLOR_* |
+| `float` | `albedoTint[3]` | gamma space; all zero means (1, 1, 1) |
+| `float` | `albedoFloor` | 0 = off |
+| `uint64_t` | `paletteTexture` | a texture's hash, 0 = off |
+| `float` | `paletteRow` | 0 to 1 |
+| `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_MaterialInfoMappingAlbedoEXT`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 32 for revision 1, 40 for revision 2 |
+| `uint32_t` | `revision` | 1 or 2 |
+| `uint64_t` | `madeHash` | 0 = a hash derived from the material |
+| `uint32_t` | `paletteInput` | REMIXAPI_PALETTE_INPUT_* |
+| `uint32_t` | `paletteFlags` | REMIXAPI_PALETTE_FLAG_* |
+| `float` | `paletteGamma` | 0 means 1 |
+| `float` | `paletteShade` | 0 = off |
+| `uint32_t` | `paletteBands` | revision 2: 0 or 1 = one row, at most REMIXAPI_MAX_PALETTE_BANDS |
+| `float` | `paletteRowEnd` | revision 2: the row of the last band's far edge, 0 to 1 |
+
+### `remixapi_DistortionVolume`
+
+A screen distortion volume: a sphere that bends the view of what is behind it, as a game's refraction or
+heat-haze shells do. The runtime hands the volumes to RemixFX effects (docs/RemixFx.md, "Distortion volumes");
+it does not trace them and draws nothing for them by itself.
+position: the sphere's center relative to the camera of this frame's SetupCamera, in world axes and units.
+radius: in world units. strength: how far the effect bends the view; 0 bends nothing.
+Added in 1.9.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_Float3D` | `position` |  |
+| `float` | `radius` |  |
+| `float` | `strength` |  |
+
 ### `remixapi_RetainedInstanceUpdate`
 
 | Type | Field | Notes |
@@ -1315,6 +1868,14 @@ Parameters:
 - *(none)*
 
 ### `PFN_remixapi_GetClearCoatMaterialVersion`
+
+Returns: `uint32_t`
+
+Parameters:
+
+- *(none)*
+
+### `PFN_remixapi_GetSkyLitParticleMaterialVersion`
 
 Returns: `uint32_t`
 
@@ -1879,6 +2440,171 @@ Parameters:
 
 - `remixapi_VramStats* out_stats`
 
+### `PFN_remixapi_QueryStructSupport`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint32_t function`
+- `remixapi_StructType sType`
+- `uint32_t* out_revision`
+
+### `PFN_remixapi_TakeIgnoredStructs`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_IgnoredStruct* out_entries`
+- `uint32_t capacity`
+- `uint32_t* out_count`
+
+### `PFN_remixapi_CreateBufferFromData`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const void* data`
+- `uint64_t size`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+
+### `PFN_remixapi_ImportD3D11Buffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `void* d3d11Buffer`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+
+### `PFN_remixapi_ReleaseBuffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_BufferId id`
+
+### `PFN_remixapi_CreateMeshFromBuffers`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_MeshDescInfo* info`
+- `remixapi_MeshHandle* out_handle`
+
+### `PFN_remixapi_QueryFormatSupport`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint32_t use`
+- `uint32_t format`
+- `remixapi_Bool* out_supported`
+
+### `PFN_remixapi_CreateHostBuffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint64_t size`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+- `void** out_mapped`
+
+### `PFN_remixapi_BufferWritten`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_BufferId id`
+- `uint64_t offset`
+- `uint64_t size`
+
+### `PFN_remixapi_UpdateMeshFromBuffers`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `remixapi_MeshHandle mesh`
+- `const remixapi_MeshUpdateInfo* info`
+
+### `PFN_remixapi_SetSceneConventions`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_SceneConventionsInfo* info`
+
+### `PFN_remixapi_DescribeInstances`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_InstanceDescInfo* infos`
+- `uint32_t count`
+
+### `PFN_remixapi_UpdateInstances`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_InstanceUpdate* updates`
+- `uint32_t count`
+
+### `PFN_remixapi_DestroyInstances`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const uint64_t* ids`
+- `uint32_t count`
+
+### `PFN_remixapi_ImportD3D9Buffer`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `void* d3d9Buffer`
+- `remixapi_BufferId id`
+- `uint32_t flags`
+
+### `PFN_remixapi_ImportD3D9TextureVNext`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `void* d3d9Texture`
+- `uint64_t hash`
+- `uint32_t encoding`
+- `uint32_t flags`
+- `uint64_t* out_hash`
+- `remixapi_TextureHandle* out_handle`
+
+### `PFN_remixapi_SetDistortionVolumes`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_DistortionVolume* volumes`
+- `uint32_t count`
+
 ---
 
 ## `remixapi_Interface` table
@@ -1887,8 +2613,9 @@ The function-pointer table that `remixapi_InitializeLibrary` fills out. Each fie
 
 ### `remixapi_Interface`
 
-NOTE: If adding a new function, append it at the END of the struct.
-Reordering or inserting in the middle breaks backwards compatibility.
+NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
+Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
+that existed at its own version, and the runtime writes only that prefix.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |
@@ -1931,3 +2658,20 @@ Reordering or inserting in the middle breaks backwards compatibility.
 | `PFN_remixapi_GetVramStats` | `GetVramStats` |  |
 | `PFN_remixapi_RequestTextureVramFree` | `RequestTextureVramFree` |  |
 | `PFN_remixapi_GetGameValue` | `GetGameValue` |  |
+| `PFN_remixapi_QueryStructSupport` | `QueryStructSupport` | Added in 1.1. The runtime writes them only for callers that pass 1.1 or later. |
+| `PFN_remixapi_TakeIgnoredStructs` | `TakeIgnoredStructs` |  |
+| `PFN_remixapi_QueryFormatSupport` | `QueryFormatSupport` | Added in 1.2. The runtime writes them only for callers that pass 1.2 or later. Through the bridge, the slots are filled for callers that pass 1.5 or later, except ImportD3D11Buffer (docs/RemixApi.md, "v-next through the bridge"). |
+| `PFN_remixapi_CreateBufferFromData` | `CreateBufferFromData` |  |
+| `PFN_remixapi_ImportD3D11Buffer` | `ImportD3D11Buffer` |  |
+| `PFN_remixapi_ReleaseBuffer` | `ReleaseBuffer` |  |
+| `PFN_remixapi_CreateMeshFromBuffers` | `CreateMeshFromBuffers` |  |
+| `PFN_remixapi_CreateHostBuffer` | `CreateHostBuffer` | Added in 1.3. The runtime writes them only for callers that pass 1.3 or later. Through the bridge, they are filled for callers that pass 1.5 or later. |
+| `PFN_remixapi_BufferWritten` | `BufferWritten` |  |
+| `PFN_remixapi_UpdateMeshFromBuffers` | `UpdateMeshFromBuffers` |  |
+| `PFN_remixapi_SetSceneConventions` | `SetSceneConventions` | Added in 1.4. The runtime writes them only for callers that pass 1.4 or later. Through the bridge, they are filled for callers that pass 1.5 or later. |
+| `PFN_remixapi_DescribeInstances` | `DescribeInstances` |  |
+| `PFN_remixapi_UpdateInstances` | `UpdateInstances` |  |
+| `PFN_remixapi_DestroyInstances` | `DestroyInstances` |  |
+| `PFN_remixapi_ImportD3D9Buffer` | `ImportD3D9Buffer` | Added in 1.5. The runtime writes them only for callers that pass 1.5 or later. |
+| `PFN_remixapi_ImportD3D9TextureVNext` | `ImportD3D9TextureVNext` |  |
+| `PFN_remixapi_SetDistortionVolumes` | `SetDistortionVolumes` | Added in 1.9. The runtime writes it only for callers that pass 1.9 or later. |

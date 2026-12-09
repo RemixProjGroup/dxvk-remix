@@ -103,6 +103,32 @@ namespace dxvk {
                                               "Red: the cloud's weight in the motion vector\n"
                                               "Green: cloud opacity\n"
                                               "Blue: the depth is the cloud's"},
+        {DEBUG_VIEW_HAZE_IN_SCATTER, "Haze In-Scatter",
+                                     "The haze's in-scatter at the pixel in cd/m^2 (rtx.atmosphere.hazeMode v3 and reference), false color "
+                                     "from 1e-4 (dark blue) to 1e4 (white), a dark line per decade; legend strip at the bottom. Not affected "
+                                     "by exposure or the tonemapper. The top left patch is mid-grey (0.18)."},
+        {DEBUG_VIEW_HAZE_TRANSMITTANCE, "Haze Transmittance",
+                                        "The haze's transmittance to the pixel's surface or the sky, grey (white: clear)."},
+        {DEBUG_VIEW_HAZE_REFERENCE_ERROR, "Haze Reference Error",
+                                          "With rtx.atmosphere.hazeMode reference: the real-time near field's luminance against the reference. "
+                                          "Grey within 5 %, red where the real time is brighter, blue where it is darker, full at 25 %."},
+        {DEBUG_VIEW_HAZE_ONLY, "Haze Only",
+                               "The haze's in-scatter alone, per channel, log encoded from 1e-4 (black) to 1e4 (white) cd/m^2."},
+        {DEBUG_VIEW_HAZE_GATE, "Haze Sky Identity",
+                               "On sky pixels: the haze over the sky against the haze over a surface standing at the near range that "
+                               "shows what lies beyond it, with the sky and with a black sky behind the clouds. Grey where they agree "
+                               "to 0.1 %, red rising to full at 10 %. Surfaces are black."},
+        {DEBUG_VIEW_HAZE_ENVELOPE, "Haze Far Envelope Check",
+                                   "The far field's analytic envelope evaluated from the camera against the froxel haze at the pixel's "
+                                   "depth inside the range (the sky: at the range). Grey 0.5 + 5 x the relative luminance difference: "
+                                   "0 at -10 %, 1 at +10 %. In clear air the two must agree within 1 %."},
+        {DEBUG_VIEW_HAZE_PROFILE, "Haze Range Profile Check",
+                                  "Along each pixel's ray, a surface as bright as the air at the froxel range composited at seven "
+                                  "distances around the range: the largest second difference over the luminance, as grey 0.5 + 5 x "
+                                  "the value. A step of x % at the range reads about x %."},
+        {DEBUG_VIEW_HAZE_FULL_IDENTITY, "Haze Full Sky Identity",
+                                        "On sky pixels: a black surface at infinite distance against the sky composite, as grey 0.5 + 5 x "
+                                        "the relative luminance difference. Surfaces are black."},
         {DEBUG_VIEW_TRIANGLE_NORMAL, "Triangle Normal"},
         {DEBUG_VIEW_INTERPOLATED_VERTEX_NORMAL, "Interpolated Vertex Normal"},
         {DEBUG_VIEW_GEOMETRY_NORMAL, "Geometry Normal"},
@@ -224,6 +250,14 @@ namespace dxvk {
         {DEBUG_VIEW_SHARC_CELL_AGE, "SHARC Cell Age"},
         {DEBUG_VIEW_RASTER_FIRST_HIT_COVERAGE, "Raster First Hit Coverage (green raster, red rejected, blue traced)"},
         {DEBUG_VIEW_RASTER_FIRST_HIT_VALIDATION, "Raster First Hit vs Camera Ray (gray same, yellow other surface, red nearer ray hit, blue raster only)"},
+        {DEBUG_VIEW_BSDF_FURNACE, "BSDF Furnace (test materials under a white environment, R sampled, G evaluated)"},
+        {DEBUG_VIEW_BSDF_FURNACE_COAT, "BSDF Furnace, Coat (the test materials under a white OpenPBR coat)"},
+        {DEBUG_VIEW_BSDF_FURNACE_FUZZ, "BSDF Furnace, Fuzz (the test materials under a white OpenPBR fuzz)"},
+        {DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ, "BSDF Furnace, Coat and Fuzz (the test materials under a white coat and fuzz)"},
+        {DEBUG_VIEW_BSDF_FURNACE_THIN_FILM, "BSDF Furnace, Thin Film (the test materials with an OpenPBR thin film, thickness by row)"},
+        {DEBUG_VIEW_BSDF_FURNACE_METAL_TINT, "BSDF Furnace, Metal Tint (F82-tinted metals; B = the energy table's prediction)"},
+        {DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED, "BSDF Furnace, Thin-Walled Transmission (reflected plus transmitted; B = the closed form)"},
+        {DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO, "Primary Albedo Guide after Demodulation (with the OpenPBR fuzz)"},
 
         {DEBUG_VIEW_RTXDI_GRADIENTS, "RTXDI Gradients"},
         {DEBUG_VIEW_RTXDI_CONFIDENCE, "RTXDI Confidence"},

@@ -354,7 +354,15 @@ void MaterialInfoOpaque::_dtor() {
                                          subsurfaceTransmittanceColor, \
                                          subsurfaceMeasurementDistance, \
                                          subsurfaceSingleScatteringAlbedo, \
-                                         subsurfaceVolumetricAnisotropy
+                                         subsurfaceVolumetricAnisotropy, \
+                                         subsurfaceDiffusionProfile, \
+                                         subsurfaceRadius, \
+                                         subsurfaceRadiusScale, \
+                                         subsurfaceMaxSampleRadius, \
+                                         subsurfaceRadiusTexture
+// Every field of remixapi_MaterialInfoOpaqueSubsurfaceEXT after pNext is listed: the server deserializes into an
+// uninitialized struct, so a field left out here reaches the runtime as garbage (a garbage subsurfaceRadiusTexture
+// is read as a path and kills the CS thread).
 uint32_t MaterialInfoOpaqueSubsurface::_calcSize() const {
   return fold_helper::calcSize(MaterialInfoOpaqueSubsurfaceVars);
 }
@@ -369,6 +377,7 @@ void MaterialInfoOpaqueSubsurface::_dtor() {
   delete subsurfaceTransmittanceTexture;
   delete subsurfaceThicknessTexture;
   delete subsurfaceSingleScatteringAlbedoTexture;
+  delete subsurfaceRadiusTexture;
 }
 
 
@@ -409,6 +418,22 @@ void MaterialInfoPortal::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, MaterialInfoPortalVars);
 }
 void MaterialInfoPortal::_dtor() {
+}
+
+
+#define MaterialInfoOpaqueSkyLitParticleVars sType, \
+                                             skyLitParticle
+uint32_t MaterialInfoOpaqueSkyLitParticle::_calcSize() const {
+  return fold_helper::calcSize(MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_dtor() {
 }
 
 //////////////
@@ -702,6 +727,177 @@ void InstanceInfoTransforms::_deserialize(void*& pDeserialize) {
 }
 void InstanceInfoTransforms::_dtor() {
   delete boneTransforms_values;
+}
+
+
+//////////////////
+// MeshDescInfo //
+//////////////////
+
+// The arrays cross as their bytes, so their layouts must be the same on x86 and x64.
+static_assert(sizeof(remixapi_VertexStream) == 32, "recheck Bridge member list here");
+static_assert(sizeof(remixapi_VertexAttribute) == 56, "recheck Bridge member list here");
+static_assert(sizeof(remixapi_IndexDesc) == 32, "recheck Bridge member list here");
+static_assert(sizeof(remixapi_SubmeshDesc) == 56, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 8 || sizeof(remixapi_MeshDescInfo) == 112, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof(remixapi_MeshDescInfo) == 80, "recheck Bridge member list here");
+
+uint32_t MeshDescInfo::_calcSize() const {
+  uint32_t size = 0;
+  size += sizeOf(sType);
+  size += sizeOf(flags);
+  size += sizeOf(_reserved);
+  size += sizeOf(hash);
+  size += sizeOf(streams_count);
+  size += streams_count * uint32_t(sizeof(remixapi_VertexStream));
+  size += sizeOf(attributes_count);
+  size += attributes_count * uint32_t(sizeof(remixapi_VertexAttribute));
+  size += uint32_t(sizeof(remixapi_IndexDesc));
+  size += sizeOf(submeshes_count);
+  size += submeshes_count * uint32_t(sizeof(remixapi_SubmeshDesc));
+  return size;
+}
+void MeshDescInfo::_serialize(void*& pSerialize) const {
+  bridge_util::serialize(sType, pSerialize);
+  bridge_util::serialize(flags, pSerialize);
+  bridge_util::serialize(_reserved, pSerialize);
+  bridge_util::serialize(hash, pSerialize);
+  bridge_util::serialize(streams_count, pSerialize);
+  bridge_util::serialize(streams_values, pSerialize, streams_count * uint32_t(sizeof(remixapi_VertexStream)));
+  bridge_util::serialize(attributes_count, pSerialize);
+  bridge_util::serialize(attributes_values, pSerialize, attributes_count * uint32_t(sizeof(remixapi_VertexAttribute)));
+  bridge_util::serialize(&indices, pSerialize, uint32_t(sizeof(remixapi_IndexDesc)));
+  bridge_util::serialize(submeshes_count, pSerialize);
+  bridge_util::serialize(submeshes_values, pSerialize, submeshes_count * uint32_t(sizeof(remixapi_SubmeshDesc)));
+}
+void MeshDescInfo::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  bridge_util::deserialize(pDeserialize, sType);
+  bridge_util::deserialize(pDeserialize, flags);
+  bridge_util::deserialize(pDeserialize, _reserved);
+  bridge_util::deserialize(pDeserialize, hash);
+  bridge_util::deserialize(pDeserialize, streams_count);
+  deserialize_const_p(pDeserialize, streams_values, streams_count * uint32_t(sizeof(remixapi_VertexStream)));
+  bridge_util::deserialize(pDeserialize, attributes_count);
+  deserialize_const_p(pDeserialize, attributes_values, attributes_count * uint32_t(sizeof(remixapi_VertexAttribute)));
+  bridge_util::deserialize(pDeserialize, &indices, uint32_t(sizeof(remixapi_IndexDesc)));
+  bridge_util::deserialize(pDeserialize, submeshes_count);
+  deserialize_const_p(pDeserialize, submeshes_values, submeshes_count * uint32_t(sizeof(remixapi_SubmeshDesc)));
+}
+void MeshDescInfo::_dtor() {
+  delete[] reinterpret_cast<const uint8_t*>(streams_values);
+  delete[] reinterpret_cast<const uint8_t*>(attributes_values);
+  delete[] reinterpret_cast<const uint8_t*>(submeshes_values);
+}
+
+
+////////////////////
+// MeshUpdateInfo //
+////////////////////
+
+static_assert(sizeof(void*) != 8 || sizeof(remixapi_MeshUpdateInfo) == 32, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof(remixapi_MeshUpdateInfo) == 24, "recheck Bridge member list here");
+#define MeshUpdateInfoVars sType, \
+                           flags, \
+                           submesh, \
+                           firstVertex, \
+                           vertexCount
+uint32_t MeshUpdateInfo::_calcSize() const {
+  return fold_helper::calcSize(MeshUpdateInfoVars);
+}
+void MeshUpdateInfo::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MeshUpdateInfoVars);
+}
+void MeshUpdateInfo::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MeshUpdateInfoVars);
+}
+void MeshUpdateInfo::_dtor() {
+}
+
+
+//////////////////////////
+// SceneConventionsInfo //
+//////////////////////////
+
+static_assert(sizeof(void*) != 8 || sizeof(remixapi_SceneConventionsInfo) == 40, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof(remixapi_SceneConventionsInfo) == 32, "recheck Bridge member list here");
+#define SceneConventionsInfoVars sType, \
+                                 flags, \
+                                 matrixLayout, \
+                                 uvOrigin, \
+                                 zUp, \
+                                 leftHanded, \
+                                 unitsPerMeter
+uint32_t SceneConventionsInfo::_calcSize() const {
+  return fold_helper::calcSize(SceneConventionsInfoVars);
+}
+void SceneConventionsInfo::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, SceneConventionsInfoVars);
+}
+void SceneConventionsInfo::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, SceneConventionsInfoVars);
+}
+void SceneConventionsInfo::_dtor() {
+}
+
+
+//////////////////////
+// InstanceDescInfo //
+//////////////////////
+
+// The mesh crosses as the bridge's own handle, which the server maps to the runtime's.
+static_assert(sizeof(void*) != 8 || sizeof(remixapi_InstanceDescInfo) == 136, "recheck Bridge member list here");
+static_assert(sizeof(void*) != 4 || sizeof(remixapi_InstanceDescInfo) == 128, "recheck Bridge member list here");
+#define InstanceDescInfoVars sType, \
+                             id, \
+                             flags, \
+                             categoryFlags, \
+                             mesh, \
+                             transform, \
+                             textureTransform, \
+                             doubleSided, \
+                             _reserved
+uint32_t InstanceDescInfo::_calcSize() const {
+  return fold_helper::calcSize(InstanceDescInfoVars);
+}
+void InstanceDescInfo::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, InstanceDescInfoVars);
+}
+void InstanceDescInfo::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, InstanceDescInfoVars);
+}
+void InstanceDescInfo::_dtor() {
+}
+
+
+////////////////////
+// InstanceUpdate //
+////////////////////
+
+// The material crosses as the bridge's own handle, which the server maps to the runtime's.
+static_assert(sizeof(remixapi_InstanceUpdate) == 136, "recheck Bridge member list here");
+#define InstanceUpdateVars id, \
+                           flags, \
+                           visible, \
+                           transform, \
+                           material, \
+                           textureTransform, \
+                           tint, \
+                           categoryFlags, \
+                           _reserved
+uint32_t InstanceUpdate::_calcSize() const {
+  return fold_helper::calcSize(InstanceUpdateVars);
+}
+void InstanceUpdate::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, InstanceUpdateVars);
+}
+void InstanceUpdate::_deserialize(void*& pDeserialize) {
+  fold_helper::deserialize(pDeserialize, InstanceUpdateVars);
+}
+void InstanceUpdate::_dtor() {
 }
 
 

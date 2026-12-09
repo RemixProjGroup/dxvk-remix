@@ -81,9 +81,11 @@ namespace pnext::detail {
     remixapi_MaterialInfoOpaqueSpecGlossEXT,
     remixapi_MaterialInfoOpaqueAlbedoTintEXT,
     remixapi_MaterialInfoTextureTransformEXT,
+    remixapi_MaterialInfoSpriteSheetEXT,
     remixapi_MaterialInfoOpaqueDetailLayersEXT,
     remixapi_MaterialInfoOpaqueClearCoatEXT,
     remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
+    remixapi_MaterialInfoOpaqueSkyLitParticleEXT,
     remixapi_LightInfoSphereEXT,
     remixapi_LightInfoRectEXT,
     remixapi_LightInfoDiskEXT,
@@ -104,50 +106,58 @@ namespace pnext::detail {
     remixapi_InstanceInfoGpuInstancingEXT,
     remixapi_InstanceInfoMaterialOverrideEXT,
     remixapi_InstanceInfoDecalOrderEXT,
+    remixapi_InstanceInfoBonePaletteEXT,
     remixapi_CameraInfo,
     remixapi_CameraInfoParameterizedEXT,
     remixapi_CameraInfoFrameEventsEXT,
     remixapi_CameraMediumInfo,
-    remixapi_TextureInfo
+    remixapi_TextureInfo,
+    remixapi_MeshDescInfo,
+    remixapi_MeshUpdateInfo
   >;
 
-  template< typename T > constexpr remixapi_StructType ToEnum                 = REMIXAPI_STRUCT_TYPE_NONE;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfo                   > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoPortalEXT          > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoTranslucentEXT     > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueEXT          > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSubsurfaceEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSpecGlossEXT > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueAlbedoTintEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoTextureTransformEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayersEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueClearCoatEXT > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT;
-  template<> constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoSphereEXT             > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoRectEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoDiskEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoCylinderEXT           > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoDistantEXT            > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoDomeEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfoUSDEXT                > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_USD_EXT;
-  template<> constexpr auto ToEnum< remixapi_LightInfo                      > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO;
-  template<> constexpr auto ToEnum< remixapi_MeshInfo                       > = REMIXAPI_STRUCT_TYPE_MESH_INFO;
-  template<> constexpr auto ToEnum< remixapi_MeshInfoRefreshGeometryEXT     > = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
-  template<> constexpr auto ToEnum< remixapi_MeshInfoSecondaryTexcoordEXT   > = REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfo                   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoBoneTransformsEXT  > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoBlendEXT           > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoObjectPickingEXT   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoParticleSystemLegacyEXT > = REMIXAPI_STRUCT_TYPE_DEPRECATED_LEGACY_PARTICLE_SYSTEM;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoParticleSystemEXT  > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoGpuInstancingEXT   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoMaterialOverrideEXT> = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
-  template<> constexpr auto ToEnum< remixapi_InstanceInfoDecalOrderEXT      > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT;
-  template<> constexpr auto ToEnum< remixapi_CameraInfo                     > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO;
-  template<> constexpr auto ToEnum< remixapi_CameraInfoParameterizedEXT     > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
-  template<> constexpr auto ToEnum< remixapi_CameraInfoFrameEventsEXT       > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
-  template<> constexpr auto ToEnum< remixapi_CameraMediumInfo               > = REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO;
-  template<> constexpr auto ToEnum< remixapi_TextureInfo                    > = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+  template< typename T > inline constexpr remixapi_StructType ToEnum                 = REMIXAPI_STRUCT_TYPE_NONE;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfo                   > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoPortalEXT          > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoTranslucentEXT     > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueEXT          > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSubsurfaceEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSpecGlossEXT > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueAlbedoTintEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoTextureTransformEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoSpriteSheetEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayersEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueClearCoatEXT > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSkyLitParticleEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoSphereEXT             > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoRectEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoDiskEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoCylinderEXT           > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoDistantEXT            > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoDomeEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfoUSDEXT                > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_USD_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_LightInfo                      > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_MeshInfo                       > = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_MeshInfoRefreshGeometryEXT     > = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MeshInfoSecondaryTexcoordEXT   > = REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfo                   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoBoneTransformsEXT  > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoBlendEXT           > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BLEND_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoObjectPickingEXT   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoParticleSystemLegacyEXT > = REMIXAPI_STRUCT_TYPE_DEPRECATED_LEGACY_PARTICLE_SYSTEM;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoParticleSystemEXT  > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoGpuInstancingEXT   > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoMaterialOverrideEXT> = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoDecalOrderEXT      > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_CameraInfo                     > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_CameraInfoParameterizedEXT     > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_CameraInfoFrameEventsEXT       > = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_CameraMediumInfo               > = REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_TextureInfo                    > = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_MeshDescInfo                   > = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_MeshUpdateInfo                 > = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+  template<> inline constexpr auto ToEnum< remixapi_InstanceInfoBonePaletteEXT     > = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT;
 
   template< typename T > struct Root                                         { using Type = T; /* by default, a root is self */ };
   template<>           struct Root< remixapi_MaterialInfoPortalEXT          >{ using Type = remixapi_MaterialInfo;              };
@@ -157,9 +167,11 @@ namespace pnext::detail {
   template<>           struct Root< remixapi_MaterialInfoOpaqueSpecGlossEXT >{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueAlbedoTintEXT>{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoTextureTransformEXT>{ using Type = remixapi_MaterialInfo;              };
+  template<>           struct Root< remixapi_MaterialInfoSpriteSheetEXT>{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueDetailLayersEXT>{ using Type = remixapi_MaterialInfo;            };
   template<>           struct Root< remixapi_MaterialInfoOpaqueClearCoatEXT >{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>{ using Type = remixapi_MaterialInfo;      };
+  template<>           struct Root< remixapi_MaterialInfoOpaqueSkyLitParticleEXT>{ using Type = remixapi_MaterialInfo;          };
   template<>           struct Root< remixapi_LightInfoSphereEXT             >{ using Type = remixapi_LightInfo;                 };
   template<>           struct Root< remixapi_LightInfoRectEXT               >{ using Type = remixapi_LightInfo;                 };
   template<>           struct Root< remixapi_LightInfoDiskEXT               >{ using Type = remixapi_LightInfo;                 };
@@ -177,6 +189,7 @@ namespace pnext::detail {
   template<>           struct Root< remixapi_InstanceInfoGpuInstancingEXT   >{ using Type = remixapi_InstanceInfo;              };
   template<>           struct Root< remixapi_InstanceInfoMaterialOverrideEXT>{ using Type = remixapi_InstanceInfo;              };
   template<>           struct Root< remixapi_InstanceInfoDecalOrderEXT      >{ using Type = remixapi_InstanceInfo;              };
+  template<>           struct Root< remixapi_InstanceInfoBonePaletteEXT     >{ using Type = remixapi_InstanceInfo;              };
   template<>           struct Root< remixapi_CameraInfoParameterizedEXT     >{ using Type = remixapi_CameraInfo;                };
   template<>           struct Root< remixapi_CameraInfoFrameEventsEXT       >{ using Type = remixapi_CameraInfo;                };
   // clang-format on

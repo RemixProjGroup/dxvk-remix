@@ -22,6 +22,7 @@
 #include "d3d9_frontend.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -175,6 +176,113 @@ namespace dxvk {
             RemixGui::Checkbox("Capture Texcoords from Shader", &D3D9Rtx::useVertexCapturedTexcoordsObject());
             RemixGui::Separator();
             RemixGui::Checkbox("Use World Transforms", &D3D9Rtx::useWorldMatricesForShadersObject());
+            RemixGui::Separator();
+            // The world-space capture for shader games (documentation/WorldSpaceShaderCapture.md), one section per part.
+            if (RemixGui::CollapsingHeader("World-Space Capture", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("World-Space Capture (restart)", &D3D9Rtx::WorldSpaceCapture::enableObject());
+              RemixGui::Checkbox("Auto-Detect Camera Constants", &D3D9Rtx::WorldSpaceCapture::autoDetectObject());
+              RemixGui::Checkbox("Save Discovered Bindings to rtx.conf", &D3D9Rtx::WorldSpaceCapture::saveDiscoveredBindingsObject());
+              RemixGui::Checkbox("Single Camera", &D3D9Rtx::WorldSpaceCapture::singleCameraObject());
+              RemixGui::Checkbox("Camera Residuals", &D3D9Rtx::WorldSpaceCapture::cameraResidualsObject());
+              RemixGui::Checkbox("Ray Trace Offscreen Scene Targets", &D3D9Rtx::WorldSpaceCapture::offscreenSceneObject());
+              RemixGui::Checkbox("Shadow Pass Keeps Objects", &D3D9Rtx::WorldSpaceCapture::shadowPassKeepsObjectsObject());
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Camera and Transform Constants", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::InputText("Camera Constants", &D3D9Rtx::WorldSpaceCapture::cameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Shared Camera Constants", &D3D9Rtx::WorldSpaceCapture::sharedCameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Substitute Constants", &D3D9Rtx::WorldSpaceCapture::substituteConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Ignored Constants", &D3D9Rtx::WorldSpaceCapture::ignoredConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Bool-Gated Constants", &D3D9Rtx::WorldSpaceCapture::boolGatedConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("World-to-View Constant", &D3D9Rtx::WorldSpaceCapture::worldToViewConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("View-to-Projection Constant", &D3D9Rtx::WorldSpaceCapture::viewToProjectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("World-to-Projection Constant", &D3D9Rtx::WorldSpaceCapture::worldToProjectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Object-to-World Constant", &D3D9Rtx::WorldSpaceCapture::objectToWorldConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Object-to-View Constants", &D3D9Rtx::WorldSpaceCapture::objectToViewConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Unproject Constants", &D3D9Rtx::WorldSpaceCapture::unprojectConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Draw Selection", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Skip Repeat Passes", &D3D9Rtx::WorldSpaceCapture::skipRepeatPassesObject());
+              RemixGui::Checkbox("Skip Unplanned Draws", &D3D9Rtx::WorldSpaceCapture::skipUnplannedDrawsObject());
+              RemixGui::Checkbox("Skip Albedo-less Draws", &D3D9Rtx::WorldSpaceCapture::skipAlbedoLessDrawsObject());
+              RemixGui::Checkbox("Rasterize Blended Effects", &D3D9Rtx::WorldSpaceCapture::rasterizeBlendedEffectsObject());
+              RemixGui::Checkbox("Auto Categories", &D3D9Rtx::WorldSpaceCapture::autoCategoriesObject());
+              RemixGui::Checkbox("Auto Tag Textures", &D3D9Rtx::WorldSpaceCapture::autoTagTexturesObject());
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Shader Materials", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::InputText("Albedo Samplers", &D3D9Rtx::WorldSpaceCapture::albedoSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Material Color Constants", &D3D9Rtx::WorldSpaceCapture::materialColorConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Recover Material Colors from Lit Shaders", &D3D9Rtx::WorldSpaceCapture::recoverLitMaterialsObject());
+              RemixGui::Checkbox("Capture Vertex Color", &D3D9Rtx::WorldSpaceCapture::captureVertexColorObject());
+              RemixGui::InputText("Normal Output (restart)", &D3D9Rtx::WorldSpaceCapture::normalOutputObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Normal Map Samplers", &D3D9Rtx::WorldSpaceCapture::normalSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::SliderInt("Normal Map Layout", &D3D9Rtx::WorldSpaceCapture::normalMapLayoutObject(), 0, 1);
+              RemixGui::Checkbox("Smooth Captured Normals", &D3D9Rtx::WorldSpaceCapture::smoothNormalsObject());
+              RemixGui::InputText("Gloss Map Samplers", &D3D9Rtx::WorldSpaceCapture::glossSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Gloss In Alpha (Specular Colour In RGB)", &D3D9Rtx::WorldSpaceCapture::glossInAlphaObject());
+              RemixGui::DragFloat("Specular Metal Strength", &D3D9Rtx::WorldSpaceCapture::specularMetalStrengthObject(), 0.01f, 0.f, 1.f);
+              RemixGui::InputText("Emissive Map Samplers", &D3D9Rtx::WorldSpaceCapture::emissiveSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::DragFloat("Emissive Map Intensity", &D3D9Rtx::WorldSpaceCapture::emissiveIntensityObject(), 0.05f, 0.f, 100.f);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Shader Lights", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Shader Lights", &D3D9Rtx::ShaderLights::enableObject());
+              RemixGui::Checkbox("Recover Vertex Shader Point Lights (restart)", &D3D9Rtx::ShaderLights::vertexShaderLightsObject());
+              RemixGui::Checkbox("Recover Pixel Shader Point Lights", &D3D9Rtx::ShaderLights::pixelShaderLightsObject());
+              RemixGui::Checkbox("Replace Lighting Passes", &D3D9Rtx::ShaderLights::replacePassesObject());
+              RemixGui::InputText("Lighting Pass Samplers", &D3D9Rtx::ShaderLights::passSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Light Volume Transform", &D3D9Rtx::ShaderLights::volumeTransformConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Light Volume Columns", &D3D9Rtx::ShaderLights::volumeTransformColumnsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Light Direction Constant", &D3D9Rtx::ShaderLights::directionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Lights in View Space", &D3D9Rtx::ShaderLights::viewSpaceObject());
+              RemixGui::InputText("Light Position Constant", &D3D9Rtx::ShaderLights::positionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Light Color Constant", &D3D9Rtx::ShaderLights::colorConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Light Falloff Constant", &D3D9Rtx::ShaderLights::falloffConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::DragFloat("Light Intensity Scale", &D3D9Rtx::ShaderLights::intensityScaleObject(), 0.05f, 0.f, 1000.f);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Shader Emission", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Convert Selected Shader Output to Emission", &D3D9Rtx::ShaderEmission::enableObject());
+              RemixGui::InputText("Emissive Pixel Shader Hashes", &D3D9Rtx::ShaderEmission::shadersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::DragFloat("Shader Emission Scale", &D3D9Rtx::ShaderEmission::intensityScaleObject(), 0.05f, 0.f, 10000.f);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Vertex Color Lights", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Vertex Color Lights", &D3D9Rtx::VertexColorLights::enableObject());
+              RemixGui::DragFloat("Vertex Light Threshold", &D3D9Rtx::VertexColorLights::thresholdObject(), 0.01f, 0.f, 1.f);
+              RemixGui::DragFloat("Vertex Light Min Warmth", &D3D9Rtx::VertexColorLights::minWarmthObject(), 0.01f, 0.f, 1.f);
+              RemixGui::DragFloat("Vertex Light Cell Size", &D3D9Rtx::VertexColorLights::cellSizeObject(), 0.1f, 0.1f, 100.f);
+              RemixGui::DragFloat("Vertex Light Min Vertices", &D3D9Rtx::VertexColorLights::minVerticesObject(), 1.f, 1.f, 1000.f);
+              RemixGui::DragFloat("Vertex Light Range", &D3D9Rtx::VertexColorLights::rangeObject(), 0.1f, 0.1f, 1000.f);
+              RemixGui::DragFloat("Vertex Light Intensity", &D3D9Rtx::VertexColorLights::intensityObject(), 0.05f, 0.f, 100.f);
+              RemixGui::InputText("Vertex Light World Matrix Register", &D3D9Rtx::VertexColorLights::worldMatrixRegisterObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::InputText("Vertex Light Color Scale", &D3D9Rtx::VertexColorLights::colorScaleConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Glow Textures", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::DragFloat("Glow Threshold", &D3D9Rtx::Glow::thresholdObject(), 0.01f, 0.f, 1.f);
+              RemixGui::DragFloat("Glow Softness", &D3D9Rtx::Glow::softnessObject(), 0.01f, 0.f, 1.f);
+              RemixGui::DragFloat("Glow Intensity", &D3D9Rtx::Glow::intensityObject(), 0.05f, 0.f, 100.f);
+              RemixGui::Checkbox("Glow Normalize Per Texture", &D3D9Rtx::Glow::normalizeObject());
+              RemixGui::DragFloat("Glow Curve Exponent", &D3D9Rtx::Glow::exponentObject(), 0.05f, 0.f, 16.f);
+              RemixGui::DragFloat("Glow Warmth", &D3D9Rtx::Glow::warmthObject(), 0.01f, 0.f, 1.f);
+              ImGui::Unindent();
+            }
+            if (RemixGui::CollapsingHeader("Capture Diagnostics", ImGuiTreeNodeFlags_CollapsingHeader)) {
+              ImGui::Indent();
+              RemixGui::Checkbox("Log Changing Constants", &D3D9Rtx::WorldSpaceCapture::logChangingConstantsObject());
+              ImGui::Unindent();
+            }
             ImGui::Unindent();
           }
         }
@@ -305,6 +413,9 @@ namespace dxvk {
       // ---- CS thread -------------------------------------------------------------------------------------------
 
       struct D3D9Frontend::Impl {
+        // Draws with a skipped capture that did not match the scene's copy (D3D9Frontend::skippedCaptureMismatches).
+        std::atomic<uint32_t> skippedCaptureMismatches { 0 };
+
         struct Object {
           XXH64_hash_t assetHash = 0;   // mesh hash for the hash checker / hash dumps (reportAssetUse)
           XXH64_hash_t legacyHash0 = 0; // the legacy asset hashes submitDrawState also tracks (0 = rule off)
@@ -324,6 +435,7 @@ namespace dxvk {
           bool replaced = false;
           AxisAlignedBoundingBox lightBounds;   // object space, the replacement's lights
           uint32_t lights = 0;
+          uint32_t decalParts = 0;      // the replacement's decal instances (InstanceFeedback::decalParts)
           bool skinned = false;         // Never kept unseen (LifetimePolicy), as the tracker does for skinned instances
           bool nonMainCamera = false;   // Never kept unseen either (the anti-culling frustum is the main camera's)
           // A 3D-skybox object, described as a Main-camera entry. skyTransforms are its latest sky-camera transforms,
@@ -922,11 +1034,12 @@ namespace dxvk {
           DrawCallState kept = std::move(state);
 
           // An update that would describe the object as the scene already has it counts as seen, without the snapshot and
-          // the rebuild. Captured, 3D-skybox and baked-terrain draws are always described again, since their positions or
-          // transforms come from more than the geometry hash and the draw's own transforms show.
+          // the rebuild. Camera-dependent captures, 3D-skybox and baked-terrain draws are always described again, since
+          // their positions or transforms come from more than the geometry hash and the draw's own transforms show. A
+          // world-space capture replay depends only on what the geometry hash covers.
           const XXH64_hash_t described = descriptionKey(kept, material, replacement.version);
           const XXH64_hash_t fogHash = kept.getFogState().mode != frontend::FogMode::None ? kept.getFogState().getHash() : 0;
-          if (update && !kept.vertexCaptured && !skybox && !bakedTerrain) {
+          if (update && (!kept.vertexCaptured || kept.worldSpaceCaptured) && !skybox && !bakedTerrain) {
             const auto previous = objects.find(handle);
             const Matrix4& objectToWorld = kept.getTransformData().objectToWorld;
             const bool sameDescription = previous != objects.end() && previous->second.described == described &&
@@ -957,6 +1070,14 @@ namespace dxvk {
               totals.unchangedUpdates++;
               return;
             }
+          }
+
+          // A draw whose capture was skipped has no captured vertices, so only the unchanged path above can take it. The
+          // object is dropped for this frame, and the D3D9 side captures every draw again from the next one.
+          if (kept.worldSpaceCaptureSkipped) {
+            skippedCaptureMismatches.fetch_add(1, std::memory_order_relaxed);
+            eraseObject(scene, handle);
+            return;
           }
 
           // The draw's own geometry: the whole object, or the original a replacement keeps (includeOriginal).
@@ -1051,8 +1172,15 @@ namespace dxvk {
               object.bounds = result.bounds;
               object.lightBounds = result.lightBounds;
               object.lights = result.lights;
+              object.decalParts = result.decalParts;
             }
             const auto previous = objects.find(handle);
+            // The app thread reserves one decal rank per decal instance of the replacement, so the replacement's decal
+            // prims do not share ranks with the next decals of the frame. Sent when the count changed.
+            const uint32_t previousDecalParts = previous != objects.end() ? previous->second.decalParts : 0;
+            if (object.decalParts != previousDecalParts) {
+              channel->push(handle, translator::Channel::Kind::DecalParts, object.decalParts);
+            }
             if (previous != objects.end()) {
               // An update: same object, and its age carries over. The scene carries the replacement's lights over.
               object.frameCreated = previous->second.frameCreated;
@@ -1458,6 +1586,10 @@ namespace dxvk {
         : m_impl(std::make_shared<Impl>()) {
       }
 
+      uint32_t D3D9Frontend::skippedCaptureMismatches() const {
+        return m_impl->skippedCaptureMismatches.load(std::memory_order_relaxed);
+      }
+
       void D3D9Frontend::commit(RtxContext* ctx, const DrawParameters& params, DrawCallState& drawCallState,
                                 CommitMode mode, uint64_t handle) {
         m_impl->keepFogDraw(drawCallState);
@@ -1644,6 +1776,7 @@ namespace dxvk {
           uint32_t rejects = 0;
           State state = State::Legacy;
           int32_t sortOrder = -1;         // The decal order last sent to the scene (-1 = none)
+          uint32_t decalParts = 0;        // The decal instances of its mesh replacement (Channel::Kind::DecalParts)
           bool rasterService = false;     // A sky-camera object: its draw is replayed every frame (RasterOnly)
           // Fixed-function skinned draws: the class skinnedByClass lists the object under (0 = not listed), and its last
           // draw's bone centroid, drawn counts, bone extent, used bone range, material and object key.
@@ -1825,16 +1958,20 @@ namespace dxvk {
           object.handle = 0;
           object.state = State::Legacy;
           object.sortOrder = -1;
+          object.decalParts = 0;
           object.rasterService = false;
         }
 
         // A Direct decal's rank among this frame's Direct decals, in draw order (8 bits on the GPU, so it wraps, as the
         // per-draw path's counter does). Sent when it changed, or after a (re)build, which assigns a creation order.
+        // An object whose mesh replacement has decal prims takes one rank per decal prim (the scene numbers them from
+        // the object's rank in prim order), whether or not its own draw is a decal.
         void noteSortOrder(Object& object, uint32_t categories, bool built) {
-          if (!CategoryFlags(categories).any(DECAL_CATEGORY_FLAGS)) {
+          const bool decalDraw = CategoryFlags(categories).any(DECAL_CATEGORY_FLAGS);
+          if (!decalDraw && object.decalParts == 0) {
             return;
           }
-          const uint8_t rank = decalRank.next();
+          const uint8_t rank = decalRank.next(object.decalParts);
           if (translator::DecalRank::needsSend(object.sortOrder, rank, built)) {
             batch->sortOrders.push_back({ object.handle, rank });
             totals.sortOrders++;
@@ -2721,6 +2858,12 @@ namespace dxvk {
               continue;
             }
             Object& o = object->second;
+            if (result.kind == translator::Channel::Kind::DecalParts) {
+              // Its rank is sent again at its next draw, with the new number of ranks reserved.
+              o.decalParts = result.count;
+              o.sortOrder = -1;
+              continue;
+            }
             if (o.skinClass != 0) {
               skinEvent(result.kind == translator::Channel::Kind::Rejected ? "rejected"
                         : result.kind == translator::Channel::Kind::Released ? "released" : "retry", o);
@@ -2741,6 +2884,8 @@ namespace dxvk {
               batch->destroys.push_back(result.handle);
               dropHandle(o);
               break;
+            case translator::Channel::Kind::DecalParts:
+              break;  // handled above
             }
           }
         }
@@ -2852,6 +2997,12 @@ namespace dxvk {
 
       std::shared_ptr<translator::FrameBatch> D3D9FrontendApp::takeFrameBatch() {
         return m_impl->takeBatch();
+      }
+
+      void D3D9FrontendApp::keepAlive(uint64_t handle) {
+        if (handle != 0 && m_impl->byHandle.count(handle)) {
+          m_impl->batch->seen.push_back(handle);
+        }
       }
 
       void D3D9FrontendApp::onDeviceReset() {

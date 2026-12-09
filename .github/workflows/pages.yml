@@ -1,0 +1,129 @@
+# Website and wiki: builds the site with MkDocs (see wiki/contributing-docs.md).
+# - Pull requests into dev or main: strict build only, so broken links, missing
+#   anchors and pages left out of the nav fail the check.
+# - Push to dev: strict build, then mike deploys the "dev" version (with the
+#   development docs banner) to the gh-pages branch. Until a release publishes
+#   "latest", dev is also the default version, so the site root opens it.
+# - Push to main or a release tag (remix-plus-X.Y.Z): strict build, then mike
+#   deploys the release version "X.Y" with the alias "latest", the default
+#   version. On main, X.Y comes from the newest release tag on main.
+# - A manual run deploys like a push to the same ref; on other branches it only
+#   builds.
+# Deploying also needs the repository variable PAGES_PUBLISH set to "true" and
+# Settings > Pages > Source: "Deploy from a branch", gh-pages, / (root).
+# Without the variable, every run only builds.
+name: Pages
+
+on:
+  push:
+    branches: [dev, main]
+    tags: ['remix-plus-[0-9]*']
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Every deploy writes to gh-pages, so deploys queue in one group instead of
+# racing. Pull request runs cancel their older runs.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.ref) || 'pages-deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  NO_MKDOCS_2_WARNING: "1"
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wiki/requirements.txt
+      - run: pip install -r wiki/requirements.txt
+      - name: Build (strict)
+        run: mkdocs build --strict --site-dir site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history and tags: the release version on main comes from the
+          # newest release tag, and mike commits on top of gh-pages.
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: wiki/requirements.txt
+      - run: pip install -r wiki/requirements.txt
+
+      - name: Pick the docs version
+        id: version
+        shell: bash
+        run: |
+          ref="${GITHUB_REF}"
+          case "$ref" in
+            refs/heads/dev)
+              echo "version=dev" >> "$GITHUB_OUTPUT"
+              echo "kind=dev" >> "$GITHUB_OUTPUT"
+              ;;
+            refs/heads/main|refs/tags/remix-plus-*)
+              if [[ "$ref" == refs/tags/* ]]; then
+                tag="${ref#refs/tags/}"
+              else
+                tag="$(git describe --tags --abbrev=0 --match 'remix-plus-[0-9]*' HEAD)"
+              fi
+              full="${tag#remix-plus-}"
+              if [[ ! "$full" =~ ^([0-9]+)\.([0-9]+) ]]; then
+                echo "::error::cannot read a version from tag '$tag'"
+                exit 1
+              fi
+              echo "version=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+              echo "kind=release" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "kind=none" >> "$GITHUB_OUTPUT"
+              ;;
+          esac
+
+      - name: Build (strict)
+        run: mkdocs build --strict --site-dir site
+        env:
+          DOCS_DEV: ${{ steps.version.outputs.kind == 'dev' }}
+          DOCS_SOURCE_BRANCH: ${{ steps.version.outputs.kind == 'dev' && 'dev' || 'main' }}
+
+      - name: Fetch gh-pages
+        if: steps.version.outputs.kind != 'none' && vars.PAGES_PUBLISH == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin gh-pages:gh-pages || echo "No gh-pages branch yet; mike creates it."
+
+      - name: Deploy the dev docs
+        if: steps.version.outputs.kind == 'dev' && vars.PAGES_PUBLISH == 'true'
+        # Until a release publishes "latest", the site root redirects to the dev docs, so it does not 404.
+        run: |
+          mike deploy --push --update-aliases --title "dev" dev
+          mike list latest > /dev/null 2>&1 || mike set-default --push dev
+        env:
+          DOCS_DEV: "true"
+          DOCS_SOURCE_BRANCH: dev
+
+      - name: Deploy the release docs
+        if: steps.version.outputs.kind == 'release' && vars.PAGES_PUBLISH == 'true'
+        run: |
+          mike deploy --push --update-aliases --title "${{ steps.version.outputs.version }}" "${{ steps.version.outputs.version }}" latest
+          mike set-default --push latest
+        env:
+          DOCS_DEV: "false"
+          DOCS_SOURCE_BRANCH: main

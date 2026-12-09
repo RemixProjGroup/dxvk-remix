@@ -74,6 +74,9 @@ struct VisualizeNeeArgs
 #define INTEGRATE_NEE_BINDING_RESTIR_GI_RESERVOIR_OUTPUT                                82
 #define INTEGRATE_NEE_BINDING_BSDF_FACTOR2_OUTPUT                                       83
 
+// The layer image (RG8: the pixel's coat weight and perceptual roughness), read by the kernels with the BSDF layer code.
+#define INTEGRATE_NEE_BINDING_PRIMARY_LAYERS_INPUT                                      90
+
 #define INTEGRATE_NEE_MIN_BINDING                           INTEGRATE_NEE_BINDING_SHARED_FLAGS_INPUT
 
 #if INTEGRATE_NEE_MIN_BINDING <= COMMON_MAX_BINDING

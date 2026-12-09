@@ -391,8 +391,37 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
 
   const uint subsurfaceMaterialIndex = getSubsurfaceMaterialIndex(surfaceMaterials[primarySurfaceIndex], samplerIndex);
   surface.opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction = subSurfaceMaterialReadHelper(SharedSubsurfaceData[pixel], SharedSubsurfaceDiffusionProfileData[pixel]);
-  // The G-buffer has no clear coat values, so they come from the material.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The G-buffer has no clear coat values, so they come from the material. The target function includes the coat: the
+  // OpenPBR coat where the energy-conserving BSDF shades the material, which needs its opt-in flag here too.
   opaqueSurfaceMaterialInteractionLoadClearCoat(surface.opaqueSurfaceMaterialInteraction, primarySurfaceIndex);
+  surface.opaqueSurfaceMaterialInteraction.metalness = 0.0f;
+#ifdef HAS_LAYER_IMAGES
+  // The pixel's coat weight where it varies per pixel and its metalness for the metal tint (the layer image). Passes
+  // without the image use the material's coat weight and no metal tint. PrimaryLayers holds the primary surface's texel,
+  // so it is read only where the primary surface is integrated; where a PSR secondary is, the target uses the material's
+  // coat weight and no metal tint (target function only: noise, not bias).
+  if ((surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+      opaqueSurfaceMaterialCoatUsesLayerImage(subsurfaceMaterialIndex) &&
+      geometryFlagsReadFromGBuffer(pixel, SharedFlags).primarySelectedIntegrationSurface)
+  {
+    const vec4 layerTexel = PrimaryLayers[pixel];
+    surface.opaqueSurfaceMaterialInteraction.coatData0 =
+      opaqueCoatDataFromLayerTexel(surface.opaqueSurfaceMaterialInteraction.coatData0, layerTexel.xy);
+    surface.opaqueSurfaceMaterialInteraction.metalness = float(opaqueLayerTexelToMetalnessByte(layerTexel)) / 255.0f;
+  }
+#endif
+  if (subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
+      (surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+      (surfaceMaterialExtensions[subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
+      (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR) != 0)
+  {
+    surface.opaqueSurfaceMaterialInteraction.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
+  }
+  // The target function may be approximate: Lambert for OpenPBR materials, and no fuzz.
+  surface.opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0;
+  surface.opaqueSurfaceMaterialInteraction.fuzzData = 0u;
+#endif
 
   GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixel, SharedFlags);
   surface.portalSpace = geometryFlags.portalSpace;

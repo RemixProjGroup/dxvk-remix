@@ -97,6 +97,10 @@ namespace dxvk {
 
     void merge(const frontend::FixedFunctionLight& light);
 
+    // Fills the values the replacement does not author from a light the Remix API created, as merge does for a
+    // game light.
+    void merge(const RtLight& light);
+
     static bool isSupportedUsdLight(const pxr::UsdPrim& lightPrim);
 
     // Do we transform this light relative to a game light?
@@ -130,6 +134,7 @@ namespace dxvk {
 
     static LightData createFromDirectional(const frontend::FixedFunctionLight& light);
     static LightData createFromPointSpot(const frontend::FixedFunctionLight& light);
+    static LightData createFromRtLight(const RtLight& light);
 
     void merge(const LightData& input);
 

@@ -83,6 +83,8 @@ namespace dxvk {
 
   using D3D9DeviceFlags = Flags<D3D9DeviceFlag>;
 
+  class D3D9SwapchainExternal;
+
   struct D3D9DrawInfo {
     uint32_t vertexCount;
     uint32_t instanceCount;
@@ -918,6 +920,10 @@ namespace dxvk {
 
     const D3D9Options* GetOptions() const {
       return &m_d3d9Options;
+    }
+
+    const DxsoOptions& GetDxsoOptions() const {
+      return m_dxsoOptions;
     }
 
     Direct3DState9* GetRawState() {

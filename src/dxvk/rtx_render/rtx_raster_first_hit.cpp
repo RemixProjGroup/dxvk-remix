@@ -815,6 +815,17 @@ namespace dxvk {
       return;
     }
 
+    // On NVIDIA GPUs Auto traces without measuring, so the raster pass runs only when Raster is picked explicitly.
+    if (!undecidedPickRaster()) {
+      if (m_auto.phase != AutoPhase::Fallback) {
+        m_auto.phase = AutoPhase::Fallback;
+        m_auto.pickRaster = false;
+        PtPerformance::s_autoPicksRaster = false;
+        Logger::info("[PtPerformance] first hit Auto: picks Trace on NVIDIA GPUs without measuring.");
+      }
+      return;
+    }
+
     if (!device()->adapter()->deviceProperties().limits.timestampComputeAndGraphics) {
       if (m_auto.phase != AutoPhase::Fallback) {
         m_auto.phase = AutoPhase::Fallback;

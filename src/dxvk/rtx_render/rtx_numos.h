@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Fork: the NUMOS sky provider (submodules/numos) in Remix, while rtx.skyMode is Numos.
 //
 // Frame flow (rtx_context.cpp):
@@ -23,6 +25,7 @@
 #include "rtx_resources.h"
 
 namespace numos {
+  struct FrameInputs;
   struct FrameOutputs;
   struct Settings;
   struct WeatherSnapshot;
@@ -64,6 +67,11 @@ namespace dxvk {
     // True while rtx.skyMode selects NUMOS and its shaders loaded.
     bool active() const;
 
+    // True while rtx.skyMode selects NUMOS and rtx.atmosphere.hazeMode selects its v3 haze or the haze
+    // reference. The haze then owns the air in front of every pixel: Remix's volumetrics are off (only the
+    // consumer cache stays, for particles and decals) and the depth-based fog is not applied. Render thread.
+    static bool hazeReplacesVolumetrics();
+
     // Registers every NUMOS pass the settings can dispatch for compilation while rtx.skyMode selects NUMOS
     // (RtxInitializer's shader prewarm). Only the selected cloud render variant is registered.
     void prewarmShaders();
@@ -103,6 +111,10 @@ namespace dxvk {
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
     void dropLights();
     void gatherLocalLights(RtxContext& ctx);
+    // Bakes the gobos of the lights gatherLocalLights gave a layer into the haze's light shaping atlas.
+    void bakeShapingAtlas(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput);
+    // Reads the strikes the game reports (__sky.lightningStrike) into this frame's inputs.
+    void readGameLightning(numos::Settings& settings, numos::FrameInputs& in);
 
     std::unique_ptr<Impl> m_impl;
     Rc<DxvkBuffer> m_argsBuffer;
@@ -112,6 +124,7 @@ namespace dxvk {
     uint32_t m_frameIndex = 0;
     uint32_t m_lastCameraCutFrame = 0;
     uint32_t m_lastWorldChangeCount = 0;  // rtx.skyProvider.worldChangeCount last seen
+    std::string m_lastGameStrike;         // the last __sky.lightningStrike value seen
     bool m_hostSkyOverride = false;
     bool m_postDepthDone = false;  // dispatchPostDepth ran since this frame's beginFrame
     bool m_argsCleared = false;    // the args buffer was zeroed once (it is read even while NUMOS is off)

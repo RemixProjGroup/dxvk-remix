@@ -1,0 +1,41 @@
+{
+  "lightspeed.trex.logic.GameValueReadString": {
+    "description": ["Reads a game value as text.\n\nPlugins write values via remixapi_SetGameValue(key, value) in remix_c.h, and graphs with the Game Value Write components. This component outputs the text under the given key, or the default when the key has not been set."],
+    "version": 1,
+    "uiName": "Game Value Read String",
+    "language": "python",
+    "categoryDefinitions": "config/CategoryDefinition.json",
+    "categories": "Sense",
+    "inputs": {
+      "key": {
+        "description": ["The game-value key to read (e.g. 'logic.weatherName'). Plugins publish values under this key via remixapi_SetGameValue in remix_c.h."],
+        "type": "token",
+        "default": "",
+        "metadata": {
+          "tokenCategory": "String"
+        },
+        "uiName": "Key"
+      },
+      "defaultValue": {
+        "description": ["Value emitted when the key has not been set."],
+        "type": "token",
+        "default": "",
+        "metadata": {
+          "tokenCategory": "String"
+        },
+        "uiName": "Default"
+      }
+    },
+    "outputs": {
+      "value": {
+        "description": ["The current text of the game value, unchanged."],
+        "type": "token",
+        "default": "",
+        "metadata": {
+          "tokenCategory": "String"
+        },
+        "uiName": "Value"
+      }
+    }
+  }
+}

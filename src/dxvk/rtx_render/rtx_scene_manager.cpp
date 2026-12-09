@@ -19,8 +19,10 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <algorithm>
 #include <limits>
 #include <mutex>
+#include <unordered_map>
 #include <vector>
 #include <ppl.h>
 #include <intrin.h>
@@ -842,6 +844,7 @@ namespace dxvk {
     // ensures it always operates on fully valid instances with live backing data.
     // RtxOptions will still be pending, so any changes to them will apply next frame.
     if (raytracedThisFrame) {
+      syncGlobalGraphs(ctx);
       m_graphManager.update(ctx);
     }
 
@@ -1475,6 +1478,17 @@ namespace dxvk {
       const SceneDraw* input, const ReplacementBucket* pReplacements,
       ReplacementInstance* replacementInstance) {
     ScopedCpuProfileZone();
+    const DrawCallTransforms& inputTransforms = input->getTransformData();
+    if (inputTransforms.instancesFromHost && inputTransforms.instancesToObject != nullptr &&
+        !inputTransforms.instancesToObject->empty()) {
+      processPlacementLights(*input, *pReplacements, *replacementInstance);
+      return;
+    }
+    if (!replacementInstance->placementLights.empty()) {
+      replacementInstance->releasePlacementLights();
+      replacementInstance->dirtyBoundingBox();
+    }
+
     for (size_t i = 0; i < pReplacements->replacements.size(); i++) {
       auto&& replacement = pReplacements->replacements[i];
       if (replacement.type == AssetReplacement::eLight) {
@@ -1486,22 +1500,8 @@ namespace dxvk {
           break;
         }
         if (replacement.lightData.has_value()) {
-          RtLight objectSpaceLight = replacement.lightData->toRtLight();
-
-          // Transform to world space for the actual light creation
-          RtLight localLight = objectSpaceLight;
-          const DrawCallTransforms& inputTransforms = input->getTransformData();
-          if (inputTransforms.instancesFromHost && inputTransforms.instancesToObject != nullptr &&
-              !inputTransforms.instancesToObject->empty()) {
-            // Lights are not instanced. A host-instanced draw gets its replacement light
-            // once, at the first placement (the base transform alone is often identity).
-            ONCE(Logger::warn(
-              "[HostInstancing] A mesh replacement with lights replaces a draw that the host GPU-instances:"
-              " its lights are placed once, at the first instance, not per instance."));
-            localLight.applyTransform(inputTransforms.objectToWorld * (*inputTransforms.instancesToObject)[0]);
-          } else {
-            localLight.applyTransform(inputTransforms.objectToWorld);
-          }
+          RtLight localLight = replacement.lightData->toRtLight();
+          localLight.applyTransform(inputTransforms.objectToWorld);
 
           RtLight* existingLight = (replacementInstance->prims.size() > i)
               ? replacementInstance->prims[i].getLight() : nullptr;
@@ -1517,6 +1517,216 @@ namespace dxvk {
         }
       }
     }
+  }
+
+  namespace {
+    // Identifies a light prim on a placement by the placement's translation in the host's list.
+    uint64_t placementLightKey(const Matrix4& placement, uint32_t prim) {
+      const Vector4& translation = placement[3];
+      return XXH3_64bits_withSeed(&translation, sizeof(translation), prim);
+    }
+
+    // The fraction of the farthest lit placement's distance the camera may move before a capped draw chooses its lit
+    // placements again.
+    constexpr float kPlacementLightReselectFraction = 0.1f;
+  }
+
+  void SceneManager::processPlacementLights(
+      const SceneDraw& input, const ReplacementBucket& replacements,
+      ReplacementInstance& replacementInstance) {
+    ScopedCpuProfileZone();
+    const DrawCallTransforms& transforms = input.getTransformData();
+    const std::shared_ptr<const std::vector<Matrix4>>& hostList = transforms.instancesToObject;
+    if (hostList == nullptr || hostList->empty()) {
+      return;
+    }
+    const std::vector<Matrix4>& host = *hostList;
+    const uint32_t cap = RtxOptions::maxReplacementLightsPerInstancedDraw();
+    const Vector3 cameraPos = m_cameraManager.isCameraValid(CameraType::Main) ? getCamera().getPosition() : Vector3(0.f);
+
+    // Externally tracked lights stay alive without updates, so unchanged inputs need no work.
+    const std::vector<Matrix4>* previousHost = replacementInstance.placementLightSource.get();
+    const bool sameList = previousHost != nullptr &&
+      (previousHost == &host ||
+       (previousHost->size() == host.size() &&
+        std::memcmp(previousHost->data(), host.data(), host.size() * sizeof(Matrix4)) == 0));
+    if (sameList &&
+        replacementInstance.placementLightObjectToWorld == transforms.objectToWorld &&
+        replacementInstance.placementLightCap == cap) {
+      replacementInstance.placementLightSource = hostList;
+      if (!replacementInstance.placementLightsCapped ||
+          length(cameraPos - replacementInstance.placementLightCameraPos) <= replacementInstance.placementLightReselectDistance) {
+        return;
+      }
+    }
+
+    struct LightPrim {
+      uint32_t prim;
+      RtLight objectSpace;
+      float radius;
+    };
+    std::vector<LightPrim> lightPrims;
+    for (size_t i = 0; i < replacements.replacements.size(); i++) {
+      const AssetReplacement& replacement = replacements.replacements[i];
+      if (replacement.type == AssetReplacement::eLight && replacement.lightData.has_value()) {
+        RtLight objectSpace = replacement.lightData->toRtLight();
+        const float radius = objectSpace.getType() == RtLightType::Sphere ? objectSpace.getSphereLight().getRadius() : 0.f;
+        lightPrims.push_back({ uint32_t(i), objectSpace, radius });
+      }
+    }
+    if (lightPrims.empty()) {
+      replacementInstance.releasePlacementLights();
+      return;
+    }
+    if (replacementInstance.root.getUntyped() == nullptr) {
+      Logger::err(str::format(
+          "Light prims anchored to a mesh replacement must also include actual meshes.  mesh hash: ",
+          std::hex, input.getHash(RtxOptions::geometryAssetHashRule())
+      ));
+      return;
+    }
+
+    // Lights the per-draw path left in the prim slots are replaced by the placement lights.
+    if (replacementInstance.placementLightSource == nullptr) {
+      for (const LightPrim& lightPrim : lightPrims) {
+        if (lightPrim.prim < replacementInstance.prims.size()) {
+          if (RtLight* light = replacementInstance.prims[lightPrim.prim].getLight()) {
+            light->getPrimInstanceOwner().setReplacementInstance(
+              nullptr, ReplacementInstance::kInvalidReplacementIndex, light, PrimInstance::Type::Light);
+            light->markForGarbageCollection();
+          }
+        }
+      }
+    }
+
+    // The lit placements, in list order. Past the cap, the placements nearest the camera are lit.
+    const uint32_t lightPrimCount = uint32_t(lightPrims.size());
+    const uint32_t placementCount = uint32_t(host.size());
+    const uint32_t maxPlacements = cap == 0 ? placementCount : std::max(1u, cap / lightPrimCount);
+    std::vector<uint32_t> selected;
+    bool capped = false;
+    float reselectDistance = 0.f;
+    if (placementCount <= maxPlacements) {
+      selected.resize(placementCount);
+      for (uint32_t k = 0; k < placementCount; ++k) {
+        selected[k] = k;
+      }
+    } else {
+      ONCE(Logger::warn(str::format(
+        "[HostInstancing] A mesh replacement with lights replaces a GPU-instanced draw with ", placementCount,
+        " placements. Only the ", maxPlacements, " nearest the camera get its lights (rtx.maxReplacementLightsPerInstancedDraw).")));
+      struct Candidate {
+        float distanceSqr;
+        uint32_t index;
+      };
+      std::vector<Candidate> candidates(placementCount);
+      for (uint32_t k = 0; k < placementCount; ++k) {
+        const Vector3 position = (transforms.objectToWorld * host[k][3]).xyz();
+        candidates[k] = { lengthSqr(position - cameraPos), k };
+      }
+      std::nth_element(candidates.begin(), candidates.begin() + maxPlacements, candidates.end(),
+                       [](const Candidate& a, const Candidate& b) { return a.distanceSqr < b.distanceSqr; });
+      float farthestSqr = 0.f;
+      selected.reserve(maxPlacements);
+      for (uint32_t s = 0; s < maxPlacements; ++s) {
+        selected.push_back(candidates[s].index);
+        farthestSqr = std::max(farthestSqr, candidates[s].distanceSqr);
+      }
+      std::sort(selected.begin(), selected.end());
+      capped = true;
+      reselectDistance = kPlacementLightReselectFraction * std::sqrt(farthestSqr);
+    }
+
+    // A placement keeps the light it had when its translation is unchanged. The other placements take the remaining
+    // lights of the same prim in their previous order, so a moving placement keeps its light as well.
+    std::vector<ReplacementInstance::PlacementLight> previous = std::move(replacementInstance.placementLights);
+    replacementInstance.placementLights.clear();
+    std::vector<uint8_t> reused(previous.size(), 0);
+    std::unordered_map<uint64_t, uint32_t> previousByKey;
+    previousByKey.reserve(previous.size());
+    for (uint32_t j = 0; j < uint32_t(previous.size()); ++j) {
+      previousByKey.emplace(previous[j].key, j);
+    }
+
+    std::vector<ReplacementInstance::PlacementLight> slots(selected.size() * lightPrimCount);
+    for (size_t s = 0; s < selected.size(); ++s) {
+      for (uint32_t l = 0; l < lightPrimCount; ++l) {
+        ReplacementInstance::PlacementLight& slot = slots[s * lightPrimCount + l];
+        slot.prim = lightPrims[l].prim;
+        slot.key = placementLightKey(host[selected[s]], slot.prim);
+        const auto found = previousByKey.find(slot.key);
+        if (found != previousByKey.end() && !reused[found->second]) {
+          slot.light = previous[found->second].light;
+          reused[found->second] = 1;
+        }
+      }
+    }
+    std::vector<size_t> cursors(lightPrimCount, 0);
+    for (size_t n = 0; n < slots.size(); ++n) {
+      ReplacementInstance::PlacementLight& slot = slots[n];
+      if (slot.light != nullptr) {
+        continue;
+      }
+      size_t& cursor = cursors[n % lightPrimCount];
+      while (cursor < previous.size() && (reused[cursor] || previous[cursor].prim != slot.prim)) {
+        ++cursor;
+      }
+      if (cursor < previous.size()) {
+        slot.light = previous[cursor].light;
+        reused[cursor] = 1;
+      }
+    }
+    for (size_t j = 0; j < previous.size(); ++j) {
+      if (!reused[j]) {
+        RtLight* light = previous[j].light;
+        light->getPrimInstanceOwner().setReplacementInstance(
+          nullptr, ReplacementInstance::kInvalidReplacementIndex, light, PrimInstance::Type::Light);
+        light->markForGarbageCollection();
+      }
+    }
+
+    AxisAlignedBoundingBox bounds;
+    for (size_t s = 0; s < selected.size(); ++s) {
+      const Matrix4& placement = host[selected[s]];
+      const Matrix4 placementToWorld = transforms.objectToWorld * placement;
+      const float scale = std::max({ length(placement[0].xyz()), length(placement[1].xyz()), length(placement[2].xyz()) });
+      for (uint32_t l = 0; l < lightPrimCount; ++l) {
+        ReplacementInstance::PlacementLight& slot = slots[s * lightPrimCount + l];
+        RtLight worldLight = lightPrims[l].objectSpace;
+        worldLight.applyTransform(placementToWorld);
+        if (slot.light != nullptr) {
+          m_lightManager.updateExternallyTrackedLight(slot.light, worldLight);
+        } else {
+          slot.light = m_lightManager.createExternallyTrackedLight(worldLight);
+        }
+
+        const Vector3 center = (placement * Vector4(lightPrims[l].objectSpace.getPosition(), 1.f)).xyz();
+        const float radius = lightPrims[l].radius * scale;
+        for (uint32_t j = 0; j < 3; j++) {
+          bounds.minPos[j] = std::min(bounds.minPos[j], center[j] - radius);
+          bounds.maxPos[j] = std::max(bounds.maxPos[j], center[j] + radius);
+        }
+      }
+    }
+
+    // Graphs and the light debug view reach each light prim through its first light.
+    for (uint32_t l = 0; l < lightPrimCount; ++l) {
+      const uint32_t prim = lightPrims[l].prim;
+      if (prim < replacementInstance.prims.size()) {
+        RtLight* first = slots[l].light;
+        first->getPrimInstanceOwner().setReplacementInstance(&replacementInstance, prim, first, PrimInstance::Type::Light);
+      }
+    }
+
+    replacementInstance.placementLights = std::move(slots);
+    replacementInstance.placementLightSource = hostList;
+    replacementInstance.placementLightObjectToWorld = transforms.objectToWorld;
+    replacementInstance.placementLightCap = cap;
+    replacementInstance.placementLightsCapped = capped;
+    replacementInstance.placementLightCameraPos = cameraPos;
+    replacementInstance.placementLightReselectDistance = reselectDistance;
+    replacementInstance.placementLightBoundingBox = bounds;
+    replacementInstance.dirtyBoundingBox();
   }
 
   void SceneManager::processReplacementGraphs(
@@ -1543,6 +1753,67 @@ namespace dxvk {
         }
       }
     }
+  }
+
+  void SceneManager::syncGlobalGraphs(Rc<DxvkContext> ctx) {
+    const auto& liveInstances = m_graphManager.getGraphInstances();
+    // An instance can vanish without this function: a graph manager clear, a scene clear, or Reset Instance.
+    bool lostInstance = false;
+    for (const GlobalGraphInstance& global : m_globalGraphInstances) {
+      if (liveInstances.find(global.instanceId) == liveInstances.end()) {
+        lostInstance = true;
+        break;
+      }
+    }
+    const bool enabled = GraphManager::enable() && GraphManager::enableGlobalGraphs();
+    const uint64_t generation = AssetReplacements::globalGraphGeneration();
+    if (!lostInstance && enabled == m_globalGraphsEnabled && generation == m_globalGraphGeneration) {
+      return;
+    }
+    ScopedCpuProfileZone();
+    m_globalGraphsEnabled = enabled;
+    m_globalGraphGeneration = generation;
+
+    std::vector<AssetReplacements::GlobalGraph> wanted;
+    if (enabled) {
+      m_pReplacer->getGlobalGraphs(wanted);
+    }
+    const auto isWanted = [&wanted](const std::shared_ptr<RtGraphState>& graphState) {
+      for (const AssetReplacements::GlobalGraph& graph : wanted) {
+        if (graph.graphState == graphState) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    std::vector<GlobalGraphInstance> kept;
+    for (GlobalGraphInstance& global : m_globalGraphInstances) {
+      if (liveInstances.find(global.instanceId) == liveInstances.end()) {
+        continue;
+      }
+      if (isWanted(global.graphState)) {
+        kept.push_back(std::move(global));
+      } else {
+        m_graphManager.removeInstance(global.instanceId);
+      }
+    }
+    for (const AssetReplacements::GlobalGraph& graph : wanted) {
+      bool running = false;
+      for (const GlobalGraphInstance& global : kept) {
+        if (global.graphState == graph.graphState) {
+          running = true;
+          break;
+        }
+      }
+      if (running) {
+        continue;
+      }
+      if (GraphInstance* instance = m_graphManager.addInstance(ctx, graph.graphState)) {
+        kept.push_back({ graph.graphState, instance->getId() });
+      }
+    }
+    m_globalGraphInstances = std::move(kept);
   }
 
   void SceneManager::updateBufferCache(BlasEntry* pBlas) {
@@ -1783,6 +2054,14 @@ namespace dxvk {
       [&] {
         trackObjectPickingMeta(input, input.drawCallID);
       });
+
+    // The lit placements of a capped host-instanced draw follow the camera.
+    if (pReplacements != nullptr && replacementInstance->placementLightsCapped &&
+        m_cameraManager.isCameraValid(CameraType::Main) &&
+        length(getCamera().getPosition() - replacementInstance->placementLightCameraPos) >
+          replacementInstance->placementLightReselectDistance) {
+      processPlacementLights(input, *pReplacements, *replacementInstance);
+    }
 
     replacementInstance->recalculateBoundingBox(
         input.getTransformData().objectToWorld, &input.getGeometryData().boundingBox);
@@ -2311,6 +2590,7 @@ namespace dxvk {
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceThicknessTexture().isImageEmpty()       ? 0u : (1u << 9);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().isImageEmpty() ? 0u : (1u << 10);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceRadiusTexture().isImageEmpty()          ? 0u : (1u << 11);
+      texturePresenceMask |= opaqueMaterialData.getCoatWeightTexture().isImageEmpty()                ? 0u : (1u << 12);
       preCreationHash = XXH64(&texturePresenceMask, sizeof(texturePresenceMask), preCreationHash);
 
       // Folding in the sRGB-linearization toggle makes a runtime change of rtx.linearizeSrgbTextures rebuild the
@@ -2324,6 +2604,17 @@ namespace dxvk {
       // And the albedo tint toggle (rtx.hostImport.enableMaterialAlbedoTint).
       const uint32_t albedoTintToggle = RtxOptions::HostImport::enableMaterialAlbedoTint() ? 1u : 0u;
       preCreationHash = XXH64(&albedoTintToggle, sizeof(albedoTintToggle), preCreationHash);
+      // And the dielectric specular toggle (rtx.hostImport.enableMaterialDielectricSpecular).
+      const uint32_t dielectricSpecularToggle = RtxOptions::HostImport::enableMaterialDielectricSpecular() ? 1u : 0u;
+      preCreationHash = XXH64(&dielectricSpecularToggle, sizeof(dielectricSpecularToggle), preCreationHash);
+      const uint32_t dielectricDirectOnlyToggle = RtxOptions::HostImport::enableDielectricSpecularDirectOnly() ? 1u : 0u;
+      preCreationHash = XXH64(&dielectricDirectOnlyToggle, sizeof(dielectricDirectOnlyToggle), preCreationHash);
+      // And the specular occlusion toggle (rtx.specularOcclusion.enable), which decides whether the entry carries it.
+      const uint32_t specularOcclusionToggle = SpecularOcclusionOptions::enable() ? 1u : 0u;
+      preCreationHash = XXH64(&specularOcclusionToggle, sizeof(specularOcclusionToggle), preCreationHash);
+      // And the energy-conserving BSDF mode, which decides whether the entry carries the OpenPBR inputs.
+      const uint32_t energyConservingBsdfMode = uint32_t(EnergyConservingBsdfOptions::mode());
+      preCreationHash = XXH64(&energyConservingBsdfMode, sizeof(energyConservingBsdfMode), preCreationHash);
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
@@ -2360,7 +2651,16 @@ namespace dxvk {
       patch->pending.emplace(extension);
       return patch->slot;
     }
-    const uint32_t slot = m_surfaceMaterialExtensionCache.track(extension);
+    // An entry with a BSDF entry keeps it at its index + 1.
+    const RtSubsurfaceMaterial& entry = extension.getSubsurfaceMaterial();
+    uint32_t slot;
+    if (entry.hasBsdfEntry()) {
+      RtSurfaceMaterial successor { entry.bsdfEntry() };
+      successor.setLiveKey(liveKey);
+      slot = m_surfaceMaterialExtensionCache.trackWithSuccessor(extension, successor);
+    } else {
+      slot = m_surfaceMaterialExtensionCache.track(extension);
+    }
     if (patch != nullptr) {
       patch->slot = slot;
     }
@@ -2470,6 +2770,72 @@ namespace dxvk {
         && albedoOpacityTextureIndex != kSurfaceMaterialInvalidTextureIndex
         && (albedoTint.x != 1.f || albedoTint.y != 1.f || albedoTint.z != 1.f);
 
+      // Per-material dielectric F0 (remixapi_MaterialInfoDielectricSpecularEXT), carried by the extension's BSDF entry.
+      Vector3 dielectricSpecular = opaqueMaterialData.getDielectricSpecular();
+      bool hasDielectricSpecular = RtxOptions::HostImport::enableMaterialDielectricSpecular()
+        && (dielectricSpecular.x > 0.f || dielectricSpecular.y > 0.f || dielectricSpecular.z > 0.f);
+      const bool dielectricSpecularDirectOnly = hasDielectricSpecular
+        && RtxOptions::HostImport::enableDielectricSpecularDirectOnly()
+        && opaqueMaterialData.getDielectricSpecularDirectOnly();
+
+      // Per-material specular occlusion (remixapi_MaterialInfoSpecularOcclusionEXT or the USD inputs), also carried by the
+      // BSDF entry. It is written only while rtx.specularOcclusion.enable is on and the material occludes anything.
+      const float specularOcclusionConstant = opaqueMaterialData.getSpecularOcclusionConstant();
+      const float specularOcclusionStrength = opaqueMaterialData.getSpecularOcclusionStrength();
+      const bool hasSpecularOcclusion = SpecularOcclusionOptions::enable()
+        && specularOcclusionConstant < 1.f && specularOcclusionStrength > 0.f;
+
+      // OpenPBR inputs (the USD inputs on AperturePBR_Opacity), carried by the BSDF entry only where the
+      // energy-conserving BSDF shades the material: an opted-in material (bsdf_model 1) with the mode "Opt-in materials
+      // only", or a material with any OpenPBR input with the mode "All opaque materials". In Legacy mode nothing is
+      // written, so the legacy BSDF never sees them. See documentation/EnergyConservingBsdf.md.
+      const EnergyConservingBsdfMode bsdfMode = EnergyConservingBsdfOptions::mode();
+      const float specularWeight = opaqueMaterialData.getSpecularWeight();
+      const Vector3 specularColor = opaqueMaterialData.getSpecularColor();
+      const float specularIor = opaqueMaterialData.getSpecularIor();
+      const float diffuseRoughness = opaqueMaterialData.getDiffuseRoughness();
+      const bool openPbrSpecular = specularWeight != 1.f || specularIor != 1.5f ||
+        specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f;
+      const bool optsIn = opaqueMaterialData.getBsdfModel() == 1;
+      // The OpenPBR fuzz (fuzz_weight above 0), carried by the BSDF entry where the energy-conserving BSDF shades the
+      // material. With the mode "All opaque materials" a fuzz alone makes the material OpenPBR.
+      const float fuzzWeight = opaqueMaterialData.getFuzzWeight();
+      // An authored thin-film IOR (thin_film_ior), only for a material with a thin film. With the mode "All opaque
+      // materials" it makes the material OpenPBR, as the fuzz does.
+      const bool authoredThinFilmIor = opaqueMaterialData.getEnableThinFilm() && opaqueMaterialData.getThinFilmIor() != 1.5f;
+      const bool hasOpenPbr =
+        (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn) ||
+        (bsdfMode == EnergyConservingBsdfMode::All &&
+         (optsIn || openPbrSpecular || diffuseRoughness > 0.f || fuzzWeight > 0.f || authoredThinFilmIor));
+      const bool hasOpenPbrFuzz = hasOpenPbr && fuzzWeight > 0.f;
+      const bool hasOpenPbrThinFilmIor = hasOpenPbr && authoredThinFilmIor;
+      // The F82-tint metal Fresnel (documentation/EnergyConservingBsdf.md, "Metal tint (F82)"): OpenPBR applies
+      // specular_color to the metal part too, so a material with a non-white specular_color that can have a metal texel
+      // (a metallic constant above 0, a metallic texture, spec/gloss metalness or a metallic masked layer) gets it. There
+      // is no global option: like the coat and the fuzz, it is opted in per material. A tinted dielectric gets no metal
+      // tint, so it does not carry the per-pixel metalness it would never use. rtx.opaqueMaterial.metallicBias, a
+      // debugging option, is not taken into account.
+      const bool canBeMetal = metallicConstant > 0.f || metallicTextureIndex != kSurfaceMaterialInvalidTextureIndex ||
+        (RtxOptions::enableSpecularMetal() && opaqueMaterialData.getSpecularMetalStrength() > 0.f) ||
+        (opaqueMaterialData.getLayers().hasMaskedLayer() && opaqueMaterialData.getLayers().layerMetallic > 0.f);
+      const bool hasOpenPbrMetalTint = hasOpenPbr && canBeMetal &&
+        (specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f);
+      if (hasOpenPbr) {
+        m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
+      }
+      if (hasOpenPbr && openPbrSpecular) {
+        // F0 = specular_weight * specular_color * F0(specular_ior). A per-material dielectric F0
+        // (remixapi_MaterialInfoDielectricSpecularEXT) stands in for F0(specular_ior), so weight and colour scale it and
+        // the IOR applies only to materials without one.
+        const float iorRatio = (specularIor - 1.f) / (specularIor + 1.f);
+        const Vector3 baseF0 = hasDielectricSpecular ? dielectricSpecular : Vector3(iorRatio * iorRatio);
+        dielectricSpecular = Vector3(
+          std::clamp(specularWeight * specularColor.x * baseF0.x, 0.f, 1.f),
+          std::clamp(specularWeight * specularColor.y * baseF0.y, 0.f, 1.f),
+          std::clamp(specularWeight * specularColor.z * baseF0.z, 0.f, 1.f));
+        hasDielectricSpecular = true;
+      }
+
       // The layers (remixapi_MaterialInfoOpaqueDetailLayersEXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
       // remixapi_MaterialInfoOpaqueClearCoatEXT), carried by the surface material extension entry.
       // White mode drops them with the other textures.
@@ -2523,6 +2889,7 @@ namespace dxvk {
 
         if (layers.hasClearCoat()) {
           materialLayers.flags |= SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT;
+          m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
           words[RtSurfaceMaterialLayers::kClearCoat] = uint16_t(
             unorm(layers.clearCoatWeight, 255.0f) | (unorm(layers.clearCoatRoughness, 255.0f) << 8));
         }
@@ -2536,6 +2903,52 @@ namespace dxvk {
           words[RtSurfaceMaterialLayers::kPearlescentExponent] = glm::packHalf1x16(layers.pearlescentExponent);
         }
       }
+
+      // The OpenPBR coat inputs (clear_coat_color, clear_coat_ior, clear_coat_darkening) of a coated material, carried by
+      // the BSDF entry only where the energy-conserving BSDF shades it (the same modes as the OpenPBR inputs above) and
+      // only when one differs from its default: a coat without them gets the defaults in the shader (white, IOR 1.5, no
+      // darkening), so it needs no BSDF entry. See documentation/EnergyConservingBsdf.md, "Coat".
+      const Vector3 coatColor = opaqueMaterialData.getCoatColor();
+      const float coatIor = opaqueMaterialData.getCoatIor();
+      const float coatDarkening = opaqueMaterialData.getCoatDarkening();
+      const bool openPbrShadesCoat = (materialLayers.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0 &&
+        (bsdfMode == EnergyConservingBsdfMode::All || (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn));
+      const bool hasOpenPbrCoat = openPbrShadesCoat &&
+        (coatColor.x != 1.f || coatColor.y != 1.f || coatColor.z != 1.f || coatIor != 1.5f || coatDarkening != 0.f);
+
+      // The coat weight sources (clear_coat_weight_texture and its channel, clear_coat_roughness_ramp_min / _max), also
+      // carried by the BSDF entry only where the energy-conserving BSDF shades the coat. Either one makes the coat weight
+      // vary per pixel, which the G-buffer keeps in the layer images, so they are allocated once such a material exists
+      // (hasCreatedLayerImageMaterial). See documentation/EnergyConservingBsdf.md, "Coat weight sources".
+      uint32_t coatWeightTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+      const uint32_t coatWeightTextureChannel = uint32_t(std::clamp(opaqueMaterialData.getCoatWeightTextureChannel(), 0, 3));
+      const float coatRoughnessRampMin = opaqueMaterialData.getCoatRoughnessRampMin();
+      const float coatRoughnessRampMax = opaqueMaterialData.getCoatRoughnessRampMax();
+      if (openPbrShadesCoat && !RtxOptions::useWhiteMaterialMode()) {
+        trackTexture(opaqueMaterialData.getCoatWeightTexture(), coatWeightTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      }
+      const auto setCoatWeightSources = [&](RtSubsurfaceMaterial& material) {
+        if (!openPbrShadesCoat) {
+          return;
+        }
+        material.setCoatWeightSources(coatWeightTextureIndex, coatWeightTextureChannel, coatRoughnessRampMin, coatRoughnessRampMax);
+        if (material.hasPerPixelCoatWeight()) {
+          m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
+        }
+      };
+      // The metal tint and the thin-film IOR (B words 10-11). The metal tint's metalness is per pixel, kept in the layer
+      // images like a per-pixel coat weight.
+      const auto setMetalTintAndThinFilmIor = [&](RtSubsurfaceMaterial& material) {
+        if (hasOpenPbrMetalTint) {
+          material.setMetalTint(specularColor);
+          if (material.hasMetalTint()) {
+            m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
+          }
+        }
+        if (hasOpenPbrThinFilmIor) {
+          material.setThinFilmIor(opaqueMaterialData.getThinFilmIor());
+        }
+      };
 
       subsurfaceMeasurementDistance = opaqueMaterialData.getSubsurfaceMeasurementDistance() * RtxOptions::SubsurfaceScattering::surfaceThicknessScale();
 
@@ -2584,20 +2997,26 @@ namespace dxvk {
         // rtx.subsurface.transmittanceFollowsAlbedo. Under a diffusion profile the transmittance
         // texture replaces the diffuse lobe, so when it IS the albedo texture it must be read like the albedo: no second
         // gamma decode of an sRGB view, and the albedo tint applied (see subsurfaceMaterialInteractionCreate).
+        // A thin-opaque material's single-scattering albedo texture gets the same flags, which only thin-walled
+        // transmission reads (documentation/FoliageSystem.md, "Thin-walled transmission").
         uint8_t transmittanceFlags = 0;
-        if (isSubsurfaceScatteringDiffusionProfile &&
-            RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() &&
-            subsurfaceTransmittanceTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
-            subsurfaceTransmittanceTextureIndex == albedoOpacityTextureIndex) {
+        const uint32_t followTextureIndex = isSubsurfaceScatteringDiffusionProfile ?
+          subsurfaceTransmittanceTextureIndex :
+          subsurfaceSingleScatteringAlbedoTextureIndex;
+        if (RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() &&
+            followTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
+            followTextureIndex == albedoOpacityTextureIndex) {
           transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT;
-          const DxvkImageView* transmittanceView = opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView();
-          if (RtxOptions::linearizeSrgbTextures() && transmittanceView != nullptr &&
-              TextureUtils::isSRGB(transmittanceView->info().format)) {
+          const DxvkImageView* followView = isSubsurfaceScatteringDiffusionProfile ?
+            opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView() :
+            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().getImageView();
+          if (RtxOptions::linearizeSrgbTextures() && followView != nullptr &&
+              TextureUtils::isSRGB(followView->info().format)) {
             transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB;
           }
         }
 
-        const auto subsurfaceMaterial = RtSubsurfaceMaterial{
+        auto subsurfaceMaterial = RtSubsurfaceMaterial{
           subsurfaceTransmittanceTextureIndex,
           subsurfaceThicknessTextureIndex,
           subsurfaceSingleScatteringAlbedoTextureIndex,
@@ -2613,10 +3032,27 @@ namespace dxvk {
           transmittanceFlags,
           materialLayers,
         };
+        if (hasDielectricSpecular) {
+          subsurfaceMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
+        }
+        if (hasSpecularOcclusion) {
+          subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+        }
+        if (hasOpenPbr) {
+          subsurfaceMaterial.setOpenPbr(diffuseRoughness);
+        }
+        if (hasOpenPbrFuzz) {
+          subsurfaceMaterial.setFuzz(fuzzWeight, opaqueMaterialData.getFuzzColor(), opaqueMaterialData.getFuzzRoughness());
+        }
+        if (hasOpenPbrCoat) {
+          subsurfaceMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
+        }
+        setCoatWeightSources(subsurfaceMaterial);
+        setMetalTintAndThinFilmIor(subsurfaceMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet()) {
-        // An extension entry that carries only the albedo tint or the layers.
-        const auto tintOnlyMaterial = RtSubsurfaceMaterial{
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
+        // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
+        auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
           kSurfaceMaterialInvalidTextureIndex,
           kSurfaceMaterialInvalidTextureIndex,
@@ -2629,6 +3065,23 @@ namespace dxvk {
           0,
           materialLayers,
         };
+        if (hasDielectricSpecular) {
+          tintOnlyMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
+        }
+        if (hasSpecularOcclusion) {
+          tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+        }
+        if (hasOpenPbr) {
+          tintOnlyMaterial.setOpenPbr(diffuseRoughness);
+        }
+        if (hasOpenPbrFuzz) {
+          tintOnlyMaterial.setFuzz(fuzzWeight, opaqueMaterialData.getFuzzColor(), opaqueMaterialData.getFuzzRoughness());
+        }
+        if (hasOpenPbrCoat) {
+          tintOnlyMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
+        }
+        setCoatWeightSources(tintOnlyMaterial);
+        setMetalTintAndThinFilmIor(tintOnlyMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 
@@ -2870,9 +3323,16 @@ namespace dxvk {
       // Two slots of one material can end up equal after an option changed, and only one slot can hold that content.
       // A slot without users gives way. Its old content stays correct for the inputs it was built from, and the
       // per-frame lookup, which may still name it, is cleared.
+      // A BSDF entry can only be written in place where the slot already has one after it.
       uint32_t other = 0;
+      const bool needsSuccessor = extension.pending.has_value() && extension.pending->getSubsurfaceMaterial().hasBsdfEntry();
+      const auto& extensions = m_surfaceMaterialExtensionCache.getObjectTable();
+      const bool hasSuccessor = extension.slot + 1 < extensions.size() &&
+        extensions[extension.slot + 1].getType() == RtSurfaceMaterialType::Subsurface &&
+        extensions[extension.slot + 1].getSubsurfaceMaterial().isBsdfEntry();
       const bool conflict = (m_surfaceMaterialCache.find(next, other) && other != live.slot) ||
-        (extension.pending.has_value() && m_surfaceMaterialExtensionCache.find(*extension.pending, other) && other != extension.slot);
+        (extension.pending.has_value() && m_surfaceMaterialExtensionCache.find(*extension.pending, other) && other != extension.slot) ||
+        (needsSuccessor && !hasSuccessor);
       if (conflict) {
         if (users != 0) {
           return false;
@@ -2893,6 +3353,11 @@ namespace dxvk {
       }
       if (extension.pending.has_value()) {
         m_surfaceMaterialExtensionCache.overwrite(extension.slot, *extension.pending);
+        if (needsSuccessor) {
+          RtSurfaceMaterial successor { extension.pending->getSubsurfaceMaterial().bsdfEntry() };
+          successor.setLiveKey(live.build.liveKey);
+          m_surfaceMaterialExtensionCache.overwriteSuccessor(extension.slot + 1, successor);
+        }
       }
       m_surfaceMaterialCache.overwrite(live.slot, next);
       if (refsChange) {
@@ -3413,7 +3878,9 @@ namespace dxvk {
         }
         m_pendingCutFrame = kNoKeptCut;
       }
-      if (m_cameraManager.isCameraCutThisFrame() && !didTeleport && !cameraReturned) {
+      if (anti_culling::armKeptCut(m_cameraManager.isCameraCutThisFrame(), RtCamera::enableFreeCamera(),
+                                   RtxOptions::AntiCulling::enableWithFreeCamera(), getCamera().isGameCameraCut(),
+                                   didTeleport, cameraReturned)) {
         m_pendingCutFrame = frameId;
         m_pendingCutFrom = getCamera().getPreviousPosition(false);
       }
@@ -3734,7 +4201,8 @@ namespace dxvk {
 
     // Check Anti-Culling Support:
     // When the game doesn't set up the View Matrix, we must disable Anti-Culling to prevent visual corruption.
-    m_isAntiCullingSupported = (getCamera().getViewToWorld() != Matrix4d());
+    // The game camera decides, because anti-culling tests against its frustum.
+    m_isAntiCullingSupported = (getCamera().getViewToWorld(false) != Matrix4d());
     prepPhase(8);
   }
 
@@ -4526,6 +4994,53 @@ namespace dxvk {
     state.drawCall.decalSortOrder = state.sortOrder;
   }
 
+  namespace {
+    // A material's vertex color use (remixapi_MaterialInfoMappingEXT) sets the stages of the instance's texture stage state
+    // that are the default, as a D3D9 stage that modulates the texture by the diffuse color does. The stages the previous
+    // submesh's material set are reset first, since submeshes have materials of their own.
+    void applyMaterialVertexColor(ExternalDrawState& state, uint32_t use) {
+      LegacyMaterialData& legacy = state.drawCall.modifyMaterialData();
+      if (state.colorStageFromMaterial || state.alphaStageFromMaterial) {
+        legacy.isVertexColorBakedLighting = state.bakedLightingBeforeMaterial;
+      }
+      if (state.colorStageFromMaterial) {
+        legacy.textureColorArg2Source = RtTextureArgSource::None;
+        state.colorStageFromMaterial = false;
+      }
+      if (state.alphaStageFromMaterial) {
+        legacy.textureAlphaArg2Source = RtTextureArgSource::None;
+        legacy.textureAlphaOperation = DxvkRtTextureOperation::SelectArg1;
+        state.alphaStageFromMaterial = false;
+      }
+
+      if (use == REMIXAPI_VERTEX_COLOR_IGNORE) {
+        return;
+      }
+      const bool colorDefault = legacy.textureColorArg1Source == RtTextureArgSource::Texture &&
+                                legacy.textureColorArg2Source == RtTextureArgSource::None &&
+                                legacy.textureColorOperation == DxvkRtTextureOperation::Modulate;
+      const bool alphaDefault = legacy.textureAlphaArg1Source == RtTextureArgSource::Texture &&
+                                legacy.textureAlphaArg2Source == RtTextureArgSource::None &&
+                                legacy.textureAlphaOperation == DxvkRtTextureOperation::SelectArg1;
+      const bool color = use == REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO || use == REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB;
+      const bool alpha = use == REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO || use == REMIXAPI_VERTEX_COLOR_ALPHA_ONLY;
+      if (color && colorDefault) {
+        legacy.textureColorArg2Source = RtTextureArgSource::VertexColor0;
+        state.colorStageFromMaterial = true;
+      }
+      if (alpha && alphaDefault) {
+        legacy.textureAlphaArg2Source = RtTextureArgSource::VertexColor0;
+        legacy.textureAlphaOperation = DxvkRtTextureOperation::Modulate;
+        state.alphaStageFromMaterial = true;
+      }
+      // The vertex color is the material's color, not baked lighting, so the shader does not normalize it.
+      if (state.colorStageFromMaterial || state.alphaStageFromMaterial) {
+        state.bakedLightingBeforeMaterial = legacy.isVertexColorBakedLighting;
+        legacy.isVertexColorBakedLighting = false;
+      }
+    }
+  }
+
   const MaterialData& SceneManager::prepareExternalSubmeshDrawCall(ExternalDrawState& state,
                                                                    const std::shared_ptr<const std::vector<RasterGeometry>>& submeshesRef,
                                                                    size_t index,
@@ -4560,6 +5075,16 @@ namespace dxvk {
 
       fork_hooks::externalDrawTextureCategories(material, state.drawCall, textureHash);
     }
+
+    // The vertex color use of the API material that resolveExternalDrawMaterial found.
+    uint32_t vertexColorUse = REMIXAPI_VERTEX_COLOR_IGNORE;
+    if (material != nullptr && state.resolvedMaterial == nullptr) {
+      const bool overridden = state.materialOverride != nullptr &&
+                              m_pReplacer->accessExternalMaterial(state.materialOverride) != nullptr;
+      vertexColorUse = m_pReplacer->externalMaterialVertexColor(overridden ? state.materialOverride
+                                                                           : submeshes[index].externalMaterial);
+    }
+    applyMaterialVertexColor(state, vertexColorUse);
 
     fork_hooks::externalDrawObjectPicking(*m_device, state.drawCall, textureHash, *this);
 

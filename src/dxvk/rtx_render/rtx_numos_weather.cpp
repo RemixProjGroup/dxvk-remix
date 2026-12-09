@@ -14,6 +14,7 @@
 #include "numos/weather.h"
 
 #include "rtx_numos_settings.h"
+#include "rtx_fork_game_state.h"
 #include "../../util/util_env.h"
 #include "../../util/log/log.h"
 
@@ -240,8 +241,10 @@ namespace dxvk {
       numos::WeatherPreset which;
       p.numosBuiltIn = numos::weatherPresetFromName(p.name.c_str(), which);
 
-      // The preset's own keys and the multipliers are read here. Every other line goes to NUMOS's parser.
+      // The preset's own keys and the multipliers are read here. Every other line goes to NUMOS's parser;
+      // `v3.` lines go to it separately, for the v3 overrides.
       std::string numosText;
+      std::string v3Text;
       std::istringstream lines(text.str());
       std::string line;
       while (std::getline(lines, line)) {
@@ -277,6 +280,15 @@ namespace dxvk {
             p.enabled = parseBool(value);
             continue;
           }
+          if (key.rfind("v3.", 0) == 0) {
+            if (!value.empty() && (value[0] == 'x' || value[0] == 'X')) {
+              Logger::warn("[NUMOS weather] " + path.string() + ": " + key + " = " + value +
+                           ": v3 overrides take absolute values only; ignored");
+            } else {
+              v3Text += key.substr(3) + " = " + value + "\n";
+            }
+            continue;
+          }
           if (!value.empty() && (value[0] == 'x' || value[0] == 'X')) {
             const numos::SettingInfo* info = numos::findSetting(key);
             if (info == nullptr || !setMultiplier(p, *info, value.substr(1))) {
@@ -295,6 +307,13 @@ namespace dxvk {
         if (explicitlySet[i]) {
           p.set[i] = true;
           p.relative[i] = false;
+        }
+      }
+      if (!v3Text.empty()) {
+        numos::ExplicitSettings v3Explicit;
+        numos::applyConfig(*p.v3Values, v3Text, &v3Explicit);
+        for (size_t i = 0; i < p.v3Set.size() && i < v3Explicit.size(); ++i) {
+          p.v3Set[i] = p.v3Set[i] || v3Explicit[i];
         }
       }
       return true;
@@ -492,10 +511,13 @@ namespace dxvk {
   NumosWeather::Preset::Preset()
     : values(std::make_unique<numos::Settings>()),
       set(numos::settingInfos().size(), false),
-      relative(numos::settingInfos().size(), false) { }
+      relative(numos::settingInfos().size(), false),
+      v3Values(std::make_unique<numos::Settings>()),
+      v3Set(numos::settingInfos().size(), false) { }
   NumosWeather::Preset::Preset(const Preset& o)
     : name(o.name), bindings(o.bindings), transitionSeconds(o.transitionSeconds), enabled(o.enabled),
-      values(std::make_unique<numos::Settings>(*o.values)), set(o.set), relative(o.relative), dirty(o.dirty),
+      values(std::make_unique<numos::Settings>(*o.values)), set(o.set), relative(o.relative),
+      v3Values(std::make_unique<numos::Settings>(*o.v3Values)), v3Set(o.v3Set), dirty(o.dirty),
       numosBuiltIn(o.numosBuiltIn) { }
   NumosWeather::Preset& NumosWeather::Preset::operator=(const Preset& o) {
     if (this != &o) {
@@ -506,12 +528,25 @@ namespace dxvk {
       values = std::make_unique<numos::Settings>(*o.values);
       set = o.set;
       relative = o.relative;
+      v3Values = std::make_unique<numos::Settings>(*o.v3Values);
+      v3Set = o.v3Set;
       dirty = o.dirty;
       numosBuiltIn = o.numosBuiltIn;
     }
     return *this;
   }
   NumosWeather::Preset::~Preset() = default;
+
+  namespace {
+    // One reported sky setting: `key = value` sets it, `key *= value` multiplies what the presets show, and
+    // `key = base` takes the user's own setting back from the presets.
+    enum class GameSkyOp { Set, Multiply, Base };
+    struct GameSkyEntry {
+      const numos::SettingInfo* info;
+      std::string value;
+      GameSkyOp op;
+    };
+  }
 
   struct NumosWeather::State {
     numos::Settings base, from, current;
@@ -524,7 +559,69 @@ namespace dxvk {
     Preset heldPreset;
     std::string lastGameWeather, lastManualPreset, lastLegacyFile;
     numos::Settings tuneBaseline, tuneStart;  // the user's settings, and the look written over them
+
+    // The game's sky settings (__sky.settings) laid over `current`. They are kept apart from `current`,
+    // which stays the presets' blend, so a preset transition never starts from a game-set value.
+    numos::Settings hosted;
+    std::string lastGameSky;
+    std::vector<GameSkyEntry> gameSky;                         // parsed from lastGameSky
+    std::vector<std::string> gameSkyKeys;                      // the keys that applied this frame
   };
+
+  namespace {
+    // The SetGameValue key a game integration reports its live sky settings under (docs/RemixSkyAPI.md).
+    const std::string kGameSkySettingsKey = "__sky.settings";
+
+    // "key=value;key*=value": NUMOS setting names, with or without the rtx.atmosphere. prefix, and values
+    // in config syntax. Entries that are not a setting, or have no '=', are skipped.
+    std::vector<GameSkyEntry> parseGameSky(const std::string& text) {
+      static const std::string kPrefix = "rtx.atmosphere.";
+      std::vector<GameSkyEntry> entries;
+      std::stringstream stream(text);
+      std::string item;
+      while (std::getline(stream, item, ';')) {
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) {
+          continue;
+        }
+        std::string key = trim(item.substr(0, eq));
+        const bool multiply = !key.empty() && key.back() == '*';
+        if (multiply) {
+          key = trim(key.substr(0, key.size() - 1));
+        }
+        if (key.compare(0, kPrefix.size(), kPrefix) != 0) {
+          key = kPrefix + key;
+        }
+        if (const numos::SettingInfo* info = numos::findSetting(key)) {
+          const std::string value = trim(item.substr(eq + 1));
+          const GameSkyOp op = multiply ? GameSkyOp::Multiply
+                             : equalsNoCase(value, "base") ? GameSkyOp::Base
+                             : GameSkyOp::Set;
+          entries.push_back({ info, value, op });
+        }
+      }
+      return entries;
+    }
+
+    // Multiplies a float or color setting by one factor, or by one per channel, then clamps it to its range.
+    // Returns false for other setting types and unparsable factors.
+    bool multiplySetting(numos::Settings& settings, const numos::SettingInfo& info, const std::string& value) {
+      numos::Vector3 f;
+      if (!parseVec3(value, f)) {
+        return false;
+      }
+      void* p = reinterpret_cast<char*>(&settings) + info.offset;
+      if (info.type == numos::SettingType::Float) {
+        *static_cast<float*>(p) *= f.x;
+      } else if (info.type == numos::SettingType::Vec3) {
+        numos::Vector3& v = *static_cast<numos::Vector3*>(p);
+        v = numos::Vector3(v.x * f.x, v.y * f.y, v.z * f.z);
+      } else {
+        return false;
+      }
+      return numos::setSetting(settings, info.key, numos::formatSetting(settings, info));
+    }
+  }
 
   NumosWeather::NumosWeather(DxvkDevice*) : m_state(std::make_unique<State>()) { }
   NumosWeather::~NumosWeather() = default;
@@ -633,6 +730,16 @@ namespace dxvk {
     for (size_t i = 0; i < infos.size(); ++i) {
       if (p.set[i]) {
         text << infos[i].key << " = " << (p.relative[i] ? "x" : "") << numos::formatSetting(*p.values, infos[i]) << "\n";
+      }
+    }
+    bool v3Header = false;
+    for (size_t i = 0; i < infos.size(); ++i) {
+      if (p.v3Set[i]) {
+        if (!v3Header) {
+          text << "\n# Applied over the keys above only while rtx.atmosphere.hazeMode is not Legacy.\n";
+          v3Header = true;
+        }
+        text << "v3." << infos[i].key << " = " << numos::formatSetting(*p.v3Values, infos[i]) << "\n";
       }
     }
     std::error_code ec;
@@ -861,7 +968,13 @@ namespace dxvk {
       }
     }
     const auto& infos = numos::settingInfos();
+    const bool v3 = m_state->current.hazeMode != 0;
     for (size_t i = 0; i < infos.size(); ++i) {
+      // Under v3 a key the v3 overrides hold is stored there, so the legacy value stays.
+      if (v3 && preset->v3Set[i]) {
+        copyField(*preset->v3Values, m_state->current, infos[i]);
+        continue;
+      }
       if (preset->set[i] || weatherKeys()[i]) {
         copyField(*preset->values, m_state->current, infos[i]);
         preset->set[i] = true;
@@ -907,8 +1020,13 @@ namespace dxvk {
       }
       // The preset's keys, every weather field, and anything else the sliders moved while tuning.
       const auto& infos = numos::settingInfos();
+      const bool v3 = live.hazeMode != 0;
       for (size_t i = 0; i < infos.size(); ++i) {
         const bool moved = !sameField(live, s.tuneStart, infos[i]) && !numos::isDeprecated(infos[i]);
+        if (v3 && stored->v3Set[i]) {
+          copyField(*stored->v3Values, live, infos[i]);
+          continue;
+        }
         if (stored->set[i] || weatherKeys()[i] || moved) {
           copyField(*stored->values, live, infos[i]);
           stored->set[i] = true;
@@ -1040,6 +1158,13 @@ namespace dxvk {
         copyField(s, *p->values, infos[i]);
       }
     }
+    if (s.hazeMode != 0) {
+      for (size_t i = 0; i < infos.size() && i < p->v3Set.size(); ++i) {
+        if (p->v3Set[i]) {
+          copyField(s, *p->v3Values, infos[i]);
+        }
+      }
+    }
   }
 
   void NumosWeather::blend(const numos::Settings& a, const numos::Settings& b, float t, numos::Settings& out) {
@@ -1081,6 +1206,57 @@ namespace dxvk {
   }
 
   const numos::Settings& NumosWeather::update(const numos::Settings& base, float deltaSeconds) {
+    const numos::Settings& weather = updatePresets(base, deltaSeconds);
+    State& s = *m_state;
+    s.gameSkyKeys.clear();
+    std::string text;
+    if (!gameSky() || m_tuning || !m_preview.empty()
+        || !fork_game_state::GameStateStore::get().tryGet(kGameSkySettingsKey, text)) {
+      return weather;
+    }
+    if (text != s.lastGameSky) {
+      s.lastGameSky = text;
+      s.gameSky = parseGameSky(text);
+    }
+    if (s.gameSky.empty()) {
+      return weather;
+    }
+    s.hosted = weather;
+    // Under v3, a `base` entry leaves a key the shown preset overrides for v3: the plugin's base list undoes the
+    // legacy presets' layer-2 ground fog, which the v3 overrides already turn off.
+    const Preset* shown = weather.hazeMode != 0 ? find(m_targetName) : nullptr;
+    for (const GameSkyEntry& entry : s.gameSky) {
+      bool applied = false;
+      const char* suffix = "";
+      switch (entry.op) {
+      case GameSkyOp::Set:
+        applied = numos::setSetting(s.hosted, entry.info->key, entry.value);
+        break;
+      case GameSkyOp::Multiply:
+        applied = multiplySetting(s.hosted, *entry.info, entry.value);
+        suffix = " (x)";
+        break;
+      case GameSkyOp::Base:
+        if (shown != nullptr && shown->v3Set[indexOf(*entry.info)]) {
+          break;
+        }
+        applied = numos::setSetting(s.hosted, entry.info->key, numos::formatSetting(s.base, *entry.info));
+        suffix = " (base)";
+        break;
+      }
+      if (applied) {
+        s.gameSkyKeys.push_back(entry.info->key.substr(std::strlen("rtx.atmosphere.")) + suffix);
+      }
+    }
+    s.snapshot = numos::weatherFromSettings(s.hosted);
+    return s.hosted;
+  }
+
+  const std::vector<std::string>& NumosWeather::gameSkyKeys() const {
+    return m_state->gameSkyKeys;
+  }
+
+  const numos::Settings& NumosWeather::updatePresets(const numos::Settings& base, float deltaSeconds) {
     ensureLoaded();
     State& s = *m_state;
     s.base = base;

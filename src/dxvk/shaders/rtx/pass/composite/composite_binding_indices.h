@@ -95,6 +95,13 @@
 #define COMPOSITE_SKY_NIGHT_SKY_MILKY_WAY_INPUT                    92
 #define COMPOSITE_SKY_NIGHT_SKY_STARLIGHT_LOW_INPUT                93
 #define COMPOSITE_SKY_NIGHT_SKY_MOON_INPUT                         94
+// The near field's deepest surface per froxel column (FrameOutputs::apTileDepth), for the depth-aware upsample.
+#define COMPOSITE_SKY_AP_TILE_DEPTH_INPUT                          95
+// The haze reference's accumulation (FrameOutputs::hazeReference): in-scatter sum and sample count per pixel.
+#define COMPOSITE_SKY_HAZE_REFERENCE_INPUT                         96
+// The haze's light shaping atlas (FrameOutputs::hazeShapingAtlas) and its mipmapped sampler, for the per-pixel glow.
+#define COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT                     97
+#define COMPOSITE_SKY_HAZE_SHAPING_SAMPLER                         98
 
 // Inputs/Outputs
 

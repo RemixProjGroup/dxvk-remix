@@ -507,6 +507,43 @@ float evalGGXBoundedVisibleNormalDistributionSamplePdf(vec2 anisotropicRoughness
     k);
 }
 
+// Below this GGX roughness product (alpha x alpha) the peak of the normal distribution is larger than the visible normal
+// distribution in evalGGXVisibleNormalDistribution can hold (it clamps at materialMaximum): alpha 0.01, perceptual
+// roughness 0.1.
+static const float ggxPdfConsistentRoughnessProduct = float(1e-4);
+
+// The GGX reflection term D x G2 / (4 n.l n.v) (the normal distribution times the height-correlated visibility, without
+// Fresnel) for tangent-space directions, kept consistent with evalGGXBoundedVisibleNormalDistributionSamplePdf.
+// Near roughness 0 (alpha down to materialMinimumRoughness) the PDF clamps its visible normal distribution at
+// materialMaximum while D x V does not, so value / PDF was no longer the sampled weight G2 / G1 (a roughness-0 lobe read
+// up to 4x in the furnace). Below ggxPdfConsistentRoughnessProduct the term is written as G2 / G1 x PDF / n.l from that
+// same PDF, which is exact where nothing clamps and saturates together with the PDF where it does. Above it, D x V.
+// Callers that clamp should clamp the projected weight (times n.l), not this term: near grazing it exceeds float16Max
+// while the projected weight does not.
+// Note: only for bounded VNDF sampling (OPAQUE_MATERIAL_USE_BOUNDED_VNDF_SAMPLING), which every user of it samples with.
+float evalGGXBoundedVndfConsistentDistributionVisibility(vec2 anisotropicRoughness,
+                                                         vec3 tangentInputDirection,
+                                                         vec3 tangentOutputDirection)
+{
+  const vec3 l = tangentInputDirection;
+  const vec3 v = tangentOutputDirection;
+  const vec3 h = normalize(l + v);
+
+  if (anisotropicRoughness.x * anisotropicRoughness.y >= ggxPdfConsistentRoughnessProduct)
+  {
+    return evalGGXNormalDistribution(anisotropicRoughness, h.x, h.y, h.z) *
+      evalHeightCorrelatedGGXVisibility(anisotropicRoughness, l.x, v.x, l.y, v.y, l.z, v.z);
+  }
+
+  const float solidAnglePdf = evalGGXBoundedVisibleNormalDistributionSamplePdf(
+    anisotropicRoughness, v.x, v.y, v.z, h.x, h.y, h.z, dot(v, h));
+  const float k = calcBoundedVNDFLowerBoundScalar(anisotropicRoughness, v);
+  const float G1 = evalGGXShadowing(anisotropicRoughness, v.x, v.y, v.z, k);
+  const float G2 = evalHeightCorrelatedGGXShadowingMasking(anisotropicRoughness, l.x, v.x, l.y, v.y, l.z, v.z);
+
+  return safePositiveDivide(G2 * solidAnglePdf, G1 * l.z, materialHighPrecisionEpsilon);
+}
+
 // Calculates Beer-Lambert attenuation at a specified distance through a medium with a specified attenuation coefficient.
 float3 evalBeerLambertAttenuation(in const float3 attenuationCoefficient, in const float distance)
 {
@@ -700,7 +737,8 @@ vec3 evalThinFilmFresnel(
 // Schlick's approximation for Fresnel reflectance, not a perfect match to our material model, but works better
 // than only using base reflectivity. Additionally, the normal should be the shading normal used in lighting.
 // [Ray Tracing Gems, Chapter 32]
-float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal)
+// The grazing reflectance (f90) scales the part of the albedo that does not follow the base reflectivity.
+float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotropicRoughness, in float outputDirectionDotNormal, in float grazingReflectance)
 {
   outputDirectionDotNormal = abs(outputDirectionDotNormal);
 
@@ -725,10 +763,27 @@ float3 evalSpecularAlbedoGGXSchlick(in float3 baseReflectivity, in float isotrop
   float bias = dot(mul(M1, X.xy), Y.xy) * rcp(dot(mul(M2, X.xyw), Y.xyw));
   float scale = dot(mul(M3, X.xy), Y.xy) * rcp(dot(mul(M4, X.xzw), Y.xyw));
 
-  // This is a hack for specular reflectance of 0
-  bias *= saturate(baseReflectivity.g * 50);
+  bias *= grazingReflectance;
 
   return mad(baseReflectivity, max(0, scale), max(0, bias));
+}
+
+// The grazing reflectance (f90) for a base reflectivity when the grazing reflection follows it: 1 at
+// GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE times the opacity and above, proportional below. The opacity
+// is in the rule because the stored base reflectivity is already multiplied by it.
+float calcGrazingReflectanceFromBaseReflectivity(float3 baseReflectivity, float opacity)
+{
+  const float maxBaseReflectivity = max(baseReflectivity.r, max(baseReflectivity.g, baseReflectivity.b));
+  return saturate(maxBaseReflectivity / max(GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE * opacity, 1e-6f));
+}
+
+// The grazing reflectance the denoiser specular albedo guide uses: the legacy ramp that reaches 1 at an F0 of
+// 0.02 in its green channel, or the base-reflectivity rule when rtx.opaqueMaterial.grazingFollowsBaseReflectivity is on.
+float calcSpecularAlbedoGrazingReflectance(float3 baseReflectivity, bool grazingFollowsBaseReflectivity)
+{
+  return grazingFollowsBaseReflectivity ?
+    calcGrazingReflectanceFromBaseReflectivity(baseReflectivity, 1.0f) :
+    saturate(baseReflectivity.g * 50);
 }
 
 // Blends two normal vectors (which need not be normalized) together

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+source "$(dirname "${BASH_SOURCE[0]}")/find-tool.sh"
+real_tool=$(find_tool lld-link)
+
+xwin_root="${DXVK_XWIN_ROOT:-${XDG_CACHE_HOME:-${HOME}/.cache}/xwin/dxvk-remix}"
+
+exec "${real_tool}" "$@" \
+  "/libpath:${xwin_root}/crt/lib/x86_64" \
+  "/libpath:${xwin_root}/sdk/lib/ucrt/x86_64" \
+  "/libpath:${xwin_root}/sdk/lib/um/x86_64"

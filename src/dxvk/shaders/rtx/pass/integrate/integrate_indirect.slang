@@ -944,6 +944,13 @@
 //!>       INDIRECT_SLIM_NO_POM
 //!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
 
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers). The other
+// kernels carry the layer code always.
+// Of the SHaRC update kernels, only those of the default deferred flush (_df) get a twin. Ray generation kernels that
+// shade in the closest hit shader (the SHaRC query and the SER update) do not change with the define and get none.
+// The ray query SHaRC kernels shade inline.
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 integrate_indirect_sharc_*_df !integrate_indirect_sharc_update?_ser_wboit*_df integrate_indirect_sharc_query_rayquery*
 //!end-variants
 #define ATMOSPHERE_AVAILABLE
 

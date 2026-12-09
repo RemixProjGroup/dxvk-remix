@@ -66,6 +66,21 @@ namespace Commands {
     // Light updates. Both are asynchronous.
     RemixApi_UpdateLightDefinition,
     RemixApi_AutoInstancePersistentLights,
+    // The v-next calls, sent only for clients that initialized with version 1.5 or later
+    // (docs/api-vnext-design.md, section 6.6). All are asynchronous, except an ImportD3D9TextureVNext that asks for
+    // the runtime's hash, which waits for the server's answer.
+    RemixApi_CreateBufferFromData,
+    RemixApi_ImportD3D9Buffer,
+    RemixApi_ReleaseBuffer,
+    RemixApi_CreateHostBuffer,
+    RemixApi_BufferWritten,
+    RemixApi_CreateMeshFromBuffers,
+    RemixApi_UpdateMeshFromBuffers,
+    RemixApi_SetSceneConventions,
+    RemixApi_DescribeInstances,
+    RemixApi_UpdateInstances,
+    RemixApi_DestroyInstances,
+    RemixApi_ImportD3D9TextureVNext,
 
     Bridge_SharedHeap_AddSeg,
     Bridge_SharedHeap_Alloc,
@@ -517,6 +532,18 @@ namespace Commands {
     case RemixApi_SaveColorGradePreset: return "RemixApi_SaveColorGradePreset";
     case RemixApi_UpdateLightDefinition: return "RemixApi_UpdateLightDefinition";
     case RemixApi_AutoInstancePersistentLights: return "RemixApi_AutoInstancePersistentLights";
+    case RemixApi_CreateBufferFromData: return "RemixApi_CreateBufferFromData";
+    case RemixApi_ImportD3D9Buffer: return "RemixApi_ImportD3D9Buffer";
+    case RemixApi_ReleaseBuffer: return "RemixApi_ReleaseBuffer";
+    case RemixApi_CreateHostBuffer: return "RemixApi_CreateHostBuffer";
+    case RemixApi_BufferWritten: return "RemixApi_BufferWritten";
+    case RemixApi_CreateMeshFromBuffers: return "RemixApi_CreateMeshFromBuffers";
+    case RemixApi_UpdateMeshFromBuffers: return "RemixApi_UpdateMeshFromBuffers";
+    case RemixApi_SetSceneConventions: return "RemixApi_SetSceneConventions";
+    case RemixApi_DescribeInstances: return "RemixApi_DescribeInstances";
+    case RemixApi_UpdateInstances: return "RemixApi_UpdateInstances";
+    case RemixApi_DestroyInstances: return "RemixApi_DestroyInstances";
+    case RemixApi_ImportD3D9TextureVNext: return "RemixApi_ImportD3D9TextureVNext";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";

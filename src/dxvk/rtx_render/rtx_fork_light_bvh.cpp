@@ -139,6 +139,7 @@ namespace dxvk {
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT)
         RW_TEXTURE2D(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT)
+        TEXTURE2D(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT)
       END_PARAMETER()
     };
 
@@ -209,6 +210,7 @@ namespace dxvk {
       return str::format("mode=", LightBvh::mode() == LightSamplingMode::Auto ? "Auto:" : "", modeName(LightBvh::effectiveMode()),
         " dedicatedSun=", LightBvh::dedicatedSunActive() ? 1 : 0,
         " firstHitPrimaryNee=", ShadowRays::firstHitPrimaryNee() ? 1 : 0,
+        " firstHitSubsurface=", ShadowRays::firstHitSubsurface() ? 1 : 0,
         " coarseAlphaMip=", ShadowRays::coarseAlphaMip() ? 1 : 0,
         " alphaMipRes=", ShadowRays::alphaMipTargetResolution());
     }
@@ -363,6 +365,7 @@ namespace dxvk {
 
     ctx->bindResourceView(RTXDI_REUSE_BINDING_REPROJECTION_CONFIDENCE_OUTPUT, rtOutput.m_reprojectionConfidence.view, nullptr);
     ctx->bindResourceView(RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT, rtOutput.m_bsdfFactor.view, nullptr);
+    ctx->bindResourceView(RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
     // Unallocated while nothing reads it. The select shader never writes it.
     ctx->bindResourceView(RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT,
       rtOutput.m_primaryRtxdiTemporalPosition.empty()

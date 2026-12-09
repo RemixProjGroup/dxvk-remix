@@ -35,6 +35,7 @@
 #include "rtx_asset_exporter.h"
 #include "rtx_options.h"
 #include "rtx_pre_exposure.h"
+#include "rtx_host_calibration.h"
 #include "rtx_bindless_resource_manager.h"
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_asset_replacer.h"
@@ -765,6 +766,28 @@ namespace dxvk {
         // The frame feature mask, after the TLAS build and the light upload, before every pass that reads it.
         m_frameFeatures = computeFrameFeatures(*this, rtOutput.m_raytraceArgs);
         logFrameFeatures(m_frameFeatures);
+        ShaderManager::getInstance()->setTwinSuffix(m_frameFeatures.bsdfLayers() ? "layers" : nullptr);
+        // The layer images, from the first frame with a material whose coat weight varies per pixel (kept: the flag is
+        // sticky). Only the layers kernels use them, and that material selects those.
+        if (getSceneManager().hasCreatedLayerImageMaterial() && !rtOutput.m_primaryLayers.isValid()) {
+          auto thisRef = Rc<DxvkContext> { this };
+          rtOutput.createLayerImages(thisRef, downscaledExtent);
+        }
+        // Split coat PSR's flag bits are written only by the layers kernels, so on other frames its readers must not
+        // trust them, and the readers test the option word cleared here (documentation/EnergyConservingBsdf.md,
+        // "Split coat PSR"). Its kept-surface image is allocated on the first frame that splits.
+        if (rtOutput.m_raytraceArgs.opaqueMaterialArgs.enableSplitCoatPsr) {
+          if (!m_frameFeatures.bsdfLayers()) {
+            rtOutput.m_raytraceArgs.opaqueMaterialArgs.enableSplitCoatPsr = 0;
+            const uint32_t splitOff = 0;
+            writeToBuffer(getResourceManager().getConstantsBuffer(),
+                          offsetof(RaytraceArgs, opaqueMaterialArgs) + offsetof(OpaqueMaterialArgs, enableSplitCoatPsr),
+                          sizeof(splitOff), &splitOff);
+          } else if (!rtOutput.m_secondaryLayerSurface.isValid()) {
+            auto thisRef = Rc<DxvkContext> { this };
+            rtOutput.createSplitCoatPsrImage(thisRef, downscaledExtent);
+          }
+        }
         recordGpuStageTiming("RaytraceArgsAfterAtmosphere");
         preGateFlush(2);
 
@@ -966,6 +989,7 @@ namespace dxvk {
           m_perfCpu.transientBuiltAssets = transient.builtAssets;
           m_perfCpu.transientBuiltBlocked = transient.builtBlocked;
           m_perfCpu.lightSlotsUploaded = getSceneManager().getLightManager().getLightSlotsUploaded();
+          m_perfCpu.apiLightsReplaced = getSceneManager().getLightManager().getExternalLightsReplaced();
         }
         m_perfLog.onFrame(*this, m_perfCpu);
       }
@@ -1404,7 +1428,7 @@ namespace dxvk {
       why = str::format("the Remix render thread (CPU) holds the frame rate: ", f1(csCpuMs), " ms of CPU per frame");
     } else {
       why = str::format("the GPU waits for frames (busy ", uint32_t(gpuBusy * 100.0),
-                        "%): the game thread or the bridge holds the frame rate, see [Perf] in remix-comp.log and [PerfBridge] in bridge32.log");
+                        "%): the game thread or the bridge holds the frame rate, see [Perf] in remix-dxvk.log and [PerfBridge] in bridge32.log");
     }
     if (nativeDlss) {
       why += ". DLSS renders at the full output size, so a driver DLSS override is likely";
@@ -1532,7 +1556,7 @@ namespace dxvk {
       "[PerfSummary] ", when, ": ", session.windows.size(), " windows of ", uint32_t(kPerfWindowSeconds),
       " s of ray traced frames, median ", f1(sortedAt(fps, 0.5)), " fps, worst window ", f1(fps.front()),
       " fps | most often held by ", kPerfVerdictNames[top], " (", shares, ") | slowest windows: ", worst,
-      " (the [Session] status lines in remix-comp.log at those times name the place)"));
+      " (the [Session] status lines in remix-dxvk.log at those times name the place)"));
   }
 
   void RtxContext::setScreenOverlayData(Rc<DxvkBuffer> stagingBuffer, uint32_t width, uint32_t height, VkFormat format, float opacity) {
@@ -1683,16 +1707,9 @@ namespace dxvk {
     constants.coreMaterialTable = getSceneManager().getCoreMaterialTableIndex();
     constants.coreMaterialExtTable = getSceneManager().getCoreMaterialExtTableIndex();
     constants.legacySurfaceTable = getSceneManager().getLegacySurfaceTableIndex();
-    // rtx.alphaBake.softwareOmm consumers. The table is passed only while a consumer is on.
+    // Software micromap consumers (rtx_software_omm.h). The table is passed only while a consumer is on.
     {
-      const uint32_t softOmmFlags = (RtxOptions::softwareOmmVisibility() ? SOFT_OMM_FLAG_VISIBILITY : 0u) |
-                                    (RtxOptions::softwareOmmCounters() ? SOFT_OMM_FLAG_COUNTERS : 0u) |
-                                    (RtxOptions::softwareOmmResolveSkip() ? SOFT_OMM_FLAG_RESOLVE_SKIP : 0u) |
-                                    // The indirect resolve loops skip only on top of the master switch.
-                                    (RtxOptions::softwareOmmResolveSkip() && RtxOptions::softwareOmmResolveSkipIndirect()
-                                       ? SOFT_OMM_FLAG_RESOLVE_SKIP_INDIRECT : 0u) |
-                                    // rtx.alphaBake.softwareOmmTraversal: one bit per ray query resolve pass.
-                                    ((RtxOptions::softwareOmmTraversal() << SOFT_OMM_FLAG_TRAVERSAL_SHIFT) & SOFT_OMM_FLAG_TRAVERSAL_MASK);
+      const uint32_t softOmmFlags = dxvk::softOmmFlags(RtxOptions::getSoftwareOmmSettings());
       constants.surfaceSoftOmmTable = softOmmFlags != 0 ? getSceneManager().getSoftwareOmmTableIndex() : UINT32_MAX;
       constants.softOmmFlags = constants.surfaceSoftOmmTable != UINT32_MAX ? softOmmFlags : 0u;
     }
@@ -2020,11 +2037,20 @@ namespace dxvk {
     constants.skyBrightness = RtxOptions::skyBrightness() * PreExposure::get();
     constants.preExposure = PreExposure::get();
     constants.preExposureHistoryRatio = PreExposure::historyRatio();
+    // Emissive-blend surfaces are capped at a display level for the exposure of the last metered frames
+    // (rtx_host_calibration.h).
+    constants.emissiveFollowsAlphaBlend = HostCalibration::emissiveFollowsAlphaBlend() ? 1u : 0u;
+    constants.emissiveBlendExposureScale = 0.0f;
+    if (HostCalibration::exposureRelativeEmissiveBlends()) {
+      const float exposure = PreExposure::trackedExposure();
+      if (std::isfinite(exposure) && exposure > 0.0f) {
+        constants.emissiveBlendExposureScale = HostCalibration::emissiveBlendDisplayLevel() / exposure;
+      }
+    }
 
     constants.skyMode = static_cast<uint32_t>(RtxOptions::skyMode());
-    // Sky light on particle materials flagged OPAQUE_SURFACE_MATERIAL_FLAG_SKY_LIT_PARTICLE, at full
-    // strength. Nothing creates such materials at present.
-    constants.particleSkyAmbientScale = 1.0f;
+    // Sky light on particle materials flagged OPAQUE_SURFACE_MATERIAL_FLAG_SKY_LIT_PARTICLE.
+    constants.particleSkyAmbientScale = RtxParticleSystemManager::skyAmbientScale();
 
     const SkyMode currentSkyMode = RtxOptions::skyMode();
     if (currentSkyMode != m_lastSkyMode) {
@@ -3205,14 +3231,15 @@ namespace dxvk {
     const bool dlfg = isDLFGEnabled();
     const bool fsrfg = !dlfg && isFSRFGEnabled();
     if (!dlfg && !fsrfg) {
+      // Restores the saved V-Sync choice after frame generation is turned off.
+      if (RtxOptions::enableVsync() != EnableVsync::WaitingForImplicitSwapchain) {
+        RtxOptions::enableVsyncState = RtxOptions::enableVsync();
+      }
       return;
     }
 
-    // force vsync off if frame generation is enabled, as we don't properly support FG + vsync
-    if (RtxOptions::enableVsyncState != EnableVsync::Off) {
-      RtxOptions::enableVsync.setDeferred(EnableVsync::Off);
-      RtxOptions::enableVsyncState = EnableVsync::Off;
-    }
+    // Frame generation does not support V-Sync, so it is off while frame generation runs. The saved choice is kept.
+    RtxOptions::enableVsyncState = EnableVsync::Off;
 
     Resources::RaytracingOutput& rtOutput = getResourceManager().getRaytracingOutput();
 

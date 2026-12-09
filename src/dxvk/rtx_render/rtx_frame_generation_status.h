@@ -32,11 +32,10 @@ namespace dxvk {
 
   // The kind of presenter a swap chain created most recently.
   enum class FrameGenerationPresenter {
-    None,         // No swap chain has created a presenter yet.
-    Standard,     // A presenter without frame generation, from a swap chain that can switch to a frame generation presenter.
+    None,         // No swap chain that shows Remix frames has created a presenter yet.
+    Standard,     // A presenter without frame generation.
     DLSS,         // The DLSS Frame Generation presenter.
-    FSR,          // The AMD FSR Frame Generation presenter.
-    Unsupported   // A presenter from a swap chain that cannot present generated frames.
+    FSR           // The AMD FSR Frame Generation presenter.
   };
 
   /**
@@ -69,7 +68,8 @@ namespace dxvk {
     explicit FrameGenerationStatus(DxvkDevice* device);
 
     // Records the presenter a swap chain created. swapChainApi names the swap chain in the status, such as "D3D11".
-    void setPresenter(FrameGenerationPresenter presenter, const char* swapChainApi);
+    // failureReason is the error that kept the swap chain from creating a frame generation presenter, or empty.
+    void setPresenter(FrameGenerationPresenter presenter, const char* swapChainApi, const std::string& failureReason = std::string());
 
     // Evaluates the current status and returns it.
     // Logs the status once each time it changes, so a log has the reason even when the menu is never opened.
@@ -86,6 +86,7 @@ namespace dxvk {
     mutable std::mutex m_mutex;
     FrameGenerationPresenter m_presenter = FrameGenerationPresenter::None;
     std::string m_swapChainApi;
+    std::string m_presenterFailure;
     Info m_lastLogged;
     bool m_hasLogged = false;
   };

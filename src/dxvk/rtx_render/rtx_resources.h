@@ -296,6 +296,19 @@ namespace dxvk
       Resource m_primaryDisocclusionThresholdMix;
       AliasedResource m_primaryDisocclusionMaskForRR;
       Resource m_primaryObjectPicking;
+      // The layer images (RGBA8: the pixel's coat weight, coat perceptual roughness and metalness for the F82 metal tint;
+      // A is spare) of the primary and secondary surfaces, for coats whose weight varies per pixel and metal-tinted
+      // materials (documentation/EnergyConservingBsdf.md, "Coat weight sources", "Metal tint (F82)").
+      // Allocated on the first frame after such a material is created (SceneManager::hasCreatedLayerImageMaterial,
+      // sticky) and kept; null before.
+      Resource m_primaryLayers;
+      Resource m_secondaryLayers;
+      void createLayerImages(Rc<DxvkContext>& ctx, const VkExtent3D& extent);
+      // The secondary surface of a split coat PSR pixel (R32G32_UINT: its material data 0 and surface index;
+      // documentation/EnergyConservingBsdf.md, "Split coat PSR"). Allocated on the first frame with the option on and
+      // the layers kernels bound, and kept; null before.
+      Resource m_secondaryLayerSurface;
+      void createSplitCoatPsrImage(Rc<DxvkContext>& ctx, const VkExtent3D& extent);
 
       Resource m_secondaryAttenuation;
       Resource m_secondaryWorldShadingNormal;

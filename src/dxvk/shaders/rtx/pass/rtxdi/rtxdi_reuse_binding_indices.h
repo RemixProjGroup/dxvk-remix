@@ -60,6 +60,9 @@
 #define RTXDI_REUSE_BINDING_BSDF_FACTOR_OUTPUT              86
 #define RTXDI_REUSE_BINDING_TEMPORAL_POSITION_OUTPUT        87
 
+// The layer image (RG8: the pixel's coat weight and perceptual roughness), read by the kernels with the BSDF layer code.
+#define RTXDI_REUSE_BINDING_PRIMARY_LAYERS_INPUT    90
+
 #define RTXDI_REUSE_MIN_BINDING                           RTXDI_REUSE_BINDING_RTXDI_RESERVOIR_INPUT_OUTPUT
 
 #if RTXDI_REUSE_MIN_BINDING <= COMMON_MAX_BINDING

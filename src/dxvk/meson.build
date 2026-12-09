@@ -131,6 +131,7 @@ dxvk_src = files([
   'dxvk_options.h',
   'dxvk_pipecache.cpp',
   'dxvk_pipecache.h',
+  'dxvk_pipecache_save_policy.h',
   'dxvk_pipelayout.cpp',
   'dxvk_pipelayout.h',
   'dxvk_pipemanager.cpp',
@@ -180,6 +181,7 @@ dxvk_src = files([
   'rtx_render/rtx_accel_size_cache.h',
   'rtx_render/rtx_accumulation.cpp',
   'rtx_render/rtx_accumulation.h',
+  'rtx_render/rtx_anti_culling_view.h',
   'rtx_render/rtx_sparse_rendering.cpp',
   'rtx_render/rtx_sparse_rendering.h',
   'rtx_render/rtx_asset_data.h',
@@ -365,6 +367,7 @@ dxvk_src = files([
   'rtx_render/rtx_nsight_capture.h',
   'rtx_render/rtx_objectpicking.h',
   'rtx_render/rtx_objectpicking.cpp',
+  'rtx_render/rtx_omm_request_stats_purge.h',
   'rtx_render/rtx_opacity_micromap_manager.cpp',
   'rtx_render/rtx_opacity_micromap_manager.h',
   'rtx_render/rtx_option.cpp',
@@ -404,6 +407,8 @@ dxvk_src = files([
   'rtx_render/rtx_host_settings.cpp',
   'rtx_render/rtx_host_settings.h',
   'rtx_render/rtx_remix_api_device.h',
+  'rtx_render/rtx_remix_api_material.cpp',
+  'rtx_render/rtx_remix_api_material.h',
   'rtx_render/rtx_resources.cpp',
   'rtx_render/rtx_resources.h',
   'rtx_render/rtx_restir_gi_rayquery.cpp',
@@ -424,6 +429,7 @@ dxvk_src = files([
   'rtx_render/rtx_screenshot.h',
   'rtx_render/rtx_sky_ui.cpp',
   'rtx_render/rtx_sky_ui.h',
+  'rtx_render/rtx_software_omm.h',
   'rtx_render/rtx_numos_gpu.cpp',
   'rtx_render/rtx_numos_gpu.h',
   'rtx_render/rtx_numos_settings.cpp',
@@ -464,6 +470,7 @@ dxvk_src = files([
   'rtx_render/rtx_types.cpp',
   'rtx_render/rtx_scene_types.h',
   'rtx_render/rtx_types.h',
+  'rtx_render/rtx_upscaler_fallback.h',
   'rtx_render/rtx_utils.h',
   'rtx_render/rtx_xess.cpp',
   'rtx_render/rtx_xess.h',
@@ -487,6 +494,8 @@ dxvk_src = files([
   'rtx_render/graph/components/subtract.cpp',
   'rtx_render/graph/rtx_graph_batch.cpp',
   'rtx_render/graph/rtx_graph_batch.h',
+  'rtx_render/graph/rtx_graph_catalogue_writer.cpp',
+  'rtx_render/graph/rtx_graph_catalogue_writer.h',
   'rtx_render/graph/rtx_graph_component_macros.h',
   'rtx_render/graph/rtx_graph_gui.cpp',
   'rtx_render/graph/rtx_graph_gui.h',
@@ -495,6 +504,7 @@ dxvk_src = files([
   'rtx_render/graph/rtx_graph_manager.h',
   'rtx_render/graph/rtx_graph_ogn_writer.cpp',
   'rtx_render/graph/rtx_graph_ogn_writer.h',
+  'rtx_render/graph/rtx_graph_option_write_policy.h',
   'rtx_render/graph/rtx_graph_md_writer.cpp',
   'rtx_render/graph/rtx_graph_md_writer.h',
   'rtx_render/graph/rtx_graph_types.cpp',
@@ -574,9 +584,9 @@ if dxvk_is_woa
   nrc_lib_path = join_paths(meson.global_source_root(), 'external/nrc_arm64/lib/')
   nrc_include_path = include_directories(join_paths('../../', 'external/nrc_arm64/include'))
 else
-  nrc_dll_path = join_paths(meson.global_source_root(), 'submodules/nrc/bin/')
-  nrc_lib_path = join_paths(meson.global_source_root(), 'submodules/nrc/lib/')
-  nrc_include_path = include_directories(join_paths('../../', 'submodules/nrc/include'))
+  nrc_dll_path = join_paths(meson.global_source_root(), 'submodules/nrc/Bin/')
+  nrc_lib_path = join_paths(meson.global_source_root(), 'submodules/nrc/Lib/')
+  nrc_include_path = include_directories(join_paths('../../', 'submodules/nrc/Include'))
 endif
 
 # XeSS dependency
@@ -623,19 +633,24 @@ generated_dxvk_shaders = glsl_generator.process(dxvk_shaders)
 rtx_shaders = custom_target(
   'rtx_shaders',
   build_by_default: true,
-  output: ['_built_shaders.txt'],
-  command: [ python_interpreter ] + rtx_shaders_command_arguments
+  build_always_stale: true,
+  output: ['_built_shaders.txt', 'rtx_shaders_data.obj'],
+  command: [ python_interpreter ] + rtx_shaders_command_arguments + [ '-object', '@OUTPUT1@' ]
 )
 
 # NV-DXVK start: NUMOS sky provider (submodules/numos): the CPU library, and its passes built with
-# this tree's slangc and checked against the library's pass table (passes.inc changes whenever a
-# submodule bump changes a shader, which re-runs the build).
+# this tree's slangc and checked against the library's pass table. numos_shaders.py writes a depfile
+# naming every file under NUMOS's shaders/ (the passes and their includes, plus the directories, for
+# added or removed files), so any NUMOS shader edit re-runs the build, not only one that also changes
+# passes.inc. Backends without depfiles (vs) still re-run it on a passes.inc or script change.
 numos_shaders = custom_target(
   'numos_shaders',
   build_by_default: true,
   output: ['_numos_shaders.txt'],
-  depend_files: files('../../submodules/numos/src/generated/passes.inc'),
-  command: [ python_interpreter, numos_shader_script, 'build', numos_root, slang_compiler.full_path(), numos_spirv_dir, '@OUTPUT@' ]
+  depfile: 'numos_shaders.d',
+  depend_files: files('../../submodules/numos/src/generated/passes.inc', '../../scripts-common/numos_shaders.py'),
+  command: [ python_interpreter, numos_shader_script, 'build', numos_root, slang_compiler.full_path(), numos_spirv_dir, '@OUTPUT@',
+             '--depfile', '@DEPFILE@' ]
 )
 
 numos_lib = static_library('numos', files([
@@ -707,13 +722,21 @@ build_tag_conf = configuration_data()
 build_tag_conf.set_quoted('REMIX_BUILD_TAG', build_tag)
 configure_file(output : 'build_tag.h', configuration : build_tag_conf)
 
+# Force switch statements over enums to either cover all cases or have a default case.
+# clang-cl accepts /we4062 and ignores it, so it gets the same rule as an error through -Werror=switch.
+dxvk_switch_args = ['-Wswitch']
+if dxvk_compiler.get_id() == 'clang-cl'
+  dxvk_switch_args = ['/clang:-Werror=switch']
+elif dxvk_is_msvc
+  dxvk_switch_args = ['/we4062']
+endif
+
 dxvk_lib = static_library('dxvk', dxvk_src, dxvk_version, [generated_dxvk_shaders, rtx_shaders, numos_shaders, dxvk_generated_embedded_files],
   link_with           : [ util_lib, spirv_lib, usd_plugins ], 
   dependencies        : [ dxvk_deps ],
   include_directories : [ dxvk_include_path, dxvk_shader_include_path, rtxdi_include_path, remix_api_include_path, rtxcr_include_path, submodules_include_path ],
   override_options    : ['cpp_std='+dxvk_cpp_std],
-  # Force switch statements over enums to either cover all cases or have a default case.
-  cpp_args            : dxvk_is_msvc ? ['/we4062'] : ['-Wswitch'],
+  cpp_args            : dxvk_switch_args,
   cpp_pch             : ['pch/dxvk.pch.h']
   )
 

@@ -53,7 +53,7 @@ All `NoSave`; set them whenever they change (every frame is fine).
 
 | Key | Value |
 |---|---|
-| `rtx.weather.gameWeather` | the current weather: one id, or several separated by commas, **most specific first** (`"0002B52A, CommonwealthClear, pleasant"`). Ids are any strings the game has: FormIDs, editor names, classes. Empty = none. |
+| `rtx.weather.gameWeather` | the current weather: one id, or several separated by commas, **most specific first** (`"0012AB30, ClearWeather, pleasant"`). Ids are any strings the game has: FormIDs, editor names, classes. Empty = none. |
 | `rtx.weather.gameWeatherOutgoing` | the weather being left, same form, when the game blends weathers itself |
 | `rtx.weather.gameWeatherBlend` | `0..1`: the game's own blend from outgoing to current, followed exactly; `-1` (default): the runtime blends to a new weather over the preset's transition time |
 
@@ -66,7 +66,7 @@ One file per preset, `<name>.conf`, in `rtx.weather.presetDirectory` (default `r
 folder). A preset lists the settings it overrides, in rtx.conf syntax, plus keys of its own:
 
 ```
-weather.bindings = 001C3D5E, CommonwealthGSRadstorm
+weather.bindings = 0012AB34, StormWeather
 weather.transitionSeconds = 8
 weather.enabled = true
 
@@ -80,8 +80,13 @@ rtx.atmosphere.lightningStrikesPerMinute = 10
 Any `rtx.atmosphere.*` key may appear (weather fields and others: the sun, cloud colour, a dust layer). While
 it shows, exactly those keys override the user's settings. A number or a colour written `x<value>` is a
 multiplier on the user's own value (`x0.75, 0.9, 0.6` per channel), so the preset follows the user's tuning.
+A key written `v3.rtx.atmosphere.<name> = <value>` applies over the preset's own keys only while
+`rtx.atmosphere.hazeMode` is not Legacy, so one preset can move its fog to the v3 haze (for example cloud layer 2
+off and rolling fog on) and keep its legacy look. These take absolute values only. Under v3 a `key=base` entry
+from `__sky.settings` leaves such a key alone, and tuning under v3 stores such a key back into the v3 lines. The
+editor lists them under Haze v3 overrides.
 `weather.enabled = false` keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
-PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus) are written to the folder once (a
+PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.
 
 Edit them in the dev menu: Sky > Weather > Open Weather Presets opens the editor window.
@@ -155,10 +160,55 @@ The log names the keys a section had that were not converted.
 5. `rtx.weather.preset` (the dev menu's chooser; saved in the config).
 6. Otherwise the settings alone.
 
+Over whichever of 3 to 6 shows, the game's live sky settings (`__sky.settings`, below) apply while
+`rtx.weather.gameSky` is on.
+
 Changes blend over the target preset's `weather.transitionSeconds`, else `rtx.weather.transitionSeconds`
 (default 10). Weather fields blend by NUMOS's rules (visibilities as extinction, angles the short way round,
 the second cloud layer as a unit); other numbers and colours interpolate; switches and integers change halfway.
 Starting or ending a tuning session switches at once.
+
+## Live sky settings from the game: `__sky.settings`
+
+A game whose own weather system computes the look every frame (fog distances and colors, sunlight color,
+blended through its weather transitions) can report the NUMOS settings that follow from it, through
+`SetGameValue`, instead of authoring a preset per weather.
+
+| Key | Value |
+| :-- | :-- |
+| `__sky.settings` | `"key=value;key=value;..."`: NUMOS setting names (section 1, with or without `rtx.atmosphere.`) and values in config syntax, such as `"fogVisibilityMeters=420;fogAlbedo=0.8;sunIlluminance=1.1, 0.8, 0.6"`. `key=base` takes the user's own value back from the presets (for a preset look the game's values replace). `key*=value` (one factor, or one per channel for a color) multiplies what the presets show instead, for a game quantity that is relative, such as how the sunlight's color shifts through the day. Set it whenever a value changes (every frame is fine); an empty value reports nothing. |
+
+While `rtx.weather.gameSky` is on (default off; a game's `rtx.conf` turns it on), the reported settings are laid
+over what the weather presets show, every frame, and the presets fill in only the settings the game does not
+report. The game's values are not blended by the runtime: the game reports them already blended. They are
+not applied while a preset is previewed or tuned in the Weather Presets window, and the window lists the
+settings the game set. Unknown keys and unparsable values are ignored.
+
+The game's light level can also set the exposure:
+
+| Key | Value |
+| :-- | :-- |
+| `__sky.exposureBias` | `"<stops>"`: an exposure bias on top of `rtx.tonemap.exposureBias` while `rtx.weather.gameSky` is on, clamped to +-8. Auto exposure meters every weather to about the same brightness, while a game's own image is darker under an overcast sky than in sunshine; the game reports by how much, for example log2 of its light over a clear day's. |
+
+The mapping from a game's quantities to NUMOS settings is the integration's. Fog that is a color rather than a
+lit medium maps onto `fogTint` (the fog's albedo per channel), so NUMOS still lights it by the sun and sky.
+
+## Lightning from the game: `__sky.*`
+
+A game that flashes its own sky can have the clouds' lightning flash with it, through `SetGameValue`.
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__sky.lightningStrike` | `"<n>"` or `"<n> <x> <y> <z>"` | Each new value is one strike, on the next frame. `n` is any number that changes with every strike, such as a count. With a position (render space, the space of the API's instances) the strike is there. Without one it is placed as an automatic strike is. |
+| `__sky.lightningFromGame` | `"1"` | The automatic strikes stop (`rtx.atmosphere.lightningStrikesPerMinute` and the weather presets' rates read as 0), so the sky flashes only when the game does. Any other value or no value leaves them on. |
+
+A strike follows `rtx.atmosphere.lightningEnable` and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.
+
+## Interiors: `__sky.interior`
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__sky.interior` | `"1"` or `"0"` | `"1"` while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The weather itself is untouched, so the exterior look is back the frame the value returns to `"0"`. No value reads as `"0"`. |
 
 ## Other controls
 

@@ -48,6 +48,9 @@ namespace dxvk {
     UnknownInstance,  // An update, describe or destroy of an instance that does not exist.
     LiveInstance,     // A create of an instance that exists.
     UnknownMesh,      // A destroy of a mesh that does not exist.
+    BufferRange,      // A buffer range or vertex range past the end of its buffer, or a malformed buffer layout.
+    UnknownBuffer,    // A buffer id that is not live.
+    Format,           // A vertex semantic, vertex or index format or decode step the runtime cannot decode.
     // Fixes: the call goes ahead with the value fixed.
     Position,          // Non-finite vertex positions become 0, and their triangles collapse.
     Index,             // Triangles with an index past the vertex count collapse.
@@ -73,6 +76,7 @@ namespace dxvk {
   inline const char* sceneInputName(SceneInput reason) {
     constexpr const char* kNames[uint32_t(SceneInput::Count)] = {
       "transform", "camera", "empty", "data", "unknownInstance", "liveInstance", "unknownMesh",
+      "bufferRange", "unknownBuffer", "format",
       "position", "index", "textureTransform", "clipPlane", "bone", "bonesMissing", "bonesLimit", "boneIndex", "liveMesh",
       "vertexRange" };
     return reason < SceneInput::Count ? kNames[uint32_t(reason)] : "none";

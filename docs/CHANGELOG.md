@@ -28,11 +28,604 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-01
+## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive
 With the window inactive, every scene past the last presented frame's scene count ended the frame without injection. A game that keeps presenting with a varying scene count per frame lost its ray traced world in each longer frame and showed only what came after the split. A present now always clears the state, and an inactive window ends frames without a present only once far more scenes than a presented frame's have passed.
 - Options: none.
+- Commits: the commit that adds this entry.
+
+### World-space capture: camera detection for split view and projection engines
+Camera auto-detection found no camera in D3D9 shader games that send a three-register world-to-view matrix and a separate projection, and that draw much of the scene with object-to-view matrices or view-space bones: it took an inverse projection for a combined camera instead, and the scene was not ray traced. Inverse projections are now rejected as cameras, named matrices take their row or column layout from how the shader's code reads them, and shaders that project view-space positions have their projection replaced with the main camera's view-to-world matrix, so their geometry lands in world space.
+- Options: none.
+- Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### World-space capture: per-object combined matrices
+Engines that draw each object with one object-view-projection constant and no view constant had their objects captured in object space, each reporting its own object-times-view matrix as a camera, so the ray traced view tilted and skewed whenever such an object was drawn first (often while turning). Those constants are now divided by the frame's camera, like traced camera registers, so every draw writes world positions and shares one camera. Shaders without a combined or view constant have their projection replaced with view-to-world and keep their object-to-view or view constants, and projections are told apart by value. Instanced draws still stay raster: capturing each instance into its own range of one mesh was tried and drew stretched, misplaced geometry in the test game, so it was taken out again.
+- Options: none.
+- Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### NUMOS haze v3 (opt-in)
+NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based height fog that stands on the ground level NUMOS measures from the scene, lit every frame by the sun, the sky and the scene's lamps (with their gobos), with rolling fog that breaks into drifting wisps and gaps. `rtx.atmosphere.hazeMode` picks it: 0 Legacy (the default, unchanged look apart from the NUMOS fixes below), 1 v3, 2 a slow reference to check v3 against. Under v3 the haze owns the air in front of every pixel, so Remix's volumetrics (except the consumer cache) and the depth fog are off; indirect and PSR rays that leave the scene add the fog between their last surface and the sky. Ground Level: Auto now counts only ground the camera sees, follows the low land, and stands on water surfaces (the ground probes count translucent instances, `FrameInputs::groundSurfaceMask`). Weather presets can carry `v3.rtx.atmosphere.<key>` lines that apply only under v3. The composite runs the haze check views once per pixel; without that, `composite_sky_provider` grew past the SPIR-V id limit with this NUMOS (6.7M ids against 4,194,303) and spirv-opt rejected it.
+- Options: added `rtx.atmosphere.hazeMode` (default 0, Legacy), the `rtx.atmosphere.haze*` v3 settings (among them `hazeGroundFromCamera` default off, `hazeRollFeatureMeters` default 0 = sized from the fog's visibility, `hazeRollWispGaps` default 1, `hazeFogDiffusion` default 0.95), `fogDropletSizeMicrons`, `fogTint`, `fogMultipleScattering` (default off), `sunGroundColor` (default 0, off), `aerialPerspectiveFarCarryVisibility` (default off); `aerialPerspectiveDebugView` reaches 11.
+- Seen in Legacy too: below the horizon the sky continues the horizon color instead of a dark ground, and Ground Level: Auto measures differently (see above).
+- Debug views: 930-937 (haze in-scatter, transmittance, reference error, haze only, sky gate, far envelope, far profile, far identity).
+- API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
+- Commits: the NUMOS bump and the haze v3 commits of this change.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+### Remix API 1.12: OpenPBR material parameters
+A host can now opt a material in to the energy-conserving BSDF and give it the OpenPBR inputs through the API, as USD materials can with the `AperturePBR_Opacity` inputs: `remixapi_MaterialInfoOpenPbrEXT` (flat struct, `0x4E56100A`, revision 1) carries the opt-in flag, the diffuse roughness, the specular weight, colour (which also tints metals at grazing angles, the F82 tint) and IOR, the coat's colour, IOR, darkening, weight texture and roughness ramp, the fuzz, and the thin-film IOR. The coat weight and roughness stay in `remixapi_MaterialInfoOpaqueClearCoatEXT`, which is unchanged. Field groups are read only with their flag, so a zero-initialised struct with the opt-in flag is a plain opt-in. Nothing existing changes: no struct, field, slot or sType is changed or removed, and a 1.11 caller gets the same behaviour. `0x4E561005` stays reserved for the deferred layered materials.
+- API: `remixapi_MaterialInfoOpenPbrEXT` (`0x4E56100A`, revision 1), version 1.12.0. No interface slot. The bridge forwards it as a flat struct.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md) ("OpenPBR material parameters (1.12)"), [RemixApi-Migration.md](RemixApi-Migration.md), [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Energy-conserving BSDF: split coat PSR
+Coated pixels where only one specular lobe is a mirror (a mirror coat over a rough or diffuse base, or a rough coat over a base mirror) can take reflection PSR: the mirror lobe leaves as a PSR ray whose surface is the primary surface, and the first hit with its other lobes stays as a secondary surface, one of the two integrated per frame. Wet surfaces, lacquer over wood and clear coat over rough paint get the mirror quality of PSR instead of none, and the energy matches PSR off. Pixels whose mirror lobe carries less than a quarter of the light are not split. The code is in the `layers` kernels only, so the default kernels are unchanged; the option costs one 8-byte-per-pixel image while it is on.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` (default off; preset-independent, since it changes what a material looks like rather than trading quality for speed).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md) ("Split coat PSR")
+
+### Energy-conserving BSDF: thin-walled diffuse transmission for leaves
+Thin-opaque materials (`remixapi_MaterialInfoOpaqueSubsurfaceEXT` with no diffusion profile) at a measurement distance of 0.05 or less now get OpenPBR's thin-walled diffuse transmission wherever the energy-conserving BSDF shades them: the base diffuse energy is split between reflection and transmission by a share, light sampling and indirect rays see the same lobe, the transmission is scaled by what the specular lobe leaves and passes the coat and the fuzz on both faces, and such surfaces cast cutout shadows. Before, the two estimators disagreed (indirect rays halved the reflection and transmitted the albedo, light sampling saw the full reflection and almost no transmission), so sun through a leaf was nearly absent. The single-scattering albedo is the transmission colour and is multiplied by its texture; when that texture is the albedo texture it is read like the albedo (`rtx.subsurface.transmittanceFollowsAlbedo`). Outside Legacy, the first thin-opaque material selects the `layers` kernels. Legacy shading and the Hanrahan model above 0.05 are unchanged. New furnace debug view 924 checks the energy; `scripts/verify_thin_transmission.py` checks the formulas on the CPU.
+- Options: none added; `rtx.subsurface.transmittanceFollowsAlbedo` also covers the thin-opaque single-scattering albedo texture under the energy-conserving BSDF.
+- Commits: the commit that adds this entry.
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md) ("Thin-walled transmission"), [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md) ("Furnace debug view")
+
+### Energy-conserving BSDF: F82-tint metal Fresnel and authored thin-film IOR
+Metals shaded by the energy-conserving BSDF now take OpenPBR's `specular_color` as the tint of their Fresnel (Hoffman's F82-tint model), so gold, copper and brass get their coloured grazing reflection, with the energy compensation, lobe probabilities, light weights, reflection PSR and the denoiser guide following the tinted Fresnel. It is opt-in per material, like the coat and the fuzz: a material with a non-white `specular_color` that can have a metal texel gets it; there is no global switch. A white tint is Schlick's Fresnel exactly. The new USD input `thin_film_ior` (default 1.5, hashed only when set) sets the OpenPBR thin film's IOR. The per-pixel metalness travels in the third channel of the layer images, which grow from RG8 to RGBA8 and are allocated once a metal-tinted material or a per-pixel coat weight exists. Kernels without the layer code are unchanged. Debug view 923 (BSDF Furnace, metal tint) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), "Metal tint (F82)", "Thin film"
+
+### Energy-conserving BSDF: OpenPBR thin film, and its energy fix
+Where the energy-conserving BSDF shades a thin-film material, the film is now an Airy sum integrated over the spectrum as Belcour and Barla do (the CIE matching functions' Gaussian fits in linear sRGB; IOR 1.5 or the authored `thin_film_ior`, base IOR per channel from F0, the coat as the medium above it, with the light refracted by the coat) instead of the legacy film, and the energy terms use the film's reflectance: before, they used the Schlick F0 while the lobe used the film, so a white dielectric with a film reflected more than 1. Legacy mode and non-OpenPBR materials in Opt-in keep the legacy film. The film is in the `layers` kernels only; a thin-film material selects them outside Legacy, so the default kernels stay identical. Debug view 922 (BSDF Furnace, thin film) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Energy-conserving BSDF: OpenPBR fuzz
+Where the energy-conserving BSDF shades a material, it can now have OpenPBR's fuzz: a sheen layer of fibres over the coat and the base, for cloth, velvet and dust (Zeltner, Burley and Chiang 2022, with MaterialX's fits). Everything under the fuzz gets what it lets through, so a white fuzz over a white base still reflects 1. It is opt-in per material, like the coat; there is no global switch. Materials without a fuzz keep their keys, and the default kernels do not change.
+- USD inputs `fuzz_weight`, `fuzz_color`, `fuzz_roughness` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. Under "All opaque materials" a fuzz alone makes a material OpenPBR.
+- The fuzz goes to the diffuse signal. The `layers` twin of demodulation writes a diffuse albedo guide that includes the fuzz back to the albedo image (composite and DLSS-RR read it), and the specular albedo guide includes the fuzz's transmission.
+- Debug views 919 and 920 (furnace with a fuzz, and with coat and fuzz) and 921 (the primary albedo guide after demodulation).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#fuzz), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
+### Energy-conserving BSDF: OpenPBR coat
+Where the energy-conserving BSDF shades a material with a clear coat, the coat is now OpenPBR's coat: a lobe of its own layered by albedo scaling, which tints, roughens, darkens and rescales the base under it and takes part in light selection, NEE caching and reflection PSR. The legacy BSDF keeps the existing clear coat. Materials without a coat keep their keys, and the default kernels do not change.
+- USD inputs `clear_coat_color`, `clear_coat_ior`, `clear_coat_darkening` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. `clear_coat_weight` and `clear_coat_roughness` (from #62) drive both coats.
+- Debug view 918, the coat's furnace test.
+- The PSR prepare pass now has a `layers` twin.
+- More `layers` twins for kernels the default settings bind and that shade or weigh materials: the SHaRC miss kernels, the slim decal prepare kernels, ReSTIR GI temporal and spatial reuse, the light BVH selection, the NEE cache update and the RTXDI gradients. Without them these kernels carried the coat code in every scene; their bases are now 0 to 4 percent smaller than before the coat. See [ShaderVariants.md](ShaderVariants.md#twins-one-variant-axis-for-a-scene-feature).
+- Coat weight sources, under the energy-conserving BSDF only: USD inputs `clear_coat_weight_texture` with `clear_coat_weight_texture_channel` (a texture channel multiplies the coat weight) and `clear_coat_roughness_ramp_min` / `_max` (the coat fades out over a range of base roughness); hashed only when set, declared in the MDL. The G-buffer keeps the per-pixel coat weight in two RG8 layer images, allocated only once a material uses these inputs. See [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat-weight-sources).
+- The specular albedo guide of demodulation includes the OpenPBR coat (`base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat`), so a mirror coat is not divided by the base's small specular albedo. Demodulation gets a `layers` twin for it; the base kernel is unchanged.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat), [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
+
+## 2026-12-08
+
+### Fix: crash in D3D9 games after switching away from the game
+A draw that sampled a texture used as a render target crashed the renderer when that texture had no image, as while the device is lost after the game loses focus. Such textures are now skipped when checking for ray traced render targets.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Path Tracing: Performance next to the upscaler settings
+In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
+- Options: none.
+- Commits: the commit that adds this entry.
+### Energy-conserving BSDF: per-material opt-in and OpenPBR base inputs
+A material can now opt in to the energy-conserving BSDF and carry OpenPBR inputs: with the new mode "Opt-in materials only" it is shaded by the new BSDF while its neighbours stay legacy. Its `specular_weight`, `specular_color` and `specular_ior` become its dielectric F0 and `base_diffuse_roughness` its EON diffuse roughness, only where the new BSDF shades it; the legacy BSDF ignores them, and materials without them keep their keys and look. The opt-in code is in the `layers` kernels, so scenes without such materials run the kernels they ran before.
+- USD inputs `bsdf_model`, `specular_weight`, `specular_color`, `specular_ior`, `base_diffuse_roughness` on `AperturePBR_Opacity` (also declared in its MDL); other runtimes ignore them. The Remix API struct follows in a later change.
+- Options: `rtx.opaqueMaterial.energyConservingBsdf.mode` 1 (Opt-in materials only). Changing the mode now rebuilds the materials and re-translates every draw, so instances the Remix API retains pick it up.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
+### Energy-conserving opaque BSDF
+The legacy opaque BSDF loses the light that scatters more than once between microfacets (a white rough metal keeps 31 to 64 percent) and its diffuse lobe ignores the material's real F0, so a white non-metal can reflect more light than it receives. A new mode compensates the specular lobe for multiple scattering (Turquin 2019) and couples an energy-preserving Oren-Nayar diffuse (EON, the base diffuse of OpenPBR 1.1) to the specular energy, from a 32 x 32 table baked into the shaders, so a white material reflects exactly 1. It uses the same material data and needs no new binding. Legacy, the default, renders as before.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.mode` (0: Legacy, the default; 2: all opaque materials; 1 is kept for a per-material opt-in) and `rtx.opaqueMaterial.energyConservingBsdf.diffuseRoughnessScale` (0, Lambert).
+- Debug view 917 (BSDF furnace) measures the BSDF in the engine. It has a kernel of its own, `integrate_direct_furnace_rayquery`, so the other kernels carry no furnace code.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Shader twins; the clear coat moves behind the `layers` twins
+A `//!twin` line in a shader file builds each named variant twice: the variant itself with a feature compiled out, and `<name>_layers` with it in. `ShaderManager::setTwinSuffix` swaps every lookup of a base name to its twin, so no call site changes. The first user is the clear coat (`remixapi_MaterialInfoOpaqueClearCoatEXT`): its code now sits behind `OPAQUE_MATERIAL_BSDF_LAYERS` in the kernels the default settings bind, and the `layers` twins are bound from the first frame on which a material with a clear coat exists (sticky). Scenes without a clear coat run kernels without its code; scenes with one render as before.
+- Kernels: 582 to 673 (91 twins). Each twin's SPIR-V is byte-identical to the kernel of the same name before this change, and so is every kernel without a twin (491). The 91 base kernels lose the coat code (1.9 percent less SPIR-V).
+- Build: d3d9.dll 270.0 MB to 326.7 MB; cold shader compile (12 jobs, shader cache off) 218 s to 248 s (+14 percent).
+- The first frame with a coated material compiles the twins it binds, as for any variant seen for the first time.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md), "Twins"; [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
+
+### D3D9 shader lab
+`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.
+- Options: none. The tool is not part of the runtime.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLab.md](../documentation/ShaderLab.md)
+
+### World-space capture for D3D9 shader games
+D3D9 games that keep their transforms in vertex shader constants can be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected. With auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
+- Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.
+- Scene-sized offscreen targets receive the ray traced image when the game draws its scene there, light prepass buffers are skipped, and repeated, blended, albedo-less and screen passes can stay raster.
+- Shadow-map draws keep the ray traced objects they cast, so walls behind the camera keep blocking sunlight.
+- `rtx.worldSpaceCapture.enable` is read when the game starts, because the capture's code is compiled into the game's vertex shaders. Turned on in the menu, it logs once and takes effect at the next start. While it is off, no capture code is compiled into the shaders, no shader is analyzed, buffers refilled in place are not reclassified, and no draw is replayed.
+- Devices created with software or mixed vertex processing are not captured, with one log line, since their vertex constants live in buffers the replay cannot patch.
+- With `autoDetect` on, the camera constants it finds stay in memory for the session. With `saveDiscoveredBindings` also on, they and view-model handling (when a second coincident camera is found) are written to `rtx.conf`, which saves the whole `rtx.conf` layer.
+- Known limits: alpha-tested cards are not fully translated, engines that subtract the camera position before the vertex shader give camera-relative positions, pixel shader translation covers recognized products only, and instanced draws stay raster.
+- Options: added `rtx.worldSpaceCapture.enable`, `autoDetect`, `saveDiscoveredBindings`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) (how to use), [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) (how it works)
+
+### Materials from D3D9 pixel shaders
+World-space captured draws take their base color, normal, gloss and emissive textures from the roles their pixel shader gives each sampler, found by data-flow analysis of the shader's instructions, and recognize simple texture, tint and vertex-color products, so shader games get textured materials instead of the fixed-function stage state they never set. Specular maps with gloss in alpha are repacked once per texture into the spec/gloss layout by a compute pass, and texture categories can be assigned automatically from the shader.
+- Options: added `rtx.worldSpaceCapture.albedoSamplers`, `materialColorConstants`, `normalSamplers`, `normalOutput`, `smoothNormals`, `normalMapLayout`, `emissiveSamplers`, `emissiveIntensity` (1), `glossSamplers`, `glossInAlpha`, `specularMetalStrength` (0), `captureVertexColor`, `recoverLitMaterials`, `autoCategories` and `autoTagTextures`, off or empty by default. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Lights from D3D9 shaders and baked vertex colors
+Point lights that a vertex or pixel shader computes from uniform light positions, colors and falloff are recovered as Remix lights after their coordinates are checked against the captured world positions. Deferred light volumes can replace the game's lighting passes, a tagged pixel shader's output can become emission, and warm baked vertex lighting can place point lights where the game only baked its torches and lamps.
+- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `worldMatrixRegister`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLightingCapture.md](../documentation/ShaderLightingCapture.md), [ShaderLightingTools.md](../documentation/ShaderLightingTools.md)
+
+### Glow textures for light sources without emissive maps
+D3D9 draws whose color texture is tagged as a glow texture emit that texture's color where its brightest channel is above a threshold, so torches, lava and lamps light the scene while their dark parts stay unlit. A compute pass bakes each tagged texture's masked copy once, optionally normalized by its brightest part, shaped by a curve and weighted toward warm colors.
+- Options: added `rtx.glowTextures` (empty, "Glow Texture" in the texture tagging menu), `rtx.glow.threshold` (0.6), `softness` (0.15), `intensity` (1), `normalize` (off), `exponent` (0, off) and `warmth` (0, off). They do nothing until a texture is tagged. Preset-independent.
+- Commits: the commit that adds this entry.
+
+### Fix: crashes at fullscreen start, window close, query polling and failed swap chain recreation
+- **Window hook.** The hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
+- **Query polling.** Polling a query with `D3DGETDATA_FLUSH` takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
+- **Swap chain recreation.** A swap chain that could not be recreated, as when an overlay such as the Xbox Game Bar holds the game's window, no longer crashes the game with a division by zero at the next present. The presenter clears the failed handle and tries again at the next present.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: bridge DirectInput reads, window procedure lock and output folders
+Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure were read past their buffer) and bounds-check keyboard offsets, and the window procedure no longer takes its map lock twice on one thread.
+- Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and the client hands them to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set. The variables are set in the game's process, so programs the game starts inherit them.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Specular occlusion (Remix API 1.11)
+A path tracer traces the mesh and cannot see the relief a normal map stands for, so rough ground such as wood chips or packed dirt kept reflecting the sky at shallow angles where that relief would block most of it. A host can now give an opaque material an occlusion value with `remixapi_MaterialInfoSpecularOcclusionEXT` (or the USD inputs `specular_occlusion_constant` and `specular_occlusion_strength`), and the runtime multiplies the material's F0 by a cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016) that grows toward grazing angles and on smoother surfaces; the grazing reflectance follows. Every path sees the same reflectance, so RTXDI, ReSTIR GI and the denoiser guides need no change. The occluded energy is lost. Lagarde and de Rousiers 2014 is selectable as a second estimator. Materials without an occlusion value, and the option off, render as before, and changing the option at runtime re-translates every draw, so retained API instances pick it up.
+- API: `remixapi_MaterialInfoSpecularOcclusionEXT` (`0x4E561009`, revision 1). No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.specularOcclusion.enable` (default off; while on it forces `rtx.opaqueMaterial.grazingFollowsBaseReflectivity` on, which the menu shows), `rtx.specularOcclusion.strength` (1) and `rtx.specularOcclusion.estimator` (0: cone-cone, 1: Lagarde), under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Specular occlusion (1.11)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Per-material dielectric specular (Remix API 1.10)
+Every non-metal reflected a fixed 4% at normal incidence, while spec/gloss content authors a specular strength and colour per material: strongly painted tiles came out matte, and hair cards with almost no specular took a grey sheen on every layer. A host can now give a material its own dielectric F0 with `remixapi_MaterialInfoDielectricSpecularEXT`, scaled per texel by the specular level of a spec/gloss map. With `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (revision 2) the F0 drives light-source highlights only, and sampled reflections use at most the standard 0.04, for content that draws highlights but no reflections on a material; sampled reflections that ReSTIR GI reuses are evaluated with the full F0. Materials without the struct are unchanged, and their material keys stay the same. The F0 lives in a second extension entry per material (the BSDF entry, `documentation/SurfaceMaterialExtension.md`), so a material with it uses 64 more bytes of GPU material data and one more 16-byte load at material creation; materials without it read nothing more. The clear coat's G-buffer flag moves from bit 3 to bit 5 of the material flags to make room for the highlights-only flag; coated materials render as before.
+- API: `remixapi_MaterialInfoDielectricSpecularEXT` (`0x4E561008`, revision 2), `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`. No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.hostImport.enableMaterialDielectricSpecular` and `rtx.hostImport.enableDielectricSpecularDirectOnly` (both default off), checkboxes under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Dielectric specular (1.10)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Distortion volumes for RemixFX (Remix API 1.9)
+A host can describe screen distortion (a game's refraction and heat-haze shells, which only bend the view behind them and are solid spheres when path traced) as spheres with the new `SetDistortionVolumes`. The runtime hands them to RemixFX effects at binding 17 with their count in the frame data, and each effect decides how they bend the view; nothing is traced.
+- API: `remixapi_DistortionVolume`, `REMIXAPI_MAX_DISTORTION_VOLUMES` (64), `SetDistortionVolumes` appended to `remixapi_Interface` (written for callers of 1.9 or later; not through the bridge).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Distortion volumes"; [RemixFx.md](RemixFx.md#distortion-volumes); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Light gobos on API lights (Remix API 1.8)
+A host can now give an API sphere light a gobo by chaining the new flat struct `remixapi_LightInfoGoboEXT` (`0x4E561007`), which names an API-uploaded texture by its hash, as USD lights do with their `inputs:shaping:gobo:*` attributes. Game lights that carry a gobo texture can project it without a USD mod. `QueryStructSupport` reports it on `CreateLight` and `UpdateLightDefinition`; the 32-bit bridge does not forward it yet. `rtx.apiRecord` records it.
+- API: `remixapi_LightInfoGoboEXT`, `REMIXAPI_LIGHT_GOBO_WRAP_*`. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light gobos (1.8)"; [LightGobos.md](../documentation/LightGobos.md), "Data flow"; [RemixApi-Migration.md](RemixApi-Migration.md).
+
+### Light replacements for API lights; asset keys fall back to the default key
+`light_<key>` prims in mods now replace, tune or turn off lights that a plugin creates through the Remix API, as they already did for D3D9 game lights; API lights never got a replacement lookup, so modders could not touch the lights of API hosts. The key is the light's hash, or the host's `remixapi_AssetKeyEXT` key and aliases when it chains one on `remixapi_LightInfo`; unauthored values come from the API light, every update is merged again, a hot reload updates live lights, and the gobo textures of replacement lights resolve. Keyed meshes and materials now also fall back to their default key (mesh hash, material content hash) after the key and aliases miss, the same order as lights, so existing `mesh_`/`mat_` replacements keep matching when a host starts sending `remixapi_AssetKeyEXT`. Part of API 1.7: `QueryStructSupport` reports `remixapi_AssetKeyEXT` on `CreateLight` and `UpdateLightDefinition`; the bridge does not forward it on lights.
+- Options: none. The existing "Enable Enhanced Lights" (`rtx.enableReplacementLights`) also covers API lights. It applies mod content and costs nothing without mods.
+- Logs: one `[LightReplacement]` line per matched light, and `apiLightsReplacedPerFrame` in `[PerfCpu]`.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light replacements"; [RemixApiChangelog.md](../documentation/RemixApiChangelog.md).
+
+### Remix API 1.7: engine palette lookups, palette bands, brightest-channel alpha and named made albedos
+Plugins that still converted textures on the CPU because the 1.6 material description did not match the engine can now move them to the GPU. `remixapi_MaterialInfoMappingAlbedoEXT` describes a shader's palette lookup (u from one channel, linearized, raised to a gamma, looked up in linear space and shaded by the gray value), makes a palette albedo as up to 64 bands of palette rows stacked along V (so a host can give each particle its own row through its V coordinate), and registers the made albedo under the hash the plugin's converted texture had, so texture lists, replacements and captures keep matching. `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` takes the opacity from the brightest channel, for masks whose background is black in every channel. Materials that give the same made hash share one texture. 1.6 mappings make the same textures under the same keys. A made albedo is an RGBA8 copy, so these cases save the plugin's decode, not memory. Layered materials, planned for 1.7, are deferred to a later version; their sType `0x4E561005` is reserved for them and not read yet.
+- API: `remixapi_MaterialInfoMappingAlbedoEXT` (`0x4E561006`, revision 2 with `paletteBands`, `paletteRowEnd`), `REMIXAPI_MAX_PALETTE_BANDS`, `REMIXAPI_PALETTE_INPUT_*`, `REMIXAPI_PALETTE_FLAG_*`; mapping revision 2. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry, with the `--material-mapping` cubes 3 and 4.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.6, 7.7), [RemixApi.md](RemixApi.md), [RemixApi-Migration.md](RemixApi-Migration.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Remix API 1.6: material descriptions, instance tints and compressed textures as is
+Plugins can describe their materials instead of converting their textures: `remixapi_MaterialInfoMappingEXT` says which channel of which texture feeds each input of an opaque material, with a scale and bias, where the opacity comes from (albedo alpha or luminance, an alpha texture, or none), how the vertex color applies, an albedo tint, floor and palette. Slots the material reads as they are use the texture itself, BC included; the others are made once, when the material is created, by a GPU pass that samples the sources as they are, so nothing is decoded on the CPU and the shared material code of the path tracer is unchanged. `remixapi_InstanceTintEXT` and `REMIXAPI_INSTANCE_UPDATE_TINT` tint an instance through its texture factor, so one material serves every tint. BC1 to BC7 in every variant upload as they are through `TextureInfoHostImportEXT::vkFormat`, which `QueryFormatSupport` reports with `REMIXAPI_FORMAT_USE_TEXTURE`, and the bridge carries the new structs and the texture's `VkFormat` for 1.6 clients. The minor version moves to 1.6 without a new slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.1 to 7.3 and 7.5, Phase 5a), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Remix API 1.5: D3D9 buffers and textures
+Plugins on the D3D9 path can hand the runtime the buffers and textures they created on the game's device instead of copying their contents. `ImportD3D9Buffer` names a vertex or index buffer for the buffer meshes; the mesh calls copy its ranges in the device's command stream order, and MANAGED and SYSTEMMEM buffers upload their dirty range first, as a draw does. `ImportD3D9TextureVNext` copies a D3D9 texture on the GPU into an API texture, under the plugin's hash or, with `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH`, under the hash the D3D9 path gives the image, so replacements and `rtx.conf` texture lists made for the game's own draws name it. The texture import is written fresh, since the game-port line it was to be ported from is not on this branch. `UpdateLight` and runtime-derived D3D9 geometry keys, also planned for this phase, are not part of it (design section 4.11).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4.11, Phase 4), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### The v-next calls through the bridge
+32-bit plugins get the v-next API: for clients that pass version 1.5 or later, the bridge carries `CreateBufferFromData`, `ReleaseBuffer`, `CreateMeshFromBuffers`, `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers`, `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances`, `ImportD3D9Buffer` and `ImportD3D9TextureVNext`. The game's own buffers and textures cross as bridge object ids, so their bytes never cross again; `CreateBufferFromData` sends its bytes once through the data channel, and `BufferWritten` copies a host buffer's range into the shared heap on the calling thread. All calls are asynchronous, apart from a texture import that asks for the runtime's hash. Flat extension structs are forwarded as bytes on the v-next calls, and bone palettes and material overrides on instances. `QueryFormatSupport` answers from a format table shared with the runtime, which now checks its decode against it. Clients before 1.5 keep their null slots and wire format.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 6.3 and 6.6, Phase 4), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.4: scene conventions, instances by id and instance streams
+Plugins can name their instances with their own ids and the engine's object identity, change parts of them in place, declare their conventions once and place many copies from one buffer. `DescribeInstances` creates or replaces retained scene entries by id; with `remixapi_ObjectIdentityEXT`, a new generation of an engine object starts a new instance without history unless it sets `INHERIT_HISTORY`. `UpdateInstances` moves and hides instances in place and rebuilds them from a kept description for material, texture transform, category and stream changes, which keeps their history. `SetSceneConventions` declares the matrix layout, front face, texture origin and, optionally, the world's axes and units; it applies only to content made through the v-next calls, so old-path content, captures and mods keep their meaning. `remixapi_InstanceStreamEXT` reads per-copy placements (matrices or position, rotation and scale) from a host-readable buffer into the existing GPU instancing path. Buffer meshes also get an asset key from their asset name. The `[SceneRetained]` line now counts the instances made and rebuilt in place, which the new testhost cases compare. The slots stay null through the bridge, and the calls are not recorded yet.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.6, 4.7, 4.10 and 5, Phase 3), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Bridge: QueryFormatSupport and light struct discovery
+The bridge client fills the 1.2 `QueryFormatSupport` slot, which answers 0 for every format of a known use because the bridge carries no `CreateMeshFromBuffers`, and `QueryStructSupport` reports the light structs on `UpdateLightDefinition`, which the bridge forwards as it does `CreateLight`. The bridge round-trip test now always covers a skinned surface.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.3: deforming and skinned meshes from buffers
+Buffer meshes can now change and be skinned without leaving the engine's formats: `UpdateMeshFromBuffers` reads a vertex range again from the buffers a mesh was made from (`REMIXAPI_MESH_FLAG_UPDATABLE`), and `REMIXAPI_MESH_FLAG_DEFORMING` has the runtime read it once in each frame that draws it. Both decode on the GPU and refit through the RefreshGeometryEXT path, so instances keep their history and their previous positions. Sources are host memory the plugin keeps writing (`CreateHostBuffer` and `BufferWritten`, which copies the range on the calling thread) and DYNAMIC D3D11 buffers (`REMIXAPI_BUFFER_FLAG_HOST_WRITES`). Blend weights (float, half, UNORM, with the implied-last-weight flag) and blend indices (8-, 16- and 32-bit integers, D3DCOLOR order) are decoded by a new skin mode of the interleave pass into what GPU skinning already reads, and `remixapi_InstanceInfoBonePaletteEXT` takes the bones in the engine's matrix layout and stride. The slots stay null and the palette is dropped through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.4, 4.5 and 4.9, Phase 2), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
+### Remix API 1.2: meshes from buffers
+Plugins can make a mesh from their own vertex and index buffers plus a layout description, instead of converting every vertex to `remixapi_HardcodedVertex` on the CPU. `CreateMeshFromBuffers` copies the ranges the submeshes read on the command stream and decodes them on the GPU (half-float, UNORM/SNORM and packed formats, scale and bias, BGRA swizzle, 16- and 32-bit indices, submesh ranges of shared buffers), and returns an ordinary mesh handle. Buffers come from host memory (`CreateBufferFromData`) or from a registered D3D11 device (`ImportD3D11Buffer`); `QueryFormatSupport` reports the decodable formats. The interleave pass gained an exact-decode branch for this; the D3D9 decode is unchanged. Three new `[SceneInput]` reasons: `bufferRange`, `unknownBuffer` and `format`. The slots stay null through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4, Phase 1), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
+### Remix API 1.1: struct discovery
+The first step of the v-next API ("describe, don't convert", `docs/api-vnext-design.md`). Two interface slots, handed only to callers that pass 1.1, tell a plugin which chained structs each function reads (`QueryStructSupport`) and which ones were skipped (`TakeIgnoredStructs`), in the runtime and through the bridge. A new inline loader retries with `REMIXAPI_VERSION_BASELINE` on 1.0 runtimes, so a 1.1 plugin still loads there with the new slots null. The 1.0 extensions (texture transform, sprite sheet, detail layers, clear coat, second texture coordinates, decal order) are listed as read.
+- Tests: `test_remix_api_discovery` (new), `test_remix_api_version` (1.1 interface size).
+- Docs: [RemixApi.md](RemixApi.md), [api-vnext-design.md](api-vnext-design.md)
+
+### Docs: website and wiki
+A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
+- Options: none.
+- Docs: [contributing-docs.md](../wiki/contributing-docs.md)
+
+### Dead "Highlight Legacy Materials" option removed
+The developer menu's "Highlight Legacy Materials (flash red)" checkbox wrote `rtx.useHighlightLegacyMode`, which nothing in the renderer read, so it had no effect. The option and the checkbox are gone.
+- Options: removed `rtx.useHighlightLegacyMode`. A stale value in a config file is ignored, and the next save of that file drops it.
+
+### Docs: Linux build and support page
+[`documentation/Linux.md`](../documentation/Linux.md) collects what the Linux cross-build is and is not (x64 `d3d9.dll` for Wine/Proton, no bridge), the packages, xwin and Wine setup, the `build-linux.sh` options, running the unit tests under Wine, running games with the build, and the known differences from MSVC builds. The README's Linux section is shortened to a pointer.
+- Options: none.
+- Docs: [Linux.md](../documentation/Linux.md)
+
+### Remix API: every pNext walk stops at 64 structs
+A cyclic pNext chain from an API plugin, such as one through a struct whose stack slot was reused while still linked, hung the runtime or the 32-bit bridge client in an endless walk. Every walk now stops after `remixapi_discovery::kMaxChainLength` (64) structs and logs a warning once per walk: `pnext::find`, the asset key lookup, the host texture import lookup in `CreateTexture`, the API recorder's chain, and the bridge client's material, mesh, instance and light chains.
+- A cut chain counts as not containing the struct. `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for one. The recorder still writes the chain terminator, and the bridge client still sends the closing marker, so recordings and bridge messages stay well-formed.
+- Options: none.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Fix: a fallback FSR that cannot start moves on to XeSS, then TAA-U
+The DLSS fallback picks FSR when its DLLs are found, but whether FSR starts is known only once it has tried to create its context. Where that failed (a GPU or driver that FFX rejects), the frame rendered at the output resolution with no upscaler. The runtime now remembers that it, not the user, picked FSR, and if FSR then cannot start, the upscaler moves on to XeSS, then TAA-U, with one log line. An FSR the user picked stays, with a warning in the log.
+- Options: none.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
+### Build: NUMOS shaders rebuild after any NUMOS shader change
+The `numos_shaders` build step depended only on NUMOS's committed pass table, so after a NUMOS update that changed only `.slang` files an incremental build kept the old SPIR-V. `scripts-common/numos_shaders.py` now writes a depfile listing every file under NUMOS's `shaders/` (and the directories, so added or removed files count), NUMOS's tools, the pass table, the script and slangc, and meson hands it to Ninja.
+
+### Remix API: sky-lit particle materials
+API particles could not take the sky provider's light, because the API always created materials without the sky-lit particle flag. A material that chains `remixapi_MaterialInfoOpaqueSkyLitParticleEXT` with `skyLitParticle` true now carries it, so particles drawn with it are lit by the sky, scaled by `rtx.particles.skyAmbientScale`. It is opt-in per material, so existing API materials keep their hash, and indoor particles stay unlit by the sky. The 32-bit bridge forwards the struct.
+- Options: none. The named export `remixapi_GetSkyLitParticleMaterialVersion` returns 1.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Fix: sky light on particles
+`resolve.slangh` adds the sky provider's light to sky-lit particle materials only under `RESOLVE_SKY_LIT_PARTICLES`, and nothing defined it, so such particles took only the froxel radiance cache and rendered dark against a bright sky. The geometry resolver defines it again.
+- Options: added `rtx.particles.skyAmbientScale` (default 1, the sky's own light; 0 turns it off), in place of a fixed 1.0. Preset-independent: it scales an existing term and costs nothing.
+
+### Sharpening no longer draws a black ring around the sun
+The sharpening pass after DLSS, DLSS Ray Reconstruction, XeSS and TAA-U runs on the linear HDR image before tone mapping. Next to very bright pixels such as the sun, its overshoot went far below zero, which tone mapped to a black ring, and at the sun itself it could overflow the half float target. The pass now sharpens on a reversibly compressed copy of each tap, with the compression knee at the mean brightness of the 3x3 so the strength and edge detection are the same at any exposure. Undershoot is limited to an eighth of the darkest tap and overshoot to a sixteenth of the remaining headroom, NaN and infinite input taps are sanitized, and the result stays finite. HDR values, including the sun's, pass through unclamped. Sharpening of ordinary texture detail is about the same strength as before.
+- Options: none changed (`rtx.sharpening`).
+
+### Anti-culling keeps running with the free camera
+Anti-culling stopped whenever the free camera was on, so everything it kept was dropped and the free camera showed only what the game drew that frame. It now stays on and still judges objects and lights against the game camera's frustum, so the free camera can look at what the game culled. With the free camera off nothing changes.
+- Options: added `rtx.antiCulling.enableWithFreeCamera` (default on, a strict fix: it only acts while the free camera is on).
+- Docs: [anticulling-rewrite.md](anticulling-rewrite.md), [AntiCullingSystem.md](../documentation/AntiCullingSystem.md#free-camera)
+
+### Software OMM: one switch for GPUs without VK_EXT_opacity_micromap
+`rtx.alphaBake.softwareOmmAuto` turns on software opacity micromaps on GPUs without the extension (AMD, Intel) together with the two consumers that reproduce the hardware micromap image and measured neutral on NVIDIA: visibility rays and the primary/PSR resolve skip. It does nothing on GPUs with the extension, so NVIDIA renders as before. The Opacity Micromap menu section is now shown without the extension too, with the switch in it. The gating rules moved into `rtx_software_omm.h` with a unit test (`test_software_omm`). No shader changes.
+- Options: added `rtx.alphaBake.softwareOmmAuto` (default off; preset-independent, since it only acts without the extension and trades no quality).
+- Measured: not on AMD/Intel yet. On NVIDIA the same consumer set under `softwareOmm=2` was scene A +0.08 ms against plain alpha testing (in-run A/B).
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md#gpus-without-vk_ext_opacity_micromap)
+
+### Path Tracing: Performance: denoiser history options and the SHARC deposit limit bias
+Performance mode on the NRD path trails moving shadows and lighting changes, settles too dark where bounce light is rare, and accumulates slowly after disocclusions. Three opt-in options tune the primary NRD instances in performance mode for an in-game A/B, and the SHARC option descriptions now state that the deposit limit pins cells whose bright samples are rarer than one in `maxDepositRatio` deposits near that share of the ceiling, which darkens rooms lit only through a gap. Defaults are unchanged and no shader changed.
+- Options: added `rtx.ptPerformance.denoiserHistoryMs` (0, off), `rtx.ptPerformance.denoiserMinHistoryFrames` (8, applies only with the history cap), `rtx.ptPerformance.denoiserFastHistoryClampSigma` (0, off), `rtx.ptPerformance.denoiserSkipAntiFirefly` (off). Preset-independent until the A/B picks values. Descriptions of `rtx.sharc.maxDepositRatio` and `rtx.sharc.minSampleCount` corrected.
+- Docs: [pt-performance-ghosting.md](pt-performance-ghosting.md), [PtPerformance.md](../documentation/PtPerformance.md)
+
+### SCCR displacement depth matches the other modes
+The same material depth and displacement factors now give the same relief depth in SCCR as in RaymarchPOM and QuadtreePOM: material depth times the world size of one texture repeat. SCCR's world-unit depth rescaled every surface to the depth it would have at `rtx.displacement.referenceWorldUnitsPerUv` (256), so a surface tiled 4 times as densely got relief 4 times as deep as in the other modes, and a stretched one shallower relief. The derivation is in [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes), and `scripts/check_pom_depth_mapping.py` checks it.
+- Options: default flipped `rtx.displacement.enableWorldUnitDepth` → false. Preset-independent: it changes what a depth means, not quality.
+- Migration: content tuned in SCCR mode on the old default looks different on surfaces whose texture density is not 256 world units per repeat. Add `rtx.displacement.enableWorldUnitDepth = True` to the game's `rtx.conf` to keep the old SCCR depths. Shell tracing (`rtx.displacement.shell.enable`) still always uses world-unit depth, so it matches the other modes only at the reference density.
+- No shader change. With the new default, SCCR's depth scale constant is 1.
+- Docs: [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes)
+
+### Subsurface shadow rays can stop at the first hit (A/B switch)
+The three shadow rays of diffusion-profile subsurface scattering searched for the closest hit, although their callers read only occlusion and attenuation; with `rtx.shadowRays.firstHitSubsurface` they stop at the first confirmed opaque hit, which should give the same image for less GPU time on occluded rays. It is a switch for a timing and screenshot A/B, after which the losing behaviour is deleted. From vidrug's pull request "Subsurface shadow rays stop at the first opaque hit".
+- Options: added `rtx.shadowRays.firstHitSubsurface` (default off; dev menu Shadow / Visibility Rays, "Subsurface Shadow Rays Stop at First Hit"). Not set by the graphics presets: it trades no quality, and it is decided by the A/B.
+- Cost while off: kernels without the diffusion-profile path are unchanged; the Full direct kernels read one constant per subsurface shadow ray (+0.04 % SPIR-V, no second traversal).
+- Docs: [SubsurfaceShadowRays.md](../documentation/SubsurfaceShadowRays.md) (with the A/B procedure)
+
+### Fix: decal prims of a D3D9 mesh replacement no longer share draw orders with the next decals
+A D3D9 object whose USD mesh replacement has several decal prims numbered them from the object's decal rank, one step per prim, but the frontend reserved only one rank, so the prims tied with the next decals of the frame; decal prims on an object whose own draw is not a decal took a creation order outside the frame's draw order. The scene now reports the replacement's decal instances to the frontend, which reserves one rank per decal prim in draw order. The replacement itself was already built whole (2026-12-04 entry); this makes its decals stack correctly against the game's.
+- Options: none.
+- Tests: `tests/rtx/unit/test_decal_rank.cpp`.
+- Docs: [MeshReplacementDecals.md](../documentation/MeshReplacementDecals.md)
+
+### Fix: the pipeline cache is rewritten only when it can have changed
+The background save ran whenever pipelines had been created, and a pipeline built from a cache hit counts as created, so every burst of hits rewrote the whole `.remix-pipeline-cache` file (about 158 MB in one D3D9 game, at most once per 30 s) without adding anything to it: about 3 GB of writes in a 47-minute session. The background save and the shutdown save now run only when, since the last save, a pipeline missed the cache or was created without creation feedback, when the last save failed (retried up to three times in a row at the 30 s spacing, and at shutdown), or once to restamp a file another runtime build saved (`rtx.pipelineCache.keepAcrossBuilds`). Until the cache holds data from a file this run loaded or saved, cache hits count as changes too, so a driver that reports hits on a cache that started empty still gets its file written. A cache over `rtx.pipelineCache.maxSizeMB` is still removed on purpose and not retried. The first save that changes the file still runs at once, and the per-burst summary line is unchanged.
+- Options: none.
+- Measured (a D3D9 game, by vidrug, different sessions): before, 14 sessions saved 68 times, 53 of them after bursts of hits only; after, 3 sessions of 19-34 minutes saved once each while 271-485 more pipelines came from the cache.
+- Credit: Anton Putrin (vidrug).
+
+### Fix: opacity micromaps are still baked late in a long session
+The request filter's statistics table lost an entry only when its request passed the filter. A hash whose instances were destroyed first (a batch rebuilt with new geometry, a mesh sent again) stayed for good, and once `rtx.opacityMicromap.buildRequests.maxRequests` entries (5000) had piled up every new request was refused: no micromap was baked for the rest of the session. Entries that no candidate has asked for in 600 traced frames are now dropped, checked every 256 frames. `[OmmChurn]` reports the table's size against its cap, the entries dropped and the requests refused at the cap.
+- Options: none (the `rtx.opacityMicromap.buildRequests.maxRequests` description mentions the purge).
+- Measured (a D3D9 game, by vidrug, before and after in different sessions): with the table full after about 86 minutes in a vegetation exterior, micromap coverage 0 % and 55 ms a frame. With the fix the table peaked at 651 of 5000 entries in a 76-minute session that dropped 5943 stale ones, and coverage averaged 98 %.
+- Credit: Anton Putrin (vidrug).
+
+### Fix: the bridge sends every subsurface material field
+The bridge serialized only the first 7 of the 12 fields of `remixapi_MaterialInfoOpaqueSubsurfaceEXT`, leaving out `subsurfaceDiffusionProfile`, `subsurfaceRadius`, `subsurfaceRadiusScale`, `subsurfaceMaxSampleRadius` and `subsurfaceRadiusTexture`. The server deserializes into an uninitialized struct, so those fields reached the runtime as stack garbage: the garbage `subsurfaceRadiusTexture` was read as a texture path, the CS thread threw ("No mapping for the Unicode character exists in the target multi-byte code page") and the game hung. Any 32-bit API host that chained the extension hit it; upstream dxvk-remix has the same serializer. The bridge now sends all five fields and frees the radius texture path, and the bridge's Remix API round-trip test checks them. Client and server ship as a pair, so the wire format change needs nothing else.
+- Options: none.
+- Credit: Anton Putrin (vidrug).
+
+### VRAM diagnostics: game textures Remix still holds
+The `[VramBudget]` figure "images Remix holds after the game released them" now counts D3D9 textures too; only the D3D11 frontend fed it before, so it read 0 in a D3D9 game. A D3D9 game's log now shows, without a debugger, whether app texture memory grows because Remix keeps game textures after the game released them. Images in flight count for a few frames, so the figure should stay small and flat. The D3D9 frontend also counts the textures the game holds, for the `[VramGrowth]` line.
+- Options: none.
+
+### VRAM diagnostics: a growth line the log's repeat limit does not hide
+`[VramGrowth]` lines in remix-dxvk.log give the driver's device-local usage (VK_EXT_memory_budget) next to the allocator's allocated, dedicated and used bytes, every memory category, how much of the driver's usage lies outside the allocator, the D3D9 textures the game holds, and the images still alive after the game released them, with the change since the last line. A line is written whenever usage or the allocator's used bytes moved by 128 MiB, at most every 5 seconds, and once a minute otherwise. The `[VramBudget]` and `[AccelMem]` lines carry the same figures but fall to one line every 5 minutes after the first minute, so a short session that grew by gigabytes, such as one D3D9 game's 3 GB over 50 pause-menu openings, logged no category figures at all. The line needs `rtx.vramBudget.enable` (on by default) and VK_EXT_memory_budget.
+- Options: none.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md), [RemixApi-Performance.md](RemixApi-Performance.md)
+
+### Remix Logic: global graphs
+`OmniGraph` prims under a mod's `/RootNode/logic` run as global graphs: one instance each while the mod is loaded, instead of one per replaced mesh or light. Hot reload treats `/RootNode/logic` as its own section, so adding, editing and removing a global graph takes effect without touching the rest of the mod. A global graph that targets a prim is refused, and the developer menu lists the instances as `Global: ...`.
+- Options: added `rtx.graph.enableGlobalGraphs` (default off), with the checkbox Run Global Graphs in the Option Layers section.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#global-graphs)
+
+### Remix Logic: graphs write RTX options
+New components Rtx Option Write Bool, Number, Vector2, Vector3, Color3 and Color4 set one RTX option each while their graph runs, with a per-node strength and priority. The values go into in-memory layers named `Remix Logic/Option Writes` that are never saved, and are removed when the node is disabled or its graph is destroyed. Options the catalogue marks `refused` (user settings, `NoSave` options, the deny list) are refused. Graph instances now also run their components' cleanup when all graphs are cleared, which before left option layers referenced and game values set.
+- Options: added `rtx.graph.enableOptionWrites` (default off), with the checkbox Allow Graph Option Writes in the Option Layers section.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#option-writes), [RemixConfig.md](../documentation/RemixConfig.md)
+
+### Remix Logic: graphs write game values
+New components Game Value Write Number, Game Value Write Bool and Game Value Write String, and Game Value Read String. A graph can now drive anything that reads a game value, such as the game grade, the sky conventions and RemixFx parameters bound to a game value, and graphs can share values under `logic.*` keys. Writes happen only when the value changes, and a component removes its key on cleanup unless another writer changed it since.
+- Options: none.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#game-values), the `logic.*` row in [RemixApi.md](RemixApi.md#convention-namespaces)
+
+### Remix Logic: the catalogue
+The runtime writes `remix-logic-catalogue.json`: every graph component, every RTX option with the class of write a graph may make to it, and the game values the runtime reads, so a graph editor can offer options and keys by name instead of free text. The golden copy is `src/ogn/remix-logic-catalogue.json`; `scripts/gen_logic_catalogue.py` regenerates it without a build and `test_graph_documentation` compares it.
+- Options: none. `RTX_GRAPH_WRITE_OGN_SCHEMA=1` also writes the catalogue, to `RTX_GRAPH_CATALOGUE_PATH` (default `rtx-remix/remix-logic-catalogue.json`).
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#the-catalogue)
+
+### Hot reload: a sublayer added or removed rebuilds the whole mod
+A resync of the stage root `/`, which USD reports when a sublayer is added or removed, did not force the full rebuild of meshes, materials and lights that hot reload intends for it, because the root's prim path is empty and never matched. The check now tests the path itself.
+
+### Linux build: the tools from PATH, one shader pass, a checked Wine prefix
+`scripts/build-linux.sh` builds the shaders in their own ninja run first, as `build.ps1` does, so a new or removed shader variant reaches `d3d9.dll` in one build, and installs with `--no-rebuild`, so the always-stale shader step no longer runs a second time during install. The wrappers in `scripts-common/xwin` run the first `clang-cl`, `lld-link` and `llvm-rc` on `PATH` instead of `/usr/bin`, so a toolchain elsewhere (for example `/usr/lib/llvm-19/bin` on `PATH`) works. Creating the Wine prefix checks for `wineboot` and `wineserver` and stops with a message when it fails, instead of exiting silently.
+
+### Tests: Linux fixes
+`test_color_grade` compares the tone curve chart with the shader within a relative 1e-5 instead of exactly (compiler rounding differs by about 3.5e-7; a 0.5 % shoulder change still fails). `test_documentation`, `test_graph_documentation`, `test_remix_categories` and `test_particle_system_schema` find their DLLs themselves when started without arguments (`tests/rtx/unit/test_dll_path.h`). `d3d11-video` includes `<algorithm>`, and the four D3D9 test programs that failed to link with an undefined `___tracy_set_thread_name` get tracy through `util_dep`.
+
+### Remix Logic: the runtime checks that every component is registered
+At startup the runtime compares the component registry with the list in `rtx_component_list.h` and logs an error when components are missing, as in the clang-cl builds that registered none. `test_graph_documentation` checks the same count first, so a broken registry fails with a direct message. `rtx_component_list.h` now holds `kComponentCount`, which must change with the list.
+
+### Linux build: `_MSC_VER` matches the xwin headers
+clang-cl reported `_MSC_VER` 1933 to headers written for the 14.44 toolset that xwin downloads, so any header testing a version between them took the old branch. The cross file and NRD's cross-build now pass `-fms-compatibility-version=19.44`. No code in the tree tests a version in that range; the 14.44 `intrin.h`/`ammintrin.h` now declare the newer SNP intrinsic signatures.
+
+### Linux build: a switch that misses an enum case is an error, as with MSVC
+MSVC builds `libdxvk` with `/we4062`, which clang-cl accepts and ignores, so a switch missing an enum case without a `default` built on Linux and failed on Windows. The clang-cl build now passes `-Werror=switch` there. The current tree has no such switch.
+
+### Linux build: no floating-point contraction, as with MSVC
+The clang-cl cross-build (runtime and NRD) now compiles with `-ffp-contract=off`. clang folded `a*b+c` of constants as one fused multiply-add but computed the same expression at run time as a multiply and an add, so a value could differ by one ulp depending on inlining, and from the MSVC build. This made `test_color_grade` fail on Linux.
+- Options: `build-win64-clang.txt` and `build_nrd.py` pass `/clang:-ffp-contract=off`.
+
+### Remix Logic components register in clang-cl builds
+Builds made with clang-cl (the Linux cross-build) registered no Remix Logic components, so every graph failed to load with unknown node types. Each component's registration is now instantiated explicitly instead of relying on MSVC instantiating unused template members.
+
+## 2026-12-05
+
+### Linux build: job count from available RAM
+`scripts/build-linux.sh` without `-j` picks one ninja job per 1.5 GB of available RAM above 8 GB, at most 16 and the CPU count, instead of one job per CPU. One job per CPU could run a 32-thread machine out of memory beside a game, and the usual manual `-j 8` left half the CPU idle in the C++ step.
+- Options: `build-linux.sh -j` defaults to automatic.
+- Measured (Linux cross-build, 16-core / 32-thread desktop, 60 GB, C++ step only, shaders already built): 183 s at `-j 8`, 121-127 s at `-j 12`. 12 jobs took 6-9 GB of RAM.
+
+## 2026-12-04
+
+### Faster builds: shader cache, one linked shader object, one-pass rebuilds, job counts from the machine
+- **One build, not two.** `build.ps1` builds the `rtx_shaders` target in its own ninja run before the rest, so a shader change reaches `d3d9.dll` in one build instead of two.
+- **Shader cache.** Compiled SPIR-V is kept in `%LOCALAPPDATA%\remix-shader-cache`, keyed on the compile command, the tool binaries and the content of every dependency, much like ccache's direct mode. A clean build dir, a branch switch, a second checkout or a touched but unchanged file restores variants from the cache instead of recompiling them. `compile_shaders.py` prints `shader cache: N restored, M stored`.
+- **One linked shader object.** The SPIR-V is linked into `d3d9.dll` from one generated COFF object, `rtx_shaders_data.obj`, instead of hundreds of MB of `nv-xxd` hex in the headers. A shader header now holds only an `extern` declaration and the size, and is rewritten only when that shader changes. A shader edit therefore recompiles one C++ file, not the files that include 380 MB of hex. The embedded bytes are identical to the `.spv` output.
+- **Job counts follow the machine.** `build.ps1 -Jobs` defaults to one ninja job per 4 GB of RAM, at most 16 and the CPU count, instead of 4. The shader step defaults to one thread per 2 GB of RAM, at most the CPU count. The old cap of 4 dates from the shaders and the C++ building together.
+- **Dev builds.** `build.ps1 -Dev` builds with `-Drelease_build=false` into a separate `_Comp64<Flavor>Dev` dir. It skips the spirv-opt pass list and the second validation, so the shaders are slower on the GPU: use it for iteration, never for performance numbers.
+- **Fix.** `compile_shaders.py` captures tool output through temp files, so a helper process that inherits a tool's stdout can no longer hang the build after the last shader.
+- Options:
+  - `build.ps1`: added `-Dev`; `-Jobs` defaults to 0 (automatic).
+  - `compile_shaders.py`: added `-jobs N` (env `REMIX_SHADER_JOBS`) and `-object <path>`.
+  - Cache env: `REMIX_SHADER_CACHE=0` turns it off, `REMIX_SHADER_CACHE_DIR` moves it, `REMIX_SHADER_CACHE_MAX_GB` caps it (default 8, oldest entries pruned).
+- Measured (Windows, MSVC, `build.ps1`, 16-core laptop with 64 GB):
+
+  | Build | Wall time |
+  |---|---|
+  | Clean, empty shader cache, `-Jobs 4` (old default) | 610 s (shaders 314 s) |
+  | Clean, warm cache, `-Jobs 8` | 185 s |
+  | Clean, warm cache, `-Jobs 12` | 151 s |
+  | Clean, warm cache, `-Jobs 16` | 142 s |
+  | Clean, warm cache, automatic (16 jobs) | 148 s |
+  | No-op, including `meson install` | 21 s |
+
+  No C3859, C1076 or slangc crash at any job count. cl.exe peaked at 8.2 GB in total at 16 jobs. A no-op build on a Linux cross-build went from a full shader rebuild to 2 s, and a shader edit to 9 s.
+
+### NUMOS: cirrus clouds, steadier cloud and haze history, depth-aware haze upsample
+NUMOS moves from 3c82892 to 41842c6 (the pin of RemixProjGroup/dxvk-remix#64). d392bd3 steadies the haze history and lighting and adds a tile depth for a depth-aware upsample of the near-field haze; the runtime now binds that tile depth in the composite, so the upsample runs. 0c58803 steadies the cloud history in motion and on weather jumps and removes the aureole on surfaces. 41842c6 adds cirrus: a thin streaked ice-cloud sheet above the other layers, drawn from a baked tiling map rather than marched, with a 22-degree halo, a faint shadow and sun dimming, a `Cirrus` weather preset appended after the existing ones, and four weather fields (enable, coverage, height, optical depth) that blend between presets like layer 2. Off by default: with it off the pass does not run, and the cloud shadow map's extra layer changes renders by at most 1/255 in about 0.002% of channels.
+- Options: added `rtx.atmosphere.cloudCirrusEnable` (default off), `cloudCirrusBaseHeightMeters` (9500), `cloudCirrusCoverageMean` (0.6), `cloudCirrusOpticalDepth` (0.25), `cloudCirrusStreakDirection` (30), `cloudCirrusWindScale` (2), `cloudCirrusNoiseSeed` (1), `cloudCirrusHaloStrength` (1). Preset-independent: a look, not a quality/cost trade.
+- Commits: the commit that adds this entry.
+
+### Cirrus and cloud screen pass controls in the Sky menu
+The NUMOS cirrus settings get a Cirrus section under the clouds in the Sky menu, and the weather preset editor gets a Cirrus section with the four settings that blend between weathers (enable, coverage, optical depth, height), so a game's weather presets can turn cirrus on per weather. Randomize draws coverage and optical depth (0 to 1.5) and leaves the height alone. The NUMOS cloud settings that came with the cheaper cloud screen pass get their controls under Clouds > Quality & performance: Quarter March Schedule, Skip Empty Pixels, March Ray Budget, Early Exit in Thick Cloud and Lighting LOD by Distance. Controls only; the defaults and the image are unchanged.
+- Options: none added; controls for the `rtx.atmosphere.cloudCirrus*` settings and for `rtx.atmosphere.cloudQuarterMarchSchedule`, `cloudEmptyPixelSkip`, `cloudMarchRayBudgetMillions`, `cloudMarchEarlyExit`, `cloudLightingLodByDistance`.
+- Commits: the commit that adds this entry.
+
+### Live sky settings from the game (`__sky.settings`)
+A game whose weather system computes its look every frame can report the NUMOS settings that follow from it (fog visibility, sunlight) through `SetGameValue("__sky.settings", "key=value;key*=factor;...")` (`*=` multiplies what the presets show, `=base` restores the user's own value over a preset, for preset looks that the game's live values replace). While `rtx.weather.gameSky` is on, they are laid over the weather presets each frame, which then fill in only what the game does not report; previewing or tuning a preset shows the preset alone. The Weather Presets window has the switch and lists the settings the game set.
+- Options: added `rtx.weather.gameSky` (default off). Preset-independent: it chooses where the look comes from, not a quality level.
+- Commits: the commit that adds this entry.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings)
+
+### Game exposure bias (`__sky.exposureBias`)
+Auto exposure brings every weather to about the same brightness, so an overcast or rainy day a game draws a stop darker than sunshine looked as bright as a clear one (in one D3D11 open-world game: overcast 0.65 and rain 0.58 of the clear frame's brightness in the game, about 1.0 in Remix). A game can now report an exposure bias in stops from its own light level, `SetGameValue("__sky.exposureBias", "-0.7")`, added to `rtx.tonemap.exposureBias` by the tonemappers and pre-exposure while `rtx.weather.gameSky` is on.
+- Options: none new (gated by `rtx.weather.gameSky`).
+- Commits: the commit that adds this entry.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings)
+
+### Grazing reflection follows the material's F0
+Every non-metal reflected its surroundings fully at grazing angles (a Fresnel f90 of 1) whatever its F0, so a dark rough ground seen from standing height took a grey, colourless sky sheen even where the content gives it almost no specular; lowering F0 alone did not remove it. With the option the grazing reflectance is the material's largest F0 channel divided by 0.039 (times opacity), capped at 1: unchanged at the standard 0.04 and above (painted surfaces, tiles, bright metals), proportionally less below, none at zero. Computed from the F0 every path already has, so direct light, sampled reflections, RTXDI, ReSTIR GI and PSR stay consistent; the specular albedo guide for NRD and DLSS-RR follows the same rule. Near-black metals lose part of their grazing reflection. Legacy materials with `rtx.legacyMaterial.specularLevel` below 1 lose grazing reflection in proportion; leave `rtx.legacyMaterial.fresnelGrazing` at 1 with this on.
+- Options: added `rtx.opaqueMaterial.grazingFollowsBaseReflectivity` (default off), a checkbox under Host Integration (API). Preset-independent: it changes the look, not the cost.
+- Commits: the commit that adds this entry.
+
+### Over-driven game effects keep their colour
+A game draws its blended effects (fire, explosions, muzzle flashes, sparks) after its own exposure, so on the physical emissive scale an over-driven coloured effect (an explosion fireball whose palette orange is scaled up 39 times) blew out to white in the tone mapper. With the new option, the brightest channel of a blended surface that emits (every blend type but the multiplicative ones) is capped at a display level for the current exposure and the other channels are scaled with it, so the fireball stays orange; effects below the cap keep their physical emission.
+- Options: added `rtx.hostCalibration.exposureRelativeEmissiveBlends` (default off) and `rtx.hostCalibration.emissiveBlendDisplayLevel` (default 0.5; 1.0 is display white), in the photometer's calibration section. Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+
+### Alpha-blended particles glow only where they are opaque
+A particle with standard (or reverse) alpha blending and emission glowed over its whole card, transparent texels included, because the particle opacity approximation added the emission in full, so flaming debris showed as glowing rectangles. The game adds source x alpha, and with the new option the approximation does too. Surfaces that are hit stochastically already weight their emission by the hit chance and are unchanged.
+- Options: added `rtx.emissiveFollowsAlphaBlend` (default off), a checkbox in the photometer's calibration section. Preset-independent.
+- Commits: the commit that adds this entry.
+
+### Lightning strikes from the game
+A game can now trigger the sky's lightning: each new `__sky.lightningStrike` game value is one strike, optionally at a render-space position, and `__sky.lightningFromGame = 1` stops the random automatic strikes. Before, the clouds flashed at random times of their own, never with the game's own lightning. NUMOS already took a strike per frame (`FrameInputs::lightningStrike`), but the runtime set it only from the Test Strike button. Game strikes and their flashes are logged, and the first game strike counts.
+- Options: none (game values).
+- Commits: the commit that adds this entry.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md#lightning-from-the-game-__sky)
+
+### RemixFx parameters follow game values
+A RemixFx effect can now bind a parameter to a game value: `param.<id>.gameValue = <key>` in the effect file, and while a plugin sets that key with `SetGameValue`, its value replaces the parameter (clamped to the declared range; the panel shows it greyed out). Post effects had no input from the game, so a game's own screen effects (an explosion's flash and radial blur, damage blur and tint) could only be tuned by hand. The game specifics stay in the effect file and the plugin; the runtime only reads the key the file names. The log names each effect switch, each parameter that starts following its game value, and, once, why an enabled effect does not run (post effects off, no passes).
+- Options: none (an effect-file directive).
+- Commits: the commit that adds this entry.
+- Docs: [RemixFx.md](RemixFx.md#binding-a-parameter-to-a-game-value)
+
+### A game's grade on top of the color grade
+A game integration can hand its own color grading (a weather's or a location's look) to the tone mapper's grade through the `__grade.saturation`, `__grade.contrast`, `__grade.brightness` and `__grade.tint` game values, applied on top of whatever grade shows, every frame. `SetColorGrade` replaces the grade, which would override the user's preset; the game grade combines with it.
+- Options: added `rtx.tonemap.gameGrade` (default off), a checkbox next to the grade preset. Preset-independent: it changes the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixGradeAPI.md](../documentation/RemixGradeAPI.md)
+
+### Game-driven RemixFx effects run on every preset
+The Medium and Low graphics presets turn `rtx.postfx.enable` off, which also skipped every external effect, including effects that stand in for a game's own screen effects (an explosion's flash). With the new option, an enabled effect that follows a game value the game currently sets runs even while post effects are off; the other optional effects still follow `rtx.postfx.enable`.
+- Options: added `rtx.postfx.external.runGameDrivenWithPostFxOff` (default off), a checkbox in External Effect Files. Preset-independent: it is about which effects a game needs, not a quality trade.
+- Commits: the commit that adds this entry.
+- Docs: [RemixFx.md](RemixFx.md#binding-a-parameter-to-a-game-value)
+
+### Frame generation on the D3D11 host path
+DLSS Frame Generation and FSR Frame Generation now work for D3D11 hosts, which presented only through a normal presenter, so selecting frame generation in the menu did nothing there and the status said the D3D11 swap chain cannot present generated frames. The D3D11 swapchain that presents Remix's output switches to the DLSS or FSR frame generation presenter when that type is selected and supported, and back when it is turned off; it presents without V-Sync while frame generation runs, keeps the Reflex present markers on the submission queue as the D3D9 path does, and presents normally if the frame generation presenter fails to start. A frame generation presenter that cannot start or cannot recreate its swap chain reports that error in the frame generation status, and the D3D11 swap chain drains and releases the FSR presenter before it idles the device at shutdown, as the D3D9 one does.
+- Options: none. `rtx.frameGenerationType` now also applies to D3D11 hosts.
+- Commits: the commit that adds this entry.
+
+### DLSS under Proton for games that load our DXGI
+Games that load our `dxgi.dll` (D3D11 games through the D3D11/DXGI forwarders) had no DLSS or Ray Reconstruction under Proton: Proton's NVAPI (DXVK-NVAPI) needs DXVK 2.1's `IDXGIVkInteropFactory` to find the Vulkan instance, our DXGI factory lacked it, `NvAPI_Initialize` failed, and NGX reported `NVSDK_NGX_Result_FAIL_PlatformError`, so the upscaler fell back to FSR. The factory now answers that interface with the runtime's Vulkan instance. Windows is unaffected (its NVAPI never asks for it).
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### The NvAPI workaround is logged once
+`DXGI: NvAPI workaround enabled, reporting AMD GPU` was logged on every adapter description query. Games that query every frame filled the log with it: 84,615 of about 89,000 lines in one 12-minute log. It is now logged once per process.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Linux cross-build with clang-cl
+The x64 runtime builds on Linux with clang-cl, lld-link and the Microsoft CRT and Windows SDK files from xwin, so a Linux machine can produce the `d3d9.dll` and `_output/` folder a Proton install uses. Wine runs the Windows-only shader tools, and NRD.dll is cross-built with the same wrappers. `scripts/build-linux.sh` is the entry point, and the README has the setup steps. Thanks to CR (sambow23) for the original pull request.
+- Options: none. A Linux build uses the new `build-win64-clang.txt` cross file.
+- Commits: the commit that adds this entry (CR's "Add native Linux clang-cl build support" plus the follow-ups that cover dev's build steps and keep MSVC behavior).
+
+### First hit Auto traces on NVIDIA GPUs without measuring
+Auto no longer runs its raster measuring windows on NVIDIA GPUs, where it already started on Trace and Trace measured cheaper. One user's GPU hung inside the raster first hit draw at the start of a 5-minute re-measurement (device lost, VK_EXT_device_fault instruction pointer fault). The raster path still runs when `rtx.ptPerformance.firstHit` is set to Raster, and other vendors still measure.
+- Options: the meaning of `rtx.ptPerformance.firstHit = 2` (Auto) changes on NVIDIA GPUs; no option added or flipped.
+- Commits: the commit that adds this entry.
+
+### Fix: the raster first hit's shaders are part of the prewarm
+With Path Tracing: Performance and First Hit on Auto, NVIDIA GPUs prewarmed only the traced path, so the first frame of Auto's raster measurement waited for a shader compile (7.3 s in one session). The startup prewarm now covers the visibility buffer kernels whenever First Hit can pick raster.
+- Options: none. Preset-independent: it follows the mode the presets already set.
+- Commits: the commit that adds this entry.
+
+### Fix: game render targets stayed in VRAM after every pause-menu opening
+The D3D9 frontend's queue of draw-call states kept a full copy of each draw it passed on, because `DrawCallState` has copy operations and no move operations, so `std::move` out of the ring copied. Each slot held its draw's textures and buffers until the ring of 6144 slots wrapped around to it, which takes thousands of frames when an API host sends most draws through the Remix API. The game's screen-sized and half-sized menu render targets that a draw had sampled (16 MiB and 4 MiB each at 2560x1600, 63 MiB at 7680x2160) therefore stayed alive after the game released them, one set per pause-menu opening. The queue's consumer now clears the slot it pops.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: ray reconstruction gets the bias-current-color mask
+DLSS ray reconstruction was never given the bias-current-color mask, so its Anti-Ghost toggle (on by default) and NUMOS's sky-layer share had no effect with ray reconstruction, and emissive blended surfaces that change in place, such as an in-world UI screen, a menu cursor or a flickering sprite, left trails. Ray reconstruction now takes the mask whenever DLSS already would: with Anti-Ghost on, or while NUMOS writes the mask.
+- Options: none. The ray reconstruction Anti-Ghost toggle in the developer menu now applies.
+- Commits: the commit that adds this entry.
+
+### Fix: emissive surfaces fade in volumetric fog
+The composite multiplies a surface's lit radiance by the volumetric fog's transmittance, but a surface's own emission reaches the composite in the shared radiance, which it adds unfogged, so glowing signs and lamps shone through `rtx.volumetrics` fog at full strength. The primary G-buffer pass now fogs the emission of the surface a camera ray hits by the volumetric transmittance up to it, as it already did for particles in front of the surface. NUMOS haze and the depth-based fallback fog already covered emission, so neither changes.
+- Options: added `rtx.volumetrics.emissionIgnoresFog` (default off), the earlier behavior, under Volumetrics, Show Advanced Material Options. The presets do not set it: it is a correctness fix with no cost.
+- Commits: the commit that adds this entry.
+
+### Post-processing: bloom follows depth of field and motion blur
+The default stack order is now Depth of Field, Motion Blur, Bloom, then tonemapping, the order of common engines. Bloom ran first, so the two lens blurs blurred its halos a second time and spread them by the depth and motion of whatever lay under each halo. Bloom still runs in linear HDR on the upscaled image, before tonemapping and after the exposure meter. It does not depend on exposure, because it blends the image towards its own blur without a threshold.
+- Options: default changed `rtx.postfx.stackOrder` → `depth_of_field,motion_blur,bloom,tonemapping,ntsc_vhs,lens_effects,srgb_dither`. A saved order keeps its own sequence, and Reset to Default Order in the stack panel applies the new one. The presets do not set it.
+- Docs: [PostProcessingStack.md](PostProcessingStack.md)
+- Commits: the commit that adds this entry.
+
+### Fix: merged BLASes that cached buckets use stay in the pool
+Frames without ray tracing, such as menus, aged the merged BLASes out of the pool while cached buckets still traced them. Such a BLAS was not kept alive for frames in flight, so it was freed under the GPU when its bucket changed, which can lose the device. Pool garbage collection and the VRAM trim now leave those BLASes in the pool.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: window glass turned opaque on the Medium and Low presets
+Medium and Low turned stochastic alpha blending off, so alpha-blended surfaces such as window glass resolved as opaque primary hits and hid everything behind them. Every preset now keeps it on, as the other presets and New Vegas RTX already did.
+- Options: default changed `rtx.enableStochasticAlphaBlend` → true on the Medium and Low presets.
+- Commits: the commit that adds this entry.
+
+### Fix: the RTXDI notice names the pinned commit
+ThirdPartyLicenses.txt named an older RTXDI commit after the submodule moved to c04c1de. The SDK's LICENSE.txt is the same at both commits.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: mesh replacement lights on GPU-instanced draws light every placement
+When an API host GPU-instances a draw (one draw, many placements) and a mod's mesh replacement for it carries lights, only the first placement got the lights. Each placement now gets its own lights. A placement keeps its light while it stays put or moves, so lights do not flicker when the host's list changes, and an unchanged list costs nothing per frame. The anti-culling light bounds cover all lit placements. Past the cap, the placements nearest the camera are lit.
+- Options: added `rtx.maxReplacementLightsPerInstancedDraw` (default 256, 0 = no limit).
+- Commits: the commit that adds this entry.
+
+### Animated water no longer renders black facing the camera
+Blending the two animated water normal samples could tilt the normal below the surface, so every translucent lobe rejected the ray and the pixel was black; the dark water then drove auto exposure up. The blend is now kept in the upper hemisphere (translucent and layered opaque water), and a translucent shading normal facing away from the viewer falls back to the geometry normal.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### The problem notice names the one file to upload
+The game integration can name the one file to attach to a bug report, such as a zip of the previous session's logs. The problem notice then shows "Upload this file: <path>" in place of the log and crash dump folders, and the problem section of the user menu gets "Show File to Upload", which opens Explorer with the file selected, and a Copy Path button.
+- Options: added `rtx.faultNotice.uploadFile` (default empty, not saved, set by the game integration through SetConfigVariable; no menu control). Preset-independent: it is a diagnostic path, not a quality setting.
+- Commits: the commit that adds this entry.
+
+### The user menu's problem section is short and plain
+The Problems and Logs sections of the user menu General tab are now one Help section. With no problem it is a Report a problem button (opens the newest report file's folder with the file selected, or the log folder when the game integration names no report file) and, when `rtx.faultNotice.supportUrl` is set, a Get Help button. After a crash in the previous session it says in one sentence what happened, then which file to send, with Show file, Get Help and one Dismiss. Exception details, the log and crash dump folders and the virtual file system note moved into a Details section that is closed by default. A dismissal now belongs to that crash's report, so a later crash shows again. The on-screen toast shows only the short sentences. The problem list accepts an optional third field, `id|text|details`.
+- Options: added `rtx.faultNotice.supportChannel` (default empty, set by the game integration); removed `rtx.faultNotice.supportText`. Both only change menu text, so the graphics presets do not set them.
+- Commits: the commit that adds this entry.
+
+### Startup log: the effective option values cut long values
+The effective RtxOption dump at startup wrote long values, such as a texture hash list of 147 KB, in full. It now writes the first 160 characters and the entry count, as the merged config dump already does; rtx.conf keeps them in full.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### DLSS render size line and override warning
+When DLSS or DLSS-RR picks a quality profile, the log names the render size NGX returned and the range it allows. A size far above the profile's usual scale gets a warning naming a driver-level DLSS override, which renders at native resolution whatever the Remix menu says.
+- Logs: `[DLSS] <upscaler> <profile> for WxH: NGX render size WxH (allowed WxH to WxH)`, a warning when overridden.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### V-Sync choice is saved
+The "Enable V-Sync" checkbox was never saved, so every launch fell back to the game's own V-Sync setting, which caps 60 Hz screens at 60, 30 or 20 fps. The choice is now saved with the other user settings and wins over the game's setting. Frame generation still runs with V-Sync off and leaves the saved choice unchanged. The 60 s `[Session]` status line also names the V-Sync state.
+- Options: `rtx.enableVsync` is now saved (user setting; not part of the presets).
+- Commits: the commit that adds this entry.
+
+### Fix: a pipeline cache from another runtime build is discarded, and a crash while using it drops it
+A new runtime build loaded the 140 MB `.remix-pipeline-cache` the previous build had saved, and the driver's shader compiler then crashed at startup on two G-buffer pipelines; the same SPIR-V compiled cleanly with the cache moved aside. The file was checked against the GPU and driver only. Its header now also holds the runtime build (version, build tag, and the module's size and write time), and a file from another build is discarded with a `[PipelineCache] discarding the saved pipeline cache (another runtime build: saved by ..., this is ...)` line. Files saved before this change carry no build stamp and are discarded once. While loaded data is in use, `<exe>.remix-pipeline-cache.loading` marks the run; it is removed when the startup prewarm finishes, after a minute without compiles, or when the device is destroyed. A marker that another process left behind means that run ended while it compiled against the cache, so the next start discards the cache instead of loading it again.
+- Cost: every runtime update compiles every Remix pipeline again (minutes on NVIDIA, much longer on some AMD drivers). `rtx.pipelineCache.keepAcrossBuilds` restores the old behavior for players who update often on a stable driver; the load marker still protects them.
+- Options: added `rtx.pipelineCache.keepAcrossBuilds` (default off; Dev Settings checkbox "Keep Compiled Pipelines Across Runtime Updates"). Not part of the graphics presets: it is cache policy, not quality or performance.
+- Commits: the commit that adds this entry.
+
+### Fix: mesh replacements with decals are no longer dropped in D3D9 games
+The scene rejected a whole USD mesh replacement of a D3D9 object when any of its prims was a decal or an emissive blend (`rejected: replacement: unordered`), a leftover from when such objects fell back to the old D3D9 draw path. Since that path is gone, the object and every prim of its replacement disappeared. Those prims are now built with the rest of the replacement: decal prims keep the object's decal order, one step later per decal prim in prim order, and emissive-blend prims get their billboards as on any other object.
+- Options: none.
+- Tests: `tools/remix_replay/d3d9v2_scenarios.sh` gains the scenario `replacement-decal`.
 - Commits: the commit that adds this entry.
 
 ## 2026-11-22

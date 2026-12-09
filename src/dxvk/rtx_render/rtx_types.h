@@ -244,6 +244,30 @@ struct ReplacementInstance {
   AxisAlignedBoundingBox lightBoundingBox;
   Matrix4 objectToWorld;
 
+  // The lights of a mesh replacement whose draw the host GPU-instances, one per light prim and lit placement
+  // (see SceneManager::processPlacementLights). prims[prim] links the first light of each light prim.
+  struct PlacementLight {
+    RtLight* light = nullptr;
+    uint32_t prim = 0;
+    // A hash of the light prim and the placement's translation. It keeps a light on a placement that stays put.
+    uint64_t key = 0;
+  };
+  std::vector<PlacementLight> placementLights;
+  // The inputs the placement lights were last placed from.
+  std::shared_ptr<const std::vector<Matrix4>> placementLightSource;
+  Matrix4 placementLightObjectToWorld;
+  uint32_t placementLightCap = 0;
+  // Set when the cap left placements without lights. The lit placements are then chosen again once
+  // the camera is further than placementLightReselectDistance from placementLightCameraPos.
+  bool placementLightsCapped = false;
+  Vector3 placementLightCameraPos = Vector3(0.f);
+  float placementLightReselectDistance = 0.f;
+  // The placement lights' bounds in the space of objectToWorld. They replace lightBoundingBox while valid.
+  AxisAlignedBoundingBox placementLightBoundingBox;
+
+  // Unlinks every placement light, marks it for garbage collection and resets the placement state.
+  void releasePlacementLights();
+
   // Cached copies of the texture-coordinate projection fields from the last
   // submission's LookupKey. Compared against the current key in computeDirtyFlags
   // so that view-dependent texgen (terrain baker, free-camera) and any other

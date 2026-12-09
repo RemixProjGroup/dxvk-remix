@@ -34,6 +34,12 @@ namespace dxvk {
 
 // Each lookup asks the winner of a clash on the hash first, then walks the mods from the highest
 // precedence down. See documentation/RemixModOrder.md, "Precedence".
+void AssetReplacer::getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>& out) {
+  for (const auto& mod : m_modManager.mods()) {
+    mod->replacements().appendGlobalGraphs(out);
+  }
+}
+
 std::shared_ptr<const ReplacementBucket> AssetReplacer::getReplacementsForMesh(XXH64_hash_t hash) {
   if (!RtxOptions::getEnableReplacementMeshes())
     return nullptr;
@@ -244,11 +250,11 @@ void AssetReplacer::updateSecretReplacements() {
 
 namespace {
   std::string tostr(const remixapi_MaterialHandle& h) {
-    static_assert(sizeof h == sizeof uint64_t);
+    static_assert(sizeof(h) == sizeof(uint64_t));
     return std::to_string(reinterpret_cast<uint64_t>(h));
   }
   std::string tostr(const remixapi_MeshHandle& h) {
-    static_assert(sizeof h == sizeof uint64_t);
+    static_assert(sizeof(h) == sizeof(uint64_t));
     return std::to_string(reinterpret_cast<uint64_t>(h));
   }
 }
@@ -290,6 +296,23 @@ void AssetReplacer::destroyExternalMaterial(remixapi_MaterialHandle handle) {
   ++m_externalAssetEpoch;
   noteChangedExternalAsset(reinterpret_cast<uint64_t>(handle));
   m_extMaterials.erase(handle);
+  m_extMaterialVertexColors.erase(handle);
+}
+
+void AssetReplacer::setExternalMaterialVertexColor(remixapi_MaterialHandle handle, uint32_t use) {
+  if (use == REMIXAPI_VERTEX_COLOR_IGNORE) {
+    m_extMaterialVertexColors.erase(handle);
+  } else {
+    m_extMaterialVertexColors[handle] = use;
+  }
+}
+
+uint32_t AssetReplacer::externalMaterialVertexColor(remixapi_MaterialHandle handle) const {
+  if (m_extMaterialVertexColors.empty()) {
+    return REMIXAPI_VERTEX_COLOR_IGNORE;
+  }
+  const auto found = m_extMaterialVertexColors.find(handle);
+  return found != m_extMaterialVertexColors.end() ? found->second : REMIXAPI_VERTEX_COLOR_IGNORE;
 }
 
 void AssetReplacer::noteTextureReplaced(const TextureRef& ref) {
@@ -337,6 +360,7 @@ uint32_t AssetReplacer::applyTextureRefreshes() {
       refresh(m.getSubsurfaceSingleScatteringAlbedoTexture());
       refresh(m.getSubsurfaceRadiusTexture());
       refresh(m.getSecondaryTexture());
+      refresh(m.getCoatWeightTexture());
       refresh(m.getLayers().detailNormalTexture);
       refresh(m.getLayers().layerMaskTexture);
       break;
@@ -429,4 +453,3 @@ void AssetReplacer::destroyExternalMesh(remixapi_MeshHandle handle) {
 }
 
 } // namespace dxvk
-

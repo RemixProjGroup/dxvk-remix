@@ -7,6 +7,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 
 #include "numos/renderer.h"
 #include "numos/weather.h"
@@ -20,9 +21,16 @@
 #include "rtx_debug_view.h"
 #include "rtx_light_manager.h"
 #include "rtx_fork_camera_origin.h"
+#include "rtx_fork_game_state.h"
 #include "rtx/pass/common_binding_indices.h"
+#include "rtx/pass/instance_definitions.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
 #include "rtx/pass/raytrace_args.h"
+#include "rtx/pass/numos/haze_shaping_bake_indices.h"
+#include "rtx_shader_manager.h"
+#include "dxvk_scoped_annotation.h"
+
+#include <rtx_shaders/haze_shaping_bake.h>
 #include "../../util/util_env.h"
 #include "../../util/util_global_time.h"
 #include "../../util/log/log.h"
@@ -37,6 +45,24 @@ namespace dxvk {
     // External view indices of NumosGpu.
     constexpr uint32_t kLinearViewZView = 0;
     constexpr uint32_t kBlueNoiseView = 1;
+    constexpr uint32_t kShapingAtlasView = 2;
+
+    // Bakes the gobos of the haze's shaped lights into the light shaping atlas (haze_shaping_bake.comp.slang).
+    class HazeShapingBakeShader : public ManagedShader {
+      SHADER_SOURCE(HazeShapingBakeShader, VK_SHADER_STAGE_COMPUTE_BIT, haze_shaping_bake)
+
+      BINDLESS_ENABLED()
+
+      PUSH_CONSTANTS(HazeShapingBakeArgs)
+
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        STRUCTURED_BUFFER(HAZE_SHAPING_BAKE_BINDING_JOBS)
+        RW_TEXTURE2DARRAY(HAZE_SHAPING_BAKE_BINDING_ATLAS_OUTPUT)
+      END_PARAMETER()
+    };
+
+    PREWARM_SHADER_PIPELINE(HazeShapingBakeShader);
 
     constexpr float kMinDistantHalfAngle = 0.0005f;
 
@@ -80,6 +106,11 @@ namespace dxvk {
     NumosGpu gpu;
     numos::Renderer renderer;
     std::vector<numos::LocalLight> localLights;
+    // The haze's light shaping atlas: this frame's bake jobs, the atlas (all mips) and its top mip for the bake.
+    std::vector<HazeShapingBakeJob> shapingJobs;
+    Resources::Resource shapingAtlas;
+    Rc<DxvkImageView> shapingAtlasTop;
+    Rc<DxvkBuffer> shapingJobBuffer;
     RtLight* lights[numos::kMaxMoons + 2] = {};
 
     // Per pass, whether RtxNumos::pipelineReady found its pipeline compiled. A compiled pipeline stays compiled.
@@ -134,6 +165,10 @@ namespace dxvk {
 
   bool RtxNumos::active() const {
     return RtxOptions::skyMode() == SkyMode::Numos && m_impl->gpu.shadersValid();
+  }
+
+  bool RtxNumos::hazeReplacesVolumetrics() {
+    return RtxOptions::skyMode() == SkyMode::Numos && NumosSettings::resolved().hazeMode != 0;
   }
 
   void RtxNumos::prewarmShaders() {
@@ -239,7 +274,19 @@ namespace dxvk {
 
   void RtxNumos::gatherLocalLights(RtxContext& ctx) {
     m_impl->localLights.clear();
-    for (const RtLight* light : ctx.getSceneManager().getLightManager().getLinearizedLights()) {
+    m_impl->shapingJobs.clear();
+    // Gobo lights that may get a layer of the haze's light shaping atlas: (importance, local light, light buffer index).
+    struct ShapingCandidate {
+      float importance;
+      size_t localLight;
+      uint32_t lightIndex;
+    };
+    std::vector<ShapingCandidate> shapingCandidates;
+    const Vector3 cameraPosition = ctx.getSceneManager().getCamera().getPosition(/*freecam=*/true);
+    // The light buffer holds the lights in this order (LightManager::getLinearizedLights).
+    const std::vector<RtLight*>& sceneLights = ctx.getSceneManager().getLightManager().getLinearizedLights();
+    for (uint32_t lightIndex = 0; lightIndex < sceneLights.size(); ++lightIndex) {
+      const RtLight* light = sceneLights[lightIndex];
       if (light == nullptr || std::find(std::begin(m_impl->lights), std::end(m_impl->lights), light) != std::end(m_impl->lights)) {
         continue;  // NUMOS's own lights (the lightning sphere) are not local lights of the scene
       }
@@ -298,8 +345,71 @@ namespace dxvk {
         l.coneSoftness = shaping->getConeSoftness();
         l.focusExponent = shaping->getFocusExponent();
       }
+      if (l.shaped && light->getType() == RtLightType::Sphere && light->isGoboRendered()) {
+        // Ranked by the light's intensity at the camera: a bright gobo light nearby shows its shafts the most.
+        const Vector3 toCamera = cameraPosition - toRemix(l.position);
+        const float radianceLuminance = 0.2126f * l.radiance.x + 0.7152f * l.radiance.y + 0.0722f * l.radiance.z;
+        const float importance = radianceLuminance * l.radius * l.radius / std::max(dot(toCamera, toCamera), 1e-4f);
+        shapingCandidates.push_back({ importance, m_impl->localLights.size(), lightIndex });
+      }
       m_impl->localLights.push_back(l);
     }
+
+    // The haze's light shaping atlas (only while the v3 haze replaces the volumetrics): the most important gobo
+    // lights get a layer each, the rest light the haze without their gobo.
+    if (!hazeReplacesVolumetrics() || shapingCandidates.empty()) {
+      return;
+    }
+    std::sort(shapingCandidates.begin(), shapingCandidates.end(),
+              [](const ShapingCandidate& a, const ShapingCandidate& b) { return a.importance > b.importance; });
+    const size_t layerCount = std::min<size_t>(shapingCandidates.size(), HAZE_SHAPING_ATLAS_LAYERS);
+    for (size_t layer = 0; layer < layerCount; ++layer) {
+      numos::LocalLight& l = m_impl->localLights[shapingCandidates[layer].localLight];
+      const Vector3 axis = normalize(toRemix(l.shapingDirection));
+      // Any direction perpendicular to the axis: the bake and NUMOS's lookup share it.
+      const Vector3 helper = std::abs(axis.y) < 0.9f ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(1.0f, 0.0f, 0.0f);
+      const Vector3 tangent = normalize(cross(axis, helper));
+      // The layer's edge is the cone, with the clamp NUMOS applies (hazeLightShaping in lib/haze_v3_lights.slangh).
+      const float c = std::clamp(l.cosConeAngle, 1e-3f, 0.9999f);
+      HazeShapingBakeJob job = {};
+      job.tangent = tangent;
+      job.tanHalfAngle = std::sqrt(1.0f - c * c) / c;
+      job.lightIndex = shapingCandidates[layer].lightIndex;
+      l.shapingLayer = static_cast<int32_t>(layer);
+      l.shapingTangent = toNumos(tangent);
+      m_impl->shapingJobs.push_back(job);
+    }
+  }
+
+  void RtxNumos::bakeShapingAtlas(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput) {
+    const uint32_t jobCount = static_cast<uint32_t>(m_impl->shapingJobs.size());
+    if (jobCount == 0 || m_impl->shapingAtlasTop == nullptr) {
+      return;
+    }
+    ScopedGpuProfileZone(&ctx, "Haze Shaping Bake");
+    if (m_impl->shapingJobBuffer == nullptr) {
+      DxvkBufferCreateInfo info;
+      info.size = sizeof(HazeShapingBakeJob) * HAZE_SHAPING_ATLAS_LAYERS;
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      m_impl->shapingJobBuffer = ctx.getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                                               DxvkMemoryStats::Category::RTXBuffer, "NUMOS haze shaping jobs");
+    }
+    ctx.writeToBuffer(m_impl->shapingJobBuffer, 0, sizeof(HazeShapingBakeJob) * jobCount, m_impl->shapingJobs.data());
+
+    ctx.bindCommonRayTracingResources(rtOutput);
+    ctx.bindResourceBuffer(HAZE_SHAPING_BAKE_BINDING_JOBS,
+                           DxvkBufferSlice(m_impl->shapingJobBuffer, 0, m_impl->shapingJobBuffer->info().size));
+    ctx.bindResourceView(HAZE_SHAPING_BAKE_BINDING_ATLAS_OUTPUT, m_impl->shapingAtlasTop, nullptr);
+    HazeShapingBakeArgs args = {};
+    args.size = HAZE_SHAPING_ATLAS_SIZE;
+    args.jobCount = jobCount;
+    ctx.pushConstants(0, sizeof(args), &args);
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, HazeShapingBakeShader::getShader());
+    ctx.dispatch(HAZE_SHAPING_ATLAS_SIZE / 8, HAZE_SHAPING_ATLAS_SIZE / 8, jobCount);
+    // The haze reads the atlas at the mip of its footprint.
+    ctx.generateMipmaps(m_impl->shapingAtlas.view, VK_FILTER_LINEAR);
   }
 
   void RtxNumos::beginFrame(RtxContext& ctx, RaytraceArgs& constants) {
@@ -336,6 +446,8 @@ namespace dxvk {
     numos::Settings settings = ctx.getCommonObjects()->metaNumosWeather().update(NumosSettings::resolved(),
                                                                                  GlobalTime::get().deltaTime());
     holdBackUncompiledPasses(ctx, settings);
+    numos::FrameInputs in;
+    readGameLightning(settings, in);
     m_impl->renderer.setSettings(settings);
 
     Rc<DxvkContext> dxvkCtx = &ctx;
@@ -347,7 +459,6 @@ namespace dxvk {
     const RtCamera& camera = scene.getCamera();
     Resources& resources = ctx.getResourceManager();
 
-    numos::FrameInputs in;
     in.frameIndex = m_frameIndex;
     in.deltaSeconds = GlobalTime::get().deltaTime();
     in.cameraCut = cameraManager.getLastCameraCutFrameId() + 1u >= deviceFrame;
@@ -357,6 +468,12 @@ namespace dxvk {
     in.lastCameraCutFrame = m_lastCameraCutFrame;
     in.worldChanged = worldChangeCount() != m_lastWorldChangeCount;
     m_lastWorldChangeCount = worldChangeCount();
+    // The game's interior flag (docs/RemixSkyAPI.md, "Interiors"): a game plugin may hold the last exterior weather
+    // indoors, so this is what tells NUMOS the sky is gone.
+    {
+      std::string interior;
+      in.interior = fork_game_state::GameStateStore::get().tryGet("__sky.interior", interior) && interior == "1";
+    }
 
     Camera shaderCamera = camera.getShaderConstants(/*freecam=*/true);
     {
@@ -398,14 +515,39 @@ namespace dxvk {
     in.outputHeight = outputExtent.height;
 
     in.opaqueTlas = m_impl->gpu.setExternalAccel(resources.getTLAS(Tlas::Opaque).accelStructure);
+    // Water is a translucent instance in the opaque TLAS, so the ground probes stand on its surface, not the bed.
+    in.groundSurfaceMask = OBJECT_MASK_TRANSLUCENT;
     in.blueNoise = m_impl->gpu.setExternalView(kBlueNoiseView, resources.getBlueNoiseTexture(dxvkCtx));
 
     gatherLocalLights(ctx);
     in.localLights = m_impl->localLights.data();
     in.localLightCount = uint32_t(m_impl->localLights.size());
+    if (!m_impl->shapingJobs.empty()) {
+      if (m_impl->shapingAtlas.image == nullptr) {
+        constexpr uint32_t kMips = 8;  // 128 down to 1
+        static_assert((1u << (kMips - 1)) == HAZE_SHAPING_ATLAS_SIZE, "the atlas's mip chain does not end at 1x1");
+        m_impl->shapingAtlas = Resources::createImageResource(dxvkCtx, "NUMOS haze shaping atlas",
+          VkExtent3D { HAZE_SHAPING_ATLAS_SIZE, HAZE_SHAPING_ATLAS_SIZE, 1 }, VK_FORMAT_R16G16B16A16_SFLOAT,
+          HAZE_SHAPING_ATLAS_LAYERS, VK_IMAGE_TYPE_2D, VK_IMAGE_VIEW_TYPE_2D_ARRAY, 0, VK_IMAGE_USAGE_STORAGE_BIT,
+          VkClearColorValue { { 1.0f, 1.0f, 1.0f, 1.0f } }, kMips);
+        DxvkImageViewCreateInfo top;
+        top.type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        top.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        top.usage = VK_IMAGE_USAGE_STORAGE_BIT;
+        top.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+        top.minLevel = 0;
+        top.numLevels = 1;
+        top.minLayer = 0;
+        top.numLayers = HAZE_SHAPING_ATLAS_LAYERS;
+        m_impl->shapingAtlasTop = ctx.getDevice()->createImageView(m_impl->shapingAtlas.image, top);
+      }
+      in.lightShapingAtlas = m_impl->gpu.setExternalView(kShapingAtlasView, m_impl->shapingAtlas.view);
+      in.lightShapingLayers = uint32_t(m_impl->shapingJobs.size());
+      in.lightShapingSize = HAZE_SHAPING_ATLAS_SIZE;
+    }
     in.hostSkyOverride = scene.getLightManager().getDomeLightArgs().active;
     m_hostSkyOverride = in.hostSkyOverride;
-    in.volumetricsHandoffWorldUnits = RtxGlobalVolumetrics::enable()
+    in.volumetricsHandoffWorldUnits = RtxGlobalVolumetrics::enabledThisFrame()
       ? RtxGlobalVolumetrics::froxelMaxDistanceMeters() * RtxOptions::getMeterToWorldUnitScale() : 0.0f;
     in.hostLocalLightInjection = false;
     in.debugViewActive = ctx.getCommonObjects()->metaDebugView().getDebugViewIndex() != DEBUG_VIEW_DISABLED;
@@ -437,9 +579,54 @@ namespace dxvk {
     }
   }
 
+  // The game-reported lightning convention is described in docs/RemixSkyAPI.md, "Lightning from the game".
+  void RtxNumos::readGameLightning(numos::Settings& settings, numos::FrameInputs& in) {
+    auto& gameState = fork_game_state::GameStateStore::get();
+    std::string fromGame;
+    if (gameState.tryGet("__sky.lightningFromGame", fromGame) && fromGame == "1") {
+      settings.lightningStrikesPerMinute = 0.0f;
+    }
+
+    std::string strike;
+    if (!gameState.tryGet("__sky.lightningStrike", strike) || strike == m_lastGameStrike) {
+      return;
+    }
+    m_lastGameStrike = strike;
+
+    std::istringstream fields(strike);
+    uint64_t count = 0;
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    in.lightningStrike = true;
+    if (fields >> count >> x >> y >> z) {
+      in.lightningStrikeAtPosition = true;
+      in.lightningStrikePosition = numos::Vector3(x, y, z);
+    }
+    static uint32_t s_logged = 0;
+    if (s_logged < 8) {
+      ++s_logged;
+      Logger::info(str::format("[NUMOS] Game lightning strike \"", strike, "\" (lightning ",
+                               settings.lightningEnable ? "on" : "off", ")."));
+    }
+  }
+
   void RtxNumos::syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs) {
     LightManager& lightManager = ctx.getSceneManager().getLightManager();
     const float invScale = 1.0f / (outputs.radianceScale > 0.0f ? outputs.radianceScale : 1.0f);
+
+    // A capped trace of the flashes, to check them against the game's strikes.
+    {
+      static bool s_flashOn = false;
+      static uint32_t s_flashLogs = 0;
+      const numos::EmittedLight& flash = outputs.lights[numos::FrameOutputs::kLightningLight];
+      if (flash.active && !s_flashOn && s_flashLogs < 16) {
+        ++s_flashLogs;
+        Logger::info(str::format("[NUMOS] Lightning flash at (", flash.position.x, ", ", flash.position.y, ", ",
+                                 flash.position.z, ")."));
+      }
+      s_flashOn = flash.active;
+    }
 
     for (uint32_t i = 0; i < std::size(m_impl->lights); ++i) {
       const numos::EmittedLight& emitted = outputs.lights[i];
@@ -485,6 +672,8 @@ namespace dxvk {
       return;
     }
     const numos::GpuHandle linearViewZ = m_impl->gpu.setExternalView(kLinearViewZView, rtOutput.m_primaryLinearViewZ.view);
+    // The gobos of this frame's shaped lights, before the haze reads them.
+    bakeShapingAtlas(ctx, rtOutput);
     m_impl->renderer.dispatchPostDepth(m_impl->gpu, linearViewZ, m_missLinearViewZ);
     m_postDepthDone = true;
     // NUMOS republishes its args after the cloud pass (whether it ran, its history state): the
@@ -560,6 +749,10 @@ namespace dxvk {
     ctx.bindResourceView(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT, view(o ? o->apFarScatter : 0), nullptr);
     ctx.bindResourceView(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT, view(o ? o->apFarTransmittance : 0), nullptr);
     ctx.bindResourceView(COMPOSITE_SKY_AP_FROXEL_AUX_INPUT, view(o ? o->apFroxelAux : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_AP_TILE_DEPTH_INPUT, view(o ? o->apTileDepth : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_REFERENCE_INPUT, view(o ? o->hazeReference : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT, view(o ? o->hazeShapingAtlas : 0), nullptr);
+    ctx.bindResourceSampler(COMPOSITE_SKY_HAZE_SHAPING_SAMPLER, sampler(o ? o->hazeShapingSampler : 0));
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHTS_INPUT, buffer(o ? o->apLights : 0));
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT, buffer(o ? o->apLightClusters : 0));
     ctx.bindResourceSampler(COMPOSITE_SKY_AP_SAMPLER, sampler(o ? o->linearClampSampler : 0));

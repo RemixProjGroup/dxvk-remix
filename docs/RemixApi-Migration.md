@@ -43,17 +43,49 @@ made) with the version the runtime was built with:
 
 The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.
 
-Remix Plus reports API version **1.0.0**. `rebased-9-19` and the first Remix Plus release candidate report
+Remix Plus reports API version **1.12.0**. `rebased-9-19` and the first Remix Plus release candidate report
 `0.1000.1`. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.
 
-| Your header | Remix Plus runtime 1.0.0 | `rebased-9-19` runtime 0.1000.1 |
+| Your header | Remix Plus runtime 1.z | `rebased-9-19` runtime 0.1000.1 |
 | :-- | :-- | :-- |
-| NVIDIA dxvk-remix 0.6.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
-| Other forks, for example 0.1003.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
-| `rebased-9-19` or Remix Plus rc1, 0.1000.x | Accepted | Accepted |
-| Remix Plus 1.0.0 | Accepted | `INCOMPATIBLE_VERSION` |
-| A later Remix Plus 1.y, y > 0 | `INCOMPATIBLE_VERSION` (a runtime 1.z accepts headers 1.0 to 1.z) | `INCOMPATIBLE_VERSION` |
+| NVIDIA dxvk-remix 0.6.x, or another fork such as 0.1003.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
+| `rebased-9-19` or Remix Plus rc1, 0.1000.x | Accepted, 1.0 table | Accepted |
+| Remix Plus 1.0.0 | Accepted, 1.0 table | `INCOMPATIBLE_VERSION` |
+| Remix Plus 1.y, y <= z | Accepted, the 1.y table | `INCOMPATIBLE_VERSION` |
+| Remix Plus 1.y, y > z | `INCOMPATIBLE_VERSION`; retry with a lower minimum (`REMIXAPI_VERSION_BASELINE` for a 1.0 runtime) | `INCOMPATIBLE_VERSION` |
+
+A 1.1 or later runtime writes only the part of `remixapi_Interface` that the caller's version knows, so a caller built
+against an older header never has more written than its struct holds. A plugin built against a newer header that
+should also run on older runtimes loads with `remixapi_lib_loadRemixDllAndInitializeMinVersion` and the oldest version
+it accepts (`REMIXAPI_VERSION_BASELINE` for 1.0): on an older runtime the retry succeeds, and the slots added after
+that runtime's minor stay null. Structs a runtime does not read are reported with revision 0 by `QueryStructSupport`
+(1.1 and later), so a plugin checks each struct it relies on rather than the version number.
+
+What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/RemixApiChangelog.md`):
+
+| Minor | Interface slots appended | Structs and flags |
+| :-- | :-- | :-- |
+| 1.1 | `QueryStructSupport`, `TakeIgnoredStructs` | struct discovery |
+| 1.2 | `QueryFormatSupport` to `CreateMeshFromBuffers` | meshes from buffers |
+| 1.3 | `CreateHostBuffer` to `UpdateMeshFromBuffers` | deforming and skinned meshes |
+| 1.4 | `SetSceneConventions` to `DestroyInstances` | scene conventions, instances by id, instance streams |
+| 1.5 | `ImportD3D9Buffer`, `ImportD3D9TextureVNext` | D3D9 buffers and textures |
+| 1.6 | none | `remixapi_MaterialInfoMappingEXT`, `remixapi_InstanceTintEXT`, compressed texture formats |
+| 1.7 | none | `remixapi_MaterialInfoMappingAlbedoEXT` (palette lookups, palette bands, named made albedos), `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB`; `remixapi_AssetKeyEXT` on lights (light replacements) |
+| 1.8 | none | `remixapi_LightInfoGoboEXT` on sphere lights |
+| 1.9 | `SetDistortionVolumes` | `remixapi_DistortionVolume` |
+| 1.10 | none | `remixapi_MaterialInfoDielectricSpecularEXT` (revision 2: `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`) |
+| 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` |
+| 1.12 | none | `remixapi_MaterialInfoOpenPbrEXT` |
+
+**Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
+albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is
+reserved for that struct and is never given to another one. This runtime does not read it: `QueryStructSupport`
+reports revision 0 for it on every function, and `CreateMaterial` skips a struct with that sType like any unknown
+struct and reports it through `TakeIgnoredStructs`. A plugin built against a development header that declares it
+keeps working, without the layers. If layered materials ship later, check `QueryStructSupport` for the revision
+before relying on them.
 
 The `rebased-9-19` table and structs are the same as 1.0.0's, so a binary built against the 0.1000.x header keeps
 working unrebuilt. Struct fields that are read only from newer callers stay gated on the caller's version: a
@@ -113,6 +145,14 @@ upstream live from `0x4E560000` on, a range upstream does not use, so a future u
 | `REMIXAPI_STRUCT_TYPE_EXTERNAL_FRAME_EXT` | `0x4E560003` |
 | `REMIXAPI_STRUCT_TYPE_COLOR_GRADE_EXT` | `0x4E560004` |
 | `REMIXAPI_STRUCT_TYPE_CONFIG_LAYER_INFO_EXT` | `0x4E560005` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT` | `0x4E560006` |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT` | `0x4E560007` |
+| `REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT` | `0x4E560008` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT` | `0x4E560009` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT` | `0x4E56000A` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT` | `0x4E56000B` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |
 
 The structs added earlier in this line took the next upstream numbers (29 to 33: refresh geometry, spec/gloss,
 albedo tint, material override, texture host import). They keep those values.
@@ -120,6 +160,24 @@ albedo tint, material override, texture host import). They keep those values.
 Fork error codes use the same range. The first one is `REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE` (`0x4E560001`),
 returned by the external frame (section 4.12) when the device cannot export the frame.
 `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` (`0x4E560002`) comes from `remixapi_GetConfigValue` (section 4.14).
+
+The v-next API (1.1 and later, see [RemixApi.md](RemixApi.md) and [api-vnext-design.md](api-vnext-design.md))
+splits the rest of the range. `0x4E560100` to `0x4E560FFF` hold structs that the bridge serializes field by field
+(`MESH_DESC_INFO` `0x4E560101` to `INSTANCE_INFO_BONE_PALETTE_EXT` `0x4E560105`), and `0x4E561000` to `0x4E561FFF`
+hold flat structs, which carry no pointers and cross the bridge as bytes (`OBJECT_IDENTITY_EXT` `0x4E561001` on).
+Its error codes are returned only by the v-next calls: `REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT` (`0x4E560003`),
+`REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` (`0x4E560004`), `REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT` (`0x4E560005`) and
+`REMIXAPI_ERROR_CODE_LIVE_OBJECT` (`0x4E560006`).
+
+### Values that differ from development headers
+
+Some plugins were built against development headers of the 1.x line that were never released. Against this
+runtime, these values differ:
+
+| Item | Development header | This header | What a client must do |
+| :-- | :-- | :-- | :-- |
+| `REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` | `0x4E560002` | `0x4E560004` | Rebuild against this header. `0x4E560002` is `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` (`remixapi_GetConfigValue`). Only the v-next calls with `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` return it. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_LAYERS_EXT` (`0x4E561005`, `remixapi_MaterialInfoLayersEXT`) | declared, revision 1 | not declared; the value is reserved | Nothing. `CreateMaterial` skips the struct and `QueryStructSupport` reports revision 0, so the material renders without its layers. Layered materials are deferred to a later version. |
 
 ### Probing optional named exports
 
@@ -146,8 +204,8 @@ const bool hasMaterialOverride = pfnOverrideVersion != NULL && pfnOverrideVersio
 
 Versioned extensions have a version query: `remixapi_GetSpecGlossMaterialVersion`,
 `remixapi_GetMaterialAlbedoTintVersion`, `remixapi_GetInstanceMaterialOverrideVersion`,
-`remixapi_GetSecondaryTexcoordVersion` and `remixapi_GetClearCoatMaterialVersion`.
-`remixapi_GetSecondaryTexcoordVersion` returns 2, as revision 2 adds the detail layers' vertex weights, and the others
+`remixapi_GetSecondaryTexcoordVersion`, `remixapi_GetClearCoatMaterialVersion` and
+`remixapi_GetSkyLitParticleMaterialVersion`. `remixapi_GetSecondaryTexcoordVersion` returns 2, as revision 2 adds the detail layers' vertex weights, and the others
 return 1. Chain the matching struct only when the query exists and returns a revision you support. A runtime
 without the struct skips it, and the result is then wrong rather than an error: an untinted texture, a spec map read as roughness, or the
 mesh's own material.
@@ -394,6 +452,8 @@ checking their version export:
   roughness encoding and an optional metalness ramp from the specular level.
 - `remixapi_MaterialInfoOpaqueAlbedoTintEXT`: multiplies the albedo texture by `albedoTint`, so one texture serves
   differently tinted materials.
+- `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`: a particle drawn with the material also takes the sky provider's
+  light. Only for particles that see open sky.
 - `remixapi_InstanceInfoMaterialOverrideEXT` (on `remixapi_InstanceInfo`): draws a mesh with another material, so
   you create one mesh per unique geometry. Opaque instances of one mesh share one geometry copy and BLAS across
   materials (`rtx.hostImport.shareGeometryAcrossMaterials`, default on).

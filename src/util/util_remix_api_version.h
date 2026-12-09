@@ -60,14 +60,32 @@ constexpr bool isClientVersionCompatible(uint64_t clientVersion, uint64_t runtim
 constexpr size_t kInterfaceSize1_0 = offsetof(remixapi_Interface, GetGameValue) + sizeof(PFN_remixapi_GetGameValue);
 
 // Returns the size in bytes of the remixapi_Interface prefix that a client of the given version allocates.
-// Every minor version that appends a function pointer adds a branch here.
+// Every minor version that appends a function pointer adds a branch here. A version that appends none gets the
+// interface of the version before it.
 constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(1, 1, 0)) {
     return kInterfaceSize1_0;
   }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 2, 0)) {
+    return offsetof(remixapi_Interface, QueryFormatSupport);
+  }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 3, 0)) {
+    return offsetof(remixapi_Interface, CreateHostBuffer);
+  }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 4, 0)) {
+    return offsetof(remixapi_Interface, SetSceneConventions);
+  }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 5, 0)) {
+    return offsetof(remixapi_Interface, ImportD3D9Buffer);
+  }
+  if (clientVersion < REMIXAPI_VERSION_MAKE(1, 9, 0)) {
+    return offsetof(remixapi_Interface, SetDistortionVolumes);
+  }
   return sizeof(remixapi_Interface);
 }
 
-static_assert(sizeof(remixapi_Interface) == kInterfaceSize1_0, "Add a branch to clientInterfaceSize for the new interface");
+static_assert(offsetof(remixapi_Interface, QueryStructSupport) == kInterfaceSize1_0, "The 1.1 slots follow GetGameValue");
+static_assert(sizeof(remixapi_Interface) == offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+              "Add a branch to clientInterfaceSize for the new interface");
 
 }

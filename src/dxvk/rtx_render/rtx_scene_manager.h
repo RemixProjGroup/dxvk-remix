@@ -189,6 +189,12 @@ struct ExternalDrawState {
   uint64_t retainedHandle = 0;
   bool forceFullUpdate = false;
 
+  // The texture stage state that the current submesh's material set for its vertex color use
+  // (remixapi_MaterialInfoMappingEXT). The next submesh resets it before its own material applies.
+  bool colorStageFromMaterial = false;
+  bool alphaStageFromMaterial = false;
+  bool bakedLightingBeforeMaterial = true;
+
   // Draw-instance identity for ReplacementInstance lookup. Excludes per-frame camera matrices
   // (worldToView / viewToProjection / objectToView) filled in submitExternalDraw after hashing.
   XXH64_hash_t computeExternalDrawIdentityHash() const;
@@ -351,6 +357,14 @@ public:
   // is created. Until then no surface can carry a material thin film / be a portal (the G-buffer slim levels read it).
   bool hasCreatedThinFilmMaterial() const { return m_thinFilmMaterialCreated.load(std::memory_order_relaxed); }
   bool hasCreatedRayPortalMaterial() const { return m_rayPortalMaterialCreated.load(std::memory_order_relaxed); }
+  // Sticky, set once any material with BSDF layers (a clear coat, or OpenPBR inputs the energy-conserving BSDF shades) is
+  // created. Until then no surface has them, so the kernels without the layer code serve (RtFrameFeatures::bsdfLayers).
+  bool hasCreatedBsdfLayersMaterial() const { return m_bsdfLayersMaterialCreated.load(std::memory_order_relaxed); }
+  // Sticky, set once a material whose coat weight varies per pixel (a coat-weight texture or a roughness ramp) or that
+  // has an F82 metal tint is created (both only where the energy-conserving BSDF shades it). From then on the G-buffer
+  // keeps the pixel's coat weight and metalness in the layer images (Resources::RaytracingOutput::m_primaryLayers),
+  // which RtxContext allocates then.
+  bool hasCreatedLayerImageMaterial() const { return m_layerImageMaterialCreated.load(std::memory_order_relaxed); }
   const LightManager& getLightManager() const { return m_lightManager; }
   const GraphManager& getGraphManager() const { return m_graphManager; }
   const RayPortalManager& getRayPortalManager() const { return m_rayPortalManager; }
@@ -679,7 +693,14 @@ private:
 
   // Lights and graph prims for mesh replacements (drawReplacements / dynamic path).
   void processReplacementLights(const SceneDraw* input, const ReplacementBucket* pReplacements, ReplacementInstance* replacementInstance);
+  // The lights of a mesh replacement on a draw the host GPU-instances: one per light prim and placement, up to
+  // rtx.maxReplacementLightsPerInstancedDraw, kept in ReplacementInstance::placementLights.
+  // Returns at once when the placements, the base transform and the cap are unchanged.
+  void processPlacementLights(const SceneDraw& input, const ReplacementBucket& replacements, ReplacementInstance& replacementInstance);
   void processReplacementGraphs(Rc<DxvkContext> ctx, const SceneDraw* input, const ReplacementBucket* pReplacements, ReplacementInstance* replacementInstance);
+  // Keeps one graph instance per global graph (OmniGraph prims under /RootNode/logic of the loaded mods) while
+  // rtx.graph.enableGlobalGraphs is on, and removes the instances of graphs that are gone.
+  void syncGlobalGraphs(Rc<DxvkContext> ctx);
 
   // Preserve path: minimal work to keep replacement meshes, lights, and graphs alive (buffer cache, textures, light touch, bbox).
   // Returns `input` (the draw state to keep reading from).
@@ -721,8 +742,18 @@ private:
   std::atomic<bool> m_thinOpaqueMaterialCreated { false }; // See hasCreatedThinOpaqueMaterial()
   std::atomic<bool> m_thinFilmMaterialCreated { false };   // See hasCreatedThinFilmMaterial()
   std::atomic<bool> m_rayPortalMaterialCreated { false };  // See hasCreatedRayPortalMaterial()
+  std::atomic<bool> m_bsdfLayersMaterialCreated { false }; // See hasCreatedBsdfLayersMaterial()
+  std::atomic<bool> m_layerImageMaterialCreated { false }; // See hasCreatedLayerImageMaterial()
   LightManager m_lightManager;
   GraphManager m_graphManager;
+  // The instances syncGlobalGraphs keeps, and what it last synced against.
+  struct GlobalGraphInstance {
+    std::shared_ptr<RtGraphState> graphState;
+    uint64_t instanceId;
+  };
+  std::vector<GlobalGraphInstance> m_globalGraphInstances;
+  uint64_t m_globalGraphGeneration = ~0ull;
+  bool m_globalGraphsEnabled = false;
   RayPortalManager m_rayPortalManager;
   BindlessResourceManager m_bindlessResourceManager;
   std::unique_ptr<OpacityMicromapManager> m_opacityMicromapManager;

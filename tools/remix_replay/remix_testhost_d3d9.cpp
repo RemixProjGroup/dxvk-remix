@@ -2462,6 +2462,90 @@ namespace {
     std::fputs(text.c_str(), f);
     std::fclose(f);
   }
+
+  // ---- a mesh replacement with decal and emissive-blend prims ------------------------------------------------------
+
+  // The mod replaces the crate with three prims: an opaque green pyramid, a red decal square on the ground to its left
+  // and a yellow emissive-blend quad to its right. The decal and the emissive blend are unordered instances, which the
+  // scene builds as parts of the crate's object with the pyramid. The whole replacement used to be rejected for them
+  // ("replacement: unordered"), which dropped the crate with all three prims.
+  fs::path decalModDir(const fs::path& runtime) {
+    return runtime / "rtx-remix" / "mods" / "testhost_d3d9_decal";
+  }
+
+  void writeDecalMod(const fs::path& runtime) {
+    char hash[32];
+    std::snprintf(hash, sizeof(hash), "%016llX", static_cast<unsigned long long>(crateMeshHash(Tex::Crate)));
+    const std::string looks = "/RootNode/Looks/";
+    const auto material = [](const char* name, const std::string& inputs) {
+      return std::string("        def Material \"") + name + "\"\n        {\n"
+        "            def Shader \"Shader\"\n            {\n"
+        "                uniform token info:implementationSource = \"sourceAsset\"\n"
+        "                uniform asset info:mdl:sourceAsset = @AperturePBR_Opacity.mdl@\n"
+        "                uniform token info:mdl:sourceAsset:subIdentifier = \"AperturePBR_Opacity\"\n" +
+        inputs +
+        "                token outputs:out\n"
+        "            }\n        }\n";
+    };
+    // A mesh prim: its faces, points and normals in the crate's object space, its material and extra attributes.
+    const auto mesh = [&](const char* name, const char* counts, const char* indices, const char* points, const char* normals,
+                          const char* uvs, const char* look, const char* extra) {
+      return std::string("            def Mesh \"") + name + "\" (\n                prepend apiSchemas = [\"MaterialBindingAPI\"]\n"
+        "            )\n            {\n"
+        "                int[] faceVertexCounts = " + counts + "\n"
+        "                int[] faceVertexIndices = " + indices + "\n"
+        "                point3f[] points = " + points + "\n"
+        "                normal3f[] normals = " + normals + " (\n                    interpolation = \"vertex\"\n                )\n"
+        "                texCoord2f[] primvars:st = " + uvs + " (\n                    interpolation = \"vertex\"\n                )\n"
+        "                uniform bool doubleSided = 1\n"
+        "                uniform token subdivisionScheme = \"none\"\n"
+        "                rel material:binding = <" + looks + look + ">\n" + extra +
+        "            }\n";
+    };
+    const std::string text = std::string(
+      "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n\n"
+      "def Xform \"RootNode\"\n{\n    def Scope \"Looks\"\n    {\n") +
+      material("Body", "                color3f inputs:diffuse_color_constant = (0.1, 0.6, 0.1)\n") +
+      material("Decal", "                bool inputs:use_legacy_alpha_state = 0\n"
+                        "                bool inputs:blend_enabled = 1\n"
+                        "                int inputs:blend_type = 0\n"
+                        "                float inputs:opacity_constant = 1\n"
+                        "                color3f inputs:diffuse_color_constant = (0.8, 0.05, 0.05)\n") +
+      // An alpha-emissive blend is as opaque as its albedo's luminance times its alpha, and weighted blended OIT scales
+      // its emission by that opacity, so a black albedo would make the quad invisible.
+      material("Glow", "                bool inputs:use_legacy_alpha_state = 0\n"
+                       "                bool inputs:blend_enabled = 1\n"
+                       "                int inputs:blend_type = 1\n"
+                       "                float inputs:opacity_constant = 0.8\n"
+                       "                color3f inputs:diffuse_color_constant = (1, 0.8, 0.1)\n"
+                       "                bool inputs:enable_emission = 1\n"
+                       "                color3f inputs:emissive_color_constant = (1, 0.8, 0.1)\n"
+                       "                float inputs:emissive_intensity = 4\n") +
+      "    }\n    def Xform \"meshes\"\n    {\n        def Xform \"mesh_" + hash + "\"\n        {\n"
+      "            int preserveOriginalDrawCall = 0\n" +
+      mesh("body", "[3, 3, 3, 3, 3, 3]", "[0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 1, 2, 3, 1, 3, 4]",
+           "[(0, 0.5, 0), (-0.4, -0.5, -0.4), (0.4, -0.5, -0.4), (0.4, -0.5, 0.4), (-0.4, -0.5, 0.4)]",
+           "[(0, 1, 0), (-0.577, -0.577, -0.577), (0.577, -0.577, -0.577), (0.577, -0.577, 0.577), (-0.577, -0.577, 0.577)]",
+           "[(0.5, 1), (0, 0), (1, 0), (1, 1), (0, 1)]", "Body", "") +
+      // 1 cm above the ground (the crate's object origin is 0.5 above it).
+      mesh("decal", "[3, 3]", "[0, 1, 2, 0, 2, 3]",
+           "[(-1.7, -0.49, -0.6), (-0.5, -0.49, -0.6), (-0.5, -0.49, 0.6), (-1.7, -0.49, 0.6)]",
+           "[(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)]",
+           "[(0, 0), (1, 0), (1, 1), (0, 1)]", "Decal", "                bool remix_category:decal_Static = 1\n") +
+      mesh("glow", "[3, 3]", "[0, 1, 2, 0, 2, 3]",
+           "[(0.6, -0.4, 0), (1.4, -0.4, 0), (1.4, 0.4, 0), (0.6, 0.4, 0)]",
+           "[(0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1)]",
+           "[(0, 0), (1, 0), (1, 1), (0, 1)]", "Glow", "") +
+      "        }\n    }\n}\n";
+    std::error_code ec;
+    fs::create_directories(decalModDir(runtime), ec);
+    FILE* f = _wfopen((decalModDir(runtime) / "mod.usda").wstring().c_str(), L"wb");
+    if (f == nullptr) {
+      fail("writing the decal replacement mod", E_FAIL);
+    }
+    std::fputs(text.c_str(), f);
+    std::fclose(f);
+  }
 }
 
 namespace {
@@ -2598,6 +2682,7 @@ int runD3D9Scenario(const std::wstring& name, const fs::path& runtime, HWND hwnd
   // The runtime loads mods when it starts, so the mods are written before the device exists.
   const bool instancer = name == L"instancer";
   const bool replacementReject = name == L"replacement-reject";
+  const bool replacementDecal = name == L"replacement-decal";
   const bool terrainPbr = name == L"terrain-pbr";
   const bool pomSss = name == L"pom-sss";
   if (terrainPbr) {
@@ -2611,6 +2696,9 @@ int runD3D9Scenario(const std::wstring& name, const fs::path& runtime, HWND hwnd
   }
   if (replacementReject) {
     writeLightOnlyMod(runtime);
+  }
+  if (replacementDecal) {
+    writeDecalMod(runtime);
   }
   Host host;
   host.create(runtime, hwnd, width, height);
@@ -2707,6 +2795,9 @@ int runD3D9Scenario(const std::wstring& name, const fs::path& runtime, HWND hwnd
   } else if (replacementReject) {
     // The crate of the tagged scenarios, which the light-only mod replaces.
     rc = runTagged(host, args, Tex::Ground, Tex::Crate);
+  } else if (replacementDecal) {
+    // The crate of the tagged scenarios, which the decal mod replaces.
+    rc = runTagged(host, args, Tex::Ground, Tex::Crate);
   } else {
     std::printf("unknown d3d9 scenario %ls\n", name.c_str());
     return 2;
@@ -2721,6 +2812,10 @@ int runD3D9Scenario(const std::wstring& name, const fs::path& runtime, HWND hwnd
   if (replacementReject) {
     std::error_code ec;
     fs::remove_all(lightOnlyModDir(runtime), ec);
+  }
+  if (replacementDecal) {
+    std::error_code ec;
+    fs::remove_all(decalModDir(runtime), ec);
   }
   if (terrainPbr) {
     std::error_code ec;

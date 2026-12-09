@@ -4,7 +4,7 @@ How to package a Remix mod so that players' mod managers decide what happens whe
 
 ## Steps
 
-1. **Export from the Remix Toolkit** (Mod Packaging). Make sure the mods yours builds on are its dependencies: the Toolkit writes them into `lightspeed_mod_dependencies` in `mod.usda`, and the runtime ranks your mod above them, so your changes win where you override theirs. A dependency may name the other mod's folder, a path to it or to its `mod.usda`, or its `lightspeed_mod_name`.
+1. **Export from your toolkit.** Make sure the mods yours builds on are its dependencies: NVIDIA's Remix Toolkit (Mod Packaging) writes them into `lightspeed_mod_dependencies` in `mod.usda`, and the runtime ranks your mod above them, so your changes win where you override theirs. A dependency may name the other mod's folder, a path to it or to its `mod.usda`, or its `lightspeed_mod_name`.
 2. **Lay out the folder** the way it goes into the game folder:
    ```
    rtx-remix\
