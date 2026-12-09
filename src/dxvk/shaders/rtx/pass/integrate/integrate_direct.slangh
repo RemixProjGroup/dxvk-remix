@@ -29,6 +29,9 @@
 #include "rtx/concept/surface/surface.slangh"
 #include "rtx/concept/surface_material/surface_material.slangh"
 #include "rtx/algorithm/integrator_direct.slangh"
+#if BSDF_FURNACE
+#include "rtx/algorithm/bsdf_furnace.slangh"
+#endif
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
@@ -135,6 +138,12 @@ void integrate_direct_pass(uvec2 threadIndex)
   {
     return;
   }
+
+#if BSDF_FURNACE
+  // The furnace kernel renders only the furnace (documentation/EnergyConservingBsdf.md, "Furnace view").
+  bsdfFurnaceOutputDebugView(pixelCoordinate);
+  return;
+#endif
 
   // Deserialize flags
 

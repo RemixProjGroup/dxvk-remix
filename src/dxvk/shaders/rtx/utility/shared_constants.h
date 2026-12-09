@@ -52,6 +52,9 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // Specular occlusion estimators (OpaqueMaterialArgs::specularOcclusionMode). 0 is off.
 #define SPECULAR_OCCLUSION_ESTIMATOR_CONE 1
 #define SPECULAR_OCCLUSION_ESTIMATOR_LAGARDE 2
+// Energy-conserving opaque BSDF modes (OpaqueMaterialArgs::energyConservingBsdfMode).
+#define ENERGY_CONSERVING_BSDF_MODE_LEGACY 0
+#define ENERGY_CONSERVING_BSDF_MODE_ALL 2
 // bits for flags field in OpaqueSurfaceMaterial
 #define OPAQUE_SURFACE_MATERIAL_FLAG_USE_THIN_FILM_LAYER (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(0))
 #define OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(1))

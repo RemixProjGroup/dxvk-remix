@@ -332,6 +332,9 @@
 #define DEBUG_VIEW_HAZE_ENVELOPE 935
 #define DEBUG_VIEW_HAZE_PROFILE 936
 #define DEBUG_VIEW_HAZE_FULL_IDENTITY 937
+// BSDF furnace (bsdf_furnace.slangh): test opaque materials under a uniform white environment, integrated with the
+// material functions. R = sampled lobes, G = evaluated BSDF over its PDF. Layout in documentation/EnergyConservingBsdf.md.
+#define DEBUG_VIEW_BSDF_FURNACE 917
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,
