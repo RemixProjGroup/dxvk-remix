@@ -1,0 +1,6148 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games">
+      
+      
+      
+        <link rel="canonical" href="https://remixprojgroup.github.io/dxvk-remix/dev/docs/RemixFx/">
+      
+      
+        <link rel="prev" href="../../documentation/FrameRateLimit/">
+      
+      
+        <link rel="next" href="../PostProcessingStack/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>RemixFX effects - Remix Plus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#remixfx-external-post-processing-effects" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            <strong>Development docs:</strong> these describe the dev branch and may include features that are not in a
+    release yet.
+          </div>
+          
+        </aside>
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Remix Plus" class="md-header__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Remix Plus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              RemixFX effects
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixProjGroup/dxvk-remix
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../players/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Players
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../modders/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Modding
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../features/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../api/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Remix API
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../developers/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Developers
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../RtxOptions/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../CHANGELOG/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Remix Plus" class="md-nav__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Remix Plus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixProjGroup/dxvk-remix
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../players/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Players
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Players
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/supported-setups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported games and setups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixModsForPlayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installing Remix mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/alt-x-menu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Alt+X menu
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/presets-and-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Presets and performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/hdr-color-screenshots/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HDR, color and screenshots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/sky-and-weather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky and weather
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/linux-proton/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux and Proton
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/Linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/logs-and-crash-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logs and crash reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../modders/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modding
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modding
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/toolkits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Toolkits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/captures-and-replacements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Captures and replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/MeshReplacementDecals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decals in mesh replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixModOrder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mod order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixModPackaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packaging mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/ClearCoatMaterial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/TextureTransforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture transforms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SecondaryTexcoordLayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secondary texture coordinates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SurfaceMaterialExtension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Material data layout (API)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Lights
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/lights/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../documentation/components/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_9" id="__nav_3_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix Logic
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/remix-logic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixLogic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_10" id="__nav_3_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Game setup
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Game setup
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/texture-categories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture categories
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixConfig/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../D3D9-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D3D9 performance for content
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_11" id="__nav_3_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-processing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/post-processing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixFx-Shader-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX shader guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/weather-presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weather presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../features/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/PtPerformance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path tracing performance mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SharcRadianceCache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SHaRC radiance cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SccrDisplacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SCCR displacement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/OpacityMicromap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Opacity micromaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SubsurfaceShadowRays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subsurface shadow rays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/AntiCullingSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Anti-culling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/TerrainSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/FoliageSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Foliage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (how they work)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/FrameRateLimit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frame rate limit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX effects
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-where-effects-live" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Where effects live
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-directive-syntax" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Directive syntax
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-effect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. effect.*
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-param" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. param.*
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. param.*">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#declaring-a-parameter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declaring a parameter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#annotating-a-parameter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Annotating a parameter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binding-a-parameter-to-a-game-value" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Binding a parameter to a game value
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grouping-with-paramcategory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grouping with param.category
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-values-reach-the-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How values reach the shader
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-texture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. texture.*
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. texture.*">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scratch-and-history-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scratch and history textures
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#file-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File textures
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. pass.*
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-the-shader-abi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The shader ABI
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. The shader ABI">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-header" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The header
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#push-constants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Push constants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sampling-the-one-asymmetry-to-know-before-you-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sampling: the one asymmetry to know before you start
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#declaring-an-effects-own-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declaring an effect's own textures
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scene-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scene inputs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Scene inputs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-render-grid-shows-through" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the render grid shows through
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#frame-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Frame data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#distortion-volumes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Distortion volumes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-historyinvalid-vs-cameracut" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. historyInvalid vs cameraCut
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-hot-reload" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Hot reload
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9. Hot reload">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-survives-a-reload" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What survives a reload
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-does-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What does not
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-errors-you-will-actually-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Errors you will actually hit
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10. Errors you will actually hit">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#manifest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manifest
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bindings-at-load" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bindings, at load
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compiling-and-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compiling and images
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-worked-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Worked examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PostProcessingStack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../NTSC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NTSC/VHS effect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../api/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix API
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix API
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Plus extensions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixApi-Plugin-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RemixApiSurface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated API surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi-Migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrating to the Remix Plus API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-host-path-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host path performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixSkyAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixGradeAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixApiChangelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixSDK/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../developers/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/plugins-and-frontends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins and frontends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/debugging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/upstream-differences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Differences from upstream
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_9" id="__nav_6_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../AGENTS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BRANCHING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/CONTRIBUTING-style-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code style
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing the docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_10" id="__nav_6_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderVariants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader variants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/UnitTest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../frontend-conformance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend conformance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/GpuPrint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU printing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SentryCrashReporting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crash reporting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/BridgeInputNeutralization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bridge input neutralization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_11" id="__nav_6_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upstream
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upstream-sync/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream review log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dxvk-upstream-d3d9-triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DXVK D3D9 triage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RtxOptions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime options
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CREDITS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-where-effects-live" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Where effects live
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-directive-syntax" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Directive syntax
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-effect" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. effect.*
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-param" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. param.*
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. param.*">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#declaring-a-parameter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declaring a parameter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#annotating-a-parameter" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Annotating a parameter
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#binding-a-parameter-to-a-game-value" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Binding a parameter to a game value
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#grouping-with-paramcategory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Grouping with param.category
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#how-values-reach-the-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How values reach the shader
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-texture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. texture.*
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="5. texture.*">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scratch-and-history-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scratch and history textures
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#file-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        File textures
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-pass" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. pass.*
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-the-shader-abi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. The shader ABI
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="7. The shader ABI">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-header" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The header
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#push-constants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Push constants
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#sampling-the-one-asymmetry-to-know-before-you-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sampling: the one asymmetry to know before you start
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#declaring-an-effects-own-textures" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declaring an effect's own textures
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scene-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scene inputs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Scene inputs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-render-grid-shows-through" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the render grid shows through
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#frame-data" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Frame data
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#distortion-volumes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Distortion volumes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-historyinvalid-vs-cameracut" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. historyInvalid vs cameraCut
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-hot-reload" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Hot reload
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="9. Hot reload">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-survives-a-reload" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What survives a reload
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#what-does-not" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What does not
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-errors-you-will-actually-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Errors you will actually hit
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="10. Errors you will actually hit">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#manifest" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Manifest
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bindings-at-load" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bindings, at load
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compiling-and-images" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compiling and images
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#11-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        11. Options
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#12-worked-examples" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        12. Worked examples
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/RemixProjGroup/dxvk-remix/edit/dev/docs/RemixFx.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="remixfx-external-post-processing-effects">RemixFX external post-processing effects<a class="headerlink" href="#remixfx-external-post-processing-effects" title="Permanent link">&para;</a></h1>
+<p>RemixFX is the file-based extension point for the Remix Plus post-processing
+stack. An effect is one <code>.remixfx.slang</code> file: a compute shader with its
+metadata written into <code>//!</code> line comments at the top of the same file. Drop it
+into the search directory and it appears in the post-processing panel as a row
+you can enable, reorder and tune, with no C++ and no Meson change.</p>
+<p>The workflow is ReShade's. The language is not: this is a small Remix-specific
+compute ABI, and an existing ReShade <code>.fx</code> file has to be ported to it. What
+you get in exchange is the renderer's own data - linear depth, motion vectors,
+world normals, albedo, roughness, every current and previous camera matrix -
+which a post-process running on the swapchain cannot see.</p>
+<p>This is written for someone who has written a compute shader before and has
+never seen this format. Every line quoted below is from a working effect in
+<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/examples/remixfx/README.md"><code>examples/remixfx/</code></a>. For a step-by-step
+introduction, from setup to shipping an effect, read the
+<a href="../../documentation/RemixFx-Shader-Guide/">RemixFX shader guide</a> first.</p>
+<hr />
+<h2 id="1-where-effects-live">1. Where effects live<a class="headerlink" href="#1-where-effects-live" title="Permanent link">&para;</a></h2>
+<p>The default search directory is <code>remix-shaders</code> beside the game executable,
+searched <strong>recursively</strong> for files whose name ends in <code>.remixfx.slang</code>. The
+path is <code>rtx.postfx.external.effectSearchPath</code> and is editable in the panel
+under <strong>External Effect Files</strong>. It is created if it does not exist.</p>
+<p>Compilation shells out to <code>slangc.exe</code>, searched for beside the Remix DLL and
+beside the game executable (directly or in a <code>slang/</code> subdirectory), in
+<code>external/slang/</code> under the process's current working directory, and on
+<code>PATH</code>. <code>rtx.postfx.external.slangCompilerPath</code> overrides the search: when it
+is set, only that path is tried, and a relative path resolves from the game
+executable's directory. Each entry point
+is compiled separately - slangc takes one <code>-o</code> per invocation - and each module
+is cached beside the source as:</p>
+<div class="highlight"><pre><span></span><code>&lt;file basename&gt;.remixfx.&lt;entry point&gt;.spv
+</code></pre></div>
+<p><code>sepia.remixfx.slang</code> with the default <code>main</code> entry point therefore caches
+<code>sepia.remixfx.main.spv</code>, and an eight-pass effect caches eight <code>.spv</code> files.
+The name is built from the <strong>file name</strong>, not from <code>effect.id</code>. Shipping those
+files beside the source is how an effect runs on a machine with no compiler. A
+cached module is reused whenever it is at least as new as the source and
+everything the source includes; with no compiler present it is used even when
+it is older, and the pane says so.</p>
+<p>An effect whose shader fails to compile, validate or find its images still
+appears in the list, with the reason in its settings pane, and does not
+dispatch. An effect whose <strong>metadata</strong> fails to parse, or whose <code>effect.id</code>
+duplicates one found earlier, is not listed at all: the error is only in the
+log, and the reload status line counts it as failed.</p>
+<hr />
+<h2 id="2-directive-syntax">2. Directive syntax<a class="headerlink" href="#2-directive-syntax" title="Permanent link">&para;</a></h2>
+<p>Metadata is read straight out of the source text before Slang ever sees it, so
+discovery, the panel and the parameter list keep working even when the shader
+does not compile.</p>
+<div class="highlight"><pre><span></span><code>//! remixfx &lt;dotted.key&gt; = &lt;value&gt;
+</code></pre></div>
+<ul>
+<li>One directive per line. The line must begin with <code>//! remixfx</code> after any
+  leading whitespace; everything else in the file is ignored.</li>
+<li>A file with <strong>no</strong> directive at all is not an effect: it fails with
+  <code>no '//! remixfx' metadata directives found</code>.</li>
+<li><strong>Everything after the first <code>=</code> is the value, verbatim.</strong> A label or tooltip
+  may contain <code>=</code>, <code>,</code>, <code>[</code>, <code>]</code> and quotes with no escaping, because structure
+  never lives inside text a human wrote.</li>
+<li>Structured values are <strong>whitespace-separated tokens</strong>. Commas are never
+  structure anywhere in this format; a comma in a value is just a comma.</li>
+<li>Keywords and field names are case-insensitive. Ids and free text are not.</li>
+<li>An unknown key is recorded as a warning and the effect still loads, so a file
+  authored against a newer runtime keeps working on an older one. Warnings
+  appear in the effect's settings pane and in the log.</li>
+<li>An annotation of something that was never declared - <code>param.typo.label</code>,
+  <code>texture.typo.srgb</code> - is a hard <strong>error</strong>, not a warning. It is almost always
+  a misspelling in one of two ids, and dropping it silently would leave you
+  staring at an unlabelled widget wondering why.</li>
+</ul>
+<p>Errors name the line they came from: <code>line 12: parameter requires a
+[min..max] range</code>.</p>
+<hr />
+<h2 id="3-effect">3. <code>effect.*</code><a class="headerlink" href="#3-effect" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>//! remixfx effect.id      = sepia
+//! remixfx effect.name    = Sepia
+//! remixfx effect.domain  = display
+//! remixfx effect.enabled = false
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Value</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>effect.id</code></td>
+<td>Stable identity. Letters, digits, <code>_</code>, <code>-</code>, <code>.</code></td>
+<td>the file name minus <code>.remixfx.slang</code></td>
+</tr>
+<tr>
+<td><code>effect.name</code></td>
+<td>Display name in the panel. Any text, must not be empty</td>
+<td>the <strong>file name</strong>, title-cased: <code>color_vision_assist.remixfx.slang</code> becomes <code>Color Vision Assist</code>. Declaring <code>effect.id</code> does not change it</td>
+</tr>
+<tr>
+<td><code>effect.domain</code></td>
+<td><code>hdr</code> or <code>display</code></td>
+<td><code>display</code></td>
+</tr>
+<tr>
+<td><code>effect.enabled</code></td>
+<td><code>true</code>/<code>1</code>/<code>yes</code> or <code>false</code>/<code>0</code>/<code>no</code></td>
+<td><code>false</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>effect.id</code> is what the saved stack order and the persisted parameter values
+key off, so renaming it renames the effect: its position and its tuning start
+over. Two files claiming one id is an error for whichever is found second; the
+first wins and the other is logged and dropped.</p>
+<p><code>effect.domain</code> decides where in the stack the effect may sit. <code>hdr</code> runs
+before tone mapping, on scene-referred values where <code>1.0</code> is not a ceiling and
+sunlight can be in the hundreds. <code>display</code> runs after it, on display-referred
+values where <code>0..1</code> is the meaningful range. The panel will not drag an effect
+across the tone mapping boundary, because that is not a reordering - it is a
+different effect.</p>
+<p><code>effect.enabled</code> is only the state the effect is <em>discovered</em> in. Once the user
+has touched the checkbox the answer lives in
+<code>rtx.postfx.external.effectEnabledStates</code> and the directive stops mattering.
+The samples all ship <code>false</code>, so dropping a directory of them in changes
+nothing until you ask it to.</p>
+<hr />
+<h2 id="4-param">4. <code>param.*</code><a class="headerlink" href="#4-param" title="Permanent link">&para;</a></h2>
+<h3 id="declaring-a-parameter">Declaring a parameter<a class="headerlink" href="#declaring-a-parameter" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>//! remixfx param.strength = float 0.75 [0..1] step 0.01
+//! remixfx param.tint     = color3 1.0 0.93 0.72
+//! remixfx param.mode     = int 0 [0..2]
+//! remixfx param.dither   = bool true
+</code></pre></div>
+<p>The value is <code>&lt;type&gt; &lt;default...&gt; [min..max] step &lt;n&gt;</code>. The range and the step
+are recognised <strong>by shape, not by position</strong>, so the two optional clauses may
+appear in either order, and any token that is neither is a default component.</p>
+<table>
+<thead>
+<tr>
+<th>Type</th>
+<th>Components</th>
+<th>Widget</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bool</code></td>
+<td>1</td>
+<td>checkbox</td>
+</tr>
+<tr>
+<td><code>int</code></td>
+<td>1</td>
+<td>drag, or a combo when <code>items</code> is declared</td>
+</tr>
+<tr>
+<td><code>float</code></td>
+<td>1</td>
+<td>drag</td>
+</tr>
+<tr>
+<td><code>float2</code> <code>float3</code> <code>float4</code></td>
+<td>2, 3, 4</td>
+<td>multi-component drag</td>
+</tr>
+<tr>
+<td><code>color3</code> <code>color4</code></td>
+<td>3, 4</td>
+<td>colour picker, HDR and float</td>
+</tr>
+</tbody>
+</table>
+<p>What the parser enforces:</p>
+<ul>
+<li>The number of default components must match the type exactly:
+  <code>type 'float3' needs exactly 3 default component(s), got 2</code>.</li>
+<li><code>[min..max]</code> is <strong>one token with no spaces inside it</strong>. <code>[0 .. 1]</code> is three
+  tokens and is read as three defaults. Declaring two ranges is an error.</li>
+<li>A range is <strong>required</strong> for every type except <code>color3</code>/<code>color4</code>, which
+  default to <code>[0..1]</code> because the picker carries no bounds of its own. Omit one
+  elsewhere and you get <code>parameter requires a [min..max] range</code>: an undeclared
+  range means an unusable drag widget, so it is refused rather than guessed.</li>
+<li><code>step</code> must be followed by a positive number. It defaults to <code>1</code> for <code>bool</code>
+  and <code>int</code> and <code>0.01</code> for everything else.</li>
+<li>An <code>int</code> needs whole numbers for its default, minimum and maximum.</li>
+<li>Defaults outside the range are clamped into it rather than rejected.</li>
+<li>A <code>bool</code> accepts a range and a step for symmetry, and ignores both.</li>
+<li>The range applies to every component of a vector parameter.</li>
+</ul>
+<h3 id="annotating-a-parameter">Annotating a parameter<a class="headerlink" href="#annotating-a-parameter" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>//! remixfx param.threshold.label   = Edge Threshold
+//! remixfx param.threshold.tooltip = Below this neighbour difference a pixel counts as flat and is smoothed.
+//! remixfx param.mode.items        = Deutan | Protan | Tritan
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>label</code></td>
+<td>Overrides the title-cased id. Must not be empty</td>
+</tr>
+<tr>
+<td><code>tooltip</code></td>
+<td>Hover text, shown unformatted - a <code>%</code> in it is safe</td>
+</tr>
+<tr>
+<td><code>items</code></td>
+<td>Turns an <code>int</code> into a labelled combo, entries separated by <code>\|</code></td>
+</tr>
+<tr>
+<td><code>gameValue</code></td>
+<td>Binds the parameter to a game value key (section 4, "Binding a parameter to a game value")</td>
+</tr>
+</tbody>
+</table>
+<p><code>items</code> is valid only on an <code>int</code>, requires <code>step 1</code>, and requires exactly one
+entry per representable value - widen the range and forget the list and you get
+<code>items declares 3 entries but the range covers 4 values</code>. The list is indexed
+by the value minus the minimum, so <code>int 3 [0..3]</code> with four items starts on the
+fourth.</p>
+<h3 id="binding-a-parameter-to-a-game-value">Binding a parameter to a game value<a class="headerlink" href="#binding-a-parameter-to-a-game-value" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>//! remixfx param.fade = color4 1 1 1 0
+//! remixfx param.fade.gameValue = __game.fx.fade
+</code></pre></div>
+<p><code>gameValue</code> names a key in the runtime's game-state store, the one an API
+plugin writes with <code>remixapi_SetGameValue</code> (<a href="../RemixApi/">RemixApi.md</a>,
+"Game-state"). While the key is set, its value replaces the parameter for every
+frame the effect runs, and the panel shows the game's value, greyed out, with
+the key under it. While it is not set, or does not parse, the user's value
+applies, so the effect still works without the plugin.</p>
+<p>The value is text: whitespace-separated numbers, one per component, or a single
+number for all of them. <code>"1 1 1 0.4"</code> sets a <code>color4</code>; <code>"0"</code> sets all four
+components of a <code>float4</code>. Each component is clamped to the declared range, and
+<code>int</code> and <code>bool</code> components are rounded as the widgets would round them. A
+value with the wrong number of components, or anything that is not a finite
+number, is ignored for that frame. The key must be one token with no spaces.</p>
+<p>This is how an effect follows the game: the plugin publishes the game's state
+under keys of its own choosing (by convention <code>__&lt;game&gt;.&lt;subsystem&gt;.&lt;name&gt;</code>),
+and the effect file, not the runtime, says which parameter each key drives.
+The user's stored value is never overwritten, so the effect returns to it when
+the plugin stops setting the key.</p>
+<p>Optional post effects normally follow <code>rtx.postfx.enable</code>, which the Medium and
+Low graphics presets turn off. With <code>rtx.postfx.external.runGameDrivenWithPostFxOff</code>
+on, an enabled effect that follows a game value the game currently sets runs
+anyway, so an effect that stands in for a game's own screen effect does not
+depend on the quality preset.</p>
+<h3 id="grouping-with-paramcategory">Grouping with <code>param.category</code><a class="headerlink" href="#grouping-with-paramcategory" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>//! remixfx param.category  = Threshold
+//! remixfx param.threshold = float 1.0 [0..10] step 0.05
+//! remixfx param.knee      = float 0.5 [0..1] step 0.01
+//! remixfx param.category  = Shape
+//! remixfx param.radius    = float 1.0 [0.5..2] step 0.05
+</code></pre></div>
+<p><code>param.category</code> is <strong>sticky</strong>: it applies to every parameter declared after it
+until it is changed. That is why it is a directive rather than a per-parameter
+annotation - repeating a group name on twenty parameters is not grouping. Each
+group becomes a collapsing header, open by default, and declaration order
+survives intact. <code>category</code> is reserved and cannot be a parameter id.</p>
+<h3 id="how-values-reach-the-shader">How values reach the shader<a class="headerlink" href="#how-values-reach-the-shader" title="Permanent link">&para;</a></h3>
+<p>Components are packed densely in declaration order into one flat float stream,
+so a <code>float3</code> may start at any component and straddle a <code>float4</code> row. Index the
+stream, never a row. <code>bloom_pyramid</code> names its offsets rather than recounting
+them at each use:</p>
+<div class="highlight"><pre><span></span><code>//! remixfx param.threshold = float 1.0 [0..10] step 0.05      -&gt; component 0
+//! remixfx param.knee      = float 0.5 [0..1] step 0.01       -&gt; component 1
+//! remixfx param.radius    = float 1.0 [0.5..2] step 0.05     -&gt; component 2
+//! remixfx param.intensity = float 0.08 [0..1] step 0.005     -&gt; component 3
+//! remixfx param.tint      = color3 1 1 1                     -&gt; components 4, 5, 6
+//! remixfx param.clampMax  = float 64.0 [1..1000] step 1      -&gt; component 7
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="k">static</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">kThreshold</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mo">0</span><span class="n">u</span><span class="p">;</span>
+<span class="k">static</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">kKnee</span><span class="w">      </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="n">u</span><span class="p">;</span>
+<span class="k">static</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">kRadius</span><span class="w">    </span><span class="o">=</span><span class="w"> </span><span class="mi">2</span><span class="n">u</span><span class="p">;</span>
+<span class="k">static</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">kIntensity</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">3</span><span class="n">u</span><span class="p">;</span>
+<span class="k">static</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">kTint</span><span class="w">      </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span><span class="n">u</span><span class="p">;</span>
+<span class="k">static</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">kClampMax</span><span class="w">  </span><span class="o">=</span><span class="w"> </span><span class="mi">7</span><span class="n">u</span><span class="p">;</span>
+</code></pre></div>
+<p>An effect may declare <strong>1024 components</strong> in total. Inserting a parameter in
+the middle shifts every offset after it, which is the one thing to watch while
+editing a live effect.</p>
+<p>Parameter ids are C identifiers - no <code>.</code>, and not starting with a digit -
+because they become dotted key prefixes. They are not passed to slangc: values
+arrive at run time through the parameter buffer, and only texture ids become
+<code>-DREMIXFX_TEX_&lt;name&gt;</code> defines.</p>
+<hr />
+<h2 id="5-texture">5. <code>texture.*</code><a class="headerlink" href="#5-texture" title="Permanent link">&para;</a></h2>
+<p>An effect can own textures. There are two kinds, and they are declared
+differently: a file texture's format and extent come out of the image header,
+and letting the manifest state them too would create a second source of truth
+for the decoder to contradict.</p>
+<h3 id="scratch-and-history-textures">Scratch and history textures<a class="headerlink" href="#scratch-and-history-textures" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>//! remixfx texture.bloom1  = rgba16f div 2
+//! remixfx texture.bins    = r32u size 256 1
+//! remixfx texture.history = rgba16f div 2 persist
+//! remixfx texture.accum   = rgba32f div 1 persist
+</code></pre></div>
+<p>The value is <code>&lt;format&gt; div &lt;n&gt; [persist]</code> or <code>&lt;format&gt; size &lt;w&gt; &lt;h&gt; [persist]</code>.
+Exactly one of <code>div</code> and <code>size</code> is required.</p>
+<ul>
+<li><strong><code>div &lt;n&gt;</code></strong> ceil-divides the effect's output extent. The integer divisor is
+  the point: <code>ceil(ceil(w/2)/2)</code> is exactly <code>ceil(w/4)</code>, so a <code>div 32</code> tile
+  grid lands on whole <code>div 2</code> workgroups with no half-texel drift accumulating
+  down a pyramid. A float scale would not compose, and the error shows up as a
+  seam that moves when you resize the window.</li>
+<li><strong><code>size &lt;w&gt; &lt;h&gt;</code></strong> is a literal extent that does not follow the render target.
+  Each side is 1..16384 - the cap is the only thing between a typo and a
+  multi-gigabyte allocation.</li>
+<li><strong><code>persist</code></strong> means the contents are meaningful across frames. A persistent
+  texture is kept alive while the effect is switched off and survives a hot
+  reload when its declaration has not changed. Everything else is scratch and
+  is released the moment the effect is disabled: the working set of a
+  gather-style effect is tens of megabytes at 1600p, and the panel reports the
+  figure per effect.</li>
+</ul>
+<p>Formats, all usable as storage images without a feature query on any GPU Remix
+runs on:</p>
+<div class="highlight"><pre><span></span><code>r8    rg8    rgba8
+r16f  rg16f  rgba16f
+r32f  rg32f  rgba32f
+r32u  rg32u  rgba32u
+r11g11b10f
+</code></pre></div>
+<p>Sixteen textures per effect. A texture name must be a C identifier - no <code>.</code> -
+and cannot be <code>output</code>, which is reserved for the effect's own output image.</p>
+<h3 id="file-textures">File textures<a class="headerlink" href="#file-textures" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>//! remixfx texture.lut.file     = luts/neutral.png
+//! remixfx texture.lut.srgb     = false
+//! remixfx texture.lut.repeat   = false
+
+//! remixfx texture.grain.file   = grain/plate.png
+//! remixfx texture.grain.repeat = true
+</code></pre></div>
+<p><code>texture.&lt;name&gt;.file</code> <strong>declares</strong> the texture. There is no accompanying
+<code>texture.&lt;name&gt; = ...</code> line and writing both is an error, in either order. The
+whole value is the path and is not tokenized, so a path containing spaces needs
+no quoting. It must be <strong>relative</strong>, and it resolves against the effect file's
+own directory - the only anchor that survives the effect being copied somewhere
+else. An absolute path is rejected rather than honoured, because it would
+resolve exactly once, on the machine that wrote it.</p>
+<p><code>.png</code>, <code>.jpg</code>/<code>.jpeg</code>, <code>.tga</code> and <code>.bmp</code> are decoded with stb_image, <code>.dds</code>
+with gli, chosen by extension so a mislabelled file names the decoder it was
+handed to. 2D only: no cube maps, arrays or volumes, and only the top mip is
+kept. Up to 256 MiB per file and 1..16384 per side.</p>
+<table>
+<thead>
+<tr>
+<th>Annotation</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>srgb</code></td>
+<td><code>false</code></td>
+<td>Ask for the sRGB-decoding twin of the file's format, so the texture unit converts to linear on sample. Additive: a container that already declares an sRGB format keeps it</td>
+</tr>
+<tr>
+<td><code>repeat</code></td>
+<td><code>false</code></td>
+<td><code>VK_SAMPLER_ADDRESS_MODE_REPEAT</code> instead of clamp-to-edge</td>
+</tr>
+</tbody>
+</table>
+<p>Both default off, and both are worth stating explicitly even when you agree
+with the default, because they are facts about the image rather than about the
+line that reads it:</p>
+<ul>
+<li>A <strong>grain plate</strong> is tiled across a frame far larger than itself, so it has
+  to <code>repeat</code>; clamped, the plate's last row smears down everything below it.
+  Its <code>srgb</code> stays off because noise is signal, not colour - a transfer curve
+  pushes the mean off the middle and squashes the half of the distribution
+  meant to darken the picture.</li>
+<li>A <strong>lookup table</strong> must never wrap: wrapping the strip folds the brightest
+  blue slice back onto the darkest. Its <code>srgb</code> stays off because its texels are
+  output colours that already account for the encoding.</li>
+</ul>
+<p>Getting either wrong still produces a picture, which is exactly why they are
+declared next to the path instead of chosen at the call site.</p>
+<p>A file texture is read-only. Listing one under <code>write</code> is a load error: it
+binds as a sampled image, and the sRGB and block-compressed formats a file may
+legitimately carry cannot be storage images at all.</p>
+<hr />
+<h2 id="6-pass">6. <code>pass.*</code><a class="headerlink" href="#6-pass" title="Permanent link">&para;</a></h2>
+<p>An effect that declares <strong>no</strong> pass is the single-shader case, and the parser
+synthesizes the pass it would have written:</p>
+<div class="highlight"><pre><span></span><code>//! remixfx pass.main = entry main over output write output
+</code></pre></div>
+<p>That is why <code>sepia</code> has no <code>pass</code> line and still behaves like every multi-pass
+effect from the runtime's point of view. Declaring any pass opts into the
+explicit form:</p>
+<div class="highlight"><pre><span></span><code>//! remixfx pass.prefilter = entry prefilterMain over bloom1 write bloom1
+//! remixfx pass.down2     = entry down2Main     over bloom2 read bloom1 write bloom2
+//! remixfx pass.composite = entry compositeMain over output read bloom1 write output
+</code></pre></div>
+<p><code>entry &lt;name&gt; [over &lt;texture|output&gt;] [once] [read &lt;t&gt;]... [write &lt;t&gt;]...</code>.
+Clauses are recognised by keyword rather than by position, so group them
+however reads best.</p>
+<table>
+<thead>
+<tr>
+<th>Clause</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>entry &lt;name&gt;</code></td>
+<td>The Slang entry point. Required, exactly one</td>
+</tr>
+<tr>
+<td><code>over &lt;texture&gt;</code></td>
+<td>Whose extent the dispatch covers. Defaults to <code>output</code></td>
+</tr>
+<tr>
+<td><code>once</code></td>
+<td>Dispatch exactly one workgroup. Cannot be combined with <code>over</code></td>
+</tr>
+<tr>
+<td><code>read &lt;t&gt;</code></td>
+<td>Bind <code>t</code> as a sampled input for this pass</td>
+</tr>
+<tr>
+<td><code>write &lt;t&gt;</code></td>
+<td>Bind <code>t</code> as a storage target for this pass</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Passes run in declaration order.</strong></li>
+<li><code>output</code> is the effect's own output image and is always a legal name.</li>
+<li>A pass may name a texture declared further down the file; names are resolved
+  once the whole file has been read, which also means a misspelling reports the
+  pass it appeared in.</li>
+<li>The <strong>workgroup size is read back out of the compiled SPIR-V</strong>, never
+  declared here. Change <code>[numthreads]</code> and the dispatch grid follows. A
+  manifest keyword for it would be a second source of truth, and the two
+  disagreeing produces a wrong image instead of an error.</li>
+<li><code>read</code> and <code>write</code> are not documentation. They drive the descriptor layout,
+  the access flags dxvk builds its barriers from, and the cross-check against
+  the module's own bindings.</li>
+</ul>
+<p>The parser refuses, naming the pass:</p>
+<table>
+<thead>
+<tr>
+<th>Refused</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a pass that writes nothing</td>
+<td>it cannot affect the image, so it is either a forgotten <code>write</code> or dead work paid for every frame</td>
+</tr>
+<tr>
+<td><code>read output</code> <strong>and</strong> <code>write output</code> in one pass</td>
+<td>one image bound twice; sampling it while the same dispatch stores to it reads whatever order the threads happened to run in</td>
+</tr>
+<tr>
+<td><code>read output</code> before any pass has written it</td>
+<td><code>output</code> is the effect's own target, not the image handed to it; the scene colour is already on binding 0 without asking</td>
+</tr>
+<tr>
+<td>a last pass that does not <code>write output</code></td>
+<td>everything downstream reads the output image, so the effect would silently hand on whatever the previous stage wrote</td>
+</tr>
+<tr>
+<td>the same texture twice in one list</td>
+<td>one texture, one descriptor</td>
+</tr>
+<tr>
+<td><code>write</code> on a file texture</td>
+<td>it is the contents of a file</td>
+</tr>
+<tr>
+<td><code>once</code> together with <code>over</code></td>
+<td>a contradiction rather than a redundancy</td>
+</tr>
+</tbody>
+</table>
+<p>Two things are warnings rather than errors, because they are mistakes and not
+ambiguities: a texture no pass touches at all, and <code>over</code> naming a texture the
+pass neither reads nor writes.</p>
+<p><strong>A write slot is storage, and storage is readable.</strong> A pass that
+read-modify-writes the texel it already owns needs only <code>write</code> - asking for
+<code>read</code> as well would bind one image two ways in a single dispatch, which
+nothing can make safe. You need a real <code>read</code> when the pass samples a
+<em>neighbourhood</em>, another texture, or the same texture at a different grid:</p>
+<div class="highlight"><pre><span></span><code>//! remixfx pass.accumulate = entry accumulateMain over output write accum write count
+//! remixfx pass.resolve    = entry resolveMain    over output read accum read count write output
+</code></pre></div>
+<hr />
+<h2 id="7-the-shader-abi">7. The shader ABI<a class="headerlink" href="#7-the-shader-abi" title="Permanent link">&para;</a></h2>
+<h3 id="the-header">The header<a class="headerlink" href="#the-header" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="cp">#include "remixfx_bindings.slangh"</span>
+
+<span class="p">[</span><span class="n">shader</span><span class="p">(</span><span class="s">"compute"</span><span class="p">)]</span>
+<span class="p">[</span><span class="nd">numthreads</span><span class="p">(</span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">)]</span>
+<span class="kt">void</span><span class="w"> </span><span class="n">main</span><span class="p">(</span><span class="kt">uint2</span><span class="w"> </span><span class="n">pixel</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="nd">SV_DispatchThreadID</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nb">any</span><span class="p">(</span><span class="n">pixel</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">cb</span><span class="p">.</span><span class="n">imageSize</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">(</span><span class="kt">float2</span><span class="p">(</span><span class="n">pixel</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.5f</span><span class="p">)</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">cb</span><span class="p">.</span><span class="n">invImageSize</span><span class="p">;</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">float4</span><span class="w"> </span><span class="n">source</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">InputColor</span><span class="p">.</span><span class="n">SampleLevel</span><span class="p">(</span><span class="n">uv</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0f</span><span class="p">);</span>
+<span class="w">  </span><span class="n">OutputColor</span><span class="p">[</span><span class="n">pixel</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">source</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/examples/remixfx/remixfx_bindings.slangh"><code>remixfx_bindings.slangh</code></a> is
+self-contained and can be shipped beside an effect without the Remix source
+tree. <code>#include "remixfx_bindings.slangh"</code> finds it through
+<code>-I &lt;the effect's own directory&gt;</code>, so with that line it sits next to the
+effect; an effect in a subdirectory can instead include it by a relative path
+such as <code>"../remixfx_bindings.slangh"</code>. Editing it rebuilds every effect that
+includes it, because slangc records what it opened in a <code>-depfile</code> beside each
+module.</p>
+<p><code>sepia</code> is the exception: it declares inline the handful of bindings it needs,
+which is what makes it a single-file template you can copy anywhere.</p>
+<p>Every resource must live in <strong>descriptor set 0</strong>. A resource in another set
+compiles and then never receives a descriptor, so it is refused at load.</p>
+<h3 id="push-constants">Push constants<a class="headerlink" href="#push-constants" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">struct</span><span class="w"> </span><span class="n">RemixFxArgs</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">uint2</span><span class="w"> </span><span class="n">imageSize</span><span class="p">;</span><span class="w">       </span><span class="c1">// the effect's output extent, in every pass</span>
+<span class="w">  </span><span class="kt">float2</span><span class="w"> </span><span class="n">invImageSize</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint2</span><span class="w"> </span><span class="n">dispatchSize</span><span class="p">;</span><span class="w">    </span><span class="c1">// the extent *this* pass covers</span>
+<span class="w">  </span><span class="kt">float</span><span class="w"> </span><span class="n">timeSeconds</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint</span><span class="w"> </span><span class="n">frameIndex</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint</span><span class="w"> </span><span class="n">passIndex</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint</span><span class="w"> </span><span class="n">padding</span><span class="p">;</span>
+<span class="p">};</span>
+<span class="n">layout</span><span class="p">(</span><span class="n">push_constant</span><span class="p">)</span><span class="w"> </span><span class="n">ConstantBuffer</span><span class="o">&lt;</span><span class="n">RemixFxArgs</span><span class="o">&gt;</span><span class="w"> </span><span class="n">cb</span><span class="p">;</span>
+</code></pre></div>
+<p><code>imageSize</code> is the output image and is the same in every pass. <code>dispatchSize</code>
+is what this pass was dispatched over: the extent of its <code>over</code> texture, or the
+workgroup's own local size for a <code>once</code> pass. The two are equal for a
+single-pass effect, which is exactly why a half-resolution pass must bound
+itself against <code>cb.dispatchSize</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kt">bool</span><span class="w"> </span><span class="n">bloomOutOfBounds</span><span class="p">(</span><span class="kt">uint2</span><span class="w"> </span><span class="n">pixelPos</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nb">any</span><span class="p">(</span><span class="n">pixelPos</span><span class="w"> </span><span class="o">&gt;=</span><span class="w"> </span><span class="n">cb</span><span class="p">.</span><span class="n">dispatchSize</span><span class="p">);</span>
+<span class="p">}</span>
+
+<span class="c1">// Centre of this thread's texel in 0..1, for the extent this pass covers.</span>
+<span class="kt">float2</span><span class="w"> </span><span class="n">bloomUv</span><span class="p">(</span><span class="kt">uint2</span><span class="w"> </span><span class="n">pixelPos</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="p">(</span><span class="kt">float2</span><span class="p">(</span><span class="n">pixelPos</span><span class="p">)</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mf">0.5f</span><span class="p">)</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="kt">float2</span><span class="p">(</span><span class="nb">max</span><span class="p">(</span><span class="n">cb</span><span class="p">.</span><span class="n">dispatchSize</span><span class="p">,</span><span class="w"> </span><span class="kt">uint2</span><span class="p">(</span><span class="mi">1</span><span class="n">u</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="n">u</span><span class="p">)));</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><code>OutputColor</code> is an RGBA16F intermediate at output resolution. Remix copies it
+back over the stack colour once the effect's last pass has run, which is what
+makes effects chainable. <code>InputColor</code> is the stack colour as it stands - or,
+in a pass that declares <code>read output</code>, what this effect has written so far.</p>
+<h3 id="sampling-the-one-asymmetry-to-know-before-you-start">Sampling: the one asymmetry to know before you start<a class="headerlink" href="#sampling-the-one-asymmetry-to-know-before-you-start" title="Permanent link">&para;</a></h3>
+<p>Some slots carry their own sampler and some do not, and <strong>the call site gives
+you no hint which is which</strong>. The rule:</p>
+<blockquote>
+<p>A slot that carries its own sampler is a <strong><code>Sampler2D</code></strong> and <code>SampleLevel</code>
+takes <strong>no</strong> sampler argument. A slot that does not is a <strong><code>Texture2D</code></strong> and
+<code>SampleLevel</code> needs <strong><code>RemixFxSceneLinearSampler</code></strong> (or
+<code>RemixFxSceneSampler</code>) as its first argument.</p>
+</blockquote>
+<table>
+<thead>
+<tr>
+<th>Slot</th>
+<th>Slang type</th>
+<th>How you read it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>InputColor</code> - binding 0, always present</td>
+<td><code>Sampler2D&lt;float4&gt;</code></td>
+<td><code>InputColor.SampleLevel(uv, 0.0f)</code></td>
+</tr>
+<tr>
+<td>a texture declared with <code>texture.&lt;n&gt;.file</code></td>
+<td><code>Sampler2D&lt;float4&gt;</code></td>
+<td><code>Lut.SampleLevel(uv, 0.0f)</code></td>
+</tr>
+<tr>
+<td>a pass-written texture under <code>read</code></td>
+<td><code>Texture2D&lt;float4&gt;</code></td>
+<td><code>Bloom2.SampleLevel(RemixFxSceneLinearSampler, uv, 0.0f)</code></td>
+</tr>
+<tr>
+<td>any texture under <code>write</code></td>
+<td><code>RWTexture2D&lt;float4&gt;</code></td>
+<td><code>AccumOut[pixel]</code>, load or store</td>
+</tr>
+<tr>
+<td>a scene G-buffer, e.g. <code>RemixFxLinearDepth</code></td>
+<td><code>Texture2D&lt;float&gt;</code></td>
+<td><code>.Load(int3(pixel, 0))</code>, or <code>SampleLevel</code> with a sampler</td>
+</tr>
+</tbody>
+</table>
+<p><code>InputColor</code> and a file texture are combined image samplers because the runtime
+owns the choice of sampler for them. Binding 0 is always linear clamp. A file
+texture's address mode is declared in the manifest, next to the path, because a
+grain plate is meaningless clamped and a lookup table is meaningless wrapped -
+that is a fact about the image, not about the line that reads it - so the
+runtime supplies the sampler with the image and there is none to name at the
+call site. A pass-written texture has no such property and is read through
+whichever shared scene sampler you name.</p>
+<p>Side by side, from two real effects:</p>
+<div class="highlight"><pre><span></span><code><span class="c1">// lut_color_grade: a file texture. No sampler argument.</span>
+<span class="n">REMIXFX_READ</span><span class="p">(</span><span class="n">REMIXFX_TEX_lut</span><span class="p">)</span><span class="w"> </span><span class="n">Sampler2D</span><span class="o">&lt;</span><span class="kt">float4</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Lut</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">float3</span><span class="w"> </span><span class="n">graded</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Lut</span><span class="p">.</span><span class="n">SampleLevel</span><span class="p">(</span><span class="n">lutUv</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0f</span><span class="p">).</span><span class="n">rgb</span><span class="p">;</span>
+
+<span class="c1">// bloom_pyramid: a pass-written texture. Sampler argument required.</span>
+<span class="n">REMIXFX_READ</span><span class="p">(</span><span class="n">REMIXFX_TEX_bloom2</span><span class="p">)</span><span class="w"> </span><span class="kt">Texture2D</span><span class="o">&lt;</span><span class="kt">float4</span><span class="o">&gt;</span><span class="w"> </span><span class="n">Bloom2</span><span class="p">;</span>
+<span class="k">const</span><span class="w"> </span><span class="kt">float3</span><span class="w"> </span><span class="n">coarse</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">Bloom2</span><span class="p">.</span><span class="n">SampleLevel</span><span class="p">(</span><span class="n">RemixFxSceneLinearSampler</span><span class="p">,</span><span class="w"> </span><span class="n">uv</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0f</span><span class="p">).</span><span class="n">rgb</span><span class="p">;</span>
+</code></pre></div>
+<p>Declare a file texture as <code>Texture2D</code> and the effect fails to load with:</p>
+<div class="highlight"><pre><span></span><code>REMIXFX_READ(REMIXFX_TEX_lut) declares Texture2D but a file texture carries its
+own address mode and binds as a combined image sampler, so it must be Sampler2D
+</code></pre></div>
+<p>Without that check the module would compile, the descriptor would be written,
+and the sample would return nothing, with no error anywhere to explain it. The
+same check runs in the other direction, so a <code>Sampler2D</code> on a scratch texture
+is caught too.</p>
+<p>The two scene samplers are <code>RemixFxSceneSampler</code> (nearest, clamp-to-edge) and
+<code>RemixFxSceneLinearSampler</code> (linear, clamp-to-edge). A file texture is always
+filtered linearly; only its address mode is yours to declare.</p>
+<h3 id="declaring-an-effects-own-textures">Declaring an effect's own textures<a class="headerlink" href="#declaring-an-effects-own-textures" title="Permanent link">&para;</a></h3>
+<p>Each declared texture's index arrives on the compiler command line as
+<code>-DREMIXFX_TEX_&lt;name&gt;=&lt;index&gt;</code>, in declaration order. Nothing is generated into
+your directory, so there is no stale header to race against and nothing to
+clean up. Two macros turn that index into a binding:</p>
+<div class="highlight"><pre><span></span><code><span class="cp">#define REMIXFX_READ(n)  [[vk::binding(32 + (n))]]</span>
+<span class="cp">#define REMIXFX_WRITE(n) [[vk::binding(48 + (n))]]</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="n">REMIXFX_READ</span><span class="p">(</span><span class="n">REMIXFX_TEX_accum</span><span class="p">)</span><span class="w">  </span><span class="kt">Texture2D</span><span class="o">&lt;</span><span class="kt">float4</span><span class="o">&gt;</span><span class="w">   </span><span class="n">Accum</span><span class="p">;</span>
+<span class="n">REMIXFX_WRITE</span><span class="p">(</span><span class="n">REMIXFX_TEX_accum</span><span class="p">)</span><span class="w"> </span><span class="kt">RWTexture2D</span><span class="o">&lt;</span><span class="kt">float4</span><span class="o">&gt;</span><span class="w"> </span><span class="n">AccumOut</span><span class="p">;</span>
+</code></pre></div>
+<p>One texture keeps one index across both ranges, which is what lets a single
+define carry its identity without the shader having to know which passes read
+or write it. The read binding and the write binding of one texture are two
+separate Slang declarations with two different names, as above. Sixteen read
+slots (32..47) and sixteen write slots (48..63).</p>
+<p>Declaring one of these without the matching <code>read</code>/<code>write</code> in the manifest is a
+<strong>load error</strong>, not an unbound descriptor - and so is the reverse. Both
+directions matter. A binding the manifest does not mention produces a module
+that loads, dispatches and stores nowhere; a declared write the shader never
+performs leaves the texture holding last frame's contents while the manifest
+says it was refreshed, which reads as a stale image rather than as a bug.</p>
+<h3 id="parameters">Parameters<a class="headerlink" href="#parameters" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="kt">float</span><span class="w">  </span><span class="n">remixFxParam</span><span class="w"> </span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span><span class="w">     </span><span class="c1">// one component of the flat stream</span>
+<span class="kt">float2</span><span class="w"> </span><span class="n">remixFxParam2</span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span>
+<span class="kt">float3</span><span class="w"> </span><span class="n">remixFxParam3</span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span>
+<span class="kt">float4</span><span class="w"> </span><span class="n">remixFxParam4</span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span>
+<span class="kt">int</span><span class="w">    </span><span class="n">remixFxParamInt</span><span class="w"> </span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span><span class="w">  </span><span class="c1">// rounds</span>
+<span class="kt">bool</span><span class="w">   </span><span class="n">remixFxParamBool</span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span><span class="w">  </span><span class="c1">// &gt;= 0.5</span>
+</code></pre></div>
+<p>The index is a <strong>component</strong> offset, assigned in declaration order as in
+section 4. Values are clamped to their declared range before they arrive, and
+<code>int</code> and <code>bool</code> components are already rounded.</p>
+<h3 id="scene-inputs">Scene inputs<a class="headerlink" href="#scene-inputs" title="Permanent link">&para;</a></h3>
+<p>Every pass gets the scene bindings whether it uses them or not. An effect may
+omit any declaration it does not need, but must not put a different resource on
+one of these numbers.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Binding</th>
+<th>Declaration</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">2</td>
+<td><code>Texture2D&lt;float&gt; RemixFxLinearDepth</code></td>
+<td>Signed linear view-space Z at render resolution. A right-handed camera gives negative hit depths, so use <code>abs()</code> when only distance matters</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td><code>Texture2D&lt;float2&gt; RemixFxMotion</code></td>
+<td>Current-to-previous screen displacement in render-resolution pixels</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td><code>Texture2D&lt;uint&gt; RemixFxPackedWorldNormal</code></td>
+<td>World shading normal, signed octahedral SNORM2x16</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td><code>Texture2D&lt;float4&gt; RemixFxAlbedo</code></td>
+<td>Primary-surface normalized albedo</td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td><code>Texture2D&lt;float&gt; RemixFxRoughness</code></td>
+<td>Primary-surface perceptual roughness, 0..1</td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td><code>Texture2D&lt;uint&gt; RemixFxSurfaceFlags</code></td>
+<td><code>REMIXFX_SURFACE_VIEW_MODEL</code>, <code>_STATIC</code>, <code>_EMISSIVE</code>, <code>_MASK_OUT</code> in bits 0..3</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td><code>Texture2D&lt;uint&gt; RemixFxObjectPicking</code></td>
+<td>Stable object-picking value, when the feature is allocated</td>
+</tr>
+<tr>
+<td style="text-align: right;">9</td>
+<td><code>Texture2D&lt;float&gt; RemixFxConeRadius</code></td>
+<td>Primary ray-cone radius</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td><code>Texture2DArray&lt;float4&gt; RemixFxBlueNoise</code></td>
+<td>128x128, 64 temporal layers</td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td><code>RWTexture1D&lt;float&gt; RemixFxExposure</code></td>
+<td>Auto-exposure state, physical (divide the image by <code>remixFxFrame.preExposure</code> before applying it); read element 0. Treat as read-only</td>
+</tr>
+<tr>
+<td style="text-align: right;">12</td>
+<td><code>SamplerState RemixFxSceneSampler</code></td>
+<td>Nearest, clamp-to-edge</td>
+</tr>
+<tr>
+<td style="text-align: right;">13</td>
+<td><code>ConstantBuffer&lt;RemixFxFrameData&gt; remixFxFrame</code></td>
+<td>Frame data, below</td>
+</tr>
+<tr>
+<td style="text-align: right;">14</td>
+<td><code>SamplerState RemixFxSceneLinearSampler</code></td>
+<td>Linear, clamp-to-edge</td>
+</tr>
+<tr>
+<td style="text-align: right;">15</td>
+<td><code>RWTexture1D&lt;float&gt; RemixFxFocusState</code></td>
+<td>Tracked DoF auto-focus distance; read element 0. Treat as read-only</td>
+</tr>
+<tr>
+<td style="text-align: right;">16</td>
+<td><code>Texture2D&lt;float&gt; RemixFxProjectedDepth</code></td>
+<td>Projection-space <code>z / w</code>. Prefer linear depth for physical distances</td>
+</tr>
+<tr>
+<td style="text-align: right;">17</td>
+<td><code>StructuredBuffer&lt;RemixFxDistortionVolume&gt; RemixFxDistortionVolumes</code></td>
+<td>The distortion volumes a host set with <code>remixapi_SetDistortionVolumes</code>, <code>remixFxFrame.distortionVolumeCount</code> of them (section 7, "Distortion volumes")</td>
+</tr>
+<tr>
+<td style="text-align: right;">18</td>
+<td><code>ConstantBuffer&lt;RemixFxParameters&gt; remixFxParams</code></td>
+<td>Declared parameter values</td>
+</tr>
+</tbody>
+</table>
+<p>None of the G-buffers is guaranteed to exist: which ones the renderer produced
+this frame depends on the pipeline configuration. <strong>Ask before you read</strong>, and
+have an answer for no:</p>
+<div class="highlight"><pre><span></span><code><span class="k">const</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">hasDepth</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">remixFxHasInput</span><span class="p">(</span><span class="n">REMIXFX_INPUT_LINEAR_DEPTH</span><span class="p">);</span>
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">hasDepth</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">OutputColor</span><span class="p">[</span><span class="n">pixel</span><span class="p">]</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">source</span><span class="p">;</span>
+<span class="w">  </span><span class="k">return</span><span class="p">;</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>The <code>REMIXFX_INPUT_*</code> flags mirror the table and live in
+<code>remixFxFrame.availableInputs</code>.</p>
+<p>These buffers are at <strong>render</strong> resolution, which is not the output resolution
+while an upscaler is running. Normalized UVs address both spaces, and the
+<code>remixFxLoad*</code> helpers do the mapping for you:</p>
+<div class="highlight"><pre><span></span><code><span class="kt">float</span><span class="w">  </span><span class="n">remixFxLoadLinearDepth</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">float2</span><span class="w"> </span><span class="n">remixFxLoadMotion</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span><span class="w">       </span><span class="c1">// pixels, at render resolution</span>
+<span class="kt">float2</span><span class="w"> </span><span class="n">remixFxMotionUvOffset</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span><span class="w">   </span><span class="c1">// the same, as a uv offset</span>
+<span class="kt">float3</span><span class="w"> </span><span class="n">remixFxLoadWorldNormal</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span><span class="w">  </span><span class="c1">// decoded from the packed uint</span>
+<span class="kt">float3</span><span class="w"> </span><span class="n">remixFxLoadAlbedo</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">float</span><span class="w">  </span><span class="n">remixFxLoadRoughness</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">uint</span><span class="w">   </span><span class="n">remixFxLoadSurfaceFlags</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">uint</span><span class="w">   </span><span class="n">remixFxLoadObjectPicking</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">float</span><span class="w">  </span><span class="n">remixFxLoadConeRadius</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">float</span><span class="w">  </span><span class="n">remixFxLoadProjectedDepth</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">float</span><span class="w">  </span><span class="n">remixFxBlueNoise</span><span class="p">(</span><span class="kt">uint2</span><span class="w"> </span><span class="n">pixel</span><span class="p">,</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">dimensionOffset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mo">0</span><span class="n">u</span><span class="p">);</span>
+<span class="kt">uint2</span><span class="w">  </span><span class="n">remixFxScenePixel</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span><span class="w">       </span><span class="c1">// uv -&gt; integer render pixel</span>
+</code></pre></div>
+<p>Use <code>.Load</code> for flags, ids and packed data, where filtering is meaningless.</p>
+<h4 id="when-the-render-grid-shows-through">When the render grid shows through<a class="headerlink" href="#when-the-render-grid-shows-through" title="Permanent link">&para;</a></h4>
+<p>Every helper above maps an output pixel onto the one render-resolution texel
+containing it. With an upscaler running that is a nearest-neighbour fetch off a
+coarser grid, so anything derived from it is quantized to the render grid and
+stair-steps along every silhouette. Measured on a hard depth step at DLSS
+Quality, the edge those helpers report wanders up to 2.2 output pixels from
+where the colour underneath says the silhouette is; at Ultra Performance, 3.6.</p>
+<p>The edge-aware forms close that gap the way <code>rtx.dof.edgeAwareUpsample</code> does
+inside the built-in depth of field. They point sample all four render texels
+bracketing an output pixel - a <em>filtered</em> G-buffer value belongs to no surface,
+and that is as true of a normal or a flag as of a depth - then decide between
+them using the output-resolution colour, the only antialiased signal a post
+process has.</p>
+<div class="highlight"><pre><span></span><code><span class="c1">// Drop-in: the same reads, without the staircase.</span>
+<span class="kt">float</span><span class="w">  </span><span class="n">remixFxLoadLinearDepthEdgeAware</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">float3</span><span class="w"> </span><span class="n">remixFxLoadWorldNormalEdgeAware</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">uint2</span><span class="w">  </span><span class="n">remixFxScenePixelEdgeAware</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span><span class="w">   </span><span class="c1">// for any other buffer</span>
+
+<span class="c1">// The general form, when an effect derives its own value per texel.</span>
+<span class="n">RemixFxSceneFootprint</span><span class="w"> </span><span class="n">remixFxSceneFootprint</span><span class="p">(</span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">);</span>
+<span class="kt">int2</span><span class="w">  </span><span class="n">remixFxFootprintTexel</span><span class="p">(</span><span class="n">RemixFxSceneFootprint</span><span class="w"> </span><span class="n">f</span><span class="p">,</span><span class="w"> </span><span class="kt">uint</span><span class="w"> </span><span class="n">index</span><span class="p">);</span>
+<span class="kt">float</span><span class="w"> </span><span class="n">remixFxSelectSceneValue</span><span class="p">(</span><span class="n">RemixFxSceneFootprint</span><span class="w"> </span><span class="n">f</span><span class="p">,</span><span class="w"> </span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">,</span><span class="w"> </span><span class="kt">float4</span><span class="w"> </span><span class="n">values</span><span class="p">);</span>
+<span class="kt">float</span><span class="w"> </span><span class="n">remixFxResolveSceneValue</span><span class="p">(</span><span class="n">RemixFxSceneFootprint</span><span class="w"> </span><span class="n">f</span><span class="p">,</span><span class="w"> </span><span class="kt">float2</span><span class="w"> </span><span class="n">uv</span><span class="p">,</span><span class="w"> </span><span class="kt">float4</span><span class="w"> </span><span class="n">values</span><span class="p">);</span>
+</code></pre></div>
+<p><code>Select</code> picks one of the four and <code>Resolve</code> takes their weighted mean, and the
+difference matters: use <code>Select</code> for anything read straight out of a G-buffer,
+where a mean would invent a value no surface has, and <code>Resolve</code> only for a
+quantity that is continuous by construction - a 0..1 mask, an edge strength, a
+blend factor. Both skip the guide entirely when the four values already agree,
+which is the interior of every surface in the frame. At native resolution the
+footprint collapses to one texel and every one of these returns exactly what
+<code>remixFxScenePixel()</code> would have read, bit for bit, so there is nothing to
+switch off when no upscaler is running.</p>
+<p><code>scene_outline</code> is the worked example: it derives an edge strength per texel
+and <code>Resolve</code>s it, which is what lets its second pass dilate a sub-pixel
+accurate curve into a thick line with a smooth rim.</p>
+<h3 id="frame-data">Frame data<a class="headerlink" href="#frame-data" title="Permanent link">&para;</a></h3>
+<p><code>remixFxFrame</code> carries twenty camera matrices - current, previous,
+translated-world and the jittered variants, each with the inverse where one
+exists - in the native <code>mul(matrix, vector)</code> convention. Alongside them:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>outputSize</code>, <code>renderSize</code>, <code>invRenderSize</code></td>
+<td>the output extent, and the G-buffer extent they differ from under upscaling</td>
+</tr>
+<tr>
+<td><code>nearPlane</code>, <code>meterToWorldScale</code></td>
+<td>positive near plane; world units per meter</td>
+</tr>
+<tr>
+<td><code>cameraFlags</code></td>
+<td>bit 0 set means a right-handed view space</td>
+</tr>
+<tr>
+<td><code>availableInputs</code></td>
+<td>which <code>REMIXFX_INPUT_*</code> exist this frame</td>
+</tr>
+<tr>
+<td><code>linearDepthMissValue</code></td>
+<td>what linear depth holds where the primary ray hit nothing</td>
+</tr>
+<tr>
+<td><code>deltaTimeSeconds</code></td>
+<td>frame delta</td>
+</tr>
+<tr>
+<td><code>manualFocusDistance</code>, <code>autoFocusOffset</code>, <code>autoFocusEnabled</code></td>
+<td>the depth-of-field focus contract. With focus state available, the distance native DoF uses is <code>RemixFxFocusState[0] + remixFxFrame.autoFocusOffset</code></td>
+</tr>
+<tr>
+<td><code>historyInvalid</code>, <code>cameraCut</code></td>
+<td>section 8</td>
+</tr>
+<tr>
+<td><code>preExposure</code>, <code>preExposureHistoryRatio</code></td>
+<td>the HDR image is radiance x <code>preExposure</code>, the renderer's pre-exposure (a power of two that follows the exposure); the display value is <code>image * RemixFxExposure[0] / preExposure</code>. <code>preExposureHistoryRatio</code> is this frame's <code>preExposure</code> over last frame's (1 except on rare step frames): multiply a radiance history by it. Both 1 while pre-exposure is off</td>
+</tr>
+</tbody>
+</table>
+<p>Position helpers: <code>remixFxScreenUvToNdc</code>, <code>remixFxViewDirection</code>,
+<code>remixFxReconstructViewPosition</code>, <code>remixFxReconstructWorldPosition</code>. They
+preserve the signed depth convention, so feed them linear depth as it comes.</p>
+<hr />
+<h3 id="distortion-volumes">Distortion volumes<a class="headerlink" href="#distortion-volumes" title="Permanent link">&para;</a></h3>
+<p>A host can describe screen distortion, a game's refraction or heat-haze shells,
+as spheres with <code>remixapi_SetDistortionVolumes</code> (Remix API 1.9; up to 64). The
+runtime does not trace or draw them. Every effect sees them at binding 17, with
+their number in <code>remixFxFrame.distortionVolumeCount</code> and
+<code>REMIXFX_INPUT_DISTORTION_VOLUMES</code> set while there are any:</p>
+<div class="highlight"><pre><span></span><code><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kt">uint</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mo">0</span><span class="n">u</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="n">remixFxFrame</span><span class="p">.</span><span class="n">distortionVolumeCount</span><span class="p">;</span><span class="w"> </span><span class="n">i</span><span class="o">++</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">RemixFxDistortionVolume</span><span class="w"> </span><span class="n">volume</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">RemixFxDistortionVolumes</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">float3</span><span class="w"> </span><span class="n">center</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">mul</span><span class="p">(</span><span class="n">remixFxFrame</span><span class="p">.</span><span class="n">worldToView</span><span class="p">,</span><span class="w"> </span><span class="kt">float4</span><span class="p">(</span><span class="n">volume</span><span class="p">.</span><span class="n">position</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0f</span><span class="p">)).</span><span class="n">xyz</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// Intersect the view ray with the sphere, compare with remixFxLoadLinearDepth, offset the lookup.</span>
+<span class="p">}</span>
+</code></pre></div>
+<p><code>position</code> is relative to the camera, in world axes and units, so the effect
+needs only the rotation of <code>worldToView</code> (<code>w = 0</code>) and no origin. How a volume
+bends the view is the effect's choice; <code>strength</code> is the host's scale for it.</p>
+<h2 id="8-historyinvalid-vs-cameracut">8. <code>historyInvalid</code> vs <code>cameraCut</code><a class="headerlink" href="#8-historyinvalid-vs-cameracut" title="Permanent link">&para;</a></h2>
+<p>Both are <code>uint</code> in frame data, both are about whether to start over, and they
+are separate because they answer <strong>different questions</strong>. An effect that treats
+them as one has a visible bug either way.</p>
+<p><strong><code>historyInvalid</code> is the runtime saying the bits are not yours.</strong> It is set on
+the first frame after this effect's textures were allocated or resized, after
+the effect was switched on, and after a reload that could not carry the old
+contents across. Whatever a <code>persist</code> texture holds at that moment is whatever
+the allocator left there. Anything that accumulates <strong>must</strong> reset when it is
+set, or it accumulates onto garbage and never washes out.</p>
+<p>It is per frame rather than per pass, so every pass of one dispatch sees the
+same answer and one half of a multi-pass effect can never reset while the other
+half accumulates. It is consumed by the dispatch that sees it, so an effect
+running every frame sees it for exactly one.</p>
+<p><strong><code>cameraCut</code> is the scene saying the camera jumped.</strong> The textures are intact
+and still mean exactly what they meant last frame - they are just about a place
+the camera is no longer looking at. Whether that matters is the effect's call
+and not the runtime's: a temporal blur wants to drop its accumulation across a
+cut, an auto-exposure ramp may want to keep it so the eye adapts rather than
+snaps. So the runtime reports it and the effect decides, which is why both
+<code>still_accumulator</code> and <code>temporal_half_blur</code> expose it as a checkbox:</p>
+<div class="highlight"><pre><span></span><code><span class="c1">// Three ways the history stops being about this pixel, in increasing subtlety.</span>
+<span class="kt">bool</span><span class="w"> </span><span class="n">reset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">remixFxFrame</span><span class="p">.</span><span class="n">historyInvalid</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mo">0</span><span class="n">u</span><span class="p">;</span>
+
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">remixFxParamBool</span><span class="p">(</span><span class="n">kResetOnCut</span><span class="p">)</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">remixFxFrame</span><span class="p">.</span><span class="n">cameraCut</span><span class="w"> </span><span class="o">!=</span><span class="w"> </span><span class="mo">0</span><span class="n">u</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">reset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">reset</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">remixFxHasInput</span><span class="p">(</span><span class="n">REMIXFX_INPUT_MOTION</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">float</span><span class="w"> </span><span class="n">motionPixels</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">length</span><span class="p">(</span><span class="n">remixFxLoadMotion</span><span class="p">(</span><span class="n">uv</span><span class="p">));</span>
+<span class="w">  </span><span class="n">reset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">motionPixels</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="nb">max</span><span class="p">(</span><span class="n">remixFxParam</span><span class="p">(</span><span class="n">kMotionThreshold</span><span class="p">),</span><span class="w"> </span><span class="mf">0.0f</span><span class="p">);</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>Ignore <code>historyInvalid</code> and you bake a frame of allocator noise into an average
+that never clears. Treat <code>cameraCut</code> as <code>historyInvalid</code> and you have taken
+away the interesting choice.</p>
+<hr />
+<h2 id="9-hot-reload">9. Hot reload<a class="headerlink" href="#9-hot-reload" title="Permanent link">&para;</a></h2>
+<p><code>rtx.postfx.external.hotReload</code> (default on) watches the search directory and
+rebuilds an effect when its source, or anything it includes, is saved. A change
+is debounced by 250 ms first: an editor writes a file two or three times per
+save, and a rebuild started on the first would read a half-written file.</p>
+<p>Compilation runs on a low-priority worker thread, so a save never stalls the
+frame, and the finished result is swapped in on the render thread <strong>between</strong>
+effect dispatches - never between two passes of one effect, which would leave
+half a frame bound against a layout the other half no longer has. Only stale
+effects are rebuilt: each pass records what slangc opened, so saving one effect
+does not recompile the other nine, and saving <code>remixfx_bindings.slangh</code>
+recompiles all of them. Within an effect, one missing or stale module
+recompiles every pass of that effect.</p>
+<p><strong>Reload External Effects</strong> in the panel forces a full rebuild of everything.</p>
+<h3 id="what-survives-a-reload">What survives a reload<a class="headerlink" href="#what-survives-a-reload" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Survives</th>
+<th>Conditions</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>parameter values</td>
+<td>matched by parameter id <strong>and</strong> component count. Rename a parameter or change its type and it returns to its default</td>
+</tr>
+<tr>
+<td>the enabled checkbox</td>
+<td>always</td>
+</tr>
+<tr>
+<td>a <code>persist</code> texture's contents</td>
+<td>id, format, divisor, width and height all unchanged, and it is not a file texture. The extent it was sized against and the <code>historyInvalid</code> state come with it, so an accumulation that survived is not then told to reset</td>
+</tr>
+<tr>
+<td>the modules of a <strong>failed</strong> rebuild</td>
+<td>only while the manifest still describes the layout they were built with: same pass count, same entry points, same <code>read</code>/<code>write</code> lists, same texture count, and no texture that changed between a file and a pass-written one. The effect keeps running and the error appears in its pane as <code>...; using the previous shader.</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-does-not">What does not<a class="headerlink" href="#what-does-not" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Scratch textures.</strong> They are refilled by the next frame's passes.</li>
+<li><strong>File textures</strong>, deliberately: editing the image is one of the things a
+  reload exists to pick up, so they are always re-decoded and re-uploaded.</li>
+<li>A <code>persist</code> texture whose <strong>declaration</strong> changed. A texture whose format was
+  edited holds bits that no longer mean what the shader is about to read.</li>
+<li>The modules of a failed rebuild whose layout <strong>did</strong> change, or whose file
+  texture failed to decode - there is nothing for the old module to be bound
+  against. The effect stops dispatching and reports why.</li>
+</ul>
+<p>If the search directory is momentarily unavailable - being synced, or renamed -
+the effect set is left exactly as it is. Nothing being discovered is not the
+same as discovering nothing.</p>
+<hr />
+<h2 id="10-errors-you-will-actually-hit">10. Errors you will actually hit<a class="headerlink" href="#10-errors-you-will-actually-hit" title="Permanent link">&para;</a></h2>
+<p>A manifest error names its line and appears only in the log, because an
+effect whose metadata does not parse is not listed (section 1). Everything
+else appears in the effect's settings pane and in the log. Binding errors are
+prefixed with the pass, as <code>pass '&lt;id&gt;': ...</code>, a single-pass effect's pass
+being <code>main</code>; compile errors of a multi-pass effect are prefixed the same way.
+Only the first 4096 characters of slangc's output are kept, in the pane and in
+the log.</p>
+<h3 id="manifest">Manifest<a class="headerlink" href="#manifest" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>What happened</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>no '//! remixfx' metadata directives found</code></td>
+<td>the prefix is misspelled, or the file has no metadata at all</td>
+</tr>
+<tr>
+<td><code>expected 'key = value'</code></td>
+<td>a directive line with no <code>=</code></td>
+</tr>
+<tr>
+<td><code>parameter requires a [min..max] range</code></td>
+<td>every non-colour type needs one</td>
+</tr>
+<tr>
+<td><code>range must be written as [min..max] with no spaces</code></td>
+<td><code>[0 .. 1]</code> tokenizes as three tokens</td>
+</tr>
+<tr>
+<td><code>type 'float3' needs exactly 3 default component(s), got 2</code></td>
+<td>component count mismatch</td>
+</tr>
+<tr>
+<td><code>integer parameter values must be whole numbers</code></td>
+<td>an <code>int</code> with a fractional default, minimum or maximum</td>
+</tr>
+<tr>
+<td><code>items is only valid on an int parameter</code>, <code>items requires a step of 1</code></td>
+<td>a combo is one label per representable value</td>
+</tr>
+<tr>
+<td><code>items declares 3 entries but the range covers 4 values</code></td>
+<td>the range and the list drifted apart</td>
+</tr>
+<tr>
+<td><code>'param.x.label' annotates parameter 'x', which has not been declared</code></td>
+<td>a typo in one of the two ids</td>
+</tr>
+<tr>
+<td><code>texture requires 'div &lt;n&gt;' or 'size &lt;w&gt; &lt;h&gt;'</code></td>
+<td>a format with no sizing</td>
+</tr>
+<tr>
+<td><code>texture 'x' is already declared as a file texture, which takes its format and extent from the image</code></td>
+<td>a <code>.file</code> line and a plain declaration for one name</td>
+</tr>
+<tr>
+<td><code>file path '...' must be relative to the effect file</code></td>
+<td>an absolute path resolves on exactly one machine</td>
+</tr>
+<tr>
+<td><code>'srgb' is only valid on a file texture</code></td>
+<td>a scratch texture is filled by a pass and read with the scene samplers</td>
+</tr>
+<tr>
+<td><code>pass 'x' writes nothing</code></td>
+<td>a forgotten <code>write</code></td>
+</tr>
+<tr>
+<td><code>pass 'x' both reads and writes 'output'</code></td>
+<td>one image bound twice in one dispatch</td>
+</tr>
+<tr>
+<td><code>pass 'x' reads 'output' before any pass has written it</code></td>
+<td>the scene colour is on binding 0 already</td>
+</tr>
+<tr>
+<td><code>the last pass 'x' does not write 'output'</code></td>
+<td>the effect would silently do nothing</td>
+</tr>
+<tr>
+<td><code>pass 'x' writes 'lut', which is a read-only file texture</code></td>
+<td>a file texture is the contents of a file</td>
+</tr>
+<tr>
+<td><code>'once' and 'over' cannot both be declared</code></td>
+<td>one workgroup has no extent to cover</td>
+</tr>
+<tr>
+<td><code>effect declares more than 16 textures</code>, <code>effect exceeds 1024 parameter values</code></td>
+<td>the caps</td>
+</tr>
+</tbody>
+</table>
+<h3 id="bindings-at-load">Bindings, at load<a class="headerlink" href="#bindings-at-load" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>What happened</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>REMIXFX_READ(REMIXFX_TEX_lut) declares Texture2D but a file texture carries its own address mode and binds as a combined image sampler, so it must be Sampler2D</code></td>
+<td><strong>the one everybody hits first.</strong> See section 7</td>
+</tr>
+<tr>
+<td><code>...but a pass-written texture is sampled through the shared scene sampler, so it must be Texture2D</code></td>
+<td>the mirror image: a <code>Sampler2D</code> on a scratch texture</td>
+</tr>
+<tr>
+<td><code>...but a pass target is a storage image, so it must be RWTexture2D</code></td>
+<td>a write slot declared as something else</td>
+</tr>
+<tr>
+<td><code>the shader stores to OutputColor but the pass does not declare 'write output'</code></td>
+<td>add the clause</td>
+</tr>
+<tr>
+<td><code>the pass declares 'write output' but the shader never stores to OutputColor</code></td>
+<td>the store was edited out, or is in the other entry point</td>
+</tr>
+<tr>
+<td><code>the shader reads user texture binding 33 (history) but the pass does not declare 'read history'</code></td>
+<td>the manifest is the layout</td>
+</tr>
+<tr>
+<td><code>the pass declares 'read history' but the shader declares no REMIXFX_READ(REMIXFX_TEX_history)</code></td>
+<td>the same disagreement from the other side</td>
+</tr>
+<tr>
+<td><code>the entry point declares no [numthreads] workgroup size</code></td>
+<td>the dispatch grid is read out of the module</td>
+</tr>
+<tr>
+<td><code>descriptor set 1 is not bound by Remix; declare every resource in set 0</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>binding 17 is reserved</code></td>
+<td>scene bindings own 0..16 and 17 is held free</td>
+</tr>
+<tr>
+<td><code>binding N is outside the RemixFX binding space</code></td>
+<td>user textures are 32..47 and 48..63</td>
+</tr>
+<tr>
+<td><code>expected exactly one entry point in the compiled module, found N</code></td>
+<td>one module per entry point</td>
+</tr>
+</tbody>
+</table>
+<h3 id="compiling-and-images">Compiling and images<a class="headerlink" href="#compiling-and-images" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Message</th>
+<th>What happened</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>slangc.exe exited with code N</code></td>
+<td>followed by slangc's own diagnostics, which name the line</td>
+</tr>
+<tr>
+<td><code>slangc.exe was not found and no precompiled '&lt;name&gt;.remixfx.&lt;entry&gt;.spv' exists (one per pass entry point)</code></td>
+<td>set a compiler path, or ship the cached modules</td>
+</tr>
+<tr>
+<td><code>Source is newer than cached SPIR-V; configure slangc.exe to rebuild it.</code></td>
+<td>the effect is running an older build of itself</td>
+</tr>
+<tr>
+<td><code>...; using cached SPIR-V.</code></td>
+<td>the compile failed, and the cached module still matches the manifest</td>
+</tr>
+<tr>
+<td><code>...; using the previous shader.</code></td>
+<td>the compile failed, the layout is unchanged, and what is on screen keeps running</td>
+</tr>
+<tr>
+<td><code>slangc.exe exceeded the 30 second compile timeout</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>'.exr' is not a supported image extension (.png, .jpg, .tga, .bmp, .dds)</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>'srgb = true' was declared but the image format has no sRGB variant</code></td>
+<td>there is no sRGB twin of a float or single-channel format</td>
+</tr>
+<tr>
+<td><code>the image is 32768x1, which is outside the 1..16384 range</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>only 2D images are supported; cube maps, arrays and volumes are not</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>the image holds N bytes but its WxH extent needs M</code></td>
+<td>a truncated DDS</td>
+</tr>
+<tr>
+<td><code>could not allocate texture 'x'</code></td>
+<td>out of VRAM, usually a <code>size</code> typo</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="11-options">11. Options<a class="headerlink" href="#11-options" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rtx.postfx.external.enabled</code></td>
+<td><code>True</code></td>
+<td>master switch for file-based effects</td>
+</tr>
+<tr>
+<td><code>rtx.postfx.external.effectSearchPath</code></td>
+<td><code>remix-shaders</code></td>
+<td>searched recursively; relative paths resolve from the game executable</td>
+</tr>
+<tr>
+<td><code>rtx.postfx.external.slangCompilerPath</code></td>
+<td><em>(empty)</em></td>
+<td>explicit <code>slangc.exe</code>; empty means search</td>
+</tr>
+<tr>
+<td><code>rtx.postfx.external.hotReload</code></td>
+<td><code>True</code></td>
+<td>recompile an effect when its source, or a file it includes, is saved</td>
+</tr>
+<tr>
+<td><code>rtx.postfx.external.effectEnabledStates</code></td>
+<td><em>(empty)</em></td>
+<td>persisted checkboxes, <code>&lt;id&gt;=1;&lt;id&gt;=0</code>, written by the panel</td>
+</tr>
+<tr>
+<td><code>rtx.postfx.external.effectParameterValues</code></td>
+<td><em>(empty)</em></td>
+<td>persisted parameter values, <code>&lt;id&gt;/&lt;param&gt;=&lt;v1&gt; &lt;v2&gt;;...</code>, written by the panel</td>
+</tr>
+<tr>
+<td><code>rtx.postfx.stackOrder</code></td>
+<td>the built-in order</td>
+<td>the whole stack's order; an external effect appears as <code>external:&lt;id&gt;</code></td>
+</tr>
+</tbody>
+</table>
+<p>An external effect is also governed by <strong>Post FX Enabled</strong>, the stack's master
+switch for optional effects.</p>
+<p><code>effectSearchPath</code> and <code>slangCompilerPath</code> are read only when effects are
+loaded: on first use, on <strong>Reload External Effects</strong>, on a hot reload, and
+after the device is recreated. Setting them at any other time, from a config
+file or the Remix API, takes effect at the next load. <code>effectEnabledStates</code> and
+<code>effectParameterValues</code> are read at every load and are also applied to the
+loaded effects at the end of the frame they change in. The other options are
+read every frame.</p>
+<hr />
+<h2 id="12-worked-examples">12. Worked examples<a class="headerlink" href="#12-worked-examples" title="Permanent link">&para;</a></h2>
+<p>Fifteen effects in <code>examples/remixfx/</code>, from a single-file template to an
+eight-pass bloom pyramid, each one demonstrating a specific part of this
+document. The tour is in
+<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/examples/remixfx/README.md"><code>examples/remixfx/README.md</code></a>. They are the
+format's test suite as much as its documentation: where this page and an
+example disagree, the example is right.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../../documentation/FrameRateLimit/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Frame rate limit">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Frame rate limit
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../PostProcessingStack/" class="md-footer__link md-footer__link--next" aria-label="Next: Post-processing stack">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Post-processing stack
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Remix Plus is not affiliated with, endorsed by or supported by NVIDIA.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixProjGroup/dxvk-remix" target="_blank" rel="noopener" title="GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixProjGroup/dxvk-remix/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7z"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://discord.gg/c7J6gUhXMk" target="_blank" rel="noopener" title="RTX Remix Discord" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M492.5 69.8c-.2-.3-.4-.6-.8-.7-38.1-17.5-78.4-30-119.7-37.1-.4-.1-.8 0-1.1.1s-.6.4-.8.8c-5.5 9.9-10.5 20.2-14.9 30.6-44.6-6.8-89.9-6.8-134.4 0-4.5-10.5-9.5-20.7-15.1-30.6-.2-.3-.5-.6-.8-.8s-.7-.2-1.1-.2C162.5 39 122.2 51.5 84.1 69c-.3.1-.6.4-.8.7C7.1 183.5-13.8 294.6-3.6 404.2c0 .3.1.5.2.8s.3.4.5.6c44.4 32.9 94 58 146.8 74.2.4.1.8.1 1.1 0s.7-.4.9-.7c11.3-15.4 21.4-31.8 30-48.8.1-.2.2-.5.2-.8s0-.5-.1-.8-.2-.5-.4-.6-.4-.3-.7-.4c-15.8-6.1-31.2-13.4-45.9-21.9-.3-.2-.5-.4-.7-.6s-.3-.6-.3-.9 0-.6.2-.9.3-.5.6-.7c3.1-2.3 6.2-4.7 9.1-7.1.3-.2.6-.4.9-.4s.7 0 1 .1c96.2 43.9 200.4 43.9 295.5 0 .3-.1.7-.2 1-.2s.7.2.9.4c2.9 2.4 6 4.9 9.1 7.2.2.2.4.4.6.7s.2.6.2.9-.1.6-.3.9-.4.5-.6.6c-14.7 8.6-30 15.9-45.9 21.8-.2.1-.5.2-.7.4s-.3.4-.4.7-.1.5-.1.8.1.5.2.8c8.8 17 18.8 33.3 30 48.8.2.3.6.6.9.7s.8.1 1.1 0c52.9-16.2 102.6-41.3 147.1-74.2.2-.2.4-.4.5-.6s.2-.5.2-.8c12.3-126.8-20.5-236.9-86.9-334.5zm-302 267.7c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.4 59.2-52.8 59.2m195.4 0c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.2 59.2-52.8 59.2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

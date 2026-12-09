@@ -1,0 +1,4819 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games">
+      
+      
+      
+        <link rel="canonical" href="https://remixprojgroup.github.io/dxvk-remix/dev/docs/frontend-conformance/">
+      
+      
+        <link rel="prev" href="../../documentation/UnitTest/">
+      
+      
+        <link rel="next" href="../../documentation/GpuPrint/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Frontend conformance - Remix Plus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#frontend-conformance" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            <strong>Development docs:</strong> these describe the dev branch and may include features that are not in a
+    release yet.
+          </div>
+          
+        </aside>
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Remix Plus" class="md-header__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Remix Plus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Frontend conformance
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixProjGroup/dxvk-remix
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../players/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Players
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../modders/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Modding
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../features/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../api/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Remix API
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../developers/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Developers
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../RtxOptions/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../CHANGELOG/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Remix Plus" class="md-nav__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Remix Plus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixProjGroup/dxvk-remix
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../players/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Players
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Players
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/supported-setups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported games and setups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixModsForPlayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installing Remix mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/alt-x-menu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Alt+X menu
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/presets-and-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Presets and performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/hdr-color-screenshots/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HDR, color and screenshots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/sky-and-weather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky and weather
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/linux-proton/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux and Proton
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/Linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/logs-and-crash-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logs and crash reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../modders/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modding
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modding
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/toolkits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Toolkits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/captures-and-replacements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Captures and replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/MeshReplacementDecals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decals in mesh replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixModOrder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mod order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixModPackaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packaging mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/ClearCoatMaterial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/TextureTransforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture transforms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SecondaryTexcoordLayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secondary texture coordinates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SurfaceMaterialExtension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Material data layout (API)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Lights
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/lights/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../documentation/components/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_9" id="__nav_3_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix Logic
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/remix-logic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixLogic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_10" id="__nav_3_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Game setup
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Game setup
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/texture-categories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture categories
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixConfig/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../D3D9-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D3D9 performance for content
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_11" id="__nav_3_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-processing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/post-processing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixFx-Shader-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX shader guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/weather-presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weather presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../features/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/PtPerformance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path tracing performance mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SharcRadianceCache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SHaRC radiance cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SccrDisplacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SCCR displacement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/OpacityMicromap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Opacity micromaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SubsurfaceShadowRays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subsurface shadow rays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/AntiCullingSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Anti-culling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/TerrainSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/FoliageSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Foliage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (how they work)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/FrameRateLimit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frame rate limit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixFx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../PostProcessingStack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../NTSC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NTSC/VHS effect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../api/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix API
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix API
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Plus extensions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixApi-Plugin-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RemixApiSurface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated API surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi-Migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrating to the Remix Plus API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api-host-path-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host path performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixSkyAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixGradeAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixApiChangelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixSDK/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../developers/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/plugins-and-frontends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins and frontends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/debugging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/upstream-differences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Differences from upstream
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_9" id="__nav_6_9_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../AGENTS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BRANCHING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/CONTRIBUTING-style-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code style
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing the docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_10" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6_10" id="__nav_6_10_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_10_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ShaderVariants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader variants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/UnitTest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend conformance
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend conformance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#stress-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stress mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-input-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The input checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#catalogue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Catalogue
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Catalogue">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#texture-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        texture-update
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#material-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        material-update
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#config-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        config-layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bad-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bad-values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#existing-d3d9-scenarios" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Existing D3D9 scenarios
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/GpuPrint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU printing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/SentryCrashReporting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crash reporting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/BridgeInputNeutralization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bridge input neutralization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_11" id="__nav_6_11_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upstream
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upstream-sync/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream review log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../dxvk-upstream-d3d9-triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DXVK D3D9 triage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RtxOptions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime options
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CREDITS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#stress-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stress mode
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-input-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The input checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#catalogue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Catalogue
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Catalogue">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#texture-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        texture-update
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#material-update" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        material-update
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#config-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        config-layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bad-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bad-values
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#lifecycle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        lifecycle
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#existing-d3d9-scenarios" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Existing D3D9 scenarios
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/RemixProjGroup/dxvk-remix/edit/dev/docs/frontend-conformance.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="frontend-conformance">Frontend conformance<a class="headerlink" href="#frontend-conformance" title="Permanent link">&para;</a></h1>
+<p>The cases every frontend passes before it is done. Each row is one concept: how each frontend expresses it, and the
+pass test. The pass tests read backend lines only (<code>[SceneInput]</code>, <code>[SceneCheck]</code>, <code>[SceneStats]</code>, device loss, the run
+finishing), so the same row holds for every frontend. A frontend is done when every row has its column filled and
+passing.</p>
+<p>Run the cases with <code>tools/remix_replay/d3d9v2_scenarios.sh</code> (<code>RT=&lt;runtime folder&gt;</code>; <code>d3d9</code>, <code>api</code> or scenario names).
+The D3D9 column runs <code>remix_testhost --d3d9 &lt;case&gt;</code>, the Remix API column <code>remix_testhost --&lt;case&gt;</code>. Every case also
+passes with no crash, no device loss and no <code>[SceneCheck]</code> mismatch, and every run that is not a case logs no
+<code>[SceneInput]</code> line at all.</p>
+<h2 id="stress-mode">Stress mode<a class="headerlink" href="#stress-mode" title="Permanent link">&para;</a></h2>
+<p>Every case also passes under stress mode (<code>rtx.debug.stress.*</code>, off by default): random delays at the start of worker
+thread pool tasks, command stream chunks and scene command drains, so the render thread lags its caller by varying
+amounts, and <code>forceSlotReuse</code>, which leaves the worker pools one task slot per worker and rewinds the staged bone
+matrix blocks at every draw. The seed is logged as <code>[Stress] on: ... seed=&lt;n&gt;</code>, and the same seed delays the same visits
+of each site. <code>STRESS=1 SEEDS="1 2 3" d3d9v2_scenarios.sh</code> runs the whole list once per seed, each into
+<code>$OUT/stress-seed&lt;n&gt;</code>, with the same checks plus the <code>[Stress]</code> line. <code>STRESS_DELAY_US</code> (3000), <code>STRESS_CHANCE</code> (0.25)
+and <code>STRESS_SLOTS</code> (True) set the options.</p>
+<h2 id="the-input-checks">The input checks<a class="headerlink" href="#the-input-checks" title="Permanent link">&para;</a></h2>
+<p>The scene interface checks what crosses it (<code>src/dxvk/rtx_render/rtx_scene_input.h</code>). A check rejects the call (it has
+no effect) or fixes the value the way D3D9 itself would, and counts it under its reason. A frontend that cannot read a
+draw safely rasterizes it as the application made it, without ray tracing it, and counts it as a raster fallback. One
+line every 300 frames, when anything was counted:</p>
+<div class="highlight"><pre><span></span><code>[SceneInput] rejected=&lt;n&gt; fixed=&lt;n&gt; [repeated=&lt;n&gt;] [rasterFallback=&lt;n&gt;] (frames &lt;a&gt;-&lt;b&gt;) &lt;reason&gt;=&lt;n&gt; ...
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Reason</th>
+<th>Action</th>
+<th>Checked at</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>transform</code></td>
+<td>reject</td>
+<td><code>prepareInstance</code> (object-to-world, GPU-instance copies), <code>setTransform</code></td>
+</tr>
+<tr>
+<td><code>camera</code></td>
+<td>reject</td>
+<td><code>setupCamera</code>, <code>applyDrawCamera</code>: a non-finite matrix, or a view that does not invert</td>
+</tr>
+<tr>
+<td><code>empty</code></td>
+<td>reject</td>
+<td><code>createMesh</code> and the API's mesh creates: no vertices, or a mesh without surfaces</td>
+</tr>
+<tr>
+<td><code>data</code></td>
+<td>reject</td>
+<td>the API: null arrays with counts, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix</td>
+</tr>
+<tr>
+<td><code>unknownInstance</code></td>
+<td>reject</td>
+<td>every call that names an instance handle that is not live, and an API update-describe of one</td>
+</tr>
+<tr>
+<td><code>liveInstance</code></td>
+<td>reject</td>
+<td>an API create of a live handle</td>
+</tr>
+<tr>
+<td><code>unknownMesh</code></td>
+<td>reject</td>
+<td>an API destroy or <code>UpdateMeshFromBuffers</code> of a mesh that is not live</td>
+</tr>
+<tr>
+<td><code>bufferRange</code></td>
+<td>reject</td>
+<td><code>CreateMeshFromBuffers</code>: a buffer range past the end of its buffer, a vertex range past the end of a stream range, or an index range past the end of the index range. <code>UpdateMeshFromBuffers</code>: a vertex range outside the updated submeshes. <code>BufferWritten</code>: a range past the end of the buffer</td>
+</tr>
+<tr>
+<td><code>unknownBuffer</code></td>
+<td>reject</td>
+<td><code>CreateMeshFromBuffers</code>, <code>BufferWritten</code> and <code>ReleaseBuffer</code>: a buffer id that is not live</td>
+</tr>
+<tr>
+<td><code>format</code></td>
+<td>reject</td>
+<td><code>CreateMeshFromBuffers</code>: a vertex semantic, vertex or index format, decode step, stride or offset the runtime cannot decode (<code>QueryFormatSupport</code>), or a skin layout it cannot skin (more than 4 bones, indices without weights or with too few components, no normals)</td>
+</tr>
+<tr>
+<td><code>liveMesh</code></td>
+<td>repeat</td>
+<td>an API create of a live mesh hash without the refresh extension (it keeps its first geometry). Normal for clients that re-send meshes, so it is counted apart from the rejections</td>
+</tr>
+<tr>
+<td><code>position</code></td>
+<td>fix</td>
+<td><code>createMesh</code> and the API's mesh creates: a non-finite position becomes 0, and its triangles collapse</td>
+</tr>
+<tr>
+<td><code>index</code></td>
+<td>fix</td>
+<td>the same: a triangle with an index past the vertex count collapses</td>
+</tr>
+<tr>
+<td><code>textureTransform</code></td>
+<td>fix</td>
+<td><code>prepareInstance</code>, <code>setTextureTransform</code>: a non-finite one becomes identity</td>
+</tr>
+<tr>
+<td><code>clipPlane</code></td>
+<td>fix</td>
+<td><code>prepareInstance</code>: a non-finite clip plane is dropped</td>
+</tr>
+<tr>
+<td><code>bone</code></td>
+<td>fix</td>
+<td><code>prepareInstance</code>: a non-finite bone becomes identity</td>
+</tr>
+<tr>
+<td><code>bonesMissing</code></td>
+<td>fix</td>
+<td><code>prepareInstance</code>: bones the vertices name (<code>SkinningDesc::usedBones</code>) but the call lacks become identity</td>
+</tr>
+<tr>
+<td><code>bonesLimit</code></td>
+<td>fix</td>
+<td><code>prepareInstance</code>: bones past 256 are dropped</td>
+</tr>
+<tr>
+<td><code>boneIndex</code></td>
+<td>fix</td>
+<td>the API's mesh creates: a blend index of 256 or more becomes 0. Buffer meshes do the same on the GPU without counting it</td>
+</tr>
+<tr>
+<td><code>vertexRange</code></td>
+<td>raster fallback</td>
+<td>the D3D9 frontend: a draw whose indices reach past a vertex stream it reads for ray tracing (<code>frontend::reportInput</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>The interface sees a frontend's data only after the frontend has read it. Every frontend therefore bounds its own reads
+of the application's raw buffers before it hands anything over: the D3D9 frontend checks every vertex stream's range
+against its buffer before it copies (<code>D3D9Rtx::verticesInRange</code>), rasterizes a draw that fails and reports it as
+<code>vertexRange</code>. The check is exact: per element the ray tracing copy reads, the last vertex ends at
+<code>first + stride * (n - 1) + offset + size</code>. A new frontend does the same for its own buffer reads.</p>
+<h2 id="catalogue">Catalogue<a class="headerlink" href="#catalogue" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Concept</th>
+<th>D3D9</th>
+<th>Remix API</th>
+<th>OpenGL</th>
+<th>Pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>bad-values</td>
+<td>Broken values from the client</td>
+<td><code>--d3d9 bad-values</code> (table below)</td>
+<td><code>--bad-values</code> (table below)</td>
+<td></td>
+<td><code>[SceneInput]</code> counts equal the injected counts; the good objects' <code>[SceneStats]</code> surfaces and hidden equal the <code>--clean</code> run's</td>
+</tr>
+<tr>
+<td>lifecycle</td>
+<td>Calls in unexpected orders</td>
+<td><code>--d3d9 lifecycle</code> (table below)</td>
+<td><code>--lifecycle</code> (table below)</td>
+<td></td>
+<td><code>[SceneInput]</code> counts equal the injected counts; <code>[SceneCheck]</code> shows no instance with another mesh's geometry</td>
+</tr>
+<tr>
+<td>mesh-buffers</td>
+<td>Meshes from the client's own buffers and layout</td>
+<td>(D3D9 draws are its own buffers already)</td>
+<td><code>--mesh-buffers</code>: four cubes in a row from one cube's data, through <code>CreateMesh</code>, <code>CreateMeshFromBuffers</code> in the <code>CreateMesh</code> layout, a compact layout (half positions, SNORM8 normals, swizzled colors, UNORM16 texture coordinates in a second stream, 16-bit indices, two submeshes with <code>baseVertex</code>, one buffer at offsets) and, with <code>--d3d11</code>, the compact layout from an IMMUTABLE D3D11 buffer; the buffers are released after the creates; <code>--mesh-buffers-reference</code> makes the same calls and draws the <code>CreateMesh</code> cube in all four places</td>
+<td></td>
+<td><code>mesh-buffers: N calls, 0 unexpected results</code>; <code>[SceneInput]</code> counts 2 <code>unknownBuffer</code>, 1 <code>bufferRange</code>, 2 <code>format</code>, 1 <code>liveMesh</code>; the screenshot of a static frame matches the <code>--mesh-buffers-reference</code> run's</td>
+</tr>
+<tr>
+<td>mesh-deform</td>
+<td>Meshes whose vertices the client rewrites, read again from its buffers</td>
+<td>(D3D9 draws are its own buffers already)</td>
+<td><code>--mesh-deform</code>: four cubes in a row whose top corners rise and fall, through <code>CreateMesh</code> re-created with <code>RefreshGeometryEXT</code> every frame, an UPDATABLE buffer mesh with two submeshes from a <code>CreateHostBuffer</code> buffer (<code>BufferWritten</code>, <code>UpdateMeshFromBuffers</code>), a DEFORMING buffer mesh from a host buffer (<code>BufferWritten</code> only), and a DEFORMING mesh drawn with <code>DrawInstance</code>, from a DYNAMIC D3D11 buffer mapped with DISCARD each frame with <code>--d3d11</code> and from a host buffer otherwise; <code>--mesh-deform-reference</code> makes the same calls and draws the <code>CreateMesh</code> cube in all four places</td>
+<td></td>
+<td><code>mesh-deform: N calls, 0 unexpected results</code>; <code>[SceneInput]</code> counts 1 <code>unknownBuffer</code>, 2 <code>bufferRange</code>, 1 <code>unknownMesh</code>; the screenshots of a static frame and of a moving frame (frame <code>frames - 60</code>) match the <code>--mesh-deform-reference</code> run's; <code>[SceneHistory]</code> resets equal the reference run's (none for the four cubes), so motion vectors and history hold</td>
+</tr>
+<tr>
+<td>mesh-skin</td>
+<td>Skinned meshes in the client's own blend formats and bone layouts</td>
+<td>(D3D9 draws are its own buffers already)</td>
+<td><code>--mesh-skin</code>: four two-bone cubes whose top half turns and shifts, through <code>CreateMesh</code> skinning with <code>InstanceInfoBoneTransformsEXT</code>, and buffer meshes with float2 weights and UINT8 indices (bones as <code>TRANSFORM_3X4</code>), half2 weights with the implied last weight and UINT16 indices in a 32-byte compact vertex (<code>ROW_VECTOR_4X3</code>), and one float weight with the implied last weight and BGRA-ordered UINT8 indices on a retained instance (<code>COLUMN_MAJOR_4X4</code>, 80-byte stride); <code>--mesh-skin-reference</code> draws the <code>CreateMesh</code> cube with <code>InstanceInfoBoneTransformsEXT</code> in all four places</td>
+<td></td>
+<td><code>mesh-skin: N calls, 0 unexpected results</code>; <code>[SceneInput]</code> counts 6 <code>format</code>, 2 <code>data</code>; the screenshots of a static frame and of a moving frame match the <code>--mesh-skin-reference</code> run's</td>
+</tr>
+<tr>
+<td>instance-ids</td>
+<td>Instances under the client's own ids and engine identity, changed in place</td>
+<td>(D3D9 draws have no ids)</td>
+<td><code>--instance-ids</code>: six cubes in a row at z = 7 described with <code>DescribeInstances</code> and <code>ObjectIdentityEXT</code>; <code>UpdateInstances</code> changes one cube's transform every frame, one's visibility every 20 frames, one's material every 30, one's texture transform every frame and one's categories every 50; the sixth gets a new generation with <code>INHERIT_HISTORY</code> at frame 100, one without it at frame 200, and a destroy and a describe in one frame at frame 300; <code>--instance-ids-reference</code> describes each change again in full, without identities, with a destroy and a describe for the generation that does not inherit. Run 660 frames</td>
+<td></td>
+<td><code>instance-ids: N calls, 0 unexpected results</code>; <code>[SceneInput]</code> counts 3 <code>unknownInstance</code>, 1 <code>transform</code>, 2 <code>data</code>; the screenshots of a static frame match the reference run's; the <code>instances made</code> count of the frame-600 <code>[SceneRetained]</code> line equals the reference run's (history resets equal, while <code>rebuilt in place</code> differs)</td>
+</tr>
+<tr>
+<td>conventions</td>
+<td>Content in the client's own axes, units, matrix layout, texture origin and winding</td>
+<td>(D3D9 draws are in the application's space already)</td>
+<td><code>--conventions</code>: the runtime set to meters (<code>rtx.sceneScale</code> 0.01); at frame 5 <code>SetSceneConventions</code> declares a Z-up, left-handed, centimeter world with <code>ROW_VECTOR_4X4</code> matrices, bottom-left texture coordinates and counter-clockwise front faces, then a buffer mesh in those conventions and three instances by id at z = -3, the third turned every frame with <code>UpdateInstances</code>; <code>--conventions-reference</code> declares nothing, converts the texture coordinates and the transforms on the CPU and draws the cubes as <code>CreateRetainedInstance</code> instances of a <code>FRONT_FACE_CCW</code> buffer mesh. Runs without the other v-next cases</td>
+<td></td>
+<td><code>conventions: N calls, 0 unexpected results</code>; <code>[SceneInput]</code> counts 1 <code>data</code>; the log's <code>[RemixApi] Scene conventions</code> line shows scale 0.010000; the screenshots of a static frame and of a moving frame match the reference run's</td>
+</tr>
+<tr>
+<td>instance-streams</td>
+<td>Many copies of an instance from the client's placement buffer</td>
+<td>(D3D9 instancing is not split per copy yet)</td>
+<td><code>--instance-streams</code>: two grids of 16 small cubes at y = 2.4, each one instance by id with <code>InstanceStreamEXT</code>: a static grid from a <code>CreateBufferFromData</code> buffer in the <code>POS_ROT_SCALE</code> layout and a turning grid in the <code>MATRIX</code> layout from a <code>CreateHostBuffer</code> buffer rewritten each frame and read again with <code>UpdateInstances</code> (<code>REMIXAPI_INSTANCE_UPDATE_STREAM</code>); <code>--instance-streams-reference</code> draws the 32 cubes as individual <code>CreateRetainedInstance</code> instances with transforms made on the CPU</td>
+<td></td>
+<td><code>instance-streams: N calls, 0 unexpected results</code>; <code>[SceneInput]</code> counts 2 <code>unknownBuffer</code>, 4 <code>data</code>, 1 <code>bufferRange</code>, 1 <code>format</code>, 1 <code>unknownInstance</code>; the screenshots of a static frame and of a moving frame match the reference run's</td>
+</tr>
+<tr>
+<td>d3d9-buffers</td>
+<td>Meshes and textures from the client's own D3D9 buffers and textures</td>
+<td>(D3D9 draws read them already)</td>
+<td><code>--d3d9-buffers</code>: the host registers its own D3D9 device and adds four cubes in a row at z = -8.5: a <code>CreateMesh</code> cube, a mesh from a MANAGED vertex buffer written after <code>ImportD3D9Buffer</code> and a MANAGED 32-bit index buffer, a mesh from a DEFAULT write-only vertex buffer, and an UPDATABLE mesh read again with <code>UpdateMeshFromBuffers</code> after the MANAGED buffer is written again; all use a MANAGED texture imported with <code>ImportD3D9TextureVNext</code> under the runtime's hash, which must equal <code>dxvk_GetTextureHash</code>; the host's references go once the meshes exist; <code>--d3d9-buffers-reference</code> draws the <code>CreateMesh</code> cube in all four places and imports the texture under its own hash</td>
+<td></td>
+<td><code>d3d9-buffers: N calls, 0 unexpected results</code>; the screenshot of a static frame matches the <code>--d3d9-buffers-reference</code> run's</td>
+</tr>
+<tr>
+<td>material-mapping</td>
+<td>Materials that read the client's textures as they are, through a description of channels, scale and bias, opacity and vertex color</td>
+<td>(D3D9 materials are the frontend's own)</td>
+<td><code>--material-mapping</code>: five cubes in a row at y = 3.6, z = -1 with <code>MaterialInfoMappingEXT</code>: an albedo scaled and biased (0.5, 0.25) with its opacity from its luminance (alpha-tested), roughness from G of a packed map inverted, metalness from its B scaled and biased, and a constant vertex color multiplying the albedo (<code>MULTIPLY_RGB</code>); an opacity from R of a mask (an alpha slot) and a normal map with X in A and Y in G flipped, read as tangent X / Y; an albedo through a two-texel palette at its luminance, tinted and floored; an opacity from the largest of the albedo's R, G and B (<code>ALPHA_SOURCE_ALBEDO_MAX_RGB</code>, alpha-tested), which keeps dark blue squares that a luminance alpha cuts; and with <code>MaterialInfoMappingAlbedoEXT</code>, a gradient through an sRGB palette's second row by its G, linearized, at u = pow(G, 1 / 2.2), looked up in linear space and shaded by 1.8 x G, under a made albedo hash that a second material shares and drops at once. It also sends the case's rejections (unknown channel, reserved slot flag, second texture coordinate set, alpha texture without <code>ALPHA_SOURCE_SLOT</code>, short body, alpha source without an albedo, normal encoding, unknown alpha source, unknown palette input, reserved palette flag, short made-albedo body, negative palette gamma, no opaque material). <code>--material-mapping-reference</code> draws the same cubes with materials whose textures the host converted on the CPU into the layout the material reads</td>
+<td></td>
+<td><code>material-mapping: N calls, 0 unexpected results</code>; the screenshot of a static frame matches the <code>--material-mapping-reference</code> run's (to 1 of 255 per channel, the rounding of the vertex color and palette filtering)</td>
+</tr>
+<tr>
+<td>instance-tint</td>
+<td>One material in several tints, per instance</td>
+<td>(D3D9 tints are texture stage state already)</td>
+<td><code>--instance-tint</code>: four cubes in a row at y = 3.6, z = 1 of one alpha-tested material: two instances by id with <code>InstanceTintEXT</code> (one with a tint alpha that cuts the texture's 0.6-alpha half), one whose tint <code>UpdateInstances</code> turns on and off every 40 frames (<code>REMIXAPI_INSTANCE_UPDATE_TINT</code>), and one drawn with <code>DrawInstance</code> and <code>InstanceTintEXT</code> every frame; it also sends the case's rejections (short tint body, NaN tint in a description and in an update). <code>--instance-tint-reference</code> uses materials whose textures the host tinted on the CPU, switched by describing the instance again and by <code>InstanceInfoMaterialOverrideEXT</code>. Not with <code>--conventions</code></td>
+<td></td>
+<td><code>instance-tint: N calls, 0 unexpected results</code>; the screenshot of a static frame matches the <code>--instance-tint-reference</code> run's</td>
+</tr>
+<tr>
+<td>bc-textures</td>
+<td>Block-compressed textures uploaded as they are</td>
+<td>(D3D9 textures keep their formats already)</td>
+<td><code>--bc-textures</code>: six cubes in a row at y = 4.8, z = 0 from BC textures with mips: BC1 (<code>remixapi_Format</code>), BC1 with punch-through alpha (<code>VkFormat</code> 133), BC2 (135), BC3 (<code>remixapi_Format</code>), BC4 (139), each as the albedo (the alpha ones alpha-tested), and the BC4 texture as a smoothness map through a material description (roughness from R inverted, made on the GPU). The blocks use only their endpoints, so every decoder gives the same texels. It also asks <code>QueryFormatSupport(REMIXAPI_FORMAT_USE_TEXTURE)</code> for each <code>VkFormat</code>. <code>--bc-textures-reference</code> uploads the same images as RGBA8, the smoothness map converted to roughness on the CPU</td>
+<td></td>
+<td><code>bc-textures: N calls, 0 unexpected results</code>; the screenshot of a static frame matches the <code>--bc-textures-reference</code> run's</td>
+</tr>
+<tr>
+<td>instancing</td>
+<td>One call, many instances</td>
+<td>test pending</td>
+<td>test pending</td>
+<td></td>
+<td>N instances, stable identity across frames, positions match</td>
+</tr>
+<tr>
+<td>multi-output</td>
+<td>More than one output surface</td>
+<td><code>--d3d9 multi-output</code>: an additional swapchain presents a crate into a second window every frame; <code>--clean</code> leaves it out for the reference; <code>--d3d9 multi-output-extra</code> presents the scene only through an additional swapchain</td>
+<td>(none yet)</td>
+<td></td>
+<td>One scene frame per main present: <code>[SceneStats]</code> lines, <code>[D3D9v2]</code> interval frames and surfaces equal the single-output run's</td>
+</tr>
+<tr>
+<td>caller-threads</td>
+<td>Calls from more than one thread</td>
+<td>test pending</td>
+<td><code>--caller-threads 4</code>: 32 <code>DrawInstance</code> calls a frame and two meshes (<code>CreateMeshBatched</code> and <code>CreateMesh</code>), split over four threads; <code>--caller-threads 1</code> is the reference</td>
+<td></td>
+<td>Same results as single-threaded: <code>[SceneStats]</code> surfaces, hidden and line count equal the single-thread run's</td>
+</tr>
+<tr>
+<td>reset-under-lag</td>
+<td>Device or context loss while the backend lags</td>
+<td>test pending</td>
+<td>(none yet)</td>
+<td></td>
+<td>Identity survives as in the <code>reset</code> scenario</td>
+</tr>
+<tr>
+<td>skinned-view</td>
+<td>Skinned draws whose view carries the character's root</td>
+<td><code>--d3d9 skinned-view-root</code>: four fixed-function skinned characters of one mesh, two materials and a fixed pose each, whose root translation is in the draw's view matrix and whose bones hold only the pose, far from the origin; plus a prop that uses one bone of the palette (the runtime bakes it and skips the skinning pass), also with its root in the view; on odd frames the prop and the characters are drawn before the ground, and the camera jumps back once at frame 450</td>
+<td>(none yet: API skinning has no per-draw view)</td>
+<td></td>
+<td>One <code>Camera cut detected</code> line, the jump's, whose <code>[D3D9v2] camera cut kept</code> line names a non-skinned draw; <code>skinSwaps=0</code> and <code>skinAmbiguous=0</code> in every <code>[D3D9v2] inputs</code> line, and under 1.1 <code>updates</code> per frame in the last (the prop's); no aged release in the <code>[D3D9v2] direct</code> lines after the first</td>
+</tr>
+<tr>
+<td>ring-reorder</td>
+<td>Look-alike objects without handles, reordered every frame</td>
+<td><code>--d3d9 ring-reorder</code>: 16 quads of one texture and one index buffer written in world space into one dynamic ring (NOOVERWRITE, DISCARD at the wrap) in a new shuffled order every frame, each moving at most 0.005 units per frame, 3 units apart</td>
+<td>(none: API instances have handles)</td>
+<td></td>
+<td>In the last <code>[D3D9v2] direct</code> line: <code>accepted=0 released=0</code>, <code>historyResets=0 (jumps 0)</code>, and <code>refitMotionMax</code> at most the largest move the testhost prints (no geometry refit from another object's draw, motion within the real movement)</td>
+</tr>
+<tr>
+<td>ring-static</td>
+<td>Static objects streamed through a ring of discarded buffers</td>
+<td><code>--d3d9 ring-static</code>: 72 alpha-tested objects of one texture (48 identical quads 3 units apart, 24 meshes of three shapes, two with the same counts), 24 of them drawn a second time as an additive pass, 96 draws a frame; each draw locks the next of 8 dynamic write-only vertex and index buffer pairs in the default pool with DISCARD at an offset that changes every frame and copies the same bytes; the objects outside the orbiting camera's view are skipped (anti-culling on) and the draw order is rotated by 40 objects more every frame; <code>--precombined</code> puts world * view into WORLD with an identity VIEW (<code>rtx.fusedWorldViewMode</code> 2); <code>rtx.opacityMicromap.enable</code> on</td>
+<td>(none: API instances have handles)</td>
+<td></td>
+<td>In the last interval: <code>accepted=0 released=0</code> and <code>historyResets=0 (jumps 0)</code> in the <code>[D3D9v2] direct</code> line, interval <code>handovers=0</code> and <code>dropped=0</code> in the <code>[D3D9v2] inputs</code> line, no <code>rasterFallback</code>, <code>topologyResets=0</code> in the <code>[OmmTopology]</code> lines from frame 300; without <code>--precombined</code> also <code>repeat</code> at least 95% of <code>draws</code></td>
+</tr>
+<tr>
+<td>topology-churn-omm</td>
+<td>A retained alpha-tested object whose triangles change every frame</td>
+<td><code>--d3d9 topology-churn-omm</code>: a fence of 10 cutout quads in one dynamic buffer, rewritten every frame and drawn alpha tested with 14 triangles on even frames and 20 on odd ones, <code>rtx.opacityMicromap.enable</code> on</td>
+<td>test pending (a mesh refresh with another triangle count)</td>
+<td></td>
+<td>No <code>[OmmBake] rejected</code> line; <code>staleTexelTables=0</code> and <code>topologyResets</code> &gt; 0 in the <code>[OmmTopology]</code> lines (the micromap data follows the in-place rebuilds; the second needs micromap support)</td>
+</tr>
+<tr>
+<td>soak</td>
+<td>Long sessions</td>
+<td>test pending</td>
+<td>test pending</td>
+<td></td>
+<td><code>[SceneSoak]</code> memory and table sizes flat after warm-up; no counter wraps</td>
+</tr>
+</tbody>
+</table>
+<h3 id="texture-update">texture-update<a class="headerlink" href="#texture-update" title="Permanent link">&para;</a></h3>
+<p><code>--texture-update</code> (<code>api-texture-update</code>). The default scene plus a 256 texel RGBA8 sRGB texture with mips on a retained
+cube, with a 16x16 rectangle written every frame from <code>--event-frame</code> for 100 frames. Expectation:
+<code>texture-update: N calls, 0 unexpected results</code>, which includes a compressed texture, a stale handle, a rectangle outside
+the texture and a short pitch. The last <code>[TextureUpdate]</code> line shows <code>dropped=0</code> and at most 150 mip texels per rectangle,
+and the <code>[PerfCpu]</code> window of frames 300-599 shows <code>created:0.00</code>.</p>
+<h3 id="material-update">material-update<a class="headerlink" href="#material-update" title="Permanent link">&para;</a></h3>
+<p><code>--material-update</code> (<code>api-material-update</code>, 1020 frames). The default scene held still, so the runtime sees an
+unchanged scene unless the case changes it, plus retained, per-frame and material-override cubes of one material and a
+retained cube of a second one, with <code>rtx.coreMaterial.gpuCheck</code> on. From frame 320 to 580 the emissive and roughness of
+the first material change every frame and nothing else does. At frame 620 the second material's cube is destroyed, at
+650 the material is updated with no user, at 680 the cube is created again, and at 710 the material is updated back to
+its first value. At 740 an alpha test change of the first material falls back to a rebuild, and from 760 to 880 its
+parameters change every frame again. Expectation: <code>material-update: N calls, 0 unexpected results</code>, which includes a
+type change, a stale handle and a bad struct. The last <code>[MaterialUpdate]</code> totals show <code>rebuilt=1</code> and <code>inPlace=383</code>,
+and the first shows <code>staticUploads</code> of at least 200, which are uploads only the updates caused while the scene stood
+still. The <code>[CoreMaterial] check</code> lines of frames 600 and 900 show <code>mismatches=0</code>, so the uploaded records hold the
+updated values, and the <code>gpuCheck</code> lines show <code>mismatches=0</code>. The <code>[PerfCpu]</code> window of frames 300-599 shows
+<code>created:0.00</code> and a transient <code>built:0.00</code>.</p>
+<h3 id="config-layers">config-layers<a class="headerlink" href="#config-layers" title="Permanent link">&para;</a></h3>
+<p><code>--config-layers</code> (<code>api-config-layers</code>). The default scene plus a <code>.conf</code> written beside the testhost that sets
+<code>rtx.emissiveIntensity</code>. From <code>--event-frame</code> on, the testhost reads the option back after each step. It checks strength
+1, a fade to 0.5, a lower 0.25 that must hold for 20 frames without another call, the option's own value after the
+destroy, and the return codes for a missing file, a bad struct, a non-finite blend, a stale handle and a small buffer.
+Then an in-memory layer sets the same option, and the option follows it until its destroy. Its return codes cover both
+sources, neither, an unknown key, an invalid value, a bad name, and a name in use with other values.
+Expectation: <code>config-layers: N calls, 0 unexpected results</code>.</p>
+<h3 id="bad-values">bad-values<a class="headerlink" href="#bad-values" title="Permanent link">&para;</a></h3>
+<p>From frame 400 on (<code>--event-frame</code>). Each D3D9 draw has buffers of its own, so the frontend cannot take it for another
+draw. <code>--clean</code> sends the same calls with valid values.</p>
+<table>
+<thead>
+<tr>
+<th>Concept</th>
+<th>D3D9</th>
+<th>Remix API</th>
+<th>OpenGL</th>
+<th>Pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Non-finite object-to-world</td>
+<td>NaN world matrix (one draw), infinite world matrix (one draw)</td>
+<td><code>DrawInstance</code> NaN and infinite transforms, <code>CreateRetainedInstance</code> NaN, <code>UpdateRetainedInstances</code> NaN on a live instance</td>
+<td></td>
+<td><code>transform</code> = 2 (D3D9), 5 with the next row (API); the API returns <code>INVALID_ARGUMENTS</code> for the first three</td>
+</tr>
+<tr>
+<td>Non-finite GPU-instance copy</td>
+<td>(none: D3D9 instancing is not split per copy yet)</td>
+<td><code>DrawInstance</code> with one NaN copy in <code>InstanceInfoGpuInstancingEXT</code></td>
+<td></td>
+<td>counted in <code>transform</code></td>
+</tr>
+<tr>
+<td>Non-finite camera</td>
+<td>(not injected: a NaN view changes the frontend's camera classification)</td>
+<td>a second <code>SetupCamera</code> with a NaN position after the good one</td>
+<td></td>
+<td><code>camera</code> = 1; the good camera stays</td>
+</tr>
+<tr>
+<td>Non-finite vertex positions</td>
+<td>two NaN / infinite positions in a crate's vertex buffer</td>
+<td>the same in a <code>CreateMesh</code> cube</td>
+<td></td>
+<td><code>position</code> = 1</td>
+</tr>
+<tr>
+<td>Index past the vertex count</td>
+<td><code>DrawIndexedPrimitive</code> with <code>NumVertices</code> 4 and indices up to 23: D3D9 takes the index range, so nothing reaches the interface</td>
+<td>one index of 1000 in a <code>CreateMesh</code> cube</td>
+<td></td>
+<td><code>index</code> = 1 (API), 0 (D3D9)</td>
+</tr>
+<tr>
+<td>Index past the vertex buffer</td>
+<td>one index of 5000 in a 24-vertex buffer</td>
+<td>(the API copies only the vertices it is given, see the row above)</td>
+<td></td>
+<td><code>vertexRange</code> = 1 of the 2 (D3D9), rasterized</td>
+</tr>
+<tr>
+<td>A vertex stream shorter than the draw</td>
+<td>the crate's texcoords in a second stream that holds 23 of its 24 vertices</td>
+<td>(the same as the row above)</td>
+<td></td>
+<td><code>vertexRange</code> = 2 and <code>rasterFallback=2</code> (D3D9) with the row above: rasterized, never dropped, never ray traced</td>
+</tr>
+<tr>
+<td>Empty draws</td>
+<td><code>DrawIndexedPrimitive</code> with no primitives: dropped by the D3D9 runtime</td>
+<td>a mesh with one empty surface beside a good one, a mesh without surfaces</td>
+<td></td>
+<td><code>empty</code> = 2 (API), 0 (D3D9)</td>
+</tr>
+<tr>
+<td>Arrays that do not match their counts</td>
+<td>(none in D3D9)</td>
+<td>too few blend indices for the vertices, a bone array of null with a count of 2</td>
+<td></td>
+<td><code>data</code> = 2 (API), 4 with the next row</td>
+</tr>
+<tr>
+<td>A value out of its range</td>
+<td>(none: the D3D9 frontend makes its own decal orders)</td>
+<td>decal order 256 in <code>InstanceInfoDecalOrderEXT</code> on <code>DrawInstance</code> and <code>CreateRetainedInstance</code></td>
+<td></td>
+<td>counted in <code>data</code>; the API returns <code>INVALID_ARGUMENTS</code> for both</td>
+</tr>
+<tr>
+<td>Blend index past the bone limit</td>
+<td>(D3D9 indices are bytes)</td>
+<td>blend index 300 in a skinned <code>CreateMesh</code></td>
+<td></td>
+<td><code>boneIndex</code> = 1 (API)</td>
+</tr>
+<tr>
+<td>Bones past the set range</td>
+<td>blend index 5 while the game sets bones 0-2: unset D3D9 bones are identity in the device state, which the frontend sends</td>
+<td>a skinned mesh naming bones 0-1 drawn with one bone, for ten frames</td>
+<td></td>
+<td><code>bonesMissing</code> = 10 (API), 0 (D3D9)</td>
+</tr>
+<tr>
+<td>Non-finite bone</td>
+<td>(none: D3D9 bones are world matrices, covered above)</td>
+<td>a NaN in bone 1</td>
+<td></td>
+<td><code>bone</code> = 1 (API)</td>
+</tr>
+<tr>
+<td>Too many bones</td>
+<td>(D3D9 has at most 256)</td>
+<td>300 bones</td>
+<td></td>
+<td><code>bonesLimit</code> = 1 (API)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="lifecycle">lifecycle<a class="headerlink" href="#lifecycle" title="Permanent link">&para;</a></h3>
+<p>At frame 400 (<code>--event-frame</code>), and frame 410 for the reused mesh hash.</p>
+<table>
+<thead>
+<tr>
+<th>Concept</th>
+<th>D3D9</th>
+<th>Remix API</th>
+<th>OpenGL</th>
+<th>Pass</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Destroy unknown</td>
+<td>(D3D9 reference counting rules it out)</td>
+<td><code>DestroyRetainedInstances</code> of a handle never created, <code>DestroyMesh</code> of a hash never created</td>
+<td></td>
+<td>1 <code>unknownInstance</code>, 1 <code>unknownMesh</code></td>
+</tr>
+<tr>
+<td>Destroy twice</td>
+<td>(ruled out by reference counting)</td>
+<td><code>DestroyRetainedInstances</code> and <code>DestroyMesh</code> twice</td>
+<td></td>
+<td>1 <code>unknownInstance</code>, 1 <code>unknownMesh</code></td>
+</tr>
+<tr>
+<td>Update after destroy</td>
+<td>(ruled out by reference counting)</td>
+<td><code>UpdateRetainedInstances</code> and <code>UpdateRetainedInstance</code> of a destroyed handle</td>
+<td></td>
+<td>2 <code>unknownInstance</code>; the instance does not come back</td>
+</tr>
+<tr>
+<td>A buffer address reused</td>
+<td>the crate's buffers released, then up to 16 buffers a frame created for 60 frames until one lands at the old address, with a taller box in it. The runtime keeps a released buffer alive while its frontend tracks it, so the address has not come back so far; the testhost prints whether it did</td>
+<td>a live mesh hash created again with a taller cube (dropped), then destroyed and created with it and its instance described again</td>
+<td></td>
+<td>1 <code>liveMesh</code> (API); no <code>[SceneCheck]</code> "geometry differs from the description's mesh"</td>
+</tr>
+<tr>
+<td>Create and destroy in one frame</td>
+<td>a crate drawn from buffers created and released before the frame's Present, for ten frames</td>
+<td><code>CreateMeshBatched</code>, <code>DestroyMesh</code> of it before the next draw, then the hash with other geometry and an instance of it</td>
+<td></td>
+<td>no further <code>liveMesh</code>: the destroy drops the pending create</td>
+</tr>
+</tbody>
+</table>
+<h2 id="existing-d3d9-scenarios">Existing D3D9 scenarios<a class="headerlink" href="#existing-d3d9-scenarios" title="Permanent link">&para;</a></h2>
+<p>The D3D9 scenarios test behavior the D3D9 frontend must keep from the removed D3D9 path. They
+run in the same script, and each now also passes <code>no [SceneInput] line</code>. They become rows here when a second frontend
+expresses their concept.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../../documentation/UnitTest/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Unit tests">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Unit tests
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../documentation/GpuPrint/" class="md-footer__link md-footer__link--next" aria-label="Next: GPU printing">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                GPU printing
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Remix Plus is not affiliated with, endorsed by or supported by NVIDIA.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixProjGroup/dxvk-remix" target="_blank" rel="noopener" title="GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixProjGroup/dxvk-remix/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7z"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://discord.gg/c7J6gUhXMk" target="_blank" rel="noopener" title="RTX Remix Discord" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M492.5 69.8c-.2-.3-.4-.6-.8-.7-38.1-17.5-78.4-30-119.7-37.1-.4-.1-.8 0-1.1.1s-.6.4-.8.8c-5.5 9.9-10.5 20.2-14.9 30.6-44.6-6.8-89.9-6.8-134.4 0-4.5-10.5-9.5-20.7-15.1-30.6-.2-.3-.5-.6-.8-.8s-.7-.2-1.1-.2C162.5 39 122.2 51.5 84.1 69c-.3.1-.6.4-.8.7C7.1 183.5-13.8 294.6-3.6 404.2c0 .3.1.5.2.8s.3.4.5.6c44.4 32.9 94 58 146.8 74.2.4.1.8.1 1.1 0s.7-.4.9-.7c11.3-15.4 21.4-31.8 30-48.8.1-.2.2-.5.2-.8s0-.5-.1-.8-.2-.5-.4-.6-.4-.3-.7-.4c-15.8-6.1-31.2-13.4-45.9-21.9-.3-.2-.5-.4-.7-.6s-.3-.6-.3-.9 0-.6.2-.9.3-.5.6-.7c3.1-2.3 6.2-4.7 9.1-7.1.3-.2.6-.4.9-.4s.7 0 1 .1c96.2 43.9 200.4 43.9 295.5 0 .3-.1.7-.2 1-.2s.7.2.9.4c2.9 2.4 6 4.9 9.1 7.2.2.2.4.4.6.7s.2.6.2.9-.1.6-.3.9-.4.5-.6.6c-14.7 8.6-30 15.9-45.9 21.8-.2.1-.5.2-.7.4s-.3.4-.4.7-.1.5-.1.8.1.5.2.8c8.8 17 18.8 33.3 30 48.8.2.3.6.6.9.7s.8.1 1.1 0c52.9-16.2 102.6-41.3 147.1-74.2.2-.2.4-.4.5-.6s.2-.5.2-.8c12.3-126.8-20.5-236.9-86.9-334.5zm-302 267.7c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.4 59.2-52.8 59.2m195.4 0c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.2 59.2-52.8 59.2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>

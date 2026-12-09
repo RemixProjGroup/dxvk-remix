@@ -1,0 +1,5034 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games">
+      
+      
+      
+        <link rel="canonical" href="https://remixprojgroup.github.io/dxvk-remix/dev/documentation/PtPerformance/">
+      
+      
+        <link rel="prev" href="../../features/">
+      
+      
+        <link rel="next" href="../SharcRadianceCache/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Path tracing performance mode - Remix Plus</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#path-tracing-performance" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+        <aside class="md-banner">
+          <div class="md-banner__inner md-grid md-typeset">
+            
+            <strong>Development docs:</strong> these describe the dev branch and may include features that are not in a
+    release yet.
+          </div>
+          
+        </aside>
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Remix Plus" class="md-header__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Remix Plus
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Path tracing performance mode
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="green" data-md-color-accent="light-green"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixProjGroup/dxvk-remix
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../players/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Players
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../modders/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Modding
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../features/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Features
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../api/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Remix API
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../developers/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Developers
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../RtxOptions/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../docs/CHANGELOG/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Remix Plus" class="md-nav__button md-logo" aria-label="Remix Plus" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Remix Plus
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    RemixProjGroup/dxvk-remix
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../players/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Players
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_2" id="__nav_2_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Players
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/supported-setups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Supported games and setups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixModsForPlayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installing Remix mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/alt-x-menu/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The Alt+X menu
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/presets-and-performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Presets and performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/hdr-color-screenshots/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HDR, color and screenshots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/sky-and-weather/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky and weather
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/linux-proton/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux and Proton
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../Linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Linux guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/logs-and-crash-reports/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logs and crash reports
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../players/faq/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../modders/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Modding
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Modding
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/toolkits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Toolkits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/captures-and-replacements/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Captures and replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../MeshReplacementDecals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decals in mesh replacements
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixModOrder/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mod order
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixModPackaging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Packaging mods
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_7" id="__nav_3_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Materials
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/materials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Materials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ClearCoatMaterial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TextureTransforms/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture transforms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SecondaryTexcoordLayers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Secondary texture coordinates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SurfaceMaterialExtension/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Material data layout (API)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_8" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_8" id="__nav_3_8_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Lights
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/lights/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Lights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+          
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_9" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../components/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3_9" id="__nav_3_9_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix Logic
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/remix-logic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixLogic/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Logic reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_10" id="__nav_3_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Game setup
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Game setup
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/texture-categories/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Texture categories
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixConfig/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Config
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/D3D9-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D3D9 performance for content
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_11" id="__nav_3_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Post-processing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/post-processing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixFx-Shader-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX shader guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../modders/weather-presets/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weather presets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../features/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Features
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Features
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path tracing performance mode
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Path tracing performance mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The mode
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The mode">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#direct-light-volumetrics-and-denoising" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Direct light, volumetrics and denoising
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graphics-presets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graphics presets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indirect-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indirect light
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Indirect light">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-cache-on-gpus-other-than-nvidia" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The cache on GPUs other than NVIDIA
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cheaper-indirect-rays" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cheaper indirect rays
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#direct-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Direct light
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sparse-rendering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse rendering
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#counters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Counters
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Counters">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#adaptive-update-interval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adaptive update interval
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#raster-first-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raster first hit
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Raster first hit">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-visibility-buffer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The visibility buffer
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-draw-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The draw list
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#culling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Culling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#alpha-in-the-raster-first-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alpha in the raster first hit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-resolver-hook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The resolver hook
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#auto" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Auto
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SharcRadianceCache/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SHaRC radiance cache
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SccrDisplacement/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SCCR displacement
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OpacityMicromap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Opacity micromaps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SubsurfaceShadowRays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subsurface shadow rays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../AntiCullingSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Anti-culling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../TerrainSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FoliageSystem/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Foliage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LightGobos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Light gobos (how they work)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../FrameRateLimit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frame rate limit
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixFx/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    RemixFX effects
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/PostProcessingStack/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Post-processing stack
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../NTSC/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    NTSC/VHS effect
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../api/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix API
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Remix API
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/extensions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Remix Plus extensions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApi-Plugin-Guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugin guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixApi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RemixApiSurface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Generated API surface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixApi-Migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrating to the Remix Plus API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/api-host-path-migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Host path performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixApi-Performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/RemixSkyAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sky API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixGradeAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixApiChangelog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixSDK/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    SDK setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../developers/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/plugins-and-frontends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Plugins and frontends
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-windows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Windows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/building-linux/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Building on Linux
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/debugging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Debugging
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../developers/upstream-differences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Differences from upstream
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_9" id="__nav_6_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Contributing
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/CONTRIBUTING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../AGENTS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository rules
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/BRANCHING/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../CONTRIBUTING-style-guide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code style
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../contributing-docs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing the docs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_10" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_10" id="__nav_6_10_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Internals
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_10_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_10">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Internals
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/ShaderVariants/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Shader variants
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../UnitTest/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/frontend-conformance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Frontend conformance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../GpuPrint/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU printing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../SentryCrashReporting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Crash reporting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../BridgeInputNeutralization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Bridge input neutralization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_11" id="__nav_6_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Upstream
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/upstream-sync/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upstream review log
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/dxvk-upstream-d3d9-triage/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    DXVK D3D9 triage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../RtxOptions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Runtime options
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../CREDITS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Credits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/CHANGELOG/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#summary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Summary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The mode
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The mode">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#direct-light-volumetrics-and-denoising" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Direct light, volumetrics and denoising
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#graphics-presets" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graphics presets
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#indirect-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Indirect light
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Indirect light">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-cache-on-gpus-other-than-nvidia" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The cache on GPUs other than NVIDIA
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cheaper-indirect-rays" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cheaper indirect rays
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#direct-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Direct light
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sparse-rendering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sparse rendering
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#counters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Counters
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Counters">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#adaptive-update-interval" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Adaptive update interval
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#raster-first-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raster first hit
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Raster first hit">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-visibility-buffer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The visibility buffer
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-draw-list" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The draw list
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#culling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Culling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#alpha-in-the-raster-first-hit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Alpha in the raster first hit
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-resolver-hook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The resolver hook
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#auto" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Auto
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#validation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/RemixProjGroup/dxvk-remix/edit/dev/documentation/PtPerformance.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="path-tracing-performance">Path Tracing: Performance<a class="headerlink" href="#path-tracing-performance" title="Permanent link">&para;</a></h1>
+<p>Path Tracing: Performance (<code>rtx.ptPerformance.enable</code>, called performance mode below) is path tracing at a lower cost:
+one indirect bounce that ends in the SHARC radiance cache, sparse shading with Ray Reconstruction, and a first hit
+that is traced or rasterized, whichever is cheaper. Rays trace shadows, reflections and indirect light. This document describes how its
+parts work. The options themselves are listed in <a href="../../RtxOptions/">RtxOptions.md</a>.</p>
+<h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
+<p>What performance mode changes against full path tracing, with the defaults. Every change is resolved in code while the mode is
+on, so performance mode writes no other option, and turning it off restores the preset's settings. Performance mode never changes the
+upscaler or the render resolution.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Part</th>
+<th style="text-align: left;">Path tracing</th>
+<th style="text-align: left;">Performance mode (default)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">First hit</td>
+<td style="text-align: left;">Traced camera rays</td>
+<td style="text-align: left;"><code>firstHit</code> Auto (2): measures the traced and the rasterized first hit and keeps the cheaper</td>
+</tr>
+<tr>
+<td style="text-align: left;">Shaded pixels</td>
+<td style="text-align: left;">Every pixel</td>
+<td style="text-align: left;">With Ray Reconstruction, sparse rendering at <code>samplingRate</code> 0.228 at 2227x1238, scaled by <code>samplingRateResolutionExponent</code> 0.83. Without it, every pixel</td>
+</tr>
+<tr>
+<td style="text-align: left;">Indirect bounces</td>
+<td style="text-align: left;">The preset's <code>rtx.pathMinBounces</code> and <code>rtx.pathMaxBounces</code></td>
+<td style="text-align: left;"><code>indirectBounces</code> 1 into the SHARC cache, one more on a cache miss (<code>cacheMissExtraBounce</code> on), no Russian roulette at the first bounce</td>
+</tr>
+<tr>
+<td style="text-align: left;">Indirect light source</td>
+<td style="text-align: left;">Preset mode</td>
+<td style="text-align: left;">SHARC on every GPU with its device features, as compute kernels off NVIDIA</td>
+</tr>
+<tr>
+<td style="text-align: left;">NEE cache</td>
+<td style="text-align: left;">Preset</td>
+<td style="text-align: left;">Off, with lean indirect kernels</td>
+</tr>
+<tr>
+<td style="text-align: left;">Indirect ray shortcuts</td>
+<td style="text-align: left;">None</td>
+<td style="text-align: left;">On GPUs other than NVIDIA, alpha-tested surfaces are solid to indirect rays from 4 m (<code>indirectAlphaOpaqueDistance</code>). Otherwise none by default (<code>indirectAlphaAsOpaque</code>, <code>indirectSimpleShading</code>, <code>indirectRayMaxDistance</code> 0)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Cache update</td>
+<td style="text-align: left;">Every block every frame</td>
+<td style="text-align: left;">Adaptive, every frame or every other frame above a 0.90 resolvable first-hit cache hit ratio (<code>cacheUpdateAdaptive</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Direct light (light BVH)</td>
+<td style="text-align: left;">4 candidates, no shadow cull</td>
+<td style="text-align: left;"><code>lightCandidates</code> 2, <code>localShadowCullRatio</code> 0.02 under the sun</td>
+</tr>
+<tr>
+<td style="text-align: left;">Direct light (RTXDI), volumetrics, NRD</td>
+<td style="text-align: left;">Preset</td>
+<td style="text-align: left;"><code>reducedDirectLight</code> and <code>combinedDenoiser</code> on, <code>reducedVolumetrics</code> and <code>reducedDenoiser</code> off</td>
+</tr>
+</tbody>
+</table>
+<p>Option names in the table are <code>rtx.ptPerformance.*</code> unless they say otherwise.</p>
+<p>Per GPU:</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">GPU and denoiser</th>
+<th style="text-align: left;">Shaded pixels</th>
+<th style="text-align: left;">Indirect light</th>
+<th style="text-align: left;">First hit Auto before a measurement decides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">NVIDIA, DLSS Ray Reconstruction</td>
+<td style="text-align: left;">Sparse rendering</td>
+<td style="text-align: left;">SHARC</td>
+<td style="text-align: left;">Traced</td>
+</tr>
+<tr>
+<td style="text-align: left;">NVIDIA, NRD (DLSS-SR, FSR, XeSS, TAA-U or none)</td>
+<td style="text-align: left;">Every pixel, one combined NRD instance</td>
+<td style="text-align: left;">SHARC</td>
+<td style="text-align: left;">Traced</td>
+</tr>
+<tr>
+<td style="text-align: left;">AMD, Intel and others</td>
+<td style="text-align: left;">Every pixel, one combined NRD instance</td>
+<td style="text-align: left;">SHARC as compute kernels with inline ray queries, in every indirect mode</td>
+<td style="text-align: left;">Rasterized</td>
+</tr>
+<tr>
+<td style="text-align: left;">Any GPU without the SHARC device features</td>
+<td style="text-align: left;">As for its vendor</td>
+<td style="text-align: left;">The preset's mode, ReSTIR GI, without the NEE cache</td>
+<td style="text-align: left;">As for its vendor</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-mode">The mode<a class="headerlink" href="#the-mode" title="Permanent link">&para;</a></h2>
+<p>Performance mode decides in code which features it runs and writes no other option, so turning it off restores the
+preset's settings. The Medium, Low and Very Low graphics presets turn it on (see "Graphics presets" below). Next to
+the indirect path below, it runs:</p>
+<ul>
+<li>sparse rendering at its own rate (<code>rtx.ptPerformance.samplingRate</code>, see "Sparse rendering" below);</li>
+<li>the raster first hit (<code>rtx.ptPerformance.firstHit</code>, 0 Trace, 1 Raster, 2 Auto, the default, which measures both and
+  keeps the cheaper one; see "Auto" below);</li>
+<li>the cheaper indirect rays, as three separate options (see "Cheaper indirect rays" below);</li>
+<li>reduced direct light, reduced volumetrics and cheaper NRD (see "Direct light, volumetrics and denoising" below).</li>
+</ul>
+<p>The [SceneStats] line shows <code>ptPerformance=</code>, <code>firstHit=</code> (1 when the G-buffer pass took its first hit from the
+visibility buffer in the last frame, 0 when it traced it) and <code>firstHitAuto=</code> (the path Auto runs, <code>raster</code> or
+<code>trace</code>, or <code>-</code> when Auto is not selected).</p>
+<h3 id="direct-light-volumetrics-and-denoising">Direct light, volumetrics and denoising<a class="headerlink" href="#direct-light-volumetrics-and-denoising" title="Permanent link">&para;</a></h3>
+<p>Each of these bounds the preset's option it applies to, so it never costs more than the preset's settings.</p>
+<ul>
+<li><code>rtx.ptPerformance.reducedDirectLight</code> (default on) samples RTXDI with at most 2 initial light samples and no
+  visibility ray for them, at most 1 spatial reuse sample (2 in disocclusions) and basic bias correction. Light BVH
+  sampling ignores it and uses <code>lightCandidates</code> and <code>localShadowCullRatio</code> instead.</li>
+<li><code>rtx.ptPerformance.reducedVolumetrics</code> (default off) coarsens the froxel grid (at least 16 render pixels per froxel,
+  at most 32 depth slices, 64 in the ReSTIR grid) and lowers the ReSTIR samples (at most 8 initial, 4 spatial).</li>
+<li><code>rtx.ptPerformance.combinedDenoiser</code> (default on) denoises direct and indirect light with one NRD instance, as with
+  separate denoising off (<code>RtxOptions::resolvedDenoiseDirectAndIndirectLightingSeparately</code>). Demodulation adds the
+  two signals and mixes their diffuse hit distances by luminance, and direct specular keeps its own hit distance.
+  This roughly halves NRD's cost. Direct light takes the combined instance's longer history and larger blur, so
+  contact shadows get softer and shadows of moving objects trail longer.</li>
+<li><code>rtx.ptPerformance.reducedDenoiser</code> (default off) hands NRD copies of its settings with fewer passes: ReBLUR without
+  the pre-pass blur and without temporal stabilization, ReLAX with pre-pass radii 0 and at most 3 a-trous
+  iterations. The settings in the denoiser menu stay as they are. Disocclusions and newly lit areas get noisier for
+  a few frames, and without the pre-pass the rare bright bounces of dark areas stay as blotches.</li>
+</ul>
+<p>Three more options tune the history of the primary NRD instances, on copies of their settings in
+<code>NRDContext::applyPtPerformanceHistorySettings</code>. All are off by default.</p>
+<ul>
+<li><code>rtx.ptPerformance.denoiserHistoryMs</code> (0 = off) caps each primary instance's history at the shorter of its own
+  length and this many milliseconds, and lowers the 15-frame minimum of the adaptive accumulation to
+  <code>rtx.ptPerformance.denoiserMinHistoryFrames</code> (8), never to or below the fast history length, which would turn
+  history clamping off. It follows the smoothed frame time of <code>rtx.adaptiveAccumulation</code>, so it needs that on.</li>
+<li><code>rtx.ptPerformance.denoiserFastHistoryClampSigma</code> (0 = off) sets the fast history clamp of ReLAX and ReBLUR.</li>
+<li><code>rtx.ptPerformance.denoiserSkipAntiFirefly</code> turns NRD's anti-firefly filter off. ReLAX's filter writes its
+  result into the history, so it removes the energy of isolated bright samples every frame.</li>
+</ul>
+<p><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/docs/pt-performance-ghosting.md">pt-performance-ghosting.md</a> explains what each addresses.</p>
+<p>The denoiser options do not apply with Ray Reconstruction, which replaces NRD. The [SceneStats] line shows
+<code>separateDenoisers=</code>, <code>reducedDenoiser=</code> and <code>denoiserHistoryTuned=</code>.</p>
+<h3 id="graphics-presets">Graphics presets<a class="headerlink" href="#graphics-presets" title="Permanent link">&para;</a></h3>
+<p>Every preset writes <code>rtx.ptPerformance.enable</code>, on every GPU vendor and with or without Ray Reconstruction, so switching from
+Medium to High turns performance mode off again. Custom keeps the toggle as it is. Performance mode adapts to the denoiser itself:
+sparse rendering runs only with Ray Reconstruction (see the table above).</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Preset</th>
+<th style="text-align: left;">Performance mode</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">Ultra</td>
+<td style="text-align: left;">Off</td>
+</tr>
+<tr>
+<td style="text-align: left;">High</td>
+<td style="text-align: left;">Off</td>
+</tr>
+<tr>
+<td style="text-align: left;">Medium</td>
+<td style="text-align: left;">On</td>
+</tr>
+<tr>
+<td style="text-align: left;">Low</td>
+<td style="text-align: left;">On</td>
+</tr>
+<tr>
+<td style="text-align: left;">Very Low</td>
+<td style="text-align: left;">On</td>
+</tr>
+<tr>
+<td style="text-align: left;">Custom</td>
+<td style="text-align: left;">As set</td>
+</tr>
+</tbody>
+</table>
+<p>No preset writes any other <code>rtx.ptPerformance.*</code> option, so performance mode's tuning keeps its defaults on every preset. Very Low
+runs Low's settings. Presets still set what performance mode builds on: the SHARC quality tier (update bounces, tile size,
+capacity), the RTXDI, volumetric and denoiser settings that performance mode reduces, and the DLSS Auto profile,
+which Medium biases one step and Low and Very Low two steps toward performance.</p>
+<p>Auto, the default preset, selects Medium, or Low on NVIDIA GPUs older than Ampere, on other vendors' GPUs and on
+Ampere GPUs with 8 GB of video memory or less. A fresh install therefore runs performance mode on every GPU.</p>
+<p>Changing the Path Tracing: Performance toggle in a menu while a preset sets it switches the preset to Custom, as with every preset
+setting (the developer menu asks first). A <code>rtx.ptPerformance.enable</code> saved in <code>user.conf</code> overrides the preset.</p>
+<h2 id="indirect-light">Indirect light<a class="headerlink" href="#indirect-light" title="Permanent link">&para;</a></h2>
+<p>Performance mode changes these things in the indirect path that path tracing takes from the preset. Each is resolved by a getter, so
+the options stay as the preset wrote them.</p>
+<ul>
+<li>Bounces. <code>RtxOptions::resolvedPathMaxBounces()</code> returns <code>rtx.ptPerformance.indirectBounces</code> (1 or 2), plus one while
+  <code>rtx.ptPerformance.cacheMissExtraBounce</code> is on and the SHARC cache runs, and <code>resolvedPathMinBounces()</code> returns 1. The
+  indirect integrator (<code>integrator_indirect.slangh</code>) ends a path once <code>bounceIteration</code> reaches the limit, after the
+  NEE at that vertex. The SHARC query runs at every indirect hit first, and a cache hit supplies the vertex's light
+  and ends the path whatever the limit. The extra bounce is therefore taken only by rays that miss the cache (no
+  cell yet, too close to the previous vertex, or a specular arrival whose footprint the cache cannot hold): they take
+  one light sample at the hit, continue, and end at the next cache hit or after the light sample at the next
+  surface. With the defaults a path has 1 bounce on a cache hit and up to 2 on a miss.</li>
+<li>Russian roulette. With a minimum of 1, Russian roulette never ends a path at the first bounce
+  (<code>calculateRussianRouletteOnFirstBounce</code>), so every shaded pixel traces its indirect ray. The SHARC update starts
+  from the same first-bounce throughput, so its paths are not ended there either. Later bounces keep Russian
+  roulette.</li>
+<li>Cache update. The SHARC update keeps its own bounce limit (<code>rtx.sharc.updateBounces</code>) and tile size, and its
+  interval is 1 or 2, chosen by the adaptive interval below while <code>rtx.ptPerformance.cacheUpdateAdaptive</code> is on (the
+  default), and <code>rtx.ptPerformance.cacheUpdateInterval</code> (default 1, every block every frame, as in path tracing) while it is
+  off. The update picks one rotating source pixel per tile
+  (<code>sharcTileOffset</code>). Under
+  sparse rendering a pixel that was not shaded this frame holds an older frame's continuation, so a tile whose
+  rotating pixel is inactive takes one of its active pixels instead (<code>sharcTileActivePixel</code> in
+  <code>integrate_indirect.slangh</code>): it counts the active bits of the mask blocks the tile covers and picks one by the
+  rotating slot. A tile without active pixels keeps its own pixel. Each tile therefore still updates every frame it
+  is scheduled, so the cache fills as fast as without sparse rendering.</li>
+<li>NEE cache. <code>NeeCachePass::resolvedEnable()</code> is false in performance mode, so the pass deactivates at the next frame start:
+  its update dispatch is skipped, <code>cb.neeCacheArgs.enable</code> is 0, the indirect kernels bind their variants without the
+  NEE cache, and the NEE assembly copies the indirect light through without sampling. Secondary NEE takes its light
+  from the light sampler (RIS or the light BVH). The cache buffers stay allocated, and turning performance mode off again
+  resets the cache on its first frame. The SHARC kernels' Slim and Lean variants need the NEE cache to sample
+  analytic lights (<code>INDIRECT_SLIM_NEE_CACHE_ONLY</code>). Without it, the SHARC update and query bind the
+  LeanLightSampler level (<code>_leanls</code> variants): POM and the translucent and thin-opaque NEE visibility handling are
+  compiled out as in Lean, and secondary NEE keeps the RIS and light BVH sampling. It applies on frames without POM,
+  portals, translucent indirect shadows (<code>rtx.enableIndirectTranslucentShadows</code>), translucent view or player models and
+  thin-opaque materials, with WBOIT, and for the ray tracing pipelines without OMM 2-state foliage rays. The SHARC
+  compute shaders (every indirect mode off NVIDIA, or Ray Query mode with <code>rtx.integrateIndirect.rayQueryComputeKernel</code>) and the Ray Query
+  compute integration without SHARC and NRC (<code>integrate_indirect_rayquery_wboit_lean</code>) have this level too, so AMD and
+  Intel GPUs run a lean indirect kernel in performance mode. The <code>[IntegrateIndirect]</code> line names the level each pass bound.</li>
+</ul>
+<h3 id="the-cache-on-gpus-other-than-nvidia">The cache on GPUs other than NVIDIA<a class="headerlink" href="#the-cache-on-gpus-other-than-nvidia" title="Permanent link">&para;</a></h3>
+<p>Performance mode takes its indirect light from the SHARC cache on every GPU that has the cache's device features
+(<code>RtxSharc::checkIsSupported</code>: <code>shaderInt64</code>, <code>shaderBufferInt64Atomics</code>, <code>shaderFloat16</code>, 16-bit storage and
+<code>rayQuery</code>). A GPU without them keeps the graphics preset's indirect mode, ReSTIR GI, and the startup log names the
+missing feature. The graphics presets select SHARC on the same GPUs.</p>
+<p>Off NVIDIA, <code>DxvkPathtracerIntegrateIndirect::sharcUsesCompute()</code> is true in every indirect mode
+(<code>rtx.renderPassIntegrateIndirectRaytraceMode</code>), so the SHARC update and query run as compute kernels with inline ray
+queries, and no ray tracing pipeline runs the cache there. This covers performance mode and
+<code>rtx.sharc.indirectFromCache</code>. The startup prewarm compiles the same compute kernels. On NVIDIA the cache runs through
+its ray tracing pipelines unless Ray Query mode runs with <code>rtx.integrateIndirect.rayQueryComputeKernel</code>, which binds
+the compute kernels other GPUs use.</p>
+<p>At startup the <code>[PtPerformance] Indirect light in performance mode:</code> line names the path, and the Path Tracing: Performance block of the developer menu
+shows the path in use. The device feature dump lists <code>shaderBufferInt64Atomics</code>, <code>shaderFloat16</code> and the 16-bit
+storage features.</p>
+<p>At startup one <code>[PtPerformance] Indirect light in performance mode:</code> line names the path performance mode uses on this device and why. The
+Path Tracing: Performance block of the developer menu shows the path in use while performance mode is on.</p>
+<h2 id="cheaper-indirect-rays">Cheaper indirect rays<a class="headerlink" href="#cheaper-indirect-rays" title="Permanent link">&para;</a></h2>
+<p>Performance mode has four shortcuts for the rays after the primary hit, each with its own option. On NVIDIA GPUs all four
+are off by default, so performance mode's indirect rays are traced as path tracing traces them until a game's
+configuration turns one on. On other GPUs the alpha distance below is on by default.</p>
+<ul>
+<li><code>rtx.ptPerformance.indirectAlphaAsOpaque</code> sets <code>SECONDARY_RAY_FLAG_ALPHA_AS_OPAQUE</code> in <code>cb.secondaryRayFlags</code>. The resolve
+  of indirect and SHARC update hits (<code>resolveVertex</code>) gives a blending-disabled surface an opacity of 1, so the ray
+  stops at the first alpha-tested surface instead of continuing through its transparent texels, and secondary NEE
+  shadow rays (<code>visibilityModeSimpleCutouts</code>) commit alpha-tested candidates without an alpha test. It is off by
+  default because light through the gaps of foliage and fences is then blocked, which darkens indirect light under
+  trees.</li>
+<li><code>rtx.ptPerformance.indirectAlphaOpaqueDistance</code> (meters, default 4, 0 = off) applies the same flag only to hits at
+  least that far along the ray, on GPUs other than NVIDIA and while <code>indirectAlphaAsOpaque</code> is off
+  (<code>PtPerformance::resolvedIndirectAlphaOpaqueDistance</code>). <code>cb.secondaryAlphaOpaqueDistance</code> holds it in world units
+  (<code>RtxOptions::getMeterToWorldUnitScale</code>), and is 0 while <code>indirectAlphaAsOpaque</code> makes every hit solid. The resolve
+  compares it with the hit distance of the leg that reached the surface (<code>rayInteraction.hitDistance</code>), and the
+  secondary NEE shadow rays with the candidate's distance (<code>rayHitInfo.hitDistance</code>). A leg starts at the bounce
+  vertex, or at the last transparent texel the resolve passed, so a hit is solid only when it is at least that far
+  from both, and never closer to the bounce vertex than the distance. Each test is one comparison against a
+  constant, with no new state, buffer or shader variant. Near foliage keeps its alpha test, so contact light
+  through leaves and fences stays, and distant foliage stops rays at its first leaf. On NVIDIA GPUs the option has
+  no effect. The [SceneStats] line shows <code>indirectAlphaOpaqueFrom=</code> (meters, <code>-</code> while no hit is solid).</li>
+<li><code>rtx.ptPerformance.indirectSimpleShading</code> sets <code>SECONDARY_RAY_FLAG_SIMPLE_SHADING</code>. Opaque surfaces at indirect and SHARC
+  update hits are shaded by <code>resolveSimplifySecondaryHit</code>: no normal, tangent, roughness, metallic or displacement
+  map, and textures read <code>rtx.ptPerformance.secondaryMipBias</code> (default 2) mips coarser. It is off by default because surfaces whose
+  metal or roughness comes from their maps then reflect differently in indirect light.</li>
+<li><code>rtx.ptPerformance.indirectRayMaxDistance</code> (meters, 0 = off, the default) becomes <code>cb.secondaryRayMaxDistance</code>: the tMax of
+  indirect and SHARC update rays, beyond which a ray takes the sky's light, and the length limit of the shadow rays
+  from their hits.</li>
+</ul>
+<p>Each shortcut is deterministic: it changes what a ray computes, not which pixels share a sample, so every pixel keeps
+its own independent indirect sample. The SHARC cache is filled with the same shortcuts as the query, so cached and
+traced light match.</p>
+<h2 id="direct-light">Direct light<a class="headerlink" href="#direct-light" title="Permanent link">&para;</a></h2>
+<p>Two light BVH settings take performance mode values while performance mode is on, read through <code>LightBvh::resolvedPrimaryCandidates()</code>
+and <code>LightBvh::resolvedLocalShadowCullRatio()</code> where <code>LightBvh::setRaytraceArgs</code> fills the constants. The
+<code>rtx.lightSampling.*</code> options keep their values and apply again once performance mode is off. Both need LightBVH light sampling
+(<code>rtx.lightSampling.mode</code> 1, or Auto once it switches); under RTXDI neither applies.</p>
+<ul>
+<li><code>rtx.ptPerformance.lightCandidates</code> (default 2) replaces <code>rtx.lightSampling.bvhPrimaryCandidates</code> (default 4): the BVH
+  walks and light evaluations the select pass resamples into each primary light sample. It is a constant buffer
+  value (<code>lightBvhPrimaryCandidateCount</code>), so no shader permutation or buffer depends on it.</li>
+<li><code>rtx.ptPerformance.localShadowCullRatio</code> (default 0.02) replaces <code>rtx.lightSampling.bvhLocalShadowCullRatio</code> (default 0,
+  off). It applies only while the dedicated sun sample is used (<code>LightBvh::dedicatedSunActive()</code>: a sky provider
+  lights the scene or <code>rtx.lightSampling.bvhDedicatedSunSample</code> is on, with the separate select pass and ray query
+  direct integration), and is 0 in <code>cb.lightBvhLocalShadowCullRatio</code> otherwise. The direct pass then traces the sun's
+  shadow ray first. Where the sun is visible, a local light sample whose unshadowed contribution (light weight times
+  BSDF, in BT.709 luminance) is below the ratio times the sun's visible contribution traces no shadow ray and adds
+  no light. Pixels in shade have no visible sun, so they keep every local light. The image is biased dark by at most
+  the ratio where the sun lights it, never brighter, and each pixel decides from its own samples. The cull runs in
+  <code>evalNEEPrimary</code> and in the split trace kernel; levels with diffusion-profile SSS evaluate the BSDF after the ray,
+  so they trace every local shadow ray. Those levels sample the sun after the local light, so their SSS block draws
+  its random numbers first. In every other level the local light draws no random numbers, so the order of the two
+  samples leaves path tracing's image unchanged. A culled sample counts as unoccluded, so the RTXDI discard does not clear its
+  reservoir.</li>
+</ul>
+<h2 id="sparse-rendering">Sparse rendering<a class="headerlink" href="#sparse-rendering" title="Permanent link">&para;</a></h2>
+<p>While performance mode is on and DLSS Ray Reconstruction runs, <code>SparseRendering</code> runs whatever
+<code>rtx.sparseRendering.enableSparseRendering</code> says, at the rate <code>rtx.ptPerformance.samplingRate</code> scaled by the pixel count of
+2227x1238 over the render resolution's, raised to <code>rtx.ptPerformance.samplingRateResolutionExponent</code>. Upstream's sparse
+rendering does the rest: the blue-noise active-pixel mask, the active-pixel list that the direct, RTXDI and NEE
+assembly passes launch over, the compacted tile coordinates the indirect pass maps its threads through, the 1 / rate
+scaling of the shaded pixels in demodulation and composition, and Ray
+Reconstruction filling the inactive pixels. <code>rtx.sparseRendering.samplingRate</code>, its exponent, <code>quality</code> and
+<code>enableAdaptiveSamplingRate</code> do not apply in performance mode. <code>rtx.sparseRendering.maxSamplingRate</code> still turns sparse
+rendering off above it, and so does a scaled rate of 1.</p>
+<p><code>SparseRendering::onFrameBegin</code> latches whether performance mode owns the rate and the render pixel count before the pass
+decides whether it is active, and stores the frame's rate. <code>getSamplingRate()</code> returns that stored rate, so the
+sparse arguments, the history reset on a rate change and the [SceneStats] line see one state per frame.</p>
+<p>Performance mode writes no option, so the two settings upstream turns off with sparse rendering are resolved in code while
+performance mode owns the rate: the first-bounce lobe probability dithering (<code>RaytraceArgs::enableFirstBounceLobeProbabilityDithering</code>
+is 0 while sparse rendering runs), and sparse secondary (PSR) lighting, which stays dense.</p>
+<p>Without Ray Reconstruction performance mode shades every pixel, because NRD cannot fill the inactive pixels.</p>
+<p>Interactions with parts that assume every pixel is shaded:</p>
+<ul>
+<li>Volumetrics. Volumetric NEE at primary hits and misses stays dense
+  (<code>rtx.sparseRendering.enableSparseVolumetricsPrimaryHit</code> and <code>enableSparseVolumetricsPrimaryMiss</code> are off by
+  default).</li>
+<li>PSR. Secondary surfaces stay dense, as above.</li>
+<li>The raster first hit and the G-buffer pass run for every pixel. Sparse rendering only thins the lighting passes.</li>
+<li>The cache counters below count the shaded pixels, so <code>cacheHit=</code> and the other shares are ratios over those.</li>
+</ul>
+<h2 id="counters">Counters<a class="headerlink" href="#counters" title="Permanent link">&para;</a></h2>
+<p>While performance mode is on, <code>cb.ptPerformanceCounters</code> is 1 and the SHARC query (<code>sharcOnResolvedVertex</code>) counts into
+<code>PT_PERFORMANCE_COUNTER_SLOTS</code> words of the LightSamplingStats buffer, after the software micromap counters
+(<code>rtx/pass/pt_performance_counters.h</code>), once per wave (<code>ptPerformanceCounterAdd</code>). It counts every indirect hit it runs at, and the
+hits the cache supplied light for, separately for the first indirect hit and the later hits that the extra bounce
+reaches. At the first indirect hit it also counts why the cache supplied no light, at most one reason per query:
+the reject test refused the vertex (emission above <code>rtx.sharc.maxEmissiveLuminance</code>, or a non-diffuse arrival while
+specular reuse is off), the vertex is closer to the primary surface than the voxel diagonal, a glossy arrival's lobe
+is still narrower than the voxel, the cell has no hash grid entry, or the cell has an entry without resolved samples
+(<code>sharcCountFirstMiss</code>). Only the last two need a second hash grid lookup, which runs for those misses alone. A
+lookup that returns an invalid value is the remainder. First indirect rays that leave the scene, including rays
+that reach <code>rtx.ptPerformance.indirectRayMaxDistance</code>, are counted separately (<code>sharcOnMiss</code>), and no query counts them.</p>
+<p><code>DxvkPathtracerIntegrateIndirect::collectPtPerformanceCounters</code> runs after the NEE assembly. It copies the words to one of
+three host-visible buffers and clears them, and adds the copy made three frames earlier to a sum, skipping a frame
+whose copy the GPU still holds rather than waiting. The [SceneStats] line prints the sum since the last line as
+<code>cacheHit=</code> (cache hits over queries at the first indirect hit), <code>cacheHitResolvable=</code> (cache hits over the first
+queries without the rejected, too close and footprint misses, the ratio the adaptive update interval uses), <code>extraBounce=</code> (later queries over first queries,
+the share of rays that missed the cache and hit a second surface), <code>extraCacheHit=</code> (cache hits over later queries)
+the miss reasons as shares of the first queries (<code>missReject=</code>, <code>missClose=</code>, <code>missFootprint=</code>, <code>missNoEntry=</code>,
+<code>missUnfilled=</code>), <code>sky=</code> (first indirect rays that left the scene, over those rays plus the first queries) and
+<code>countedFrames=</code>, or <code>-</code> where nothing was counted. <code>cacheUpdate=</code> is the SHARC update's tile size and interval,
+and <code>sparseRate=</code> the sampling rate sparse rendering applies this frame, 0 while it does not run.</p>
+<p>The Path Tracing: Performance block of the developer menu shows the effective update interval, the smoothed resolvable hit ratio
+the adaptive interval compares, and the cache hit ratio over all first queries, the miss reasons and the sky share over
+recent frames, each read back frame weighted 0.9 times the next.</p>
+<h3 id="adaptive-update-interval">Adaptive update interval<a class="headerlink" href="#adaptive-update-interval" title="Permanent link">&para;</a></h3>
+<p>While <code>rtx.ptPerformance.cacheUpdateAdaptive</code> is on, <code>RtxSharc</code> sets the update interval to 1 or 2 from the first-hit
+counters (<code>RtxSharc::onPtPerformanceCounters</code>). Its ratio is the resolvable hit ratio: cache hits over the first queries
+without the rejected, too close and footprint misses. Those three miss whatever the update does, because the query
+refuses the vertex or the cell is coarser than the path needs, so only cells without an entry or without samples are
+left as misses the update can fill. Each read back frame updates a smoothed resolvable hit ratio with a quarter
+weight. The interval relaxes to 2 once the smoothed ratio and the frame's ratio both stayed at or above
+<code>rtx.ptPerformance.cacheUpdateRelaxHitRatio</code> (default 0.90, the frame's ratio within 0.02 of it) for 8 read back frames in a
+row. The counts arrive three frames late, so only frames that ran after the last change of the interval count
+toward this. The interval returns to 1 as soon as the frame's ratio or the smoothed ratio falls 0.02 below the
+setting, and before any counts arrive on a camera cut (<code>RtCamera::isCameraCut</code>) or when the camera turns more than
+about 2 degrees in a frame (<code>RtxSharc::setRaytraceArgs</code>), which also restarts the 8 frames. Fast translation shows
+up in the hit ratio within the readback latency. At interval 2 the update keeps the tile schedule and active-pixel
+pick of every other interval: each frame half the blocks update, each from its own rotating pixel and a fresh random
+stream, so no sample is used twice. A change of the interval logs one <code>[PtPerformance] Cache update interval</code> line with the smoothed resolvable hit ratio, at most
+one every 120 frames, with the count of changes in between that were not logged.</p>
+<h2 id="raster-first-hit">Raster first hit<a class="headerlink" href="#raster-first-hit" title="Permanent link">&para;</a></h2>
+<p>The raster first hit finds the first surface of every camera ray by rasterization. Material evaluation stays in the
+ray-traced G-buffer pass, so the raster pass only decides which triangle each pixel sees.</p>
+<h3 id="the-visibility-buffer">The visibility buffer<a class="headerlink" href="#the-visibility-buffer" title="Permanent link">&para;</a></h3>
+<p><code>RtxRasterFirstHit</code> (<code>src/dxvk/rtx_render/rtx_raster_first_hit.cpp</code>) runs right before the G-buffer pass. It draws two
+targets at render resolution:</p>
+<ul>
+<li>an <code>R32G32_UINT</code> ID image: the TLAS custom index of the surface (surface index and material type), two facing flags
+  and a valid bit in x, the primitive index in y (<code>RASTER_FIRST_HIT_ID_*</code>);</li>
+<li>a <code>D32_SFLOAT</code> depth image with reversed Z. The vertex shader writes <code>RASTER_FIRST_HIT_DEPTH_SCALE / w</code>, so depth
+  grows toward the camera and does not depend on the game's near and far planes.</li>
+</ul>
+<p>The vertex shader pulls positions through the buffers of the surface's <code>Surface</code> record, the same buffers the rays
+intersect: skinned, interleaved and replacement geometry all come out as the BLAS sees it. Positions are made
+camera-relative before the projection, and the projection is the frame's jittered one, so a pixel center rasterizes
+the triangle its camera ray meets.</p>
+<h3 id="the-draw-list">The draw list<a class="headerlink" href="#the-draw-list" title="Permanent link">&para;</a></h3>
+<p>The pass builds one draw record per surface slot of the accel manager's surface table (<code>getOrderedInstances</code>), never
+from the game's draw stream, so every frontend gets it. A record is written for each surface of the opaque TLAS whose
+instance mask meets the primary ray mask (<code>OBJECT_MASK_ALL</code>, the view model, the virtual player model, and the player
+model when it is visible to primary rays). Point instancer slots read their mask from the TLAS record the GPU culling
+pass wrote, so instances culled by distance stay culled.</p>
+<p>A frame the pass cannot cover completely keeps its traced first hit: split (billboard) geometry, intersection
+billboards on primary rays, an orthographic camera, or a G-buffer kernel without a visibility form (NRC, ray-traced
+render targets, validation, non-WBOIT, RayGen modes).</p>
+<p>Each record goes to one of nine draw buckets: the fragment shader (plain, alpha test, or decal with a depth bias toward
+the camera) times the face culling. Ray tracing decides facing by the winding of the triangle in world space and the
+instance's flip flag. <code>computeFrontFace</code> projects a triangle that faces the camera rays through the frame's projection
+once per frame and picks the Vulkan front face that matches, so the raster pass culls exactly the faces the rays cull.
+Instances that disable culling, and every instance while the camera starts inside a medium, are drawn without culling.</p>
+<h3 id="culling">Culling<a class="headerlink" href="#culling" title="Permanent link">&para;</a></h3>
+<p><code>raster_first_hit_cull.comp.slang</code> builds the draw lists on the GPU in two phases:</p>
+<ol>
+<li>Phase 0 skips records outside the primary ray mask and outside the camera frustum (object bounds through the
+   <code>Surface</code> transform), and draws the ones that were visible last frame. Last frame's visible bits are moved to this
+   frame's surface indices through the surface mapping first (<code>raster_first_hit_history.comp.slang</code>).</li>
+<li>A depth pyramid is built from the phase 0 depth. Phase 1 tests the remaining records in the frustum against it and
+   draws the ones that are not occluded. Every record that passes is marked visible for the next frame.</li>
+</ol>
+<p><code>rtx.ptPerformance.rasterOcclusionCulling</code> off skips phase 1 and draws every record in the frustum in phase 0. Records
+without usable bounds (skinned, deforming or recently updated geometry, or no bounding box) are never culled. The
+history only moves records between the phases, so the visibility buffer holds the nearest triangle whatever the
+history says.</p>
+<h3 id="alpha-in-the-raster-first-hit">Alpha in the raster first hit<a class="headerlink" href="#alpha-in-the-raster-first-hit" title="Permanent link">&para;</a></h3>
+<p>A surface goes to the alpha test bucket when its fragment shader can make the resolver's own decision for the camera
+ray. The cull pass decides it per record (<code>rasterFirstHitUsesAlphaTest</code>):</p>
+<ul>
+<li>Opaque materials only, without displacement, not fully opaque, not eyes, and with an albedo and opacity texture or
+  a vertex color alpha source (<code>textureAlphaArg1Source</code> or <code>textureAlphaArg2Source</code> reading vertex color 0). Without
+  either, the opacity is the same everywhere.</li>
+<li>Texture coordinates read from the buffer, or generated from view positions or view normals. The vertex shader
+  computes them with <code>surfaceRawTextureCoordinate</code>, the function <code>surfaceInteractionCreate</code> uses, and passes them
+  through the texture transform. Cascaded view positions (baked terrain) need the resolver's cascade remap and are
+  drawn solid.</li>
+<li>Blending-disabled surfaces while <code>rtx.ptPerformance.rasterAlphaTest</code> is on. Their opacity is 0 or 1 after the alpha test.</li>
+<li>Ordered alpha-blended surfaces while <code>rtx.ptPerformance.rasterBlendedAsCutout</code> is on and stochastic alpha blending
+  (<code>rtx.enableStochasticAlphaBlend</code>) is off. Particles and emissive blends are excluded, because the resolver
+  approximates them instead of stopping at them.</li>
+</ul>
+<p>The fragment shader receives the vertex color (<code>surfaceVertexColor</code>, interpolated) and applies the sprite sheet to
+the texture coordinates and their derivatives, as <code>surfaceInteractionCreate</code> does per hit. It evaluates
+<code>opaqueSurfaceMaterialInteractionCalcOpacity</code>, the opacity the resolver computes, and discards the fragment where the
+resolver would continue past the surface: below <code>rtx.resolveOpaquenessThreshold</code> and at or below
+<code>rtx.resolveTransparencyThreshold</code>. On a camera ray the resolver (<code>resolveVertex</code>) stops at an ordered blended
+surface above the transparency threshold, because only particles and emissive blends are approximated there, and
+stochastic alpha blending is off. A discard at the same threshold therefore gives the same first surface. With
+stochastic alpha blending on, the resolver blends those surfaces, so they are drawn solid.</p>
+<p>Every other surface is drawn solid, and the resolver continues past its transparent texels with rays. The resolver
+evaluates the surface again at its first interaction, so a texel the raster pass keeps but the resolver finds
+transparent still continues correctly. The raster alpha test takes its texture footprint from screen space
+derivatives and the resolver from the ray cone, so the two can pick different mip levels and cutout edges can differ
+by a texel from the traced image. Stacked semi-transparent ordered surfaces resolve to the nearest one above the
+threshold, as with traced camera rays.</p>
+<p>The [RasterFirstHit] line counts <code>alphaTested</code> (every draw of the alpha test bucket) and <code>blendedCutout</code> (the ordered
+blended surfaces among them).</p>
+<h3 id="the-resolver-hook">The resolver hook<a class="headerlink" href="#the-resolver-hook" title="Permanent link">&para;</a></h3>
+<p>The <code>GBUFFER_VISIBILITY_INPUT</code> kernels (<code>gbuffer_rayquery_visibility.comp.slang</code>) read the ID image in
+<code>geometryResolverRasterFirstHit</code>. It fetches the triangle, intersects the pixel's camera ray with it for the
+barycentrics, hit distance and facing, and hands the result to <code>RESOLVE_RAY_QUERY_WITH_FIRST_HIT</code> as the first
+interaction. The loop then continues with rays exactly as before: decals over their base surface, translucent
+surfaces, portals, PSR and alpha-blended surfaces all resolve with the same code. A pixel without a raster surface, a
+ray that misses the raster triangle beyond rounding, or a back face the ray would cull traces its first ray instead.</p>
+<h3 id="auto">Auto<a class="headerlink" href="#auto" title="Permanent link">&para;</a></h3>
+<p>Whether rasterizing the first hit pays depends on the GPU: where camera rays through alpha-tested foliage are cheap,
+the raster pass costs more than it saves in the G-buffer pass, and where they are expensive it wins by a wide margin.
+<code>rtx.ptPerformance.firstHit</code> = 2 (Auto) therefore measures both paths on the running game and keeps the cheaper one.</p>
+<p><code>RtxRasterFirstHit::onFrameBegin</code> runs at frame begin, before any pass reads <code>PtPerformance::firstHitRaster()</code>, and sets the
+path of the frame (<code>PtPerformance::s_autoPicksRaster</code>). Switching is the same predicate a manual change of the option flips,
+so the G-buffer kernel and the visibility buffer binding change together at a frame boundary.</p>
+<p>An evaluation is two windows, one per path. Each window skips 30 frames (shader compiles, warm-up of the new path),
+then takes 60 frames of the GPU stage timestamps that the [PerfGpu] numbers come from, sampled every frame while Auto
+measures. The cost of a frame is RasterFirstHit plus GBuffer on the raster path and GBuffer alone on the traced path.
+A window takes the mean of its samples without the cheapest 10% and the dearest 20%. A frame more than 250 ms after
+the last one (a loading pause) restarts the current window. A raster window frame that the pass could not cover
+measures nothing, and a window that gets fewer than 10 samples within 600 frames counts as unknown: Auto then picks
+the other path. The visibility buffer resources stay allocated while Auto measures, and are freed once it settles on
+the traced path.</p>
+<p>The first evaluation runs after performance mode or Auto is turned on and picks the cheaper path. Later evaluations run when the
+render resolution changes and every five minutes. They measure the path in use last, so keeping it never switches
+twice, and they switch only to a path at least 10% cheaper. Auto logs one <code>[PtPerformance] first hit Auto:</code> line with both
+times when it picks or switches. The developer menu shows the path in use and the two times under the First Hit combo.</p>
+<p>Until a measurement decides, Auto traces on NVIDIA GPUs and rasterizes on others: before the first evaluation ends,
+when both windows of the first evaluation count as unknown, and without GPU timestamps (<code>timestampComputeAndGraphics</code>).
+A later evaluation that measures neither path keeps the path in use.</p>
+<h3 id="validation">Validation<a class="headerlink" href="#validation" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The [RasterFirstHit] line (<code>rtx.ptPerformance.rasterLogIntervalFrames</code>) reports the surfaces in the table, those visible to
+  primary rays, the records, the surfaces the pass cannot draw, and from the GPU the eligible, frustum culled,
+  occlusion culled, drawn, alpha tested and blended cutout records and the triangle count.</li>
+<li>The debug view "Raster First Hit Coverage" (915) shows which pixels took their first hit from the visibility buffer.</li>
+<li>The debug view "Raster First Hit vs Camera Ray" (916) traces one camera ray per pixel with the first iteration's
+  flags and compares its hit with the raster one. Red marks a nearer traced surface, which is a raster miss unless the
+  traced hit is a transparent texel of an alpha-tested or blended cutout surface.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../../features/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Features">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Features
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../SharcRadianceCache/" class="md-footer__link md-footer__link--next" aria-label="Next: SHaRC radiance cache">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                SHaRC radiance cache
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Remix Plus is not affiliated with, endorsed by or supported by NVIDIA.
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixProjGroup/dxvk-remix" target="_blank" rel="noopener" title="GitHub" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://github.com/RemixProjGroup/dxvk-remix/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7z"/></svg>
+    </a>
+  
+    
+    
+    
+    
+    <a href="https://discord.gg/c7J6gUhXMk" target="_blank" rel="noopener" title="RTX Remix Discord" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M492.5 69.8c-.2-.3-.4-.6-.8-.7-38.1-17.5-78.4-30-119.7-37.1-.4-.1-.8 0-1.1.1s-.6.4-.8.8c-5.5 9.9-10.5 20.2-14.9 30.6-44.6-6.8-89.9-6.8-134.4 0-4.5-10.5-9.5-20.7-15.1-30.6-.2-.3-.5-.6-.8-.8s-.7-.2-1.1-.2C162.5 39 122.2 51.5 84.1 69c-.3.1-.6.4-.8.7C7.1 183.5-13.8 294.6-3.6 404.2c0 .3.1.5.2.8s.3.4.5.6c44.4 32.9 94 58 146.8 74.2.4.1.8.1 1.1 0s.7-.4.9-.7c11.3-15.4 21.4-31.8 30-48.8.1-.2.2-.5.2-.8s0-.5-.1-.8-.2-.5-.4-.6-.4-.3-.7-.4c-15.8-6.1-31.2-13.4-45.9-21.9-.3-.2-.5-.4-.7-.6s-.3-.6-.3-.9 0-.6.2-.9.3-.5.6-.7c3.1-2.3 6.2-4.7 9.1-7.1.3-.2.6-.4.9-.4s.7 0 1 .1c96.2 43.9 200.4 43.9 295.5 0 .3-.1.7-.2 1-.2s.7.2.9.4c2.9 2.4 6 4.9 9.1 7.2.2.2.4.4.6.7s.2.6.2.9-.1.6-.3.9-.4.5-.6.6c-14.7 8.6-30 15.9-45.9 21.8-.2.1-.5.2-.7.4s-.3.4-.4.7-.1.5-.1.8.1.5.2.8c8.8 17 18.8 33.3 30 48.8.2.3.6.6.9.7s.8.1 1.1 0c52.9-16.2 102.6-41.3 147.1-74.2.2-.2.4-.4.5-.6s.2-.5.2-.8c12.3-126.8-20.5-236.9-86.9-334.5zm-302 267.7c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.4 59.2-52.8 59.2m195.4 0c-29 0-52.8-26.6-52.8-59.2s23.4-59.2 52.8-59.2c29.7 0 53.3 26.8 52.8 59.2 0 32.7-23.2 59.2-52.8 59.2"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.tabs", "navigation.sections", "navigation.indexes", "navigation.top", "navigation.footer", "toc.follow", "search.suggest", "search.highlight", "content.code.copy", "content.action.edit"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": {"default": "latest", "provider": "mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
