@@ -189,6 +189,12 @@ struct ExternalDrawState {
   uint64_t retainedHandle = 0;
   bool forceFullUpdate = false;
 
+  // The texture stage state that the current submesh's material set for its vertex color use
+  // (remixapi_MaterialInfoMappingEXT). The next submesh resets it before its own material applies.
+  bool colorStageFromMaterial = false;
+  bool alphaStageFromMaterial = false;
+  bool bakedLightingBeforeMaterial = true;
+
   // Draw-instance identity for ReplacementInstance lookup. Excludes per-frame camera matrices
   // (worldToView / viewToProjection / objectToView) filled in submitExternalDraw after hashing.
   XXH64_hash_t computeExternalDrawIdentityHash() const;

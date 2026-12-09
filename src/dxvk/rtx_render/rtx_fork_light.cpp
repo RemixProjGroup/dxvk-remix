@@ -122,6 +122,7 @@ namespace fork_hooks {
       }
       mgr.m_externalDomeLights.erase(h);
       mgr.m_externalActiveLightList.erase(h);
+      mgr.forgetExternalLight(h);
       if (mgr.m_externalActiveDomeLight == h) {
         mgr.m_externalActiveDomeLight = nullptr;
       }
@@ -140,6 +141,7 @@ namespace fork_hooks {
       }
       auto [it_new, success] = mgr.m_externalLights.emplace(upd.first, upd.second);
       it_new->second.setFrameLastTouched(mgr.device()->getCurrentFrameId());
+      mgr.markExternalLightChanged(upd.first);
     }
     mgr.m_pendingExternalLightUpdates.clear();
 

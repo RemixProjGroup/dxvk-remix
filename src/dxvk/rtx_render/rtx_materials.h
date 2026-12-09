@@ -1773,6 +1773,14 @@ struct RtSubsurfaceMaterial {
   void writeGPUData(unsigned char* data, std::size_t& offset) const {
     [[maybe_unused]] const std::size_t oldOffset = offset;
 
+    if (m_isBsdfEntry) {
+      for (uint16_t word : m_bsdfWords) {
+        writeGPUHelper(data, offset, word);
+      }
+      assert(offset - oldOffset == kSurfaceMaterialGPUSize);
+      return;
+    }
+
     // For decode process, see surface_material.h
     // this data is accessed from uint16_t data[32], so data[n] refers to a pair of bytes.
 
@@ -1788,6 +1796,9 @@ struct RtSubsurfaceMaterial {
     flags |= uint16_t(m_transmittanceFlags & (SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT |
                                               SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB));
     flags |= uint16_t(m_layers.flags);
+    if (hasBsdfEntry()) {
+      flags |= SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY;
+    }
 
     // data[0]
     writeGPUHelperExplicit<2>(data, offset, flags);
@@ -1857,6 +1868,59 @@ struct RtSubsurfaceMaterial {
     return m_layers;
   }
 
+  // The inputs below go to the entry's BSDF entry ("entry B", SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY), which the
+  // scene manager stores right after this entry (bsdfEntry, SparseUniqueCache::trackWithSuccessor).
+  // See documentation/SurfaceMaterialExtension.md.
+
+  // Sets the opaque material's dielectric F0 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR): B words 26 to 28,
+  // f16 linear RGB. directOnly limits it to highlights from light sources (..._FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY).
+  void setDielectricSpecular(const Vector3& f0, bool directOnly = false) {
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_DIELECTRIC_SPECULAR_WORD;
+    m_bsdfWords[w + 0] = glm::packHalf1x16(std::clamp(f0.x, 0.f, 1.f));
+    m_bsdfWords[w + 1] = glm::packHalf1x16(std::clamp(f0.y, 0.f, 1.f));
+    m_bsdfWords[w + 2] = glm::packHalf1x16(std::clamp(f0.z, 0.f, 1.f));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR;
+    if (directOnly) {
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY;
+    }
+    updateCachedHash();
+  }
+
+  // Sets the opaque material's specular occlusion (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION): B word 30,
+  // the occlusion constant (1 = open, 0 = fully occluded) in the low byte and its strength in the high byte.
+  void setSpecularOcclusion(float occlusion, float strength) {
+    const uint32_t occlusionByte = uint32_t(std::lround(std::clamp(occlusion, 0.f, 1.f) * 255.f));
+    const uint32_t strengthByte = uint32_t(std::lround(std::clamp(strength, 0.f, 1.f) * 255.f));
+    m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD] = uint16_t(occlusionByte | (strengthByte << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION;
+    updateCachedHash();
+  }
+
+  // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
+  bool hasBsdfEntry() const {
+    return !m_isBsdfEntry && m_bsdfWords[0] != 0;
+  }
+
+  bool isBsdfEntry() const {
+    return m_isBsdfEntry;
+  }
+
+  // The BSDF entry, written as it is. Only the entry before it names it.
+  RtSubsurfaceMaterial bsdfEntry() const {
+    RtSubsurfaceMaterial entry {
+      kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex,
+      Vector3(0.f), 0.f, Vector3(0.f), 0.f, 0.f, 0.f, false };
+    entry.m_isBsdfEntry = true;
+    entry.m_bsdfWords = m_bsdfWords;
+    entry.updateCachedHash();
+    return entry;
+  }
+
+  // B's words as the GPU reads them (unit tests).
+  const std::array<uint16_t, kSurfaceMaterialGPUSize / 2>& getBsdfWords() const {
+    return m_bsdfWords;
+  }
+
   bool operator==(const RtSubsurfaceMaterial& r) const {
     return m_cachedHash == r.m_cachedHash;
   }
@@ -1907,6 +1971,9 @@ struct RtSubsurfaceMaterial {
 
   template<typename Fn>
   void forEachTextureIndex(Fn&& fn) const {
+    if (m_isBsdfEntry) {
+      return;
+    }
     fn(m_subsurfaceTransmittanceTextureIndex);
     fn(m_subsurfaceThicknessTextureIndex);
     fn(m_subsurfaceSingleScatteringAlbedoTextureIndex);
@@ -1917,7 +1984,7 @@ private:
 
   void updateCachedHash() {
     static_assert(
-      sizeof(*this) == 128,
+      sizeof(*this) == 192, // 192: the BSDF entry's words and kind, hashed below only when set
       "add new member for hashing if needed: add a MEMBER into the struct + add a VALUE into the list-init"
     );
     struct HashStruct {
@@ -1957,6 +2024,13 @@ private:
       m_layers,
     };
     m_cachedHash = XXH3_64bits(&hashData, sizeof(hashData));
+    // An entry without a BSDF entry keeps its hash. An entry with one folds B's words in, so two materials share the
+    // pair only when both entries match (trackWithSuccessor). A BSDF entry hashes apart from every other entry.
+    if (m_isBsdfEntry || hasBsdfEntry()) {
+      const uint32_t kind = m_isBsdfEntry ? 2u : 1u;
+      m_cachedHash = XXH64(&kind, sizeof(kind), m_cachedHash);
+      m_cachedHash = XXH64(m_bsdfWords.data(), sizeof(m_bsdfWords), m_cachedHash);
+    }
   }
 
   // Thin Opaque Textures Index (Shared with SSS)
@@ -1984,6 +2058,10 @@ private:
   bool m_hasAlbedoTint;
   uint8_t m_transmittanceFlags;
   RtSurfaceMaterialLayers m_layers;
+  // The BSDF entry's words 0 to 31 as the GPU reads them. Word 0 is its flags, 0 when there is none.
+  std::array<uint16_t, kSurfaceMaterialGPUSize / 2> m_bsdfWords {};
+  // The entry is a BSDF entry (bsdfEntry), m_bsdfWords as it is.
+  bool m_isBsdfEntry = false;
 
   XXH64_hash_t m_cachedHash;
 };

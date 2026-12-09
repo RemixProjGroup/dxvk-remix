@@ -203,7 +203,33 @@ namespace remix {
     Result< void >                    UpdateLightDefinition(remixapi_LightHandle handle, const remixapi_LightInfo& info);
     Result< void >                    SetConfigVariable(const char* key, const char* value);
     Result< void >                    SetGameValue(const char* key, const char* value);
+    // Added in 1.9. Not available through the bridge.
+    Result< void >                    SetDistortionVolumes(const remixapi_DistortionVolume* volumes, uint32_t count);
     remixapi_ErrorCode                GetGameValue(const char* key, char* out_buffer, uint32_t in_buffer_size, uint32_t* out_actual_size);
+    // Added in 1.1. Both return REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have them.
+    Result< uint32_t >                QueryStructSupport(uint32_t function, remixapi_StructType sType);
+    remixapi_ErrorCode                TakeIgnoredStructs(remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count);
+    // Added in 1.2. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    Result< remixapi_Bool >           QueryFormatSupport(uint32_t use, uint32_t format);
+    Result< void >                    CreateBufferFromData(const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags = 0);
+    Result< void >                    ImportD3D11Buffer(void* d3d11Buffer, remixapi_BufferId id, uint32_t flags = 0);
+    Result< void >                    ReleaseBuffer(remixapi_BufferId id);
+    Result< remixapi_MeshHandle >     CreateMeshFromBuffers(const remixapi_MeshDescInfo& info);
+    // Added in 1.3. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    // CreateHostBuffer returns the memory the host writes.
+    Result< void* >                   CreateHostBuffer(uint64_t size, remixapi_BufferId id, uint32_t flags = 0);
+    Result< void >                    BufferWritten(remixapi_BufferId id, uint64_t offset, uint64_t size);
+    Result< void >                    UpdateMeshFromBuffers(remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo& info);
+    // Added in 1.4. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    Result< void >                    SetSceneConventions(const remixapi_SceneConventionsInfo& info);
+    Result< void >                    DescribeInstances(const remixapi_InstanceDescInfo* infos, uint32_t count);
+    Result< void >                    UpdateInstances(const remixapi_InstanceUpdate* updates, uint32_t count);
+    Result< void >                    DestroyInstances(const uint64_t* ids, uint32_t count);
+    // Added in 1.5. Each returns REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have it.
+    // ImportD3D9TextureVNext returns the texture's handle. Its hash is the handle's value on 64-bit hosts.
+    Result< void >                    ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint32_t flags = 0);
+    Result< remixapi_TextureHandle >  ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding = 0,
+                                                             uint32_t flags = 0, uint64_t* out_hash = nullptr);
     Result< void >                    AddTextureHash(const char* textureCategory, const char* textureHash);
     Result< void >                    RemoveTextureHash(const char* textureCategory, const char* textureHash);
 
@@ -249,7 +275,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 328,
+      static_assert(sizeof(remixapi_Interface) == 464,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -293,6 +319,13 @@ namespace remix {
     return m_CInterface.SetConfigVariable(key, value);
   }
 
+  inline Result< void > Interface::SetDistortionVolumes(const remixapi_DistortionVolume* volumes, uint32_t count) {
+    if (!m_CInterface.SetDistortionVolumes) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SetDistortionVolumes(volumes, count);
+  }
+
   inline Result< void > Interface::SetGameValue(const char* key, const char* value) {
     if (!m_CInterface.SetGameValue) {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
@@ -307,6 +340,145 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.GetGameValue(key, out_buffer, in_buffer_size, out_actual_size);
+  }
+
+  inline Result< uint32_t > Interface::QueryStructSupport(uint32_t function, remixapi_StructType sType) {
+    if (!m_CInterface.QueryStructSupport) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    uint32_t revision = 0;
+    remixapi_ErrorCode status = m_CInterface.QueryStructSupport(function, sType, &revision);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return revision;
+  }
+
+  inline remixapi_ErrorCode Interface::TakeIgnoredStructs(remixapi_IgnoredStruct* out_entries, uint32_t capacity,
+                                                          uint32_t* out_count) {
+    if (!m_CInterface.TakeIgnoredStructs) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.TakeIgnoredStructs(out_entries, capacity, out_count);
+  }
+
+  inline Result< remixapi_Bool > Interface::QueryFormatSupport(uint32_t use, uint32_t format) {
+    if (!m_CInterface.QueryFormatSupport) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    remixapi_Bool supported = 0;
+    remixapi_ErrorCode status = m_CInterface.QueryFormatSupport(use, format, &supported);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return supported;
+  }
+
+  inline Result< void > Interface::CreateBufferFromData(const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags) {
+    if (!m_CInterface.CreateBufferFromData) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.CreateBufferFromData(data, size, id, flags);
+  }
+
+  inline Result< void > Interface::ImportD3D11Buffer(void* d3d11Buffer, remixapi_BufferId id, uint32_t flags) {
+    if (!m_CInterface.ImportD3D11Buffer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.ImportD3D11Buffer(d3d11Buffer, id, flags);
+  }
+
+  inline Result< void > Interface::ReleaseBuffer(remixapi_BufferId id) {
+    if (!m_CInterface.ReleaseBuffer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.ReleaseBuffer(id);
+  }
+
+  inline Result< remixapi_MeshHandle > Interface::CreateMeshFromBuffers(const remixapi_MeshDescInfo& info) {
+    if (!m_CInterface.CreateMeshFromBuffers) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    remixapi_MeshHandle handle = nullptr;
+    remixapi_ErrorCode status = m_CInterface.CreateMeshFromBuffers(&info, &handle);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return handle;
+  }
+
+  inline Result< void* > Interface::CreateHostBuffer(uint64_t size, remixapi_BufferId id, uint32_t flags) {
+    if (!m_CInterface.CreateHostBuffer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    void* mapped = nullptr;
+    remixapi_ErrorCode status = m_CInterface.CreateHostBuffer(size, id, flags, &mapped);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return mapped;
+  }
+
+  inline Result< void > Interface::BufferWritten(remixapi_BufferId id, uint64_t offset, uint64_t size) {
+    if (!m_CInterface.BufferWritten) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.BufferWritten(id, offset, size);
+  }
+
+  inline Result< void > Interface::UpdateMeshFromBuffers(remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo& info) {
+    if (!m_CInterface.UpdateMeshFromBuffers) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.UpdateMeshFromBuffers(mesh, &info);
+  }
+
+  inline Result< void > Interface::SetSceneConventions(const remixapi_SceneConventionsInfo& info) {
+    if (!m_CInterface.SetSceneConventions) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SetSceneConventions(&info);
+  }
+
+  inline Result< void > Interface::DescribeInstances(const remixapi_InstanceDescInfo* infos, uint32_t count) {
+    if (!m_CInterface.DescribeInstances) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.DescribeInstances(infos, count);
+  }
+
+  inline Result< void > Interface::UpdateInstances(const remixapi_InstanceUpdate* updates, uint32_t count) {
+    if (!m_CInterface.UpdateInstances) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.UpdateInstances(updates, count);
+  }
+
+  inline Result< void > Interface::DestroyInstances(const uint64_t* ids, uint32_t count) {
+    if (!m_CInterface.DestroyInstances) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.DestroyInstances(ids, count);
+  }
+
+  inline Result< void > Interface::ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint32_t flags) {
+    if (!m_CInterface.ImportD3D9Buffer) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.ImportD3D9Buffer(d3d9Buffer, id, flags);
+  }
+
+  inline Result< remixapi_TextureHandle > Interface::ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding,
+                                                                         uint32_t flags, uint64_t* out_hash) {
+    if (!m_CInterface.ImportD3D9TextureVNext) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    remixapi_TextureHandle handle = nullptr;
+    remixapi_ErrorCode status = m_CInterface.ImportD3D9TextureVNext(d3d9Texture, hash, encoding, flags, out_hash, &handle);
+    if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return status;
+    }
+    return handle;
   }
 
   inline Result< void > Interface::AddTextureHash(const char* textureCategory, const char* textureHash) {

@@ -1018,6 +1018,11 @@ namespace dxvk {
       if (instance == nullptr) {
         continue;
       }
+      if (instance == existing) {
+        ++m_instancesRebuilt;
+      } else {
+        ++m_instancesMade;
+      }
       if (jumped) {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
       }
@@ -1530,7 +1535,7 @@ namespace dxvk {
     const AssetResolver& resolver = m_scene.m_pReplacer->assetResolver();
     const uint64_t mesh = reinterpret_cast<uint64_t>(entry.desc.mesh);
     const AssetResolver::AssetKey* meshKey = resolver.meshKey(mesh);
-    if (meshKey != nullptr ? AssetResolver::touches(*meshKey, changes.dirtyMeshHashes) : changes.dirtyMeshHashes.count(mesh) != 0) {
+    if (AssetResolver::touches(meshKey, mesh, changes.dirtyMeshHashes)) {
       return true;
     }
     if (changes.dirtyMatHashes.empty()) {
@@ -1546,7 +1551,7 @@ namespace dxvk {
         continue;
       }
       const AssetResolver::AssetKey* key = resolver.materialKey(material->getHash());
-      if (key != nullptr ? AssetResolver::touches(*key, changes.dirtyMatHashes) : changes.dirtyMatHashes.count(material->getHash()) != 0) {
+      if (AssetResolver::touches(key, material->getHash(), changes.dirtyMatHashes)) {
         return true;
       }
     }
@@ -2074,7 +2079,8 @@ namespace dxvk {
     }
     Logger::info(str::format("[SceneRetained] frame ", frame, ": ", m_directCount, " direct, ", m_legacyCount,
                              " legacy (", text, ") | direct instances ", directInstances, ": not on the preserve path ",
-                             notPreserved, ", not static ", notStatic, ", BLAS-dirty ", blasDirty));
+                             notPreserved, ", not static ", notStatic, ", BLAS-dirty ", blasDirty, " | instances made ",
+                             m_instancesMade, ", rebuilt in place ", m_instancesRebuilt));
   }
 
   // ---- runtime events -------------------------------------------------------------------------------------------

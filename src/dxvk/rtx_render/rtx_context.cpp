@@ -967,6 +967,7 @@ namespace dxvk {
           m_perfCpu.transientBuiltAssets = transient.builtAssets;
           m_perfCpu.transientBuiltBlocked = transient.builtBlocked;
           m_perfCpu.lightSlotsUploaded = getSceneManager().getLightManager().getLightSlotsUploaded();
+          m_perfCpu.apiLightsReplaced = getSceneManager().getLightManager().getExternalLightsReplaced();
         }
         m_perfLog.onFrame(*this, m_perfCpu);
       }

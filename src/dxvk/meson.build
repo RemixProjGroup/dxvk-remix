@@ -407,6 +407,8 @@ dxvk_src = files([
   'rtx_render/rtx_host_settings.cpp',
   'rtx_render/rtx_host_settings.h',
   'rtx_render/rtx_remix_api_device.h',
+  'rtx_render/rtx_remix_api_material.cpp',
+  'rtx_render/rtx_remix_api_material.h',
   'rtx_render/rtx_resources.cpp',
   'rtx_render/rtx_resources.h',
   'rtx_render/rtx_restir_gi_rayquery.cpp',

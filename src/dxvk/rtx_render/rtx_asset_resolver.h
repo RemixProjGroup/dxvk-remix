@@ -31,9 +31,10 @@ namespace dxvk {
 
   // Asset keys of API assets (scene interface spec section 2.1; remixapi_AssetKeyEXT).
   //
-  // A host may give a mesh or material a key that mods, captures and caches use instead of the default (the mesh
-  // handle; the material's runtime content hash), plus aliases: the keys an older host or plugin version produced,
-  // so mods made against them keep working. Replacements are looked up by key first, then by each alias.
+  // A host may give a mesh, material or light a key that mods, captures and caches use instead of the default key
+  // (the mesh handle, the material's runtime content hash, or the light's hash), plus aliases: the keys an older host
+  // or plugin version produced, so mods made against them keep working. Replacements are looked up by key, then by
+  // each alias, then by the default key. Assets without a key are looked up by the default key alone.
   // CS thread only.
   class AssetResolver {
   public:
@@ -61,30 +62,39 @@ namespace dxvk {
       return found != m_materialKeys.end() ? &found->second : nullptr;
     }
 
-    // The first of key, aliases for which lookup returns a non-null result.
+    // Returns the first result of lookup that is not null, trying key, then each alias, then defaultKey.
+    // key may be null, which tries defaultKey alone.
     template<typename Lookup>
-    static auto resolve(const AssetKey& key, Lookup&& lookup) -> decltype(lookup(uint64_t(0))) {
-      if (key.key != 0) {
-        if (auto found = lookup(key.key)) {
-          return found;
-        }
-      }
-      for (const uint64_t alias : key.aliases) {
-        if (alias != 0) {
-          if (auto found = lookup(alias)) {
+    static auto resolve(const AssetKey* key, uint64_t defaultKey, Lookup&& lookup) -> decltype(lookup(uint64_t(0))) {
+      if (key != nullptr) {
+        if (key->key != 0) {
+          if (auto found = lookup(key->key)) {
             return found;
           }
         }
+        for (const uint64_t alias : key->aliases) {
+          if (alias != 0) {
+            if (auto found = lookup(alias)) {
+              return found;
+            }
+          }
+        }
       }
-      return nullptr;
+      return lookup(defaultKey);
     }
 
-    // Whether a set of changed replacement keys touches this asset (its key or an alias).
-    static bool touches(const AssetKey& key, const std::unordered_set<uint64_t>& changed) {
-      if (changed.count(key.key) != 0) {
+    // Whether a set of changed replacement keys touches this asset: its key, an alias or its default key.
+    static bool touches(const AssetKey* key, uint64_t defaultKey, const std::unordered_set<uint64_t>& changed) {
+      if (changed.count(defaultKey) != 0) {
         return true;
       }
-      for (const uint64_t alias : key.aliases) {
+      if (key == nullptr) {
+        return false;
+      }
+      if (key->key != 0 && changed.count(key->key) != 0) {
+        return true;
+      }
+      for (const uint64_t alias : key->aliases) {
         if (changed.count(alias) != 0) {
           return true;
         }

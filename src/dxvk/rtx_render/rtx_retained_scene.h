@@ -308,6 +308,10 @@ namespace dxvk {
     uint32_t m_jumpLogs = 0;
     uint32_t m_directCount = 0;
     uint32_t m_legacyCount = 0;
+    // Direct instances made new and rebuilt in place since the scene began, for the [SceneRetained] line. A new
+    // instance starts without motion history, and a rebuilt one keeps it.
+    uint64_t m_instancesMade = 0;
+    uint64_t m_instancesRebuilt = 0;
     uint32_t m_checkMismatches = 0;
     std::unordered_multimap<uint64_t, uint64_t> m_assetUsers;   // API mesh / material handle -> direct entry handle
 

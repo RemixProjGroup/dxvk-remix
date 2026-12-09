@@ -64,6 +64,7 @@ util_src = files([
   'util_renderprocessor.h',
   
   'util_version.h',
+  'util_remix_api_asset_name.h',
   'util_remix_api_discovery.h',
   'util_remix_api_version.h',
 

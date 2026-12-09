@@ -22,6 +22,7 @@
 #pragma once
 
 #include <algorithm>
+#include <bitset>
 #include <cmath>
 #include <string_view>
 
@@ -115,7 +116,15 @@
   X(SpecularMetalTint,                specular_metal_tint,                    Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(0.f)) \
   /* Gamma-space RGB multiplier on the sampled albedo texture (remixapi_MaterialInfoOpaqueAlbedoTintEXT). */ \
   X(AlbedoTint,                       albedo_tint,                            Vector3,        Vector3(0.f),               Vector3(16.f),              Vector3(1.f)) \
-  LIST_TEXTURE_TRANSFORM_CONSTANTS(X)
+  LIST_TEXTURE_TRANSFORM_CONSTANTS(X) \
+  /* Dielectric F0, linear RGB (remixapi_MaterialInfoDielectricSpecularEXT). 0 = the standard 0.04. */ \
+  X(DielectricSpecular,               dielectric_specular,                    Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(0.f)) \
+  /* The dielectric F0 lights highlights only (REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY). */ \
+  X(DielectricSpecularDirectOnly,     dielectric_specular_direct_only,        bool,           false,                      true,                       false) \
+  /* Specular occlusion (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable): the share of open */ \
+  /* directions above the surface (1 = none occluded) and how strongly it applies. 1 and 1 = no occlusion.            */ \
+  X(SpecularOcclusionConstant,        specular_occlusion_constant,            float,          0.f,                        1.f,                        1.f) \
+  X(SpecularOcclusionStrength,        specular_occlusion_strength,            float,          0.f,                        1.f,                        1.f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -190,7 +199,9 @@
 // The hash is the default API material key, so materials without a transform keep their keys.
 constexpr bool isHashedOnlyWhenSet(std::string_view name) {
   return name == "TextureScrollRate" || name == "TextureScrollAngle" || name == "TextureScale" ||
-         name == "TextureOffset" || name == "TextureRotation";
+         name == "TextureOffset" || name == "TextureRotation" ||
+         name == "DielectricSpecular" || name == "DielectricSpecularDirectOnly" ||
+         name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \
@@ -202,19 +213,19 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
 #define WRITE_CONSTANT_MEMBER_FUNC(name, usd_attr, type, minVal, maxVal, defaultVal) \
       type& get##name() { return m_##name; } \
       const type& get##name() const { return m_##name; } \
-      void set##name(const type value) { m_##name = value; m_dirty.set(DirtyFlags::k_##name); sanitizeData(); updateCachedHash(); } \
+      void set##name(const type value) { m_##name = value; m_dirty.set(size_t(DirtyFlags::k_##name)); sanitizeData(); updateCachedHash(); } \
       static pxr::TfToken get##name##Token() { return pxr::TfToken("inputs:"#usd_attr); }
 
 #define WRITE_TEXTURE_MEMBER_FUNC(name, usd_attr, type, minVal, maxVal, defaultVal) \
       type& get##name() { return m_##name; } \
       const type& get##name() const { return m_##name; } \
-      void set##name(const type value) { m_##name = value; m_dirty.set(DirtyFlags::k_##name); sanitizeData(); updateCachedHash(); } \
+      void set##name(const type value) { m_##name = value; m_dirty.set(size_t(DirtyFlags::k_##name)); sanitizeData(); updateCachedHash(); } \
       static pxr::TfToken get##name##Token() { return pxr::TfToken("inputs:"#usd_attr); }
 
 #define WRITE_CONSTANT_DESERIALIZER(name, usd_attr, type, minVal, maxVal, defaultVal) \
       if(shader.HasAttribute(get##name##Token())) { \
-        static_assert(uint64_t(DirtyFlags::k_##name) < 64); \
-        target.m_dirty.set(DirtyFlags::k_##name); \
+        static_assert(size_t(DirtyFlags::k_##name) < kMaxMaterialParams); \
+        target.m_dirty.set(size_t(DirtyFlags::k_##name)); \
         pxr::VtValue val; \
         shader.GetAttribute(get##name##Token()).Get(&val); \
         if(!val.IsEmpty()) \
@@ -223,13 +234,13 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
 
 #define WRITE_TEXTURE_DESERIALIZER(name, usd_attr, type, minVal, maxVal, defaultVal) \
       if(shader.HasAttribute(get##name##Token())) { \
-        static_assert(uint64_t(DirtyFlags::k_##name) < 64); \
-        target.m_dirty.set(DirtyFlags::k_##name); \
+        static_assert(size_t(DirtyFlags::k_##name) < kMaxMaterialParams); \
+        target.m_dirty.set(size_t(DirtyFlags::k_##name)); \
         target.m_##name = TextureRef(getTexture(shader, get##name##Token())); \
       }
 
 #define WRITE_PARAMETER_MERGE(name, usd_attr, type, minVal, maxVal, defaultVal) \
-      if(!m_dirty.test(DirtyFlags::k_##name)) { \
+      if(!m_dirty.test(size_t(DirtyFlags::k_##name))) { \
         m_##name = input.m_##name; \
       }
 
@@ -243,6 +254,8 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
 #define WRITE_TEXTURE_HASH(name, usd_attr, type, minVal, maxVal, defaultVal) \
       h += m_##name.getImageHash();
 
+// Constants added after material keys were published fold in only when they differ from their default, so the keys of
+// materials that do not use them stay the same (see rtx_asset_resolver.cpp).
 #define WRITE_CONSTANT_HASH(name, usd_attr, type, minVal, maxVal, defaultVal) \
       if (!isHashedOnlyWhenSet(#name) || m_##name != defaultVal) { \
         h = XXH64(&m_##name, sizeof(m_##name), h); \
@@ -250,6 +263,9 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
 
 #define WRITE_PARAMETER_MEMBERS(name, usd_attr, type, minVal, maxVal, defaultVal) \
       type m_##name = defaultVal;
+
+// The most parameters one material type can have. Each one has a bit in the material's dirty set (m_dirty).
+constexpr size_t kMaxMaterialParams = 128;
 
 #define WRITE_DIRTY_FLAGS(name, usd_attr, type, minVal, maxVal, defaultVal) \
       k_##name,
@@ -340,8 +356,8 @@ private:                                                                        
     constexpr Ranges ranges = {};                                                                    \
     X_CONSTANTS(WRITE_CONSTANT_SANITIZATION)                                                         \
     /* This matches the behavior of materials in toolkit */                                          \
-    if (m_dirty.test(DirtyFlags::k_EnableEmission)) {                                                \
-      m_dirty.set(DirtyFlags::k_EmissiveIntensity);                                                  \
+    if (m_dirty.test(size_t(DirtyFlags::k_EnableEmission))) {                                        \
+      m_dirty.set(size_t(DirtyFlags::k_EmissiveIntensity));                                          \
     }                                                                                                \
   }                                                                                                  \
                                                                                                      \
@@ -361,7 +377,7 @@ private:                                                                        
     X_PARAMS(WRITE_DIRTY_FLAGS)                                                                      \
   };                                                                                                 \
                                                                                                      \
-  Flags<DirtyFlags> m_dirty { 0 };                                                                   \
+  std::bitset<kMaxMaterialParams> m_dirty {};                                                        \
   LAYERS m_layers {};                                                                                \
   XXH64_hash_t m_cachedHash { 0 };                                                                   \
   Rc<DxvkSampler> m_samplerOverride = nullptr;                                                       \

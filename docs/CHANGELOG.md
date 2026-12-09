@@ -79,6 +79,95 @@ Buffered DirectInput reads honor the element size the game passes (games using t
 - Options: none.
 - Commits: the commit that adds this entry.
 
+### Specular occlusion (Remix API 1.11)
+A path tracer traces the mesh and cannot see the relief a normal map stands for, so rough ground such as wood chips or packed dirt kept reflecting the sky at shallow angles where that relief would block most of it. A host can now give an opaque material an occlusion value with `remixapi_MaterialInfoSpecularOcclusionEXT` (or the USD inputs `specular_occlusion_constant` and `specular_occlusion_strength`), and the runtime multiplies the material's F0 by a cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016) that grows toward grazing angles and on smoother surfaces; the grazing reflectance follows. Every path sees the same reflectance, so RTXDI, ReSTIR GI and the denoiser guides need no change. The occluded energy is lost. Lagarde and de Rousiers 2014 is selectable as a second estimator. Materials without an occlusion value, and the option off, render as before, and changing the option at runtime re-translates every draw, so retained API instances pick it up.
+- API: `remixapi_MaterialInfoSpecularOcclusionEXT` (`0x4E561009`, revision 1). No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.specularOcclusion.enable` (default off; while on it forces `rtx.opaqueMaterial.grazingFollowsBaseReflectivity` on, which the menu shows), `rtx.specularOcclusion.strength` (1) and `rtx.specularOcclusion.estimator` (0: cone-cone, 1: Lagarde), under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Specular occlusion (1.11)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Per-material dielectric specular (Remix API 1.10)
+Every non-metal reflected a fixed 4% at normal incidence, while spec/gloss content authors a specular strength and colour per material: strongly painted tiles came out matte, and hair cards with almost no specular took a grey sheen on every layer. A host can now give a material its own dielectric F0 with `remixapi_MaterialInfoDielectricSpecularEXT`, scaled per texel by the specular level of a spec/gloss map. With `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (revision 2) the F0 drives light-source highlights only, and sampled reflections use at most the standard 0.04, for content that draws highlights but no reflections on a material; sampled reflections that ReSTIR GI reuses are evaluated with the full F0. Materials without the struct are unchanged, and their material keys stay the same. The F0 lives in a second extension entry per material (the BSDF entry, `documentation/SurfaceMaterialExtension.md`), so a material with it uses 64 more bytes of GPU material data and one more 16-byte load at material creation; materials without it read nothing more. The clear coat's G-buffer flag moves from bit 3 to bit 5 of the material flags to make room for the highlights-only flag; coated materials render as before.
+- API: `remixapi_MaterialInfoDielectricSpecularEXT` (`0x4E561008`, revision 2), `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`. No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.hostImport.enableMaterialDielectricSpecular` and `rtx.hostImport.enableDielectricSpecularDirectOnly` (both default off), checkboxes under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Dielectric specular (1.10)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Distortion volumes for RemixFX (Remix API 1.9)
+A host can describe screen distortion (a game's refraction and heat-haze shells, which only bend the view behind them and are solid spheres when path traced) as spheres with the new `SetDistortionVolumes`. The runtime hands them to RemixFX effects at binding 17 with their count in the frame data, and each effect decides how they bend the view; nothing is traced.
+- API: `remixapi_DistortionVolume`, `REMIXAPI_MAX_DISTORTION_VOLUMES` (64), `SetDistortionVolumes` appended to `remixapi_Interface` (written for callers of 1.9 or later; not through the bridge).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Distortion volumes"; [RemixFx.md](RemixFx.md#distortion-volumes); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Light gobos on API lights (Remix API 1.8)
+A host can now give an API sphere light a gobo by chaining the new flat struct `remixapi_LightInfoGoboEXT` (`0x4E561007`), which names an API-uploaded texture by its hash, as USD lights do with their `inputs:shaping:gobo:*` attributes. Game lights that carry a gobo texture can project it without a USD mod. `QueryStructSupport` reports it on `CreateLight` and `UpdateLightDefinition`; the 32-bit bridge does not forward it yet. `rtx.apiRecord` records it.
+- API: `remixapi_LightInfoGoboEXT`, `REMIXAPI_LIGHT_GOBO_WRAP_*`. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light gobos (1.8)"; [LightGobos.md](../documentation/LightGobos.md), "Data flow"; [RemixApi-Migration.md](RemixApi-Migration.md).
+
+### Light replacements for API lights; asset keys fall back to the default key
+`light_<key>` prims in mods now replace, tune or turn off lights that a plugin creates through the Remix API, as they already did for D3D9 game lights; API lights never got a replacement lookup, so modders could not touch the lights of API hosts. The key is the light's hash, or the host's `remixapi_AssetKeyEXT` key and aliases when it chains one on `remixapi_LightInfo`; unauthored values come from the API light, every update is merged again, a hot reload updates live lights, and the gobo textures of replacement lights resolve. Keyed meshes and materials now also fall back to their default key (mesh hash, material content hash) after the key and aliases miss, the same order as lights, so existing `mesh_`/`mat_` replacements keep matching when a host starts sending `remixapi_AssetKeyEXT`. Part of API 1.7: `QueryStructSupport` reports `remixapi_AssetKeyEXT` on `CreateLight` and `UpdateLightDefinition`; the bridge does not forward it on lights.
+- Options: none. The existing "Enable Enhanced Lights" (`rtx.enableReplacementLights`) also covers API lights. It applies mod content and costs nothing without mods.
+- Logs: one `[LightReplacement]` line per matched light, and `apiLightsReplacedPerFrame` in `[PerfCpu]`.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light replacements"; [RemixApiChangelog.md](../documentation/RemixApiChangelog.md).
+
+### Remix API 1.7: engine palette lookups, palette bands, brightest-channel alpha and named made albedos
+Plugins that still converted textures on the CPU because the 1.6 material description did not match the engine can now move them to the GPU. `remixapi_MaterialInfoMappingAlbedoEXT` describes a shader's palette lookup (u from one channel, linearized, raised to a gamma, looked up in linear space and shaded by the gray value), makes a palette albedo as up to 64 bands of palette rows stacked along V (so a host can give each particle its own row through its V coordinate), and registers the made albedo under the hash the plugin's converted texture had, so texture lists, replacements and captures keep matching. `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` takes the opacity from the brightest channel, for masks whose background is black in every channel. Materials that give the same made hash share one texture. 1.6 mappings make the same textures under the same keys. A made albedo is an RGBA8 copy, so these cases save the plugin's decode, not memory. Layered materials, planned for 1.7, are deferred to a later version; their sType `0x4E561005` is reserved for them and not read yet.
+- API: `remixapi_MaterialInfoMappingAlbedoEXT` (`0x4E561006`, revision 2 with `paletteBands`, `paletteRowEnd`), `REMIXAPI_MAX_PALETTE_BANDS`, `REMIXAPI_PALETTE_INPUT_*`, `REMIXAPI_PALETTE_FLAG_*`; mapping revision 2. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry, with the `--material-mapping` cubes 3 and 4.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.6, 7.7), [RemixApi.md](RemixApi.md), [RemixApi-Migration.md](RemixApi-Migration.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Remix API 1.6: material descriptions, instance tints and compressed textures as is
+Plugins can describe their materials instead of converting their textures: `remixapi_MaterialInfoMappingEXT` says which channel of which texture feeds each input of an opaque material, with a scale and bias, where the opacity comes from (albedo alpha or luminance, an alpha texture, or none), how the vertex color applies, an albedo tint, floor and palette. Slots the material reads as they are use the texture itself, BC included; the others are made once, when the material is created, by a GPU pass that samples the sources as they are, so nothing is decoded on the CPU and the shared material code of the path tracer is unchanged. `remixapi_InstanceTintEXT` and `REMIXAPI_INSTANCE_UPDATE_TINT` tint an instance through its texture factor, so one material serves every tint. BC1 to BC7 in every variant upload as they are through `TextureInfoHostImportEXT::vkFormat`, which `QueryFormatSupport` reports with `REMIXAPI_FORMAT_USE_TEXTURE`, and the bridge carries the new structs and the texture's `VkFormat` for 1.6 clients. The minor version moves to 1.6 without a new slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.1 to 7.3 and 7.5, Phase 5a), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Remix API 1.5: D3D9 buffers and textures
+Plugins on the D3D9 path can hand the runtime the buffers and textures they created on the game's device instead of copying their contents. `ImportD3D9Buffer` names a vertex or index buffer for the buffer meshes; the mesh calls copy its ranges in the device's command stream order, and MANAGED and SYSTEMMEM buffers upload their dirty range first, as a draw does. `ImportD3D9TextureVNext` copies a D3D9 texture on the GPU into an API texture, under the plugin's hash or, with `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH`, under the hash the D3D9 path gives the image, so replacements and `rtx.conf` texture lists made for the game's own draws name it. The texture import is written fresh, since the game-port line it was to be ported from is not on this branch. `UpdateLight` and runtime-derived D3D9 geometry keys, also planned for this phase, are not part of it (design section 4.11).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4.11, Phase 4), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### The v-next calls through the bridge
+32-bit plugins get the v-next API: for clients that pass version 1.5 or later, the bridge carries `CreateBufferFromData`, `ReleaseBuffer`, `CreateMeshFromBuffers`, `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers`, `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances`, `ImportD3D9Buffer` and `ImportD3D9TextureVNext`. The game's own buffers and textures cross as bridge object ids, so their bytes never cross again; `CreateBufferFromData` sends its bytes once through the data channel, and `BufferWritten` copies a host buffer's range into the shared heap on the calling thread. All calls are asynchronous, apart from a texture import that asks for the runtime's hash. Flat extension structs are forwarded as bytes on the v-next calls, and bone palettes and material overrides on instances. `QueryFormatSupport` answers from a format table shared with the runtime, which now checks its decode against it. Clients before 1.5 keep their null slots and wire format.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 6.3 and 6.6, Phase 4), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.4: scene conventions, instances by id and instance streams
+Plugins can name their instances with their own ids and the engine's object identity, change parts of them in place, declare their conventions once and place many copies from one buffer. `DescribeInstances` creates or replaces retained scene entries by id; with `remixapi_ObjectIdentityEXT`, a new generation of an engine object starts a new instance without history unless it sets `INHERIT_HISTORY`. `UpdateInstances` moves and hides instances in place and rebuilds them from a kept description for material, texture transform, category and stream changes, which keeps their history. `SetSceneConventions` declares the matrix layout, front face, texture origin and, optionally, the world's axes and units; it applies only to content made through the v-next calls, so old-path content, captures and mods keep their meaning. `remixapi_InstanceStreamEXT` reads per-copy placements (matrices or position, rotation and scale) from a host-readable buffer into the existing GPU instancing path. Buffer meshes also get an asset key from their asset name. The `[SceneRetained]` line now counts the instances made and rebuilt in place, which the new testhost cases compare. The slots stay null through the bridge, and the calls are not recorded yet.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.6, 4.7, 4.10 and 5, Phase 3), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Bridge: QueryFormatSupport and light struct discovery
+The bridge client fills the 1.2 `QueryFormatSupport` slot, which answers 0 for every format of a known use because the bridge carries no `CreateMeshFromBuffers`, and `QueryStructSupport` reports the light structs on `UpdateLightDefinition`, which the bridge forwards as it does `CreateLight`. The bridge round-trip test now always covers a skinned surface.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.3: deforming and skinned meshes from buffers
+Buffer meshes can now change and be skinned without leaving the engine's formats: `UpdateMeshFromBuffers` reads a vertex range again from the buffers a mesh was made from (`REMIXAPI_MESH_FLAG_UPDATABLE`), and `REMIXAPI_MESH_FLAG_DEFORMING` has the runtime read it once in each frame that draws it. Both decode on the GPU and refit through the RefreshGeometryEXT path, so instances keep their history and their previous positions. Sources are host memory the plugin keeps writing (`CreateHostBuffer` and `BufferWritten`, which copies the range on the calling thread) and DYNAMIC D3D11 buffers (`REMIXAPI_BUFFER_FLAG_HOST_WRITES`). Blend weights (float, half, UNORM, with the implied-last-weight flag) and blend indices (8-, 16- and 32-bit integers, D3DCOLOR order) are decoded by a new skin mode of the interleave pass into what GPU skinning already reads, and `remixapi_InstanceInfoBonePaletteEXT` takes the bones in the engine's matrix layout and stride. The slots stay null and the palette is dropped through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.4, 4.5 and 4.9, Phase 2), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
+### Remix API 1.2: meshes from buffers
+Plugins can make a mesh from their own vertex and index buffers plus a layout description, instead of converting every vertex to `remixapi_HardcodedVertex` on the CPU. `CreateMeshFromBuffers` copies the ranges the submeshes read on the command stream and decodes them on the GPU (half-float, UNORM/SNORM and packed formats, scale and bias, BGRA swizzle, 16- and 32-bit indices, submesh ranges of shared buffers), and returns an ordinary mesh handle. Buffers come from host memory (`CreateBufferFromData`) or from a registered D3D11 device (`ImportD3D11Buffer`); `QueryFormatSupport` reports the decodable formats. The interleave pass gained an exact-decode branch for this; the D3D9 decode is unchanged. Three new `[SceneInput]` reasons: `bufferRange`, `unknownBuffer` and `format`. The slots stay null through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4, Phase 1), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
+### Remix API 1.1: struct discovery
+The first step of the v-next API ("describe, don't convert", `docs/api-vnext-design.md`). Two interface slots, handed only to callers that pass 1.1, tell a plugin which chained structs each function reads (`QueryStructSupport`) and which ones were skipped (`TakeIgnoredStructs`), in the runtime and through the bridge. A new inline loader retries with `REMIXAPI_VERSION_BASELINE` on 1.0 runtimes, so a 1.1 plugin still loads there with the new slots null. The 1.0 extensions (texture transform, sprite sheet, detail layers, clear coat, second texture coordinates, decal order) are listed as read.
+- Tests: `test_remix_api_discovery` (new), `test_remix_api_version` (1.1 interface size).
+- Docs: [RemixApi.md](RemixApi.md), [api-vnext-design.md](api-vnext-design.md)
+
 ### Docs: website and wiki
 A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
 - Options: none.

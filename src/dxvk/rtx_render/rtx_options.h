@@ -1812,6 +1812,17 @@ namespace dxvk {
                  "inputs:albedo_tint for USD materials) to its albedo texture, so a host can share one untinted texture "
                  "between differently tinted materials. "
                  "Materials without a tint are unaffected. Takes effect immediately.");
+      RTX_OPTION("rtx.hostImport", bool, enableMaterialDielectricSpecular, false,
+                 "Uses the dielectric reflectance an API material declares (remixapi_MaterialInfoDielectricSpecularEXT) as "
+                 "the F0 of its non-metal texels in place of the standard 0.04, scaled by the specular level of a "
+                 "specular/gloss map. For hosts whose content authors a specular level per material. Materials "
+                 "without the struct are unaffected. Takes effect immediately.");
+      RTX_OPTION("rtx.hostImport", bool, enableDielectricSpecularDirectOnly, false,
+                 "Honours REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY: a material's own dielectric F0 then lights its "
+                 "highlights from light sources only, and its reflections of the surroundings use at most the standard "
+                 "0.04. For content whose shading has light highlights but no reflections on such materials (for example "
+                 "materials without an environment map). Needs rtx.hostImport.enableMaterialDielectricSpecular. Takes "
+                 "effect immediately.");
       RTX_OPTION("rtx.hostImport", bool, shareGeometryAcrossMaterials, true,
                  "API instances with a per-instance material override (remixapi_InstanceInfoMaterialOverrideEXT) share "
                  "one geometry copy and one BLAS per mesh across materials, which saves memory and BLAS builds. "

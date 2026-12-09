@@ -6,6 +6,11 @@
 //                  [--skinned N [--reorder] [--skinned-dense]] [--particles] [--usd-mod [--mod-edit-frame F]] [--light-updates N]
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
 //                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
+//                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
+//                  [--mesh-skin [--mesh-skin-reference]] [--instance-ids [--instance-ids-reference]]
+//                  [--instance-streams [--instance-streams-reference]] [--conventions [--conventions-reference]]
+//                  [--d3d9-buffers [--d3d9-buffers-reference]] [--material-mapping [--material-mapping-reference]]
+//                  [--instance-tint [--instance-tint-reference]] [--bc-textures [--bc-textures-reference]]
 //   remix_testhost --runtime <dir> --d3d9 <scenario> [--frames N] [--event-frame F] [--hidden-frames N] [--overlay] [--overlay-first] [--precombined]
 //   remix_testhost --d3d9-hashes
 //
@@ -86,6 +91,66 @@
 // at --event-frame (one with CreateMeshBatched, one with CreateMesh) and drawn from then on, the calls split over T
 // threads (the caller-threads case). T = 1 is the reference run.
 //
+// --mesh-buffers: the default scene, plus four retained cubes in a row at z = -4 (x = -3, -1, 1, 3), from the same
+// cube data: a CreateMesh mesh, a CreateMeshFromBuffers mesh in the remixapi_HardcodedVertex layout with 32-bit indices,
+// a CreateMeshFromBuffers mesh in a compact layout (half-float positions, SNORM8 normals, BGRA-swizzled colors,
+// UNORM16 texture coordinates in a second stream, 16-bit indices, two submeshes with baseVertex, all in one buffer at
+// offsets), and with --d3d11 the compact mesh again from an IMMUTABLE D3D11 buffer through ImportD3D11Buffer (the
+// fourth cube is the CreateMesh mesh otherwise). The buffers are released once the meshes exist. It also sends the
+// rejections of the case (live hash, unknown buffer, ranges, formats, strict chain) and prints
+// "mesh-buffers: N calls, M unexpected results". --mesh-buffers-reference makes the same calls but draws the CreateMesh
+// mesh in all four places, so the two runs' screenshots must match.
+//
+// --mesh-deform: the default scene, plus four cubes in a row at z = 4.5 whose top corners rise and fall each frame:
+// CreateMesh re-created with RefreshGeometryEXT every frame (the reference), an UPDATABLE buffer mesh with two
+// submeshes from a CreateHostBuffer buffer updated with BufferWritten and UpdateMeshFromBuffers, a DEFORMING buffer
+// mesh from a host buffer, and a DEFORMING mesh drawn with DrawInstance (from a DYNAMIC D3D11 buffer mapped with
+// DISCARD each frame with --d3d11, from a host buffer otherwise). It also sends the case's rejections and prints
+// "mesh-deform: N calls, M unexpected results". --mesh-deform-reference makes the same calls but draws the reference
+// mesh in all four places.
+//
+// --mesh-skin: the default scene, plus four two-bone cubes in a row at z = -6.5 whose top half turns and shifts:
+// CreateMesh with skinning and InstanceInfoBoneTransformsEXT (the reference), and three buffer meshes with the
+// engine's blend formats and InstanceInfoBonePaletteEXT in three matrix layouts (float2 weights and UINT8 indices as
+// TRANSFORM_3X4, a compact half and UINT16 layout with the implied last weight as ROW_VECTOR_4X3, and a D3D9-style
+// float weight with BGRA-ordered indices as COLUMN_MAJOR_4X4 on a retained instance). It prints
+// "mesh-skin: N calls, M unexpected results". --mesh-skin-reference draws the reference mesh with
+// InstanceInfoBoneTransformsEXT in all four places.
+//
+// --instance-ids: the default scene, plus six cubes in a row at z = 7 described by id with ObjectIdentityEXT, each
+// changed in place by UpdateInstances (transform, visibility, material, texture transform, categories) or given new
+// generations, with and without inherited history. It prints "instance-ids: N calls, M unexpected results".
+// --instance-ids-reference describes each change again in full instead, so the two runs' screenshots must match and so
+// must the "instances made" counts of their [SceneRetained] lines (every 600 frames, so run 610 frames or more).
+//
+// --instance-streams: the default scene, plus two grids of 16 small cubes at y = 2.4, each one instance by id with
+// InstanceStreamEXT (a static POS_ROT_SCALE stream and a MATRIX stream rewritten each frame). It prints
+// "instance-streams: N calls, M unexpected results". --instance-streams-reference draws the 32 cubes as individual
+// retained instances with transforms made on the CPU.
+//
+// --conventions: the default scene on a runtime set to meters, plus three cubes at z = -3 made in a Z-up, left-handed,
+// centimeter world with row-vector matrices, bottom-left texture coordinates and counter-clockwise front faces, which
+// SetSceneConventions declares at frame 5. It prints "conventions: N calls, M unexpected results".
+// --conventions-reference converts on the CPU instead. It cannot be combined with the other v-next cases.
+//
+// --d3d9-buffers: instead of Startup, the host makes its D3D9 device with dxvk_CreateD3D9 and registers it, as a
+// plugin on the D3D9 host path does, and adds four cubes in a row at z = -8.5 from that device's own buffers and
+// texture (the 1.5 imports): a CreateMesh cube (the reference), a mesh from a MANAGED vertex buffer that is written
+// after its import and a MANAGED 32-bit index buffer (ImportD3D9Buffer), a mesh from a DEFAULT write-only vertex
+// buffer, and an UPDATABLE mesh from the MANAGED buffers read again with UpdateMeshFromBuffers after the buffer is
+// written again. The host's references on the buffers go once the meshes exist. All four use a material on a MANAGED
+// texture imported with ImportD3D9TextureVNext under the runtime's hash, which must equal dxvk_GetTextureHash. It
+// also sends the case's rejections and prints "d3d9-buffers: N calls, M unexpected results".
+// --d3d9-buffers-reference makes the same calls but draws the reference mesh in all four places, and imports the
+// texture under a hash of its own, so the two runs' screenshots must match. It cannot be combined with --d3d11 or
+// --conventions.
+//
+// --material-mapping, --instance-tint and --bc-textures: the default scene, plus cubes whose materials read the
+// engine's textures as they are through the 1.6 material descriptions, instance tints and block-compressed uploads (see
+// the cases below for what each cube shows). Each prints "<case>: N calls, M unexpected results". Their -reference
+// modes draw the same cubes with materials whose textures the host converted on the CPU, so the two runs' screenshots
+// must match. --instance-tint cannot be combined with --conventions.
+//
 // --d3d11 registers a D3D11 device made by the runtime's d3d11.dll (as a D3D11 host
 // plugin does), imports the cube texture with Prepare/ImportD3D11TextureEx and
 // presents through RenderD3D11 + the DXGI swapchain. Without it, the host uses
@@ -93,6 +158,7 @@
 
 #define NOMINMAX
 #include <windows.h>
+#include <d3d9.h>
 #include <d3d11.h>
 #include <dxgi.h>
 
@@ -101,8 +167,11 @@
 #include "remix_testhost_d3d9.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -245,6 +314,23 @@ namespace {
     return out;
   }
 
+  // Converts a float to a half-float, rounding to nearest. Values too small for a normal half become 0.
+  uint16_t toHalf(float f) {
+    uint32_t x = 0;
+    std::memcpy(&x, &f, sizeof(x));
+    const uint32_t sign = (x >> 16) & 0x8000u;
+    const int32_t exponent = int32_t((x >> 23) & 0xFFu) - 127 + 15;
+    const uint32_t mantissa = x & 0x7FFFFFu;
+    if (exponent <= 0) {
+      return uint16_t(sign);
+    }
+    if (exponent >= 31) {
+      return uint16_t(sign | 0x7C00u);
+    }
+    // The rounding carry may run into the exponent, which is the correctly rounded result.
+    return uint16_t((sign | (uint32_t(exponent) << 10)) + ((mantissa + 0x1000u) >> 13));
+  }
+
   remixapi_Transform translate(float x, float y, float z, float scale = 1.f) {
     remixapi_Transform t {};
     t.matrix[0][0] = scale; t.matrix[1][1] = scale; t.matrix[2][2] = scale;
@@ -320,6 +406,26 @@ int wmain(int argc, wchar_t** argv) {
   bool configLayers = false;
   bool materialUpdate = false;
   bool textureUpdate = false;
+  bool meshBuffers = false;
+  bool meshBuffersReference = false;
+  bool meshDeform = false;
+  bool meshDeformReference = false;
+  bool meshSkin = false;
+  bool meshSkinReference = false;
+  bool instanceIds = false;
+  bool instanceIdsReference = false;
+  bool instanceStreams = false;
+  bool instanceStreamsReference = false;
+  bool conventions = false;
+  bool conventionsReference = false;
+  bool d3d9Buffers = false;
+  bool d3d9BuffersReference = false;
+  bool materialMapping = false;
+  bool materialMappingReference = false;
+  bool instanceTint = false;
+  bool instanceTintReference = false;
+  bool bcTextures = false;
+  bool bcTexturesReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
   std::wstring d3d9Scenario;
@@ -396,6 +502,56 @@ int wmain(int argc, wchar_t** argv) {
       materialUpdate = true;
     } else if (a == L"--texture-update") {
       textureUpdate = true;
+    } else if (a == L"--mesh-buffers") {
+      meshBuffers = true;
+    } else if (a == L"--mesh-buffers-reference") {
+      meshBuffers = true;
+      meshBuffersReference = true;
+    } else if (a == L"--mesh-deform") {
+      meshDeform = true;
+    } else if (a == L"--mesh-deform-reference") {
+      meshDeform = true;
+      meshDeformReference = true;
+    } else if (a == L"--mesh-skin") {
+      meshSkin = true;
+    } else if (a == L"--mesh-skin-reference") {
+      meshSkin = true;
+      meshSkinReference = true;
+    } else if (a == L"--instance-ids") {
+      instanceIds = true;
+    } else if (a == L"--instance-ids-reference") {
+      instanceIds = true;
+      instanceIdsReference = true;
+    } else if (a == L"--instance-streams") {
+      instanceStreams = true;
+    } else if (a == L"--instance-streams-reference") {
+      instanceStreams = true;
+      instanceStreamsReference = true;
+    } else if (a == L"--conventions") {
+      conventions = true;
+    } else if (a == L"--conventions-reference") {
+      conventions = true;
+      conventionsReference = true;
+    } else if (a == L"--d3d9-buffers") {
+      d3d9Buffers = true;
+    } else if (a == L"--d3d9-buffers-reference") {
+      d3d9Buffers = true;
+      d3d9BuffersReference = true;
+    } else if (a == L"--material-mapping") {
+      materialMapping = true;
+    } else if (a == L"--material-mapping-reference") {
+      materialMapping = true;
+      materialMappingReference = true;
+    } else if (a == L"--instance-tint") {
+      instanceTint = true;
+    } else if (a == L"--instance-tint-reference") {
+      instanceTint = true;
+      instanceTintReference = true;
+    } else if (a == L"--bc-textures") {
+      bcTextures = true;
+    } else if (a == L"--bc-textures-reference") {
+      bcTextures = true;
+      bcTexturesReference = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -414,6 +570,14 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (runtime.empty()) {
     std::printf("usage: remix_testhost --runtime <dir> [--frames N] [--d3d11] [--show]\n");
+    return 2;
+  }
+  if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams || d3d9Buffers || instanceTint)) {
+    std::printf("--conventions changes the content of the other v-next cases, so it runs on its own\n");
+    return 2;
+  }
+  if (d3d9Buffers && d3d11) {
+    std::printf("--d3d9-buffers needs the D3D9 device, so it cannot run with --d3d11\n");
     return 2;
   }
   runtime = fs::absolute(runtime);
@@ -536,8 +700,31 @@ int wmain(int argc, wchar_t** argv) {
     return 1;
   }
 
+  // --d3d9-buffers: the host's own D3D9 device, made and registered as Startup does it, so the case can create buffers
+  // and textures on it.
+  IDirect3DDevice9Ex* d3d9Device = nullptr;
   if (d3d11) {
     check(registerD3D11 ? registerD3D11(device) : REMIXAPI_ERROR_CODE_GET_PROC_ADDRESS_FAILURE, "RegisterD3D11Device");
+  } else if (d3d9Buffers) {
+    if (!g_remix.dxvk_CreateD3D9 || !g_remix.dxvk_RegisterD3D9Device) {
+      std::printf("FAILED: the runtime has no D3D9 device slots\n");
+      return 1;
+    }
+    IDirect3D9Ex* d3d9 = nullptr;
+    check(g_remix.dxvk_CreateD3D9(0, &d3d9), "dxvk_CreateD3D9");
+    D3DPRESENT_PARAMETERS pp {};
+    pp.BackBufferWidth = width;
+    pp.BackBufferHeight = height;
+    pp.BackBufferFormat = D3DFMT_UNKNOWN;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = hwnd;
+    pp.Windowed = TRUE;
+    if (!d3d9 || FAILED(d3d9->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp,
+                                             nullptr, &d3d9Device)) || !d3d9Device) {
+      std::printf("FAILED: CreateDeviceEx\n");
+      return 1;
+    }
+    check(g_remix.dxvk_RegisterD3D9Device(d3d9Device), "dxvk_RegisterD3D9Device");
   } else {
     remixapi_StartupInfo startup {};
     startup.sType = REMIXAPI_STRUCT_TYPE_STARTUP_INFO;
@@ -1292,6 +1479,2442 @@ int wmain(int argc, wchar_t** argv) {
     ki2.transform = translate(0.f, 0.5f, -4.f);
     check(createRetained(&ki2, &keyedInstance), "CreateRetainedInstance keyed");
   }
+
+  // --mesh-buffers (docs/frontend-conformance.md, the mesh-buffers row).
+  CaseCalls meshCase { "mesh-buffers" };
+  uint64_t meshBufferInstances[4] = {};
+  if (meshBuffers) {
+    if (!g_remix.QueryFormatSupport || !g_remix.CreateBufferFromData || !g_remix.ImportD3D11Buffer ||
+        !g_remix.ReleaseBuffer || !g_remix.CreateMeshFromBuffers) {
+      std::printf("FAILED: the runtime has no 1.2 buffer mesh slots\n");
+      return 1;
+    }
+    std::vector<remixapi_HardcodedVertex> bv;
+    std::vector<uint32_t> bi;
+    cube(bv, bi);
+    const uint32_t vertexCount = uint32_t(bv.size());
+    const uint32_t indexCount = uint32_t(bi.size());
+
+    remixapi_MeshHandle referenceMesh = nullptr;
+    {
+      remixapi_MeshInfoSurfaceTriangles rs {};
+      rs.vertices_values = bv.data(); rs.vertices_count = bv.size();
+      rs.indices_values = bi.data(); rs.indices_count = bi.size();
+      rs.material = cubeMat;
+      remixapi_MeshInfo rmi {};
+      rmi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+      rmi.hash = 0x8000000000000030ull;
+      rmi.surfaces_values = &rs;
+      rmi.surfaces_count = 1;
+      check(g_remix.CreateMesh(&rmi, &referenceMesh), "CreateMesh mesh-buffers reference");
+    }
+
+    const auto supported = [&](uint32_t use, uint32_t format) {
+      remixapi_Bool out = 0;
+      meshCase.expect(g_remix.QueryFormatSupport(use, format, &out), kOk, "QueryFormatSupport");
+      return out == 1;
+    };
+    meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_POSITION, 97) ? kOk : kInvalid, kOk,
+                    "half4 positions are supported");
+    meshCase.expect(supported(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_TANGENT, 106) ? kInvalid : kOk, kOk,
+                    "tangents are not supported");
+
+    // B: the remixapi_HardcodedVertex layout and 32-bit indices, from host data.
+    constexpr remixapi_BufferId kFloatVertices = 0xB0F1;
+    constexpr remixapi_BufferId kFloatIndices = 0xB0F2;
+    meshCase.expect(g_remix.CreateBufferFromData(bv.data(), bv.size() * sizeof(bv[0]), kFloatVertices, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                    kOk, "CreateBufferFromData float vertices");
+    meshCase.expect(g_remix.CreateBufferFromData(bi.data(), bi.size() * sizeof(bi[0]), kFloatIndices, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                    kOk, "CreateBufferFromData float indices");
+    meshCase.expect(g_remix.CreateBufferFromData(bi.data(), bi.size() * sizeof(bi[0]), kFloatIndices, 0),
+                    REMIXAPI_ERROR_CODE_LIVE_OBJECT, "CreateBufferFromData live id");
+
+    remixapi_VertexStream floatStream {};
+    floatStream.range.buffer = kFloatVertices;
+    floatStream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+    remixapi_VertexAttribute floatAttributes[4] {};
+    floatAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    floatAttributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    floatAttributes[0].format = 106;  // R32G32B32_SFLOAT
+    floatAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    floatAttributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    floatAttributes[1].format = 106;
+    floatAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    floatAttributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    floatAttributes[2].format = 103;  // R32G32_SFLOAT
+    floatAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    floatAttributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    floatAttributes[3].format = 44;   // B8G8R8A8_UNORM
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = indexCount;
+    whole.vertexCount = vertexCount;
+    whole.material = reinterpret_cast<uint64_t>(cubeMat);
+    whole.boundsMin = { -0.5f, -0.5f, -0.5f };
+    whole.boundsMax = { 0.5f, 0.5f, 0.5f };
+    remixapi_MeshDescInfo floatDesc {};
+    floatDesc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    floatDesc.hash = 0x8000000000000031ull;
+    floatDesc.streams_values = &floatStream;
+    floatDesc.streams_count = 1;
+    floatDesc.attributes_values = floatAttributes;
+    floatDesc.attributes_count = 4;
+    floatDesc.indices.range.buffer = kFloatIndices;
+    floatDesc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+    floatDesc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    floatDesc.submeshes_values = &whole;
+    floatDesc.submeshes_count = 1;
+    remixapi_MeshHandle floatMesh = nullptr;
+    meshCase.expect(g_remix.CreateMeshFromBuffers(&floatDesc, &floatMesh), kOk, "CreateMeshFromBuffers float layout");
+    remixapi_MeshHandle ignored = nullptr;
+    meshCase.expect(g_remix.CreateMeshFromBuffers(&floatDesc, &ignored), REMIXAPI_ERROR_CODE_LIVE_OBJECT, "CreateMeshFromBuffers live hash");
+
+    // The rejections, each on a new hash.
+    {
+      remixapi_MeshDescInfo d = floatDesc;
+      d.hash = 0x8000000000000040ull;
+      remixapi_VertexStream unknownStream = floatStream;
+      unknownStream.range.buffer = 0xDEAD;
+      d.streams_values = &unknownStream;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "CreateMeshFromBuffers unknown buffer");
+
+      d = floatDesc;
+      d.hash = 0x8000000000000041ull;
+      remixapi_SubmeshDesc tooMany = whole;
+      tooMany.vertexCount = vertexCount + 1;
+      d.submeshes_values = &tooMany;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), kInvalid, "CreateMeshFromBuffers vertex range past the buffer");
+
+      d = floatDesc;
+      d.hash = 0x8000000000000042ull;
+      remixapi_VertexAttribute withTangents[5] {};
+      std::copy(floatAttributes, floatAttributes + 4, withTangents);
+      withTangents[4].semantic = REMIXAPI_VERTEX_SEMANTIC_TANGENT;
+      withTangents[4].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+      withTangents[4].format = 106;
+      d.attributes_values = withTangents;
+      d.attributes_count = 5;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "CreateMeshFromBuffers tangents");
+
+      d = floatDesc;
+      d.hash = 0x8000000000000043ull;
+      remixapi_VertexStream oddStride = floatStream;
+      oddStride.stride = 30;
+      d.streams_values = &oddStride;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "CreateMeshFromBuffers odd stride");
+
+      // A chained struct the call does not read: skipped without the strict flag, rejected with it.
+      remixapi_MeshInfoRefreshGeometryEXT notRead {};
+      notRead.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+      d = floatDesc;
+      d.hash = 0x8000000000000044ull;
+      d.pNext = &notRead;
+      d.flags = REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT, "CreateMeshFromBuffers strict chain");
+      d.flags = 0;
+      remixapi_MeshHandle skipped = nullptr;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d, &skipped), kOk, "CreateMeshFromBuffers skipped struct");
+      if (skipped) {
+        g_remix.DestroyMesh(skipped);
+      }
+    }
+
+    // C: one buffer holding 64 bytes of padding, the compact vertices, the texture coordinates and the 16-bit indices.
+    struct CompactVertex {
+      uint16_t position[4];
+      int8_t   normal[4];
+      uint8_t  color[4];
+    };
+    static_assert(sizeof(CompactVertex) == 16);
+    const size_t vertexBytes = sizeof(CompactVertex) * vertexCount;
+    const size_t texcoordBytes = sizeof(uint32_t) * vertexCount;
+    const size_t indexBytes = sizeof(uint16_t) * indexCount;
+    constexpr size_t kPad = 64;
+    std::vector<uint8_t> blob(kPad + vertexBytes + texcoordBytes + indexBytes, 0xCD);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      CompactVertex cv {};
+      for (int c = 0; c < 3; ++c) {
+        cv.position[c] = toHalf(bv[v].position[c]);
+        cv.normal[c] = int8_t(std::lround(bv[v].normal[c] * 127.f));
+      }
+      cv.position[3] = toHalf(1.f);
+      // remixapi_HardcodedVertex::color is B8G8R8A8. Stored as R8G8B8A8 bytes in B, G, R, A order, it reads back with
+      // the BGRA swizzle.
+      std::memcpy(cv.color, &bv[v].color, 4);
+      std::memcpy(blob.data() + kPad + sizeof(CompactVertex) * v, &cv, sizeof(cv));
+      const uint32_t u = uint32_t(std::lround(bv[v].texcoord[0] * 65535.f));
+      const uint32_t t = uint32_t(std::lround(bv[v].texcoord[1] * 65535.f));
+      const uint32_t packed = u | (t << 16);
+      std::memcpy(blob.data() + kPad + vertexBytes + sizeof(uint32_t) * v, &packed, sizeof(packed));
+    }
+    // Two submeshes: the first half of the indices as they are, the second half stored relative to its first vertex.
+    remixapi_SubmeshDesc halves[2] {};
+    const uint32_t halfCount = indexCount / 2;
+    for (uint32_t h = 0; h < 2; ++h) {
+      uint32_t lo = UINT32_MAX;
+      uint32_t hi = 0;
+      for (uint32_t i = h * halfCount; i < (h + 1) * halfCount; ++i) {
+        lo = std::min(lo, bi[i]);
+        hi = std::max(hi, bi[i]);
+      }
+      remixapi_SubmeshDesc& half = halves[h];
+      half.firstIndex = h * halfCount;
+      half.indexCount = halfCount;
+      half.baseVertex = h == 0 ? 0 : int32_t(lo);
+      half.firstVertex = lo;
+      half.vertexCount = hi - lo + 1;
+      half.material = reinterpret_cast<uint64_t>(cubeMat);
+      half.boundsMin = { 0.5f, 0.5f, 0.5f };
+      half.boundsMax = { -0.5f, -0.5f, -0.5f };
+      for (uint32_t v = lo; v <= hi; ++v) {
+        half.boundsMin = { std::min(half.boundsMin.x, bv[v].position[0]), std::min(half.boundsMin.y, bv[v].position[1]),
+                           std::min(half.boundsMin.z, bv[v].position[2]) };
+        half.boundsMax = { std::max(half.boundsMax.x, bv[v].position[0]), std::max(half.boundsMax.y, bv[v].position[1]),
+                           std::max(half.boundsMax.z, bv[v].position[2]) };
+      }
+      for (uint32_t i = h * halfCount; i < (h + 1) * halfCount; ++i) {
+        const uint16_t index = uint16_t(bi[i] - uint32_t(half.baseVertex));
+        std::memcpy(blob.data() + kPad + vertexBytes + texcoordBytes + sizeof(uint16_t) * i, &index, sizeof(index));
+      }
+    }
+    constexpr remixapi_BufferId kCompactBlob = 0xB0C1;
+    meshCase.expect(g_remix.CreateBufferFromData(blob.data(), blob.size(), kCompactBlob, REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk,
+                    "CreateBufferFromData compact blob");
+    remixapi_VertexStream compactStreams[2] {};
+    compactStreams[0].range = { kCompactBlob, kPad, vertexBytes };
+    compactStreams[0].stride = uint32_t(sizeof(CompactVertex));
+    compactStreams[1].range = { kCompactBlob, kPad + vertexBytes, texcoordBytes };
+    compactStreams[1].stride = uint32_t(sizeof(uint32_t));
+    remixapi_VertexAttribute compactAttributes[4] {};
+    compactAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    compactAttributes[0].offset = uint32_t(offsetof(CompactVertex, position));
+    compactAttributes[0].format = 97;  // R16G16B16A16_SFLOAT
+    compactAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    compactAttributes[1].offset = uint32_t(offsetof(CompactVertex, normal));
+    compactAttributes[1].format = 38;  // R8G8B8A8_SNORM
+    compactAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    compactAttributes[2].offset = uint32_t(offsetof(CompactVertex, color));
+    compactAttributes[2].format = 37;  // R8G8B8A8_UNORM
+    compactAttributes[2].decode = REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA;
+    compactAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    compactAttributes[3].stream = 1;
+    compactAttributes[3].format = 77;  // R16G16_UNORM
+    remixapi_MeshDescInfo compactDesc {};
+    compactDesc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    compactDesc.hash = 0x8000000000000032ull;
+    compactDesc.streams_values = compactStreams;
+    compactDesc.streams_count = 2;
+    compactDesc.attributes_values = compactAttributes;
+    compactDesc.attributes_count = 4;
+    compactDesc.indices.range = { kCompactBlob, kPad + vertexBytes + texcoordBytes, indexBytes };
+    compactDesc.indices.indexType = 0;  // VK_INDEX_TYPE_UINT16
+    compactDesc.indices.topology = 3;
+    compactDesc.submeshes_values = halves;
+    compactDesc.submeshes_count = 2;
+    remixapi_MeshHandle compactMesh = nullptr;
+    meshCase.expect(g_remix.CreateMeshFromBuffers(&compactDesc, &compactMesh), kOk, "CreateMeshFromBuffers compact layout");
+
+    // D: the same blob as an IMMUTABLE D3D11 buffer.
+    remixapi_MeshHandle d3d11Mesh = nullptr;
+    constexpr remixapi_BufferId kD3D11Blob = 0xB0D1;
+    if (d3d11) {
+      D3D11_BUFFER_DESC bd {};
+      bd.ByteWidth = UINT((blob.size() + 15) & ~size_t(15));
+      bd.Usage = D3D11_USAGE_IMMUTABLE;
+      bd.BindFlags = D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER;
+      std::vector<uint8_t> padded(bd.ByteWidth, 0);
+      std::memcpy(padded.data(), blob.data(), blob.size());
+      D3D11_SUBRESOURCE_DATA init {};
+      init.pSysMem = padded.data();
+      ID3D11Buffer* d3d11Blob = nullptr;
+      if (FAILED(device->CreateBuffer(&bd, &init, &d3d11Blob))) {
+        std::printf("FAILED: CreateBuffer for the D3D11 blob\n");
+        return 1;
+      }
+      meshCase.expect(g_remix.ImportD3D11Buffer(d3d11Blob, kD3D11Blob, REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "ImportD3D11Buffer");
+      // The runtime keeps the buffer's memory alive, so the host's reference can go.
+      d3d11Blob->Release();
+      D3D11_BUFFER_DESC dynamicDesc = bd;
+      dynamicDesc.Usage = D3D11_USAGE_DYNAMIC;
+      dynamicDesc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      dynamicDesc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+      ID3D11Buffer* dynamicBuffer = nullptr;
+      if (SUCCEEDED(device->CreateBuffer(&dynamicDesc, nullptr, &dynamicBuffer))) {
+        meshCase.expect(g_remix.ImportD3D11Buffer(dynamicBuffer, 0xB0D2, 0), kInvalid, "ImportD3D11Buffer DYNAMIC");
+        dynamicBuffer->Release();
+      }
+      remixapi_VertexStream d3d11Streams[2] = { compactStreams[0], compactStreams[1] };
+      d3d11Streams[0].range.buffer = kD3D11Blob;
+      d3d11Streams[1].range.buffer = kD3D11Blob;
+      remixapi_MeshDescInfo d3d11Desc = compactDesc;
+      d3d11Desc.hash = 0x8000000000000033ull;
+      d3d11Desc.streams_values = d3d11Streams;
+      d3d11Desc.indices.range.buffer = kD3D11Blob;
+      meshCase.expect(g_remix.CreateMeshFromBuffers(&d3d11Desc, &d3d11Mesh), kOk, "CreateMeshFromBuffers D3D11 buffer");
+      meshCase.expect(g_remix.ReleaseBuffer(kD3D11Blob), kOk, "ReleaseBuffer D3D11 blob");
+    } else {
+      meshCase.expect(g_remix.ImportD3D11Buffer(blob.data(), kD3D11Blob, 0), REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED,
+                      "ImportD3D11Buffer without a D3D11 device");
+    }
+
+    meshCase.expect(g_remix.ReleaseBuffer(kFloatVertices), kOk, "ReleaseBuffer float vertices");
+    meshCase.expect(g_remix.ReleaseBuffer(kFloatIndices), kOk, "ReleaseBuffer float indices");
+    meshCase.expect(g_remix.ReleaseBuffer(kCompactBlob), kOk, "ReleaseBuffer compact blob");
+    meshCase.expect(g_remix.ReleaseBuffer(kCompactBlob), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "ReleaseBuffer twice");
+
+    const remixapi_MeshHandle row[4] = {
+      referenceMesh,
+      meshBuffersReference || !floatMesh ? referenceMesh : floatMesh,
+      meshBuffersReference || !compactMesh ? referenceMesh : compactMesh,
+      meshBuffersReference || !d3d11Mesh ? referenceMesh : d3d11Mesh,
+    };
+    for (int k = 0; k < 4; ++k) {
+      remixapi_InstanceInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      mi.mesh = row[k];
+      mi.transform = translate(-3.f + 2.f * float(k), 0.5f, -4.f);
+      check(createRetained(&mi, &meshBufferInstances[k]), "CreateRetainedInstance mesh-buffers");
+    }
+  }
+
+  // --d3d9-buffers (docs/frontend-conformance.md, the d3d9-buffers row).
+  CaseCalls d3d9Case { "d3d9-buffers" };
+  uint64_t d3d9BufferInstances[4] = {};
+  constexpr remixapi_BufferId kD3D9Vertices = 0xD901;
+  constexpr remixapi_BufferId kD3D9Indices = 0xD902;
+  constexpr remixapi_BufferId kD3D9DefaultVertices = 0xD903;
+  if (d3d9Buffers) {
+    if (!g_remix.ImportD3D9Buffer || !g_remix.ImportD3D9TextureVNext || !g_remix.CreateMeshFromBuffers ||
+        !g_remix.UpdateMeshFromBuffers || !g_remix.ReleaseBuffer || !g_remix.dxvk_GetTextureHash) {
+      std::printf("FAILED: the runtime has no 1.5 D3D9 import slots\n");
+      return 1;
+    }
+    std::vector<remixapi_HardcodedVertex> dv;
+    std::vector<uint32_t> di;
+    cube(dv, di);
+    const UINT vertexBytes = UINT(dv.size() * sizeof(dv[0]));
+    const UINT indexBytes = UINT(di.size() * sizeof(di[0]));
+    const auto fill = [](auto* buffer, const void* data, UINT bytes) {
+      void* mapped = nullptr;
+      if (FAILED(buffer->Lock(0, bytes, &mapped, 0)) || !mapped) {
+        return false;
+      }
+      if (data) {
+        std::memcpy(mapped, data, bytes);
+      } else {
+        std::memset(mapped, 0, bytes);
+      }
+      return SUCCEEDED(buffer->Unlock());
+    };
+
+    IDirect3DVertexBuffer9* managedVertices = nullptr;
+    IDirect3DIndexBuffer9* managedIndices = nullptr;
+    IDirect3DVertexBuffer9* defaultVertices = nullptr;
+    IDirect3DTexture9* texture = nullptr;
+    if (FAILED(d3d9Device->CreateVertexBuffer(vertexBytes, 0, 0, D3DPOOL_MANAGED, &managedVertices, nullptr)) ||
+        FAILED(d3d9Device->CreateIndexBuffer(indexBytes, 0, D3DFMT_INDEX32, D3DPOOL_MANAGED, &managedIndices, nullptr)) ||
+        FAILED(d3d9Device->CreateVertexBuffer(vertexBytes, D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT, &defaultVertices, nullptr)) ||
+        FAILED(d3d9Device->CreateTexture(64, 64, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &texture, nullptr))) {
+      std::printf("FAILED: D3D9 resources for --d3d9-buffers\n");
+      return 1;
+    }
+    // The MANAGED vertex buffer holds zeros when it is imported and the cube afterwards, so the cube shows only when
+    // the mesh call uploads the buffer's pending writes first.
+    if (!fill(managedVertices, nullptr, vertexBytes) || !fill(managedIndices, di.data(), indexBytes) ||
+        !fill(defaultVertices, dv.data(), vertexBytes)) {
+      std::printf("FAILED: D3D9 buffer locks for --d3d9-buffers\n");
+      return 1;
+    }
+    {
+      D3DLOCKED_RECT locked {};
+      if (FAILED(texture->LockRect(0, &locked, nullptr, 0))) {
+        std::printf("FAILED: D3D9 texture lock for --d3d9-buffers\n");
+        return 1;
+      }
+      for (uint32_t y = 0; y < 64; ++y) {
+        uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(locked.pBits) + size_t(y) * locked.Pitch);
+        for (uint32_t x = 0; x < 64; ++x) {
+          row[x] = ((x / 8 + y / 8) % 2) != 0 ? 0xFFE08020u : 0xFF2060C0u;
+        }
+      }
+      texture->UnlockRect(0);
+    }
+
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(nullptr, kD3D9Vertices, 0), kInvalid, "ImportD3D9Buffer without a buffer");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedVertices, kD3D9Vertices,
+                                             REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES),
+                    kInvalid, "ImportD3D9Buffer with both flags");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(texture, kD3D9Vertices, 0), kInvalid, "ImportD3D9Buffer of a texture");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedVertices, kD3D9Vertices, REMIXAPI_BUFFER_FLAG_HOST_WRITES), kOk,
+                    "ImportD3D9Buffer MANAGED vertices");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedIndices, kD3D9Vertices, 0), REMIXAPI_ERROR_CODE_LIVE_OBJECT,
+                    "ImportD3D9Buffer live id");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(managedIndices, kD3D9Indices, REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk,
+                    "ImportD3D9Buffer MANAGED indices");
+    d3d9Case.expect(g_remix.ImportD3D9Buffer(defaultVertices, kD3D9DefaultVertices, 0), kOk,
+                    "ImportD3D9Buffer DEFAULT vertices");
+    if (!fill(managedVertices, dv.data(), vertexBytes)) {
+      std::printf("FAILED: D3D9 buffer lock for --d3d9-buffers\n");
+      return 1;
+    }
+
+    // The texture, under the runtime's hash, or under one of the host's own in the reference run.
+    uint64_t textureHash = 0;
+    remixapi_TextureHandle importedTexture = nullptr;
+    d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 0, 0, 0, &textureHash, &importedTexture), kInvalid,
+                    "ImportD3D9TextureVNext hash 0 without the flag");
+    d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 5, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &textureHash,
+                                                   &importedTexture), kInvalid, "ImportD3D9TextureVNext flag with a hash");
+    d3d9Case.expect(g_remix.ImportD3D9TextureVNext(managedVertices, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH,
+                                                   &textureHash, &importedTexture), kInvalid, "ImportD3D9TextureVNext of a buffer");
+    if (d3d9BuffersReference) {
+      d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 0x6000000000000060ull, 0, 0, &textureHash, &importedTexture), kOk,
+                      "ImportD3D9TextureVNext own hash");
+    } else {
+      d3d9Case.expect(g_remix.ImportD3D9TextureVNext(texture, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &textureHash,
+                                                     &importedTexture), kOk, "ImportD3D9TextureVNext runtime hash");
+      uint64_t d3d9Hash = 0;
+      d3d9Case.expect(g_remix.dxvk_GetTextureHash(texture, &d3d9Hash), kOk, "dxvk_GetTextureHash");
+      d3d9Case.expect(textureHash != 0 && textureHash == d3d9Hash ? kOk : kInvalid, kOk,
+                      "the runtime hash is the D3D9 image hash");
+    }
+    const std::wstring texturePath = hashPath(textureHash);
+    remixapi_MaterialHandle textureMat = nullptr;
+    {
+      remixapi_MaterialInfoOpaqueEXT opaque {};
+      opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+      opaque.albedoConstant = { 1, 1, 1 };
+      opaque.opacityConstant = 1;
+      opaque.alphaTestType = 7;
+      opaque.useDrawCallAlphaState = 1;
+      opaque.roughnessConstant = 0.4f;
+      opaque.enableDlssControlMask = 1;
+      opaque.dlssControlMaskIntensity = 1;
+      opaque.dlssControlMaskToneStrength = 1;
+      opaque.dlssControlMaskStructuralStrength = 1;
+      remixapi_MaterialInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+      mi.pNext = &opaque;
+      mi.hash = 0x7000000000000060ull;
+      mi.albedoTexture = texturePath.c_str();
+      mi.filterMode = 1;
+      mi.wrapModeU = 1;
+      mi.wrapModeV = 1;
+      check(g_remix.CreateMaterial(&mi, &textureMat), "CreateMaterial d3d9-buffers");
+    }
+
+    remixapi_MeshHandle referenceMesh = nullptr;
+    {
+      remixapi_MeshInfoSurfaceTriangles rs {};
+      rs.vertices_values = dv.data(); rs.vertices_count = dv.size();
+      rs.indices_values = di.data(); rs.indices_count = di.size();
+      rs.material = textureMat;
+      remixapi_MeshInfo rmi {};
+      rmi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+      rmi.hash = 0x8000000000000060ull;
+      rmi.surfaces_values = &rs;
+      rmi.surfaces_count = 1;
+      check(g_remix.CreateMesh(&rmi, &referenceMesh), "CreateMesh d3d9-buffers reference");
+    }
+
+    // The remixapi_HardcodedVertex layout, as the mesh-buffers case's float mesh.
+    remixapi_VertexStream stream {};
+    stream.range.buffer = kD3D9Vertices;
+    stream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+    remixapi_VertexAttribute attributes[4] {};
+    attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    attributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    attributes[0].format = 106;  // R32G32B32_SFLOAT
+    attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    attributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    attributes[1].format = 106;
+    attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    attributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    attributes[2].format = 103;  // R32G32_SFLOAT
+    attributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    attributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    attributes[3].format = 44;   // B8G8R8A8_UNORM
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = uint32_t(di.size());
+    whole.vertexCount = uint32_t(dv.size());
+    whole.material = reinterpret_cast<uint64_t>(textureMat);
+    whole.boundsMin = { -0.5f, -0.5f, -0.5f };
+    whole.boundsMax = { 0.5f, 0.5f, 0.5f };
+    remixapi_MeshDescInfo desc {};
+    desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+    desc.hash = 0x8000000000000061ull;
+    desc.streams_values = &stream;
+    desc.streams_count = 1;
+    desc.attributes_values = attributes;
+    desc.attributes_count = 4;
+    desc.indices.range.buffer = kD3D9Indices;
+    desc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+    desc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+    desc.submeshes_values = &whole;
+    desc.submeshes_count = 1;
+    remixapi_MeshHandle managedMesh = nullptr;
+    d3d9Case.expect(g_remix.CreateMeshFromBuffers(&desc, &managedMesh), kOk, "CreateMeshFromBuffers MANAGED buffers");
+
+    remixapi_VertexStream defaultStream = stream;
+    defaultStream.range.buffer = kD3D9DefaultVertices;
+    remixapi_MeshDescInfo defaultDesc = desc;
+    defaultDesc.hash = 0x8000000000000062ull;
+    defaultDesc.streams_values = &defaultStream;
+    remixapi_MeshHandle defaultMesh = nullptr;
+    d3d9Case.expect(g_remix.CreateMeshFromBuffers(&defaultDesc, &defaultMesh), kOk, "CreateMeshFromBuffers DEFAULT vertices");
+
+    remixapi_MeshDescInfo updatableDesc = desc;
+    updatableDesc.hash = 0x8000000000000063ull;
+    updatableDesc.flags = REMIXAPI_MESH_FLAG_UPDATABLE;
+    remixapi_MeshHandle updatableMesh = nullptr;
+    d3d9Case.expect(g_remix.CreateMeshFromBuffers(&updatableDesc, &updatableMesh), kOk, "CreateMeshFromBuffers UPDATABLE");
+
+    // The MANAGED buffer written again: the update uploads it before it reads it.
+    if (!fill(managedVertices, dv.data(), vertexBytes)) {
+      std::printf("FAILED: D3D9 buffer lock for --d3d9-buffers\n");
+      return 1;
+    }
+    remixapi_MeshUpdateInfo update {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = UINT32_MAX;
+    d3d9Case.expect(updatableMesh ? g_remix.UpdateMeshFromBuffers(updatableMesh, &update) : kInvalid, kOk,
+                    "UpdateMeshFromBuffers MANAGED buffers");
+
+    // The runtime keeps the buffers alive, so the host's references can go.
+    managedVertices->Release();
+    managedIndices->Release();
+    defaultVertices->Release();
+    texture->Release();
+    d3d9Case.expect(g_remix.ReleaseBuffer(kD3D9Indices), kOk, "ReleaseBuffer D3D9 indices");
+    d3d9Case.expect(g_remix.ReleaseBuffer(kD3D9DefaultVertices), kOk, "ReleaseBuffer DEFAULT vertices");
+
+    const remixapi_MeshHandle row[4] = {
+      referenceMesh,
+      d3d9BuffersReference || !managedMesh ? referenceMesh : managedMesh,
+      d3d9BuffersReference || !defaultMesh ? referenceMesh : defaultMesh,
+      d3d9BuffersReference || !updatableMesh ? referenceMesh : updatableMesh,
+    };
+    for (int k = 0; k < 4; ++k) {
+      remixapi_InstanceInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      mi.mesh = row[k];
+      mi.transform = translate(-3.f + 2.f * float(k), 0.5f, -8.5f);
+      check(createRetained(&mi, &d3d9BufferInstances[k]), "CreateRetainedInstance d3d9-buffers");
+    }
+  }
+
+  // --mesh-deform (docs/frontend-conformance.md, the mesh-deform row). Four cubes in a row at z = 4.5 whose top four
+  // corners rise and fall each frame, from the same cube data:
+  // 1. CreateMesh, re-created every frame with RefreshGeometryEXT: the reference.
+  // 2. An UPDATABLE buffer mesh (two submeshes) from a host buffer, BufferWritten and UpdateMeshFromBuffers each frame.
+  // 3. A DEFORMING buffer mesh from a host buffer, BufferWritten only.
+  // 4. With --d3d11 a DEFORMING buffer mesh from a DYNAMIC D3D11 buffer mapped with DISCARD each frame, otherwise one
+  //    more host buffer mesh like 3. It is drawn with DrawInstance, the others are retained.
+  CaseCalls deformCase { "mesh-deform" };
+  remixapi_MeshHandle deformReference = nullptr;
+  remixapi_MeshHandle deformMeshes[4] = {};
+  uint64_t deformInstances[3] = {};
+  std::vector<remixapi_HardcodedVertex> deformVertices;
+  std::vector<uint32_t> deformIndices;
+  void* deformMapped[3] = {};
+  ID3D11Buffer* deformDynamic = nullptr;
+  constexpr remixapi_BufferId kDeformHost[3] = { 0xD0F1, 0xD0F2, 0xD0F3 };
+  constexpr remixapi_BufferId kDeformIndices = 0xD0F4;
+  constexpr remixapi_BufferId kDeformDynamic = 0xD0F5;
+  // The cube with its top corners raised by lift, which runs over 0..0.5 and is exact in float.
+  const auto deformedCube = [&](int t) {
+    const float lift = 0.25f + 0.25f * std::sin(0.05f * float(t));
+    std::vector<remixapi_HardcodedVertex> v = deformVertices;
+    for (remixapi_HardcodedVertex& vertex : v) {
+      if (vertex.position[1] > 0.f) {
+        vertex.position[1] = 0.5f + lift;
+      }
+    }
+    return v;
+  };
+  const auto deformReferenceInfo = [&](const std::vector<remixapi_HardcodedVertex>& v, bool refresh,
+                                       remixapi_MeshInfoSurfaceTriangles& s, remixapi_MeshInfoRefreshGeometryEXT& ext,
+                                       remixapi_MeshInfo& mi) {
+    s = {};
+    s.vertices_values = v.data(); s.vertices_count = v.size();
+    s.indices_values = deformIndices.data(); s.indices_count = deformIndices.size();
+    s.material = cubeMat;
+    ext = {};
+    ext.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+    mi = {};
+    mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+    mi.pNext = refresh ? &ext : nullptr;
+    mi.hash = 0x8000000000000050ull;
+    mi.surfaces_values = &s;
+    mi.surfaces_count = 1;
+  };
+  if (meshDeform) {
+    if (!g_remix.CreateHostBuffer || !g_remix.BufferWritten || !g_remix.UpdateMeshFromBuffers || !g_remix.CreateMeshFromBuffers) {
+      std::printf("FAILED: the runtime has no 1.3 mesh update slots\n");
+      return 1;
+    }
+    cube(deformVertices, deformIndices);
+    const uint32_t vertexCount = uint32_t(deformVertices.size());
+    const uint32_t indexCount = uint32_t(deformIndices.size());
+    const size_t vertexBytes = sizeof(remixapi_HardcodedVertex) * vertexCount;
+    const std::vector<remixapi_HardcodedVertex> first = deformedCube(0);
+    {
+      remixapi_MeshInfoSurfaceTriangles s;
+      remixapi_MeshInfoRefreshGeometryEXT ext;
+      remixapi_MeshInfo mi;
+      deformReferenceInfo(first, false, s, ext, mi);
+      check(g_remix.CreateMesh(&mi, &deformReference), "CreateMesh mesh-deform reference");
+    }
+
+    deformCase.expect(g_remix.CreateBufferFromData(deformIndices.data(), sizeof(uint32_t) * indexCount, kDeformIndices,
+                                                   REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "CreateBufferFromData indices");
+    for (int k = 0; k < 3; ++k) {
+      deformCase.expect(g_remix.CreateHostBuffer(vertexBytes, kDeformHost[k], 0, &deformMapped[k]), kOk, "CreateHostBuffer");
+      if (deformMapped[k]) {
+        std::memcpy(deformMapped[k], first.data(), vertexBytes);
+        deformCase.expect(g_remix.BufferWritten(kDeformHost[k], 0, 0), kOk, "BufferWritten whole buffer");
+      }
+    }
+    void* ignoredMapped = nullptr;
+    deformCase.expect(g_remix.CreateHostBuffer(64, kDeformHost[0], 0, &ignoredMapped), REMIXAPI_ERROR_CODE_LIVE_OBJECT,
+                      "CreateHostBuffer live id");
+    deformCase.expect(g_remix.BufferWritten(0xDEAD, 0, 0), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "BufferWritten unknown buffer");
+    deformCase.expect(g_remix.BufferWritten(kDeformHost[0], vertexBytes - 4, 8), kInvalid, "BufferWritten past the end");
+    deformCase.expect(g_remix.BufferWritten(kDeformIndices, 0, 0), kInvalid, "BufferWritten of a data buffer");
+
+    remixapi_VertexAttribute attributes[4] {};
+    attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    attributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    attributes[0].format = 106;  // R32G32B32_SFLOAT
+    attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    attributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    attributes[1].format = 106;
+    attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    attributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    attributes[2].format = 103;  // R32G32_SFLOAT
+    attributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    attributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    attributes[3].format = 44;   // B8G8R8A8_UNORM
+    // The bounds hold every pose.
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = indexCount;
+    whole.vertexCount = vertexCount;
+    whole.material = reinterpret_cast<uint64_t>(cubeMat);
+    whole.boundsMin = { -0.5f, -0.5f, -0.5f };
+    whole.boundsMax = { 0.5f, 1.0f, 0.5f };
+    // Two submeshes, each the faces of its own vertex range: faces 0-2 use vertices 0-11, faces 3-5 vertices 12-23.
+    remixapi_SubmeshDesc halves[2] { whole, whole };
+    halves[0].indexCount = indexCount / 2;
+    halves[0].vertexCount = vertexCount / 2;
+    halves[1].firstIndex = indexCount / 2;
+    halves[1].indexCount = indexCount / 2;
+    halves[1].firstVertex = vertexCount / 2;
+    halves[1].vertexCount = vertexCount / 2;
+
+    const auto deformDesc = [&](remixapi_BufferId buffer, uint64_t hash, uint32_t flags, const remixapi_SubmeshDesc* submeshes,
+                                uint32_t submeshCount, remixapi_VertexStream& stream, remixapi_MeshDescInfo& desc) {
+      stream = {};
+      stream.range.buffer = buffer;
+      stream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+      desc = {};
+      desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+      desc.flags = flags;
+      desc.hash = hash;
+      desc.streams_values = &stream;
+      desc.streams_count = 1;
+      desc.attributes_values = attributes;
+      desc.attributes_count = 4;
+      desc.indices.range.buffer = kDeformIndices;
+      desc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+      desc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+      desc.submeshes_values = submeshes;
+      desc.submeshes_count = submeshCount;
+    };
+    remixapi_VertexStream stream;
+    remixapi_MeshDescInfo desc;
+    deformDesc(kDeformHost[0], 0x8000000000000051ull, REMIXAPI_MESH_FLAG_UPDATABLE, halves, 2, stream, desc);
+    deformCase.expect(g_remix.CreateMeshFromBuffers(&desc, &deformMeshes[1]), kOk, "CreateMeshFromBuffers UPDATABLE");
+    deformDesc(kDeformHost[1], 0x8000000000000052ull, REMIXAPI_MESH_FLAG_DEFORMING, &whole, 1, stream, desc);
+    deformCase.expect(g_remix.CreateMeshFromBuffers(&desc, &deformMeshes[2]), kOk, "CreateMeshFromBuffers DEFORMING");
+    if (d3d11) {
+      D3D11_BUFFER_DESC bd {};
+      bd.ByteWidth = UINT(vertexBytes);
+      bd.Usage = D3D11_USAGE_DYNAMIC;
+      bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+      bd.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+      D3D11_SUBRESOURCE_DATA init {};
+      init.pSysMem = first.data();
+      if (FAILED(device->CreateBuffer(&bd, &init, &deformDynamic))) {
+        std::printf("FAILED: CreateBuffer for the DYNAMIC buffer\n");
+        return 1;
+      }
+      deformCase.expect(g_remix.ImportD3D11Buffer(deformDynamic, kDeformDynamic, 0), kInvalid, "ImportD3D11Buffer DYNAMIC without HOST_WRITES");
+      deformCase.expect(g_remix.ImportD3D11Buffer(deformDynamic, kDeformDynamic, REMIXAPI_BUFFER_FLAG_HOST_WRITES), kOk,
+                        "ImportD3D11Buffer DYNAMIC");
+      deformDesc(kDeformDynamic, 0x8000000000000053ull, REMIXAPI_MESH_FLAG_DEFORMING, &whole, 1, stream, desc);
+    } else {
+      deformDesc(kDeformHost[2], 0x8000000000000053ull, REMIXAPI_MESH_FLAG_DEFORMING, &whole, 1, stream, desc);
+    }
+    deformCase.expect(g_remix.CreateMeshFromBuffers(&desc, &deformMeshes[3]), kOk, "CreateMeshFromBuffers DEFORMING, DrawInstance");
+
+    // The rejections, and an update of one submesh's range.
+    remixapi_MeshUpdateInfo update {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = 0;
+    update.firstVertex = 0;
+    update.vertexCount = 4;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), kOk, "UpdateMeshFromBuffers one range");
+    update.firstVertex = vertexCount / 2;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), kInvalid, "UpdateMeshFromBuffers range outside the submesh");
+    update = {};
+    update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+    update.submesh = 2;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), kInvalid, "UpdateMeshFromBuffers unknown submesh");
+    update.submesh = UINT32_MAX;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformReference, &update), kInvalid, "UpdateMeshFromBuffers static mesh");
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(reinterpret_cast<remixapi_MeshHandle>(0x80000000000000DEull), &update),
+                      REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "UpdateMeshFromBuffers unknown mesh");
+    remixapi_MeshInfoRefreshGeometryEXT notRead {};
+    notRead.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT;
+    update.pNext = &notRead;
+    update.flags = REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    deformCase.expect(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT,
+                      "UpdateMeshFromBuffers strict chain");
+
+    // The index buffer can go: the meshes keep their copies. The host buffers stay, since the host keeps writing them.
+    deformCase.expect(g_remix.ReleaseBuffer(kDeformIndices), kOk, "ReleaseBuffer indices");
+
+    for (int k = 0; k < 3; ++k) {
+      remixapi_InstanceInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      mi.mesh = meshDeformReference || !deformMeshes[k] ? deformReference : deformMeshes[k];
+      mi.transform = translate(-3.f + 2.f * float(k), 0.5f, 4.5f);
+      check(createRetained(&mi, &deformInstances[k]), "CreateRetainedInstance mesh-deform");
+    }
+  }
+  // Each frame, before DrawRetainedInstances: the new pose for every mesh, and the fourth cube's draw.
+  const auto meshDeformFrame = [&](int t) {
+    if (!meshDeform) {
+      return;
+    }
+    const std::vector<remixapi_HardcodedVertex> v = deformedCube(t);
+    const size_t vertexBytes = sizeof(remixapi_HardcodedVertex) * v.size();
+    {
+      remixapi_MeshInfoSurfaceTriangles s;
+      remixapi_MeshInfoRefreshGeometryEXT ext;
+      remixapi_MeshInfo mi;
+      deformReferenceInfo(v, true, s, ext, mi);
+      remixapi_MeshHandle refreshed = nullptr;
+      check(g_remix.CreateMesh(&mi, &refreshed), "CreateMesh mesh-deform refresh");
+    }
+    for (int k = 0; k < 3; ++k) {
+      if (deformMapped[k]) {
+        std::memcpy(deformMapped[k], v.data(), vertexBytes);
+        check(g_remix.BufferWritten(kDeformHost[k], 0, 0), "BufferWritten mesh-deform");
+      }
+    }
+    if (deformMeshes[1]) {
+      remixapi_MeshUpdateInfo update {};
+      update.sType = REMIXAPI_STRUCT_TYPE_MESH_UPDATE_INFO;
+      update.submesh = UINT32_MAX;
+      check(g_remix.UpdateMeshFromBuffers(deformMeshes[1], &update), "UpdateMeshFromBuffers mesh-deform");
+    }
+    if (deformDynamic) {
+      D3D11_MAPPED_SUBRESOURCE mapped {};
+      if (SUCCEEDED(context->Map(deformDynamic, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        std::memcpy(mapped.pData, v.data(), vertexBytes);
+        context->Unmap(deformDynamic, 0);
+      }
+    }
+    remixapi_InstanceInfo di {};
+    di.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    di.mesh = meshDeformReference || !deformMeshes[3] ? deformReference : deformMeshes[3];
+    di.transform = translate(3.f, 0.5f, 4.5f);
+    check(g_remix.DrawInstance(&di), "DrawInstance mesh-deform");
+  };
+
+  // --mesh-skin (docs/frontend-conformance.md, the mesh-skin row). Four two-bone cubes in a row at z = -6.5: the
+  // bottom half follows bone 0 (identity), the top half 3/4 bone 1 (a turn about y and a shift in x) and 1/4 bone 0.
+  // 1. CreateMesh with skinning and InstanceInfoBoneTransformsEXT: the reference.
+  // 2. A buffer mesh with float2 weights and R8G8B8A8_UINT indices in a second stream, bones as TRANSFORM_3X4.
+  // 3. A compact buffer mesh: half4 positions, SNORM8 normals, UNORM16 texture coordinates, swizzled colors, half2
+  //    weights with IMPLIED_LAST_WEIGHT and R16G16B16A16_UINT indices in one 32-byte vertex, bones as ROW_VECTOR_4X3.
+  // 4. A D3D9-style buffer mesh: one float weight with IMPLIED_LAST_WEIGHT and BGRA-ordered UINT8 indices, bones as
+  //    COLUMN_MAJOR_4X4 with an 80-byte stride, on a retained instance updated each frame.
+  // All weights (1, 0.75, 0.25, 0) are exact in every format used, so all four skin to the same bits.
+  CaseCalls skinCase { "mesh-skin" };
+  remixapi_MeshHandle skinReference = nullptr;
+  remixapi_MeshHandle skinMeshes[4] = {};
+  uint64_t skinRetained = 0;
+  if (meshSkin) {
+    if (!g_remix.QueryStructSupport || !g_remix.CreateMeshFromBuffers || !g_remix.CreateBufferFromData) {
+      std::printf("FAILED: the runtime has no buffer mesh slots\n");
+      return 1;
+    }
+    uint32_t revision = 0;
+    skinCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT,
+                                               &revision), kOk, "QueryStructSupport bone palette");
+    skinCase.expect(revision == 1 ? kOk : kInvalid, kOk, "DrawInstance reads bone palettes");
+    remixapi_Bool supported = 0;
+    skinCase.expect(g_remix.QueryFormatSupport(REMIXAPI_FORMAT_USE_VERTEX_BASE + REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES, 95, &supported),
+                    kOk, "QueryFormatSupport");
+    skinCase.expect(supported == 1 ? kOk : kInvalid, kOk, "R16G16B16A16_UINT indices are supported");
+
+    std::vector<remixapi_HardcodedVertex> sv;
+    std::vector<uint32_t> si;
+    cube(sv, si);
+    const uint32_t vertexCount = uint32_t(sv.size());
+    const uint32_t indexCount = uint32_t(si.size());
+    const auto top = [&](uint32_t v) { return sv[v].position[1] > 0.f; };
+
+    // 1: two bones per vertex. The top's indices are (1, 0) with weights (0.75, 0.25), the bottom's (0, 1) with (1, 0).
+    {
+      std::vector<float> weights;
+      std::vector<uint32_t> bones;
+      for (uint32_t v = 0; v < vertexCount; ++v) {
+        weights.push_back(top(v) ? 0.75f : 1.f);
+        weights.push_back(top(v) ? 0.25f : 0.f);
+        bones.push_back(top(v) ? 1u : 0u);
+        bones.push_back(top(v) ? 0u : 1u);
+      }
+      remixapi_MeshInfoSurfaceTriangles s {};
+      s.vertices_values = sv.data(); s.vertices_count = sv.size();
+      s.indices_values = si.data(); s.indices_count = si.size();
+      s.material = cubeMat;
+      s.skinning_hasvalue = 1;
+      s.skinning_value.bonesPerVertex = 2;
+      s.skinning_value.blendWeights_values = weights.data();
+      s.skinning_value.blendWeights_count = uint32_t(weights.size());
+      s.skinning_value.blendIndices_values = bones.data();
+      s.skinning_value.blendIndices_count = uint32_t(bones.size());
+      remixapi_MeshInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+      mi.hash = 0x8000000000000060ull;
+      mi.surfaces_values = &s;
+      mi.surfaces_count = 1;
+      check(g_remix.CreateMesh(&mi, &skinReference), "CreateMesh mesh-skin reference");
+    }
+
+    constexpr remixapi_BufferId kSkinIndices = 0x5C11;
+    skinCase.expect(g_remix.CreateBufferFromData(si.data(), sizeof(uint32_t) * indexCount, kSkinIndices, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                    kOk, "CreateBufferFromData skin indices");
+    remixapi_SubmeshDesc whole {};
+    whole.indexCount = indexCount;
+    whole.vertexCount = vertexCount;
+    whole.material = reinterpret_cast<uint64_t>(cubeMat);
+    // The bounds hold every pose: bone 1 turns the top by up to 0.4 radians and shifts it by up to 0.3.
+    whole.boundsMin = { -1.f, -0.5f, -1.f };
+    whole.boundsMax = { 1.f, 0.5f, 1.f };
+    const auto skinDesc = [&](uint64_t hash, const remixapi_VertexStream* streams, uint32_t streamCount,
+                              const remixapi_VertexAttribute* attributes, uint32_t attributeCount, remixapi_MeshDescInfo& desc) {
+      desc = {};
+      desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+      desc.hash = hash;
+      desc.streams_values = streams;
+      desc.streams_count = streamCount;
+      desc.attributes_values = attributes;
+      desc.attributes_count = attributeCount;
+      desc.indices.range.buffer = kSkinIndices;
+      desc.indices.indexType = 1;
+      desc.indices.topology = 3;
+      desc.submeshes_values = &whole;
+      desc.submeshes_count = 1;
+    };
+
+    // 2: the CreateMesh vertex in stream 0, and { float w[2]; uint8_t i[4]; } in stream 1.
+    constexpr remixapi_BufferId kSkinFloatVertices = 0x5C21;
+    constexpr remixapi_BufferId kSkinFloatBlend = 0x5C22;
+    struct FloatBlend {
+      float   weights[2];
+      uint8_t indices[4];
+    };
+    static_assert(sizeof(FloatBlend) == 12);
+    std::vector<FloatBlend> floatBlend(vertexCount);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      floatBlend[v] = FloatBlend { { top(v) ? 0.75f : 1.f, top(v) ? 0.25f : 0.f },
+                                   { uint8_t(top(v) ? 1 : 0), uint8_t(top(v) ? 0 : 1), 0, 0 } };
+    }
+    skinCase.expect(g_remix.CreateBufferFromData(sv.data(), sizeof(remixapi_HardcodedVertex) * vertexCount, kSkinFloatVertices, 0),
+                    kOk, "CreateBufferFromData skin float vertices");
+    skinCase.expect(g_remix.CreateBufferFromData(floatBlend.data(), sizeof(FloatBlend) * vertexCount, kSkinFloatBlend, 0),
+                    kOk, "CreateBufferFromData skin float blend");
+    remixapi_VertexStream floatStreams[2] {};
+    floatStreams[0].range.buffer = kSkinFloatVertices;
+    floatStreams[0].stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+    floatStreams[1].range.buffer = kSkinFloatBlend;
+    floatStreams[1].stride = uint32_t(sizeof(FloatBlend));
+    remixapi_VertexAttribute floatAttributes[6] {};
+    floatAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    floatAttributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+    floatAttributes[0].format = 106;
+    floatAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    floatAttributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+    floatAttributes[1].format = 106;
+    floatAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    floatAttributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+    floatAttributes[2].format = 103;
+    floatAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    floatAttributes[3].offset = uint32_t(offsetof(remixapi_HardcodedVertex, color));
+    floatAttributes[3].format = 44;
+    floatAttributes[4].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    floatAttributes[4].stream = 1;
+    floatAttributes[4].offset = uint32_t(offsetof(FloatBlend, weights));
+    floatAttributes[4].format = 103;  // R32G32_SFLOAT: two bones, the second weight implied by the runtime
+    floatAttributes[5].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES;
+    floatAttributes[5].stream = 1;
+    floatAttributes[5].offset = uint32_t(offsetof(FloatBlend, indices));
+    floatAttributes[5].format = 41;   // R8G8B8A8_UINT
+    remixapi_MeshDescInfo desc;
+    skinDesc(0x8000000000000061ull, floatStreams, 2, floatAttributes, 6, desc);
+    skinCase.expect(g_remix.CreateMeshFromBuffers(&desc, &skinMeshes[1]), kOk, "CreateMeshFromBuffers skin float layout");
+
+    // The rejections, each on a new hash, all against layout 2.
+    {
+      remixapi_VertexAttribute bad[6];
+      const auto reject = [&](uint64_t hash, uint32_t count, const char* what) {
+        remixapi_MeshDescInfo d;
+        skinDesc(hash, floatStreams, 2, bad, count, d);
+        remixapi_MeshHandle ignored = nullptr;
+        skinCase.expect(g_remix.CreateMeshFromBuffers(&d, &ignored), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, what);
+      };
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4].format = 37;  // R8G8B8A8_UNORM: four weights, five bones with the implied one
+      bad[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+      reject(0x8000000000000068ull, 6, "CreateMeshFromBuffers five bones");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4] = bad[5];
+      reject(0x8000000000000069ull, 5, "CreateMeshFromBuffers indices without weights");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[1] = bad[5];
+      reject(0x800000000000006Aull, 5, "CreateMeshFromBuffers skinning without normals");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4].scale[0] = 2.f;
+      reject(0x800000000000006Bull, 6, "CreateMeshFromBuffers scaled weights");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[0].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+      reject(0x800000000000006Cull, 6, "CreateMeshFromBuffers implied weight on positions");
+      std::copy(floatAttributes, floatAttributes + 6, bad);
+      bad[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;  // three bones
+      bad[5].format = 20;  // R8G8_UINT: two indices
+      reject(0x800000000000006Dull, 6, "CreateMeshFromBuffers too few indices");
+    }
+
+    // 3: the whole vertex in 32 bytes of one buffer.
+    struct CompactSkinVertex {
+      uint16_t position[4];
+      int8_t   normal[4];
+      uint16_t texcoord[2];
+      uint8_t  color[4];
+      uint16_t weights[2];
+      uint16_t indices[4];
+    };
+    static_assert(sizeof(CompactSkinVertex) == 32);
+    std::vector<CompactSkinVertex> compact(vertexCount);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      CompactSkinVertex& c = compact[v];
+      c = {};
+      for (int k = 0; k < 3; ++k) {
+        c.position[k] = toHalf(sv[v].position[k]);
+        c.normal[k] = int8_t(std::lround(sv[v].normal[k] * 127.f));
+      }
+      c.position[3] = toHalf(1.f);
+      c.texcoord[0] = uint16_t(std::lround(sv[v].texcoord[0] * 65535.f));
+      c.texcoord[1] = uint16_t(std::lround(sv[v].texcoord[1] * 65535.f));
+      // remixapi_HardcodedVertex::color is B8G8R8A8, read back with the BGRA swizzle.
+      std::memcpy(c.color, &sv[v].color, 4);
+      c.weights[0] = toHalf(top(v) ? 0.75f : 1.f);
+      c.weights[1] = toHalf(top(v) ? 0.25f : 0.f);
+      c.indices[0] = uint16_t(top(v) ? 1 : 0);
+      c.indices[1] = uint16_t(top(v) ? 0 : 1);
+    }
+    constexpr remixapi_BufferId kSkinCompact = 0x5C31;
+    skinCase.expect(g_remix.CreateBufferFromData(compact.data(), sizeof(CompactSkinVertex) * vertexCount, kSkinCompact, 0),
+                    kOk, "CreateBufferFromData skin compact");
+    remixapi_VertexStream compactStream {};
+    compactStream.range.buffer = kSkinCompact;
+    compactStream.stride = uint32_t(sizeof(CompactSkinVertex));
+    remixapi_VertexAttribute compactAttributes[6] {};
+    compactAttributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+    compactAttributes[0].offset = uint32_t(offsetof(CompactSkinVertex, position));
+    compactAttributes[0].format = 97;  // R16G16B16A16_SFLOAT
+    compactAttributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+    compactAttributes[1].offset = uint32_t(offsetof(CompactSkinVertex, normal));
+    compactAttributes[1].format = 38;  // R8G8B8A8_SNORM
+    compactAttributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+    compactAttributes[2].offset = uint32_t(offsetof(CompactSkinVertex, texcoord));
+    compactAttributes[2].format = 77;  // R16G16_UNORM
+    compactAttributes[3].semantic = REMIXAPI_VERTEX_SEMANTIC_COLOR0;
+    compactAttributes[3].offset = uint32_t(offsetof(CompactSkinVertex, color));
+    compactAttributes[3].format = 37;  // R8G8B8A8_UNORM
+    compactAttributes[3].decode = REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA;
+    compactAttributes[4].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_WEIGHTS;
+    compactAttributes[4].offset = uint32_t(offsetof(CompactSkinVertex, weights));
+    compactAttributes[4].format = 83;  // R16G16_SFLOAT, three bones with the implied one
+    compactAttributes[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+    compactAttributes[5].semantic = REMIXAPI_VERTEX_SEMANTIC_BLEND_INDICES;
+    compactAttributes[5].offset = uint32_t(offsetof(CompactSkinVertex, indices));
+    compactAttributes[5].format = 95;  // R16G16B16A16_UINT
+    skinDesc(0x8000000000000062ull, &compactStream, 1, compactAttributes, 6, desc);
+    skinCase.expect(g_remix.CreateMeshFromBuffers(&desc, &skinMeshes[2]), kOk, "CreateMeshFromBuffers skin compact layout");
+
+    // 4: the CreateMesh vertex, and { float weight; uint8_t indices[4] in B, G, R, A order; } in stream 1.
+    struct D3D9Blend {
+      float   weight;
+      uint8_t indices[4];
+    };
+    static_assert(sizeof(D3D9Blend) == 8);
+    std::vector<D3D9Blend> d3d9Blend(vertexCount);
+    for (uint32_t v = 0; v < vertexCount; ++v) {
+      const uint8_t i0 = uint8_t(top(v) ? 1 : 0);
+      const uint8_t i1 = uint8_t(top(v) ? 0 : 1);
+      d3d9Blend[v] = D3D9Blend { top(v) ? 0.75f : 1.f, { 0, i1, i0, 0 } };
+    }
+    constexpr remixapi_BufferId kSkinD3D9Blend = 0x5C41;
+    skinCase.expect(g_remix.CreateBufferFromData(d3d9Blend.data(), sizeof(D3D9Blend) * vertexCount, kSkinD3D9Blend, 0),
+                    kOk, "CreateBufferFromData skin D3D9 blend");
+    remixapi_VertexStream d3d9Streams[2] = { floatStreams[0], floatStreams[1] };
+    d3d9Streams[1].range.buffer = kSkinD3D9Blend;
+    d3d9Streams[1].stride = uint32_t(sizeof(D3D9Blend));
+    remixapi_VertexAttribute d3d9Attributes[6];
+    std::copy(floatAttributes, floatAttributes + 6, d3d9Attributes);
+    d3d9Attributes[4].offset = uint32_t(offsetof(D3D9Blend, weight));
+    d3d9Attributes[4].format = 100;  // R32_SFLOAT
+    d3d9Attributes[4].decode = REMIXAPI_VERTEX_DECODE_IMPLIED_LAST_WEIGHT;
+    d3d9Attributes[5].offset = uint32_t(offsetof(D3D9Blend, indices));
+    d3d9Attributes[5].format = 41;
+    d3d9Attributes[5].decode = REMIXAPI_VERTEX_DECODE_SWIZZLE_BGRA;
+    skinDesc(0x8000000000000063ull, d3d9Streams, 2, d3d9Attributes, 6, desc);
+    skinCase.expect(g_remix.CreateMeshFromBuffers(&desc, &skinMeshes[3]), kOk, "CreateMeshFromBuffers skin D3D9 layout");
+
+    // The meshes keep their copies.
+    for (remixapi_BufferId id : { kSkinIndices, kSkinFloatVertices, kSkinFloatBlend, kSkinCompact, kSkinD3D9Blend }) {
+      skinCase.expect(g_remix.ReleaseBuffer(id), kOk, "ReleaseBuffer skin");
+    }
+
+    remixapi_InstanceInfo ri {};
+    ri.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ri.mesh = meshSkinReference || !skinMeshes[3] ? skinReference : skinMeshes[3];
+    ri.transform = translate(3.f, 0.5f, -6.5f);
+    check(createRetained(&ri, &skinRetained), "CreateRetainedInstance mesh-skin");
+  }
+  // Bone 1 of the pose at t: a turn of angle radians about y and a shift of shift in x.
+  const auto skinBone = [](int t) {
+    const float angle = 0.4f * std::sin(0.05f * float(t));
+    const float shift = 0.3f * std::sin(0.03f * float(t));
+    remixapi_Transform bone {};
+    bone.matrix[0][0] = std::cos(angle);  bone.matrix[0][2] = std::sin(angle); bone.matrix[0][3] = shift;
+    bone.matrix[1][1] = 1.f;
+    bone.matrix[2][0] = -std::sin(angle); bone.matrix[2][2] = std::cos(angle);
+    return bone;
+  };
+  // Each frame, before DrawRetainedInstances: three skinned draws and the retained instance's new pose.
+  bool skinRejectionsSent = false;
+  const auto meshSkinFrame = [&](int t) {
+    if (!meshSkin) {
+      return;
+    }
+    const remixapi_Transform bones[2] = { translate(0.f, 0.f, 0.f), skinBone(t) };
+    remixapi_InstanceInfoBoneTransformsEXT transforms {};
+    transforms.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT;
+    transforms.boneTransforms_values = bones;
+    transforms.boneTransforms_count = 2;
+
+    // The same bones in the three engine layouts.
+    float rowVector4x3[2][12] = {};
+    float columnMajor4x4[2][20] = {};  // 16 floats and 16 bytes of padding per bone
+    for (int b = 0; b < 2; ++b) {
+      for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+          rowVector4x3[b][c * 3 + r] = bones[b].matrix[r][c];
+          columnMajor4x4[b][c * 4 + r] = bones[b].matrix[r][c];
+        }
+      }
+      columnMajor4x4[b][15] = 1.f;
+    }
+    remixapi_InstanceInfoBonePaletteEXT palettes[3] {};
+    for (remixapi_InstanceInfoBonePaletteEXT& p : palettes) {
+      p.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT;
+      p.boneCount = 2;
+    }
+    palettes[0].data = bones;
+    palettes[0].stride = uint32_t(sizeof(remixapi_Transform));
+    palettes[0].layout = REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4;
+    palettes[1].data = rowVector4x3;
+    palettes[1].stride = uint32_t(sizeof(rowVector4x3[0]));
+    palettes[1].layout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X3;
+    palettes[2].data = columnMajor4x4;
+    palettes[2].stride = uint32_t(sizeof(columnMajor4x4[0]));
+    palettes[2].layout = REMIXAPI_MATRIX_LAYOUT_COLUMN_MAJOR_4X4;
+
+    for (int k = 0; k < 3; ++k) {
+      const bool reference = meshSkinReference || !skinMeshes[k];
+      remixapi_InstanceInfo si {};
+      si.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      si.pNext = reference ? static_cast<void*>(&transforms) : static_cast<void*>(&palettes[k == 0 ? 0 : k - 1]);
+      si.mesh = reference ? skinReference : skinMeshes[k];
+      si.transform = translate(-3.f + 2.f * float(k), 0.5f, -6.5f);
+      check(g_remix.DrawInstance(&si), "DrawInstance mesh-skin");
+    }
+    if (skinRetained != 0) {
+      const bool reference = meshSkinReference || !skinMeshes[3];
+      remixapi_InstanceInfo ri {};
+      ri.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      ri.pNext = reference ? static_cast<void*>(&transforms) : static_cast<void*>(&palettes[2]);
+      ri.mesh = reference ? skinReference : skinMeshes[3];
+      ri.transform = translate(3.f, 0.5f, -6.5f);
+      check(updateRetained(skinRetained, &ri), "UpdateRetainedInstance mesh-skin");
+    }
+
+    // A bad layout and a short stride, once.
+    if (!skinRejectionsSent) {
+      skinRejectionsSent = true;
+      remixapi_InstanceInfoBonePaletteEXT bad = palettes[0];
+      remixapi_InstanceInfo bi {};
+      bi.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+      bi.pNext = &bad;
+      bi.mesh = skinMeshes[1] ? skinMeshes[1] : skinReference;
+      bi.transform = translate(0.f, -20.f, 0.f);
+      bad.layout = 7;
+      skinCase.expect(g_remix.DrawInstance(&bi), kInvalid, "DrawInstance unknown bone layout");
+      bad.layout = REMIXAPI_MATRIX_LAYOUT_TRANSFORM_3X4;
+      bad.stride = 40;
+      skinCase.expect(g_remix.DrawInstance(&bi), kInvalid, "DrawInstance short bone stride");
+    }
+  };
+
+  // --instance-ids (docs/frontend-conformance.md, the instance-ids row). Six cubes in a row at z = 7, described by id
+  // with remixapi_ObjectIdentityEXT. Each has one kind of change, sent with UpdateInstances:
+  // 0. its transform every frame, 1. its visibility every 20 frames, 2. its material every 30 frames, 3. its texture
+  // transform every frame, 4. its categories every 50 frames, and
+  // 5. its identity: a new generation with REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY at frame 100, a new generation
+  //    without it at frame 200, and a destroy and a describe of the id in one frame at frame 300.
+  // It also sends the case's rejections and prints "instance-ids: N calls, M unexpected results".
+  // --instance-ids-reference makes every change by describing the instance again in full, without identities, and with
+  // a destroy and a describe where the new generation does not inherit. The two runs' screenshots must match, and so
+  // must the "instances made" counts of their [SceneRetained] lines (printed every 600 frames).
+  CaseCalls idsCase { "instance-ids" };
+  constexpr uint64_t kIdBase = 0x5000;
+  constexpr int kIdCount = 6;
+  struct IdState {
+    remixapi_InstanceDescInfo desc {};
+    remixapi_ObjectIdentityEXT identity {};
+    remixapi_InstanceInfoMaterialOverrideEXT material {};
+  };
+  IdState idStates[kIdCount];
+  uint32_t idGeneration = 1;
+  uint32_t idIdentityFlags = 0;
+  const auto toDescTransform = [](const remixapi_Transform& t, float* out) {
+    std::memset(out, 0, 16 * sizeof(float));
+    std::memcpy(out, &t.matrix[0][0], sizeof(t.matrix));
+  };
+  const auto idHidden = [](int t) { return (t / 20) % 2 == 1; };
+  const auto idMaterial = [&](int t) { return (t / 30) % 2 == 1 ? blueMat : nullptr; };
+  const auto idCategories = [](int t) {
+    return (t / 50) % 2 == 1 ? remixapi_InstanceCategoryFlags(REMIXAPI_INSTANCE_CATEGORY_BIT_IGNORE_ANTI_CULLING) : 0u;
+  };
+  const auto idTextureTransform = [](int t, float* out) {
+    const float row[6] = { 1.f, 0.f, 0.01f * float(t), 0.f, 1.f, 0.f };
+    std::memcpy(out, row, sizeof(row));
+  };
+  const auto idObjectTransform = [](int k, int t) {
+    const float y = k == 0 ? 0.5f + 0.3f * std::sin(0.1f * float(t)) : 0.5f;
+    return translate(-5.f + 2.f * float(k), y, 7.f, 0.8f);
+  };
+  // Fills cube k's whole description as it is at t. The reference run never chains an identity.
+  const auto fillIdDesc = [&](int k, int t) -> remixapi_InstanceDescInfo& {
+    IdState& s = idStates[k];
+    s.material = {};
+    s.material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+    s.material.material = k == 2 ? idMaterial(t) : nullptr;
+    s.identity = {};
+    s.identity.sType = REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT;
+    s.identity.pNext = k == 2 ? &s.material : nullptr;
+    s.identity.bodySize = uint32_t(sizeof(remixapi_ObjectIdentityEXT) - offsetof(remixapi_ObjectIdentityEXT, bodySize));
+    s.identity.revision = 1;
+    s.identity.engineObject = 0xE000 + uint64_t(k);
+    s.identity.generation = k == 5 ? idGeneration : 1;
+    s.identity.flags = k == 5 ? idIdentityFlags : 0;
+    s.desc = {};
+    s.desc.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    if (instanceIdsReference) {
+      s.desc.pNext = k == 2 ? &s.material : nullptr;
+    } else {
+      s.desc.pNext = &s.identity;
+    }
+    s.desc.id = kIdBase + uint64_t(k);
+    s.desc.flags = k == 1 && idHidden(t) ? REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN : 0u;
+    s.desc.categoryFlags = k == 4 ? idCategories(t) : 0u;
+    s.desc.mesh = cubeMesh;
+    toDescTransform(idObjectTransform(k, t), s.desc.transform);
+    if (k == 3) {
+      idTextureTransform(t, s.desc.textureTransform);
+    }
+    return s.desc;
+  };
+  if (instanceIds) {
+    if (!g_remix.DescribeInstances || !g_remix.UpdateInstances || !g_remix.DestroyInstances || !g_remix.SetSceneConventions) {
+      std::printf("FAILED: the runtime has no 1.4 instance slots\n");
+      return 1;
+    }
+    remixapi_InstanceDescInfo descs[kIdCount];
+    for (int k = 0; k < kIdCount; ++k) {
+      descs[k] = fillIdDesc(k, 0);
+    }
+    idsCase.expect(g_remix.DescribeInstances(descs, kIdCount), kOk, "DescribeInstances instance-ids");
+
+    // Rejections. A call with one bad description describes none of them.
+    remixapi_InstanceDescInfo bad[2] = { fillIdDesc(0, 0), fillIdDesc(0, 0) };
+    bad[0].id = kIdBase + 0x100;
+    bad[1].id = 0;
+    idsCase.expect(g_remix.DescribeInstances(bad, 2), kInvalid, "DescribeInstances id 0");
+    remixapi_InstanceUpdate probe {};
+    probe.id = kIdBase + 0x100;
+    probe.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+    probe.visible = 1;
+    idsCase.expect(g_remix.UpdateInstances(&probe, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT,
+                   "UpdateInstances of an id a rejected call named");
+    bad[1] = bad[0];
+    bad[1].flags = 0x4;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances reserved flag");
+    bad[1] = bad[0];
+    bad[1].transform[3] = std::nanf("");
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances NaN transform");
+    remixapi_AssetKeyEXT notRead {};
+    notRead.sType = REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT;
+    bad[1] = bad[0];
+    bad[1].pNext = &notRead;
+    bad[1].flags = REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT, "DescribeInstances strict chain");
+    remixapi_ObjectIdentityEXT badIdentity = idStates[0].identity;
+    badIdentity.pNext = nullptr;
+    badIdentity.flags = 0x2;
+    bad[1] = bad[0];
+    bad[1].pNext = &badIdentity;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances reserved identity flag");
+    badIdentity.flags = 0;
+    badIdentity.bodySize = 8;
+    idsCase.expect(g_remix.DescribeInstances(&bad[1], 1), kInvalid, "DescribeInstances short identity body");
+    remixapi_InstanceUpdate badUpdate {};
+    badUpdate.id = 0xDEAD;
+    badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "UpdateInstances unknown id");
+    badUpdate.id = kIdBase;
+    badUpdate.flags = 0x80;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances reserved flag");
+    badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
+    idsCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances stream of an instance without one");
+    const uint64_t unknownId = 0xDEAD;
+    idsCase.expect(g_remix.DestroyInstances(&unknownId, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "DestroyInstances unknown id");
+    remixapi_SceneConventionsInfo late {};
+    late.sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+    idsCase.expect(g_remix.SetSceneConventions(&late), REMIXAPI_ERROR_CODE_ALREADY_EXISTS, "SetSceneConventions after instances");
+  }
+  // Each frame, before DrawRetainedInstances.
+  const auto instanceIdsFrame = [&](int frame, int t) {
+    if (!instanceIds) {
+      return;
+    }
+    if (!instanceIdsReference) {
+      std::vector<remixapi_InstanceUpdate> updates;
+      remixapi_InstanceUpdate u {};
+      u.id = kIdBase;
+      u.flags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM;
+      toDescTransform(idObjectTransform(0, t), u.transform);
+      updates.push_back(u);
+      if (t % 20 == 0) {
+        u = {};
+        u.id = kIdBase + 1;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_VISIBILITY;
+        u.visible = idHidden(t) ? 0u : 1u;
+        updates.push_back(u);
+      }
+      if (t % 30 == 0) {
+        u = {};
+        u.id = kIdBase + 2;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_MATERIAL;
+        u.material = reinterpret_cast<uint64_t>(idMaterial(t));
+        updates.push_back(u);
+      }
+      u = {};
+      u.id = kIdBase + 3;
+      u.flags = REMIXAPI_INSTANCE_UPDATE_TEXTURE_TRANSFORM;
+      idTextureTransform(t, u.textureTransform);
+      updates.push_back(u);
+      if (t % 50 == 0) {
+        u = {};
+        u.id = kIdBase + 4;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_CATEGORIES;
+        u.categoryFlags = idCategories(t);
+        updates.push_back(u);
+      }
+      check(g_remix.UpdateInstances(updates.data(), uint32_t(updates.size())), "UpdateInstances instance-ids");
+    } else {
+      std::vector<remixapi_InstanceDescInfo> descs;
+      descs.push_back(fillIdDesc(0, t));
+      if (t % 20 == 0) {
+        descs.push_back(fillIdDesc(1, t));
+      }
+      if (t % 30 == 0) {
+        descs.push_back(fillIdDesc(2, t));
+      }
+      descs.push_back(fillIdDesc(3, t));
+      if (t % 50 == 0) {
+        descs.push_back(fillIdDesc(4, t));
+      }
+      check(g_remix.DescribeInstances(descs.data(), uint32_t(descs.size())), "DescribeInstances instance-ids reference");
+    }
+
+    // Cube 5's identity changes. fillIdDesc copies its identity into the chain, so the descriptions are made after it.
+    const uint64_t lastId = kIdBase + 5;
+    if (frame == 100) {
+      idGeneration = 2;
+      idIdentityFlags = REMIXAPI_OBJECT_IDENTITY_FLAG_INHERIT_HISTORY;
+      idsCase.expect(g_remix.DescribeInstances(&fillIdDesc(5, t), 1), kOk, "DescribeInstances generation that inherits");
+    } else if (frame == 200) {
+      idGeneration = 3;
+      idIdentityFlags = 0;
+      if (instanceIdsReference) {
+        idsCase.expect(g_remix.DestroyInstances(&lastId, 1), kOk, "DestroyInstances for a new object");
+      }
+      idsCase.expect(g_remix.DescribeInstances(&fillIdDesc(5, t), 1), kOk, "DescribeInstances generation that starts over");
+    } else if (frame == 300) {
+      idGeneration = 4;
+      idsCase.expect(g_remix.DestroyInstances(&lastId, 1), kOk, "DestroyInstances before a describe in the same frame");
+      idsCase.expect(g_remix.DescribeInstances(&fillIdDesc(5, t), 1), kOk, "DescribeInstances after a destroy in the same frame");
+    }
+  };
+
+  // --conventions (docs/frontend-conformance.md, the conventions row). Three cubes in a row at z = -3, made in a
+  // Z-up, left-handed, centimeter world with D3D-style row-vector matrices, texture coordinates from the bottom left and
+  // counter-clockwise front faces, on a runtime set to meters (rtx.sceneScale 0.01). At frame 5, once the option has
+  // taken effect, SetSceneConventions declares that, and a buffer mesh and three instances by id follow. The third one
+  // turns each frame with UpdateInstances. --conventions-reference declares nothing: the host converts the texture
+  // coordinates and the transforms on the CPU and draws the same cubes as CreateRetainedInstance instances of a
+  // FRONT_FACE_CCW buffer mesh. The two runs' screenshots must match. It prints
+  // "conventions: N calls, M unexpected results". It runs without the other v-next cases, whose content the
+  // conventions would change.
+  CaseCalls convCase { "conventions" };
+  constexpr int kConventionsFrame = 5;
+  constexpr uint64_t kConvBase = 0x5200;
+  constexpr remixapi_BufferId kConvVertices = 0x5280, kConvIndices = 0x5281;
+  remixapi_MeshHandle convMesh = nullptr;
+  uint64_t convRetained[3] = {};
+  // An engine transform: a turn about the engine's up axis (Z) and a translation, in centimeters, as a 4x4 matrix
+  // for column vectors (m[row][column]).
+  struct Mat4 {
+    float m[4][4];
+  };
+  const auto convEngineTransform = [](int k, int t) {
+    const float angle = 0.3f * float(k) + (k == 2 ? 0.02f * float(t) : 0.f);
+    Mat4 e {};
+    e.m[0][0] = std::cos(angle); e.m[0][1] = -std::sin(angle);
+    e.m[1][0] = std::sin(angle); e.m[1][1] = std::cos(angle);
+    e.m[2][2] = 1.f;
+    e.m[3][3] = 1.f;
+    // The runtime's (x, 0.5, -3) in meters is the engine's (100 x, -300, 50) in centimeters.
+    e.m[0][3] = 100.f * (-1.5f + 1.5f * float(k));
+    e.m[1][3] = -300.f;
+    e.m[2][3] = 50.f;
+    return e;
+  };
+  // The engine transform in the declared layout, ROW_VECTOR_4X4: row c of the D3D matrix is column c of e.
+  const auto convRowVector = [](const Mat4& e, float* out) {
+    for (int c = 0; c < 4; ++c) {
+      for (int r = 0; r < 4; ++r) {
+        out[c * 4 + r] = e.m[r][c];
+      }
+    }
+  };
+  // The reference's CPU conversion into the runtime's Y-up, right-handed meters: swap Y and Z and scale by 1/100, the
+  // matrix SetSceneConventions builds, applied as a full product.
+  const auto convRuntimeTransform = [](const Mat4& e) {
+    Mat4 c {};
+    c.m[0][0] = 0.01f;
+    c.m[1][2] = 0.01f;
+    c.m[2][1] = 0.01f;
+    c.m[3][3] = 1.f;
+    remixapi_Transform out {};
+    for (int r = 0; r < 3; ++r) {
+      for (int col = 0; col < 4; ++col) {
+        float value = 0.f;
+        for (int k = 0; k < 4; ++k) {
+          value += c.m[r][k] * e.m[k][col];
+        }
+        out.matrix[r][col] = value;
+      }
+    }
+    return out;
+  };
+  const auto convDesc = [&](int k, int t) {
+    remixapi_InstanceDescInfo d {};
+    d.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    d.id = kConvBase + uint64_t(k);
+    d.mesh = convMesh;
+    convRowVector(convEngineTransform(k, t), d.transform);
+    return d;
+  };
+  if (conventions) {
+    if (!g_remix.SetSceneConventions || !g_remix.DescribeInstances || !g_remix.CreateMeshFromBuffers) {
+      std::printf("FAILED: the runtime has no 1.4 convention slots\n");
+      return 1;
+    }
+    g_remix.SetConfigVariable("rtx.sceneScale", "0.01");
+  }
+  const auto conventionsFrame = [&](int frame, int t) {
+    if (!conventions) {
+      return;
+    }
+    if (frame == kConventionsFrame) {
+      if (!conventionsReference) {
+        remixapi_SceneConventionsInfo info {};
+        info.sType = REMIXAPI_STRUCT_TYPE_SCENE_CONVENTIONS_INFO;
+        info.flags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD | REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW;
+        info.matrixLayout = REMIXAPI_MATRIX_LAYOUT_ROW_VECTOR_4X4;
+        info.uvOrigin = REMIXAPI_UV_ORIGIN_BOTTOM_LEFT;
+        info.zUp = 1;
+        info.leftHanded = 1;
+        info.unitsPerMeter = 100.f;
+        convCase.expect(g_remix.SetSceneConventions(&info), kOk, "SetSceneConventions");
+        convCase.expect(g_remix.SetSceneConventions(&info), REMIXAPI_ERROR_CODE_ALREADY_EXISTS, "SetSceneConventions twice");
+      }
+      // The cube in engine terms: centimeters, v from the bottom, counter-clockwise front faces. The reference turns
+      // v back on the CPU.
+      std::vector<remixapi_HardcodedVertex> v;
+      std::vector<uint32_t> idx;
+      cube(v, idx);
+      for (remixapi_HardcodedVertex& vertex : v) {
+        for (float& p : vertex.position) {
+          p *= 100.f;
+        }
+        const float engineV = 1.f - vertex.texcoord[1];
+        vertex.texcoord[1] = conventionsReference ? 1.f - engineV : engineV;
+      }
+      for (size_t i = 0; i + 2 < idx.size(); i += 3) {
+        std::swap(idx[i + 1], idx[i + 2]);
+      }
+      convCase.expect(g_remix.CreateBufferFromData(v.data(), sizeof(remixapi_HardcodedVertex) * v.size(), kConvVertices,
+                                                   REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "CreateBufferFromData conventions vertices");
+      convCase.expect(g_remix.CreateBufferFromData(idx.data(), sizeof(uint32_t) * idx.size(), kConvIndices,
+                                                   REMIXAPI_BUFFER_FLAG_IMMUTABLE), kOk, "CreateBufferFromData conventions indices");
+      remixapi_VertexAttribute attributes[3] {};
+      attributes[0].semantic = REMIXAPI_VERTEX_SEMANTIC_POSITION;
+      attributes[0].offset = uint32_t(offsetof(remixapi_HardcodedVertex, position));
+      attributes[0].format = 106;  // R32G32B32_SFLOAT
+      attributes[1].semantic = REMIXAPI_VERTEX_SEMANTIC_NORMAL;
+      attributes[1].offset = uint32_t(offsetof(remixapi_HardcodedVertex, normal));
+      attributes[1].format = 106;
+      attributes[2].semantic = REMIXAPI_VERTEX_SEMANTIC_TEXCOORD0;
+      attributes[2].offset = uint32_t(offsetof(remixapi_HardcodedVertex, texcoord));
+      attributes[2].format = 103;  // R32G32_SFLOAT
+      remixapi_VertexStream stream {};
+      stream.range.buffer = kConvVertices;
+      stream.stride = uint32_t(sizeof(remixapi_HardcodedVertex));
+      remixapi_SubmeshDesc submesh {};
+      submesh.indexCount = uint32_t(idx.size());
+      submesh.vertexCount = uint32_t(v.size());
+      submesh.material = reinterpret_cast<uint64_t>(cubeMat);
+      submesh.boundsMin = { -50.f, -50.f, -50.f };
+      submesh.boundsMax = { 50.f, 50.f, 50.f };
+      remixapi_MeshDescInfo desc {};
+      desc.sType = REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO;
+      desc.flags = REMIXAPI_MESH_FLAG_FRONT_FACE_CCW | REMIXAPI_MESH_FLAG_FRONT_FACE_CW;
+      desc.hash = 0x8000000000000061ull;
+      desc.streams_values = &stream;
+      desc.streams_count = 1;
+      desc.attributes_values = attributes;
+      desc.attributes_count = 3;
+      desc.indices.range.buffer = kConvIndices;
+      desc.indices.indexType = 1;  // VK_INDEX_TYPE_UINT32
+      desc.indices.topology = 3;   // VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
+      desc.submeshes_values = &submesh;
+      desc.submeshes_count = 1;
+      convCase.expect(g_remix.CreateMeshFromBuffers(&desc, &convMesh), kInvalid, "CreateMeshFromBuffers both front faces");
+      desc.flags = conventionsReference ? REMIXAPI_MESH_FLAG_FRONT_FACE_CCW : 0u;
+      convCase.expect(g_remix.CreateMeshFromBuffers(&desc, &convMesh), kOk, "CreateMeshFromBuffers conventions");
+      convCase.expect(g_remix.ReleaseBuffer(kConvVertices), kOk, "ReleaseBuffer conventions vertices");
+      convCase.expect(g_remix.ReleaseBuffer(kConvIndices), kOk, "ReleaseBuffer conventions indices");
+      if (!convMesh) {
+        return;
+      }
+      if (!conventionsReference) {
+        remixapi_InstanceDescInfo descs[3] = { convDesc(0, t), convDesc(1, t), convDesc(2, t) };
+        convCase.expect(g_remix.DescribeInstances(descs, 3), kOk, "DescribeInstances conventions");
+      } else {
+        for (int k = 0; k < 3; ++k) {
+          remixapi_InstanceInfo ii {};
+          ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+          ii.mesh = convMesh;
+          ii.transform = convRuntimeTransform(convEngineTransform(k, t));
+          check(createRetained(&ii, &convRetained[k]), "CreateRetainedInstance conventions reference");
+        }
+      }
+    } else if (frame > kConventionsFrame && convMesh) {
+      if (!conventionsReference) {
+        remixapi_InstanceUpdate u {};
+        u.id = kConvBase + 2;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_TRANSFORM;
+        convRowVector(convEngineTransform(2, t), u.transform);
+        check(g_remix.UpdateInstances(&u, 1), "UpdateInstances conventions");
+      } else {
+        remixapi_RetainedInstanceUpdate u {};
+        u.handle = convRetained[2];
+        u.flags = REMIXAPI_RETAINED_UPDATE_TRANSFORM;
+        u.transform = convRuntimeTransform(convEngineTransform(2, t));
+        check(updateRetainedMany(&u, 1), "UpdateRetainedInstances conventions reference");
+      }
+    }
+  };
+
+  // --instance-streams (docs/frontend-conformance.md, the instance-streams row). Two grids of 16 small cubes at
+  // y = 2.4, each one instance by id with remixapi_InstanceStreamEXT: on the left a static grid from a CreateBufferFromData
+  // buffer in the POS_ROT_SCALE layout, on the right a turning grid in the MATRIX layout from a CreateHostBuffer buffer
+  // that the host rewrites each frame and reads again with UpdateInstances (REMIXAPI_INSTANCE_UPDATE_STREAM). It also
+  // sends the case's rejections and prints "instance-streams: N calls, M unexpected results".
+  // --instance-streams-reference draws the same 32 cubes as individual CreateRetainedInstance instances whose
+  // transforms the host makes on the CPU. The two runs' screenshots must match.
+  CaseCalls streamCase { "instance-streams" };
+  struct StreamElement {
+    float position[3];
+    float rotation[4];
+    float scale;
+  };
+  constexpr uint32_t kStreamCopies = 16;
+  constexpr uint32_t kMovingStride = 64;
+  constexpr uint32_t kMovingOffset = 16;
+  constexpr remixapi_BufferId kStreamStatic = 0x5300, kStreamMoving = 0x5301;
+  constexpr uint64_t kStreamIdStatic = 0x5310, kStreamIdMoving = 0x5311;
+  void* streamMapped = nullptr;
+  uint64_t streamRetained[2 * kStreamCopies] = {};
+  const auto staticElement = [](uint32_t i) {
+    StreamElement e {};
+    e.position[0] = 0.6f * float(i % 4) - 0.9f;
+    e.position[2] = 0.6f * float(i / 4) - 0.9f;
+    const float a = 0.3f * float(i);
+    e.rotation[1] = std::sin(0.5f * a);
+    e.rotation[3] = std::cos(0.5f * a);
+    e.scale = 0.25f;
+    return e;
+  };
+  // A copy of the moving grid, relative to its instance.
+  const auto movingElement = [](uint32_t i, int t) {
+    const float a = 0.02f * float(t) + 0.4f * float(i);
+    const float c = std::cos(a), s = std::sin(a);
+    remixapi_Transform m {};
+    m.matrix[0][0] = 0.25f * c;  m.matrix[0][2] = 0.25f * s;
+    m.matrix[1][1] = 0.25f;
+    m.matrix[2][0] = -0.25f * s; m.matrix[2][2] = 0.25f * c;
+    m.matrix[0][3] = 0.6f * float(i % 4) - 0.9f;
+    m.matrix[2][3] = 0.6f * float(i / 4) - 0.9f;
+    return m;
+  };
+  const float staticBase[3] = { -2.f, 2.4f, 0.f };
+  const float movingBase[3] = { 2.f, 2.4f, 0.f };
+  // The reference's world transform of a static copy: the quaternion turned into a matrix as the runtime does it, then
+  // scaled, then moved by the instance.
+  const auto staticWorld = [&](uint32_t i) {
+    const StreamElement e = staticElement(i);
+    const float x = e.rotation[0], y = e.rotation[1], z = e.rotation[2], w = e.rotation[3];
+    const float columns[3][3] = {
+      { 1.f - 2.f * (y * y + z * z), 2.f * (x * y + z * w), 2.f * (z * x - y * w) },
+      { 2.f * (x * y - z * w), 1.f - 2.f * (z * z + x * x), 2.f * (y * z + x * w) },
+      { 2.f * (z * x + y * w), 2.f * (y * z - x * w), 1.f - 2.f * (y * y + x * x) },
+    };
+    remixapi_Transform out {};
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c) {
+        out.matrix[r][c] = columns[c][r] * e.scale;
+      }
+      out.matrix[r][3] = staticBase[r] + e.position[r];
+    }
+    return out;
+  };
+  const auto movingWorld = [&](uint32_t i, int t) {
+    remixapi_Transform out = movingElement(i, t);
+    for (int r = 0; r < 3; ++r) {
+      out.matrix[r][3] += movingBase[r];
+    }
+    return out;
+  };
+  const auto writeMoving = [&](int t) {
+    uint8_t* bytes = static_cast<uint8_t*>(streamMapped);
+    for (uint32_t i = 0; i < kStreamCopies; ++i) {
+      const remixapi_Transform m = movingElement(i, t);
+      std::memcpy(bytes + i * kMovingStride + kMovingOffset, &m, sizeof(m));
+    }
+  };
+  if (instanceStreams) {
+    if (!g_remix.DescribeInstances || !g_remix.UpdateInstances || !g_remix.CreateHostBuffer || !g_remix.CreateBufferFromData) {
+      std::printf("FAILED: the runtime has no 1.4 instance slots\n");
+      return 1;
+    }
+    if (!instanceStreamsReference) {
+      StreamElement elements[kStreamCopies];
+      for (uint32_t i = 0; i < kStreamCopies; ++i) {
+        elements[i] = staticElement(i);
+      }
+      streamCase.expect(g_remix.CreateBufferFromData(elements, sizeof(elements), kStreamStatic, REMIXAPI_BUFFER_FLAG_IMMUTABLE),
+                        kOk, "CreateBufferFromData static stream");
+      streamCase.expect(g_remix.CreateHostBuffer(kStreamCopies * kMovingStride, kStreamMoving, 0, &streamMapped), kOk,
+                        "CreateHostBuffer moving stream");
+      if (!streamMapped) {
+        std::printf("FAILED: no memory for the moving stream\n");
+        return 1;
+      }
+      writeMoving(0);
+
+      remixapi_InstanceStreamEXT staticStream {};
+      staticStream.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT;
+      staticStream.bodySize = uint32_t(sizeof(remixapi_InstanceStreamEXT) - offsetof(remixapi_InstanceStreamEXT, bodySize));
+      staticStream.revision = 1;
+      staticStream.range.buffer = kStreamStatic;
+      staticStream.stride = uint32_t(sizeof(StreamElement));
+      staticStream.count = kStreamCopies;
+      staticStream.layout = REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE;
+      staticStream.positionOffset = uint32_t(offsetof(StreamElement, position));
+      staticStream.rotationOffset = uint32_t(offsetof(StreamElement, rotation));
+      staticStream.scaleOffset = uint32_t(offsetof(StreamElement, scale));
+      remixapi_InstanceStreamEXT movingStream = staticStream;
+      movingStream.range.buffer = kStreamMoving;
+      movingStream.stride = kMovingStride;
+      movingStream.layout = REMIXAPI_INSTANCE_STREAM_LAYOUT_MATRIX;
+      movingStream.matrixOffset = kMovingOffset;
+      movingStream.positionOffset = 0;
+      movingStream.rotationOffset = REMIXAPI_INSTANCE_STREAM_NO_FIELD;
+      movingStream.scaleOffset = REMIXAPI_INSTANCE_STREAM_NO_FIELD;
+
+      remixapi_InstanceDescInfo descs[2] {};
+      for (int g = 0; g < 2; ++g) {
+        const float* base = g == 0 ? staticBase : movingBase;
+        descs[g].sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+        descs[g].pNext = g == 0 ? &staticStream : &movingStream;
+        descs[g].id = g == 0 ? kStreamIdStatic : kStreamIdMoving;
+        descs[g].mesh = cubeMesh;
+        toDescTransform(translate(base[0], base[1], base[2]), descs[g].transform);
+      }
+      streamCase.expect(g_remix.DescribeInstances(descs, 2), kOk, "DescribeInstances streams");
+
+      // Rejections, each on a copy of the static description under an id that is never described.
+      remixapi_InstanceDescInfo bad = descs[0];
+      bad.id = kStreamIdStatic + 0x100;
+      remixapi_InstanceStreamEXT badStream = staticStream;
+      bad.pNext = &badStream;
+      badStream.range.buffer = 0xDEAD;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "stream of an unknown buffer");
+      badStream = staticStream;
+      badStream.count = 0;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream of no copies");
+      badStream = staticStream;
+      badStream.range.size = sizeof(StreamElement) * (kStreamCopies - 1);
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream past its range");
+      badStream = staticStream;
+      badStream.layout = 5;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), REMIXAPI_ERROR_CODE_UNSUPPORTED_FORMAT, "stream of an unknown layout");
+      badStream = movingStream;
+      badStream.matrixOffset = kMovingStride - 8;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream matrix past its element");
+      badStream = staticStream;
+      badStream.bodySize = 16;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream with a short body");
+      remixapi_Transform one = translate(0.f, 0.f, 0.f);
+      remixapi_InstanceInfoGpuInstancingEXT instancing {};
+      instancing.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT;
+      instancing.instanceTransforms_values = &one;
+      instancing.instanceTransforms_count = 1;
+      badStream = staticStream;
+      badStream.pNext = &instancing;
+      streamCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "stream and GPU instancing together");
+      remixapi_InstanceUpdate probe {};
+      probe.id = bad.id;
+      probe.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
+      streamCase.expect(g_remix.UpdateInstances(&probe, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT, "no rejected stream is described");
+      streamCase.expect(g_remix.ReleaseBuffer(kStreamStatic), kOk, "ReleaseBuffer static stream");
+      probe.id = kStreamIdStatic;
+      streamCase.expect(g_remix.UpdateInstances(&probe, 1), REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT,
+                        "stream read again from a released buffer");
+    } else {
+      for (uint32_t i = 0; i < kStreamCopies; ++i) {
+        remixapi_InstanceInfo ii {};
+        ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+        ii.mesh = cubeMesh;
+        ii.transform = staticWorld(i);
+        check(createRetained(&ii, &streamRetained[i]), "CreateRetainedInstance static stream reference");
+        ii.transform = movingWorld(i, 0);
+        check(createRetained(&ii, &streamRetained[kStreamCopies + i]), "CreateRetainedInstance moving stream reference");
+      }
+    }
+  }
+  // Each frame, before DrawRetainedInstances.
+  const auto instanceStreamsFrame = [&](int t) {
+    if (!instanceStreams) {
+      return;
+    }
+    if (!instanceStreamsReference) {
+      if (streamMapped) {
+        writeMoving(t);
+        remixapi_InstanceUpdate u {};
+        u.id = kStreamIdMoving;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_STREAM;
+        check(g_remix.UpdateInstances(&u, 1), "UpdateInstances moving stream");
+      }
+    } else {
+      remixapi_RetainedInstanceUpdate updates[kStreamCopies] {};
+      for (uint32_t i = 0; i < kStreamCopies; ++i) {
+        updates[i].handle = streamRetained[kStreamCopies + i];
+        updates[i].flags = REMIXAPI_RETAINED_UPDATE_TRANSFORM;
+        updates[i].transform = movingWorld(i, t);
+      }
+      check(updateRetainedMany(updates, kStreamCopies), "UpdateRetainedInstances moving stream reference");
+    }
+  };
+
+  // ---- Material descriptions (1.6): --material-mapping, --instance-tint and --bc-textures ----------------------------
+  // docs/frontend-conformance.md, the material-mapping, instance-tint and bc-textures rows. Each case draws its cubes as
+  // retained instances of meshes of their own, with materials that read the engine's data as it is, and its reference
+  // mode draws the same cubes with materials whose textures the host converted on the CPU into the layout the material
+  // reads. The two runs' screenshots must match.
+  const bool materialCases = materialMapping || instanceTint || bcTextures;
+  if (materialCases && (!g_remix.QueryStructSupport || !g_remix.QueryFormatSupport || !g_remix.DescribeInstances)) {
+    std::printf("FAILED: the runtime has no discovery or instance slots\n");
+    return 1;
+  }
+  // A size x size RGBA8 texture with a full mip chain, each mip made by texel(x, y, mipSize).
+  const auto rgbaMips = [](uint32_t size, uint32_t& mips, const auto& texel) {
+    std::vector<uint8_t> out;
+    mips = 0;
+    for (uint32_t s = size; s >= 1; s /= 2) {
+      for (uint32_t y = 0; y < s; ++y) {
+        for (uint32_t x = 0; x < s; ++x) {
+          const std::array<uint8_t, 4> c = texel(x, y, s);
+          out.insert(out.end(), c.begin(), c.end());
+        }
+      }
+      ++mips;
+      if (s == 1) {
+        break;
+      }
+    }
+    return out;
+  };
+  // Maps each RGBA8 texel of a texture through convert, as a host converting a texture on the CPU does.
+  const auto convertTexels = [](std::vector<uint8_t> pixels, const auto& convert) {
+    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+      convert(&pixels[i]);
+    }
+    return pixels;
+  };
+  const auto toByte = [](float value) {
+    return uint8_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
+  };
+  const auto srgbToLinear = [](float c) {
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+  };
+  const auto linearToSrgb = [](float c) {
+    c = std::clamp(c, 0.f, 1.f);
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
+  };
+  const auto luminance = [](const uint8_t* texel) {
+    return 0.2126f * float(texel[0]) / 255.f + 0.7152f * float(texel[1]) / 255.f + 0.0722f * float(texel[2]) / 255.f;
+  };
+  // vkFormat 0 uploads format as it is; otherwise remixapi_TextureInfoHostImportEXT names the VkFormat and encoding.
+  const auto createTexture = [&](uint64_t hash, uint32_t width, uint32_t height, uint32_t mips, const std::vector<uint8_t>& data,
+                                 remixapi_Format format, uint32_t vkFormat, uint32_t encoding, const char* what) {
+    remixapi_TextureInfoHostImportEXT hostImport {};
+    hostImport.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT;
+    hostImport.vkFormat = vkFormat;
+    hostImport.encoding = encoding;
+    remixapi_TextureInfo ti {};
+    ti.sType = REMIXAPI_STRUCT_TYPE_TEXTURE_INFO;
+    ti.pNext = (vkFormat != 0 || encoding != 0) ? &hostImport : nullptr;
+    ti.hash = hash;
+    ti.width = width; ti.height = height; ti.depth = 1; ti.mipLevels = mips;
+    ti.format = format;
+    ti.data = data.data();
+    ti.dataSize = data.size();
+    remixapi_TextureHandle h;
+    check(g_remix.CreateTexture(&ti, &h), what);
+  };
+  // An opaque material that names textures by hash (0 = none). alphaTest: opacity greater than 127 of 255.
+  struct MaterialTextures {
+    uint64_t albedo = 0;
+    uint64_t normal = 0;
+    uint64_t roughness = 0;
+    uint64_t metallic = 0;
+  };
+  const auto createMaterial = [&](uint64_t hash, const MaterialTextures& textures, bool alphaTest, void* chain,
+                                  remixapi_MaterialHandle& out) {
+    const std::wstring albedo = textures.albedo ? hashPath(textures.albedo) : std::wstring();
+    const std::wstring normal = textures.normal ? hashPath(textures.normal) : std::wstring();
+    const std::wstring roughness = textures.roughness ? hashPath(textures.roughness) : std::wstring();
+    const std::wstring metallic = textures.metallic ? hashPath(textures.metallic) : std::wstring();
+    remixapi_MaterialInfoOpaqueEXT opaque {};
+    opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+    opaque.pNext = chain;
+    opaque.albedoConstant = { 1, 1, 1 };
+    opaque.opacityConstant = 1;
+    opaque.alphaTestType = alphaTest ? 4 : 7;  // greater, or always
+    opaque.alphaReferenceValue = 127;
+    opaque.useDrawCallAlphaState = 0;
+    opaque.roughnessConstant = 0.5f;
+    opaque.metallicConstant = 0;
+    opaque.roughnessTexture = textures.roughness ? roughness.c_str() : nullptr;
+    opaque.metallicTexture = textures.metallic ? metallic.c_str() : nullptr;
+    opaque.enableDlssControlMask = 1;
+    opaque.dlssControlMaskIntensity = 1;
+    opaque.dlssControlMaskToneStrength = 1;
+    opaque.dlssControlMaskStructuralStrength = 1;
+    remixapi_MaterialInfo mi {};
+    mi.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+    mi.pNext = &opaque;
+    mi.hash = hash;
+    mi.albedoTexture = textures.albedo ? albedo.c_str() : nullptr;
+    mi.normalTexture = textures.normal ? normal.c_str() : nullptr;
+    mi.filterMode = 1;
+    mi.wrapModeU = 1;
+    mi.wrapModeV = 1;
+    return g_remix.CreateMaterial(&mi, &out);
+  };
+  // A cube mesh of its own with one material and one vertex color (D3DCOLOR, ARGB).
+  const auto createCubeMesh = [&](uint64_t hash, remixapi_MaterialHandle material, uint32_t color) {
+    std::vector<remixapi_HardcodedVertex> cv;
+    std::vector<uint32_t> ci;
+    cube(cv, ci);
+    for (remixapi_HardcodedVertex& v : cv) {
+      v.color = color;
+    }
+    remixapi_MeshInfoSurfaceTriangles s {};
+    s.vertices_values = cv.data(); s.vertices_count = cv.size();
+    s.indices_values = ci.data(); s.indices_count = ci.size();
+    s.material = material;
+    remixapi_MeshInfo mi {};
+    mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+    mi.hash = hash;
+    mi.surfaces_values = &s;
+    mi.surfaces_count = 1;
+    remixapi_MeshHandle mesh = nullptr;
+    check(g_remix.CreateMesh(&mi, &mesh), "CreateMesh material case cube");
+    return mesh;
+  };
+  const auto retainCube = [&](remixapi_MeshHandle mesh, float x, float y, float z, uint64_t& out) {
+    remixapi_InstanceInfo ii {};
+    ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ii.mesh = mesh;
+    ii.transform = translate(x, y, z, 0.8f);
+    check(createRetained(&ii, &out), "CreateRetainedInstance material case cube");
+  };
+  const auto slotOf = [](uint64_t texture, uint32_t channel, uint32_t flags, float scale, float bias) {
+    remixapi_TextureSlot slot {};
+    slot.texture = texture;
+    slot.channel = channel;
+    slot.flags = flags;
+    slot.scale = scale;
+    slot.bias = bias;
+    return slot;
+  };
+  const auto newMapping = []() {
+    remixapi_MaterialInfoMappingEXT mapping {};
+    mapping.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT;
+    mapping.bodySize = uint32_t(sizeof(mapping) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
+    mapping.revision = 1;
+    return mapping;
+  };
+  const auto newMappingAlbedo = []() {
+    remixapi_MaterialInfoMappingAlbedoEXT albedo {};
+    albedo.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT;
+    albedo.bodySize = uint32_t(sizeof(albedo) - offsetof(remixapi_MaterialInfoMappingAlbedoEXT, bodySize));
+    albedo.revision = 1;
+    return albedo;
+  };
+  // The engine's textures of the mapping and tint cases, 64 x 64 with mips: an albedo checker of a bright and a dark
+  // color, a packed map (gloss in G, metalness in B), a mask in R, and a normal map with X in A and Y in G.
+  constexpr uint64_t kMapAlbedo = 0x6100000000000001ull;
+  constexpr uint64_t kMapPacked = 0x6100000000000002ull;
+  constexpr uint64_t kMapMask = 0x6100000000000003ull;
+  constexpr uint64_t kMapNormal = 0x6100000000000004ull;
+  constexpr uint64_t kMapPalette = 0x6100000000000005ull;
+  const auto checkerOdd = [](uint32_t x, uint32_t y, uint32_t s) {
+    return (((x * 8) / std::max(1u, s)) + ((y * 8) / std::max(1u, s))) & 1;
+  };
+  uint32_t mapMips = 0;
+  const std::vector<uint8_t> mapAlbedo = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    return checkerOdd(x, y, s) ? std::array<uint8_t, 4> { 20, 40, 90, 255 } : std::array<uint8_t, 4> { 230, 200, 60, 255 };
+  });
+  const std::vector<uint8_t> mapPacked = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    const bool odd = checkerOdd(x, y, s);
+    return std::array<uint8_t, 4> { 0, uint8_t(odd ? 60 : 200), uint8_t(odd ? 0 : 255), 255 };
+  });
+  const std::vector<uint8_t> mapMask = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t, uint32_t s) {
+    return std::array<uint8_t, 4> { uint8_t((x * 4) / std::max(1u, s) % 2 ? 0 : 255), 0, 0, 255 };
+  });
+  const std::vector<uint8_t> mapNormal = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    const bool odd = checkerOdd(x, y, s);
+    return std::array<uint8_t, 4> { 0, uint8_t(odd ? 98 : 158), 0, uint8_t(odd ? 168 : 88) };
+  });
+  const std::vector<uint8_t> mapPalette = { 40, 20, 120, 255, 250, 180, 30, 255 };
+  // Cubes 3 and 4: a checker of a dark blue (bright in B only) and a near-black, a gradient with the gray in G and other
+  // values in R and B, and a 4 x 2 sRGB palette.
+  constexpr uint64_t kMapMaxAlpha = 0x6100000000000006ull;
+  constexpr uint64_t kMapGray = 0x6100000000000007ull;
+  constexpr uint64_t kMapPaletteSrgb = 0x6100000000000008ull;
+  constexpr uint64_t kMadeAlbedo4 = 0x6100000000000020ull;
+  const std::vector<uint8_t> mapMaxAlpha = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    return checkerOdd(x, y, s) ? std::array<uint8_t, 4> { 20, 30, 200, 255 } : std::array<uint8_t, 4> { 10, 10, 10, 255 };
+  });
+  const std::vector<uint8_t> mapGray = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t, uint32_t s) {
+    const uint8_t g = uint8_t((x * 255) / std::max(1u, s - 1));
+    return std::array<uint8_t, 4> { uint8_t(255 - g), g, 128, 255 };
+  });
+  const std::vector<uint8_t> mapPaletteSrgb = {
+    255, 0, 0, 255,   0, 255, 0, 255,   0, 0, 255, 255,       255, 255, 255, 255,
+    30, 10, 5, 255,   120, 60, 20, 255, 200, 150, 80, 255,    250, 230, 190, 255,
+  };
+
+  // --material-mapping: three cubes in a row at y = 3.6, z = -1.
+  //   0: albedo scaled and biased (0.5, 0.25), opacity from the albedo's luminance (alpha-tested), roughness from the
+  //      packed map's G inverted, metalness from its B scaled and biased (0.5, 0.25), and the vertex color (255, 204,
+  //      153) multiplying the albedo.
+  //   1: opacity from the mask's R (an alpha slot), and a normal map with X in A and Y in G flipped, as tangent X / Y.
+  //   2: the albedo through a 2-texel palette at its luminance, tinted (0.8, 0.6, 1.0) and floored at 0.2.
+  //   3 (x = 4): opacity from the largest of the albedo's R, G and B (alpha-tested), which keeps the dark blue squares
+  //      that a luminance alpha cuts.
+  //   4 (x = -4): the gradient through the sRGB palette's second row by its G, linearized, at u = pow(G, 1 / 2.2),
+  //      looked up in linear space and shaded by 1.8 x G, under a made albedo hash that a second material shares and
+  //      drops at once.
+  // It also sends the case's rejections and prints "material-mapping: N calls, M unexpected results".
+  CaseCalls mappingCase { "material-mapping" };
+  uint64_t mappingInstances[5] = {};
+  const float mappingX[5] = { -2.f, 0.f, 2.f, 4.f, -4.f };
+  constexpr uint32_t kMappingVertexColor = 0xFFFFCC99u;  // A 255, R 255, G 204, B 153
+  if (materialMapping) {
+    createTexture(kMapAlbedo, 64, 64, mapMips, mapAlbedo, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping albedo");
+    createTexture(kMapPacked, 64, 64, mapMips, mapPacked, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping packed");
+    createTexture(kMapMask, 64, 64, mapMips, mapMask, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping mask");
+    createTexture(kMapNormal, 64, 64, mapMips, mapNormal, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping normal");
+    createTexture(kMapPalette, 2, 1, 1, mapPalette, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping palette");
+    createTexture(kMapMaxAlpha, 64, 64, mapMips, mapMaxAlpha, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping max alpha");
+    createTexture(kMapGray, 64, 64, mapMips, mapGray, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping gray");
+    createTexture(kMapPaletteSrgb, 4, 2, 1, mapPaletteSrgb, REMIXAPI_FORMAT_R8G8B8A8_SRGB, 0, 0, "CreateTexture mapping sRGB palette");
+
+    uint32_t revision = 0;
+    mappingCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT,
+                                                  &revision), kOk, "QueryStructSupport mapping");
+    mappingCase.expect(revision == 2 ? kOk : kInvalid, kOk, "the runtime reads material descriptions with the largest-channel alpha");
+    revision = 0;
+    mappingCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT,
+                                                  &revision), kOk, "QueryStructSupport made albedo");
+    mappingCase.expect(revision == 1 ? kOk : kInvalid, kOk, "the runtime reads the made albedo's description");
+
+    remixapi_MaterialHandle materials[5] = {};
+    if (!materialMappingReference) {
+      remixapi_MaterialInfoMappingEXT m0 = newMapping();
+      m0.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 0.5f, 0.25f);
+      m0.alphaSource = REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE;
+      m0.roughness = slotOf(kMapPacked, REMIXAPI_TEXTURE_CHANNEL_G, REMIXAPI_TEXTURE_SLOT_FLAG_INVERT, 1.f, 0.f);
+      m0.metallic = slotOf(kMapPacked, REMIXAPI_TEXTURE_CHANNEL_B, 0, 0.5f, 0.25f);
+      m0.vertexColor = REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB;
+      mappingCase.expect(createMaterial(0x7100000000000001ull, {}, true, &m0, materials[0]), kOk, "CreateMaterial mapping 0");
+
+      remixapi_MaterialInfoMappingEXT m1 = newMapping();
+      m1.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m1.alphaSource = REMIXAPI_ALPHA_SOURCE_SLOT;
+      m1.alpha = slotOf(kMapMask, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m1.normal = slotOf(kMapNormal, REMIXAPI_TEXTURE_CHANNEL_A, REMIXAPI_TEXTURE_SLOT_FLAG_INVERT, 1.f, 0.f);
+      m1.normal.encoding = REMIXAPI_TEXTURE_ENCODING_NORMAL_TANGENT_XY;
+      mappingCase.expect(createMaterial(0x7100000000000002ull, {}, true, &m1, materials[1]), kOk, "CreateMaterial mapping 1");
+
+      remixapi_MaterialInfoMappingEXT m2 = newMapping();
+      m2.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m2.paletteTexture = kMapPalette;
+      m2.paletteRow = 0.5f;
+      m2.albedoTint[0] = 0.8f; m2.albedoTint[1] = 0.6f; m2.albedoTint[2] = 1.f;
+      m2.albedoFloor = 0.2f;
+      mappingCase.expect(createMaterial(0x7100000000000003ull, {}, false, &m2, materials[2]), kOk, "CreateMaterial mapping 2");
+
+      remixapi_MaterialInfoMappingEXT m3 = newMapping();
+      m3.revision = 2;
+      m3.albedo = slotOf(kMapMaxAlpha, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m3.alphaSource = REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB;
+      mappingCase.expect(createMaterial(0x7100000000000004ull, {}, true, &m3, materials[3]), kOk, "CreateMaterial mapping 3");
+
+      remixapi_MaterialInfoMappingAlbedoEXT a4 = newMappingAlbedo();
+      a4.madeHash = kMadeAlbedo4;
+      a4.paletteInput = REMIXAPI_PALETTE_INPUT_G;
+      a4.paletteFlags = REMIXAPI_PALETTE_FLAG_INPUT_SRGB | REMIXAPI_PALETTE_FLAG_LINEAR;
+      a4.paletteGamma = 1.f / 2.2f;
+      a4.paletteShade = 1.8f;
+      remixapi_MaterialInfoMappingEXT m4 = newMapping();
+      m4.pNext = &a4;
+      m4.albedo = slotOf(kMapGray, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m4.paletteTexture = kMapPaletteSrgb;
+      m4.paletteRow = 0.75f;
+      // The first material makes the albedo, the second shares it, and the first goes again at once.
+      remixapi_MaterialHandle shared = nullptr;
+      mappingCase.expect(createMaterial(0x7100000000000005ull, {}, false, &m4, shared), kOk, "CreateMaterial mapping 4, shared");
+      mappingCase.expect(createMaterial(0x7100000000000006ull, {}, false, &m4, materials[4]), kOk, "CreateMaterial mapping 4");
+      mappingCase.expect(g_remix.DestroyMaterial(shared), kOk, "DestroyMaterial mapping 4, shared");
+
+      // Rejections. A material with a mapping that cannot be read is not made.
+      remixapi_MaterialHandle rejected = nullptr;
+      remixapi_MaterialInfoMappingEXT bad = m0;
+      bad.roughness.channel = 5;
+      mappingCase.expect(createMaterial(0x71000000000000F1ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial unknown channel");
+      bad = m0;
+      bad.metallic.flags = 0x4;
+      mappingCase.expect(createMaterial(0x71000000000000F2ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial reserved slot flag");
+      bad = m0;
+      bad.albedo.texcoordSet = 1;
+      mappingCase.expect(createMaterial(0x71000000000000F3ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial second texture coordinate set");
+      bad = m0;
+      bad.alpha.texture = kMapMask;
+      mappingCase.expect(createMaterial(0x71000000000000F4ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial alpha texture without SLOT");
+      bad = m0;
+      bad.bodySize = 8;
+      mappingCase.expect(createMaterial(0x71000000000000F5ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial short body");
+      bad = m0;
+      bad.albedo.texture = 0;
+      mappingCase.expect(createMaterial(0x71000000000000F6ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial alpha source without albedo");
+      bad = m1;
+      bad.normal.encoding = REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_RED;
+      mappingCase.expect(createMaterial(0x71000000000000F7ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial normal encoding");
+      bad = m3;
+      bad.alphaSource = 5;
+      mappingCase.expect(createMaterial(0x71000000000000F9ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial unknown alpha source");
+      remixapi_MaterialInfoMappingAlbedoEXT badAlbedo = a4;
+      bad = m4;
+      bad.pNext = &badAlbedo;
+      badAlbedo.paletteInput = 4;
+      mappingCase.expect(createMaterial(0x71000000000000FAull, {}, false, &bad, rejected), kInvalid, "CreateMaterial unknown palette input");
+      badAlbedo = a4;
+      badAlbedo.paletteFlags = 0x4;
+      mappingCase.expect(createMaterial(0x71000000000000FBull, {}, false, &bad, rejected), kInvalid, "CreateMaterial reserved palette flag");
+      badAlbedo = a4;
+      badAlbedo.bodySize = 8;
+      mappingCase.expect(createMaterial(0x71000000000000FCull, {}, false, &bad, rejected), kInvalid, "CreateMaterial short made-albedo body");
+      badAlbedo = a4;
+      badAlbedo.paletteGamma = -1.f;
+      mappingCase.expect(createMaterial(0x71000000000000FDull, {}, false, &bad, rejected), kInvalid, "CreateMaterial negative palette gamma");
+      remixapi_MaterialInfoTranslucentEXT translucent {};
+      translucent.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
+      translucent.pNext = &m2;
+      translucent.refractiveIndex = 1.3f;
+      translucent.transmittanceColor = { 1, 1, 1 };
+      translucent.transmittanceMeasurementDistance = 1;
+      remixapi_MaterialInfo mi {};
+      mi.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+      mi.pNext = &translucent;
+      mi.hash = 0x71000000000000F8ull;
+      mappingCase.expect(g_remix.CreateMaterial(&mi, &rejected), kInvalid, "CreateMaterial mapping without an opaque material");
+    } else {
+      // The same textures, converted on the CPU into the layout the material reads.
+      const std::vector<uint8_t> albedo0 = convertTexels(mapAlbedo, [&](uint8_t* p) {
+        const float vertexColor[3] = { 1.f, 204.f / 255.f, 153.f / 255.f };
+        const float lum = luminance(p);
+        for (int c = 0; c < 3; ++c) {
+          const uint8_t scaled = toByte(float(p[c]) / 255.f * 0.5f + 0.25f);
+          p[c] = toByte(float(scaled) / 255.f * vertexColor[c]);
+        }
+        p[3] = toByte(lum);
+      });
+      const std::vector<uint8_t> roughness0 = convertTexels(mapPacked, [&](uint8_t* p) {
+        const uint8_t r = uint8_t(255 - p[1]);
+        p[0] = p[1] = p[2] = r;
+        p[3] = 255;
+      });
+      const std::vector<uint8_t> metallic0 = convertTexels(mapPacked, [&](uint8_t* p) {
+        const uint8_t m = toByte(float(p[2]) / 255.f * 0.5f + 0.25f);
+        p[0] = p[1] = p[2] = m;
+        p[3] = 255;
+      });
+      std::vector<uint8_t> albedo1 = mapAlbedo;
+      for (size_t i = 0; i + 3 < albedo1.size(); i += 4) {
+        albedo1[i + 3] = mapMask[i];
+      }
+      const std::vector<uint8_t> normal1 = convertTexels(mapNormal, [&](uint8_t* p) {
+        const uint8_t x = p[3];
+        const uint8_t y = uint8_t(255 - p[1]);
+        p[0] = x; p[1] = y; p[2] = 255; p[3] = 255;
+      });
+      const std::vector<uint8_t> albedo2 = convertTexels(mapAlbedo, [&](uint8_t* p) {
+        // The palette's two texels, filtered linearly at u = luminance.
+        const float u = std::clamp(2.f * luminance(p) - 0.5f, 0.f, 1.f);
+        const float tint[3] = { 0.8f, 0.6f, 1.f };
+        for (int c = 0; c < 3; ++c) {
+          const float entry = (float(mapPalette[c]) + (float(mapPalette[4 + c]) - float(mapPalette[c])) * u) / 255.f;
+          p[c] = toByte(std::max(entry * tint[c], 0.2f));
+        }
+      });
+      const std::vector<uint8_t> albedo3 = convertTexels(mapMaxAlpha, [&](uint8_t* p) {
+        p[3] = std::max(p[0], std::max(p[1], p[2]));
+      });
+      const std::vector<uint8_t> albedo4 = convertTexels(mapGray, [&](uint8_t* p) {
+        // The palette's second row (v = 0.75 is its texel center), filtered in linear space at u.
+        const float value = srgbToLinear(float(p[1]) / 255.f);
+        const float x = std::clamp(std::pow(value, 1.f / 2.2f) * 4.f - 0.5f, 0.f, 3.f);
+        const int x0 = int(std::floor(x));
+        const int x1 = std::min(x0 + 1, 3);
+        const float w = x - float(x0);
+        for (int c = 0; c < 3; ++c) {
+          const float e0 = srgbToLinear(float(mapPaletteSrgb[size_t(4 + x0) * 4 + c]) / 255.f);
+          const float e1 = srgbToLinear(float(mapPaletteSrgb[size_t(4 + x1) * 4 + c]) / 255.f);
+          p[c] = toByte(linearToSrgb((e0 + (e1 - e0) * w) * 1.8f * value));
+        }
+      });
+      constexpr uint64_t kRefAlbedo3 = 0x6100000000000017ull, kRefAlbedo4 = 0x6100000000000018ull;
+      createTexture(kRefAlbedo3, 64, 64, mapMips, albedo3, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 3");
+      createTexture(kRefAlbedo4, 64, 64, mapMips, albedo4, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 4");
+      MaterialTextures t3;
+      t3.albedo = kRefAlbedo3;
+      check(createMaterial(0x7100000000000004ull, t3, true, nullptr, materials[3]), "CreateMaterial mapping reference 3");
+      MaterialTextures t4;
+      t4.albedo = kRefAlbedo4;
+      check(createMaterial(0x7100000000000006ull, t4, false, nullptr, materials[4]), "CreateMaterial mapping reference 4");
+      constexpr uint64_t kRefAlbedo0 = 0x6100000000000011ull, kRefRoughness0 = 0x6100000000000012ull;
+      constexpr uint64_t kRefMetallic0 = 0x6100000000000013ull, kRefAlbedo1 = 0x6100000000000014ull;
+      constexpr uint64_t kRefNormal1 = 0x6100000000000015ull, kRefAlbedo2 = 0x6100000000000016ull;
+      createTexture(kRefAlbedo0, 64, 64, mapMips, albedo0, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 0");
+      createTexture(kRefRoughness0, 64, 64, mapMips, roughness0, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference roughness 0");
+      createTexture(kRefMetallic0, 64, 64, mapMips, metallic0, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference metallic 0");
+      createTexture(kRefAlbedo1, 64, 64, mapMips, albedo1, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 1");
+      createTexture(kRefNormal1, 64, 64, mapMips, normal1, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 37,
+                    REMIXAPI_TEXTURE_ENCODING_NORMAL_TANGENT_XY, "CreateTexture mapping reference normal 1");
+      createTexture(kRefAlbedo2, 64, 64, mapMips, albedo2, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 2");
+      MaterialTextures t0;
+      t0.albedo = kRefAlbedo0;
+      t0.roughness = kRefRoughness0;
+      t0.metallic = kRefMetallic0;
+      check(createMaterial(0x7100000000000001ull, t0, true, nullptr, materials[0]), "CreateMaterial mapping reference 0");
+      MaterialTextures t1;
+      t1.albedo = kRefAlbedo1;
+      t1.normal = kRefNormal1;
+      check(createMaterial(0x7100000000000002ull, t1, true, nullptr, materials[1]), "CreateMaterial mapping reference 1");
+      MaterialTextures t2;
+      t2.albedo = kRefAlbedo2;
+      check(createMaterial(0x7100000000000003ull, t2, false, nullptr, materials[2]), "CreateMaterial mapping reference 2");
+    }
+    for (int k = 0; k < 5; ++k) {
+      const remixapi_MeshHandle mesh = createCubeMesh(0x8100000000000001ull + uint64_t(k), materials[k],
+                                                      k == 0 ? kMappingVertexColor : 0xFFFFFFFFu);
+      retainCube(mesh, mappingX[k], 3.6f, -1.f, mappingInstances[k]);
+    }
+  }
+
+  // --instance-tint: four cubes in a row at y = 3.6, z = 1, all of one material whose albedo texture has opaque and
+  // 0.6-alpha halves (alpha-tested at 0.5): instances by id with InstanceTintEXT (0.8, 0.6, 0.2, 1) and (1, 0.4, 0.4,
+  // 0.6), whose tint alpha cuts the 0.6 half, one whose tint UpdateInstances changes every 40 frames between
+  // (0.2, 0.8, 0.4, 1) and none, and one drawn with DrawInstance every frame with InstanceTintEXT (0.4, 0.4, 1, 1).
+  // --instance-tint-reference uses materials whose textures were tinted on the CPU instead, switched by describing the
+  // instance again and by InstanceInfoMaterialOverrideEXT. It prints "instance-tint: N calls, M unexpected results".
+  CaseCalls tintCase { "instance-tint" };
+  constexpr uint64_t kTintBase = 0x5200;
+  constexpr uint64_t kTintTexture = 0x6200000000000001ull;
+  const float tints[4][4] = { { 0.8f, 0.6f, 0.2f, 1.f }, { 1.f, 0.4f, 0.4f, 0.6f }, { 0.2f, 0.8f, 0.4f, 1.f }, { 0.4f, 0.4f, 1.f, 1.f } };
+  remixapi_MeshHandle tintMesh = nullptr;
+  remixapi_MaterialHandle tintMaterials[4] = {};
+  const auto tintOn = [](int t) { return (t / 40) % 2 == 0; };
+  const auto tintDesc = [&](int k, remixapi_InstanceTintEXT& tintExt, remixapi_InstanceInfoMaterialOverrideEXT& material,
+                            bool tinted) {
+    tintExt = {};
+    tintExt.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+    tintExt.bodySize = uint32_t(sizeof(tintExt) - offsetof(remixapi_InstanceTintEXT, bodySize));
+    tintExt.revision = 1;
+    std::memcpy(tintExt.tint, tints[k], sizeof(tintExt.tint));
+    material = {};
+    material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+    material.material = tintMaterials[k];
+    remixapi_InstanceDescInfo desc {};
+    desc.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO;
+    desc.pNext = !tinted ? nullptr : instanceTintReference ? static_cast<void*>(&material) : static_cast<void*>(&tintExt);
+    desc.id = kTintBase + uint64_t(k);
+    desc.mesh = tintMesh;
+    const remixapi_Transform transform = translate(-3.f + 2.f * float(k), 3.6f, 1.f, 0.8f);
+    std::memcpy(desc.transform, &transform.matrix[0][0], sizeof(transform.matrix));
+    return desc;
+  };
+  if (instanceTint) {
+    uint32_t mips = 0;
+    const std::vector<uint8_t> base = rgbaMips(64, mips, [&](uint32_t x, uint32_t y, uint32_t s) {
+      const bool odd = checkerOdd(x, y, s);
+      const uint8_t alpha = x * 2 < s ? 255 : 153;
+      return odd ? std::array<uint8_t, 4> { 200, 200, 200, alpha } : std::array<uint8_t, 4> { 120, 160, 220, alpha };
+    });
+    createTexture(kTintTexture, 64, 64, mips, base, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture tint");
+    MaterialTextures textures;
+    textures.albedo = kTintTexture;
+    remixapi_MaterialHandle tintMaterial = nullptr;
+    check(createMaterial(0x7200000000000001ull, textures, true, nullptr, tintMaterial), "CreateMaterial tint");
+    tintMesh = createCubeMesh(0x8200000000000001ull, tintMaterial, 0xFFFFFFFFu);
+    if (instanceTintReference) {
+      for (int k = 0; k < 4; ++k) {
+        const std::vector<uint8_t> tinted = convertTexels(base, [&](uint8_t* p) {
+          for (int c = 0; c < 4; ++c) {
+            p[c] = toByte(float(p[c]) / 255.f * tints[k][c]);
+          }
+        });
+        createTexture(kTintTexture + 1 + uint64_t(k), 64, 64, mips, tinted, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0,
+                      "CreateTexture tint reference");
+        MaterialTextures reference;
+        reference.albedo = kTintTexture + 1 + uint64_t(k);
+        check(createMaterial(0x7200000000000002ull + uint64_t(k), reference, true, nullptr, tintMaterials[k]),
+              "CreateMaterial tint reference");
+      }
+    }
+    uint32_t revision = 0;
+    tintCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT,
+                                               &revision), kOk, "QueryStructSupport tint");
+    tintCase.expect(revision == 1 ? kOk : kInvalid, kOk, "the runtime reads instance tints");
+    remixapi_InstanceTintEXT tintExts[3];
+    remixapi_InstanceInfoMaterialOverrideEXT overrides[3];
+    remixapi_InstanceDescInfo descs[3];
+    for (int k = 0; k < 3; ++k) {
+      descs[k] = tintDesc(k, tintExts[k], overrides[k], true);
+    }
+    tintCase.expect(g_remix.DescribeInstances(descs, 3), kOk, "DescribeInstances tint");
+
+    // Rejections.
+    remixapi_InstanceTintEXT badTint = tintExts[0];
+    badTint.pNext = nullptr;
+    badTint.bodySize = 8;
+    remixapi_InstanceDescInfo bad = descs[0];
+    bad.pNext = &badTint;
+    tintCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "DescribeInstances short tint body");
+    badTint.bodySize = tintExts[0].bodySize;
+    badTint.tint[1] = std::nanf("");
+    tintCase.expect(g_remix.DescribeInstances(&bad, 1), kInvalid, "DescribeInstances NaN tint");
+    remixapi_InstanceUpdate badUpdate {};
+    badUpdate.id = kTintBase + 2;
+    badUpdate.flags = REMIXAPI_INSTANCE_UPDATE_TINT;
+    badUpdate.tint[0] = std::nanf("");
+    tintCase.expect(g_remix.UpdateInstances(&badUpdate, 1), kInvalid, "UpdateInstances NaN tint");
+  }
+  // Each frame, before DrawRetainedInstances.
+  const auto instanceTintFrame = [&](int t) {
+    if (!instanceTint) {
+      return;
+    }
+    if (t % 40 == 0 && t > 0) {
+      if (!instanceTintReference) {
+        remixapi_InstanceUpdate u {};
+        u.id = kTintBase + 2;
+        u.flags = REMIXAPI_INSTANCE_UPDATE_TINT;
+        const float none[4] = { 1.f, 1.f, 1.f, 1.f };
+        std::memcpy(u.tint, tintOn(t) ? tints[2] : none, sizeof(u.tint));
+        check(g_remix.UpdateInstances(&u, 1), "UpdateInstances tint");
+      } else {
+        remixapi_InstanceTintEXT tintExt;
+        remixapi_InstanceInfoMaterialOverrideEXT material;
+        const remixapi_InstanceDescInfo desc = tintDesc(2, tintExt, material, tintOn(t));
+        check(g_remix.DescribeInstances(&desc, 1), "DescribeInstances tint reference");
+      }
+    }
+    remixapi_InstanceTintEXT tintExt {};
+    tintExt.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+    tintExt.bodySize = uint32_t(sizeof(tintExt) - offsetof(remixapi_InstanceTintEXT, bodySize));
+    tintExt.revision = 1;
+    std::memcpy(tintExt.tint, tints[3], sizeof(tintExt.tint));
+    remixapi_InstanceInfoMaterialOverrideEXT material {};
+    material.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT;
+    material.material = tintMaterials[3];
+    remixapi_InstanceInfo ii {};
+    ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ii.pNext = instanceTintReference ? static_cast<void*>(&material) : static_cast<void*>(&tintExt);
+    ii.mesh = tintMesh;
+    ii.transform = translate(3.f, 3.6f, 1.f, 0.8f);
+    check(g_remix.DrawInstance(&ii), "DrawInstance tint");
+  };
+
+  // --bc-textures: six cubes in a row at y = 4.8, z = 0, from block-compressed textures uploaded as they are: BC1
+  // (REMIXAPI_FORMAT_BC1_RGB_UNORM), BC1 with punch-through alpha (VkFormat 133), BC2 (135), BC3
+  // (REMIXAPI_FORMAT_BC3_UNORM), BC4 (139) as the albedo, and the BC4 texture as a smoothness map (roughness from R
+  // inverted) through a material description. The blocks use only their endpoints, so every decoder gives the same
+  // texels. --bc-textures-reference uploads the same images as RGBA8 (the smoothness one converted to roughness). The
+  // alpha cubes are alpha-tested at 0.5. It prints "bc-textures: N calls, M unexpected results".
+  CaseCalls bcCase { "bc-textures" };
+  uint64_t bcInstances[6] = {};
+  if (bcTextures) {
+    // A 64 x 64 image with 7 mips. Each 4 x 4 block holds two colors from the block's position and mip, laid out as a
+    // 2 x 2 checker inside the block, and with alpha an opaque left half and a transparent (or 0.4) right half.
+    const auto rgb565 = [](uint8_t r, uint8_t g, uint8_t b) {
+      return uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    };
+    const auto expand565 = [](uint16_t c, uint8_t* out) {
+      const uint32_t r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+      out[0] = uint8_t((r << 3) | (r >> 2));
+      out[1] = uint8_t((g << 2) | (g >> 4));
+      out[2] = uint8_t((b << 3) | (b >> 2));
+    };
+    struct BlockColors {
+      uint16_t c0;
+      uint16_t c1;
+    };
+    const auto blockColors = [&](uint32_t bx, uint32_t by, uint32_t mip, bool punchThrough) {
+      const uint8_t a = uint8_t(40 + 25 * ((bx + 2 * by + mip) % 8));
+      const uint8_t b = uint8_t(230 - 20 * ((3 * bx + by) % 8));
+      BlockColors colors { rgb565(a, uint8_t(255 - a), b), rgb565(b, a, uint8_t(120 + mip * 15)) };
+      // Four-color blocks have c0 > c1, punch-through blocks c0 <= c1.
+      if ((colors.c0 > colors.c1) == punchThrough) {
+        std::swap(colors.c0, colors.c1);
+      }
+      if (colors.c0 == colors.c1) {
+        colors.c1 ^= 1;
+        if ((colors.c0 > colors.c1) == punchThrough) {
+          std::swap(colors.c0, colors.c1);
+        }
+      }
+      return colors;
+    };
+    enum class Bc { Bc1, Bc1Alpha, Bc2, Bc3, Bc4 };
+    // Writes the blocks of all mips, and the RGBA8 texels they decode to.
+    const auto makeBc = [&](Bc kind, std::vector<uint8_t>& blocks, std::vector<uint8_t>& texels) {
+      uint32_t mip = 0;
+      for (uint32_t s = 64; s >= 1; s /= 2, ++mip) {
+        const uint32_t blocksPerSide = std::max(1u, (s + 3) / 4);
+        std::vector<uint8_t> image(size_t(blocksPerSide) * 4 * blocksPerSide * 4 * 4);
+        for (uint32_t by = 0; by < blocksPerSide; ++by) {
+          for (uint32_t bx = 0; bx < blocksPerSide; ++bx) {
+            const BlockColors colors = blockColors(bx, by, mip, kind == Bc::Bc1Alpha);
+            uint8_t rgb0[3], rgb1[3];
+            expand565(colors.c0, rgb0);
+            expand565(colors.c1, rgb1);
+            const uint8_t red0 = uint8_t(30 + 28 * ((bx + by + mip) % 8)), red1 = uint8_t(250 - 30 * ((bx + 3 * by) % 8));
+            uint32_t colorIndices = 0;
+            uint64_t alphaBits = 0;      // BC2: 4 bits per texel. BC3 and BC4: 3-bit indices.
+            for (uint32_t ty = 0; ty < 4; ++ty) {
+              for (uint32_t tx = 0; tx < 4; ++tx) {
+                const uint32_t i = ty * 4 + tx;
+                const uint32_t index = ((tx / 2) + (ty / 2)) & 1;
+                const bool rightHalf = (bx * 4 + tx) * 2 >= s;
+                uint8_t* texel = &image[((size_t(by) * 4 + ty) * blocksPerSide * 4 + bx * 4 + tx) * 4];
+                switch (kind) {
+                case Bc::Bc1:
+                case Bc::Bc1Alpha:
+                case Bc::Bc2:
+                case Bc::Bc3:
+                {
+                  const bool transparent = kind == Bc::Bc1Alpha && rightHalf;
+                  colorIndices |= uint32_t(transparent ? 3 : index) << (2 * i);
+                  const uint8_t* rgb = index ? rgb1 : rgb0;
+                  texel[0] = transparent ? 0 : rgb[0];
+                  texel[1] = transparent ? 0 : rgb[1];
+                  texel[2] = transparent ? 0 : rgb[2];
+                  texel[3] = transparent ? 0 : 255;
+                  if (kind == Bc::Bc2) {
+                    const uint64_t alpha4 = rightHalf ? 6 : 15;   // 102 or 255
+                    alphaBits |= alpha4 << (4 * i);
+                    texel[3] = uint8_t(alpha4 * 17);
+                  } else if (kind == Bc::Bc3) {
+                    alphaBits |= uint64_t(rightHalf ? 1 : 0) << (3 * i);   // alpha0 255, alpha1 102
+                    texel[3] = rightHalf ? 102 : 255;
+                  }
+                  break;
+                }
+                case Bc::Bc4:
+                  alphaBits |= uint64_t(index) << (3 * i);
+                  texel[0] = index ? red1 : red0;
+                  texel[1] = 0;
+                  texel[2] = 0;
+                  texel[3] = 255;
+                  break;
+                }
+              }
+            }
+            const auto put8 = [&](uint8_t v) { blocks.push_back(v); };
+            const auto put16 = [&](uint16_t v) { put8(uint8_t(v & 0xFF)); put8(uint8_t(v >> 8)); };
+            const auto put32 = [&](uint32_t v) { put16(uint16_t(v & 0xFFFF)); put16(uint16_t(v >> 16)); };
+            const auto put48 = [&](uint64_t v) { for (int k = 0; k < 6; ++k) { put8(uint8_t((v >> (8 * k)) & 0xFF)); } };
+            switch (kind) {
+            case Bc::Bc2:
+              put32(uint32_t(alphaBits & 0xFFFFFFFFu));
+              put32(uint32_t(alphaBits >> 32));
+              break;
+            case Bc::Bc3:
+              put8(255);
+              put8(102);
+              put48(alphaBits);
+              break;
+            case Bc::Bc4:
+              put8(red0);
+              put8(red1);
+              put48(alphaBits);
+              break;
+            default:
+              break;
+            }
+            if (kind != Bc::Bc4) {
+              put16(colors.c0);
+              put16(colors.c1);
+              put32(colorIndices);
+            }
+          }
+        }
+        // The texels of the mip, without the block padding of mips smaller than a block.
+        for (uint32_t y = 0; y < s; ++y) {
+          const uint8_t* row = &image[size_t(y) * blocksPerSide * 4 * 4];
+          texels.insert(texels.end(), row, row + size_t(s) * 4);
+        }
+        if (s == 1) {
+          break;
+        }
+      }
+    };
+    struct BcCube {
+      Bc kind;
+      remixapi_Format format;
+      uint32_t vkFormat;
+      bool alphaTest;
+    };
+    const BcCube cubes[5] = {
+      { Bc::Bc1, REMIXAPI_FORMAT_BC1_RGB_UNORM, 0, false },
+      { Bc::Bc1Alpha, REMIXAPI_FORMAT_BC1_RGB_UNORM, 133, true },
+      { Bc::Bc2, REMIXAPI_FORMAT_BC1_RGB_UNORM, 135, true },
+      { Bc::Bc3, REMIXAPI_FORMAT_BC3_UNORM, 0, true },
+      { Bc::Bc4, REMIXAPI_FORMAT_BC1_RGB_UNORM, 139, false },
+    };
+    remixapi_MaterialHandle materials[6] = {};
+    std::vector<uint8_t> bc4Texels;
+    for (int k = 0; k < 5; ++k) {
+      std::vector<uint8_t> blocks, texels;
+      makeBc(cubes[k].kind, blocks, texels);
+      remixapi_Bool supported = 0;
+      if (cubes[k].vkFormat != 0) {
+        bcCase.expect(g_remix.QueryFormatSupport(REMIXAPI_FORMAT_USE_TEXTURE, cubes[k].vkFormat, &supported), kOk,
+                      "QueryFormatSupport texture");
+        bcCase.expect(supported ? kOk : kInvalid, kOk, "the runtime takes the BC format");
+      }
+      const uint64_t hash = 0x6300000000000001ull + uint64_t(k);
+      if (!bcTexturesReference) {
+        createTexture(hash, 64, 64, 7, blocks, cubes[k].format, cubes[k].vkFormat, 0, "CreateTexture bc");
+      } else {
+        createTexture(hash, 64, 64, 7, texels, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture bc reference");
+      }
+      if (cubes[k].kind == Bc::Bc4) {
+        bc4Texels = texels;
+      }
+      MaterialTextures textures;
+      textures.albedo = hash;
+      check(createMaterial(0x7300000000000001ull + uint64_t(k), textures, cubes[k].alphaTest, nullptr, materials[k]),
+            "CreateMaterial bc");
+    }
+    // The BC4 texture as a smoothness map: a material description reads it as it is, the reference converts it.
+    MaterialTextures smooth;
+    smooth.albedo = 0x6300000000000001ull;
+    if (!bcTexturesReference) {
+      remixapi_MaterialInfoMappingEXT mapping = newMapping();
+      mapping.roughness = slotOf(0x6300000000000005ull, REMIXAPI_TEXTURE_CHANNEL_R, REMIXAPI_TEXTURE_SLOT_FLAG_INVERT, 1.f, 0.f);
+      bcCase.expect(createMaterial(0x7300000000000006ull, smooth, false, &mapping, materials[5]), kOk, "CreateMaterial bc smoothness");
+    } else {
+      const std::vector<uint8_t> roughness = convertTexels(bc4Texels, [](uint8_t* p) {
+        const uint8_t r = uint8_t(255 - p[0]);
+        p[0] = p[1] = p[2] = r;
+        p[3] = 255;
+      });
+      createTexture(0x6300000000000010ull, 64, 64, 7, roughness, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture bc reference roughness");
+      smooth.roughness = 0x6300000000000010ull;
+      check(createMaterial(0x7300000000000006ull, smooth, false, nullptr, materials[5]), "CreateMaterial bc reference smoothness");
+    }
+    for (int k = 0; k < 6; ++k) {
+      const remixapi_MeshHandle mesh = createCubeMesh(0x8300000000000001ull + uint64_t(k), materials[k], 0xFFFFFFFFu);
+      retainCube(mesh, -5.f + 2.f * float(k), 4.8f, 0.f, bcInstances[k]);
+    }
+  }
+
   uint64_t serviced[3] = {};
   if (particles) {
     remixapi_InstanceInfoParticleSystemEXT ps {};
@@ -2031,6 +4654,13 @@ int wmain(int argc, wchar_t** argv) {
     ii.doubleSided = 0;
     check(g_remix.DrawInstance(&ii), "DrawInstance cubes");
 
+    meshDeformFrame(t);
+    meshSkinFrame(t);
+    instanceIdsFrame(frame, t);
+    conventionsFrame(frame, t);
+    instanceStreamsFrame(t);
+    instanceTintFrame(t);
+
     if (!staticScene) {
       remixapi_RetainedInstanceUpdate up {};
       up.handle = retained[0];
@@ -2234,6 +4864,77 @@ int wmain(int argc, wchar_t** argv) {
   if (lifecycle) {
     std::printf("%s: %d calls, %d unexpected results\n", life.name, life.calls, life.unexpected);
     destroyRetained(&reusedInstance, 1);
+  }
+  if (meshBuffers) {
+    std::printf("%s: %d calls, %d unexpected results\n", meshCase.name, meshCase.calls, meshCase.unexpected);
+    destroyRetained(meshBufferInstances, 4);
+  }
+  if (d3d9Buffers) {
+    std::printf("%s: %d calls, %d unexpected results\n", d3d9Case.name, d3d9Case.calls, d3d9Case.unexpected);
+    destroyRetained(d3d9BufferInstances, 4);
+    g_remix.ReleaseBuffer(kD3D9Vertices);
+  }
+  if (meshDeform) {
+    std::printf("%s: %d calls, %d unexpected results\n", deformCase.name, deformCase.calls, deformCase.unexpected);
+    destroyRetained(deformInstances, 3);
+    for (remixapi_BufferId id : kDeformHost) {
+      g_remix.ReleaseBuffer(id);
+    }
+    if (deformDynamic) {
+      g_remix.ReleaseBuffer(kDeformDynamic);
+      deformDynamic->Release();
+    }
+  }
+  if (meshSkin) {
+    std::printf("%s: %d calls, %d unexpected results\n", skinCase.name, skinCase.calls, skinCase.unexpected);
+    if (skinRetained != 0) {
+      destroyRetained(&skinRetained, 1);
+    }
+  }
+  if (instanceIds) {
+    std::printf("%s: %d calls, %d unexpected results\n", idsCase.name, idsCase.calls, idsCase.unexpected);
+    std::printf("%s: compare the \"instances made\" count of the last [SceneRetained] line with the other run's\n", idsCase.name);
+    uint64_t ids[kIdCount];
+    for (int k = 0; k < kIdCount; ++k) {
+      ids[k] = kIdBase + uint64_t(k);
+    }
+    g_remix.DestroyInstances(ids, kIdCount);
+  }
+  if (conventions) {
+    std::printf("%s: %d calls, %d unexpected results\n", convCase.name, convCase.calls, convCase.unexpected);
+    if (conventionsReference) {
+      for (uint64_t handle : convRetained) {
+        if (handle != 0) {
+          destroyRetained(&handle, 1);
+        }
+      }
+    } else if (convMesh) {
+      const uint64_t ids[3] = { kConvBase, kConvBase + 1, kConvBase + 2 };
+      g_remix.DestroyInstances(ids, 3);
+    }
+  }
+  if (instanceStreams) {
+    std::printf("%s: %d calls, %d unexpected results\n", streamCase.name, streamCase.calls, streamCase.unexpected);
+    if (instanceStreamsReference) {
+      destroyRetained(streamRetained, 2 * kStreamCopies);
+    } else {
+      const uint64_t ids[2] = { kStreamIdStatic, kStreamIdMoving };
+      g_remix.DestroyInstances(ids, 2);
+      g_remix.ReleaseBuffer(kStreamMoving);
+    }
+  }
+  if (materialMapping) {
+    std::printf("%s: %d calls, %d unexpected results\n", mappingCase.name, mappingCase.calls, mappingCase.unexpected);
+    destroyRetained(mappingInstances, 5);
+  }
+  if (instanceTint) {
+    std::printf("%s: %d calls, %d unexpected results\n", tintCase.name, tintCase.calls, tintCase.unexpected);
+    const uint64_t ids[3] = { kTintBase, kTintBase + 1, kTintBase + 2 };
+    g_remix.DestroyInstances(ids, 3);
+  }
+  if (bcTextures) {
+    std::printf("%s: %d calls, %d unexpected results\n", bcCase.name, bcCase.calls, bcCase.unexpected);
+    destroyRetained(bcInstances, 6);
   }
   destroyRetained(retained, 2);
   if (keyedInstance != 0) {
