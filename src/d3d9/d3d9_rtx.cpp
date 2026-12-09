@@ -1009,10 +1009,11 @@ namespace dxvk {
     // that are already in view space: an object-to-view matrix, or bones the engine moved into view space, came first.
     // Identity for its projection would leave the replay in view space, which follows the camera, so the projection is
     // replaced with the main camera's view-to-world matrix instead and the replay writes world positions.
-    // An affine camera constant in a shader without the world-to-view constant, such as an object-to-view matrix or a
-    // second copy of the view, is replaced with the frame camera's view-to-world times its value: the object-to-world
-    // matrix, or identity for the view itself. Projections are told apart by value, since discovery can name the camera
-    // with the combined constant alone.
+    // An affine camera constant, such as an object-to-view matrix or a second copy of the view, in a shader placed by the
+    // combined constant is replaced with the frame camera's view-to-world times its value: the object-to-world matrix,
+    // or identity for the view itself. In a shader without the combined constant it is left as the game sets it, and
+    // the projection becomes view-to-world (below), which also covers a view constant that is not on the position's path.
+    // Projections are told apart by value, since discovery can name the camera with the combined constant alone.
     std::optional<WorldSpaceFrameCamera> viewSpaceCamera;
     const bool shaderHasView = findCtabMatrix(ctab, WorldSpaceCapture::worldToViewConstant()) != nullptr;
     const auto isAffineCameraConstant = [&](const std::string& name) {
@@ -1023,15 +1024,15 @@ namespace dxvk {
       const Matrix4 value = loadConstantMatrix(constants, *pConstant);
       return !shaderMatrixHasPerspective(value) && isAffineTransform(value);
     };
-    const bool hasAffineCameraConstant = !shaderHasView &&
+    const bool hasAffineCameraConstant = registerCombined && !shaderHasView &&
       std::any_of(m_worldSpaceNames.camera.begin(), m_worldSpaceNames.camera.end(), isAffineCameraConstant);
-    const bool projectionOnlyShader = !registerCombined && pMainCamera != nullptr && !shaderHasView && !hasAffineCameraConstant &&
+    const bool projectionOnlyShader = !registerCombined && pMainCamera != nullptr && !shaderHasView &&
       findCtabMatrix(ctab, WorldSpaceCapture::worldToProjectionConstant()) == nullptr &&
       std::none_of(m_worldSpaceNames.objectToView.begin(), m_worldSpaceNames.objectToView.end(),
                    [&](const std::string& name) { return findCtabMatrix(ctab, name) != nullptr; });
     for (const std::string& name : m_worldSpaceNames.camera) {
       const DxsoCtab::Constant* pConstant = findCtabMatrix(ctab, name);
-      if (pConstant == nullptr) {
+      if (pConstant == nullptr || (projectionOnlyShader && isAffineCameraConstant(name))) {
         continue;
       }
       if (registerCombined && name == WorldSpaceCapture::worldToProjectionConstant()) {
@@ -2939,6 +2940,28 @@ namespace dxvk {
         Logger::info(str::format("[WorldSpaceCapture] vertex shader ", std::hex, shader, std::dec, " draws ", instances,
                                  " instances in one draw -> ", supported ? "world space, one mesh with every instance"
                                  : "raster (not replayed, not an indexed triangle list, or too many vertices)"));
+        // rtx.worldSpaceCapture.logChangingConstants: what places the instances, for checking a new engine's layout.
+        if (WorldSpaceCapture::logChangingConstants()) {
+          std::string details;
+          for (const DxsoCtab::Constant& constant : d3d9State().vertexShader->GetCommonShader()->GetCtabConstants()) {
+            if (constant.isMatrix()) {
+              const Matrix4 value = loadConstantMatrix(d3d9State().vsConsts, constant);
+              details += str::format(" ", constant.name, " c", constant.registerIndex, "x", constant.registerCount,
+                                     "=", value[0], ";", value[1], ";", value[2], ";", value[3]);
+            }
+          }
+          details += " | patched:";
+          for (const auto& [reg, value] : m_worldSpaceDraw.patches) {
+            details += str::format(" c", reg, "=", value);
+          }
+          details += " | elements:";
+          for (const auto& element : d3d9State().vertexDecl->GetElements()) {
+            details += str::format(" s", element.Stream, "+", element.Offset, " usage ", uint32_t(element.Usage), "/",
+                                   uint32_t(element.UsageIndex), " type ", uint32_t(element.Type), " freq 0x", std::hex,
+                                   d3d9State().streamFreq[element.Stream], std::dec);
+          }
+          Logger::info(str::format("[WorldSpaceCapture] instanced vertex shader ", std::hex, shader, std::dec, ":", details));
+        }
       }
       if (!supported) {
         m_worldSpaceDraw = WorldSpaceCaptureDraw();
