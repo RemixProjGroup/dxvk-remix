@@ -2,7 +2,8 @@
 # - Pull requests into dev or main: strict build only, so broken links, missing
 #   anchors and pages left out of the nav fail the check.
 # - Push to dev: strict build, then mike deploys the "dev" version (with the
-#   development docs banner) to the gh-pages branch.
+#   development docs banner) to the gh-pages branch. Until a release publishes
+#   "latest", dev is also the default version, so the site root opens it.
 # - Push to main or a release tag (remix-plus-X.Y.Z): strict build, then mike
 #   deploys the release version "X.Y" with the alias "latest", the default
 #   version. On main, X.Y comes from the newest release tag on main.
@@ -110,7 +111,10 @@ jobs:
 
       - name: Deploy the dev docs
         if: steps.version.outputs.kind == 'dev' && vars.PAGES_PUBLISH == 'true'
-        run: mike deploy --push --update-aliases --title "dev" dev
+        # Until a release publishes "latest", the site root redirects to the dev docs, so it does not 404.
+        run: |
+          mike deploy --push --update-aliases --title "dev" dev
+          mike list latest > /dev/null 2>&1 || mike set-default --push dev
         env:
           DOCS_DEV: "true"
           DOCS_SOURCE_BRANCH: dev
