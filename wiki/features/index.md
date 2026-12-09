@@ -22,6 +22,14 @@ where you set it. The full list of changes is in the [changelog](../../docs/CHAN
 | **Anti-culling** | Keeps objects the game culled outside the view in the ray traced scene, so shadows and bounced light do not flicker. From RTX Remix. | [AntiCullingSystem.md](../../documentation/AntiCullingSystem.md) | A game's `rtx.conf` |
 | **Terrain** | Bakes the game's layered terrain into one material for ray tracing. From RTX Remix. | [TerrainSystem.md](../../documentation/TerrainSystem.md) | A game's `rtx.conf` |
 
+## D3D9 shader games
+
+!!! info "On `dev`, not in a release yet"
+
+| Feature | What it does | How it works | Where you set it |
+| :-- | :-- | :-- | :-- |
+| **World-space capture** | Path traces D3D9 games that place their geometry with vertex shaders, by replaying each draw with its camera constants replaced. Materials come from the pixel shaders' samplers; lights from shader constants, light volumes and baked vertex colors. Off by default. | [WorldSpaceShaderCapture.md](../../documentation/WorldSpaceShaderCapture.md), [ShaderLightingCapture.md](../../documentation/ShaderLightingCapture.md) | [Setting up a game](../../documentation/WorldSpaceShaderCaptureGuide.md); developer menu, Game Setup > Step 2 > Shader Support (Experimental) |
+
 ## Image and post-processing
 
 | Feature | What it does | How it works | Where you set it |
