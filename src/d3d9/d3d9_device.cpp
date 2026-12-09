@@ -41,6 +41,7 @@
 
 #include "../util/util_bit.h"
 #include "../util/util_math.h"
+#include "../util/util_once.h"
 #include "../util/util_sentry.h"
 #include "../util/util_string.h"
 
@@ -1101,6 +1102,7 @@ namespace dxvk {
 
     Rc<DxvkImage> dstImage = dstTextureInfo->GetImage();
     Rc<DxvkImage> srcImage = srcTextureInfo->GetImage();
+    m_rtx.traceStretchRect(srcTextureInfo, dstTextureInfo);
 
     if (dstImage == nullptr || srcImage == nullptr)
         return D3DERR_INVALIDCALL;
@@ -5229,6 +5231,11 @@ namespace dxvk {
       if (!readOnly) {
         pResource->remixMemoization.invalidate(offset, size);
         pResource->remixContentVersion = D3D9CommonBuffer::nextRemixContentVersion();
+        const uint32_t frame = m_dxvkDevice->getCurrentFrameId();
+        if (pResource->remixLastRewriteFrame != frame) {
+          pResource->remixLastRewriteFrame = frame;
+          ++pResource->remixRewriteFrames;
+        }
       }
       // NV-DXVK end
     }
@@ -5334,7 +5341,17 @@ namespace dxvk {
       return;
     }
     // NV-DXVK end
-    
+
+    // Queries are polled from any thread, while the command chunk is swapped out during a flush on the render thread.
+    D3D9DeviceLock lock = LockDevice();
+
+    // A device that was shut down has no command chunk. Games can still poll a query of it, such as one their
+    // launcher created before the game made its own device, and such a query has nothing left to flush.
+    if (unlikely(!m_csChunk || m_submissionFence == nullptr)) {
+      ONCE(Logger::warn("D3D9DeviceEx::ConsiderFlush: the device has no command chunk, a query of it was polled"));
+      return;
+    }
+
     uint64_t chunkId = GetCurrentSequenceNumber();
     uint64_t submissionId = m_submissionFence->value();
 

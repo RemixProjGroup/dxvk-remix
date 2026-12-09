@@ -6,8 +6,26 @@
 #include "d3d9_util.h"
 
 #include <array>
+#include <memory>
+#include <mutex>
 
 namespace dxvk {
+
+  /**
+   * \brief What the world-space capture reads from a shader
+   *
+   * Built from the shader's bytecode the first time a capture option asks for it (D3D9CommonShader::GetCaptureInfo),
+   * so a game that does not use the capture never runs these analyses.
+   */
+  struct D3D9ShaderCaptureInfo {
+    DxsoCaptureAnalysis analysis;
+    // The named constants of the shader's constant table (CTAB), empty when the bytecode has none.
+    std::vector<DxsoCtab::Constant> ctab;
+    // A vertex shader's table with the matrices on its position's path that the table leaves unnamed added under
+    // the name of their first register, and its named matrices oriented the way the instructions read them
+    // (rtx.worldSpaceCapture.autoDetect). Empty for a pixel shader.
+    std::vector<DxsoCtab::Constant> tracedCtab;
+  };
 
 
   /**
@@ -60,6 +78,18 @@ namespace dxvk {
     }
     // NV-DXVK end
 
+    // The capture's view of the shader, analyzed on the first call. Safe to call from any thread.
+    const D3D9ShaderCaptureInfo& GetCaptureInfo() const;
+
+    const DxsoSamplerRoles& GetSamplerRoles() const { return GetCaptureInfo().analysis.samplerRoles; }
+    const DxsoShaderMath* GetMath() const { return &GetCaptureInfo().analysis.math; }
+    const DxsoBaseColor& GetBaseColor(bool separateLighting = false) const {
+      const DxsoCaptureAnalysis& analysis = GetCaptureInfo().analysis;
+      return separateLighting && analysis.litBaseColor.valid ? analysis.litBaseColor : analysis.baseColor;
+    }
+
+    uint32_t GetTextureModulationScale() const { return GetCaptureInfo().analysis.textureModulationScale; }
+
     const DxsoShaderMetaInfo& GetMeta() const { return m_meta; }
     const DxsoDefinedConstants& GetConstants() const { return m_constants; }
 
@@ -68,6 +98,18 @@ namespace dxvk {
     const DxsoProgramInfo& GetInfo() const { return m_info; }
 
     uint32_t GetMaxDefinedConstant() const { return m_maxDefinedConst; }
+
+    // The named constants of the shader's constant table (CTAB), empty when the bytecode has none. With
+    // rtx.worldSpaceCapture.autoDetect on, a vertex shader's list also has its traced position matrices.
+    const std::vector<DxsoCtab::Constant>& GetCtabConstants() const;
+
+    // The output the vertex capture takes the normal from.
+    // Returns false when it takes none.
+    bool GetCapturedNormal(DxsoUsage& usage, uint32_t& usageIndex) const {
+      usage = m_capturedNormalUsage;
+      usageIndex = m_capturedNormalUsageIndex;
+      return m_capturesNormal;
+    }
 
   private:
 
@@ -87,6 +129,18 @@ namespace dxvk {
 
     std::vector<uint8_t>  m_bytecode;
     uint64_t              m_bytecodeHash = 0;
+    bool                  m_vertexShader = false;
+
+    // Copies of a shader (D3D9ShaderModuleSet hands them out by value) share one analysis.
+    struct LazyCaptureInfo {
+      std::once_flag        once;
+      D3D9ShaderCaptureInfo info;
+    };
+    std::shared_ptr<LazyCaptureInfo> m_captureInfo;
+
+    bool m_capturesNormal = false;
+    DxsoUsage m_capturedNormalUsage = DxsoUsage::Normal;
+    uint32_t m_capturedNormalUsageIndex = 0;
 
   };
 

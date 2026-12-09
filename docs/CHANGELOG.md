@@ -30,6 +30,18 @@ Entry format:
 
 ## 2026-12-09
 
+### World-space capture: camera detection for split view and projection engines
+Camera auto-detection found no camera in D3D9 shader games that send a three-register world-to-view matrix and a separate projection, and that draw much of the scene with object-to-view matrices or view-space bones: it took an inverse projection for a combined camera instead, and the scene was not ray traced. Inverse projections are now rejected as cameras, named matrices take their row or column layout from how the shader's code reads them, and shaders that project view-space positions have their projection replaced with the main camera's view-to-world matrix, so their geometry lands in world space.
+- Options: none.
+- Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### World-space capture: per-object combined matrices
+Engines that draw each object with one object-view-projection constant and no view constant had their objects captured in object space, each reporting its own object-times-view matrix as a camera, so the ray traced view tilted and skewed whenever such an object was drawn first (often while turning). Those constants are now divided by the frame's camera, like traced camera registers, so every draw writes world positions and shares one camera. Shaders without a combined or view constant have their projection replaced with view-to-world and keep their object-to-view or view constants, and projections are told apart by value. Instanced draws still stay raster: capturing each instance into its own range of one mesh was tried and drew stretched, misplaced geometry in the test game, so it was taken out again.
+- Options: none.
+- Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
 ### NUMOS haze v3 (opt-in)
 NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based height fog that stands on the ground level NUMOS measures from the scene, lit every frame by the sun, the sky and the scene's lamps (with their gobos), with rolling fog that breaks into drifting wisps and gaps. `rtx.atmosphere.hazeMode` picks it: 0 Legacy (the default, unchanged look apart from the NUMOS fixes below), 1 v3, 2 a slow reference to check v3 against. Under v3 the haze owns the air in front of every pixel, so Remix's volumetrics (except the consumer cache) and the depth fog are off; indirect and PSR rays that leave the scene add the fog between their last surface and the sky. Ground Level: Auto now counts only ground the camera sees, follows the low land, and stands on water surfaces (the ground probes count translucent instances, `FrameInputs::groundSurfaceMask`). Weather presets can carry `v3.rtx.atmosphere.<key>` lines that apply only under v3. The composite runs the haze check views once per pixel; without that, `composite_sky_provider` grew past the SPIR-V id limit with this NUMOS (6.7M ids against 4,194,303) and spirv-opt rejected it.
 - Options: added `rtx.atmosphere.hazeMode` (default 0, Legacy), the `rtx.atmosphere.haze*` v3 settings (among them `hazeGroundFromCamera` default off, `hazeRollFeatureMeters` default 0 = sized from the fog's visibility, `hazeRollWispGaps` default 1, `hazeFogDiffusion` default 0.95), `fogDropletSizeMicrons`, `fogTint`, `fogMultipleScattering` (default off), `sunGroundColor` (default 0, off), `aerialPerspectiveFarCarryVisibility` (default off); `aerialPerspectiveDebugView` reaches 11.
@@ -48,6 +60,55 @@ A draw that sampled a texture used as a render target crashed the renderer when 
 
 ### Path Tracing: Performance next to the upscaler settings
 In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### D3D9 shader lab
+`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.
+- Options: none. The tool is not part of the runtime.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLab.md](../documentation/ShaderLab.md)
+
+### World-space capture for D3D9 shader games
+D3D9 games that keep their transforms in vertex shader constants can be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected. With auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
+- Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.
+- Scene-sized offscreen targets receive the ray traced image when the game draws its scene there, light prepass buffers are skipped, and repeated, blended, albedo-less and screen passes can stay raster.
+- Shadow-map draws keep the ray traced objects they cast, so walls behind the camera keep blocking sunlight.
+- `rtx.worldSpaceCapture.enable` is read when the game starts, because the capture's code is compiled into the game's vertex shaders. Turned on in the menu, it logs once and takes effect at the next start. While it is off, no capture code is compiled into the shaders, no shader is analyzed, buffers refilled in place are not reclassified, and no draw is replayed.
+- Devices created with software or mixed vertex processing are not captured, with one log line, since their vertex constants live in buffers the replay cannot patch.
+- With `autoDetect` on, the camera constants it finds stay in memory for the session. With `saveDiscoveredBindings` also on, they and view-model handling (when a second coincident camera is found) are written to `rtx.conf`, which saves the whole `rtx.conf` layer.
+- Known limits: alpha-tested cards are not fully translated, engines that subtract the camera position before the vertex shader give camera-relative positions, pixel shader translation covers recognized products only, and instanced draws stay raster.
+- Options: added `rtx.worldSpaceCapture.enable`, `autoDetect`, `saveDiscoveredBindings`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) (how to use), [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) (how it works)
+
+### Materials from D3D9 pixel shaders
+World-space captured draws take their base color, normal, gloss and emissive textures from the roles their pixel shader gives each sampler, found by data-flow analysis of the shader's instructions, and recognize simple texture, tint and vertex-color products, so shader games get textured materials instead of the fixed-function stage state they never set. Specular maps with gloss in alpha are repacked once per texture into the spec/gloss layout by a compute pass, and texture categories can be assigned automatically from the shader.
+- Options: added `rtx.worldSpaceCapture.albedoSamplers`, `materialColorConstants`, `normalSamplers`, `normalOutput`, `smoothNormals`, `normalMapLayout`, `emissiveSamplers`, `emissiveIntensity` (1), `glossSamplers`, `glossInAlpha`, `specularMetalStrength` (0), `captureVertexColor`, `recoverLitMaterials`, `autoCategories` and `autoTagTextures`, off or empty by default. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Lights from D3D9 shaders and baked vertex colors
+Point lights that a vertex or pixel shader computes from uniform light positions, colors and falloff are recovered as Remix lights after their coordinates are checked against the captured world positions. Deferred light volumes can replace the game's lighting passes, a tagged pixel shader's output can become emission, and warm baked vertex lighting can place point lights where the game only baked its torches and lamps.
+- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `worldMatrixRegister`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLightingCapture.md](../documentation/ShaderLightingCapture.md), [ShaderLightingTools.md](../documentation/ShaderLightingTools.md)
+
+### Glow textures for light sources without emissive maps
+D3D9 draws whose color texture is tagged as a glow texture emit that texture's color where its brightest channel is above a threshold, so torches, lava and lamps light the scene while their dark parts stay unlit. A compute pass bakes each tagged texture's masked copy once, optionally normalized by its brightest part, shaped by a curve and weighted toward warm colors.
+- Options: added `rtx.glowTextures` (empty, "Glow Texture" in the texture tagging menu), `rtx.glow.threshold` (0.6), `softness` (0.15), `intensity` (1), `normalize` (off), `exponent` (0, off) and `warmth` (0, off). They do nothing until a texture is tagged. Preset-independent.
+- Commits: the commit that adds this entry.
+
+### Fix: crashes at fullscreen start, window close, query polling and failed swap chain recreation
+- **Window hook.** The hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
+- **Query polling.** Polling a query with `D3DGETDATA_FLUSH` takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
+- **Swap chain recreation.** A swap chain that could not be recreated, as when an overlay such as the Xbox Game Bar holds the game's window, no longer crashes the game with a division by zero at the next present. The presenter clears the failed handle and tries again at the next present.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: bridge DirectInput reads, window procedure lock and output folders
+Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure were read past their buffer) and bounds-check keyboard offsets, and the window procedure no longer takes its map lock twice on one thread.
+- Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and the client hands them to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set. The variables are set in the game's process, so programs the game starts inherit them.
 - Options: none.
 - Commits: the commit that adds this entry.
 

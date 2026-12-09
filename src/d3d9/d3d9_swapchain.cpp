@@ -233,6 +233,24 @@ namespace dxvk {
   }
 
 
+  // Unhooks every window still hooked for the swapchain. A swapchain that presented to more than one window, such as
+  // a game that moves from its launcher window to its game window, keeps the earlier windows hooked, and a message
+  // to one of them after the swapchain is gone would use the destroyed swapchain.
+  void ResetWindowProcsOf(const D3D9SwapChainEx* pSwapchain) {
+    std::lock_guard lock(g_windowProcMapMutex);
+
+    std::vector<HWND> windows;
+    for (const auto& [window, data] : g_windowProcMap) {
+      if (data.swapchain == pSwapchain) {
+        windows.push_back(window);
+      }
+    }
+    for (HWND window : windows) {
+      ResetWindowProc(window);
+    }
+  }
+
+
   void D3D9SwapChainEx::HookWindowProc(HWND window) {
     std::lock_guard lock(g_windowProcMapMutex);
 
@@ -294,9 +312,9 @@ namespace dxvk {
     // Swapchain may be publicly dead, but is kept internally alive for some reason,
     // so it wasn't removed from g_windowProcMap. Attempting to reference windowData.swapchain
     // may result in referencing invalidated handles/values.
-    windowData.swapchain->AddRef();
-    const auto swapchainRefCnt = windowData.swapchain->Release();
-    const bool bSkipSwapchainActions = (swapchainRefCnt == 0);
+    // The count is read, not taken with AddRef and Release: the display mode change in the swapchain's constructor
+    // sends messages here before anything holds a reference, and that pair would destroy the swapchain.
+    const bool bSkipSwapchainActions = windowData.swapchain->GetPublicRefCount() == 0;
     if(bSkipSwapchainActions) {
       ONCE(Logger::warn("[D3D9WindowProc] Swapchain handle is invalid, some of its values may not be correct."));
     }
@@ -461,7 +479,7 @@ namespace dxvk {
 
     DestroyBackBuffers();
 
-    ResetWindowProc(m_window);
+    ResetWindowProcsOf(this);
     RestoreDisplayMode(m_monitor);
 
     m_device->waitForSubmission(&m_presentStatus);

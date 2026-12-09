@@ -321,6 +321,10 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, raytracedRenderTargetTextures, {},
                     "DescriptorHashes for Render Targets. (Screens that should display the output of another camera).");
     RTX_OPTION("rtx", fast_unordered_set, particleEmitterTextures, {}, "Objects rendered with these textures will emit particles that inherit the material of the object itself.");
+    RTX_OPTION("rtx", fast_unordered_set, glowTextures, {},
+               "Textures of light sources that have no emissive map, such as torches, lava and lamps. A draw with one of them "
+               "emits the texture's color where its brightest channel is above rtx.glow.threshold, so the dark parts of the "
+               "texture, such as a torch's stick or a lamp's frame, do not glow. Applies to D3D9 draws.");
     RTX_OPTION("rtx", fast_unordered_set, smoothNormalsTextures, {},
                   "Textures on draw calls whose geometry should have smooth normals generated on the GPU.\n"
                   "This is useful for older D3D9 games where the geometry may be missing smooth normals, especially when using the VertexShader Capture mechanism.\n"

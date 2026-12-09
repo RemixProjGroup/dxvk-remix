@@ -1,0 +1,134 @@
+#pragma once
+
+#include <array>
+#include <unordered_map>
+#include <vector>
+
+#include "../util/util_matrix.h"
+
+namespace dxvk {
+  struct ShaderCameraPose {
+    Matrix4 worldToView;
+    Matrix4 viewToProjection;
+    uint32_t draws = 0;
+  };
+
+  struct ShaderCameraReference {
+    ShaderCameraPose camera;
+    bool resolved = false;
+    bool current = false;
+    bool committed = false;
+
+    // Rejected draws leave the reference provisional. The first accepted capture commits it for the frame.
+    bool resolve(const ShaderCameraPose* pCandidate, const ShaderCameraPose& previous, bool knownSource);
+    void commit() { committed = resolved && current; }
+  };
+
+  struct ShaderCameraStatistics {
+    struct Vote {
+      Matrix4 matrix;
+      uint64_t shader = 0;
+      uint32_t draws = 0;
+      bool multipleShaders = false;
+    };
+    uint32_t draws = 0;
+    uint32_t rigid = 0;
+    uint32_t projection = 0;
+    uint32_t combined = 0;
+    uint32_t perspective = 0;
+    uint32_t frames = 0;
+    uint32_t distinctSum = 0;
+    uint32_t dominantSum = 0;
+    uint32_t runnerUpSum = 0;
+    uint32_t diverseDominantFrames = 0;
+    uint32_t equalsCamera = 0;
+    uint32_t holdsCamera = 0;
+    bool traced = false;
+    Matrix4 dominantMatrix;
+    std::unordered_map<uint64_t, Vote> frameValues;
+
+    void observe(const Matrix4& matrix, uint64_t shader = 0);
+    void finishFrame();
+    bool shared() const;
+    bool hasCameraConsensus() const;
+  };
+
+  // Measures shared movement of stable source meshes without changing the capture camera.
+  class ShaderSceneMotion {
+  public:
+    struct Result {
+      uint32_t sources = 0, ambiguous = 0, matched = 0, rigid = 0;
+      uint32_t translationVotes = 0, motionVotes = 0;
+      Matrix4 translation;
+      Matrix4 motion;
+      bool commonMotion = false;
+    };
+
+    void observe(uint64_t source, const Matrix4& placement);
+    Result finishFrame();
+    void reset();
+
+  private:
+    struct Sample {
+      Matrix4 placement;
+      bool ambiguous = false;
+    };
+    std::unordered_map<uint64_t, Sample> m_current;
+    std::unordered_map<uint64_t, Sample> m_previous;
+  };
+
+  // Validates scene projection choices by the rigidity of stable source meshes in consecutive frames.
+  class ShaderProjectionResolver {
+  public:
+    struct Result {
+      uint32_t matched = 0, support = 0, runnerUp = 0, candidates = 0;
+      uint32_t pendingFrames = 0, badFrames = 0;
+      float error = 0.f, runnerError = 0.f;
+      struct Score { float fov = 0.f, error = 0.f; uint32_t support = 0; };
+      std::array<Score, 8> scores;
+      bool changed = false, validated = false;
+    };
+
+    void observeProjection(const Matrix4& projection, bool supplied = true);
+    void observe(uint64_t source, const Matrix4& objectToProjection);
+    Result finishFrame();
+    Matrix4 projectionFor(uint64_t source, const Matrix4& objectToProjection, const Matrix4& fallback) const;
+    const Matrix4* sceneProjection() const { return m_validated ? &m_projection : nullptr; }
+    bool supportsView(const Matrix4& worldToView) const;
+    void reset();
+
+  private:
+    struct Sample {
+      Matrix4 clip;
+      Matrix4 preferred;
+      bool ambiguous = false, hasPreferred = false;
+    };
+    struct Candidate {
+      Matrix4 projection;
+      uint32_t lastFrame = 0;
+      bool supplied = false;
+    };
+    std::vector<Candidate> m_candidates;
+    std::unordered_map<uint64_t, Sample> m_current, m_previous;
+    Matrix4 m_projection, m_pending;
+    uint32_t m_frame = 0, m_pendingFrames = 0, m_emptyFrames = 0, m_badFrames = 0;
+    bool m_validated = false;
+  };
+
+  Matrix4 shaderCaptureReferenceTransform(const ShaderCameraPose& captured, const ShaderCameraPose& target);
+
+  bool shaderMatrixIsProjection(const Matrix4& matrix);
+  // A pure projection in the declared register layout or transposed.
+  bool shaderMatrixIsProjectionInEitherLayout(const Matrix4& matrix);
+  // An inverse projection, as deferred renderers use to rebuild view-space positions from depth: its inverse, in
+  // either register layout, is a pure projection. It is never a camera.
+  bool shaderMatrixIsInverseProjection(const Matrix4& matrix);
+  bool shaderCameraCombinedCandidate(const Matrix4& matrix);
+  bool splitShaderCamera(const Matrix4& combined, Matrix4& worldToView, Matrix4& viewToProjection);
+  bool shaderObjectFollowsCamera(const Matrix4& objectToWorld, const Matrix4& worldToView);
+  Matrix4 loadShaderMatrix(const Vector4* pRegisters, uint32_t registerCount, bool transposed);
+  bool shaderMatrixHasPerspective(const Matrix4& matrix);
+  bool similarShaderProjection(const Matrix4& a, const Matrix4& b);
+  Matrix4 shaderObjectToWorld(const Matrix4& objectToProjection, const Matrix4& worldToView,
+                             const Matrix4& viewToProjection, const Matrix4* pWorldToProjection = nullptr);
+}

@@ -36,6 +36,45 @@ foreach external_dll : external_dll_paths
 endforeach
 
 tests = []
+
+exe = executable('test_auto_camera', files('test_auto_camera.cpp', '../../../src/d3d9/d3d9_shader_matrix.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_auto_camera', exe, env: test_env)
+tests += exe
+
+exe = executable('test_shader_matrix', files('test_shader_matrix.cpp', '../../../src/d3d9/d3d9_shader_matrix.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_shader_matrix', exe, env: test_env)
+tests += exe
+
+exe = executable('test_shader_material', files('test_shader_material.cpp', '../../../src/d3d9/d3d9_shader_material.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_shader_material', exe, env: test_env)
+tests += exe
+
+exe = executable('test_shader_light', files('test_shader_light.cpp', '../../../src/d3d9/d3d9_shader_light.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_shader_light', exe, env: test_env)
+tests += exe
+
+exe = executable('test_shader_modulation', files('test_shader_modulation.cpp', '../../../src/dxso/dxso_analysis.cpp', '../../../src/dxso/dxso_tables.cpp', '../../../src/dxso/dxso_decoder.cpp', '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_shader_modulation', exe, env: test_env)
+tests += exe
+
+exe = executable('test_shader_math', files('test_shader_math.cpp',
+  '../../../src/dxso/dxso_shader_math.cpp', '../../../src/dxso/dxso_analysis.cpp', '../../../src/dxso/dxso_tables.cpp',
+  '../../../src/dxso/dxso_decoder.cpp', '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_shader_math', exe, env: test_env, args: [join_paths(global_src_root_norm, 'tools', 'shader_lab', 'shaders', 'scene_ps.hlsl'),
+  join_paths(global_src_root_norm, 'tools', 'shader_lab', 'shaders', 'scene_vs.hlsl')])
+tests += exe
+
+exe = executable('test_dxso_ctab', files('test_dxso_ctab.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_dxso_ctab', exe, env: test_env)
+tests += exe
+
 exe = executable('test_external_effect_manifest', files('test_external_effect_manifest.cpp'), include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 # The sample effects are handed in so they are parsed as part of the test: they
 # are the worked documentation for the format, and one that stopped loading

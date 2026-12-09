@@ -204,6 +204,8 @@ namespace dxvk {
     std::array<
       DxsoRegister,
       DxsoMaxOperandCount>      src;
+    // The number of src entries this instruction decoded. The entries after them keep earlier instructions' operands.
+    uint32_t                    srcCount = 0;
 
     DxsoDefinition              def;
 
