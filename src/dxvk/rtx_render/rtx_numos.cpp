@@ -138,6 +138,10 @@ namespace dxvk {
     return RtxOptions::skyMode() == SkyMode::Numos && m_impl->gpu.shadersValid();
   }
 
+  bool RtxNumos::hazeReplacesVolumetrics() {
+    return RtxOptions::skyMode() == SkyMode::Numos && NumosSettings::resolved().hazeMode != 0;
+  }
+
   void RtxNumos::prewarmShaders() {
     if (RtxOptions::skyMode() == SkyMode::Numos) {
       m_impl->gpu.prewarmShaders(cloudRenderPass(NumosSettings::resolved()));
@@ -408,7 +412,7 @@ namespace dxvk {
     in.localLightCount = uint32_t(m_impl->localLights.size());
     in.hostSkyOverride = scene.getLightManager().getDomeLightArgs().active;
     m_hostSkyOverride = in.hostSkyOverride;
-    in.volumetricsHandoffWorldUnits = RtxGlobalVolumetrics::enable()
+    in.volumetricsHandoffWorldUnits = RtxGlobalVolumetrics::enabledThisFrame()
       ? RtxGlobalVolumetrics::froxelMaxDistanceMeters() * RtxOptions::getMeterToWorldUnitScale() : 0.0f;
     in.hostLocalLightInjection = false;
     in.debugViewActive = ctx.getCommonObjects()->metaDebugView().getDebugViewIndex() != DEBUG_VIEW_DISABLED;
@@ -609,6 +613,7 @@ namespace dxvk {
     ctx.bindResourceView(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT, view(o ? o->apFarTransmittance : 0), nullptr);
     ctx.bindResourceView(COMPOSITE_SKY_AP_FROXEL_AUX_INPUT, view(o ? o->apFroxelAux : 0), nullptr);
     ctx.bindResourceView(COMPOSITE_SKY_AP_TILE_DEPTH_INPUT, view(o ? o->apTileDepth : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_REFERENCE_INPUT, view(o ? o->hazeReference : 0), nullptr);
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHTS_INPUT, buffer(o ? o->apLights : 0));
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT, buffer(o ? o->apLightClusters : 0));
     ctx.bindResourceSampler(COMPOSITE_SKY_AP_SAMPLER, sampler(o ? o->linearClampSampler : 0));

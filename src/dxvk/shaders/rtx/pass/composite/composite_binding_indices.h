@@ -97,6 +97,8 @@
 #define COMPOSITE_SKY_NIGHT_SKY_MOON_INPUT                         94
 // The near field's deepest surface per froxel column (FrameOutputs::apTileDepth), for the depth-aware upsample.
 #define COMPOSITE_SKY_AP_TILE_DEPTH_INPUT                          95
+// The haze reference's accumulation (FrameOutputs::hazeReference): in-scatter sum and sample count per pixel.
+#define COMPOSITE_SKY_HAZE_REFERENCE_INPUT                         96
 
 // Inputs/Outputs
 

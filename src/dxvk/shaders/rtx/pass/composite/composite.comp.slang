@@ -655,10 +655,71 @@ void applySkyContribution(
 // clouds is not counted twice. NUMOS works in its pre-exposed scale (cb.skyRadianceScale), and
 // cloudOverPixel stays in that scale between the two calls.
 
+// Set while applyAerialPerspective composites the pixel's own primary surface or sky: the haze reference
+// and the haze debug views describe that layer only.
+static bool gHazePrimaryLayer = false;
+
+#if COMPOSITE_SKY_PROVIDER
+// The haze debug views (DEBUG_VIEW_HAZE_*), written to the debug view so exposure and the tonemapper do not
+// touch them. Every view has a mid-grey patch (0.18) in its top left corner, as a check that the display
+// shows the written values unchanged. In NUMOS's pre-exposed scale, as the composite works.
+void storeHazeDebugView(uint2 pixelCoordinate, vec3 inScatter, vec3 transmittance, vec3 v3NearInScatter)
+{
+  const uint view = cb.debugViewIdx;
+  if (view < DEBUG_VIEW_HAZE_IN_SCATTER || view > DEBUG_VIEW_HAZE_ONLY)
+  {
+    return;
+  }
+  const vec2 screenUV = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
+  if (screenUV.x < 0.04f && screenUV.y < 0.07f)
+  {
+    storeInDebugView(pixelCoordinate, vec3(0.18f));
+    return;
+  }
+  const vec3 lumaWeights = vec3(0.2126f, 0.7152f, 0.0722f);
+  vec3 color = vec3(0.0f);
+  if (view == DEBUG_VIEW_HAZE_IN_SCATTER)
+  {
+    vec3 legend;
+    color = apDebugLegend(kApDebugViewInScatter, screenUV, legend)
+      ? legend : apDebugFalseColor(dot(inScatter, lumaWeights) * skyArgs.apDebugNitsPerUnit);
+  }
+  else if (view == DEBUG_VIEW_HAZE_TRANSMITTANCE)
+  {
+    vec3 legend;
+    color = apDebugLegend(kApDebugViewTransmittance, screenUV, legend) ? legend : saturate(transmittance);
+  }
+  else if (view == DEBUG_VIEW_HAZE_REFERENCE_ERROR)
+  {
+    // (real time - reference) / reference of the near field's luminance: grey within 5 %, then red where the
+    // real time is brighter and blue where it is darker, full at 25 %. Black without reference samples.
+    const vec4 reference = SkyHazeReference.Load(int3(pixelCoordinate, 0));
+    if (skyArgs.apHazeMode == kHazeModeReference && reference.a > 0.0f)
+    {
+      const float referenceLuminance = dot(reference.rgb / reference.a, lumaWeights);
+      const float error = (dot(v3NearInScatter, lumaWeights) - referenceLuminance) / max(referenceLuminance, 1e-6f);
+      const float strength = saturate((abs(error) - 0.05f) / 0.2f);
+      color = abs(error) <= 0.05f ? vec3(0.5f)
+            : lerp(vec3(0.5f), error > 0.0f ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 0.2f, 1.0f), 0.3f + 0.7f * strength);
+    }
+  }
+  else
+  {
+    // The in-scatter alone, per channel, log encoded from 1e-4 (0) to 1e4 (1) cd/m^2: an exact record of the
+    // haze for frame-to-frame comparisons.
+    const vec3 nits = max(inScatter * skyArgs.apDebugNitsPerUnit, vec3(1e-4f));
+    color = saturate((log10(nits) + 4.0f) / 8.0f);
+  }
+  storeInDebugView(pixelCoordinate, color);
+}
+#endif
+
 // The air between the camera and a surface at viewDistance (world units), or the sky on a primary
 // miss. radianceThroughput weights the in-scatter.
 // It is skipped while the camera is under water (cb.skyCameraInMedium), where the path tracer's medium
 // owns every ray (NUMOS docs/aerial-perspective-v2.md, 4.4).
+//
+// Under rtx.atmosphere.hazeMode v3 and reference, NUMOS's haze composite (numosApplyHaze) takes its place.
 void applyAerialPerspective(
   uint2 pixelCoordinate,
   bool primaryMiss,
@@ -675,6 +736,36 @@ void applyAerialPerspective(
   }
   const float scale = cb.skyRadianceScale;
   radianceOutput *= scale;
+  if (skyArgs.apHazeMode != kHazeModeLegacy)
+  {
+    const vec3 skyInput = radianceOutput;
+    vec3 inScatter;
+    vec3 transmittance;
+    vec3 v3NearInScatter;
+    numosApplyHaze(cb.camera, skyArgs, cb.skyHostSkyOverride != 0, SkyApNearScatter, SkyHazeReference,
+      gHazePrimaryLayer, SkyApFarScatter, SkyApFarTransmittance, SkyApSampler, pixelCoordinate, primaryMiss,
+      viewDistance, volumeAttenuation, radianceThroughput, cloudOverPixel, radianceOutput, inScatter, transmittance,
+      v3NearInScatter);
+    if (gHazePrimaryLayer)
+    {
+      storeHazeDebugView(pixelCoordinate, inScatter, transmittance, v3NearInScatter);
+    }
+    if (gHazePrimaryLayer && primaryMiss && cb.debugViewIdx == DEBUG_VIEW_HAZE_GATE)
+    {
+      // Sky pixels only: grey where the identity holds to 1e-3, red rising to full at 1e-1. Surfaces black.
+      const float error = numosHazeGateError(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter,
+        SkyApFarTransmittance, SkyApSampler, pixelCoordinate, volumeAttenuation, radianceThroughput, cloudOverPixel,
+        skyInput);
+      storeInDebugView(pixelCoordinate, error <= 1e-3f ? vec3(0.5f)
+        : vec3(0.5f + 0.5f * saturate(log10(error / 1e-3f) / 2.0f), 0.0f, 0.0f));
+    }
+    else if (gHazePrimaryLayer && cb.debugViewIdx == DEBUG_VIEW_HAZE_GATE)
+    {
+      storeInDebugView(pixelCoordinate, vec3(0.0f));
+    }
+    radianceOutput /= scale;
+    return;
+  }
   numosApplyAerialPerspective(cb.camera, skyArgs, cb.skyHostSkyOverride != 0,
     SkyApNearScatter, SkyApTileDepth, SkyApFarScatter, SkyApFarTransmittance, SkyApFroxelAux, SkyApLights, SkyApLightClusters,
     SkyApSampler, pixelCoordinate, primaryMiss, viewDistance, volumeAttenuation, radianceThroughput,
@@ -1081,8 +1172,10 @@ vec4 compositeResult(
     // Background radiance already carries foreground transparency from the geometry resolver.
     // The sky already carries its full column; on a miss NUMOS replaces its first range with the
     // shadowed near field.
+    gHazePrimaryLayer = true;
     applyAerialPerspective(pixelCoordinate, primaryMiss, viewDistance, volumeAttenuation,
       primaryAttenuation, cloudOverPixel, radianceOutput);
+    gHazePrimaryLayer = false;
     if (trackSkyLayer) {
       // On a miss the layer so far is exactly the cloud laid over the sky (cloudOverPixel); with that
       // as its input NUMOS's miss branch keeps no sky, so the result is the clouds and the air alone.

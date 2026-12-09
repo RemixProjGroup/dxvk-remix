@@ -286,6 +286,15 @@ namespace dxvk {
       return overriddenByWeather(*e) ? shownValue<bool>(*e) : e->boolOption->get();
     }
 
+    int intValue(const char* key) {
+      const std::string full = std::string(kKeyPrefix) + key;
+      const NumosSettings::Entry* e = NumosSettings::find(full.c_str());
+      if (e == nullptr || e->intOption == nullptr) {
+        return 0;
+      }
+      return overriddenByWeather(*e) ? shownValue<int32_t>(*e) : e->intOption->get();
+    }
+
     float floatValue(const char* key) {
       const std::string full = std::string(kKeyPrefix) + key;
       const NumosSettings::Entry* e = NumosSettings::find(full.c_str());
@@ -583,6 +592,32 @@ namespace dxvk {
                     ? NumosSettings::resolved().unitsPerMeter : RtxOptions::getMeterToWorldUnitScale());
       RemixGui::SetTooltipToLastWidgetOnHover("The game's measured scale, configured in Setup.");
       setting("hazeWorldScale", "Haze World Scale", 0.005f, 0.01f, 10.0f, "%.3f");
+
+      if (ImGui::TreeNode("Haze renderer")) {
+        {
+          static const int values[] = { 0, 1, 2 };
+          static const char* names[] = { "Legacy", "V3", "Reference" };
+          choice("hazeMode", "Haze Renderer", values, names, 3);
+        }
+        ImGui::BeginDisabled(intValue("hazeMode") == 0);
+        setting("hazeGroundFromCamera", "Ground From Eye Height");
+        setting("hazeEyeHeightWorldUnits", "Eye Height", 1.0f, 0.0f, 10000.0f, "%.0f units");
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(intValue("hazeMode") != 2);
+        setting("hazeReferenceShadows", "Reference Shadow Rays");
+        setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 16.0f);
+        setting("hazeReferenceSteps", "Reference March Steps", 1.0f, 4.0f, 256.0f);
+        ImGui::EndDisabled();
+        {
+          static const int values[] = { 0, 1, 2, 3 };
+          static const char* names[] = { "Off", "Slab", "Dense Slab", "Emission Only" };
+          choice("hazeTestMedium", "Test Medium", values, names, 4);
+        }
+        ImGui::BeginDisabled(intValue("hazeTestMedium") != 3);
+        setting("hazeTestEmission", "Test Emission", 0.001f, 0.0f, 100.0f, "%.4f");
+        ImGui::EndDisabled();
+        ImGui::TreePop();
+      }
 
       if (ImGui::TreeNode("Ground fog")) {
         setting("fogVisibilityMeters", "Fog Visibility", 10.0f, 0.0f, 100000.0f, "%.0f m");

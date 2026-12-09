@@ -103,6 +103,21 @@ namespace dxvk {
                                               "Red: the cloud's weight in the motion vector\n"
                                               "Green: cloud opacity\n"
                                               "Blue: the depth is the cloud's"},
+        {DEBUG_VIEW_HAZE_IN_SCATTER, "Haze In-Scatter",
+                                     "The haze's in-scatter at the pixel in cd/m^2 (rtx.atmosphere.hazeMode v3 and reference), false color "
+                                     "from 1e-4 (dark blue) to 1e4 (white), a dark line per decade; legend strip at the bottom. Not affected "
+                                     "by exposure or the tonemapper. The top left patch is mid-grey (0.18)."},
+        {DEBUG_VIEW_HAZE_TRANSMITTANCE, "Haze Transmittance",
+                                        "The haze's transmittance to the pixel's surface or the sky, grey (white: clear)."},
+        {DEBUG_VIEW_HAZE_REFERENCE_ERROR, "Haze Reference Error",
+                                          "With rtx.atmosphere.hazeMode reference: the real-time near field's luminance against the reference. "
+                                          "Grey within 5 %, red where the real time is brighter, blue where it is darker, full at 25 %."},
+        {DEBUG_VIEW_HAZE_ONLY, "Haze Only",
+                               "The haze's in-scatter alone, per channel, log encoded from 1e-4 (black) to 1e4 (white) cd/m^2."},
+        {DEBUG_VIEW_HAZE_GATE, "Haze Sky Identity",
+                               "On sky pixels: the haze over the sky against the haze over a surface standing at the near range that "
+                               "shows what lies beyond it, with the sky and with a black sky behind the clouds. Grey where they agree "
+                               "to 0.1 %, red rising to full at 10 %. Surfaces are black."},
         {DEBUG_VIEW_TRIANGLE_NORMAL, "Triangle Normal"},
         {DEBUG_VIEW_INTERPOLATED_VERTEX_NORMAL, "Interpolated Vertex Normal"},
         {DEBUG_VIEW_GEOMETRY_NORMAL, "Geometry Normal"},

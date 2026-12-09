@@ -33,6 +33,7 @@
 #include "rtx_ray_reconstruction.h"
 #include "rtx_restir_gi_rayquery.h"
 #include "rtx_debug_view.h"
+#include "rtx_numos.h"
 #include "rtx_sparse_rendering.h"
 
 #include "../util/util_global_time.h"
@@ -136,6 +137,7 @@ namespace dxvk {
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
         TEXTURE3D(COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
         TEXTURE2D(COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
+        TEXTURE2D(COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
         STRUCTURED_BUFFER(COMPOSITE_SKY_AP_LIGHTS_INPUT)
         STRUCTURED_BUFFER(COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT)
         SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
@@ -459,7 +461,8 @@ namespace dxvk {
     compositeArgs.camera = sceneManager.getCamera().getShaderConstants();
     compositeArgs.frameIdx = frameIdx;
 
-    if (enableFog()) {
+    // NUMOS's v3 haze owns the air in front of every pixel; the depth-based fog would count it twice.
+    if (enableFog() && !RtxNumos::hazeReplacesVolumetrics()) {
       // Pre-exposure (rtx_pre_exposure.h): the fog colour is radiance.
       const float colorScale = fogColorScale() * PreExposure::get();
       auto& fog = settings.fog;
