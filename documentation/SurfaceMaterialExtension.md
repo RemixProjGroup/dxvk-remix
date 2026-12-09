@@ -40,9 +40,11 @@ Entry B holds inputs that do not fit in entry A. Word 0 is its own flags word (`
 | 1-15 | reserved for the energy-conserving BSDF's inputs | bits 0-7 reserved |
 | 16-25 | reserved for the layer list of the deferred layered materials (sType `0x4E561005`) | bit 8 reserved |
 | 26-28 | dielectric F0, f16 linear RGB (`remixapi_MaterialInfoDielectricSpecularEXT`) | `DIELECTRIC_SPECULAR` (9), `DIELECTRIC_SPECULAR_DIRECT_ONLY` (10) |
-| 29-31 | reserved | |
+| 29 | reserved for a specular occlusion texture | |
+| 30 | specular occlusion: constant (low byte) and strength (high byte), unorm8 (`remixapi_MaterialInfoSpecularOcclusionEXT`) | `SPECULAR_OCCLUSION` (11) |
+| 31 | reserved | |
 
-Bits 11-15 are free.
+Bits 12-15 are free.
 
 The shader reads entry B only when entry A has the `BSDF_ENTRY` flag. It then loads B's word 0 and words 24-31, one
 16-byte load each. A material without entry B reads nothing more than before.

@@ -47,9 +47,10 @@ struct OpaqueMaterialArgs {
   float legacyFresnelGrazing = 1.f;
   // NV-DXVK end
   uint grazingFollowsBaseReflectivity = 0;
+  // 0: specular occlusion off. Else the estimator (SPECULAR_OCCLUSION_ESTIMATOR_*, shared_constants.h).
+  uint specularOcclusionMode = 0;
+  float specularOcclusionStrength = 1.f;
   uint pad0 = 0;
-  uint pad1 = 0;
-  uint pad2 = 0;
 };
 
 struct TranslucentMaterialArgs {
@@ -77,6 +78,36 @@ static_assert((sizeof(TranslucentMaterialArgs) & 15) == 0);
 #include "../shaders/rtx/utility/shared_constants.h"
 
 namespace dxvk {
+
+struct SpecularOcclusionOptions {
+  friend class ImGUI;
+
+  RTX_OPTION_ARGS("rtx.specularOcclusion", bool, enable, false,
+             "Specular occlusion: reduces the reflection of materials that declare an occlusion value "
+             "(remixapi_MaterialInfoSpecularOcclusionEXT, or the USD inputs specular_occlusion_constant and "
+             "specular_occlusion_strength), for the small relief a normal map stands for (gaps between wood chips, "
+             "pores, cracks), which the path tracer cannot see. The reduction grows toward grazing view angles and "
+             "on smoother surfaces, and multiplies the material's F0, so it applies to every path (lights, sampled "
+             "reflections, RTXDI, ReSTIR GI, the denoiser guides). The occluded energy is lost.\n"
+             "Turning it on also turns on rtx.opaqueMaterial.grazingFollowsBaseReflectivity, so the grazing "
+             "reflectance drops with the F0.\n"
+             "Materials without an occlusion value are unchanged. Off: the image is unchanged.",
+             // Decides whether a material's extension entry carries the occlusion, so a change rebuilds every instance
+             // (retained API instances are not re-read otherwise).
+             args.flags = RtxOptionFlags::InvalidatesDrawcallTranslation);
+  RTX_OPTION("rtx.specularOcclusion", float, strength, 1.f,
+             "A global multiplier on every material's specular occlusion strength, 0 to 1.");
+  RTX_OPTION("rtx.specularOcclusion", int, estimator, 0,
+             "The specular occlusion estimator. 0: Cone-cone intersection (Oat and Sander 2007, Jimenez and others "
+             "2016), strong at grazing angles. 1: Lagarde and de Rousiers 2014, close to the occlusion value itself "
+             "on rough surfaces at every angle.");
+
+public:
+  // The shader's mode: 0 off, else the estimator plus one.
+  static uint32_t shaderMode() {
+    return enable() ? uint32_t(std::clamp(estimator(), 0, 1)) + 1u : 0u;
+  }
+};
 
 struct OpaqueMaterialOptions {
   friend class ImGUI;
@@ -136,7 +167,10 @@ public:
     args.enableThinFilmOverride = enableThinFilmOverride();
     // Note: GPU expects the thin film thickness override to be normalized on the maximum range.
     args.thinFilmNormalizedThicknessOverride = std::clamp(thinFilmThicknessOverride() / OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS, 0.0f, 1.0f);
-    args.grazingFollowsBaseReflectivity = grazingFollowsBaseReflectivity();
+    // Specular occlusion multiplies F0 and needs the grazing reflectance to follow it.
+    args.specularOcclusionMode = SpecularOcclusionOptions::shaderMode();
+    args.specularOcclusionStrength = std::clamp(SpecularOcclusionOptions::strength(), 0.f, 1.f);
+    args.grazingFollowsBaseReflectivity = grazingFollowsBaseReflectivity() || args.specularOcclusionMode != 0;
   }
 };
 

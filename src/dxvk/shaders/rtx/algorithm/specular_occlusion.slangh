@@ -1,0 +1,88 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/utility/math.slangh"
+#include "rtx/utility/shared_constants.h"
+
+// Specular occlusion (rtx.specularOcclusion.*): how much of a surface's reflection survives the small relief its normal
+// map stands for. Written from the papers: Oat and Sander 2007 "Ambient Aperture Lighting" and Jimenez and others 2016
+// "Practical Real-Time Strategies for Accurate Indirect Occlusion" (cone-cone), Lagarde and de Rousiers 2014
+// "Moving Frostbite to PBR" (the comparison). tests/rtx/unit/test_specular_occlusion.cpp mirrors this file.
+
+// The area of a spherical cap of half angle a, without the common factor 2 pi.
+float specularOcclusionCapArea(float a)
+{
+  return 1.0f - cos(a);
+}
+
+// The area two spherical caps of half angles a and b share when their axes are d apart: the smaller cap when one
+// holds the other, none when they do not touch, and a smoothstep between.
+float specularOcclusionCapIntersection(float a, float b, float d)
+{
+  const float inside = abs(a - b);
+  const float apart = a + b;
+  const float smaller = specularOcclusionCapArea(min(a, b));
+  if (d <= inside)
+  {
+    return smaller;
+  }
+  if (d >= apart)
+  {
+    return 0.0f;
+  }
+  const float t = 1.0f - (d - inside) / (apart - inside);
+  return smaller * t * t * (3.0f - 2.0f * t);
+}
+
+// Cone-cone: the occlusion value becomes a cone of open directions around the normal, the reflection a cone around the
+// mirror direction as wide as the roughness. Returns the share of the reflection cone inside the open cone, relative
+// to an unoccluded hemisphere, so an occlusion of 1 returns 1.
+float calcSpecularOcclusionCone(float occlusion, float perceptualRoughness, float nDotV)
+{
+  if (occlusion >= 1.0f)
+  {
+    return 1.0f;
+  }
+  const float specularAngle = max(perceptualRoughness, 0.1f) * (pi / 2.0f);
+  const float visibilityAngle = acos(sqrt(saturate(1.0f - occlusion)));
+  const float between = acos(saturate(nDotV));
+  const float open = specularOcclusionCapIntersection(specularAngle, visibilityAngle, between);
+  const float hemisphere = specularOcclusionCapIntersection(specularAngle, pi / 2.0f, between);
+  return min(1.0f, open / max(hemisphere, 1e-6f));
+}
+
+// Lagarde and de Rousiers 2014. On rough surfaces it returns about the occlusion value at every view angle.
+float calcSpecularOcclusionLagarde(float occlusion, float perceptualRoughness, float nDotV)
+{
+  const float alpha = perceptualRoughness * perceptualRoughness;
+  return saturate(pow(saturate(nDotV) + occlusion, exp2(-16.0f * alpha - 1.0f)) - 1.0f + occlusion);
+}
+
+// The factor on F0: 1 = unchanged. mode is OpaqueMaterialArgs::specularOcclusionMode.
+float calcSpecularOcclusion(uint mode, float occlusion, float strength, float perceptualRoughness, float nDotV)
+{
+  const float estimate = mode == SPECULAR_OCCLUSION_ESTIMATOR_LAGARDE ?
+    calcSpecularOcclusionLagarde(occlusion, perceptualRoughness, nDotV) :
+    calcSpecularOcclusionCone(occlusion, perceptualRoughness, nDotV);
+  return lerp(1.0f, estimate, saturate(strength));
+}

@@ -2608,6 +2608,9 @@ namespace dxvk {
       preCreationHash = XXH64(&dielectricSpecularToggle, sizeof(dielectricSpecularToggle), preCreationHash);
       const uint32_t dielectricDirectOnlyToggle = RtxOptions::HostImport::enableDielectricSpecularDirectOnly() ? 1u : 0u;
       preCreationHash = XXH64(&dielectricDirectOnlyToggle, sizeof(dielectricDirectOnlyToggle), preCreationHash);
+      // And the specular occlusion toggle (rtx.specularOcclusion.enable), which decides whether the entry carries it.
+      const uint32_t specularOcclusionToggle = SpecularOcclusionOptions::enable() ? 1u : 0u;
+      preCreationHash = XXH64(&specularOcclusionToggle, sizeof(specularOcclusionToggle), preCreationHash);
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
@@ -2771,6 +2774,13 @@ namespace dxvk {
         && RtxOptions::HostImport::enableDielectricSpecularDirectOnly()
         && opaqueMaterialData.getDielectricSpecularDirectOnly();
 
+      // Per-material specular occlusion (remixapi_MaterialInfoSpecularOcclusionEXT or the USD inputs), also carried by the
+      // BSDF entry. It is written only while rtx.specularOcclusion.enable is on and the material occludes anything.
+      const float specularOcclusionConstant = opaqueMaterialData.getSpecularOcclusionConstant();
+      const float specularOcclusionStrength = opaqueMaterialData.getSpecularOcclusionStrength();
+      const bool hasSpecularOcclusion = SpecularOcclusionOptions::enable()
+        && specularOcclusionConstant < 1.f && specularOcclusionStrength > 0.f;
+
       // The layers (remixapi_MaterialInfoOpaqueDetailLayersEXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
       // remixapi_MaterialInfoOpaqueClearCoatEXT), carried by the surface material extension entry.
       // White mode drops them with the other textures.
@@ -2917,8 +2927,11 @@ namespace dxvk {
         if (hasDielectricSpecular) {
           subsurfaceMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
         }
+        if (hasSpecularOcclusion) {
+          subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular) {
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
         auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
@@ -2935,6 +2948,9 @@ namespace dxvk {
         };
         if (hasDielectricSpecular) {
           tintOnlyMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
+        }
+        if (hasSpecularOcclusion) {
+          tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
         }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }

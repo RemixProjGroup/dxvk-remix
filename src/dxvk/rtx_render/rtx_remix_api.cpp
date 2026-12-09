@@ -814,7 +814,9 @@ namespace {
           src.getTextureOffset(),
           src.getTextureRotation(),
           src.getDielectricSpecular(),
-          src.getDielectricSpecularDirectOnly()
+          src.getDielectricSpecularDirectOnly(),
+          src.getSpecularOcclusionConstant(),
+          src.getSpecularOcclusionStrength()
         };
         if (src.getLayers().isSet()) {
           OpaqueMaterialLayers layers = src.getLayers();
@@ -936,6 +938,8 @@ namespace {
         auto extSkyLitParticle = pnext::find<remixapi_MaterialInfoOpaqueSkyLitParticleEXT>(&info);
         const remixapi_MaterialInfoDielectricSpecularEXT* extDielectricSpecular =
           dxvk::remix_material::findDielectricSpecular(info.pNext);
+        const remixapi_MaterialInfoSpecularOcclusionEXT* extSpecularOcclusion =
+          dxvk::remix_material::findSpecularOcclusion(info.pNext);
         Vector3 albedoTint = extAlbedoTint ? tovec3(extAlbedoTint->albedoTint) : Vector3{ 1.f, 1.f, 1.f };
         if (mappingTint != nullptr) {
           albedoTint.x *= mappingTint[0];
@@ -1017,6 +1021,9 @@ namespace {
           extDielectricSpecular ? tovec3(extDielectricSpecular->dielectricSpecular) : Vector3{ 0.f, 0.f, 0.f },
           extDielectricSpecular != nullptr && extDielectricSpecular->revision >= 2 &&
             (extDielectricSpecular->flags & REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY) != 0,
+          // Specular occlusion. 0 in the struct means 1, so a zero-initialized struct has no effect.
+          extSpecularOcclusion && extSpecularOcclusion->occlusionConstant > 0.f ? extSpecularOcclusion->occlusionConstant : 1.f,
+          extSpecularOcclusion && extSpecularOcclusion->strength > 0.f ? extSpecularOcclusion->strength : 1.f,
         };
         const OpaqueMaterialLayers layers = toOpaqueMaterialLayers(
           pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info), pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info),
@@ -1774,6 +1781,11 @@ namespace {
     if (const remixapi_MaterialInfoDielectricSpecularEXT* specular = dxvk::remix_material::findDielectricSpecular(info.pNext)) {
       pod(specular->sType);
       bytes(&specular->bodySize, sizeof(*specular) - offsetof(remixapi_MaterialInfoDielectricSpecularEXT, bodySize));
+    }
+
+    if (const remixapi_MaterialInfoSpecularOcclusionEXT* occlusion = dxvk::remix_material::findSpecularOcclusion(info.pNext)) {
+      pod(occlusion->sType);
+      bytes(&occlusion->bodySize, sizeof(*occlusion) - offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize));
     }
 
     if (const remixapi_AssetKeyEXT* assetKey = findAssetKey(info.pNext)) {

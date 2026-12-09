@@ -634,6 +634,59 @@ The `[MaterialUpdate]` log line reports the totals: `inPlace`, `rebuilt`, `slots
 only updates caused, in frames whose scene was unchanged) and `liveSlots` (the surface material slots the live materials
 hold).
 
+### Specular occlusion (1.11)
+
+```c
+typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
+  remixapi_StructType sType;   // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT
+  void*               pNext;
+  uint32_t            bodySize; // 24
+  uint32_t            revision; // 1
+  float               occlusionConstant; // [0, 1]; 0 means 1
+  float               strength;          // [0, 1]; 0 means 1
+  uint32_t            flags;             // reserved, 0
+  uint32_t            reserved;          // 0
+} remixapi_MaterialInfoSpecularOcclusionEXT;
+```
+
+- Chained to an opaque material (`remixapi_MaterialInfoOpaqueEXT`). Declares
+  how much of the material's reflection is blocked by the small relief its
+  normal map stands for (gaps between wood chips, pores, cracks), which a path
+  tracer cannot see. `occlusionConstant` is an ambient occlusion value: the
+  share of open directions above the surface, 1 = none blocked.
+- The runtime turns it into a factor on the material's final F0 with a
+  cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016): the
+  reduction grows toward grazing view angles and on smoother surfaces, and is
+  1 at an occlusion of 1. `strength` blends between no effect (0 is read as 1,
+  so set a small value for a weak effect) and the full estimate. The grazing
+  reflectance follows the F0 (`rtx.opaqueMaterial.grazingFollowsBaseReflectivity`
+  is forced on with it). Every path sees the same F0, so lights, sampled
+  reflections, RTXDI, ReSTIR GI and the denoiser guides agree. The occluded
+  energy is lost, not given to the diffuse.
+- Applied while `rtx.specularOcclusion.enable` is on (default off). Off, or
+  with an occlusion of 1, the material is rendered as without the struct.
+- `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...)` reports
+  revision 1. A flat struct; the bridge carries it as bytes. A runtime that
+  does not know it ignores it.
+- The values fold into the material's content hash only when they differ from
+  1, so the keys of materials without it are unchanged. USD materials can set
+  the same values with `inputs:specular_occlusion_constant` and
+  `inputs:specular_occlusion_strength`.
+- The material's BSDF entry carries it (word 30,
+  `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION`, 8 bits each). Word 29
+  is kept for an occlusion texture in a later revision. See
+  `documentation/SurfaceMaterialExtension.md`.
+- `rtx.apiRecord` does not record it.
+- Known limits:
+  - The grazing reflectance is F0 / 0.039 capped at 1, so occlusion lowers
+    it only where the occluded F0 (F0 x factor) is below 0.039. A material
+    with a higher F0 keeps its full grazing reflection until the factor
+    takes it under that.
+  - The grazing rule multiplies by the material's opacity, which the G-buffer
+    stores in 8 bits; a thin-film material counts as opacity 1.
+  - `rtx.specularOcclusion.enable` forces the grazing rule on for every
+    material, not only those with the struct.
+
 ## Meshes
 
 ### `CreateMesh` / `CreateMeshBatched` / `DestroyMesh`
@@ -2024,7 +2077,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.10.0. 1.6, 1.7, 1.8 and 1.10 append no slot to `remixapi_Interface`; 1.9 appends `SetDistortionVolumes`. The sType `0x4E561005` is
+The API version is 1.11.0. 1.6, 1.7, 1.8, 1.10 and 1.11 append no slot to `remixapi_Interface`; 1.9 appends `SetDistortionVolumes`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of

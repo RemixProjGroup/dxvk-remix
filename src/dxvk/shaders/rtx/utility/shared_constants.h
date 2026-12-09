@@ -42,6 +42,9 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // The base reflectivity at and above which the grazing reflectance stays 1 when it follows the base reflectivity.
 // The standard dielectric F0 is 0.04; 0.039 absorbs the 16-bit float rounding of the stored base reflectivity.
 #define GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE 0.039f
+// Specular occlusion estimators (OpaqueMaterialArgs::specularOcclusionMode). 0 is off.
+#define SPECULAR_OCCLUSION_ESTIMATOR_CONE 1
+#define SPECULAR_OCCLUSION_ESTIMATOR_LAGARDE 2
 // bits for flags field in OpaqueSurfaceMaterial
 #define OPAQUE_SURFACE_MATERIAL_FLAG_USE_THIN_FILM_LAYER (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(0))
 #define OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(1))
@@ -129,6 +132,10 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // at most the standard dielectric F0 (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR).
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY (1 << 10)
 #define SURFACE_MATERIAL_BSDF_ENTRY_DIELECTRIC_SPECULAR_WORD 26
+// Word 30 holds the opaque material's specular occlusion constant (low byte) and its strength (high byte), 8 bits each
+// (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable). Word 29 is reserved for its texture.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION (1 << 11)
+#define SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD 30
 
 // Note: Bits for flags field in TranslucentSurfaceMaterial and TranslucentSurfaceMaterialInteraction
 // If set, then the texture bound to transmittanceOrDiffuseTextureIndex is an albedo map for the diffuse layer

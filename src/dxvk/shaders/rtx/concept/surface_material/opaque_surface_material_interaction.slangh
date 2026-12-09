@@ -22,6 +22,7 @@
 #pragma once
 
 #include "opaque_surface_material_blending.slangh"
+#include "rtx/algorithm/specular_occlusion.slangh"
 
 // Opaque Surface Material Interaction Constants
 
@@ -1439,6 +1440,21 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       {
         opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR;
       }
+    }
+
+    // Specular occlusion (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION, rtx.specularOcclusion.enable): scales the
+    // final F0, which the grazing reflectance then follows (rtx.opaqueMaterial.grazingFollowsBaseReflectivity is forced
+    // on with it). The view is this ray's, so a secondary hit is occluded for the bounce that reaches it.
+    // viewDirection points from the surface to the viewer, so n.v is positive for a visible front face.
+    if (cb.opaqueMaterialArgs.specularOcclusionMode != 0 &&
+        (bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION) != 0)
+    {
+      const uint occlusionWord = bsdfWords24To31.w & 0xFFFFu;
+      const float occlusion = float(occlusionWord & 0xFFu) / 255.0f;
+      const float strength = float(occlusionWord >> 8) / 255.0f * cb.opaqueMaterialArgs.specularOcclusionStrength;
+      const float nDotV = dot(opaqueSurfaceMaterialInteraction.shadingNormal, minimalRayInteraction.viewDirection);
+      opaqueSurfaceMaterialInteraction.baseReflectivity *=
+        calcSpecularOcclusion(cb.opaqueMaterialArgs.specularOcclusionMode, occlusion, strength, roughness, nDotV);
     }
   }
    

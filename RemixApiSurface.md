@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `10` |
+| `REMIXAPI_VERSION_MINOR` | `11` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -225,6 +225,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT` | `0x4E561006` | Added in 1.7. 0x4E561005 is reserved for the deferred layered materials; never give it to another struct. |
 | `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT` | `0x4E561007` | Added in 1.8. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT` | `0x4E561008` | Added in 1.10. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT` | `0x4E561009` | Added in 1.11. |
 
 ### `remixapi_ErrorCode`
 
@@ -666,6 +667,28 @@ predates the struct ignores it and animates every texture.
 | `uint32_t` | `revision` | 2 |
 | `remixapi_Float3D` | `dielectricSpecular` |  |
 | `uint32_t` | `flags` | REMIXAPI_DIELECTRIC_SPECULAR_FLAG_*; revision 1: 0 |
+
+### `remixapi_MaterialInfoSpecularOcclusionEXT`
+
+Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. Specular occlusion:
+how much of the material's reflection survives the small relief its normal map stands for (gaps, pores, cracks),
+which a path tracer cannot see. occlusionConstant is the share of open directions above the surface (an ambient
+occlusion value, 1 = none occluded); the runtime turns it into a reduction of F0 (and so of the grazing
+reflectance) that grows toward grazing view angles and on smoother surfaces. strength scales the effect.
+A zero field means 1, so a zero-initialised struct has no effect. Applied while rtx.specularOcclusion.enable is
+on. Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or
+later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.11.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 24 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `float` | `occlusionConstant` | [0, 1]; 0 means 1 |
+| `float` | `strength` | [0, 1]; 0 means 1 |
+| `uint32_t` | `flags` | reserved, 0 |
+| `uint32_t` | `reserved` | 0 |
 
 ### `remixapi_MaterialInfoTranslucentEXT`
 

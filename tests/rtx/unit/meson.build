@@ -224,6 +224,11 @@ exe = executable('test_grazing_follows_f0', files('test_grazing_follows_f0.cpp')
 test('test_grazing_follows_f0', exe, env: test_env)
 tests += exe
 
+exe = executable('test_specular_occlusion', files('test_specular_occlusion.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_specular_occlusion', exe, env: test_env)
+tests += exe
+
 exe = executable('test_light_data_merge', files('test_light_data_merge.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_light_data_merge', exe, env: test_env)

@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-03: version 1.11.0, specular occlusion. New flat struct
+  `remixapi_MaterialInfoSpecularOcclusionEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT`, revision 1): an
+  occlusion constant and a strength for an opaque material; the runtime reduces
+  its F0 by a view- and roughness-dependent estimate. Applied while
+  `rtx.specularOcclusion.enable` is on. No interface slot added. See
+  `docs/RemixApi.md`, "Specular occlusion (1.11)".
 - 2026-12-03: `remixapi_MaterialInfoDielectricSpecularEXT` revision 2: the
   former `reserved` field is `flags`, with
   `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (the F0 lights highlights

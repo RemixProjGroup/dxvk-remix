@@ -1886,6 +1886,16 @@ struct RtSubsurfaceMaterial {
     updateCachedHash();
   }
 
+  // Sets the opaque material's specular occlusion (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION): B word 30,
+  // the occlusion constant (1 = open, 0 = fully occluded) in the low byte and its strength in the high byte.
+  void setSpecularOcclusion(float occlusion, float strength) {
+    const uint32_t occlusionByte = uint32_t(std::lround(std::clamp(occlusion, 0.f, 1.f) * 255.f));
+    const uint32_t strengthByte = uint32_t(std::lround(std::clamp(strength, 0.f, 1.f) * 255.f));
+    m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD] = uint16_t(occlusionByte | (strengthByte << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION;
+    updateCachedHash();
+  }
+
   // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
   bool hasBsdfEntry() const {
     return !m_isBsdfEntry && m_bsdfWords[0] != 0;

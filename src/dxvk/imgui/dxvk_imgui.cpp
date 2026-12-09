@@ -5195,9 +5195,28 @@ namespace dxvk {
       RemixGui::DragInt("Max Imported Texture Dimension (0 = host cap only)", &RtxOptions::HostImport::maxCopiedTextureDimensionObject(), 16.f, 0, 16384);
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
-      RemixGui::Checkbox("Grazing Reflection Follows Material F0", &OpaqueMaterialOptions::grazingFollowsBaseReflectivityObject());
+      if (SpecularOcclusionOptions::enable()) {
+        // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.
+        bool forcedOn = true;
+        ImGui::BeginDisabled();
+        ImGui::Checkbox("Grazing Reflection Follows Material F0", &forcedOn);
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+          ImGui::SetTooltip("On while Specular Occlusion is on: the occluded F0 also lowers the grazing reflection.\n"
+                            "rtx.opaqueMaterial.grazingFollowsBaseReflectivity applies again when Specular Occlusion is off.");
+        }
+      } else {
+        RemixGui::Checkbox("Grazing Reflection Follows Material F0", &OpaqueMaterialOptions::grazingFollowsBaseReflectivityObject());
+      }
       RemixGui::Checkbox("Material Dielectric Specular", &RtxOptions::HostImport::enableMaterialDielectricSpecularObject());
       RemixGui::Checkbox("Material Dielectric Specular: Highlights Only Where Declared", &RtxOptions::HostImport::enableDielectricSpecularDirectOnlyObject());
+      RemixGui::Checkbox("Specular Occlusion", &SpecularOcclusionOptions::enableObject());
+      if (SpecularOcclusionOptions::enable()) {
+        ImGui::Indent();
+        RemixGui::SliderFloat("Specular Occlusion Strength", &SpecularOcclusionOptions::strengthObject(), 0.0f, 1.0f, "%.2f");
+        RemixGui::Combo("Specular Occlusion Estimator", &SpecularOcclusionOptions::estimatorObject(), "Cone-Cone\0Lagarde\0");
+        ImGui::Unindent();
+      }
       ImGui::Unindent();
     }
 
