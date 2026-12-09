@@ -3889,6 +3889,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-crash-in-d3d9-games-after-switching-away-from-the-game" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: crash in D3D9 games after switching away from the game
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#path-tracing-performance-next-to-the-upscaler-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Path Tracing: Performance next to the upscaler settings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#specular-occlusion-remix-api-111" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9478,6 +9500,28 @@
   
     <nav class="md-nav" aria-label="2026-12-08">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-crash-in-d3d9-games-after-switching-away-from-the-game" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: crash in D3D9 games after switching away from the game
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#path-tracing-performance-next-to-the-upscaler-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Path Tracing: Performance next to the upscaler settings
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#specular-occlusion-remix-api-111" class="md-nav__link">
@@ -15073,6 +15117,14 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-08">2026-12-08<a class="headerlink" href="#2026-12-08" title="Permanent link">&para;</a></h2>
+<h3 id="fix-crash-in-d3d9-games-after-switching-away-from-the-game">Fix: crash in D3D9 games after switching away from the game<a class="headerlink" href="#fix-crash-in-d3d9-games-after-switching-away-from-the-game" title="Permanent link">&para;</a></h3>
+<p>A draw that sampled a texture used as a render target crashed the renderer when that texture had no image, as while the device is lost after the game loses focus. Such textures are now skipped when checking for ray traced render targets.
+- Options: none.
+- Commits: the commit that adds this entry.</p>
+<h3 id="path-tracing-performance-next-to-the-upscaler-settings">Path Tracing: Performance next to the upscaler settings<a class="headerlink" href="#path-tracing-performance-next-to-the-upscaler-settings" title="Permanent link">&para;</a></h3>
+<p>In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
+- Options: none.
+- Commits: the commit that adds this entry.</p>
 <h3 id="specular-occlusion-remix-api-111">Specular occlusion (Remix API 1.11)<a class="headerlink" href="#specular-occlusion-remix-api-111" title="Permanent link">&para;</a></h3>
 <p>A path tracer traces the mesh and cannot see the relief a normal map stands for, so rough ground such as wood chips or packed dirt kept reflecting the sky at shallow angles where that relief would block most of it. A host can now give an opaque material an occlusion value with <code>remixapi_MaterialInfoSpecularOcclusionEXT</code> (or the USD inputs <code>specular_occlusion_constant</code> and <code>specular_occlusion_strength</code>), and the runtime multiplies the material's F0 by a cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016) that grows toward grazing angles and on smoother surfaces; the grazing reflectance follows. Every path sees the same reflectance, so RTXDI, ReSTIR GI and the denoiser guides need no change. The occluded energy is lost. Lagarde and de Rousiers 2014 is selectable as a second estimator. Materials without an occlusion value, and the option off, render as before, and changing the option at runtime re-translates every draw, so retained API instances pick it up.
 - API: <code>remixapi_MaterialInfoSpecularOcclusionEXT</code> (<code>0x4E561009</code>, revision 1). No interface slot. The bridge forwards it as a flat struct.
