@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 11
+#define REMIXAPI_VERSION_MINOR 12
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -191,6 +191,8 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT = 0x4E561008,
     // Added in 1.11.
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT = 0x4E561009,
+    // Added in 1.12.
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT           = 0x4E56100A,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -566,6 +568,61 @@ extern "C" {
     uint32_t            flags;         // reserved, 0
     uint32_t            reserved;      // 0
   } remixapi_MaterialInfoSpecularOcclusionEXT;
+
+  // Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. OpenPBR Surface
+  // inputs for the energy-conserving BSDF (rtx.opaqueMaterial.energyConservingBsdf.mode; docs/RemixApi.md, "OpenPBR
+  // material parameters (1.12)"). REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF opts the material in: with the mode "Opt-in
+  // materials only" it is shaded by the energy-conserving BSDF, while materials without the flag stay legacy. The other
+  // fields apply only where that BSDF shades the material (an opted-in material, or any opaque material with the mode
+  // "All opaque materials"); the legacy BSDF ignores them. A field group is read only when its flag is set, so a
+  // zero-initialised struct with only REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF is a plain opt-in.
+  // The coat itself (weight and roughness) comes from remixapi_MaterialInfoOpaqueClearCoatEXT: chain both for an
+  // OpenPBR coat. Without that struct the coat fields here change nothing.
+  // Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or later;
+  // other runtimes ignore it. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.12.
+  #define REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF 1u  // shade with the energy-conserving BSDF in "Opt-in materials only"
+  #define REMIXAPI_OPEN_PBR_FLAG_SPECULAR     2u  // specularWeight, specularColor and specularIor are set
+  #define REMIXAPI_OPEN_PBR_FLAG_COAT         4u  // the coat fields are set
+  #define REMIXAPI_OPEN_PBR_FLAG_FUZZ         8u  // the fuzz fields are set
+  typedef struct remixapi_MaterialInfoOpenPbrEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 104 for revision 1
+    uint32_t            revision;      // 1
+    uint32_t            flags;         // REMIXAPI_OPEN_PBR_FLAG_*
+    float               diffuseRoughness; // OpenPBR base_diffuse_roughness, [0, 1]; 0 = Lambert
+    // With REMIXAPI_OPEN_PBR_FLAG_SPECULAR (otherwise 1, white, 1.5). The dielectric F0 becomes
+    // specularWeight * specularColor * ((specularIor - 1) / (specularIor + 1))^2, clamped to [0, 1]. On a material that
+    // can be metal (a metallic constant above 0, a metallic texture, or spec/gloss metalness), a specularColor other than
+    // white also tints the Fresnel of its metal texels toward grazing angles (OpenPBR's F82 tint, 8 bits per channel).
+    float               specularWeight;   // [0, 1]
+    remixapi_Float3D    specularColor;    // linear RGB [0, 1]
+    float               specularIor;      // [1, 3]
+    // With REMIXAPI_OPEN_PBR_FLAG_COAT (otherwise white, 1.5, 0): OpenPBR coat_color (linear RGB, tints the base seen
+    // through the coat), coat_ior ([1, 3]; 0 = 1.5) and coat_darkening ([0, 1]). The coat weight is the clear coat
+    // struct's clearCoatWeight times a channel of coatWeightTexture (the OpenPBR coat_weight map) times the roughness
+    // ramp. coatWeightTexture is the hash of a texture created through the API (as remixapi_MaterialInfoMappingEXT
+    // names textures); 0 = none. coatWeightTextureChannel: 0 R, 1 G, 2 B, 3 A. The ramp reads the base perceptual
+    // roughness of each texel: the coat is full at and below coatRoughnessRampMin, none at and above
+    // coatRoughnessRampMax, and smooth in between; min >= max (0 and 0) is no ramp. 8-bit precision each.
+    remixapi_Float3D    coatColor;
+    float               coatIor;
+    float               coatDarkening;
+    uint64_t            coatWeightTexture;
+    uint32_t            coatWeightTextureChannel;
+    float               coatRoughnessRampMin;
+    float               coatRoughnessRampMax;
+    // With REMIXAPI_OPEN_PBR_FLAG_FUZZ (otherwise 0, white, 0.5): OpenPBR fuzz_weight ([0, 1]; 0 = no fuzz),
+    // fuzz_color (linear RGB) and fuzz_roughness ([0, 1]). A sheen layer over the coat and the base, for cloth, velvet
+    // and dust. 8-bit precision each.
+    float               fuzzWeight;
+    remixapi_Float3D    fuzzColor;
+    float               fuzzRoughness;
+    // OpenPBR thin_film_ior, the IOR of the material's thin film ([1, 3], 8-bit precision). It applies where the
+    // material has a thin film (remixapi_MaterialInfoOpaqueEXT thinFilmThickness_hasvalue). 0 = the default, 1.5.
+    float               thinFilmIor;
+    uint32_t            reserved;      // 0
+  } remixapi_MaterialInfoOpenPbrEXT;
 
   typedef struct remixapi_MaterialInfoTranslucentEXT {
     remixapi_StructType sType;

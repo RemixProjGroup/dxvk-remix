@@ -92,7 +92,8 @@ roughness byte, coat colour red and green) and `coatData1` (colour blue, IOR byt
 `OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS` in its flags. This coat reads only the weight and the roughness,
 both rounded through float16 as the polymorphic interaction always stored them; the GGX roughness is the square of the
 perceptual one. Under the energy-conserving BSDF (`rtx.opaqueMaterial.energyConservingBsdf.mode` 2, or 1 for a material that opts in)
-the same words feed the OpenPBR coat instead, which also uses the colour, IOR and darkening; see
+the same words feed the OpenPBR coat instead, which also uses the colour, IOR and darkening (USD inputs, or
+`remixapi_MaterialInfoOpenPbrEXT` chained next to `remixapi_MaterialInfoOpaqueClearCoatEXT`); see
 [EnergyConservingBsdf.md](EnergyConservingBsdf.md#coat). With
 `Fc(x) = 0.04 + 0.96 (1 - x)^5`:
 

@@ -98,6 +98,9 @@ namespace dxvk {
     // Returns nullptr when there is none or its body is too small for revision 1.
     const remixapi_MaterialInfoSpecularOcclusionEXT* findSpecularOcclusion(const void* pNext);
 
+    // Returns the chain's remixapi_MaterialInfoOpenPbrEXT, or nullptr when it has none or its body is too small.
+    const remixapi_MaterialInfoOpenPbrEXT* findOpenPbr(const void* pNext);
+
     // Checks a mapping, and the description of its made albedo when there is one (null otherwise), and makes its plan.
     // material is the material's hash, which keys the textures it makes unless the albedo description gives a key.
     // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping that cannot be read.

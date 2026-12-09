@@ -30,7 +30,7 @@ A clear coat (`documentation/ClearCoatMaterial.md`) is dev's clear coat where th
 
 ## Per-material opt-in and OpenPBR inputs
 
-A material opts in with the USD input `inputs:bsdf_model = 1` on `AperturePBR_Opacity`. With Opt-in materials only, those materials use the energy-conserving BSDF and all others stay legacy.
+A material opts in with the USD input `inputs:bsdf_model = 1` on `AperturePBR_Opacity`, or through the Remix API with `remixapi_MaterialInfoOpenPbrEXT` (`REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF`, API 1.12), which carries the same inputs as the USD inputs below (`docs/RemixApi.md`, "OpenPBR material parameters (1.12)"). With Opt-in materials only, those materials use the energy-conserving BSDF and all others stay legacy.
 
 Its OpenPBR inputs apply only where the energy-conserving BSDF shades it (opted in under mode 1, or any material under mode 2); the legacy BSDF never sees them:
 

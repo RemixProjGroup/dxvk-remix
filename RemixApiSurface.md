@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `11` |
+| `REMIXAPI_VERSION_MINOR` | `12` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -35,6 +35,10 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` | `0x00001000` |
 | `REMIX_WINAPI_MAX_PATH` | `260` |
 | `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` | `1u  // the F0 lights highlights only; reflections use at most 0.04` |
+| `REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF` | `1u  // shade with the energy-conserving BSDF in "Opt-in materials only"` |
+| `REMIXAPI_OPEN_PBR_FLAG_SPECULAR` | `2u  // specularWeight, specularColor and specularIor are set` |
+| `REMIXAPI_OPEN_PBR_FLAG_COAT` | `4u  // the coat fields are set` |
+| `REMIXAPI_OPEN_PBR_FLAG_FUZZ` | `8u  // the fuzz fields are set` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_CAMERA_CUT` | `0x1u` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_HISTORY_INVALID` | `0x2u` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT` | `0x8u` |
@@ -226,6 +230,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT` | `0x4E561007` | Added in 1.8. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT` | `0x4E561008` | Added in 1.10. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT` | `0x4E561009` | Added in 1.11. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT` | `0x4E56100A` | Added in 1.12. |
 
 ### `remixapi_ErrorCode`
 
@@ -688,6 +693,32 @@ later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, sectio
 | `float` | `occlusionConstant` | [0, 1]; 0 means 1 |
 | `float` | `strength` | [0, 1]; 0 means 1 |
 | `uint32_t` | `flags` | reserved, 0 |
+| `uint32_t` | `reserved` | 0 |
+
+### `remixapi_MaterialInfoOpenPbrEXT`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 104 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint32_t` | `flags` | REMIXAPI_OPEN_PBR_FLAG_* |
+| `float` | `diffuseRoughness` | OpenPBR base_diffuse_roughness, [0, 1]; 0 = Lambert |
+| `float` | `specularWeight` | With REMIXAPI_OPEN_PBR_FLAG_SPECULAR (otherwise 1, white, 1.5). The dielectric F0 becomes specularWeight * specularColor * ((specularIor - 1) / (specularIor + 1))^2, clamped to [0, 1]. On a material that can be metal (a metallic constant above 0, a metallic texture, or spec/gloss metalness), a specularColor other than white also tints the Fresnel of its metal texels toward grazing angles (OpenPBR's F82 tint, 8 bits per channel). |
+| `remixapi_Float3D` | `specularColor` | linear RGB [0, 1] |
+| `float` | `specularIor` | [1, 3] |
+| `remixapi_Float3D` | `coatColor` | With REMIXAPI_OPEN_PBR_FLAG_COAT (otherwise white, 1.5, 0): OpenPBR coat_color (linear RGB, tints the base seen through the coat), coat_ior ([1, 3]; 0 = 1.5) and coat_darkening ([0, 1]). The coat weight is the clear coat struct's clearCoatWeight times a channel of coatWeightTexture (the OpenPBR coat_weight map) times the roughness ramp. coatWeightTexture is the hash of a texture created through the API (as remixapi_MaterialInfoMappingEXT names textures); 0 = none. coatWeightTextureChannel: 0 R, 1 G, 2 B, 3 A. The ramp reads the base perceptual roughness of each texel: the coat is full at and below coatRoughnessRampMin, none at and above coatRoughnessRampMax, and smooth in between; min >= max (0 and 0) is no ramp. 8-bit precision each. |
+| `float` | `coatIor` |  |
+| `float` | `coatDarkening` |  |
+| `uint64_t` | `coatWeightTexture` |  |
+| `uint32_t` | `coatWeightTextureChannel` |  |
+| `float` | `coatRoughnessRampMin` |  |
+| `float` | `coatRoughnessRampMax` |  |
+| `float` | `fuzzWeight` | With REMIXAPI_OPEN_PBR_FLAG_FUZZ (otherwise 0, white, 0.5): OpenPBR fuzz_weight ([0, 1]; 0 = no fuzz), fuzz_color (linear RGB) and fuzz_roughness ([0, 1]). A sheen layer over the coat and the base, for cloth, velvet and dust. 8-bit precision each. |
+| `remixapi_Float3D` | `fuzzColor` |  |
+| `float` | `fuzzRoughness` |  |
+| `float` | `thinFilmIor` | OpenPBR thin_film_ior, the IOR of the material's thin film ([1, 3], 8-bit precision). It applies where the material has a thin film (remixapi_MaterialInfoOpaqueEXT thinFilmThickness_hasvalue). 0 = the default, 1.5. |
 | `uint32_t` | `reserved` | 0 |
 
 ### `remixapi_MaterialInfoTranslucentEXT`
