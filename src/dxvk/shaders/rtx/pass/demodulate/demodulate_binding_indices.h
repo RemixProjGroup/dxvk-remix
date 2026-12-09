@@ -53,6 +53,10 @@
 #define DEMODULATE_BINDING_SURFACE_MATERIAL_EXT_DATA_INPUT              15
 #define DEMODULATE_BINDING_PRIMARY_LAYERS_INPUT                         90
 #define DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT                       91
+// The primary and secondary albedo again, written: the diffuse albedo guide of pixels with an OpenPBR fuzz replaces the
+// albedo (calcDiffuseAlbedoGuide). Bound for both kernels, declared only in the layers twin.
+#define DEMODULATE_BINDING_PRIMARY_ALBEDO_OUTPUT                        92
+#define DEMODULATE_BINDING_SECONDARY_ALBEDO_OUTPUT                      93
 
 // Input/Outputs
 

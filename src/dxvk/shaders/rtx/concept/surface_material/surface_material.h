@@ -31,6 +31,27 @@ static const uint8_t opaqueLobeTypeDiffuseTransmission = uint8_t(3u);
 // The OpenPBR coat (opaqueSurfaceMaterialInteractionHasCoat): a glossy lobe, so it counts as specular. Only the layers
 // kernels sample it.
 static const uint8_t opaqueLobeTypeCoatReflection = uint8_t(4u);
+// The OpenPBR fuzz (opaqueSurfaceMaterialInteractionHasFuzz): a broad lobe, so it counts as diffuse
+// (opaqueLobeTypeIsDiffuseReflection). Only the layers kernels sample it.
+static const uint8_t opaqueLobeTypeFuzzReflection = uint8_t(5u);
+
+// True for the lobes that go to the diffuse signal and are treated as diffuse reflection by the integrators.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// The OpenPBR fuzz lobe counts as diffuse (it goes to the diffuse signal).
+bool opaqueLobeTypeIsDiffuseReflection(uint8_t lobe)
+{
+  return lobe == opaqueLobeTypeDiffuseReflection || lobe == opaqueLobeTypeFuzzReflection;
+}
+
+bool opaqueLobeTypeIsNotDiffuseReflection(uint8_t lobe)
+{
+  return lobe != opaqueLobeTypeDiffuseReflection && lobe != opaqueLobeTypeFuzzReflection;
+}
+#else
+// Macros, so that kernels without the layers compile to exactly the same SPIR-V as the plain comparisons did.
+#define opaqueLobeTypeIsDiffuseReflection(lobe) ((lobe) == opaqueLobeTypeDiffuseReflection)
+#define opaqueLobeTypeIsNotDiffuseReflection(lobe) ((lobe) != opaqueLobeTypeDiffuseReflection)
+#endif
 
 static const uint8_t translucentLobeTypeSpecularReflection = uint8_t(0u);
 static const uint8_t translucentLobeTypeSpecularTransmission = uint8_t(1u);
@@ -258,6 +279,10 @@ struct OpaqueSurfaceMaterialInteraction
   // reads only the weight and roughness (documentation/ClearCoatMaterial.md); opaqueCoatCreate decodes all of it.
   uint32_t coatData0;
   uint32_t coatData1;
+  // The OpenPBR fuzz (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS), 0 otherwise: BSDF entry words 6-7 as they
+  // are (weight, colour R, G, B, unorm8 each; SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ). The fuzz roughness is the top byte
+  // of coatData1 (word 5), also without a coat. A weight of 0 means no fuzz. opaqueFuzzCreate decodes them.
+  uint32_t fuzzData;
   // The OpenPBR base diffuse roughness (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR), 0 otherwise. 8-bit precision.
   float diffuseRoughness;
 #endif
@@ -361,6 +386,8 @@ struct PolymorphicSurfaceMaterialInteraction
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // Opaque: the second coat word (coatData1; coatData0 is in idata0).
   uint32_t i32data2;
+  // Opaque: the OpenPBR fuzz words (fuzzData).
+  uint32_t i32data3;
 #endif
   uint32_t dlssControlMask;
 

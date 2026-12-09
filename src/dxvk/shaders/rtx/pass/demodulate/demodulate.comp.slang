@@ -34,6 +34,9 @@
 #include "rtx/utility/common.slangh"
 #include "rtx/utility/brdf.slangh"
 #include "rtx/utility/bsdf_energy.slangh"
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+#include "rtx/utility/bsdf_fuzz.slangh"
+#endif
 #include "rtx/utility/packing.slangh"
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
@@ -391,6 +394,11 @@ void outputToDebugViewAtTheEnd(
   case DEBUG_VIEW_PRIMARY_SPECULAR_ALBEDO:
     storeInDebugView(pixelCoordinate, aliasedData0.PrimarySpecularAlbedo[pixelCoordinate].xyz);
     break;
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  case DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO:
+    storeInDebugView(pixelCoordinate, PrimaryAlbedoOutput[pixelCoordinate].xyz);
+    break;
+#endif
   case DEBUG_VIEW_SECONDARY_SPECULAR_ALBEDO:
     if (performedAnyPSR)
     {
@@ -618,15 +626,17 @@ vec3 calcSpecularAlbedoGuide(vec3 baseReflectivity, float perceptualRoughness, f
 }
 
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
-// The packed coat words (coatData0, coatData1; documentation/EnergyConservingBsdf.md, "Coat") of the integration
-// surface's material (the Shared G-buffer textures), as opaqueSurfaceMaterialLoadCoatWords reads them, with the pixel's
-// coat weight from the layer image where the material has coat weight sources. False where the energy-conserving BSDF
-// does not shade a coat there: no coat, the legacy BSDF, or a material that does not opt in under "Opt-in materials
-// only". The legacy coat keeps dev's guide.
-bool loadOpenPbrCoatWords(uvec2 pixelCoordinate, Texture2D<float2> layerImage, out uint coatData0, out uint coatData1)
+// The packed layer words (coatData0, coatData1, fuzzData; documentation/EnergyConservingBsdf.md, "Coat", "Fuzz") of the
+// integration surface's material (the Shared G-buffer textures), as opaqueSurfaceMaterialLoadLayerWords reads them, with
+// the pixel's coat weight from the layer image where the material has coat weight sources. False where the
+// energy-conserving BSDF does not shade a coat or a fuzz there: neither, the legacy BSDF, or a material that does not opt
+// in under "Opt-in materials only". The legacy coat keeps dev's guide.
+bool loadOpenPbrLayerWords(
+  uvec2 pixelCoordinate, Texture2D<float2> layerImage, out uint coatData0, out uint coatData1, out uint fuzzData)
 {
   coatData0 = 0u;
   coatData1 = 0u;
+  fuzzData = 0u;
 
   if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY)
   {
@@ -663,24 +673,26 @@ bool loadOpenPbrCoatWords(uvec2 pixelCoordinate, Texture2D<float2> layerImage, o
   }
 
   const SubsurfaceMaterial extensionMaterial = reinterpret<SubsurfaceMaterial>(surfaceMaterialExtensions[subsurfaceMaterialIndex]);
+  const bool hasClearCoat = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0;
+  const uvec4 bsdfWords0To7 = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 ?
+    surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0] : uvec4(0u);
+  const bool hasFuzz = (bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ) != 0;
 
-  if ((extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) == 0)
+  if (!hasClearCoat && !hasFuzz)
   {
     return false;
   }
 
-  // White, IOR 1.5 ((1.5 - 1) / 2 as unorm8 is 64) and no darkening, unless the BSDF entry has the coat inputs.
-  coatData0 = (uint(extensionMaterial.clearCoat) & 0xFFFFu) | 0xFFFF0000u;
-  coatData1 = 0xFFu | (64u << 8);
-
-  if ((extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0)
+  if (hasClearCoat)
   {
-    const uvec4 bsdfWords0To7 = surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0];
+    // White, IOR 1.5 ((1.5 - 1) / 2 as unorm8 is 64) and no darkening, unless the BSDF entry has the coat inputs.
+    coatData0 = (uint(extensionMaterial.clearCoat) & 0xFFFFu) | 0xFFFF0000u;
+    coatData1 = 0xFFu | (64u << 8);
 
     if ((bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) != 0)
     {
       coatData0 = (bsdfWords0To7.y & 0xFFFF0000u) | (coatData0 & 0xFFFFu);
-      coatData1 = bsdfWords0To7.z;
+      coatData1 = bsdfWords0To7.z & 0x00FFFFFFu;
     }
 
     // The per-pixel coat weight (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL), which the G-buffer wrote.
@@ -691,29 +703,78 @@ bool loadOpenPbrCoatWords(uvec2 pixelCoordinate, Texture2D<float2> layerImage, o
     }
   }
 
+  if (hasFuzz)
+  {
+    // Words 6-7, and the fuzz roughness in the top byte of word 5.
+    fuzzData = bsdfWords0To7.w;
+    coatData1 = (coatData1 & 0x00FFFFFFu) | (bsdfWords0To7.z & 0xFF000000u);
+  }
+
   return true;
 }
 
-// The specular albedo guide of a pixel with an OpenPBR coat. Its specular signal holds the coat lobe as well as the base
-// specular lobe, which the coat attenuates and tints (opaqueCoatCalcEnergy), so the guide is
-// base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat. Without the coat in the guide, demodulation divides a
-// mirror coat's reflection by the base's small specular albedo, and the denoisers show bright blotches along the normal
-// detail. The base part keeps the guide computed from the denoiser roughness. Other pixels keep their guide.
+// The fuzz's directional albedo times its weight for a view (0 without a fuzz), from the layer words, decoded as
+// opaqueFuzzCreate does.
+float calcFuzzReflectance(uint coatData1, uint fuzzData, float normalDotViewDirection)
+{
+  const float fuzzWeight = float(fuzzData & 0xFFu) / 255.0f;
+
+  if (fuzzWeight == 0.0f)
+  {
+    return 0.0f;
+  }
+
+  const float fuzzRoughness = float(coatData1 >> 24) / 255.0f;
+
+  return fuzzWeight * bsdfFuzzCalcAlbedo(abs(normalDotViewDirection), fuzzRoughness);
+}
+
+// The diffuse albedo guide for demodulation and the denoisers. The diffuse signal of a material with an OpenPBR fuzz
+// also holds the fuzz lobe, so its guide is the albedo under the fuzz plus the fuzz's own albedo,
+// w c E + (1 - w E) albedo, and demodulation does not divide the fuzz by a base albedo that may be black. Every other
+// pixel keeps its albedo (hasFuzz false).
+vec3 calcDiffuseAlbedoGuide(uvec2 pixelCoordinate, Texture2D<float2> layerImage, vec3 albedo, float normalDotViewDirection, out bool hasFuzz)
+{
+  hasFuzz = false;
+
+  uint coatData0, coatData1, fuzzData;
+
+  if (!loadOpenPbrLayerWords(pixelCoordinate, layerImage, coatData0, coatData1, fuzzData) || (fuzzData & 0xFFu) == 0u)
+  {
+    return albedo;
+  }
+
+  const vec3 fuzzColor = vec3(float((fuzzData >> 8) & 0xFFu), float((fuzzData >> 16) & 0xFFu), float(fuzzData >> 24)) / 255.0f;
+  const float fuzzReflectance = calcFuzzReflectance(coatData1, fuzzData, normalDotViewDirection);
+
+  hasFuzz = true;
+
+  return albedo * (1.0f - fuzzReflectance) + fuzzColor * fuzzReflectance;
+}
+
+// The specular albedo guide of a pixel with OpenPBR layers. Its specular signal holds the coat lobe as well as the base
+// specular lobe, which the coat attenuates and tints (opaqueCoatCalcEnergy), and both sit under the fuzz, so the guide is
+// (base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat) x (1 - w E_fuzz). Without the coat in the guide,
+// demodulation divides a mirror coat's reflection by the base's small specular albedo, and the denoisers show bright
+// blotches along the normal detail. The base part keeps the guide computed from the denoiser roughness. Other pixels
+// keep their guide.
 vec3 calcLayeredSpecularAlbedoGuide(uvec2 pixelCoordinate, Texture2D<float2> layerImage, vec3 specularAlbedo, float normalDotViewDirection)
 {
-  uint coatData0, coatData1;
+  uint coatData0, coatData1, fuzzData;
 
-  if (!loadOpenPbrCoatWords(pixelCoordinate, layerImage, coatData0, coatData1))
+  if (!loadOpenPbrLayerWords(pixelCoordinate, layerImage, coatData0, coatData1, fuzzData))
   {
     return specularAlbedo;
   }
+
+  const float fuzzTransmission = 1.0f - calcFuzzReflectance(coatData1, fuzzData, normalDotViewDirection);
 
   // Decoded as opaqueCoatCreate does.
   const float coatWeight = float(coatData0 & 0xFFu) / 255.0f;
 
   if (coatWeight == 0.0f)
   {
-    return specularAlbedo;
+    return specularAlbedo * fuzzTransmission;
   }
 
   const float coatPerceptualRoughness = float((coatData0 >> 8) & 0xFFu) / 255.0f;
@@ -723,7 +784,8 @@ vec3 calcLayeredSpecularAlbedoGuide(uvec2 pixelCoordinate, Texture2D<float2> lay
   const float coatReflectance = coatWeight * bsdfCalcSpecularEnergy(
     vec3(coatBaseReflectivity), 1.0f, calcRoughness(coatPerceptualRoughness), saturate(normalDotViewDirection)).albedo.x;
 
-  return specularAlbedo * (1.0f - coatReflectance) * mix(vec3(1.0f), coatColor, coatWeight) + vec3(coatReflectance);
+  return (specularAlbedo * (1.0f - coatReflectance) * mix(vec3(1.0f), coatColor, coatWeight) + vec3(coatReflectance)) *
+    fuzzTransmission;
 }
 #endif
 
@@ -765,12 +827,31 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData0.PrimarySpecularAlbedo[pixelCoordinate].xyz = primarySpecularAlbedo;
 
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  // With an OpenPBR fuzz the diffuse albedo guide replaces the albedo, written back for composite and DLSS-RR, where the
+  // primary surface is the one integrated. Done for inactive sparse pixels too, since composite remodulates them as well.
+  vec3 primaryDiffuseAlbedo = PrimaryAlbedo[pixelCoordinate].xyz;
+  if (geometryFlags.primarySelectedIntegrationSurface && !isPrimaryMiss)
+  {
+    bool hasFuzz;
+    primaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
+      pixelCoordinate, PrimaryLayers, primaryDiffuseAlbedo, dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection), hasFuzz);
+
+    if (hasFuzz)
+    {
+      PrimaryAlbedoOutput[pixelCoordinate].xyz = primaryDiffuseAlbedo;
+    }
+  }
+#endif
+
   if (!isPixelActive)
   {
     return primarySignals;
   }
 
+#if !(!defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS)
   const vec3 primaryDiffuseAlbedo = PrimaryAlbedo[pixelCoordinate].xyz;
+#endif
 
   DemodulationData primaryDemodulationData;
   primaryDemodulationData.diffuseAlbedo = primaryDiffuseAlbedo;
@@ -913,6 +994,18 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
 
   if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
   {
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+    // With an OpenPBR fuzz the guide replaces the albedo (calcDiffuseAlbedoGuide), written back for composite.
+    bool hasFuzz;
+    const vec3 secondaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
+      pixelCoordinate, SecondaryLayers, SecondaryAlbedo[pixelCoordinate].xyz, secondaryNormalDotViewDirection, hasFuzz);
+
+    if (hasFuzz)
+    {
+      SecondaryAlbedoOutput[pixelCoordinate].xyz = secondaryDiffuseAlbedo;
+    }
+#endif
+
     secondarySignals.indirectRadianceHitDistanceInput = IndirectRadianceHitDistance[pixelCoordinate];
     secondarySignals.combinedDiffuseInput = SecondaryCombinedDiffuseRadiance[pixelCoordinate];
     secondarySignals.combinedSpecularInput = SecondaryCombinedSpecularRadiance[pixelCoordinate];
@@ -940,7 +1033,11 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
     else
     {
       DemodulationData secondaryDemodulationData;
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+      secondaryDemodulationData.diffuseAlbedo = secondaryDiffuseAlbedo;
+#else
       secondaryDemodulationData.diffuseAlbedo = SecondaryAlbedo[pixelCoordinate].xyz;
+#endif
       secondaryDemodulationData.specularAlbedo = secondarySpecularAlbedo;
       secondaryDemodulationData.perceptualRoughness = secondaryPerceptualRoughness;
       secondaryDemodulationData.linearViewZ = SecondaryLinearViewZ[pixelCoordinate].x;

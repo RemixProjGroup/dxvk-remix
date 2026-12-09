@@ -43,6 +43,8 @@ static const float bsdfFurnaceDielectricRoughness[4] = { 0.2f, 0.5f, 0.8f, 1.0f 
 static const float bsdfFurnaceCoatRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.0f };
 // The coat's IOR, 1.6 (the OpenPBR default), as its byte: (ior - 1) / 2 * 255.
 #define BSDF_FURNACE_COAT_IOR_BYTE 77u
+// DEBUG_VIEW_BSDF_FURNACE_FUZZ: the fuzz roughness by row (row % 4).
+static const float bsdfFurnaceFuzzRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.1f };
 #endif
 
 OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float baseReflectivity, float perceptualRoughness)
@@ -65,6 +67,7 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   material.coatData0 = 0u;
   material.coatData1 = 0u;
+  material.fuzzData = 0u;
   material.diffuseRoughness = 0.0f;
 #endif
   material.dlssControlMask = 0;
@@ -104,14 +107,25 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // DEBUG_VIEW_BSDF_FURNACE_COAT puts a white coat over the same materials: the OpenPBR coat with the energy-conserving
-  // BSDF on (mode 1 or 2), where every cell reflects 1; dev's clear coat in Legacy.
-  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT)
+  // BSDF on (mode 1 or 2), where every cell reflects 1; dev's clear coat in Legacy. DEBUG_VIEW_BSDF_FURNACE_FUZZ puts a
+  // white OpenPBR fuzz (weight 1, roughness by row) over them, and DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ both; with the
+  // energy-conserving BSDF on every cell again reflects 1 (Legacy has no fuzz).
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT || cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ)
   {
     const uint coatRoughnessByte = uint(round(bsdfFurnaceCoatRoughness[row % 4] * 255.0f));
     material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
     // Weight 1 and the roughness, colour white, IOR 1.6, darkening 1 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT layout).
     material.coatData0 = 0xFFu | (coatRoughnessByte << 8) | (0xFFu << 16) | (0xFFu << 24);
     material.coatData1 = 0xFFu | (BSDF_FURNACE_COAT_IOR_BYTE << 8) | (0xFFu << 16);
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_FUZZ || cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ)
+  {
+    const uint fuzzRoughnessByte = uint(round(bsdfFurnaceFuzzRoughness[row % 4] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    // Weight 1, colour white (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ layout); the roughness is coatData1's top byte.
+    material.fuzzData = 0xFFFFFFFFu;
+    material.coatData1 |= fuzzRoughnessByte << 24;
   }
 #endif
 

@@ -252,7 +252,7 @@ void sharcOnContinuationSampled(inout PathState pathState, bool opaqueMaterial, 
 #if ENABLE_SHARC
   // The next arrival is diffuse when an opaque surface continues with diffuse reflection or diffuse transmission.
   pathState.sharcDiffuseArrival = opaqueMaterial &&
-    (continuationLobe == opaqueLobeTypeDiffuseReflection || continuationLobe == opaqueLobeTypeDiffuseTransmission);
+    (opaqueLobeTypeIsDiffuseReflection(continuationLobe) || continuationLobe == opaqueLobeTypeDiffuseTransmission);
 #endif
 #if ENABLE_SHARC && SHARC_QUERY
   // As in upstream's sharc_integrator_utilities.slangh onBounceEnd, the footprint test reads the perceptual roughness
@@ -263,7 +263,7 @@ void sharcOnContinuationSampled(inout PathState pathState, bool opaqueMaterial, 
   if (opaqueMaterial)
   {
     vertexRoughness = continuationLobe == opaqueLobeTypeOpacityTransmission ? 0.0f
-      : continuationLobe == opaqueLobeTypeDiffuseReflection ? 1.0f
+      : opaqueLobeTypeIsDiffuseReflection(continuationLobe) ? 1.0f
       : sqrt(isotropicRoughness);
   }
   pathState.sharcLaunchPerceptualRoughness = pathState.sharcLaunchPerceptualRoughness + vertexRoughness;

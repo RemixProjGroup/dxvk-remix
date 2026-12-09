@@ -151,7 +151,13 @@
   /* min >= max (the default 0, 0) is no ramp. The legacy coat ignores them.                                           */ \
   X(CoatWeightTextureChannel,         clear_coat_weight_texture_channel,      int,            0,                          3,                          0) \
   X(CoatRoughnessRampMin,             clear_coat_roughness_ramp_min,          float,          0.f,                        1.f,                        0.f) \
-  X(CoatRoughnessRampMax,             clear_coat_roughness_ramp_max,          float,          0.f,                        1.f,                        0.f)
+  X(CoatRoughnessRampMax,             clear_coat_roughness_ramp_max,          float,          0.f,                        1.f,                        0.f) \
+  /* OpenPBR fuzz (documentation/EnergyConservingBsdf.md, "Fuzz"): a sheen layer of fibres over the coat and base, for */ \
+  /* cloth, velvet and dust, where the energy-conserving BSDF shades the material. fuzz_weight 0 (the default) is no    */ \
+  /* fuzz. fuzz_color is linear. The legacy BSDF ignores them.                                                            */ \
+  X(FuzzWeight,                       fuzz_weight,                            float,          0.f,                        1.f,                        0.f) \
+  X(FuzzColor,                        fuzz_color,                             Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
+  X(FuzzRoughness,                    fuzz_roughness,                         float,          0.f,                        1.f,                        0.5f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -231,7 +237,8 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
          name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength" ||
          name == "BsdfModel" || name == "SpecularWeight" || name == "SpecularColor" || name == "SpecularIor" ||
          name == "DiffuseRoughness" || name == "CoatColor" || name == "CoatIor" || name == "CoatDarkening" ||
-         name == "CoatWeightTextureChannel" || name == "CoatRoughnessRampMin" || name == "CoatRoughnessRampMax";
+         name == "CoatWeightTextureChannel" || name == "CoatRoughnessRampMin" || name == "CoatRoughnessRampMax" ||
+         name == "FuzzWeight" || name == "FuzzColor" || name == "FuzzRoughness";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \

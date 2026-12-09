@@ -411,8 +411,9 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
   {
     surface.opaqueSurfaceMaterialInteraction.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
   }
-  // The target function may be approximate: Lambert for OpenPBR materials.
+  // The target function may be approximate: Lambert for OpenPBR materials, and no fuzz.
   surface.opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0;
+  surface.opaqueSurfaceMaterialInteraction.fuzzData = 0u;
 #endif
 
   GeometryFlags geometryFlags = geometryFlagsReadFromGBuffer(pixel, SharedFlags);

@@ -66,6 +66,8 @@ namespace dxvk {
         STRUCTURED_BUFFER(DEMODULATE_BINDING_SURFACE_MATERIAL_EXT_DATA_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_PRIMARY_LAYERS_INPUT)
         TEXTURE2D(DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT)
+        RW_TEXTURE2D(DEMODULATE_BINDING_PRIMARY_ALBEDO_OUTPUT)
+        RW_TEXTURE2D(DEMODULATE_BINDING_SECONDARY_ALBEDO_OUTPUT)
         RW_TEXTURE2D(DEMODULATE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(DEMODULATE_BINDING_PRIMARY_DIRECT_SPECULAR_RADIANCE_INPUT_OUTPUT)
         RW_TEXTURE2D(DEMODULATE_BINDING_PRIMARY_INDIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT)
@@ -138,7 +140,8 @@ namespace dxvk {
     ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_BASE_REFLECTIVITY_INPUT, rtOutput.m_secondaryBaseReflectivity.view(Resources::AccessType::Read), nullptr);
 
     // The integration surface's material and per-pixel coat weight, which only the layers twin (demodulate_layers) reads,
-    // for the coat in the specular albedo guide.
+    // for the coat in the specular albedo guide and the fuzz in the diffuse albedo guide, which it writes back to the
+    // albedo images.
     {
       ctx->bindResourceView(DEMODULATE_BINDING_SHARED_MATERIAL_DATA0_INPUT, rtOutput.m_sharedMaterialData0.view, nullptr);
       ctx->bindResourceView(DEMODULATE_BINDING_SHARED_SURFACE_INDEX_INPUT, rtOutput.m_sharedSurfaceIndex.view(Resources::AccessType::Read), nullptr);
@@ -150,6 +153,8 @@ namespace dxvk {
                               DxvkBufferSlice(surfaceMaterialExtensionBuffer, 0, surfaceMaterialExtensionBuffer->info().size) : DxvkBufferSlice());
       ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_LAYERS_INPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
       ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT, rtOutput.m_secondaryLayers.isValid() ? rtOutput.m_secondaryLayers.view : nullptr, nullptr);
+      ctx->bindResourceView(DEMODULATE_BINDING_PRIMARY_ALBEDO_OUTPUT, rtOutput.m_primaryAlbedo.view, nullptr);
+      ctx->bindResourceView(DEMODULATE_BINDING_SECONDARY_ALBEDO_OUTPUT, rtOutput.m_secondaryAlbedo.view, nullptr);
     }
     
     // Inputs/Outputs

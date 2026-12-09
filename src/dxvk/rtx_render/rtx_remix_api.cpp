@@ -828,7 +828,10 @@ namespace {
           src.getCoatDarkening(),
           src.getCoatWeightTextureChannel(),
           src.getCoatRoughnessRampMin(),
-          src.getCoatRoughnessRampMax()
+          src.getCoatRoughnessRampMax(),
+          src.getFuzzWeight(),
+          src.getFuzzColor(),
+          src.getFuzzRoughness()
         };
         if (src.getLayers().isSet()) {
           OpaqueMaterialLayers layers = src.getLayers();
@@ -1049,6 +1052,9 @@ namespace {
           0, // CoatWeightTextureChannel
           0.f, // CoatRoughnessRampMin
           0.f, // CoatRoughnessRampMax
+          0.f, // FuzzWeight
+          Vector3{ 1.f, 1.f, 1.f }, // FuzzColor
+          0.5f, // FuzzRoughness
         };
         const OpaqueMaterialLayers layers = toOpaqueMaterialLayers(
           pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info), pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info),

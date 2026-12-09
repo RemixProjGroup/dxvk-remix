@@ -337,6 +337,12 @@
 #define DEBUG_VIEW_BSDF_FURNACE 917
 // The same materials under a white OpenPBR coat (weight 1, IOR 1.6, darkening 1, roughness by row).
 #define DEBUG_VIEW_BSDF_FURNACE_COAT 918
+// The same with a white OpenPBR fuzz over every test material, and with both the coat and the fuzz (bsdf_furnace.slangh).
+#define DEBUG_VIEW_BSDF_FURNACE_FUZZ 919
+#define DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ 920
+// The primary albedo guide as demodulation leaves it (with the OpenPBR fuzz's diffuse albedo guide written back), which
+// composite and DLSS-RR read; debug view 23 shows the G-buffer albedo before that. Shown by the layers kernels only.
+#define DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO 921
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,

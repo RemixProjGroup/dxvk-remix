@@ -61,7 +61,7 @@ layout(binding = DEMODULATE_BINDING_PIXEL_SAMPLING_RATE_INPUT)
 Texture2D<float> SparseRenderingPixelSamplingRate;
 
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
-// The integration surface's material and per-pixel coat weight (calcLayeredSpecularAlbedoGuide).
+// The integration surface's material and per-pixel coat weight (calcLayeredSpecularAlbedoGuide, calcDiffuseAlbedoGuide).
 #include "rtx/concept/surface_material/surface_material.h"
 
 layout(r32ui, binding = DEMODULATE_BINDING_SHARED_MATERIAL_DATA0_INPUT)
@@ -81,6 +81,15 @@ Texture2D<float2> PrimaryLayers;
 
 layout(binding = DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT)
 Texture2D<float2> SecondaryLayers;
+
+// The same images as PrimaryAlbedo and SecondaryAlbedo: pixels with an OpenPBR fuzz get the diffuse albedo guide
+// (calcDiffuseAlbedoGuide), which composite and DLSS-RR then read as the albedo. Each pixel reads its own texel before
+// it writes it.
+layout(rgba16f, binding = DEMODULATE_BINDING_PRIMARY_ALBEDO_OUTPUT)
+RWTexture2D<float4> PrimaryAlbedoOutput;
+
+layout(rgba16f, binding = DEMODULATE_BINDING_SECONDARY_ALBEDO_OUTPUT)
+RWTexture2D<float4> SecondaryAlbedoOutput;
 #endif
 
 // Input/Outputs

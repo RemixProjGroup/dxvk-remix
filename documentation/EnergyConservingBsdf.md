@@ -87,6 +87,31 @@ A per-pixel weight cannot be fetched again from the material where only the G-bu
 
 Reflection PSR follows one mirror direction, so every lobe present must be a dirac along the shading normal. Under the energy-conserving BSDF a coated pixel takes reflection PSR when it has no diffuse lobe, no emission, and each present specular lobe (the base where its F0 reaches the threshold, the coat where its average reflectance `w * F_avg(ior)` does or it is a mirror) is a mirror. The attenuation is then `F_base * baseWeight + w * F_coat * ms_coat`, the sum of the two lobes' sampled throughputs for the mirror direction. The PSR prepare pass loads the coat words for flagged pixels, with the primary layer image's per-pixel weight where the material has coat weight sources; a flagged pixel without coat words takes no PSR. With the legacy BSDF a coated pixel takes no PSR, as on dev.
 
+## Fuzz
+
+OpenPBR's fuzz: a sheen layer of fibres over the coat and the base, for cloth, velvet, felt and dust. It is set with the USD inputs `fuzz_weight`, `fuzz_color` and `fuzz_roughness` on `AperturePBR_Opacity` (MDL `anno::unused`, hashed only when set), and applies only where the energy-conserving BSDF shades the material, like the other OpenPBR inputs: an opted-in material with the mode "Opt-in materials only", or any material with the mode "All opaque materials" (where a fuzz alone makes the material OpenPBR). `fuzz_weight` 0, the default, is no fuzz: the material is built as without the inputs. There is no global switch; the fuzz is opt-in per material, as the coat is.
+
+| USD input | Default | |
+|---|---|---|
+| `fuzz_weight` | 0 | Presence of the fuzz; 0 is no fuzz |
+| `fuzz_color` | white | Colour of the sheen, linear |
+| `fuzz_roughness` | 0.5 | Low values give a thin rim at grazing angles, high values a broad sheen |
+
+The model, for a view direction v:
+
+- The lobe is OpenPBR 1.1's sheen [Zeltner, Burley and Chiang 2022, "Practical Multiple-Scattering Sheen Using Linearly Transformed Cosines"]: a clamped cosine transformed by a matrix that depends on n.v and the fuzz roughness, oriented in the plane of v and the normal, times the lobe's directional albedo E_fuzz(v). The albedo and the matrix coefficients use the rational fits of MaterialX's `mx_microfacet_sheen.glsl` (Apache License 2.0), OpenPBR's reference implementation, so no table is needed (`shaders/rtx/utility/bsdf_fuzz.slangh`). The roughness is clamped to [0.01, 1], the range of the fit. A transformed cosine integrates to exactly 1, so the lobe reflects E_fuzz(v) times weight times colour.
+- Albedo scaling: everything under the fuzz (coat and base) is multiplied by 1 - weight * E_fuzz(v), with the albedo of a white fuzz (as MaterialX's layering does). A white fuzz over a white base reflects 1; a coloured fuzz absorbs the rest.
+- Sampling: the fuzz is one more lobe (`opaqueLobeTypeFuzzReflection`), chosen with probability luminance(weight * colour) * E_fuzz(v), with the diffuse lobe's minimum-probability thresholds; the other lobes' probabilities get the factor above. It is sampled exactly (a cosine sample transformed by the matrix), so a sample's weight is weight * colour * E_fuzz(v).
+- Signals: the fuzz goes to the diffuse signal, and the integrators treat its lobe as diffuse (`opaqueLobeTypeIsDiffuseReflection`: first-lobe classification, Russian roulette, ReSTIR GI, SHaRC, sky gather). The diffuse albedo guide of a fuzzy pixel is weight * colour * E_fuzz(v) + (1 - weight * E_fuzz(v)) * albedo, so demodulation does not divide the fuzz by a dark base albedo (a black velvet with a white fuzz would otherwise lose its sheen at the 0.01 clamp). The `layers` twin of demodulation computes it from the integration surface's material and writes it back to the albedo image, which composite and DLSS-RR read; pixels without a fuzz keep their albedo. The specular albedo guide gets the factor 1 - weight * E_fuzz(v) as well. Debug view 921, `DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO`, shows the primary albedo as demodulation leaves it (view 23 shows the G-buffer albedo before that); the `layers` kernels draw it, so it is black until a material with BSDF layers exists.
+- Light selection: the approximate weight of light selection includes the fuzz as a Lambertian lobe of its albedo. The RTXDI target function uses the base lobes and the coat only; final shading, NEE, ReSTIR GI and indirect rays use the fuzz.
+- PSR: a fuzzy pixel never takes reflection PSR.
+
+Data: the BSDF entry carries the fuzz (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ`, B bit 1): words 6 and 7 are the weight and the colour R, G, B, and the top byte of word 5 (next to the coat darkening) is the roughness, unorm8 each (`documentation/SurfaceMaterialExtension.md`). Coat and fuzz share interaction flag bit 5 (`OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS`): with it set, a G-buffer read fetches the coat and fuzz words from the material, and each lobe is present when its weight is above 0. In flight the interaction holds the fuzz word (`fuzzData`); the roughness rides in the coat's second word (`coatData1`, top byte). The fuzz code is in the `layers` kernels only.
+
+Limits:
+
+- The fuzz uses the base's shading normal. Thin-opaque diffuse transmission is not attenuated by the fuzz (only its lobe probability is), as for the coat.
+
 ## Energy table
 
 `shaders/rtx/utility/bsdf_energy_table.slangh` holds the split-sum pair `(A, B)` of the specular lobe over 32 x 32 entries of n.v and perceptual roughness, both from 0 to 1 including the ends. The lobe's directional albedo is `F0 * A + f90 * B`, and `E = A + B`. The shader interpolates bilinearly. Each entry packs A and B as float16 into one word of a `static const` array, so no pass needs a new binding.
@@ -111,5 +136,7 @@ The screen is a grid of 4 columns and 24 rows. The columns are n.v 1.0, 0.7, 0.4
 | 8 to 23 | White non-metal (albedo 1) at F0 0.04, 0.2, 0.5, 0.86, each at perceptual roughness 0.2, 0.5, 0.8, 1 |
 
 Debug view 918, `DEBUG_VIEW_BSDF_FURNACE_COAT`, puts a white coat (weight 1, IOR 1.6, darkening 1) over the same materials, with the coat's perceptual roughness 0.5, 0.25, 1 and 0 by row (row mod 4), so the dielectric rows pair a sharp coat with the roughest base and a rough coat with the sharpest one. With the energy-conserving BSDF on (mode 1 or 2) it is the OpenPBR coat and every cell should read 1; in Legacy it is dev's clear coat.
+
+Debug view 919, `DEBUG_VIEW_BSDF_FURNACE_FUZZ`, puts a white fuzz (weight 1) over the same materials instead, with the fuzz roughness 0.5, 0.25, 1 and 0.1 by row (row mod 4). Debug view 920, `DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ`, puts both the coat of 918 and the fuzz of 919 over them. Every cell should read 1 with the mode at 1 or 2; Legacy has no fuzz.
 
 To read it, set `rtx.debugView.minValue = 0` and `rtx.debugView.maxValue = 4`, turn on debug view accumulation (`rtx.debugView.accumulation.enable`, with `resetOnCameraTransformChange` off and a few thousand frames), wait until it converges, capture the screen and average each cell. Without accumulation, single pixels of the noisy estimates clip at the display maximum and the 8-bit rounding of noisy pixels biases the cell means. Restart the accumulation after changing an option. The calibration rows map pixel values back to furnace values.

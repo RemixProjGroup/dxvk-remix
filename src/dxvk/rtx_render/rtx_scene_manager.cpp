@@ -2797,9 +2797,13 @@ namespace dxvk {
       const bool openPbrSpecular = specularWeight != 1.f || specularIor != 1.5f ||
         specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f;
       const bool optsIn = opaqueMaterialData.getBsdfModel() == 1;
+      // The OpenPBR fuzz (fuzz_weight above 0), carried by the BSDF entry where the energy-conserving BSDF shades the
+      // material. With the mode "All opaque materials" a fuzz alone makes the material OpenPBR.
+      const float fuzzWeight = opaqueMaterialData.getFuzzWeight();
       const bool hasOpenPbr =
         (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn) ||
-        (bsdfMode == EnergyConservingBsdfMode::All && (optsIn || openPbrSpecular || diffuseRoughness > 0.f));
+        (bsdfMode == EnergyConservingBsdfMode::All && (optsIn || openPbrSpecular || diffuseRoughness > 0.f || fuzzWeight > 0.f));
+      const bool hasOpenPbrFuzz = hasOpenPbr && fuzzWeight > 0.f;
       if (hasOpenPbr) {
         m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
       }
@@ -3002,6 +3006,9 @@ namespace dxvk {
         if (hasOpenPbr) {
           subsurfaceMaterial.setOpenPbr(diffuseRoughness);
         }
+        if (hasOpenPbrFuzz) {
+          subsurfaceMaterial.setFuzz(fuzzWeight, opaqueMaterialData.getFuzzColor(), opaqueMaterialData.getFuzzRoughness());
+        }
         if (hasOpenPbrCoat) {
           subsurfaceMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
         }
@@ -3030,6 +3037,9 @@ namespace dxvk {
         }
         if (hasOpenPbr) {
           tintOnlyMaterial.setOpenPbr(diffuseRoughness);
+        }
+        if (hasOpenPbrFuzz) {
+          tintOnlyMaterial.setFuzz(fuzzWeight, opaqueMaterialData.getFuzzColor(), opaqueMaterialData.getFuzzRoughness());
         }
         if (hasOpenPbrCoat) {
           tintOnlyMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);

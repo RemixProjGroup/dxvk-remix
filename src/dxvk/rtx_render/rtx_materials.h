@@ -1915,8 +1915,25 @@ struct RtSubsurfaceMaterial {
     m_bsdfWords[w + 0] = uint16_t(unorm(weight) | (unorm(roughness) << 8));
     m_bsdfWords[w + 1] = uint16_t(unorm(color.x) | (unorm(color.y) << 8));
     m_bsdfWords[w + 2] = uint16_t(unorm(color.z) | (unorm((ior - 1.f) * 0.5f) << 8));
-    m_bsdfWords[w + 3] = unorm(darkening);
+    m_bsdfWords[w + 3] = uint16_t((m_bsdfWords[w + 3] & 0xFF00u) | unorm(darkening)); // The high byte is the fuzz roughness.
     m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT;
+    updateCachedHash();
+  }
+
+  // The OpenPBR fuzz of a material (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ), unorm8 each: B words 6-7, the fuzz weight and
+  // colour R, G, B; the top byte of word 5, the fuzz roughness. Independent of the coat (word 5's low byte is the coat
+  // darkening). A weight of 0 sets nothing (no fuzz). See documentation/SurfaceMaterialExtension.md.
+  void setFuzz(float weight, const Vector3& color, float roughness) {
+    if (!(weight > 0.f)) {
+      return;
+    }
+    const auto unorm = [](float value) { return uint32_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_FUZZ_WORD;
+    m_bsdfWords[w + 0] = uint16_t(unorm(weight) | (unorm(color.x) << 8));
+    m_bsdfWords[w + 1] = uint16_t(unorm(color.y) | (unorm(color.z) << 8));
+    constexpr size_t r = SURFACE_MATERIAL_BSDF_ENTRY_FUZZ_ROUGHNESS_WORD;
+    m_bsdfWords[r] = uint16_t((m_bsdfWords[r] & 0x00FFu) | (unorm(roughness) << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ;
     updateCachedHash();
   }
 

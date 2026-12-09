@@ -581,7 +581,10 @@ namespace dxvk {
       0.f, // CoatDarkening
       0, // CoatWeightTextureChannel
       0.f, // CoatRoughnessRampMin: no ramp
-      0.f // CoatRoughnessRampMax
+      0.f, // CoatRoughnessRampMax
+      0.f, // FuzzWeight: no fuzz
+      Vector3(1.f), // FuzzColor
+      0.5f // FuzzRoughness
     ));
 
     m_hasInitializedMaterialDataThisFrame = true;

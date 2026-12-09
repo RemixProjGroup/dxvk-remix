@@ -223,6 +223,29 @@ export material AperturePBR_Opacity(
     anno::in_group("OpenPBR (Remix Plus)"),
     anno::unused()
   ]],
+  uniform float fuzz_weight = 0.0f
+  [[
+    anno::display_name("Fuzz Weight"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Presence of a fuzz layer of fibres over the coat and base (cloth, velvet, dust); 0 is no fuzz."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform color fuzz_color = color(1.0f)
+  [[
+    anno::display_name("Fuzz Color"),
+    anno::description("Colour of the fuzz's sheen."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float fuzz_roughness = 0.5f
+  [[
+    anno::display_name("Fuzz Roughness"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Roughness of the fuzz: low values give a thin rim at grazing angles, high values a broad sheen."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
 
   // -------------------- EMISSIVE ----------------------
   uniform bool enable_emission = false

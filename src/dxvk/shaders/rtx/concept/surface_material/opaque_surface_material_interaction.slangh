@@ -59,6 +59,7 @@ vec3 opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(OpaqueSurfaceMat
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
 #include "rtx/utility/bsdf_coat_ramp.h"
+#include "rtx/utility/bsdf_fuzz.slangh"
 
 // True when the energy-conserving BSDF shades the material: opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf,
 // for the layer helpers below, which need it first.
@@ -174,47 +175,65 @@ float opaqueSurfaceMaterialInteractionCalcClearCoatSelectionProbability(
   return coatReflectance / max(coatReflectance + baseReflectance, 1e-6f);
 }
 
-// The coat words of an extension entry (SubsurfaceMaterial layout) and its BSDF entry: the coat weight and perceptual
-// roughness of the extension entry's clearCoat (SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT), with the OpenPBR coat
-// inputs of the BSDF entry (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) or their defaults: white, IOR 1.5, no darkening.
-// Returns false, with both words 0, when the entry has no clear coat.
-bool opaqueSurfaceMaterialLoadCoatWords(uint subsurfaceMaterialIndex, out uint coatData0, out uint coatData1)
+// The layer words of an extension entry (SubsurfaceMaterial layout) and its BSDF entry. The coat: the coat weight and
+// perceptual roughness of the extension entry's clearCoat (SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT), with the OpenPBR
+// coat inputs of the BSDF entry (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) or their defaults: white, IOR 1.5, no darkening.
+// The OpenPBR fuzz (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ): words 6-7, and its roughness in the top byte of coatData1.
+// Returns false, with all words 0, when the entry has neither.
+bool opaqueSurfaceMaterialLoadLayerWords(uint subsurfaceMaterialIndex, out uint coatData0, out uint coatData1, out uint fuzzData)
 {
   coatData0 = 0u;
   coatData1 = 0u;
+  fuzzData = 0u;
 
   const SubsurfaceMaterial extensionMaterial = subsurfaceMaterialCreate(surfaceMaterialExtensions[subsurfaceMaterialIndex]);
-  if ((extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) == 0)
+  const bool hasClearCoat = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0;
+  const bool hasBsdfEntry = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0;
+  if (!hasClearCoat && !hasBsdfEntry)
   {
     return false;
   }
 
-  const uint weightAndRoughness = uint(extensionMaterial.clearCoat) & 0xFFFFu;
-  // White, IOR 1.5 ((1.5 - 1) / 2 as unorm8 is 64) and no darkening.
-  coatData0 = weightAndRoughness | 0xFFFF0000u;
-  coatData1 = 0xFFu | (64u << 8);
-
-  if ((extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0)
+  const uvec4 bsdfWords0To7 = hasBsdfEntry ? surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0] : uvec4(0u);
+  const bool hasFuzz = (bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ) != 0;
+  if (!hasClearCoat && !hasFuzz)
   {
-    const uvec4 bsdfWords0To7 = surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0];
+    return false;
+  }
+
+  if (hasClearCoat)
+  {
+    const uint weightAndRoughness = uint(extensionMaterial.clearCoat) & 0xFFFFu;
+    // White, IOR 1.5 ((1.5 - 1) / 2 as unorm8 is 64) and no darkening.
+    coatData0 = weightAndRoughness | 0xFFFF0000u;
+    coatData1 = 0xFFu | (64u << 8);
+
     if ((bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) != 0)
     {
       // Words 2-3 and 4-5. The weight and roughness bytes are the extension entry's.
       coatData0 = (bsdfWords0To7.y & 0xFFFF0000u) | weightAndRoughness;
-      coatData1 = bsdfWords0To7.z;
+      coatData1 = bsdfWords0To7.z & 0x00FFFFFFu;
     }
+  }
+
+  if (hasFuzz)
+  {
+    // Words 6-7, and the fuzz roughness in the top byte of word 5.
+    fuzzData = bsdfWords0To7.w;
+    coatData1 = (coatData1 & 0x00FFFFFFu) | (bsdfWords0To7.z & 0xFF000000u);
   }
 
   return true;
 }
 
-// Loads the clear coat of a surface's opaque material into an interaction decoded from the G-buffer, which keeps only
-// OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS. Sets that flag when the material has a coat, and clears the coat
-// words when it has none.
+// Loads the clear coat and the OpenPBR fuzz of a surface's opaque material into an interaction decoded from the
+// G-buffer, which keeps only OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS. Sets that flag when the material has
+// either, and clears the layer words when it has none.
 void opaqueSurfaceMaterialInteractionLoadClearCoat(inout OpaqueSurfaceMaterialInteraction material, uint surfaceIndex)
 {
   material.coatData0 = 0u;
   material.coatData1 = 0u;
+  material.fuzzData = 0u;
 
   if (surfaceIndex == SURFACE_INDEX_INVALID || !surfaceMaterials[surfaceIndex].isOpaque())
   {
@@ -227,7 +246,8 @@ void opaqueSurfaceMaterialInteractionLoadClearCoat(inout OpaqueSurfaceMaterialIn
     return;
   }
 
-  if (opaqueSurfaceMaterialLoadCoatWords(opaqueSurfaceMaterial.subsurfaceMaterialIndex, material.coatData0, material.coatData1))
+  if (opaqueSurfaceMaterialLoadLayerWords(opaqueSurfaceMaterial.subsurfaceMaterialIndex, material.coatData0, material.coatData1,
+                                          material.fuzzData))
   {
     material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
   }
@@ -452,6 +472,93 @@ float opaqueCoatCalcSolidAnglePdf(OpaqueCoat coat, vec3 tangentInputDirection, v
     tangentOutputDirection.x, tangentOutputDirection.y, tangentOutputDirection.z,
     microfacetNormal.x, microfacetNormal.y, microfacetNormal.z,
     dot(tangentOutputDirection, microfacetNormal));
+}
+
+// The OpenPBR fuzz (opaqueSurfaceMaterialInteractionHasFuzz, documentation/EnergyConservingBsdf.md, "Fuzz"): a sheen
+// lobe (bsdf_fuzz.slangh) layered over the coat and the base by albedo scaling. Everything under it gets
+// 1 - weight * E_fuzz(v), with the albedo of a white fuzz, so a white fuzz over a white base reflects 1 and a coloured
+// fuzz absorbs the rest. It goes to the diffuse signal.
+struct OpaqueFuzz
+{
+  float weight;
+  float roughness;
+  vec3 color;
+};
+
+OpaqueFuzz opaqueFuzzCreate(uint fuzzData, uint coatData1)
+{
+  OpaqueFuzz fuzz;
+
+  fuzz.weight = float(fuzzData & 0xFFu) / 255.0f;
+  fuzz.color = vec3(float((fuzzData >> 8) & 0xFFu), float((fuzzData >> 16) & 0xFFu), float(fuzzData >> 24)) / 255.0f;
+  fuzz.roughness = float(coatData1 >> 24) / 255.0f;
+
+  return fuzz;
+}
+
+// True for a fuzz the energy-conserving BSDF shades, with a weight above 0 (as for the coat, the flag alone is not
+// enough). The legacy BSDF has no fuzz.
+bool opaqueSurfaceMaterialInteractionHasFuzz(OpaqueSurfaceMaterialInteraction material)
+{
+  return (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 && (material.fuzzData & 0xFFu) != 0 &&
+    opaqueSurfaceMaterialInteractionLayersUseEnergyConservingBsdf(material);
+}
+
+OpaqueFuzz opaqueSurfaceMaterialInteractionGetFuzz(OpaqueSurfaceMaterialInteraction material)
+{
+  return opaqueFuzzCreate(material.fuzzData, material.coatData1);
+}
+
+// The fuzz's energy terms for one view direction.
+struct OpaqueFuzzEnergy
+{
+  // The fuzz lobe's directional albedo for a white fuzz of weight 1.
+  float albedo;
+  // The factor on every lobe under the fuzz (coat and base): 1 - weight * albedo.
+  float baseWeight;
+};
+
+OpaqueFuzzEnergy opaqueFuzzCalcEnergy(OpaqueFuzz fuzz, float normalDotOutputDirection)
+{
+  OpaqueFuzzEnergy energy;
+  energy.albedo = bsdfFuzzCalcAlbedo(normalDotOutputDirection, fuzz.roughness);
+  energy.baseWeight = 1.0f - fuzz.weight * energy.albedo;
+
+  return energy;
+}
+
+// The factor on the lobes under the fuzz: 1 without a fuzz.
+float opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(
+  OpaqueSurfaceMaterialInteraction material, float normalDotOutputDirection)
+{
+  if (!opaqueSurfaceMaterialInteractionHasFuzz(material))
+  {
+    return 1.0f;
+  }
+
+  return opaqueFuzzCalcEnergy(opaqueSurfaceMaterialInteractionGetFuzz(material), normalDotOutputDirection).baseWeight;
+}
+
+// The fuzz lobe's BRDF times its weight and colour, without the cosine, for tangent-space directions.
+vec3 opaqueFuzzEvalWeight(
+  OpaqueFuzz fuzz, OpaqueFuzzEnergy energy, vec3 tangentInputDirection, vec3 tangentOutputDirection)
+{
+  const BsdfFuzzLtc ltc = bsdfFuzzCreateLtc(tangentOutputDirection, fuzz.roughness);
+
+  return min(
+    fuzz.weight * fuzz.color * (energy.albedo * bsdfFuzzEvalNormalizedBrdf(ltc, tangentInputDirection)),
+    vec3(float16Max));
+}
+
+// The fuzz lobe's solid angle PDF for tangent-space directions.
+float opaqueFuzzCalcSolidAnglePdf(OpaqueFuzz fuzz, vec3 tangentInputDirection, vec3 tangentOutputDirection)
+{
+  if (tangentOutputDirection.z < 0.0f)
+  {
+    return 0.0f;
+  }
+
+  return bsdfFuzzCalcSolidAnglePdf(bsdfFuzzCreateLtc(tangentOutputDirection, fuzz.roughness), tangentInputDirection);
 }
 #endif
 
@@ -1722,6 +1829,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   opaqueSurfaceMaterialInteraction.coatData0 = 0u;
   opaqueSurfaceMaterialInteraction.coatData1 = 0u;
+  opaqueSurfaceMaterialInteraction.fuzzData = 0u;
   opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0f;
   // An OpenPBR coat changes the base under it (documentation/EnergyConservingBsdf.md, "Coat"): a lower dielectric F0
   // (and f90, opaqueSurfaceMaterialInteractionGetFresnelGrazing), a rougher base, the darkening in the albedo and the
@@ -1749,8 +1857,9 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-    if (opaqueSurfaceMaterialLoadCoatWords(opaqueSurfaceMaterial.subsurfaceMaterialIndex,
-                                           opaqueSurfaceMaterialInteraction.coatData0, opaqueSurfaceMaterialInteraction.coatData1))
+    if (opaqueSurfaceMaterialLoadLayerWords(opaqueSurfaceMaterial.subsurfaceMaterialIndex,
+                                            opaqueSurfaceMaterialInteraction.coatData0, opaqueSurfaceMaterialInteraction.coatData1,
+                                            opaqueSurfaceMaterialInteraction.fuzzData))
     {
       opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS;
 
@@ -2006,6 +2115,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(Polymorp
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   opaqueSurfaceMaterialInteraction.coatData0 = polymorphicSurfaceMaterialInteraction.idata0;
   opaqueSurfaceMaterialInteraction.coatData1 = polymorphicSurfaceMaterialInteraction.i32data2;
+  opaqueSurfaceMaterialInteraction.fuzzData = polymorphicSurfaceMaterialInteraction.i32data3;
   opaqueSurfaceMaterialInteraction.diffuseRoughness = float(polymorphicSurfaceMaterialInteraction.idata1) / 255.0f;
 #endif
 
@@ -2058,10 +2168,11 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   // We don't store this in the G-buffer
   opaqueSurfaceMaterialInteraction.normalDetail = float(0.0f);
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  // Nor these. polymorphicSurfaceMaterialInteractionReadFromGBuffer loads the coat words for HAS_LAYERS and the diffuse
-  // roughness for OPEN_PBR.
+  // Nor these. polymorphicSurfaceMaterialInteractionReadFromGBuffer loads the coat and fuzz words for HAS_LAYERS and the
+  // diffuse roughness for OPEN_PBR.
   opaqueSurfaceMaterialInteraction.coatData0 = 0u;
   opaqueSurfaceMaterialInteraction.coatData1 = 0u;
+  opaqueSurfaceMaterialInteraction.fuzzData = 0u;
   opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0f;
 #endif
   opaqueSurfaceMaterialInteraction.dlssControlMask = float4x32ToUnorm4x8(1.0f.rrrr);
@@ -2109,7 +2220,8 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   out float opacityTransmissionProbability,
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   out float diffuseTransmissionProbability,
-  out float coatReflectionProbability)
+  out float coatReflectionProbability,
+  out float fuzzReflectionProbability)
 #else
   out float diffuseTransmissionProbability)
 #endif
@@ -2148,6 +2260,7 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   float diffuseTransmissionAlbedoApprox = calcBt709Luminance(vec3(1.0f) - fresnel);
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   float coatReflectionAlbedoApprox = 0.0f;
+  float fuzzReflectionAlbedoApprox = 0.0f;
 #endif
 
   // The energy-conserving BSDF weighs the lobes by their directional albedos from the energy table.
@@ -2174,6 +2287,19 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
       diffuseTransmissionAlbedoApprox = calcBt709Luminance((vec3(1.0f) - specularEnergy.albedo) * coatEnergy.baseWeight);
       coatReflectionAlbedoApprox = coatEnergy.reflectance;
     }
+
+    // An OpenPBR fuzz takes its share over everything else and leaves the rest what it lets through.
+    if (opaqueSurfaceMaterialInteractionHasFuzz(opaqueSurfaceMaterialInteraction))
+    {
+      const OpaqueFuzz fuzz = opaqueSurfaceMaterialInteractionGetFuzz(opaqueSurfaceMaterialInteraction);
+      const OpaqueFuzzEnergy fuzzEnergy = opaqueFuzzCalcEnergy(fuzz, normalDotOutputDirection);
+
+      diffuseReflectionAlbedoApprox *= fuzzEnergy.baseWeight;
+      specularReflectionAlbedoApprox *= fuzzEnergy.baseWeight;
+      diffuseTransmissionAlbedoApprox *= fuzzEnergy.baseWeight;
+      coatReflectionAlbedoApprox *= fuzzEnergy.baseWeight;
+      fuzzReflectionAlbedoApprox = calcBt709Luminance(fuzz.weight * fuzz.color) * fuzzEnergy.albedo;
+    }
 #endif
   }
 
@@ -2195,6 +2321,7 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   diffuseTransmissionProbability = isThinOpaqueSubsurface ? diffuseTransmissionAlbedoApprox : 0.0f;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   coatReflectionProbability = coatReflectionAlbedoApprox;
+  fuzzReflectionProbability = fuzzReflectionAlbedoApprox;
 #endif
 
   // The zero thresholds apply to each lobe's share of the summed lobe weights, so the dominant lobe
@@ -2205,7 +2332,8 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
 #if OPAQUE_MATERIAL_BSDF_LAYERS
     specularReflectionProbability +
     diffuseReflectionProbability +
-    coatReflectionProbability;
+    coatReflectionProbability +
+    fuzzReflectionProbability;
 #else
     specularReflectionProbability +
     diffuseReflectionProbability;
@@ -2237,6 +2365,14 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
       uint16BitsToF32(cb.opaqueSpecularLobeSamplingProbabilityZeroThreshold) * lobeWeightSum,
       uint16BitsToF32(cb.minOpaqueSpecularLobeSamplingProbability));
   }
+  // The fuzz reuses the diffuse lobe's thresholds. Without a fuzz its probability stays 0.
+  if (fuzzReflectionProbability > 0.0f)
+  {
+    adjustProbabilityValue(
+      fuzzReflectionProbability,
+      uint16BitsToF32(cb.opaqueDiffuseLobeSamplingProbabilityZeroThreshold) * lobeWeightSum,
+      uint16BitsToF32(cb.minOpaqueDiffuseLobeSamplingProbability));
+  }
 #endif
 
   const float lobeProbabilitySum =
@@ -2245,7 +2381,8 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
 #if OPAQUE_MATERIAL_BSDF_LAYERS
     specularReflectionProbability +
     diffuseReflectionProbability +
-    coatReflectionProbability;
+    coatReflectionProbability +
+    fuzzReflectionProbability;
 #else
     specularReflectionProbability +
     diffuseReflectionProbability;
@@ -2264,6 +2401,7 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   diffuseTransmissionProbability *= lobeProbabilityNormalizationFactor;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   coatReflectionProbability *= lobeProbabilityNormalizationFactor;
+  fuzzReflectionProbability *= lobeProbabilityNormalizationFactor;
 #endif
 
   return true;
@@ -2280,11 +2418,12 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   out float diffuseTransmissionProbability)
 {
   float coatReflectionProbability;
+  float fuzzReflectionProbability;
 
   return opaqueSurfaceMaterialInteractionCalcLobeProbabilityWithLayers(
     opaqueSurfaceMaterialInteraction, viewDirection,
     diffuseReflectionProbability, specularReflectionProbability, opacityTransmissionProbability, diffuseTransmissionProbability,
-    coatReflectionProbability);
+    coatReflectionProbability, fuzzReflectionProbability);
 }
 #endif
 
@@ -2302,11 +2441,12 @@ SurfaceMaterialInteractionLobeSample opaqueSurfaceMaterialInteractionCalcLobeSam
   float diffuseTransmissionProbability = 0.0f;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   float coatReflectionProbability = 0.0f;
+  float fuzzReflectionProbability = 0.0f;
 
   const bool isValid = opaqueSurfaceMaterialInteractionCalcLobeProbabilityWithLayers(
     opaqueSurfaceMaterialInteraction, minimalRayInteraction.viewDirection,
     diffuseReflectionProbability, specularReflectionProbability, opacityTransmissionProbability, diffuseTransmissionProbability,
-    coatReflectionProbability);
+    coatReflectionProbability, fuzzReflectionProbability);
 #else
   const bool isValid = opaqueSurfaceMaterialInteractionCalcLobeProbability(
     opaqueSurfaceMaterialInteraction, minimalRayInteraction.viewDirection,
@@ -2351,6 +2491,11 @@ SurfaceMaterialInteractionLobeSample opaqueSurfaceMaterialInteractionCalcLobeSam
   {
     surfaceMaterialInteractionLobeSample.lobe = opaqueLobeTypeCoatReflection;
     surfaceMaterialInteractionLobeSample.pdf = coatReflectionProbability;
+  }
+  else if (lobeSample < (opacityTransmissionProbability + diffuseTransmissionProbability + specularReflectionProbability + coatReflectionProbability + fuzzReflectionProbability))
+  {
+    surfaceMaterialInteractionLobeSample.lobe = opaqueLobeTypeFuzzReflection;
+    surfaceMaterialInteractionLobeSample.pdf = fuzzReflectionProbability;
   }
 #endif
   else
@@ -2437,6 +2582,7 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcDiffuseRefl
       inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection) * lambertTransmissionWeight;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
     weight *= opaqueSurfaceMaterialInteractionCalcCoatBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
+    weight *= opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
 #endif
   }
   else
@@ -2611,6 +2757,7 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcSpecularRef
       normalDotOutputDirection).multipleScatteringFactor;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
     throughput *= opaqueSurfaceMaterialInteractionCalcCoatBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
+    throughput *= opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
 #endif
   }
 
@@ -2693,13 +2840,51 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcCoatReflect
     vec3(coat.baseReflectivity), 1.0f, coat.isotropicRoughness, outputDirection.z).multipleScatteringFactor.x;
 
   materialSample.inputDirection = quaternionTransformVector(tangentToWorldSpaceQuaternion, inputDirection);
-  materialSample.throughput = vec3(coat.weight * fresnel * G2OverG1 * multipleScatteringFactor);
+  materialSample.throughput = vec3(coat.weight * fresnel * G2OverG1 * multipleScatteringFactor *
+    opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(opaqueSurfaceMaterialInteraction, outputDirection.z));
   materialSample.solidAnglePdf = evalGGXVisibleNormalDistributionSamplePdf(
     coat.anisotropicRoughness,
     outputDirection.x, outputDirection.y, outputDirection.z,
     microfacetNormal.x, microfacetNormal.y, microfacetNormal.z,
     outputDirectionDotMicrofacetNormal,
     k);
+
+  return materialSample;
+}
+
+// Samples the OpenPBR fuzz lobe: the LTC sampled exactly (bsdf_fuzz.slangh), so the throughput is the fuzz's weight and
+// colour times its directional albedo.
+SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcFuzzReflectionSample(
+  OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
+  inout RNG randomState,
+  vec4 tangentToWorldSpaceQuaternion,
+  MinimalRayInteraction minimalRayInteraction)
+{
+  const OpaqueFuzz fuzz = opaqueSurfaceMaterialInteractionGetFuzz(opaqueSurfaceMaterialInteraction);
+  const vec4 worldToTangentSpaceQuaternion = quaternionInverse(tangentToWorldSpaceQuaternion);
+  const vec3 outputDirection = quaternionTransformVector(worldToTangentSpaceQuaternion, minimalRayInteraction.viewDirection);
+
+  const vec2 u = vec2(
+    getNextSampleBlueNoise(randomState),
+    getNextSampleBlueNoise(randomState));
+  const BsdfFuzzLtc ltc = bsdfFuzzCreateLtc(outputDirection, fuzz.roughness);
+  const vec3 inputDirection = bsdfFuzzCalcSample(ltc, u);
+  const float solidAnglePdf = bsdfFuzzCalcSolidAnglePdf(ltc, inputDirection);
+
+  SurfaceMaterialInteractionSample materialSample;
+
+  if (outputDirection.z < 0.0f || inputDirection.z <= 0.0f || !(solidAnglePdf > 0.0f))
+  {
+    materialSample.inputDirection = vec3(0.0, 0.0, 0.0);
+    materialSample.throughput = vec3(0.0, 0.0, 0.0);
+    materialSample.solidAnglePdf = 0.0f;
+
+    return materialSample;
+  }
+
+  materialSample.inputDirection = quaternionTransformVector(tangentToWorldSpaceQuaternion, inputDirection);
+  materialSample.throughput = fuzz.weight * fuzz.color * opaqueFuzzCalcEnergy(fuzz, outputDirection.z).albedo;
+  materialSample.solidAnglePdf = solidAnglePdf;
 
   return materialSample;
 }
@@ -2901,6 +3086,11 @@ void opaqueSurfaceMaterialInteractionCalcSample(
       opaqueSurfaceMaterialInteraction, randomState, tangentToWorldSpaceQuaternion, minimalRayInteraction);
 
     break;
+  case uint(opaqueLobeTypeFuzzReflection):
+    surfaceMaterialInteractionSample = opaqueSurfaceMaterialInteractionCalcFuzzReflectionSample(
+      opaqueSurfaceMaterialInteraction, randomState, tangentToWorldSpaceQuaternion, minimalRayInteraction);
+
+    break;
 #endif
   case uint(opaqueLobeTypeOpacityTransmission):
     surfaceMaterialInteractionSample = opaqueSurfaceMaterialInteractionCalcOpacityTransmissionSample(
@@ -2962,6 +3152,8 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
   if (
     layersBlockPsr ||
     lobeInformation.diffuseReflectionPresent ||
+    // The OpenPBR fuzz is a broad lobe.
+    opaqueSurfaceMaterialInteractionHasFuzz(opaqueSurfaceMaterialInteraction) ||
     (basePresent && !lobeInformation.specularReflectionDirac) ||
     (coatInGate && !coatDirac) ||
     !(basePresent || coatInGate) ||
@@ -3218,10 +3410,11 @@ float opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
   float diffuseTransmissionProbability = 0.0f;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   float coatReflectionProbability = 0.0f;
+  float fuzzReflectionProbability = 0.0f;
   const bool isValid = opaqueSurfaceMaterialInteractionCalcLobeProbabilityWithLayers(
     opaqueSurfaceMaterialInteraction, minimalRayInteraction.viewDirection,
     diffuseReflectionProbability, specularReflectionProbability, opacityTransmissionProbability, diffuseTransmissionProbability,
-    coatReflectionProbability);
+    coatReflectionProbability, fuzzReflectionProbability);
 #else
   const bool isValid = opaqueSurfaceMaterialInteractionCalcLobeProbability(
     opaqueSurfaceMaterialInteraction, minimalRayInteraction.viewDirection,
@@ -3252,16 +3445,25 @@ float opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(
     specularSolidAnglePdf * specularReflectionProbability +
     diffuseTransmissionSolidAnglePdf * diffuseTransmissionProbability;
 
-  // The OpenPBR coat lobe.
-  if (coatReflectionProbability > 0.0f)
+  // The OpenPBR coat and fuzz lobes.
+  if (coatReflectionProbability > 0.0f || fuzzReflectionProbability > 0.0f)
   {
     const vec4 worldToTangentSpaceQuaternion = quaternionInverse(
       quaternionCreateOrientation(materialTangentSpaceNormal, opaqueSurfaceMaterialInteraction.shadingNormal));
     const vec3 tangentInputDirection = quaternionTransformVector(worldToTangentSpaceQuaternion, inputDirection);
     const vec3 tangentOutputDirection = quaternionTransformVector(worldToTangentSpaceQuaternion, minimalRayInteraction.viewDirection);
 
-    solidAnglePdf += coatReflectionProbability * opaqueCoatCalcSolidAnglePdf(
-      opaqueSurfaceMaterialInteractionGetCoat(opaqueSurfaceMaterialInteraction), tangentInputDirection, tangentOutputDirection);
+    if (coatReflectionProbability > 0.0f)
+    {
+      solidAnglePdf += coatReflectionProbability * opaqueCoatCalcSolidAnglePdf(
+        opaqueSurfaceMaterialInteractionGetCoat(opaqueSurfaceMaterialInteraction), tangentInputDirection, tangentOutputDirection);
+    }
+
+    if (fuzzReflectionProbability > 0.0f)
+    {
+      solidAnglePdf += fuzzReflectionProbability * opaqueFuzzCalcSolidAnglePdf(
+        opaqueSurfaceMaterialInteractionGetFuzz(opaqueSurfaceMaterialInteraction), tangentInputDirection, tangentOutputDirection);
+    }
   }
 
   return solidAnglePdf;
@@ -3348,6 +3550,17 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
     diffuseReflectionWeight *= baseWeight;
     specularReflectionWeight = specularReflectionWeight * baseWeight +
       vec3(min(coat.weight * coatDistribution * visibility * coatFresnel, float16Max));
+  }
+
+  // The OpenPBR fuzz, with the same approximations: everything under it gets what it lets through, and the fuzz adds its
+  // directional albedo as a Lambertian lobe to the diffuse weight.
+  if (opaqueSurfaceMaterialInteractionHasFuzz(opaqueSurfaceMaterialInteraction))
+  {
+    const OpaqueFuzz fuzz = opaqueSurfaceMaterialInteractionGetFuzz(opaqueSurfaceMaterialInteraction);
+    const OpaqueFuzzEnergy fuzzEnergy = opaqueFuzzCalcEnergy(fuzz, normalDotOutputDirection);
+
+    diffuseReflectionWeight = diffuseReflectionWeight * fuzzEnergy.baseWeight + fuzz.weight * fuzz.color * fuzzEnergy.albedo;
+    specularReflectionWeight *= fuzzEnergy.baseWeight;
   }
 
   // The legacy clear coat lobe, with the same approximations, over the attenuated base lobes.
@@ -3502,6 +3715,17 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
       diffuseReflectionWeight *= coatEnergy.baseWeight;
       specularReflectionWeight = specularReflectionWeight * coatEnergy.baseWeight +
         vec3(opaqueCoatEvalWeight(coat, coatEnergy, tangentInputDirection, tangentOutputDirection));
+    }
+
+    // The OpenPBR fuzz goes to the diffuse signal; everything under it gets what it lets through.
+    if (opaqueSurfaceMaterialInteractionHasFuzz(opaqueSurfaceMaterialInteraction))
+    {
+      const OpaqueFuzz fuzz = opaqueSurfaceMaterialInteractionGetFuzz(opaqueSurfaceMaterialInteraction);
+      const OpaqueFuzzEnergy fuzzEnergy = opaqueFuzzCalcEnergy(fuzz, normalDotOutputDirection);
+
+      diffuseReflectionWeight = diffuseReflectionWeight * fuzzEnergy.baseWeight +
+        opaqueFuzzEvalWeight(fuzz, fuzzEnergy, tangentInputDirection, tangentOutputDirection);
+      specularReflectionWeight *= fuzzEnergy.baseWeight;
     }
 #endif
   }

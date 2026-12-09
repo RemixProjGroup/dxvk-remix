@@ -105,9 +105,9 @@ void minimalSurfaceInteractionWriteToGBuffer(
 }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-// Loads the coat words of a G-buffer read that has only the interaction flags
+// Loads the coat and fuzz words of a G-buffer read that has only the interaction flags
 // (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) from the surface's material. Other pixels read nothing, and
-// their coat words are 0.
+// their layer words are 0.
 void polymorphicSurfaceMaterialInteractionLoadLayers(
   inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, uint surfaceIndex)
 {
@@ -118,6 +118,7 @@ void polymorphicSurfaceMaterialInteractionLoadLayers(
 
   polymorphicSurfaceMaterialInteraction.idata0 = 0u;
   polymorphicSurfaceMaterialInteraction.i32data2 = 0u;
+  polymorphicSurfaceMaterialInteraction.i32data3 = 0u;
 
   if ((polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0)
   {
@@ -126,6 +127,7 @@ void polymorphicSurfaceMaterialInteractionLoadLayers(
     opaqueSurfaceMaterialInteractionLoadClearCoat(coat, surfaceIndex);
     polymorphicSurfaceMaterialInteraction.idata0 = coat.coatData0;
     polymorphicSurfaceMaterialInteraction.i32data2 = coat.coatData1;
+    polymorphicSurfaceMaterialInteraction.i32data3 = coat.fuzzData;
   }
 }
 

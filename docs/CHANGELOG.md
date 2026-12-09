@@ -50,6 +50,14 @@ NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based heig
 - API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
 - Commits: the NUMOS bump and the haze v3 commits of this change.
 - Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+### Energy-conserving BSDF: OpenPBR fuzz
+Where the energy-conserving BSDF shades a material, it can now have OpenPBR's fuzz: a sheen layer of fibres over the coat and the base, for cloth, velvet and dust (Zeltner, Burley and Chiang 2022, with MaterialX's fits). Everything under the fuzz gets what it lets through, so a white fuzz over a white base still reflects 1. It is opt-in per material, like the coat; there is no global switch. Materials without a fuzz keep their keys, and the default kernels do not change.
+- USD inputs `fuzz_weight`, `fuzz_color`, `fuzz_roughness` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. Under "All opaque materials" a fuzz alone makes a material OpenPBR.
+- The fuzz goes to the diffuse signal. The `layers` twin of demodulation writes a diffuse albedo guide that includes the fuzz back to the albedo image (composite and DLSS-RR read it), and the specular albedo guide includes the fuzz's transmission.
+- Debug views 919 and 920 (furnace with a fuzz, and with coat and fuzz) and 921 (the primary albedo guide after demodulation).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#fuzz), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
 ### Energy-conserving BSDF: OpenPBR coat
 Where the energy-conserving BSDF shades a material with a clear coat, the coat is now OpenPBR's coat: a lobe of its own layered by albedo scaling, which tints, roughens, darkens and rescales the base under it and takes part in light selection, NEE caching and reflection PSR. The legacy BSDF keeps the existing clear coat. Materials without a coat keep their keys, and the default kernels do not change.
 - USD inputs `clear_coat_color`, `clear_coat_ior`, `clear_coat_darkening` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. `clear_coat_weight` and `clear_coat_roughness` (from #62) drive both coats.
