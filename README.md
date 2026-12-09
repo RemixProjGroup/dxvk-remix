@@ -222,6 +222,7 @@ keeps every setting as you set it.
   [anti-culling](documentation/AntiCullingSystem.md), [terrain](documentation/TerrainSystem.md),
   [light gobos](documentation/LightGobos.md) and the [frame rate limit](documentation/FrameRateLimit.md).
 - [RtxOptions.md](RtxOptions.md): every runtime option, generated from the code.
+- [Linux](documentation/Linux.md): building on Linux and running Remix under Wine or Proton.
 
 ## Build from source
 
@@ -268,58 +269,20 @@ git submodule update --init --recursive   # if you cloned without --recursive
 .\bridge\scripts\build.ps1
 ```
 
-**Linux cross-build with clang-cl.** Linux can build the x64 Windows runtime directly with clang-cl. This is a
-cross-build: the output is still `d3d9.dll`, not a native Linux library. Only the x64 target is supported.
-
-Install Git, LLVM/clang 19 or newer (including `clang-cl`, `lld-link`, `llvm-lib` and `llvm-rc`), a native C++ compiler, Meson,
-Ninja, CMake 3.30+, Python 3, Wine, curl or wget, and Rust/Cargo. CMake builds NRD, whose shader tool and DXC run
-natively. If the distribution's CMake is older, `pip install --user cmake` has a current one. For example:
+**Linux cross-build with clang-cl.** Linux can build the x64 Windows runtime with clang-cl, lld-link and the xwin
+CRT and Windows SDK files. The output is still `d3d9.dll`, for games run under Wine or Proton, not a native Linux
+library. The bridge is not built on Linux. Wine runs the Windows-only shader tools during the build.
 
 ```bash
-# Arch Linux
-sudo pacman -S --needed base-devel git clang lld llvm meson ninja cmake python wine rust curl
-
-# Ubuntu/Debian (Ubuntu 24.04 ships Clang 18, so install the -19 packages and link the unversioned tool names)
-sudo apt install build-essential git clang-19 lld-19 llvm-19 meson ninja-build cmake python3 wine64 cargo curl
-sudo ln -sf /usr/lib/llvm-19/bin/clang /usr/bin/clang-cl
-sudo ln -sf /usr/lib/llvm-19/bin/lld /usr/bin/lld-link
-sudo ln -sf /usr/lib/llvm-19/bin/llvm-ar /usr/bin/llvm-lib
-sudo ln -sf /usr/lib/llvm-19/bin/llvm-rc /usr/bin/llvm-rc
-```
-
-The build runs the first `clang-cl`, `lld-link`, `llvm-lib` and `llvm-rc` on `PATH`, so instead of the links above
-you can also put `/usr/lib/llvm-19/bin` (or any other LLVM install) first on `PATH`.
-
-Install [xwin](https://github.com/Jake-Shadle/xwin) (`cargo install xwin`, or its prebuilt release binary) and use it
-to get the Microsoft CRT and Windows SDK files. Passing `--accept-license` accepts Microsoft's license terms for those
-downloads (https://go.microsoft.com/fwlink/?LinkId=2086102), so read them first.
-
-```bash
-xwin --accept-license splat --output "${XDG_CACHE_HOME:-$HOME/.cache}/xwin/dxvk-remix"
-```
-
-Build from the cloned repository with `scripts/build-linux.sh`, the counterpart of `scripts/build.ps1`. It runs meson
-setup with the `build-win64-clang.txt` cross file, compiles, and installs into `_output/` and the configured game
-targets. Wine runs the Windows-only shader and embedding tools (slangc, glslangValidator, spirv-val, spirv-opt and
-nv_xxd) in their own prefix, which the script creates on the first run.
-
-```bash
+xwin --accept-license splat --output "${XDG_CACHE_HOME:-$HOME/.cache}/xwin/dxvk-remix"   # once; read the license first
 scripts/build-linux.sh                     # release, in _Comp64ClangRelease
 scripts/build-linux.sh -f debugoptimized   # in _Comp64ClangDebugOptimized
 scripts/build-linux.sh -c -j 16            # clean build with 16 jobs
 ```
 
-Set `DXVK_XWIN_ROOT` if the xwin files are somewhere other than the default cache path, `WINEPREFIX` to choose the
-Wine prefix, and `PM_PACKAGES_ROOT` to choose the packman cache. Deploy the whole `_output/` folder, as on Windows.
-
-The cross file sets clang-cl flags that keep its output close to MSVC's: `/clang:-ffp-contract=off`, because MSVC's
-`/fp:precise` never fuses `a*b+c` and clang folds such an expression of constants as one fused multiply-add. NRD's
-cross-build uses the same flags. As MSVC's `/we4062` does, `/clang:-Werror=switch` makes a switch over an enum that
-misses a case and has no `default` an error in `libdxvk`. clang-cl still accepts code that MSVC's `/W2 /WX`
-rejects, so keep a Windows build as the check before merging. `/clang:-fms-compatibility-version=19.44` sets `_MSC_VER` to
-1944, the version of the CRT and STL headers xwin downloads, instead of clang-cl's default of 1933. If xwin gets a
-newer toolset, raise it to match. Floating-point results still differ in the last bit in places (MathLib takes its
-SSE4.1 path under clang-cl), so compare Linux and Windows images with that in mind.
+[`documentation/Linux.md`](documentation/Linux.md) has the packages per distribution, the xwin and Wine setup, the
+script options, running the unit tests under Wine, running games with the build, and how a clang-cl build differs from
+an MSVC build. Deploy the whole `_output/` folder, as on Windows.
 
 To deploy builds to games automatically, copy `gametargets.example.conf` to `gametargets.conf` and edit the paths.
 [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md) has the full walkthrough. Contributors should also read

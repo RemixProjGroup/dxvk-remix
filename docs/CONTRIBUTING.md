@@ -16,7 +16,7 @@ If you forgot `--recursive`, or you made a new `git worktree`, run `git submodul
 
 ## Building
 
-Remix Plus builds on Windows with MSVC, Meson and Ninja. A cold build takes 10-15 minutes; incremental builds take 1-3 minutes.
+Remix Plus builds on Windows with MSVC, Meson and Ninja. A cold build takes 10-15 minutes; incremental builds take 1-3 minutes. To build on Linux, see [`documentation/Linux.md`](../documentation/Linux.md).
 
 ### Requirements
 

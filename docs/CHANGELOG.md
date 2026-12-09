@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Docs: Linux build and support page
+[`documentation/Linux.md`](../documentation/Linux.md) collects what the Linux cross-build is and is not (x64 `d3d9.dll` for Wine/Proton, no bridge), the packages, xwin and Wine setup, the `build-linux.sh` options, running the unit tests under Wine, running games with the build, and the known differences from MSVC builds. The README's Linux section is shortened to a pointer.
+- Options: none.
+- Docs: [Linux.md](../documentation/Linux.md)
+
 ### Remix API: every pNext walk stops at 64 structs
 A cyclic pNext chain from an API plugin, such as one through a struct whose stack slot was reused while still linked, hung the runtime or the 32-bit bridge client in an endless walk. Every walk now stops after `remixapi_discovery::kMaxChainLength` (64) structs and logs a warning once per walk: `pnext::find`, the asset key lookup, the host texture import lookup in `CreateTexture`, the API recorder's chain, and the bridge client's material, mesh, instance and light chains.
 - A cut chain counts as not containing the struct. `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for one. The recorder still writes the chain terminator, and the bridge client still sends the closing marker, so recordings and bridge messages stay well-formed.
