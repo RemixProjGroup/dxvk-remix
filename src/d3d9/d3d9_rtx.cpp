@@ -252,6 +252,7 @@ namespace dxvk {
       return row < 4 ? (constant.transposed ? transpose(matrix)[row] : matrix[row]) : Vector4(0.f);
     }
 
+#if REMIX_D3D9_FRONTEND  // DrawParameters and the replay exist only with the D3D9 frontend.
     // Re-issues the draw bound on the context with the patched vertex shader constants and the capture in world space,
     // then restores both constant buffers. The vertex shader moves the replay's vertices out of view.
     void replayWorldSpaceCapture(DxvkContext& ctx, const DrawParameters& params, const std::vector<std::pair<uint32_t, Vector4>>& patches,
@@ -323,6 +324,7 @@ namespace dxvk {
       ctx.invalidateBuffer(captureBuffer, restoredCapture);
       *static_cast<D3D9RtxVertexCaptureData*>(restoredCapture.mapPtr) = previousCapture;
     }
+#endif
   }
 
   XXH64_hash_t D3D9Rtx::hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed) const {
