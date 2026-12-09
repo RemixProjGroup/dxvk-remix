@@ -5817,7 +5817,6 @@ namespace dxvk {
     //  inflation.
     freeUnusedMemory();
 
-    ::ShowCursor(m_prevCursorVisible);
     if (RtxOptions::restoreCursorPosition()) {
       ::SetPhysicalCursorPos(m_cachedGameCursorX, m_cachedGameCursorY);
     }
@@ -5828,10 +5827,6 @@ namespace dxvk {
     //  user may want to make some changes to various settings and so they
     //  should have all available memory to do so.
     freeUnusedMemory();
-
-    CURSORINFO info;
-    GetCursorInfo(&info);
-    m_prevCursorVisible = info.flags == CURSOR_SHOWING;
 
     // Use physical cursor position to avoid DPI scaling issues
     POINT pt;

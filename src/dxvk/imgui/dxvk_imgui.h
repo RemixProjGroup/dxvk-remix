@@ -177,7 +177,6 @@ namespace dxvk {
     void showSystemCursor();
     void restoreSystemCursor();
     bool                  m_init = false;
-    bool                  m_prevCursorVisible = false;
 
     int                   m_cachedGameCursorX = 0;
     int                   m_cachedGameCursorY = 0;
