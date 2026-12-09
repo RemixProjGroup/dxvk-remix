@@ -56,7 +56,9 @@ struct OpaqueMaterialArgs {
   float energyConservingBsdfDiffuseRoughnessScale = 0.f;
   uint pad0 = 0;
   uint pad1 = 0;
-  uint pad2 = 0;
+  // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+  // Cleared on frames without the layers kernels, since only they write the split flag bits.
+  uint enableSplitCoatPsr = 0;
 };
 
 struct TranslucentMaterialArgs {
@@ -147,9 +149,19 @@ struct EnergyConservingBsdfOptions {
              "roughness, 0 to 1. 0 is Lambert diffuse. Higher values flatten rough surfaces toward the light and "
              "brighten them at grazing angles (energy-preserving Oren-Nayar), closer to the legacy diffuse term's "
              "look on rough materials. Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.");
+  RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", bool, enableSplitCoatPsr, false,
+             "Gives reflection PSR to OpenPBR coats where only one of the two specular lobes is a mirror: a mirror "
+             "coat over a rough or diffuse base (wet surfaces, clear lacquer), and a rough coat over a mirror base. The "
+             "mirror lobe is followed as a PSR ray and the rest of the material is kept as a second surface, like the "
+             "two sides of glass, and each frame one of the two is lit. Mirror reflections in such coats get the "
+             "primary-surface quality of PSR mirrors, while the rest of the material accumulates more slowly in the "
+             "denoiser. Pixels where the mirror lobe carries less than a quarter of the reflected light are not split. "
+             "Needs rtx.enablePSRR and the PSR prepare pass (not with NRC). Off, these pixels take no PSR. "
+             "Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.");
 
 public:
   static void fillShaderParams(OpaqueMaterialArgs& args) {
+    args.enableSplitCoatPsr = enableSplitCoatPsr();
     args.energyConservingBsdfMode = static_cast<uint32_t>(mode());
     args.energyConservingBsdfDiffuseRoughnessScale = std::clamp(diffuseRoughnessScale(), 0.0f, 1.0f);
   }

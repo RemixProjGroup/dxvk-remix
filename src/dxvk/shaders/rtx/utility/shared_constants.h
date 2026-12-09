@@ -108,6 +108,10 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS (1 << 5)
 // flags overlap with type field when in gbuffer, which occupies last 2 bits.
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK 0x3F
+// With HAS_LAYERS: the coat lobe is integrated by a split PSR ray (GeometryFlags::splitPSRCoat), so this surface keeps
+// the coat's attenuation of the base but not its lobe. Set on the interaction only, outside the G-buffer bits
+// (FLAG_MASK), by Integrate Direct's read of a split pixel's secondary surface.
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_COAT_LOBE_IN_PSR (1 << 6)
 
 
 // Bits for the flags word of a surface material extension entry (SubsurfaceMaterial layout,
@@ -116,8 +120,9 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_EXTENSION_FLAG_ALBEDO_TINT (1 << 0)
 // The entry exists only for the tint or the layers below, so subsurface reads treat it as absent.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_NO_SUBSURFACE (1 << 1)
-// rtx.subsurface.transmittanceFollowsAlbedo makes the diffusion-profile transmittance texture the albedo texture.
-// TINT multiplies it by albedoTint like the albedo. SRGB means its view is sRGB, so the shader skips gammaToLinear.
+// rtx.subsurface.transmittanceFollowsAlbedo: the diffusion-profile transmittance texture, or the thin-opaque
+// single-scattering albedo texture, is the albedo texture. TINT multiplies it by albedoTint like the albedo.
+// SRGB means its view is sRGB, so the shader skips gammaToLinear.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT (1 << 2)
 #define SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB (1 << 3)
 // The entry carries a detail normal map read with the second texture coordinate set (SubsurfaceMaterial::detailNormal*).

@@ -3568,6 +3568,11 @@ void geometryResolver(ivec2 pixelCoordinate) {
   geometryFlags.performPSTR = geometryResolverState.performPSTR;
   geometryFlags.performPSRR = geometryResolverState.performPSRR;
   geometryFlags.pomOpaqueSurfaceEncountered = geometryResolverState.pomOpaqueSurfaceEncountered;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Only the PSR prepare pass with the layer code splits a pixel (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+  geometryFlags.splitPSR = false;
+  geometryFlags.splitPSRCoat = false;
+#endif
 
   // Output miss data for the secondary surface if it is not present
   // Note: Known to not be the selected surface in this case, hence why false is passed for this.
@@ -3984,6 +3989,55 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
   }
 }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
+// The split coat PSR selection's own random stream. The prepare pass's stream at offset 0 is the one Integrate Direct
+// starts from, so a selection drawn from it would leave Integrate Direct's first sample restricted to one side of p.
+static const uint kSplitCoatPsrRngOffset = 0x5350u;
+
+// Writes the kept surface of a split coat PSR pixel, its first hit without the PSR ray's lobe, to the secondary
+// images (documentation/EnergyConservingBsdf.md, "Split coat PSR"). The coherent images are written always and the
+// stochastic ones only where the kept surface is integrated, as for a secondary surface written by the PSR passes.
+void geometryResolverStoreSplitPSRKeptSurface(ivec2 pixelCoordinate, OpaqueSplitPSRSample splitPSRSample, bool psrSelected)
+{
+  const float perceptualRoughness = PrimaryPerceptualRoughness[pixelCoordinate];
+  // The base mirror goes to the PSR ray, so the kept surface has a base F0 of 0, and its denoiser roughness is the
+  // coat's. Below a mirror coat the base keeps both.
+  const float denoiserPerceptualRoughness = splitPSRSample.followsCoat ?
+    perceptualRoughness :
+    splitPSRSample.keptDenoiserPerceptualRoughness;
+  const vec3 virtualShadingNormal = PrimaryVirtualWorldShadingNormalPerceptualRoughness[pixelCoordinate].xyz;
+
+  SecondaryAttenuation[pixelCoordinate] = PrimaryAttenuation[pixelCoordinate];
+  SecondaryLinearViewZ[pixelCoordinate] = PrimaryLinearViewZ[pixelCoordinate];
+  SecondaryWorldShadingNormal[pixelCoordinate] = PrimaryWorldShadingNormal[pixelCoordinate];
+  SecondaryPerceptualRoughness[pixelCoordinate] = perceptualRoughness;
+  // W carries the kept coat's specular albedo guide to demodulation. Nothing else reads it.
+  SecondaryAlbedo[pixelCoordinate] = vec4(PrimaryAlbedo[pixelCoordinate].rgb, splitPSRSample.keptCoatSpecularAlbedoGuide);
+  SecondaryBaseReflectivity[pixelCoordinate] = splitPSRSample.followsCoat ?
+    vec4(PrimaryBaseReflectivity[pixelCoordinate].rgb, 1.0f) :
+    vec4(0.0f, 0.0f, 0.0f, 1.0f);
+  SecondaryVirtualWorldShadingNormalPerceptualRoughness[pixelCoordinate] = vec4(virtualShadingNormal, denoiserPerceptualRoughness);
+  SecondaryLayers[pixelCoordinate] = PrimaryLayers[pixelCoordinate];
+
+  if (cb.writeSecondaryDenoisingGuides)
+  {
+    SecondaryVirtualMotionVector[pixelCoordinate] = PrimaryVirtualMotionVector[pixelCoordinate];
+    SecondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising[pixelCoordinate] = NRD_FrontEnd_PackNormalAndRoughness(
+      virtualShadingNormal * 2.0f - 1.0f, denoiserPerceptualRoughness, MATERIAL_ID_DEFAULT);
+  }
+
+  if (!psrSelected)
+  {
+    // The raw cone radius, whose sign marks a stored view direction.
+    SecondaryViewDirection[pixelCoordinate] = PrimaryViewDirection[pixelCoordinate];
+    SecondaryConeRadius[pixelCoordinate] = PrimaryConeRadius[pixelCoordinate];
+    SecondaryWorldPositionWorldTriangleNormal[pixelCoordinate] = aliasedData0.PrimaryWorldPositionWorldTriangleNormal[pixelCoordinate];
+    SecondaryPositionError[pixelCoordinate] = PrimaryPositionError[pixelCoordinate];
+    SecondaryLayerSurface[pixelCoordinate] = uint2(SharedMaterialData0[pixelCoordinate], SharedSurfaceIndex[pixelCoordinate]);
+  }
+}
+#endif
+
 // Returns the PSR passes this pixel runs (bit 0 Reflection, bit 1 Transmission), which are the flags it writes.
 // For rtx.gbuffer.compactPsr, gbuffer_psr_prepare.comp.slang appends the pixel to those lists.
 uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
@@ -4094,7 +4148,40 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
     diffuseLayerWeight, reflectionSelectedIntegrationSurface, selectedIntegrationSurfacePdf,
     insideMedium, pstrPenetrateSurface);
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
+  bool performPSRR = candidatePSRR && reflectionPSRSample.performPSR;
+
+  // A coated pixel without merged PSR may still split one dirac lobe off as a PSR ray, whose surface is the primary
+  // surface, and keep the first hit as the secondary surface (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+  // The PSR surface is integrated this frame with the sample's selection probability, the kept surface otherwise.
+  bool splitPSR = false;
+  bool splitPSRSelected = false;
+  OpaqueSplitPSRSample splitPSRSample = (OpaqueSplitPSRSample)0;
+
+  if (cb.opaqueMaterialArgs.enableSplitCoatPsr && candidatePSRR && !performPSRR && !transmissionPSRSample.performPSR &&
+      polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque &&
+      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+      !polymorphicSurfaceMaterialInteractionHasSubsurface(polymorphicSurfaceMaterialInteraction) &&
+      !polymorphicSurfaceMaterialInteractionHasHeightTexture(polymorphicSurfaceMaterialInteraction))
+  {
+    splitPSRSample = opaqueSurfaceMaterialInteractionCalcSplitPSRSample(
+      opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction), minimalRayInteraction);
+
+    if (splitPSRSample.psrSample.performPSR)
+    {
+      RNG splitRandomState = createRNG(pixelCoordinate, cb.frameIdx, kSplitCoatPsrRngOffset);
+      splitPSR = true;
+      splitPSRSelected = getNextSampleBlueNoise(splitRandomState) < splitPSRSample.psrSelectionProbability;
+      performPSRR = true;
+      reflectionPSRSample = splitPSRSample.psrSample;
+      selectedIntegrationSurfacePdf = splitPSRSelected ?
+        splitPSRSample.psrSelectionProbability :
+        1.0f - splitPSRSample.psrSelectionProbability;
+    }
+  }
+#else
   const bool performPSRR = candidatePSRR && reflectionPSRSample.performPSR;
+#endif
   const bool performPSTR = candidatePSTR && transmissionPSRSample.performPSR;
 
   const vec3 attenuation = r11g11b10ToColor(PrimaryAttenuation[pixelCoordinate]);
@@ -4132,12 +4219,35 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
     geometryFlags.secondarySurfaceMask = false;
   }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
+  geometryFlags.splitPSR = splitPSR;
+  geometryFlags.splitPSRCoat = splitPSR && splitPSRSample.followsCoat;
+
+  // performPSTR marks the second surface for the passes that sum both. No transmission PSR ray is stored for it.
+  if (splitPSR)
+  {
+    geometryFlags.performPSTR = true;
+    geometryFlags.primarySelectedIntegrationSurface = splitPSRSelected;
+    geometryFlags.secondarySurfaceMask = true;
+  }
+#endif
+
   if (!geometryFlags.performedAnyPSR())
   {
     geometryResolverOutputMiss<false, false>(pixelCoordinate);
     geometryFlagsWriteToGBuffer(geometryFlags, pixelCoordinate, SharedFlags);
     return 0;
   }
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
+  // The kept surface of a split pixel goes to the secondary images from the first hit's primary images, before the
+  // PSR pass replaces them, as the PSR pass would write a secondary surface. Its material data 0 and surface index
+  // go to the layer surface image, since the PSR surface keeps the Shared images.
+  if (splitPSR)
+  {
+    geometryResolverStoreSplitPSRKeptSurface(pixelCoordinate, splitPSRSample, splitPSRSelected);
+  }
+#endif
 
   // The first-hit GBuffer may encode serialized view direction in the sign bit of
   // PrimaryConeRadius. PSR resolving consumes this texture as a raw cone radius.
@@ -4242,6 +4352,15 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate) {
     return;
   }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // A split coat PSR pixel sets performPSTR for its kept surface but has no transmission PSR ray
+  // (documentation/EnergyConservingBsdf.md, "Split coat PSR"). Written as above for the same compiler bug.
+  if (uint(push.isTransmissionPSR) * uint(cb.opaqueMaterialArgs.enableSplitCoatPsr) * uint(geometryFlags.splitPSR))
+  {
+    return;
+  }
+#endif
+
   // Re-load the Geometry PSR Resolver state from memory
 
   GeometryPSRResolverState geometryPSRResolverState;
@@ -4291,7 +4410,13 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate) {
     // therefore reflection PSR is the primary surface in all cases other than if PSTR is being used. This is done
     // to allow for the transmission side of glass to have higher quality as the primary surface is allowed to use
     // RTXDI.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+    // A split coat PSR pixel's reflection is its primary surface.
+    geometryPSRResolverState.primarySurface =
+      !geometryFlags.performPSTR || (cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR);
+#else
     geometryPSRResolverState.primarySurface = !geometryFlags.performPSTR;
+#endif
 
     // Always show the player model in reflections
     geometryPSRResolverState.rayMask |= OBJECT_MASK_ALL_PLAYER_MODEL;
@@ -4312,9 +4437,29 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate) {
 
   geometryPSRResolverState.radiance = vec3(SharedRadianceRG[pixelCoordinate], SharedRadianceB[pixelCoordinate]);
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The resolver writes the PSR surface's shadow terminator offset as the primary surface's. A split coat PSR pixel
+  // that integrates its kept surface keeps the first hit's, which the G-buffer pass wrote.
+  const bool keepSplitTerminatorFix =
+    cb.shadowTerminatorArgs.enableOffset && !push.isTransmissionPSR &&
+    cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR && !geometryFlags.primarySelectedIntegrationSurface;
+  float splitTerminatorFix = 0.0f;
+  if (keepSplitTerminatorFix)
+  {
+    splitTerminatorFix = SharedTerminatorFix[pixelCoordinate];
+  }
+#endif
+
   // Invoke the Geometry PSR Resolver
   
   geometryPSRResolver(geometryPSRResolverState);
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  if (keepSplitTerminatorFix)
+  {
+    SharedTerminatorFix[pixelCoordinate] = splitTerminatorFix;
+  }
+#endif
 
   // If this is the surface that will be used for integration, remember its view model flag and portal space.
   

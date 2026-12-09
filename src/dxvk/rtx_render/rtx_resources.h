@@ -304,6 +304,11 @@ namespace dxvk
       Resource m_primaryLayers;
       Resource m_secondaryLayers;
       void createLayerImages(Rc<DxvkContext>& ctx, const VkExtent3D& extent);
+      // The secondary surface of a split coat PSR pixel (R32G32_UINT: its material data 0 and surface index;
+      // documentation/EnergyConservingBsdf.md, "Split coat PSR"). Allocated on the first frame with the option on and
+      // the layers kernels bound, and kept; null before.
+      Resource m_secondaryLayerSurface;
+      void createSplitCoatPsrImage(Rc<DxvkContext>& ctx, const VkExtent3D& extent);
 
       Resource m_secondaryAttenuation;
       Resource m_secondaryWorldShadingNormal;

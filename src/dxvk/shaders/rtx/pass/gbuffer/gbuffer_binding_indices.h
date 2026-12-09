@@ -125,6 +125,9 @@
 // code for pixels with layers. Bound to null until a material's coat weight varies per pixel.
 #define GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT                                   155
 #define GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT                                 156
+// The secondary surface of a split coat PSR pixel (R32G32_UINT: its material data 0 and surface index), allocated while
+// rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr is on (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+#define GBUFFER_BINDING_SECONDARY_LAYER_SURFACE_OUTPUT                          157
 
 
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER

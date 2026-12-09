@@ -5233,6 +5233,7 @@ namespace dxvk {
       if (EnergyConservingBsdfOptions::mode() != EnergyConservingBsdfMode::Legacy) {
         ImGui::Indent();
         RemixGui::SliderFloat("Energy-Conserving BSDF Diffuse Roughness", &EnergyConservingBsdfOptions::diffuseRoughnessScaleObject(), 0.0f, 1.0f, "%.2f");
+        RemixGui::Checkbox("OpenPBR Coat Split PSR", &EnergyConservingBsdfOptions::enableSplitCoatPsrObject());
         ImGui::Unindent();
       }
       ImGui::Unindent();

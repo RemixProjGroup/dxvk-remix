@@ -256,6 +256,7 @@ namespace dxvk {
         {DEBUG_VIEW_BSDF_FURNACE_COAT_FUZZ, "BSDF Furnace, Coat and Fuzz (the test materials under a white coat and fuzz)"},
         {DEBUG_VIEW_BSDF_FURNACE_THIN_FILM, "BSDF Furnace, Thin Film (the test materials with an OpenPBR thin film, thickness by row)"},
         {DEBUG_VIEW_BSDF_FURNACE_METAL_TINT, "BSDF Furnace, Metal Tint (F82-tinted metals; B = the energy table's prediction)"},
+        {DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED, "BSDF Furnace, Thin-Walled Transmission (reflected plus transmitted; B = the closed form)"},
         {DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO, "Primary Albedo Guide after Demodulation (with the OpenPBR fuzz)"},
 
         {DEBUG_VIEW_RTXDI_GRADIENTS, "RTXDI Gradients"},

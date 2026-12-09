@@ -741,6 +741,13 @@ float calcFuzzReflectance(uint coatData1, uint fuzzData, float normalDotViewDire
   return fuzzWeight * bsdfFuzzCalcAlbedo(abs(normalDotViewDirection), fuzzRoughness);
 }
 
+// True for a split coat PSR pixel (documentation/EnergyConservingBsdf.md, "Split coat PSR"). The flag bits are only
+// written while the option is on.
+bool isSplitCoatPsrPixel(GeometryFlags geometryFlags)
+{
+  return cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR;
+}
+
 // The diffuse albedo guide for demodulation and the denoisers. The diffuse signal of a material with an OpenPBR fuzz
 // also holds the fuzz lobe, so its guide is the albedo under the fuzz plus the fuzz's own albedo,
 // w c E + (1 - w E) albedo, and demodulation does not divide the fuzz by a base albedo that may be black. Every other
@@ -848,8 +855,9 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     const float primaryNormalDotViewDirection = dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
     primarySpecularAlbedo = calcSpecularAlbedoGuide(primaryBaseReflectivity, primaryPerceptualRoughness, primaryNormalDotViewDirection);
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
-    // With an OpenPBR coat the guide covers it too, where the primary surface is the one integrated.
-    if (geometryFlags.primarySelectedIntegrationSurface)
+    // With an OpenPBR coat the guide covers it too, where the primary surface is the one integrated, or on a split coat
+    // PSR pixel, whose PSR surface keeps the Shared images every frame.
+    if (geometryFlags.primarySelectedIntegrationSurface || isSplitCoatPsrPixel(geometryFlags))
     {
       primarySpecularAlbedo = calcLayeredSpecularAlbedoGuide(
         pixelCoordinate, PrimaryLayers, primarySpecularAlbedo, primaryBaseReflectivity, primaryPerceptualRoughness,
@@ -865,7 +873,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
   // With an OpenPBR fuzz the diffuse albedo guide replaces the albedo, written back for composite and DLSS-RR, where the
   // primary surface is the one integrated. Done for inactive sparse pixels too, since composite remodulates them as well.
   vec3 primaryDiffuseAlbedo = PrimaryAlbedo[pixelCoordinate].xyz;
-  if (geometryFlags.primarySelectedIntegrationSurface && !isPrimaryMiss)
+  if ((geometryFlags.primarySelectedIntegrationSurface || isSplitCoatPsrPixel(geometryFlags)) && !isPrimaryMiss)
   {
     bool hasFuzz;
     primaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
@@ -1016,8 +1024,18 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   vec3 secondarySpecularAlbedo =
     calcSpecularAlbedoGuide(secondaryBaseReflectivity, secondaryPerceptualRoughness, secondaryNormalDotViewDirection);
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  // The kept surface of a split coat PSR pixel is not in the Shared images, so its guide comes from the secondary
+  // images every frame (documentation/EnergyConservingBsdf.md, "Split coat PSR"). Below a mirror coat it is the
+  // base's guide. Above a base mirror it is the coat's reflectance, which the PSR prepare pass stored in the albedo's W.
+  if (isSplitCoatPsrPixel(geometryFlags))
+  {
+    if (!geometryFlags.splitPSRCoat)
+    {
+      secondarySpecularAlbedo = vec3(SecondaryAlbedo[pixelCoordinate].w);
+    }
+  }
   // With an OpenPBR coat the guide covers it too, where the secondary surface is the one integrated.
-  if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
+  else if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
   {
     secondarySpecularAlbedo =
       calcLayeredSpecularAlbedoGuide(
@@ -1032,9 +1050,15 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   {
 #if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
     // With an OpenPBR fuzz the guide replaces the albedo (calcDiffuseAlbedoGuide), written back for composite.
-    bool hasFuzz;
-    const vec3 secondaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
-      pixelCoordinate, SecondaryLayers, SecondaryAlbedo[pixelCoordinate].xyz, secondaryNormalDotViewDirection, hasFuzz);
+    // A split coat PSR pixel has no fuzz lobe, and its kept surface is not in the Shared images the guide reads.
+    bool hasFuzz = false;
+    vec3 secondaryDiffuseAlbedo = SecondaryAlbedo[pixelCoordinate].xyz;
+
+    if (!isSplitCoatPsrPixel(geometryFlags))
+    {
+      secondaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
+        pixelCoordinate, SecondaryLayers, secondaryDiffuseAlbedo, secondaryNormalDotViewDirection, hasFuzz);
+    }
 
     if (hasFuzz)
     {

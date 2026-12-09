@@ -81,15 +81,39 @@ void deserializeInteractions(
     minimalSurfaceInteraction = minimalSurfaceInteractionReadFromGBufferWithError(
       pixelCoordinate, aliasedData0.SecondaryWorldPositionWorldTriangleNormal, aliasedData2.SecondaryPositionError);
 
-    polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
-      pixelCoordinate, SecondaryWorldShadingNormal, aliasedData1.SecondaryPerceptualRoughness, SecondaryAlbedo, SecondaryBaseReflectivity,
-      SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
 #if OPAQUE_MATERIAL_BSDF_LAYERS && defined(HAS_LAYER_IMAGES)
+    // A split coat PSR pixel's secondary surface is its first hit, whose material is not in the Shared images
+    // (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+    uint secondarySurfaceIndex = SharedSurfaceIndex[pixelCoordinate];
+
+    if (cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR)
+    {
+      polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadSplitFromGBuffer(
+        pixelCoordinate, SecondaryWorldShadingNormal, aliasedData1.SecondaryPerceptualRoughness, SecondaryAlbedo, SecondaryBaseReflectivity,
+        SecondaryLayerSurface);
+      secondarySurfaceIndex = SecondaryLayerSurface[pixelCoordinate].y;
+
+      if (geometryFlags.splitPSRCoat)
+      {
+        polymorphicSurfaceMaterialInteraction.bdata0 |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_COAT_LOBE_IN_PSR);
+      }
+    }
+    else
+    {
+      polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
+        pixelCoordinate, SecondaryWorldShadingNormal, aliasedData1.SecondaryPerceptualRoughness, SecondaryAlbedo, SecondaryBaseReflectivity,
+        SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+    }
+
     // The pixel's coat weight where it varies per pixel (the layer image).
-    if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]))
+    if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, secondarySurfaceIndex))
     {
       polymorphicSurfaceMaterialInteractionApplyLayerTexel(polymorphicSurfaceMaterialInteraction, SecondaryLayers[pixelCoordinate]);
     }
+#else
+    polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
+      pixelCoordinate, SecondaryWorldShadingNormal, aliasedData1.SecondaryPerceptualRoughness, SecondaryAlbedo, SecondaryBaseReflectivity,
+      SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
 #endif
   }
 }

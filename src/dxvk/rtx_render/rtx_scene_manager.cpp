@@ -2997,15 +2997,21 @@ namespace dxvk {
         // rtx.subsurface.transmittanceFollowsAlbedo. Under a diffusion profile the transmittance
         // texture replaces the diffuse lobe, so when it IS the albedo texture it must be read like the albedo: no second
         // gamma decode of an sRGB view, and the albedo tint applied (see subsurfaceMaterialInteractionCreate).
+        // A thin-opaque material's single-scattering albedo texture gets the same flags, which only thin-walled
+        // transmission reads (documentation/FoliageSystem.md, "Thin-walled transmission").
         uint8_t transmittanceFlags = 0;
-        if (isSubsurfaceScatteringDiffusionProfile &&
-            RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() &&
-            subsurfaceTransmittanceTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
-            subsurfaceTransmittanceTextureIndex == albedoOpacityTextureIndex) {
+        const uint32_t followTextureIndex = isSubsurfaceScatteringDiffusionProfile ?
+          subsurfaceTransmittanceTextureIndex :
+          subsurfaceSingleScatteringAlbedoTextureIndex;
+        if (RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() &&
+            followTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
+            followTextureIndex == albedoOpacityTextureIndex) {
           transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT;
-          const DxvkImageView* transmittanceView = opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView();
-          if (RtxOptions::linearizeSrgbTextures() && transmittanceView != nullptr &&
-              TextureUtils::isSRGB(transmittanceView->info().format)) {
+          const DxvkImageView* followView = isSubsurfaceScatteringDiffusionProfile ?
+            opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView() :
+            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().getImageView();
+          if (RtxOptions::linearizeSrgbTextures() && followView != nullptr &&
+              TextureUtils::isSRGB(followView->info().format)) {
             transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB;
           }
         }

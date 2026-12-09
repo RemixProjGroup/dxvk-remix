@@ -34,6 +34,12 @@ static const vec3 baseReflectivityThreshold = vec3(1.0f / 256.0f);
 // Note: Threshold value to use for considering the roughness (not the perceptual roughness) zero or non-zero for some calculations.
 // Must be greater than materialMinimumRoughness in the BRDF helpers as all roughnesses will be clamped to at minimum this value.
 static const float roughnessThreshold = float(0.001f);
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// The largest measurement distance of a thin-opaque material's Lambert transmission model, where the energy-conserving
+// BSDF gives it thin-walled transmission. Above it the Hanrahan single-scattering model applies
+// (documentation/FoliageSystem.md, "Thin-walled transmission").
+static const float thinOpaqueLambertMaxMeasurementDistance = 0.05f;
+#endif
 
 // Note: When set to 1 this enables bounded VNDF sampling, when set to 0 this uses original unbounded VNDF sampling.
 // Generally bounded should be preferred as it has better performance (due to using spherical cap sampling) as well
@@ -62,6 +68,7 @@ vec3 opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(OpaqueSurfaceMat
 #include "rtx/utility/bsdf_fuzz.slangh"
 #include "rtx/utility/bsdf_thin_film.h"
 #include "rtx/utility/bsdf_f82.h"
+#include "rtx/utility/bsdf_split_psr.h"
 
 // True when the energy-conserving BSDF shades the material: opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf,
 // for the layer helpers below, which need it first.
@@ -83,6 +90,15 @@ bool opaqueSurfaceMaterialInteractionHasCoatData(OpaqueSurfaceMaterialInteractio
 bool opaqueSurfaceMaterialInteractionHasCoat(OpaqueSurfaceMaterialInteraction material)
 {
   return opaqueSurfaceMaterialInteractionHasCoatData(material) && opaqueSurfaceMaterialInteractionLayersUseEnergyConservingBsdf(material);
+}
+
+// True when the material has an OpenPBR coat and this surface shades the coat's lobe. A split PSR ray that follows the
+// coat carries the lobe instead (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_COAT_LOBE_IN_PSR), and the coat still
+// attenuates the base (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+bool opaqueSurfaceMaterialInteractionHasCoatLobe(OpaqueSurfaceMaterialInteraction material)
+{
+  return opaqueSurfaceMaterialInteractionHasCoat(material) &&
+    (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_COAT_LOBE_IN_PSR) == 0;
 }
 
 // True for a coat the legacy BSDF shades: dev's clear coat (documentation/ClearCoatMaterial.md).
@@ -1128,7 +1144,12 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughput(
 SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
   SubsurfaceMaterial subsurfaceMaterial,
   SurfaceInteraction surfaceInteraction,
-  uint16_t samplerIndex)
+  uint16_t samplerIndex
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // True where the energy-conserving BSDF shades the material (thin-walled transmission).
+  , bool energyConservingBsdf
+#endif
+  )
 {
   vec4 transmittanceColor = 0.0f;
   vec4 subsurfaceMeasurementDistance = 0.0f;
@@ -1183,6 +1204,32 @@ SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
   }
   subsurfaceMaterialInteraction.packedTransmittanceColor = colorToR11G11B10(transmittanceColor.rgb);
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Thin-walled transmission (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission) multiplies the constant by
+  // the texture instead of replacing it. When the texture is the albedo texture
+  // (rtx.subsurface.transmittanceFollowsAlbedo) it is read like the albedo.
+  const bool isThinWalled = !isDiffusionProfile && energyConservingBsdf &&
+    float(subsurfaceMaterialInteraction.measurementDistance) <= thinOpaqueLambertMaxMeasurementDistance;
+
+  if (singleScatteringAlbedoLoaded && isThinWalled)
+  {
+    vec3 transmissionTexel = subsurfaceSingleScatteringAlbedo.rgb;
+    if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT) != 0)
+    {
+      if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB) == 0)
+      {
+        transmissionTexel = gammaToLinear(transmissionTexel);
+      }
+      if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_ALBEDO_TINT) != 0)
+      {
+        transmissionTexel *= gammaToLinear(vec3(subsurfaceMaterial.albedoTint));
+      }
+    }
+    subsurfaceMaterialInteraction.packedSingleScatteringAlbedo =
+      colorToR11G11B10(vec3(subsurfaceMaterial.singleScatteringAlbedo) * transmissionTexel);
+  }
+  else
+#endif
   if (singleScatteringAlbedoLoaded)
   {
     subsurfaceMaterialInteraction.packedSingleScatteringAlbedo = colorToR11G11B10(subsurfaceSingleScatteringAlbedo.rgb);
@@ -2338,6 +2385,71 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   return opaqueSurfaceMaterialInteraction;
 }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// The thin-walled diffuse transmission of the energy-conserving BSDF (documentation/FoliageSystem.md, "Thin-walled
+// transmission"). It applies to thin-opaque materials at or below the Lambert distance. Above it, and in legacy
+// shading, the thin-opaque lobe keeps its Lambert and Hanrahan models.
+bool opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(OpaqueSurfaceMaterialInteraction material)
+{
+  return isThinOpaqueSubsurfaceMaterial(material) &&
+    float(material.subsurfaceMaterialInteraction.measurementDistance) <= thinOpaqueLambertMaxMeasurementDistance &&
+    opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(material);
+}
+
+// The transmission albedo t: the single-scattering albedo as subsurfaceMaterialInteractionCreate read it, times the
+// opacity as for the albedo.
+vec3 opaqueSurfaceMaterialInteractionGetThinWalledTransmission(OpaqueSurfaceMaterialInteraction material)
+{
+  return vec3(r11g11b10ToColor(material.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo)) * material.opacity;
+}
+
+// The share s of the base diffuse energy that is transmitted: the largest channel of t over the largest channel of
+// the albedo, at most 1. The diffuse reflection keeps 1 - s, so (1 - s) * albedo + t stays at or below 1 per channel.
+float opaqueSurfaceMaterialInteractionCalcThinWalledShare(OpaqueSurfaceMaterialInteraction material, vec3 transmission)
+{
+  const float largestAlbedo = max(material.albedo.r, max(material.albedo.g, material.albedo.b));
+  const float largestTransmission = max(transmission.r, max(transmission.g, transmission.b));
+
+  return saturate(largestTransmission / max(largestAlbedo, materialEpsilon));
+}
+
+// The factor on the diffuse reflection: 1 - s for thin-walled transmission, 1 otherwise.
+float opaqueSurfaceMaterialInteractionCalcThinWalledReflectionScale(OpaqueSurfaceMaterialInteraction material)
+{
+  if (!opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(material))
+  {
+    return 1.0f;
+  }
+
+  return 1.0f - opaqueSurfaceMaterialInteractionCalcThinWalledShare(
+    material, opaqueSurfaceMaterialInteractionGetThinWalledTransmission(material));
+}
+
+// The thin-walled BTDF without the cosine: (1 - E_spec(n.v)) * t / pi on the far side, through the coat and the fuzz on
+// the view's side and on the light's side (the card has the same layers on both faces). baseReflectivity is the F0 of
+// the path, as for the diffuse reflection. Returns 0 when the view or the light is not on its side.
+vec3 opaqueSurfaceMaterialInteractionEvalThinWalledTransmission(
+  OpaqueSurfaceMaterialInteraction material, vec3 baseReflectivity,
+  float /* n.v */ normalDotOutputDirection,
+  float /*-n.l */ transmissionNormalDotInputDirection)
+{
+  if (normalDotOutputDirection <= 0.0f || transmissionNormalDotInputDirection <= 0.0f)
+  {
+    return vec3(0.0f);
+  }
+
+  const BsdfSpecularEnergy specularEnergy =
+    opaqueSurfaceMaterialInteractionCalcSpecularEnergy(material, baseReflectivity, normalDotOutputDirection);
+
+  return (vec3(1.0f) - specularEnergy.albedo) * opaqueSurfaceMaterialInteractionGetThinWalledTransmission(material) *
+    float(rcp(pi)) *
+    opaqueSurfaceMaterialInteractionCalcCoatBaseWeight(material, normalDotOutputDirection) *
+    opaqueSurfaceMaterialInteractionCalcCoatBaseWeight(material, transmissionNormalDotInputDirection) *
+    opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(material, normalDotOutputDirection) *
+    opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(material, transmissionNormalDotInputDirection);
+}
+#endif
+
 SurfaceMaterialInteractionLobeInformation opaqueSurfaceMaterialInteractionGetLobeInformation(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction)
 {
@@ -2437,6 +2549,18 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
     diffuseTransmissionAlbedoApprox = calcBt709Luminance(vec3(1.0f) - specularEnergy.albedo);
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
+    // Thin-walled transmission weighs the transmission by t and the diffuse reflection by 1 - s.
+    vec3 diffuseTransmissionTint = vec3(1.0f);
+    float diffuseReflectionScale = 1.0f;
+    if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
+    {
+      diffuseTransmissionTint = opaqueSurfaceMaterialInteractionGetThinWalledTransmission(opaqueSurfaceMaterialInteraction);
+      diffuseReflectionScale =
+        1.0f - opaqueSurfaceMaterialInteractionCalcThinWalledShare(opaqueSurfaceMaterialInteraction, diffuseTransmissionTint);
+      diffuseReflectionAlbedoApprox *= diffuseReflectionScale;
+      diffuseTransmissionAlbedoApprox = calcBt709Luminance((vec3(1.0f) - specularEnergy.albedo) * diffuseTransmissionTint);
+    }
+
     // An OpenPBR coat takes its own share and leaves the base lobes what it lets through.
     if (opaqueSurfaceMaterialInteractionHasCoat(opaqueSurfaceMaterialInteraction))
     {
@@ -2444,10 +2568,12 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
         opaqueCoatCalcEnergy(opaqueSurfaceMaterialInteractionGetCoat(opaqueSurfaceMaterialInteraction), normalDotOutputDirection);
 
       diffuseReflectionAlbedoApprox = calcBt709Luminance(
-        (vec3(1.0f) - specularEnergy.albedo) * albedo * coatEnergy.baseWeight);
+        (vec3(1.0f) - specularEnergy.albedo) * albedo * coatEnergy.baseWeight) * diffuseReflectionScale;
       specularReflectionAlbedoApprox = calcBt709Luminance(specularEnergy.albedo * coatEnergy.baseWeight);
-      diffuseTransmissionAlbedoApprox = calcBt709Luminance((vec3(1.0f) - specularEnergy.albedo) * coatEnergy.baseWeight);
-      coatReflectionAlbedoApprox = coatEnergy.reflectance;
+      diffuseTransmissionAlbedoApprox =
+        calcBt709Luminance((vec3(1.0f) - specularEnergy.albedo) * diffuseTransmissionTint * coatEnergy.baseWeight);
+      coatReflectionAlbedoApprox =
+        opaqueSurfaceMaterialInteractionHasCoatLobe(opaqueSurfaceMaterialInteraction) ? coatEnergy.reflectance : 0.0f;
     }
 
     // An OpenPBR fuzz takes its share over everything else and leaves the rest what it lets through.
@@ -2739,9 +2865,20 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcDiffuseRefl
       opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
       normalDotOutputDirection);
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+    // Thin-walled transmission leaves the diffuse reflection 1 - s of the base diffuse energy (instead of the legacy
+    // Lambert model's halving).
+    weight = opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
+      opaqueSurfaceMaterialInteraction, specularEnergy,
+      inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection) *
+      (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction) ?
+        vec3(opaqueSurfaceMaterialInteractionCalcThinWalledReflectionScale(opaqueSurfaceMaterialInteraction)) :
+        lambertTransmissionWeight);
+#else
     weight = opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
       opaqueSurfaceMaterialInteraction, specularEnergy,
       inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection) * lambertTransmissionWeight;
+#endif
 #if OPAQUE_MATERIAL_BSDF_LAYERS
     weight *= opaqueSurfaceMaterialInteractionCalcCoatBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
     weight *= opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
@@ -3101,6 +3238,17 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcDiffuseTran
   materialSample.inputDirection = quaternionTransformVector(tangentToWorldSpaceQuaternion, inputDirection);
   materialSample.throughput = safePositiveDivide(transmissionFresnel * opaqueSurfaceMaterialInteraction.albedo * rcp(twoPi), vec3(cosineHemisphereSolidAnglePdf), materialEpsilon) * inputDirectionDotMicrofacetNormal;
   materialSample.solidAnglePdf = cosineHemisphereSolidAnglePdf;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Thin-walled transmission: the same function light sampling evaluates.
+  if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
+  {
+    const vec3 thinWalledWeight = opaqueSurfaceMaterialInteractionEvalThinWalledTransmission(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+      outputDirectionDotMicrofacetNormal, inputDirectionDotMicrofacetNormal);
+    materialSample.throughput =
+      safePositiveDivide(thinWalledWeight, vec3(cosineHemisphereSolidAnglePdf), materialEpsilon) * inputDirectionDotMicrofacetNormal;
+  }
+#endif
 
   // Note: Transmission rays penetrate the surface like translucent materials.
   penetrateSurface = true;
@@ -3461,6 +3609,135 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
   return materialPSRSample;
 }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// A split coat PSR sample (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+struct OpaqueSplitPSRSample
+{
+  // The reflection PSR ray, for the dirac lobe alone.
+  SurfaceMaterialInteractionPSRSample psrSample;
+  // The PSR ray follows the coat (a mirror coat over a rough or diffuse base).
+  // Otherwise it follows the base mirror under a rough coat.
+  bool followsCoat;
+  // The probability that the PSR surface is the one integrated this frame.
+  float psrSelectionProbability;
+  // With a base mirror: the kept surface's denoiser roughness (the coat's) and specular albedo guide (the coat's
+  // reflectance under the fuzz). A mirror coat leaves both 0.
+  float keptDenoiserPerceptualRoughness;
+  float keptCoatSpecularAlbedoGuide;
+};
+
+// Splits a coated first hit whose specular lobes are not all diracs into a reflection PSR ray for its one dirac lobe
+// and the kept surface with its other lobes (documentation/EnergyConservingBsdf.md, "Split coat PSR"). Only for a
+// pixel that opaqueSurfaceMaterialInteractionCalcPSRReflectionSample turned down.
+// Returns a sample with psrSample.performPSR false when the material cannot be split.
+OpaqueSplitPSRSample opaqueSurfaceMaterialInteractionCalcSplitPSRSample(
+  OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
+  MinimalRayInteraction minimalRayInteraction)
+{
+  OpaqueSplitPSRSample splitSample = (OpaqueSplitPSRSample)0;
+  splitSample.psrSample.performPSR = false;
+
+  if (!opaqueSurfaceMaterialInteractionHasCoat(opaqueSurfaceMaterialInteraction) ||
+      opaqueSurfaceMaterialInteractionHasFuzz(opaqueSurfaceMaterialInteraction) ||
+      opaqueSurfaceMaterialInteraction.opacity < 1.0f ||
+      any(opaqueSurfaceMaterialInteraction.emissiveRadiance > 0.0))
+  {
+    return splitSample;
+  }
+
+  const SurfaceMaterialInteractionLobeInformation lobeInformation =
+    opaqueSurfaceMaterialInteractionGetLobeInformation(opaqueSurfaceMaterialInteraction);
+  const OpaqueCoat coat = opaqueSurfaceMaterialInteractionGetCoat(opaqueSurfaceMaterialInteraction);
+  const bool coatDirac = coat.isotropicRoughness < roughnessThreshold;
+  // The rough coat test of opaqueSurfaceMaterialInteractionCalcPSRReflectionSample: a fainter one leaves the merged PSR on.
+  const bool coatInGate = coatDirac || coat.weight * opaqueCoatCalcAverageFresnel(coat.ior) >= baseReflectivityThreshold.x;
+
+  // A mirror coat over any base, or a rough coat over a base mirror alone. The base mirror case leaves out a thin film,
+  // whose base lobe stays present with a base F0 of 0.
+  const bool followsCoat = coatDirac;
+  const bool followsBase =
+    !coatDirac && coatInGate &&
+    lobeInformation.specularReflectionPresent && lobeInformation.specularReflectionDirac &&
+    !lobeInformation.diffuseReflectionPresent &&
+    opaqueSurfaceMaterialInteraction.thinFilmThickness == 0.0;
+
+  if (!followsCoat && !followsBase)
+  {
+    return splitSample;
+  }
+
+  const vec3 normal = opaqueSurfaceMaterialInteraction.shadingNormal;
+  const vec3 outputDirection = minimalRayInteraction.viewDirection;
+  const vec3 inputDirection = reflect(-outputDirection, normal);
+  const float /* n.v */ normalDotOutputDirection = dot(outputDirection, normal);
+  const float /* n.l */ normalDotInputDirection = dot(inputDirection, normal);
+
+  if (normalDotOutputDirection < 0.0f || normalDotInputDirection < 0.0f)
+  {
+    return splitSample;
+  }
+
+  const OpaqueCoatEnergy coatEnergy = opaqueCoatCalcEnergy(coat, normalDotOutputDirection);
+  const float fuzzTransmission =
+    opaqueSurfaceMaterialInteractionCalcFuzzBaseWeight(opaqueSurfaceMaterialInteraction, normalDotOutputDirection);
+
+  vec3 attenuation;
+  float keptReflectance;
+
+  if (followsCoat)
+  {
+    const float coatFresnel = evalOpaqueSchlickFresnel(vec3(coat.baseReflectivity), normalDotOutputDirection, 1.0f).x;
+    attenuation = vec3(bsdfSplitPsrCoatThroughput(coat.weight, coatFresnel, coatEnergy.multipleScatteringFactor, fuzzTransmission));
+
+    // The base lobes under the coat, from their directional albedos.
+    const BsdfSpecularEnergy specularEnergy = opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+      normalDotOutputDirection);
+    keptReflectance = calcBt709Luminance(
+      coatEnergy.baseWeight * (specularEnergy.albedo + opaqueSurfaceMaterialInteraction.albedo * (vec3(1.0f) - specularEnergy.albedo))) *
+      fuzzTransmission;
+  }
+  else
+  {
+    // As the merged PSR's base Fresnel (F82 metal tint included), without a thin film.
+    const vec3 baseFresnel = opaqueSurfaceMaterialInteractionEvalSpecularFresnel(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+      normalDotOutputDirection);
+    const float coatTransmission = 1.0f - coatEnergy.reflectance;
+    const vec3 coatTint = mix(vec3(1.0f), coat.color, coat.weight);
+    attenuation = vec3(
+      bsdfSplitPsrBaseThroughput(baseFresnel.x, coatTransmission, coatTint.x, fuzzTransmission),
+      bsdfSplitPsrBaseThroughput(baseFresnel.y, coatTransmission, coatTint.y, fuzzTransmission),
+      bsdfSplitPsrBaseThroughput(baseFresnel.z, coatTransmission, coatTint.z, fuzzTransmission));
+
+    keptReflectance = coatEnergy.reflectance * fuzzTransmission;
+
+    splitSample.keptDenoiserPerceptualRoughness = coat.perceptualRoughness;
+    splitSample.keptCoatSpecularAlbedoGuide = keptReflectance;
+  }
+
+  // A faint mirror lobe is not split, and the pixel keeps no PSR (BSDF_SPLIT_PSR_MIN_SHARE).
+  const float psrReflectance = calcBt709Luminance(attenuation);
+
+  if (!bsdfSplitPsrHasEnoughShare(psrReflectance, keptReflectance))
+  {
+    return splitSample;
+  }
+
+  splitSample.followsCoat = followsCoat;
+  splitSample.psrSelectionProbability = bsdfSplitPsrSelectionProbability(psrReflectance, keptReflectance);
+
+  splitSample.psrSample.performPSR = true;
+  splitSample.psrSample.useAlternateDisocclusionThreshold =
+    opaqueSurfaceMaterialInteraction.normalDetail > float(cb.psrrNormalDetailThreshold);
+  splitSample.psrSample.inputDirection = inputDirection;
+  splitSample.psrSample.attenuation = attenuation;
+  splitSample.psrSample.vectorTransform = getReflectionQuaternion(normal);
+
+  return splitSample;
+}
+#endif
+
 SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRTransmissionSample(
   OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
   MinimalRayInteraction minimalRayInteraction,
@@ -3695,6 +3972,16 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
   {
     diffuseTransmissionWeight = subsurfaceMaterial.singleScatteringAlbedo;
   }
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Thin-walled transmission: t on the far side, and 1 - s of the albedo on the near side, as it is shaded.
+  float thinWalledReflectionScale = 1.0f;
+  if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
+  {
+    diffuseTransmissionWeight = opaqueSurfaceMaterialInteractionGetThinWalledTransmission(opaqueSurfaceMaterialInteraction);
+    thinWalledReflectionScale =
+      1.0f - opaqueSurfaceMaterialInteractionCalcThinWalledShare(opaqueSurfaceMaterialInteraction, diffuseTransmissionWeight);
+  }
+#endif
 
   if (normalDotOutputDirection < 0.0f || normalDotInputDirection < 0.0f)
   {
@@ -3742,6 +4029,8 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
   vec3 specularReflectionWeight = min(normalDistributionFunction * visibility * fresnel, vec3(float16Max));
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
+  diffuseReflectionWeight *= thinWalledReflectionScale;
+
   // The OpenPBR coat, with the same approximations: the base gets what the coat lets through, and the coat lobe adds to
   // the specular weight.
   if (opaqueSurfaceMaterialInteractionHasCoat(opaqueSurfaceMaterialInteraction))
@@ -3752,8 +4041,12 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
     const float coatDistribution = evalGGXNormalDistributionIsotropic(coat.isotropicRoughness, normalDotMicrofacetNormal);
 
     diffuseReflectionWeight *= baseWeight;
-    specularReflectionWeight = specularReflectionWeight * baseWeight +
-      vec3(min(coat.weight * coatDistribution * visibility * coatFresnel, float16Max));
+    specularReflectionWeight *= baseWeight;
+
+    if (opaqueSurfaceMaterialInteractionHasCoatLobe(opaqueSurfaceMaterialInteraction))
+    {
+      specularReflectionWeight += vec3(min(coat.weight * coatDistribution * visibility * coatFresnel, float16Max));
+    }
   }
 
   // The OpenPBR fuzz, with the same approximations: everything under it gets what it lets through, and the fuzz adds its
@@ -3828,6 +4121,15 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
   const bool isThinOpaqueSubsurface = isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction);
 
   vec3 diffuseTransmissionWeight = vec3(0.0f, 0.0f, 0.0f);
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
+  {
+    diffuseTransmissionWeight = opaqueSurfaceMaterialInteractionEvalThinWalledTransmission(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteraction.baseReflectivity,
+      normalDotOutputDirection, transmissionNormalDotInputDirection);
+  }
+  else
+#endif
   if (isThinOpaqueSubsurface && normalDotOutputDirection > 0.0f) {
     diffuseTransmissionWeight = evalHanrahanSingleScatteringDiffuseTransmission(
       opaqueSurfaceMaterialInteraction.baseReflectivity,
@@ -3916,6 +4218,9 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
     diffuseReflectionWeight = opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
       opaqueSurfaceMaterialInteraction, specularEnergy,
       inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection);
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+    diffuseReflectionWeight *= opaqueSurfaceMaterialInteractionCalcThinWalledReflectionScale(opaqueSurfaceMaterialInteraction);
+#endif
     // D x V consistent with the specular PDF near roughness 0, clamped as a projected weight (see
     // evalGGXBoundedVndfConsistentDistributionVisibility); the same D x V as above elsewhere.
     const float distributionVisibility = evalGGXBoundedVndfConsistentDistributionVisibility(
@@ -3932,8 +4237,12 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
       const OpaqueCoatEnergy coatEnergy = opaqueCoatCalcEnergy(coat, normalDotOutputDirection);
 
       diffuseReflectionWeight *= coatEnergy.baseWeight;
-      specularReflectionWeight = specularReflectionWeight * coatEnergy.baseWeight +
-        vec3(opaqueCoatEvalWeight(coat, coatEnergy, tangentInputDirection, tangentOutputDirection));
+      specularReflectionWeight *= coatEnergy.baseWeight;
+
+      if (opaqueSurfaceMaterialInteractionHasCoatLobe(opaqueSurfaceMaterialInteraction))
+      {
+        specularReflectionWeight += vec3(opaqueCoatEvalWeight(coat, coatEnergy, tangentInputDirection, tangentOutputDirection));
+      }
     }
 
     // The OpenPBR fuzz goes to the diffuse signal; everything under it gets what it lets through.

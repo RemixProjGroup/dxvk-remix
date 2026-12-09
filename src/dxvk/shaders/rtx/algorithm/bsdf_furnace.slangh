@@ -58,6 +58,13 @@ static const float bsdfFurnaceTintedLowBaseReflectivity[3] = { 0.04f, 0.1f, 0.2f
 static const float bsdfFurnaceTintedMetalness[3] = { 0.25f, 0.5f, 0.75f };
 #define BSDF_FURNACE_TINTED_LOW_ROUGHNESS 0.25f
 #define BSDF_FURNACE_TINTED_MIXED_ROUGHNESS 0.5f
+// DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED: the transmitted share by row (row % 4), the dielectric F0 of rows 18 to 21, and
+// the transmission albedo of the dark rows 22 and 23 (albedo 0.25, where the share clamps to 1).
+static const float bsdfFurnaceThinWalledShare[4] = { 0.25f, 0.5f, 0.75f, 1.0f };
+static const float bsdfFurnaceThinWalledDarkTransmission[2] = { 0.5f, 1.0f };
+#define BSDF_FURNACE_THIN_WALLED_DISTANCE 0.01f
+#define BSDF_FURNACE_THIN_WALLED_ROUGHNESS 0.5f
+#define BSDF_FURNACE_THIN_WALLED_DARK_ALBEDO 0.25f
 #endif
 
 OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float baseReflectivity, float perceptualRoughness)
@@ -91,6 +98,59 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
   return material;
 }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// A thin-opaque test material of DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED for a row (2 to 23). It has OpenPBR inputs, so the
+// energy-conserving BSDF shades it in both of its modes. layered is true for the coated and fuzzed rows.
+OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateThinWalledMaterial(uint row, out bool layered)
+{
+  float albedo = 1.0f;
+  float baseReflectivity = 0.04f;
+  float transmission = bsdfFurnaceThinWalledShare[row % 4];
+
+  if (row >= 22)
+  {
+    albedo = BSDF_FURNACE_THIN_WALLED_DARK_ALBEDO;
+    transmission = bsdfFurnaceThinWalledDarkTransmission[row - 22];
+  }
+  else if (row >= 18)
+  {
+    baseReflectivity = bsdfFurnaceDielectricBaseReflectivity[row - 18];
+    transmission = 0.5f;
+  }
+
+  OpaqueSurfaceMaterialInteraction material =
+    bsdfFurnaceCreateMaterial(vec3(albedo), baseReflectivity, BSDF_FURNACE_THIN_WALLED_ROUGHNESS);
+  material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
+  // Thin opaque: a distance at or below the Lambert limit, no diffusion profile, a clear transmittance colour.
+  material.subsurfaceMaterialInteraction.measurementDistance = float16_t(BSDF_FURNACE_THIN_WALLED_DISTANCE);
+  material.subsurfaceMaterialInteraction.packedTransmittanceColor = colorToR11G11B10(vec3(1.0f));
+  material.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo = colorToR11G11B10(vec3(transmission));
+
+  // Rows 6 to 9 are coated, 10 to 13 fuzzed, 14 to 17 both, with the white coat and fuzz of the other views.
+  const bool coated = (row >= 6 && row < 10) || (row >= 14 && row < 18);
+  const bool fuzzed = row >= 10 && row < 18;
+  layered = coated || fuzzed;
+
+  if (coated)
+  {
+    const uint coatRoughnessByte = uint(round(bsdfFurnaceCoatRoughness[1] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    material.coatData0 = 0xFFu | (coatRoughnessByte << 8) | (0xFFu << 16) | (0xFFu << 24);
+    material.coatData1 = 0xFFu | (BSDF_FURNACE_COAT_IOR_BYTE << 8) | (0xFFu << 16);
+  }
+
+  if (fuzzed)
+  {
+    const uint fuzzRoughnessByte = uint(round(bsdfFurnaceFuzzRoughness[0] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    material.fuzzData = 0xFFFFFFFFu;
+    material.coatData1 |= fuzzRoughnessByte << 24;
+  }
+
+  return material;
+}
+#endif
+
 // Writes R = the furnace value from the sampled lobes (throughput over lobe probability, as indirect rays use it)
 // and G = the value from the evaluated BSDF over its solid angle PDF (as light sampling and MIS use them).
 // The two calibration rows write known constants into R and G.
@@ -99,6 +159,9 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
 // DEBUG_VIEW_BSDF_FURNACE_METAL_TINT replaces every row with tinted metals: low-F0 and partly metal texels in rows 2 to
 // 7, F0 0.8 metals in rows 8 to 23. They reflect less than 1, so B holds the reflectance the energy table predicts for
 // them (the compensated lobe's directional albedo): R and G should match B.
+// DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED replaces every row with thin-walled materials (bsdfFurnaceCreateThinWalledMaterial).
+// R and G count the transmitted light too. B holds the closed form E_spec + (1 - E_spec) * ((1 - s) * albedo + t) for
+// the rows without layers and 0 for the layered rows, which should stay at or below 1.02.
 void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
 {
   const uvec2 resolution = cb.camera.resolution;
@@ -180,6 +243,12 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
     material.metalTintData = tintByte | (tintByte << 8) | (tintByte << 16);
     material.metalness = metalness;
   }
+
+  bool thinWalledLayered = false;
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED)
+  {
+    material = bsdfFurnaceCreateThinWalledMaterial(row, thinWalledLayered);
+  }
 #endif
 
   const float normalDotView = bsdfFurnaceNormalDotView[column];
@@ -218,7 +287,12 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
 
     if (solidAnglePdf > 0.0f)
     {
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+      evaluatedSum += calcBt709Luminance(
+        splitWeight.diffuseReflectionWeight + splitWeight.specularReflectionWeight + splitWeight.diffuseTransmissionWeight) / solidAnglePdf;
+#else
       evaluatedSum += calcBt709Luminance(splitWeight.diffuseReflectionWeight + splitWeight.specularReflectionWeight) / solidAnglePdf;
+#endif
     }
   }
 
@@ -228,6 +302,16 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
   {
     furnaceValue.b = calcBt709Luminance(
       opaqueSurfaceMaterialInteractionCalcSpecularEnergy(material, material.baseReflectivity, normalDotView).albedo);
+  }
+
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED && !thinWalledLayered)
+  {
+    const vec3 specularAlbedo =
+      opaqueSurfaceMaterialInteractionCalcSpecularEnergy(material, material.baseReflectivity, normalDotView).albedo;
+    const vec3 transmission = opaqueSurfaceMaterialInteractionGetThinWalledTransmission(material);
+    const float share = opaqueSurfaceMaterialInteractionCalcThinWalledShare(material, transmission);
+    furnaceValue.b = calcBt709Luminance(
+      specularAlbedo + (vec3(1.0f) - specularAlbedo) * ((1.0f - share) * material.albedo + transmission));
   }
 
   storeInDebugView(pixelCoordinate, furnaceValue);

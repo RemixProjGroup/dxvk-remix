@@ -344,6 +344,9 @@
 #define DEBUG_VIEW_BSDF_FURNACE_THIN_FILM 922
 // The same with F82-tinted metals (metalness 1), and B = the reflectance the energy table predicts (bsdf_furnace.slangh).
 #define DEBUG_VIEW_BSDF_FURNACE_METAL_TINT 923
+// Thin-walled transmission (bsdf_furnace.slangh): white bases that transmit a share by row, lit from both sides, with
+// rows under a coat, a fuzz or both. B = the closed-form value where there is one.
+#define DEBUG_VIEW_BSDF_FURNACE_THIN_WALLED 924
 // The primary albedo and specular albedo guides as demodulation leaves them (after the OpenPBR layer guides are
 // written back), which composite and DLSS-RR read; debug view 23 shows the G-buffer albedo before that.
 #define DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO 921

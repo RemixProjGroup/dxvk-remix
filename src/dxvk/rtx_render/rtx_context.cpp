@@ -773,6 +773,21 @@ namespace dxvk {
           auto thisRef = Rc<DxvkContext> { this };
           rtOutput.createLayerImages(thisRef, downscaledExtent);
         }
+        // Split coat PSR's flag bits are written only by the layers kernels, so on other frames its readers must not
+        // trust them, and the readers test the option word cleared here (documentation/EnergyConservingBsdf.md,
+        // "Split coat PSR"). Its kept-surface image is allocated on the first frame that splits.
+        if (rtOutput.m_raytraceArgs.opaqueMaterialArgs.enableSplitCoatPsr) {
+          if (!m_frameFeatures.bsdfLayers()) {
+            rtOutput.m_raytraceArgs.opaqueMaterialArgs.enableSplitCoatPsr = 0;
+            const uint32_t splitOff = 0;
+            writeToBuffer(getResourceManager().getConstantsBuffer(),
+                          offsetof(RaytraceArgs, opaqueMaterialArgs) + offsetof(OpaqueMaterialArgs, enableSplitCoatPsr),
+                          sizeof(splitOff), &splitOff);
+          } else if (!rtOutput.m_secondaryLayerSurface.isValid()) {
+            auto thisRef = Rc<DxvkContext> { this };
+            rtOutput.createSplitCoatPsrImage(thisRef, downscaledExtent);
+          }
+        }
         recordGpuStageTiming("RaytraceArgsAfterAtmosphere");
         preGateFlush(2);
 

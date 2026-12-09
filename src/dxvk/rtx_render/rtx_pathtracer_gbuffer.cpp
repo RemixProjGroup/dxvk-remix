@@ -256,6 +256,7 @@ namespace dxvk {
         // The layer images (the kernels with the BSDF layer code; null until a material needs them).
         RW_TEXTURE2D(GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT)
         RW_TEXTURE2D(GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT)
+        RW_TEXTURE2D(GBUFFER_BINDING_SECONDARY_LAYER_SURFACE_OUTPUT)
 
       END_PARAMETER()
     };
@@ -1078,6 +1079,7 @@ namespace dxvk {
     // layers kernels write and read them.
     ctx->bindResourceView(GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT, rtOutput.m_secondaryLayers.isValid() ? rtOutput.m_secondaryLayers.view : nullptr, nullptr);
+    ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_LAYER_SURFACE_OUTPUT, rtOutput.m_secondaryLayerSurface.isValid() ? rtOutput.m_secondaryLayerSurface.view : nullptr, nullptr);
 
     ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_ATTENUATION_OUTPUT, rtOutput.m_secondaryAttenuation.view, nullptr);
     ctx->bindResourceView(GBUFFER_BINDING_SECONDARY_WORLD_SHADING_NORMAL_OUTPUT, rtOutput.m_secondaryWorldShadingNormal.view, nullptr);
