@@ -3877,6 +3877,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#2026-12-09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-09
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-09">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#numos-haze-v3-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NUMOS haze v3 (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#2026-12-08" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9488,6 +9516,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-12-09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-09
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-09">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#numos-haze-v3-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        NUMOS haze v3 (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#2026-12-08" class="md-nav__link">
@@ -15116,6 +15172,15 @@
 - Commits: abc1234, def5678.
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
+<h2 id="2026-12-09">2026-12-09<a class="headerlink" href="#2026-12-09" title="Permanent link">&para;</a></h2>
+<h3 id="numos-haze-v3-opt-in">NUMOS haze v3 (opt-in)<a class="headerlink" href="#numos-haze-v3-opt-in" title="Permanent link">&para;</a></h3>
+<p>NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based height fog that stands on the ground level NUMOS measures from the scene, lit every frame by the sun, the sky and the scene's lamps (with their gobos), with rolling fog that breaks into drifting wisps and gaps. <code>rtx.atmosphere.hazeMode</code> picks it: 0 Legacy (the default, unchanged look apart from the NUMOS fixes below), 1 v3, 2 a slow reference to check v3 against. Under v3 the haze owns the air in front of every pixel, so Remix's volumetrics (except the consumer cache) and the depth fog are off; indirect and PSR rays that leave the scene add the fog between their last surface and the sky. Ground Level: Auto now counts only ground the camera sees, follows the low land, and stands on water surfaces (the ground probes count translucent instances, <code>FrameInputs::groundSurfaceMask</code>). Weather presets can carry <code>v3.rtx.atmosphere.&lt;key&gt;</code> lines that apply only under v3. The composite runs the haze check views once per pixel; without that, <code>composite_sky_provider</code> grew past the SPIR-V id limit with this NUMOS (6.7M ids against 4,194,303) and spirv-opt rejected it.
+- Options: added <code>rtx.atmosphere.hazeMode</code> (default 0, Legacy), the <code>rtx.atmosphere.haze*</code> v3 settings (among them <code>hazeGroundFromCamera</code> default off, <code>hazeRollFeatureMeters</code> default 0 = sized from the fog's visibility, <code>hazeRollWispGaps</code> default 1, <code>hazeFogDiffusion</code> default 0.95), <code>fogDropletSizeMicrons</code>, <code>fogTint</code>, <code>fogMultipleScattering</code> (default off), <code>sunGroundColor</code> (default 0, off), <code>aerialPerspectiveFarCarryVisibility</code> (default off); <code>aerialPerspectiveDebugView</code> reaches 11.
+- Seen in Legacy too: below the horizon the sky continues the horizon color instead of a dark ground, and Ground Level: Auto measures differently (see above).
+- Debug views: 930-937 (haze in-scatter, transmittance, reference error, haze only, sky gate, far envelope, far profile, far identity).
+- API: <code>__sky.interior</code> game value (cloud layer 2 off indoors); <code>v3.</code> lines in weather presets. No interface change.
+- Commits: the NUMOS bump and the haze v3 commits of this change.
+- Docs: <a href="../RemixSkyAPI/">RemixSkyAPI.md</a></p>
 <h2 id="2026-12-08">2026-12-08<a class="headerlink" href="#2026-12-08" title="Permanent link">&para;</a></h2>
 <h3 id="fix-crash-in-d3d9-games-after-switching-away-from-the-game">Fix: crash in D3D9 games after switching away from the game<a class="headerlink" href="#fix-crash-in-d3d9-games-after-switching-away-from-the-game" title="Permanent link">&para;</a></h3>
 <p>A draw that sampled a texture used as a render target crashed the renderer when that texture had no image, as while the device is lost after the game loses focus. Such textures are now skipped when checking for ray traced render targets.

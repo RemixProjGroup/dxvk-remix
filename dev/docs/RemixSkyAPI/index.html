@@ -2842,6 +2842,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#interiors-__skyinterior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interiors: __sky.interior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#other-controls" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4128,6 +4139,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#interiors-__skyinterior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Interiors: __sky.interior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#other-controls" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4290,6 +4312,11 @@ rtx.atmosphere.lightningStrikesPerMinute = 10
 <p>Any <code>rtx.atmosphere.*</code> key may appear (weather fields and others: the sun, cloud colour, a dust layer). While
 it shows, exactly those keys override the user's settings. A number or a colour written <code>x&lt;value&gt;</code> is a
 multiplier on the user's own value (<code>x0.75, 0.9, 0.6</code> per channel), so the preset follows the user's tuning.
+A key written <code>v3.rtx.atmosphere.&lt;name&gt; = &lt;value&gt;</code> applies over the preset's own keys only while
+<code>rtx.atmosphere.hazeMode</code> is not Legacy, so one preset can move its fog to the v3 haze (for example cloud layer 2
+off and rolling fog on) and keep its legacy look. These take absolute values only. Under v3 a <code>key=base</code> entry
+from <code>__sky.settings</code> leaves such a key alone, and tuning under v3 stores such a key back into the v3 lines. The
+editor lists them under Haze v3 overrides.
 <code>weather.enabled = false</code> keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
 PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.</p>
@@ -4487,7 +4514,8 @@ settings the game set. Unknown keys and unparsable values are ignored.</p>
 </tr>
 </tbody>
 </table>
-<p>The mapping from a game's quantities to NUMOS settings is the integration's.</p>
+<p>The mapping from a game's quantities to NUMOS settings is the integration's. Fog that is a color rather than a
+lit medium maps onto <code>fogTint</code> (the fog's albedo per channel), so NUMOS still lights it by the sun and sky.</p>
 <h2 id="lightning-from-the-game-__sky">Lightning from the game: <code>__sky.*</code><a class="headerlink" href="#lightning-from-the-game-__sky" title="Permanent link">&para;</a></h2>
 <p>A game that flashes its own sky can have the clouds' lightning flash with it, through <code>SetGameValue</code>.</p>
 <table>
@@ -4512,6 +4540,23 @@ settings the game set. Unknown keys and unparsable values are ignored.</p>
 </tbody>
 </table>
 <p>A strike follows <code>rtx.atmosphere.lightningEnable</code> and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.</p>
+<h2 id="interiors-__skyinterior">Interiors: <code>__sky.interior</code><a class="headerlink" href="#interiors-__skyinterior" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Key</th>
+<th style="text-align: left;">Value</th>
+<th style="text-align: left;">Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>__sky.interior</code></td>
+<td style="text-align: left;"><code>"1"</code> or <code>"0"</code></td>
+<td style="text-align: left;"><code>"1"</code> while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The weather itself is untouched, so the exterior look is back the frame the value returns to <code>"0"</code>. No value reads as <code>"0"</code>.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="other-controls">Other controls<a class="headerlink" href="#other-controls" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Test Strike (dev menu, Sky): one lightning strike now.</li>
