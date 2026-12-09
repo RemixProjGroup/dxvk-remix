@@ -467,6 +467,12 @@ namespace dxvk {
     in.lastCameraCutFrame = m_lastCameraCutFrame;
     in.worldChanged = worldChangeCount() != m_lastWorldChangeCount;
     m_lastWorldChangeCount = worldChangeCount();
+    // The game's interior flag (docs/RemixSkyAPI.md, "Interiors"): a game plugin may hold the last exterior weather
+    // indoors, so this is what tells NUMOS the sky is gone.
+    {
+      std::string interior;
+      in.interior = fork_game_state::GameStateStore::get().tryGet("__sky.interior", interior) && interior == "1";
+    }
 
     Camera shaderCamera = camera.getShaderConstants(/*freecam=*/true);
     {

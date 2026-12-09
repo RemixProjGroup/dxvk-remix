@@ -198,6 +198,12 @@ A game that flashes its own sky can have the clouds' lightning flash with it, th
 
 A strike follows `rtx.atmosphere.lightningEnable` and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.
 
+## Interiors: `__sky.interior`
+
+| Key | Value | Effect |
+| :-- | :-- | :-- |
+| `__sky.interior` | `"1"` or `"0"` | `"1"` while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The weather itself is untouched, so the exterior look is back the frame the value returns to `"0"`. No value reads as `"0"`. |
+
 ## Other controls
 
 - Test Strike (dev menu, Sky): one lightning strike now.
