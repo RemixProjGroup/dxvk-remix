@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Fix: decal prims of a D3D9 mesh replacement no longer share draw orders with the next decals
+A D3D9 object whose USD mesh replacement has several decal prims numbered them from the object's decal rank, one step per prim, but the frontend reserved only one rank, so the prims tied with the next decals of the frame; decal prims on an object whose own draw is not a decal took a creation order outside the frame's draw order. The scene now reports the replacement's decal instances to the frontend, which reserves one rank per decal prim in draw order. The replacement itself was already built whole (2026-12-04 entry); this makes its decals stack correctly against the game's.
+- Options: none.
+- Tests: `tests/rtx/unit/test_decal_rank.cpp`.
+- Docs: [MeshReplacementDecals.md](../documentation/MeshReplacementDecals.md)
+
 ### Fix: the pipeline cache is rewritten only when it can have changed
 The background save ran whenever pipelines had been created, and a pipeline built from a cache hit counts as created, so every burst of hits rewrote the whole `.remix-pipeline-cache` file (about 158 MB in one D3D9 game, at most once per 30 s) without adding anything to it: about 3 GB of writes in a 47-minute session. The background save and the shutdown save now run only when, since the last save, a pipeline missed the cache or was created without creation feedback, when the last save failed (retried up to three times in a row at the 30 s spacing, and at shutdown), or once to restamp a file another runtime build saved (`rtx.pipelineCache.keepAcrossBuilds`). Until the cache holds data from a file this run loaded or saved, cache hits count as changes too, so a driver that reports hits on a cache that started empty still gets its file written. A cache over `rtx.pipelineCache.maxSizeMB` is still removed on purpose and not retried. The first save that changes the file still runs at once, and the per-burst summary line is unchanged.
 - Options: none.
