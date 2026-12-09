@@ -286,6 +286,15 @@ namespace dxvk {
       return overriddenByWeather(*e) ? shownValue<bool>(*e) : e->boolOption->get();
     }
 
+    int intValue(const char* key) {
+      const std::string full = std::string(kKeyPrefix) + key;
+      const NumosSettings::Entry* e = NumosSettings::find(full.c_str());
+      if (e == nullptr || e->intOption == nullptr) {
+        return 0;
+      }
+      return overriddenByWeather(*e) ? shownValue<int32_t>(*e) : e->intOption->get();
+    }
+
     float floatValue(const char* key) {
       const std::string full = std::string(kKeyPrefix) + key;
       const NumosSettings::Entry* e = NumosSettings::find(full.c_str());
@@ -349,6 +358,7 @@ namespace dxvk {
         setting("atmosphereThickness", "Atmosphere Thickness", 1.0f, 10.0f, 500.0f, "%.0f km");
         setting("mieAnisotropy", "Mie Anisotropy", 0.01f, -1.0f, 1.0f, "%.2f");
         colour("sunIlluminance", "Sun Illuminance");
+        colour("sunGroundColor", "Sunlight on the Ground");
         setting("rayleighScattering", "Air Scattering", 0.0005f, 0.0f, 0.1f, "%.4f /km");
         setting("mieScattering", "Dust Scattering", 0.0005f, 0.0f, 0.05f, "%.4f /km");
         setting("mieAbsorption", "Dust Absorption", 0.0005f, 0.0f, 0.05f, "%.4f /km");
@@ -583,11 +593,85 @@ namespace dxvk {
       RemixGui::SetTooltipToLastWidgetOnHover("The game's measured scale, configured in Setup.");
       setting("hazeWorldScale", "Haze World Scale", 0.005f, 0.01f, 10.0f, "%.3f");
 
+      if (ImGui::TreeNode("Haze renderer")) {
+        {
+          static const int values[] = { 0, 1, 2 };
+          static const char* names[] = { "Legacy", "V3", "Reference" };
+          choice("hazeMode", "Haze Renderer", values, names, 3);
+        }
+        ImGui::BeginDisabled(intValue("hazeMode") == 0);
+        setting("hazeGroundFromCamera", "Ground From Eye Height");
+        setting("hazeEyeHeightWorldUnits", "Eye Height", 1.0f, 0.0f, 10000.0f, "%.0f units");
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(intValue("hazeMode") != 1);
+        setting("hazeGlowTileMaxCount", "Lamp Glow Lights Per Tile", 1.0f, 0.0f, 64.0f);
+        setting("hazeGlowWindowFroxels", "Lamp Glow Reach", 0.05f, 1.5f, 8.0f, "%.2f froxels");
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(intValue("hazeMode") == 0);
+        setting("hazeFogOctaves", "Fog Scattering Orders", 1.0f, 1.0f, 4.0f);
+        setting("hazeFogOctaveScatter", "Order Strength", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("hazeFogOctaveExtinction", "Order Fog Depth", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("hazeFogOctaveAnisotropy", "Order Forward Scattering", 0.01f, 0.0f, 1.0f, "%.2f");
+        setting("hazeFogDiffusion", "Fog Diffusion", 0.01f, 0.0f, 4.0f, "%.2f");
+        setting("fogDropletSizeMicrons", "Fog Droplet Size", 0.1f, 0.0f, 50.0f, "%.1f um");
+        if (ImGui::TreeNode("Rolling fog")) {
+          setting("hazeRollTurbulence", "Turbulence", 0.01f, 0.0f, 1.0f, "%.2f");
+          setting("hazeRollWispGaps", "Wisp Gaps", 0.01f, 0.0f, 1.0f, "%.2f");
+          setting("hazeRollPatchiness", "Patchiness", 0.01f, 0.0f, 1.0f, "%.2f");
+          setting("hazeRollFeatureMeters", "Feature Size", 0.5f, 0.0f, 1000.0f, "%.1f m");
+          ImGui::TextDisabled("Feature Size 0 sizes the wisps from the fog's visibility. Other values are at least 1 m.");
+          setting("hazeRollWindSpeed", "Wind Speed", 0.05f, 0.0f, 50.0f, "%.1f m/s");
+          setting("hazeRollWindDirection", "Wind Direction", 1.0f, -360.0f, 360.0f, "%.0f deg");
+          setting("hazeRollFollowCloudWind", "Follow Cloud Wind");
+          ImGui::TreePop();
+        }
+        if (ImGui::TreeNode("Interior")) {
+          setting("hazeInteriorFogVisibilityMeters", "Interior Fog Visibility", 1.0f, 0.0f, 10000.0f, "%.0f m");
+          setting("hazeInteriorAmbient", "Interior Fog Light", 0.01f, 0.0f, 1.0f, "%.2f");
+          ImGui::TreePop();
+        }
+        if (ImGui::TreeNode("Test fog volume")) {
+          {
+            static const int values[] = { 0, 1, 2 };
+            static const char* names[] = { "Off", "Ellipsoid", "Box" };
+            choice("hazeTestVolume", "Test Volume", values, names, 3);
+          }
+          {
+            static const int values[] = { 0, 1, 2 };
+            static const char* names[] = { "Add", "Subtract", "Replace" };
+            choice("hazeTestVolumeBlend", "Blend", values, names, 3);
+          }
+          setting("hazeTestVolumeOffset", "Offset From Camera", 1.0f, -100000.0f, 100000.0f, "%.0f");
+          setting("hazeTestVolumeSize", "Half Size", 1.0f, 1.0f, 100000.0f, "%.0f");
+          setting("hazeTestVolumeVisibilityMeters", "Visibility", 0.5f, 0.1f, 10000.0f, "%.1f m");
+          setting("hazeTestVolumeSoftness", "Edge Softness", 0.01f, 0.0f, 1.0f, "%.2f");
+          ImGui::TreePop();
+        }
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(intValue("hazeMode") != 2);
+        setting("hazeReferenceShadows", "Reference Shadow Rays");
+        setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 64.0f);
+        setting("hazeReferenceSteps", "Reference March Steps", 1.0f, 4.0f, 256.0f);
+        setting("hazeReferenceLights", "Reference Lights", 1.0f, 0.0f, 2.0f);
+        ImGui::EndDisabled();
+        {
+          static const int values[] = { 0, 1, 2, 3 };
+          static const char* names[] = { "Off", "Slab", "Dense Slab", "Emission Only" };
+          choice("hazeTestMedium", "Test Medium", values, names, 4);
+        }
+        ImGui::BeginDisabled(intValue("hazeTestMedium") != 3);
+        setting("hazeTestEmission", "Test Emission", 0.001f, 0.0f, 100.0f, "%.4f");
+        ImGui::EndDisabled();
+        ImGui::TreePop();
+      }
+
       if (ImGui::TreeNode("Ground fog")) {
         setting("fogVisibilityMeters", "Fog Visibility", 10.0f, 0.0f, 100000.0f, "%.0f m");
         setting("fogBaseHeightMeters", "Fog Base Height", 1.0f, -10000.0f, 10000.0f, "%.0f m");
         setting("fogHeightFalloffMeters", "Fog Height Falloff", 1.0f, 1.0f, 10000.0f, "%.0f m");
         setting("fogAlbedo", "Fog Albedo", 0.01f, 0.0f, 1.0f, "%.2f");
+        colour("fogTint", "Fog Tint");
+        setting("fogMultipleScattering", "Fog Multiple Scattering");
         setting("fogAnisotropy", "Fog Anisotropy", 0.01f, -0.95f, 0.95f, "%.2f");
         setting("fogNearFadeMeters", "Fog Near Clear Zone", 1.0f, 0.0f, 1000.0f, "%.0f m");
         ImGui::TreePop();
@@ -595,6 +679,7 @@ namespace dxvk {
 
       if (ImGui::TreeNode("Sun shadows")) {
         setting("aerialPerspectiveSceneShadow", "Scene Shadows");
+        setting("aerialPerspectiveFarCarryVisibility", "Shadow Beyond Froxel Range");
         ImGui::TreePop();
       }
 
@@ -1202,6 +1287,7 @@ namespace dxvk {
           { "fogBaseHeightMeters", "Base height", RowKind::Number, 1.0f, -10000.0f, 10000.0f, "%.0f m", 0, 0, true },
           { "fogHeightFalloffMeters", "Height falloff", RowKind::Number, 1.0f, 1.0f, 10000.0f, "%.0f m", 0, 0 },
           { "fogAlbedo", "Albedo", RowKind::Number, 0.01f, 0.0f, 1.0f, "%.2f", 0, 0 },
+          { "fogTint", "Color", RowKind::Colour, 0, 0, 0, nullptr, 0, 0 },
         } },
       };
       return sections;
@@ -1256,7 +1342,7 @@ namespace dxvk {
       }
       const auto& infos = numos::settingInfos();
       for (size_t i = 0; i < infos.size(); ++i) {
-        if (p.set[i] && !curatedKeys()[i]) {
+        if ((p.set[i] && !curatedKeys()[i]) || p.v3Set[i]) {
           width = std::max(width, ImGui::CalcTextSize(otherLabel(infos[i]).c_str()).x);
         }
       }
@@ -1493,6 +1579,29 @@ namespace dxvk {
       ImGui::PopID();
     }
 
+    // One table row of a v3 override: a setting the preset sets only while Haze Mode is not Legacy.
+    void v3Row(NumosWeather::Preset& p, size_t i) {
+      const numos::SettingInfo& info = numos::settingInfos()[i];
+      ImGui::TableNextRow();
+      ImGui::PushID(info.key.c_str());
+      ImGui::TableSetColumnIndex(0);
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(otherLabel(info).c_str());
+      RemixGui::SetTooltipToLastWidgetOnHover(info.key.c_str());
+      ImGui::TableSetColumnIndex(1);
+      ImGui::SetNextItemWidth(presetValueWidth());
+      if (editPresetValue(info, *p.v3Values, "##v3value")) {
+        p.dirty = true;
+      }
+      ImGui::TableSetColumnIndex(2);
+      if (ImGui::SmallButton("x")) {
+        p.v3Set[i] = false;
+        p.dirty = true;
+      }
+      RemixGui::SetTooltipToLastWidgetOnHover("Remove this v3 override. Under v3 the preset then shows its own value.");
+      ImGui::PopID();
+    }
+
     // A searchable list of every setting the preset does not override, by section. A click adds the override.
     void addSettingPopup(NumosWeather& weather, NumosWeather::Preset& p, PresetWindow& window) {
       if (!ImGui::BeginPopup("AddSettingPopup")) {
@@ -1630,20 +1739,35 @@ namespace dxvk {
       }
 
       size_t others = 0;
+      size_t v3Keys = 0;
       for (size_t i = 0; i < infos.size(); ++i) {
         others += p.set[i] && !curatedKeys()[i];
+        v3Keys += p.v3Set[i];
       }
-      if (others == 0) {
-        return;
-      }
-      const std::string title = "Other settings (" + std::to_string(others) + ")###Other settings";
-      if (ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen) && beginSettingTable("Other settings", labelWidth)) {
-        for (size_t i = 0; i < infos.size(); ++i) {
-          if (p.set[i] && !curatedKeys()[i]) {
-            otherRow(weather, p, i);
+      if (others > 0) {
+        const std::string title = "Other settings (" + std::to_string(others) + ")###Other settings";
+        if (ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen) && beginSettingTable("Other settings", labelWidth)) {
+          for (size_t i = 0; i < infos.size(); ++i) {
+            if (p.set[i] && !curatedKeys()[i]) {
+              otherRow(weather, p, i);
+            }
           }
+          ImGui::EndTable();
         }
-        ImGui::EndTable();
+      }
+      if (v3Keys > 0) {
+        const std::string title = "Haze v3 overrides (" + std::to_string(v3Keys) + ")###Haze v3 overrides";
+        const bool open = ImGui::CollapsingHeader(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+        RemixGui::SetTooltipToLastWidgetOnHover("Settings the preset applies over the rows above only while Haze Mode is v3 or Reference "
+                                                "(v3. lines in the preset file). Legacy haze ignores them.");
+        if (open && beginSettingTable("Haze v3 overrides", labelWidth)) {
+          for (size_t i = 0; i < infos.size(); ++i) {
+            if (p.v3Set[i]) {
+              v3Row(p, i);
+            }
+          }
+          ImGui::EndTable();
+        }
       }
     }
 

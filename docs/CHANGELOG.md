@@ -42,7 +42,26 @@ Engines that draw each object with one object-view-projection constant and no vi
 - Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
 
+### NUMOS haze v3 (opt-in)
+NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based height fog that stands on the ground level NUMOS measures from the scene, lit every frame by the sun, the sky and the scene's lamps (with their gobos), with rolling fog that breaks into drifting wisps and gaps. `rtx.atmosphere.hazeMode` picks it: 0 Legacy (the default, unchanged look apart from the NUMOS fixes below), 1 v3, 2 a slow reference to check v3 against. Under v3 the haze owns the air in front of every pixel, so Remix's volumetrics (except the consumer cache) and the depth fog are off; indirect and PSR rays that leave the scene add the fog between their last surface and the sky. Ground Level: Auto now counts only ground the camera sees, follows the low land, and stands on water surfaces (the ground probes count translucent instances, `FrameInputs::groundSurfaceMask`). Weather presets can carry `v3.rtx.atmosphere.<key>` lines that apply only under v3. The composite runs the haze check views once per pixel; without that, `composite_sky_provider` grew past the SPIR-V id limit with this NUMOS (6.7M ids against 4,194,303) and spirv-opt rejected it.
+- Options: added `rtx.atmosphere.hazeMode` (default 0, Legacy), the `rtx.atmosphere.haze*` v3 settings (among them `hazeGroundFromCamera` default off, `hazeRollFeatureMeters` default 0 = sized from the fog's visibility, `hazeRollWispGaps` default 1, `hazeFogDiffusion` default 0.95), `fogDropletSizeMicrons`, `fogTint`, `fogMultipleScattering` (default off), `sunGroundColor` (default 0, off), `aerialPerspectiveFarCarryVisibility` (default off); `aerialPerspectiveDebugView` reaches 11.
+- Seen in Legacy too: below the horizon the sky continues the horizon color instead of a dark ground, and Ground Level: Auto measures differently (see above).
+- Debug views: 930-937 (haze in-scatter, transmittance, reference error, haze only, sky gate, far envelope, far profile, far identity).
+- API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
+- Commits: the NUMOS bump and the haze v3 commits of this change.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+
 ## 2026-12-08
+
+### Fix: crash in D3D9 games after switching away from the game
+A draw that sampled a texture used as a render target crashed the renderer when that texture had no image, as while the device is lost after the game loses focus. Such textures are now skipped when checking for ray traced render targets.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Path Tracing: Performance next to the upscaler settings
+In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
+- Options: none.
+- Commits: the commit that adds this entry.
 
 ### D3D9 shader lab
 `tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.

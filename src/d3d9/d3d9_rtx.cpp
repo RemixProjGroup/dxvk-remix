@@ -2264,6 +2264,10 @@ namespace dxvk {
     if (RtxOptions::RaytracedRenderTarget::enable()) {
       for (uint32_t i : bit::BitMask(m_parent->GetActiveRTTextures())) {
         D3D9CommonTexture* texture = GetCommonTexture(d3d9State().textures[i]);
+        // A render target texture has no image while the device is lost, as when the game is in the background.
+        if (texture == nullptr || texture->GetImage() == nullptr) {
+          continue;
+        }
         if (lookupHash(RtxOptions::raytracedRenderTargetTextures(), texture->GetImage()->getDescriptorHash())) {
           m_activeDrawCallState.isUsingRaytracedRenderTarget = true;
         }
@@ -2781,6 +2785,9 @@ namespace dxvk {
         // Try and find the has of the positions
         for (uint32_t i : bit::BitMask(m_parent->GetActiveRTTextures())) {
           D3D9CommonTexture* texture = GetCommonTexture(d3d9State().textures[i]);
+          if (texture == nullptr || texture->GetImage() == nullptr) {
+            continue;
+          }
           auto hash = texture->GetImage()->getDescriptorHash();
           if (lookupHash(RtxOptions::raytracedRenderTargetTextures(), hash)) {
             // Mark this as a valid Raytraced Render Target draw call

@@ -5,6 +5,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- 2026-12-09: `__sky.settings` `key=base`. While `rtx.atmosphere.hazeMode` is not Legacy, a
+  `key=base` entry leaves a key that the shown weather preset overrides on a `v3.` line.
+  No interface change. See `docs/RemixSkyAPI.md`.
+
 ### Added
 - 2026-12-03: version 1.11.0, specular occlusion. New flat struct
   `remixapi_MaterialInfoSpecularOcclusionEXT`
