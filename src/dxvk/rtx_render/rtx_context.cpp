@@ -766,6 +766,7 @@ namespace dxvk {
         // The frame feature mask, after the TLAS build and the light upload, before every pass that reads it.
         m_frameFeatures = computeFrameFeatures(*this, rtOutput.m_raytraceArgs);
         logFrameFeatures(m_frameFeatures);
+        ShaderManager::getInstance()->setTwinSuffix(m_frameFeatures.bsdfLayers() ? "layers" : nullptr);
         recordGpuStageTiming("RaytraceArgsAfterAtmosphere");
         preGateFlush(2);
 

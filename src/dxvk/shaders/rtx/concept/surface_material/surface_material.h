@@ -250,8 +250,10 @@ struct OpaqueSurfaceMaterialInteraction
   float thinFilmThickness;
   // The clear coat's weight and GGX (not perceptual) roughness. A weight of 0 means the material has no coat, and every
   // coat path is skipped. See documentation/ClearCoatMaterial.md.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
   float clearCoatWeight;
   float clearCoatRoughness;
+#endif
   uint32_t dlssControlMask;
   uint8_t flags;
 };

@@ -62,6 +62,13 @@ A draw that sampled a texture used as a render target crashed the renderer when 
 In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
 - Options: none.
 - Commits: the commit that adds this entry.
+### Shader twins; the clear coat moves behind the `layers` twins
+A `//!twin` line in a shader file builds each named variant twice: the variant itself with a feature compiled out, and `<name>_layers` with it in. `ShaderManager::setTwinSuffix` swaps every lookup of a base name to its twin, so no call site changes. The first user is the clear coat (`remixapi_MaterialInfoOpaqueClearCoatEXT`): its code now sits behind `OPAQUE_MATERIAL_BSDF_LAYERS` in the kernels the default settings bind, and the `layers` twins are bound from the first frame on which a material with a clear coat exists (sticky). Scenes without a clear coat run kernels without its code; scenes with one render as before.
+- Kernels: 582 to 673 (91 twins). Each twin's SPIR-V is byte-identical to the kernel of the same name before this change, and so is every kernel without a twin (491). The 91 base kernels lose the coat code (1.9 percent less SPIR-V).
+- Build: d3d9.dll 270.0 MB to 326.7 MB; cold shader compile (12 jobs, shader cache off) 218 s to 248 s (+14 percent).
+- The first frame with a coated material compiles the twins it binds, as for any variant seen for the first time.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md), "Twins"; [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
 
 ### D3D9 shader lab
 `tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.

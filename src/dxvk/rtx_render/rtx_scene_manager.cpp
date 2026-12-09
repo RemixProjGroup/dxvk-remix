@@ -2834,6 +2834,7 @@ namespace dxvk {
 
         if (layers.hasClearCoat()) {
           materialLayers.flags |= SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT;
+          m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
           words[RtSurfaceMaterialLayers::kClearCoat] = uint16_t(
             unorm(layers.clearCoatWeight, 255.0f) | (unorm(layers.clearCoatRoughness, 255.0f) << 8));
         }

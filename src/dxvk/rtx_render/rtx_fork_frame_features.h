@@ -32,6 +32,7 @@ namespace dxvk {
       kScenePom                  = 1u << 6,  // cb.pomMode != Off
       kSceneTranslucentDynamic   = 1u << 7,  // a translucent view-model / player-model instance
       kSceneUnorderedEmpty       = 1u << 8,  // the unordered TLAS is empty
+      kSceneBsdfLayers           = 1u << 9,  // a material with BSDF layers, such as a clear coat (sticky); the G-buffer table does not read it
       // Material bits. The direct integrator's variant table reads the render-target,
       // legacy, eye and texture-ops bits.
       kSceneTranslucentInstance  = 1u << 16, // live count of instances bound to a translucent material
@@ -95,6 +96,8 @@ namespace dxvk {
     } counts;
 
     bool has(SceneBit bit) const { return (scene & bit) != 0; }
+    // The kernels with the BSDF layer code are bound: the `layers` twins (docs/ShaderVariants.md, "Twins").
+    bool bsdfLayers() const { return has(kSceneBsdfLayers); }
     bool hasMode(ModeBit bit) const { return (mode & bit) != 0; }
   };
 

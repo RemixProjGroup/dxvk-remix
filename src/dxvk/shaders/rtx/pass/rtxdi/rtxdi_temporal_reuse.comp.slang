@@ -26,6 +26,10 @@
 //!variant rtxdi_temporal_reuse_no_portals.comp
 //!>       RTXDI_NO_PORTALS=1
 
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers). The other
+// kernels carry the layer code always.
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
 //!end-variants
 
 #define USE_32BIT_RAY_DIRECTION 1
