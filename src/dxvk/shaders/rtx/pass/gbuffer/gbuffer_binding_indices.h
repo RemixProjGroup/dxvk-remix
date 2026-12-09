@@ -121,6 +121,10 @@
 #define GBUFFER_BINDING_COMPACT_PSR_ARGS                                        153
 // The raster first hit's visibility buffer, read by the GBUFFER_VISIBILITY_INPUT kernels.
 #define GBUFFER_BINDING_RASTER_FIRST_HIT_INPUT                                  154
+// The layer images (RG8: the pixel's coat weight and perceptual roughness), written by the kernels with the BSDF layer
+// code for pixels with layers. Bound to null until a material's coat weight varies per pixel.
+#define GBUFFER_BINDING_PRIMARY_LAYERS_OUTPUT                                   155
+#define GBUFFER_BINDING_SECONDARY_LAYERS_OUTPUT                                 156
 
 
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER

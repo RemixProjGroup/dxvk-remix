@@ -767,6 +767,12 @@ namespace dxvk {
         m_frameFeatures = computeFrameFeatures(*this, rtOutput.m_raytraceArgs);
         logFrameFeatures(m_frameFeatures);
         ShaderManager::getInstance()->setTwinSuffix(m_frameFeatures.bsdfLayers() ? "layers" : nullptr);
+        // The layer images, from the first frame with a material whose coat weight varies per pixel (kept: the flag is
+        // sticky). Only the layers kernels use them, and that material selects those.
+        if (getSceneManager().hasCreatedLayerImageMaterial() && !rtOutput.m_primaryLayers.isValid()) {
+          auto thisRef = Rc<DxvkContext> { this };
+          rtOutput.createLayerImages(thisRef, downscaledExtent);
+        }
         recordGpuStageTiming("RaytraceArgsAfterAtmosphere");
         preGateFlush(2);
 

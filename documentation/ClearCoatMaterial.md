@@ -122,6 +122,9 @@ decode a pixel from the G-buffer (`polymorphicSurfaceMaterialInteractionReadFrom
 read the coat from the pixel's surface material through `SharedSurfaceIndex` when the flag is set. The polymorphic
 interaction carries `coatData0` in `idata0` and `coatData1` in `i32data2` (the latter exists only in kernels with
 `OPAQUE_MATERIAL_BSDF_LAYERS`).
+Under the energy-conserving BSDF a coat whose weight varies per pixel (a coat-weight texture or a roughness ramp,
+[EnergyConservingBsdf.md](EnergyConservingBsdf.md#coat-weight-sources)) cannot be fetched again from the material, so
+the G-buffer keeps each coated pixel's weight in the layer images, and those reads take it from there.
 
 ### Denoising
 

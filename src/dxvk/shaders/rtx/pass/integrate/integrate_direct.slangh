@@ -65,6 +65,13 @@ void deserializeInteractions(
     polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
       pixelCoordinate, PrimaryWorldShadingNormal, PrimaryPerceptualRoughness, PrimaryAlbedo, PrimaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(HAS_LAYER_IMAGES)
+    // The pixel's coat weight where it varies per pixel (the layer image).
+    if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]))
+    {
+      polymorphicSurfaceMaterialInteractionApplyLayerTexel(polymorphicSurfaceMaterialInteraction, PrimaryLayers[pixelCoordinate]);
+    }
+#endif
   }
   else
   {
@@ -77,6 +84,13 @@ void deserializeInteractions(
     polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
       pixelCoordinate, SecondaryWorldShadingNormal, aliasedData1.SecondaryPerceptualRoughness, SecondaryAlbedo, SecondaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(HAS_LAYER_IMAGES)
+    // The pixel's coat weight where it varies per pixel (the layer image).
+    if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]))
+    {
+      polymorphicSurfaceMaterialInteractionApplyLayerTexel(polymorphicSurfaceMaterialInteraction, SecondaryLayers[pixelCoordinate]);
+    }
+#endif
   }
 }
 

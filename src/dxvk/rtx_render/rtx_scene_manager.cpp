@@ -2590,6 +2590,7 @@ namespace dxvk {
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceThicknessTexture().isImageEmpty()       ? 0u : (1u << 9);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().isImageEmpty() ? 0u : (1u << 10);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceRadiusTexture().isImageEmpty()          ? 0u : (1u << 11);
+      texturePresenceMask |= opaqueMaterialData.getCoatWeightTexture().isImageEmpty()                ? 0u : (1u << 12);
       preCreationHash = XXH64(&texturePresenceMask, sizeof(texturePresenceMask), preCreationHash);
 
       // Folding in the sRGB-linearization toggle makes a runtime change of rtx.linearizeSrgbTextures rebuild the
@@ -2890,9 +2891,31 @@ namespace dxvk {
       const Vector3 coatColor = opaqueMaterialData.getCoatColor();
       const float coatIor = opaqueMaterialData.getCoatIor();
       const float coatDarkening = opaqueMaterialData.getCoatDarkening();
-      const bool hasOpenPbrCoat = (materialLayers.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0 &&
-        (bsdfMode == EnergyConservingBsdfMode::All || (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn)) &&
+      const bool openPbrShadesCoat = (materialLayers.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0 &&
+        (bsdfMode == EnergyConservingBsdfMode::All || (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn));
+      const bool hasOpenPbrCoat = openPbrShadesCoat &&
         (coatColor.x != 1.f || coatColor.y != 1.f || coatColor.z != 1.f || coatIor != 1.5f || coatDarkening != 0.f);
+
+      // The coat weight sources (clear_coat_weight_texture and its channel, clear_coat_roughness_ramp_min / _max), also
+      // carried by the BSDF entry only where the energy-conserving BSDF shades the coat. Either one makes the coat weight
+      // vary per pixel, which the G-buffer keeps in the layer images, so they are allocated once such a material exists
+      // (hasCreatedLayerImageMaterial). See documentation/EnergyConservingBsdf.md, "Coat weight sources".
+      uint32_t coatWeightTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+      const uint32_t coatWeightTextureChannel = uint32_t(std::clamp(opaqueMaterialData.getCoatWeightTextureChannel(), 0, 3));
+      const float coatRoughnessRampMin = opaqueMaterialData.getCoatRoughnessRampMin();
+      const float coatRoughnessRampMax = opaqueMaterialData.getCoatRoughnessRampMax();
+      if (openPbrShadesCoat && !RtxOptions::useWhiteMaterialMode()) {
+        trackTexture(opaqueMaterialData.getCoatWeightTexture(), coatWeightTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      }
+      const auto setCoatWeightSources = [&](RtSubsurfaceMaterial& material) {
+        if (!openPbrShadesCoat) {
+          return;
+        }
+        material.setCoatWeightSources(coatWeightTextureIndex, coatWeightTextureChannel, coatRoughnessRampMin, coatRoughnessRampMax);
+        if (material.hasPerPixelCoatWeight()) {
+          m_layerImageMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedLayerImageMaterial().
+        }
+      };
 
       subsurfaceMeasurementDistance = opaqueMaterialData.getSubsurfaceMeasurementDistance() * RtxOptions::SubsurfaceScattering::surfaceThicknessScale();
 
@@ -2982,6 +3005,7 @@ namespace dxvk {
         if (hasOpenPbrCoat) {
           subsurfaceMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
         }
+        setCoatWeightSources(subsurfaceMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
       } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
@@ -3010,6 +3034,7 @@ namespace dxvk {
         if (hasOpenPbrCoat) {
           tintOnlyMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
         }
+        setCoatWeightSources(tintOnlyMaterial);
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 

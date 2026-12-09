@@ -76,6 +76,11 @@ namespace dxvk {
     return ctx->getDevice()->createImageView(image, viewInfo);
   }
 
+  void Resources::RaytracingOutput::createLayerImages(Rc<DxvkContext>& ctx, const VkExtent3D& extent) {
+    m_primaryLayers = Resources::createImageResource(ctx, "primary layers", extent, VK_FORMAT_R8G8_UNORM);
+    m_secondaryLayers = Resources::createImageResource(ctx, "secondary layers", extent, VK_FORMAT_R8G8_UNORM);
+  }
+
   Resources::Resource Resources::createImageResource(Rc<DxvkContext>& ctx,
                                                      const char* name,
                                                      const VkExtent3D& extent,
@@ -1250,6 +1255,9 @@ namespace dxvk {
 
     if (m_raytracingOutput.m_primaryObjectPicking.isValid()) {
       m_raytracingOutput.m_primaryObjectPicking = createImageResource(ctx, "primary object picking", m_downscaledExtent, VK_FORMAT_R32_UINT);
+    }
+    if (m_raytracingOutput.m_primaryLayers.isValid()) {
+      m_raytracingOutput.createLayerImages(ctx, m_downscaledExtent);
     }
 
     // DLSSRR outputs (TODO: allocate only if used)

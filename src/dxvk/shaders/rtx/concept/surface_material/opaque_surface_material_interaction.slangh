@@ -58,6 +58,8 @@ vec3 opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(OpaqueSurfaceMat
 }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
+#include "rtx/utility/bsdf_coat_ramp.h"
+
 // True when the energy-conserving BSDF shades the material: opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf,
 // for the layer helpers below, which need it first.
 bool opaqueSurfaceMaterialInteractionLayersUseEnergyConservingBsdf(OpaqueSurfaceMaterialInteraction material)
@@ -285,6 +287,47 @@ OpaqueCoat opaqueCoatCreate(uint coatData0, uint coatData1)
 OpaqueCoat opaqueSurfaceMaterialInteractionGetCoat(OpaqueSurfaceMaterialInteraction material)
 {
   return opaqueCoatCreate(material.coatData0, material.coatData1);
+}
+
+// Replaces the coat weight (low byte) and coat perceptual roughness (second byte) of the packed coat words with a
+// pixel's: from material creation or the layer image (documentation/EnergyConservingBsdf.md, "Coat weight sources").
+uint opaqueCoatDataSetWeightAndRoughness(uint coatData0, uint weightAndRoughness)
+{
+  return (coatData0 & 0xFFFF0000u) | (weightAndRoughness & 0xFFFFu);
+}
+
+// The layer image's texel (RG8: coat weight, coat perceptual roughness) for the packed coat words, and back. unorm8 both
+// ways, so the bytes survive the image unchanged.
+vec2 opaqueCoatDataToLayerTexel(uint coatData0)
+{
+  return vec2(float(coatData0 & 0xFFu), float((coatData0 >> 8) & 0xFFu)) / 255.0f;
+}
+
+uint opaqueCoatDataFromLayerTexel(uint coatData0, vec2 layerTexel)
+{
+  const uvec2 bytes = uvec2(round(saturate(layerTexel) * 255.0f));
+  return opaqueCoatDataSetWeightAndRoughness(coatData0, bytes.x | (bytes.y << 8));
+}
+
+// True when a material's coat weight varies per pixel (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL), so the G-buffer
+// keeps it in the layer images and reads with them take it from there. The CPU sets those flags only where the
+// energy-conserving BSDF shades the material.
+bool opaqueSurfaceMaterialCoatUsesLayerImage(uint subsurfaceMaterialIndex)
+{
+  return subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
+    (surfaceMaterialExtensions[subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
+    (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0;
+}
+
+// The same for a surface (an index into surfaceMaterials).
+bool opaqueSurfaceCoatUsesLayerImage(uint surfaceIndex)
+{
+  if (surfaceIndex == SURFACE_INDEX_INVALID || !surfaceMaterials[surfaceIndex].isOpaque())
+  {
+    return false;
+  }
+
+  return opaqueSurfaceMaterialCoatUsesLayerImage(opaqueSurfaceMaterialCreate(surfaceMaterials[surfaceIndex]).subsurfaceMaterialIndex);
 }
 
 // The coat's energy terms for one view direction.
@@ -1593,6 +1636,11 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     storeColorOverlayedWithTextureResolutionCheckersInDebugView(roughness.xxx, opaqueSurfaceMaterial.roughnessTextureIndex, surfaceInteraction);
   }
 #endif  
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The base roughness the coat's roughness ramp reads (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP): the
+  // material's own (texel or constant), before the global roughness scale and bias and the masked layer.
+  const float coatRampRoughness = roughness;
+#endif
   // Apply material modifiers
   const float roughnessScale = cb.opaqueMaterialArgs.roughnessScale * (isHairCardMaterial ? cb.hairCardRoughnessScale : 1.0f);
   roughness = saturate(roughness * roughnessScale + cb.opaqueMaterialArgs.roughnessBias);
@@ -1713,6 +1761,31 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL ||
           (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_OPT_IN && openPbrMaterial))
       {
+        // The coat weight per pixel (documentation/EnergyConservingBsdf.md, "Coat weight sources"): the material's, times
+        // a channel of the coat-weight texture, times the base roughness ramp. The coat roughness stays the material's.
+        const uint bsdfFlags = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 ?
+          (surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex + 1].data[0].x & 0xFFFFu) : 0u;
+        if ((bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0)
+        {
+          const MemoryPolymorphicSurfaceMaterial bsdfEntry = surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex + 1];
+          float pixelCoatWeight = float(opaqueSurfaceMaterialInteraction.coatData0 & 0xFFu) / 255.0f;
+          if ((bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE) != 0)
+          {
+            vec4 coatWeightSample = vec4(1.0f);
+            if (surfaceMaterialInteractionTextureReadHelper(uint16_t(bsdfEntry.data[0].x >> 16), opaqueSurfaceMaterial.samplerIndex,
+                                                            surfaceInteraction, coatWeightSample, materialLodBias))
+            {
+              pixelCoatWeight *= coatWeightSample[(bsdfEntry.data[1].x >> 16) & 0x3u];
+            }
+          }
+          if ((bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP) != 0)
+          {
+            pixelCoatWeight *= bsdfCoatRoughnessRampFromWord(coatRampRoughness, bsdfEntry.data[1].x & 0xFFFFu);
+          }
+          // Quantised as the layer image keeps it, so this hit and later G-buffer reads agree.
+          opaqueSurfaceMaterialInteraction.coatData0 = opaqueCoatDataSetWeightAndRoughness(opaqueSurfaceMaterialInteraction.coatData0,
+            uint(round(saturate(pixelCoatWeight) * 255.0f)) | (opaqueSurfaceMaterialInteraction.coatData0 & 0xFF00u));
+        }
         materialCoat = opaqueCoatCreate(opaqueSurfaceMaterialInteraction.coatData0, opaqueSurfaceMaterialInteraction.coatData1);
         coatWeight = materialCoat.weight;
       }

@@ -1920,6 +1920,33 @@ struct RtSubsurfaceMaterial {
     updateCachedHash();
   }
 
+  // The coat weight sources of a coated material (documentation/EnergyConservingBsdf.md, "Coat weight sources"): a channel
+  // (0-3, R G B A) of a coat-weight texture (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE: B word 1, the texture
+  // index; word 9, the channel) and a ramp over the base perceptual roughness (..._FLAG_COAT_ROUGHNESS_RAMP: word 8, the
+  // lower and upper bound, unorm8). Each is set only when it does something: a valid texture, a lower bound below the
+  // upper one.
+  void setCoatWeightSources(uint32_t weightTextureIndex, uint32_t channel, float rampMin, float rampMax) {
+    const auto unorm = [](float value) { return uint16_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    if (weightTextureIndex != kSurfaceMaterialInvalidTextureIndex) {
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD] = uint16_t(weightTextureIndex);
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD] = uint16_t(std::min(channel, 3u));
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE;
+    }
+    const uint16_t lower = unorm(rampMin);
+    const uint16_t upper = unorm(rampMax);
+    if (lower < upper) {
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD] = uint16_t(lower | (upper << 8));
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP;
+    }
+    updateCachedHash();
+  }
+
+  // The coat weight varies per pixel (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL): the G-buffer keeps it in the
+  // layer images.
+  bool hasPerPixelCoatWeight() const {
+    return (m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0;
+  }
+
   // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
   bool hasBsdfEntry() const {
     return !m_isBsdfEntry && m_bsdfWords[0] != 0;
@@ -2001,6 +2028,11 @@ struct RtSubsurfaceMaterial {
     fn(m_subsurfaceTransmittanceTextureIndex);
     fn(m_subsurfaceThicknessTextureIndex);
     fn(m_subsurfaceSingleScatteringAlbedoTextureIndex);
+    // The coat-weight texture its BSDF entry names (B word 1). Reported here, by the entry that owns the BSDF entry,
+    // because the scene manager retains and releases the textures of that entry only.
+    if ((m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE) != 0) {
+      fn(uint32_t(m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD]));
+    }
     m_layers.forEachTextureIndex(fn);
   }
 

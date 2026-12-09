@@ -164,6 +164,13 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
     polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
       threadIndex, PrimaryWorldShadingNormal, PrimaryPerceptualRoughness, PrimaryAlbedo, PrimaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(HAS_LAYER_IMAGES)
+    // The pixel's coat weight where it varies per pixel (the layer image).
+    if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[threadIndex]))
+    {
+      polymorphicSurfaceMaterialInteractionApplyLayerTexel(polymorphicSurfaceMaterialInteraction, PrimaryLayers[threadIndex]);
+    }
+#endif
 
     spatialReservoir = RAB_LoadGIReservoir(threadIndex, ReSTIRGI_GetSpatialOutputPage());
   }

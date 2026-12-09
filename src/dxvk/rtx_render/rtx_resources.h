@@ -296,6 +296,13 @@ namespace dxvk
       Resource m_primaryDisocclusionThresholdMix;
       AliasedResource m_primaryDisocclusionMaskForRR;
       Resource m_primaryObjectPicking;
+      // The layer images (RG8: the pixel's coat weight and coat perceptual roughness) of the primary and secondary
+      // surfaces, for coats whose weight varies per pixel (documentation/EnergyConservingBsdf.md, "Coat weight sources").
+      // Allocated on the first frame after such a material is created (SceneManager::hasCreatedLayerImageMaterial,
+      // sticky) and kept; null before.
+      Resource m_primaryLayers;
+      Resource m_secondaryLayers;
+      void createLayerImages(Rc<DxvkContext>& ctx, const VkExtent3D& extent);
 
       Resource m_secondaryAttenuation;
       Resource m_secondaryWorldShadingNormal;

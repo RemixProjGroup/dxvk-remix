@@ -360,6 +360,7 @@ uint32_t AssetReplacer::applyTextureRefreshes() {
       refresh(m.getSubsurfaceSingleScatteringAlbedoTexture());
       refresh(m.getSubsurfaceRadiusTexture());
       refresh(m.getSecondaryTexture());
+      refresh(m.getCoatWeightTexture());
       refresh(m.getLayers().detailNormalTexture);
       refresh(m.getLayers().layerMaskTexture);
       break;

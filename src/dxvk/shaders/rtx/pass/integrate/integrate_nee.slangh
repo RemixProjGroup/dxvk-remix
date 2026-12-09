@@ -126,6 +126,13 @@ void assembleIndirectLighting(uvec2 pixelCoordinate)
   PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction = polymorphicSurfaceMaterialInteractionReadFromGBuffer(
     pixelCoordinate, PrimaryWorldShadingNormal, PrimaryPerceptualRoughness, PrimaryAlbedo, PrimaryBaseReflectivity,
     SharedMaterialData0, SharedMaterialData1, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(HAS_LAYER_IMAGES)
+  // The pixel's coat weight where it varies per pixel (the layer image).
+  if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]))
+  {
+    polymorphicSurfaceMaterialInteractionApplyLayerTexel(polymorphicSurfaceMaterialInteraction, PrimaryLayers[pixelCoordinate]);
+  }
+#endif
 
   // Perform next event estimation on cached emissive triangle list
   // Also add NEE sample to sample reservoir

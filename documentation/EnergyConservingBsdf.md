@@ -62,16 +62,30 @@ Inputs, on `AperturePBR_Opacity` (MDL `anno::unused`, hashed only when set):
 | `clear_coat_color` | white | Tints the light that crosses the coat |
 | `clear_coat_ior` | 1.5 | The coat's IOR (stored as `(ior - 1) / 2` in 8 bits) |
 | `clear_coat_darkening` | 0 | OpenPBR `coat_darkening` |
+| `clear_coat_weight_texture`, `clear_coat_weight_texture_channel` | none, 0 | A channel (0 to 3: R, G, B, A) of this texture multiplies the coat weight per pixel ("Coat weight sources") |
+| `clear_coat_roughness_ramp_min`, `clear_coat_roughness_ramp_max` | 0, 0 | A ramp over the base roughness that multiplies the coat weight ("Coat weight sources"); off while min is not below max |
 
 The defaults are the legacy coat's IOR and no darkening, not OpenPBR's 1.6 and 1, so a coat from dev's struct alone and one from `clear_coat_weight` alone look the same. The colour, IOR and darkening reach the shader only where the energy-conserving BSDF shades the material and one of them differs from its default: the BSDF entry then carries them (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT`, B words 2-5; `documentation/SurfaceMaterialExtension.md`). Otherwise the shader uses the defaults, and the coat needs no BSDF entry. The legacy coat ignores them.
 
 The coat's weight and roughness stay in entry A's word 26, as dev's coat stores them. The interaction carries the coat in `coatData0` and `coatData1` (the B word layout), and the legacy coat reads its weight and GGX roughness from the same bytes, rounded through 16-bit floats as dev's interaction carried them. Interaction flag bit 5 (`OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS`) marks a coated pixel in the G-buffer, whose reads fetch the coat words from the material.
 
-Not ported yet from the int line: the coat-weight texture and the roughness ramp (they need a per-pixel layer image), and the coat in the denoisers' specular albedo guide (demodulation would need the material buffers).
+### Coat weight sources
+
+Where the energy-conserving BSDF shades a coated material, its coat weight can vary per pixel. The weight is the material's (`clear_coat_weight`) times:
+
+- **The coat-weight texture**, when the material has one: the channel `clear_coat_weight_texture_channel` of `clear_coat_weight_texture`, read with the material's sampler and texture coordinates (linear, not sRGB).
+- **The roughness ramp**, when `clear_coat_roughness_ramp_min` is below `clear_coat_roughness_ramp_max`: 1 where the base's perceptual roughness (the material's own, texel or constant, before the global roughness scale and bias) is at or below min, 0 at or above max, a smoothstep between (`bsdf_coat_ramp.h`). Rough parts of a material then lose their coat, as worn or matte areas would.
+
+The coat roughness stays the material's. The weight is rounded to 8 bits, as the material's own weight is.
+
+These inputs reach the shader only where the energy-conserving BSDF shades the coat (mode "All opaque materials", or an opted-in material with "Opt-in materials only"): the BSDF entry carries them (B words 1, 8 and 9, flags `COAT_WEIGHT_TEXTURE` and `COAT_ROUGHNESS_RAMP`; `documentation/SurfaceMaterialExtension.md`). The legacy coat and the white material mode ignore them; the coat-weight texture is not even loaded then.
+
+A per-pixel weight cannot be fetched again from the material where only the G-buffer is read (direct lighting, NEE, ReSTIR GI, RTXDI, PSR, demodulation). So the G-buffer keeps every coated pixel's weight and roughness in two RG8 images, "primary layers" and "secondary layers" (the secondary surface's, for PSR), and those reads take the weight from there for a material with these flags. The images exist from the first frame in which such a material is created, and are kept from then on; scenes without one allocate nothing. Only the `layers` kernels write or read them.
+
 
 ### Coat and PSR
 
-Reflection PSR follows one mirror direction, so every lobe present must be a dirac along the shading normal. Under the energy-conserving BSDF a coated pixel takes reflection PSR when it has no diffuse lobe, no emission, and each present specular lobe (the base where its F0 reaches the threshold, the coat where its average reflectance `w * F_avg(ior)` does or it is a mirror) is a mirror. The attenuation is then `F_base * baseWeight + w * F_coat * ms_coat`, the sum of the two lobes' sampled throughputs for the mirror direction. The PSR prepare pass loads the coat words for flagged pixels; a flagged pixel without coat words takes no PSR. With the legacy BSDF a coated pixel takes no PSR, as on dev.
+Reflection PSR follows one mirror direction, so every lobe present must be a dirac along the shading normal. Under the energy-conserving BSDF a coated pixel takes reflection PSR when it has no diffuse lobe, no emission, and each present specular lobe (the base where its F0 reaches the threshold, the coat where its average reflectance `w * F_avg(ior)` does or it is a mirror) is a mirror. The attenuation is then `F_base * baseWeight + w * F_coat * ms_coat`, the sum of the two lobes' sampled throughputs for the mirror direction. The PSR prepare pass loads the coat words for flagged pixels, with the primary layer image's per-pixel weight where the material has coat weight sources; a flagged pixel without coat words takes no PSR. With the legacy BSDF a coated pixel takes no PSR, as on dev.
 
 ## Energy table
 

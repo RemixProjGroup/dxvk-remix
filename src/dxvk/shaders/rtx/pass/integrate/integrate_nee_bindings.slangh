@@ -126,3 +126,10 @@ RWStructuredBuffer<NeeCache_PackedSample> NeeCacheSample;
 layout(rg32ui, binding = INTEGRATE_NEE_BINDING_NEE_CACHE_THREAD_TASK)
 RWTexture2D<uint2> NeeCacheThreadTask;
 
+// OPAQUE_MATERIAL_BSDF_LAYERS is 1 unless a //!twin line sets it (shared_constants.h, which may come later), so the
+// twinned bases declare no layer image.
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+#define HAS_LAYER_IMAGES 1
+layout(binding = INTEGRATE_NEE_BINDING_PRIMARY_LAYERS_INPUT)
+Texture2D<float2> PrimaryLayers;
+#endif

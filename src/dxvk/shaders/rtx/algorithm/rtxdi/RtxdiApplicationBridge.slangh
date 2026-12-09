@@ -395,6 +395,15 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
   // The G-buffer has no clear coat values, so they come from the material. The target function includes the coat: the
   // OpenPBR coat where the energy-conserving BSDF shades the material, which needs its opt-in flag here too.
   opaqueSurfaceMaterialInteractionLoadClearCoat(surface.opaqueSurfaceMaterialInteraction, primarySurfaceIndex);
+#ifdef HAS_LAYER_IMAGES
+  // The pixel's coat weight where it varies per pixel (the layer image). Passes without the image use the material's.
+  if ((surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+      opaqueSurfaceMaterialCoatUsesLayerImage(subsurfaceMaterialIndex))
+  {
+    surface.opaqueSurfaceMaterialInteraction.coatData0 =
+      opaqueCoatDataFromLayerTexel(surface.opaqueSurfaceMaterialInteraction.coatData0, PrimaryLayers[pixel]);
+  }
+#endif
   if (subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
       (surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
       (surfaceMaterialExtensions[subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&

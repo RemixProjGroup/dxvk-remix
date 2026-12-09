@@ -192,6 +192,37 @@ export material AperturePBR_Opacity(
     anno::in_group("OpenPBR (Remix Plus)"),
     anno::unused()
   ]],
+  uniform texture_2d clear_coat_weight_texture = texture_2d("", tex::gamma_linear)
+  [[
+    anno::display_name("Clear Coat Weight Map"),
+    anno::description("A channel of this texture (clear_coat_weight_texture_channel) multiplies the clear coat weight per pixel. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform int clear_coat_weight_texture_channel = 0
+  [[
+    anno::display_name("Clear Coat Weight Map Channel"),
+    anno::hard_range(0, 3),
+    anno::description("The channel of the clear coat weight map: 0 red, 1 green, 2 blue, 3 alpha."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_roughness_ramp_min = 0.0f
+  [[
+    anno::display_name("Clear Coat Roughness Ramp Min"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("Where the base roughness is below this the clear coat keeps its full weight; above clear_coat_roughness_ramp_max it has none, with a smooth fade between. Off while min is not below max. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_roughness_ramp_max = 0.0f
+  [[
+    anno::display_name("Clear Coat Roughness Ramp Max"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("The base roughness at and above which the clear coat has no weight (see clear_coat_roughness_ramp_min). Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
 
   // -------------------- EMISSIVE ----------------------
   uniform bool enable_emission = false

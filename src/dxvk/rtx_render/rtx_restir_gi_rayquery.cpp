@@ -161,6 +161,7 @@ namespace dxvk {
         // Outputs
         RW_STRUCTURED_BUFFER(RESTIR_GI_FINAL_SHADING_BINDING_RESTIR_GI_RESERVOIR_OUTPUT)
         RW_TEXTURE2D(RESTIR_GI_FINAL_SHADING_BINDING_BSDF_FACTOR2_OUTPUT)
+        TEXTURE2D(RESTIR_GI_FINAL_SHADING_BINDING_PRIMARY_LAYERS_INPUT)
       END_PARAMETER()
     };
 
@@ -453,6 +454,7 @@ namespace dxvk {
 
       ctx->bindResourceBuffer(RESTIR_GI_FINAL_SHADING_BINDING_RESTIR_GI_RESERVOIR_OUTPUT, DxvkBufferSlice(m_restirGIReservoirBuffer, 0, m_restirGIReservoirBuffer->info().size));
       ctx->bindResourceView(RESTIR_GI_FINAL_SHADING_BINDING_BSDF_FACTOR2_OUTPUT, m_bsdfFactor2.view, nullptr);
+      ctx->bindResourceView(RESTIR_GI_FINAL_SHADING_BINDING_PRIMARY_LAYERS_INPUT, rtOutput.m_primaryLayers.isValid() ? rtOutput.m_primaryLayers.view : nullptr, nullptr);
 
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, ReSTIRGIFinalShadingShader::getShader());
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);

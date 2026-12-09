@@ -93,3 +93,10 @@ RWStructuredBuffer<ReSTIRGI_PackedReservoir> RestirGIReservoirBuffer;
 layout(rg16f, binding = RESTIR_GI_FINAL_SHADING_BINDING_BSDF_FACTOR2_OUTPUT)
 RWTexture2D<float2> BSDFFactor2;
 
+// OPAQUE_MATERIAL_BSDF_LAYERS is 1 unless a //!twin line sets it (shared_constants.h, which may come later), so the
+// twinned bases declare no layer image.
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+#define HAS_LAYER_IMAGES 1
+layout(binding = RESTIR_GI_FINAL_SHADING_BINDING_PRIMARY_LAYERS_INPUT)
+Texture2D<float2> PrimaryLayers;
+#endif

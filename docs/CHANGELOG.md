@@ -56,6 +56,7 @@ Where the energy-conserving BSDF shades a material with a clear coat, the coat i
 - Debug view 918, the coat's furnace test.
 - The PSR prepare pass now has a `layers` twin.
 - More `layers` twins for kernels the default settings bind and that shade or weigh materials: the SHaRC miss kernels, the slim decal prepare kernels, ReSTIR GI temporal and spatial reuse, the light BVH selection, the NEE cache update and the RTXDI gradients. Without them these kernels carried the coat code in every scene; their bases are now 0 to 4 percent smaller than before the coat. See [ShaderVariants.md](ShaderVariants.md#twins-one-variant-axis-for-a-scene-feature).
+- Coat weight sources, under the energy-conserving BSDF only: USD inputs `clear_coat_weight_texture` with `clear_coat_weight_texture_channel` (a texture channel multiplies the coat weight) and `clear_coat_roughness_ramp_min` / `_max` (the coat fades out over a range of base roughness); hashed only when set, declared in the MDL. The G-buffer keeps the per-pixel coat weight in two RG8 layer images, allocated only once a material uses these inputs. See [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat-weight-sources).
 - Commits: the commit that adds this entry.
 - Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat), [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
 

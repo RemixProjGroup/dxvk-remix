@@ -489,6 +489,14 @@ void geometryResolverOutputSurface<
       PrimaryVirtualWorldShadingNormalPerceptualRoughness, PrimaryVirtualWorldShadingNormalPerceptualRoughnessDenoising,
       PrimaryAlbedo, PrimaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
+    // The pixel's coat weight and roughness, for the passes that read this surface from the G-buffer.
+    vec2 primaryLayerTexel;
+    if (polymorphicSurfaceMaterialInteractionGetLayerTexel(polymorphicSurfaceMaterialInteraction, primaryLayerTexel))
+    {
+      PrimaryLayers[ivec2(pixelCoordinate)] = primaryLayerTexel;
+    }
+#endif
   }
   else
   {
@@ -501,6 +509,13 @@ void geometryResolverOutputSurface<
       SecondaryVirtualWorldShadingNormalPerceptualRoughness, SecondaryVirtualWorldShadingNormalPerceptualRoughnessDenoising,
       SecondaryAlbedo, SecondaryBaseReflectivity,
       SharedMaterialData0, SharedMaterialData1, SharedTextureCoord, SharedSurfaceIndex, SharedSubsurfaceData, SharedSubsurfaceDiffusionProfileData);
+#if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
+    vec2 secondaryLayerTexel;
+    if (polymorphicSurfaceMaterialInteractionGetLayerTexel(polymorphicSurfaceMaterialInteraction, secondaryLayerTexel))
+    {
+      SecondaryLayers[ivec2(pixelCoordinate)] = secondaryLayerTexel;
+    }
+#endif
   }
 
   if (GBUFFER_FEATURE_STOCHASTIC_ALPHA && cb.enableStochasticAlphaBlend && PRIMARY_SURFACE)
@@ -4053,6 +4068,14 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
   // The PSR test of a coated pixel needs its coat words under the energy-conserving BSDF (documentation/
   // EnergyConservingBsdf.md, "Coat and PSR"); the G-buffer keeps only the layers flag.
   polymorphicSurfaceMaterialInteractionLoadLayers(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]);
+#if defined(GBUFFER_HAS_LAYER_IMAGES)
+  // A coat whose weight varies per pixel is tested by this pixel's weight (a weight of 0 takes PSR as an uncoated pixel).
+  // PrimaryLayers still holds the first hit's texel here, since the PSR passes have not run yet.
+  if (polymorphicSurfaceMaterialInteractionUsesLayerImage(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]))
+  {
+    polymorphicSurfaceMaterialInteractionApplyLayerTexel(polymorphicSurfaceMaterialInteraction, PrimaryLayers[pixelCoordinate]);
+  }
+#endif
 #endif
 
   RNG randomState = createRNG(pixelCoordinate, cb.frameIdx);

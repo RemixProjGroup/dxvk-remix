@@ -516,6 +516,7 @@ namespace dxvk {
       createTextureRef(ReplacementMaterialTextureType::Metallic),
       createTextureRef(ReplacementMaterialTextureType::Emissive),
       TextureRef(), TextureRef(), TextureRef(), TextureRef(), TextureRef(), // SSS textures
+      TextureRef(), // CoatWeightTexture
       Material::Properties::roughnessAnisotropy(),
       Material::Properties::emissiveIntensity(),
       Vector3(1, 1, 1), // AlbedoConstant - unused since the AlbedoOpacity texture must be always present for baking
@@ -577,7 +578,10 @@ namespace dxvk {
       0.f, // DiffuseRoughness: Lambert
       Vector3(1.f), // CoatColor
       1.5f, // CoatIor
-      0.f // CoatDarkening
+      0.f, // CoatDarkening
+      0, // CoatWeightTextureChannel
+      0.f, // CoatRoughnessRampMin: no ramp
+      0.f // CoatRoughnessRampMax
     ));
 
     m_hasInitializedMaterialDataThisFrame = true;

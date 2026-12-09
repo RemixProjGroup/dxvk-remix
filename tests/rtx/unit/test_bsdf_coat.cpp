@@ -28,6 +28,7 @@
 
 #include "../../test_utils.h"
 #include "../../../src/dxvk/rtx_render/rtx_materials.h"
+#include "../../../src/dxvk/shaders/rtx/utility/bsdf_coat_ramp.h"
 
 // The OpenPBR coat of the energy-conserving BSDF (documentation/EnergyConservingBsdf.md, "Coat"): its USD inputs and
 // the BSDF entry words that carry them.
@@ -132,6 +133,72 @@ namespace dxvk {
                     "coatData0 must start on a 32-bit boundary of the entry.");
     }
 
+    // The coat weight sources (documentation/EnergyConservingBsdf.md, "Coat weight sources"): their USD inputs do not
+    // change keys at their defaults, and B words 1, 8 and 9 with flags 2 and 3 carry them.
+    void testCoatWeightSources() {
+      require(isHashedOnlyWhenSet("CoatWeightTextureChannel") && isHashedOnlyWhenSet("CoatRoughnessRampMin") &&
+              isHashedOnlyWhenSet("CoatRoughnessRampMax"), "Every coat weight constant must be hashed only when set.");
+      OpaqueMaterialData material;
+      material.setAnisotropyConstant(material.getAnisotropyConstant());
+      const XXH64_hash_t base = material.getHash();
+      material.setCoatWeightTextureChannel(0);
+      material.setCoatRoughnessRampMin(0.f);
+      material.setCoatRoughnessRampMax(0.f);
+      require(material.getHash() == base, "Explicit defaults must not change a material's key.");
+      material.setCoatRoughnessRampMax(0.5f);
+      require(material.getHash() != base, "A ramp must change the key.");
+      material.setCoatRoughnessRampMax(0.f);
+      material.setCoatWeightTextureChannel(3);
+      require(material.getHash() != base, "A channel must change the key.");
+
+      // Nothing to do: no texture and an empty ramp set nothing, so no BSDF entry.
+      RtSubsurfaceMaterial none = makeEntry();
+      none.setCoatWeightSources(kSurfaceMaterialInvalidTextureIndex, 2, 0.5f, 0.5f);
+      require(!none.hasBsdfEntry() && !none.hasPerPixelCoatWeight(), "Without a texture or a ramp the coat weight is the material's.");
+
+      RtSubsurfaceMaterial textured = makeEntry();
+      textured.setCoatWeightSources(37, 2, 0.f, 0.f);
+      const auto& tw = textured.getBsdfWords();
+      require(tw[0] == SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE, "A texture sets only its flag.");
+      require(tw[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD] == 37 && tw[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD] == 2,
+              "Word 1 is the texture index, word 9 the channel.");
+      require(textured.hasPerPixelCoatWeight(), "A texture makes the coat weight per pixel.");
+      uint32_t reported = 0, count = 0;
+      textured.forEachTextureIndex([&](uint32_t index) {
+        if (index == 37) {
+          ++reported;
+        }
+        ++count;
+      });
+      require(reported == 1, "The entry that owns the BSDF entry reports the coat-weight texture once (retain and release).");
+      textured.bsdfEntry().forEachTextureIndex([&](uint32_t) { require(false, "The BSDF entry itself reports no texture."); });
+
+      RtSubsurfaceMaterial ramped = makeEntry();
+      ramped.setCoatWeightSources(kSurfaceMaterialInvalidTextureIndex, 0, 0.2f, 0.6f);
+      const auto& rw = ramped.getBsdfWords();
+      require(rw[0] == SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP, "A ramp sets only its flag.");
+      require(rw[SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD] == (51 | (153 << 8)), "Word 8: lower 0.2 (51), upper 0.6 (153).");
+      require(ramped.getHash() != textured.getHash(), "The entry cache must keep different sources apart.");
+
+      // The ramp: full weight below the lower bound, none above the upper, smooth between; off when lower >= upper.
+      require(bsdfCoatRoughnessRamp(0.1f, 0.2f, 0.6f) == 1.f, "Below the lower bound the coat keeps its weight.");
+      require(bsdfCoatRoughnessRamp(0.7f, 0.2f, 0.6f) == 0.f, "Above the upper bound the coat has no weight.");
+      require(std::abs(bsdfCoatRoughnessRamp(0.4f, 0.2f, 0.6f) - 0.5f) < 1e-5f, "Halfway the smoothstep is a half.");
+      require(bsdfCoatRoughnessRamp(0.9f, 0.5f, 0.5f) == 1.f && bsdfCoatRoughnessRamp(0.9f, 0.f, 0.f) == 1.f,
+              "An empty ramp leaves the weight alone.");
+      require(std::abs(bsdfCoatRoughnessRampFromWord(0.7f, rw[SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD])) < 1e-6f,
+              "The word decodes to the same ramp.");
+
+      static_assert((SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL &
+                     (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR |
+                      SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY |
+                      SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR)) == 0,
+                    "The coat weight source flags must be free.");
+      static_assert(SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD == 1 && SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD == 8 &&
+                    SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD == 9,
+                    "The shader reads word 1 as data[0].x >> 16 and words 8 and 9 as data[1].x.");
+    }
+
     // The layers flag survives the G-buffer and does not collide with the other interaction flags.
     void testInteractionFlag() {
       static_assert((OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK) ==
@@ -169,6 +236,7 @@ int main() {
   try {
     dxvk::testKeyNeutralDefaults();
     dxvk::testCoatWords();
+    dxvk::testCoatWeightSources();
     dxvk::testInteractionFlag();
     dxvk::testCoatTerms();
   } catch (const dxvk::DxvkError& error) {

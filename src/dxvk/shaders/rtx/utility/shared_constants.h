@@ -139,7 +139,7 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // See documentation/SurfaceMaterialExtension.md.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY (1 << 13)
 
-// Bits for word 0 of a BSDF entry. Bits 1 to 7 are reserved for the energy-conserving BSDF's inputs.
+// Bits for word 0 of a BSDF entry. Bits 1 and 4 to 7 are reserved for the energy-conserving BSDF's inputs.
 // The entry carries the OpenPBR coat inputs of a coated material (documentation/EnergyConservingBsdf.md, "Coat"):
 // words 2-3 (coatData0) are the coat weight and perceptual roughness (the same two bytes as the extension entry's
 // SubsurfaceMaterial::clearCoat) and the coat colour R and G, words 4-5 (coatData1) the coat colour B, the coat IOR
@@ -148,6 +148,18 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // it uses those defaults.
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT (1 << 0)
 #define SURFACE_MATERIAL_BSDF_ENTRY_COAT_WORD 2
+// The coat weight per pixel (documentation/EnergyConservingBsdf.md, "Coat weight sources"), for a coated material where the
+// energy-conserving BSDF shades it: with COAT_WEIGHT_TEXTURE the weight is multiplied by a channel of a texture (word 1,
+// the texture index; word 9, the channel 0-3 for R G B A), with COAT_ROUGHNESS_RAMP by a ramp over the base perceptual
+// roughness (word 8: lower bound in the low byte, upper in the high byte, unorm8; bsdf_coat_ramp.h). Either one makes
+// the G-buffer keep the pixel's coat weight in the layer images (PrimaryLayers / SecondaryLayers).
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE (1 << 2)
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP (1 << 3)
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL \
+  (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP)
+#define SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD 1
+#define SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD 8
+#define SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD 9
 // Bit 8 and words 16 to 25 are reserved for the layer list of the deferred layered materials.
 // The entry carries its opaque material's dielectric F0 in words 26 to 28, as f16 linear RGB
 // (remixapi_MaterialInfoDielectricSpecularEXT).

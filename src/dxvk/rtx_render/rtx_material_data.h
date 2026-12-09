@@ -59,7 +59,10 @@
   X(SubsurfaceThicknessTexture,              subsurface_thickness_texture,         TextureRef, void, void, {}) \
   X(SubsurfaceSingleScatteringAlbedoTexture, subsurface_single_scattering_texture, TextureRef, void, void, {}) \
   X(SubsurfaceRadiusTexture,                 subsurface_radius_texture,            TextureRef, void, void, {}) \
-  X(SecondaryTexture,                        secondary_texture,                    TextureRef, void, void, {})
+  X(SecondaryTexture,                        secondary_texture,                    TextureRef, void, void, {}) \
+  /* OpenPBR coat weight map: a channel of it (CoatWeightTextureChannel) multiplies the coat weight where the        */ \
+  /* energy-conserving BSDF shades the material. An empty texture adds nothing to the hash.                           */ \
+  X(CoatWeightTexture,                       clear_coat_weight_texture,            TextureRef, void, void, {})
 
 
 #define LIST_OPAQUE_MATERIAL_CONSTANTS(X) \
@@ -141,7 +144,14 @@
   /* give the same coat as dev's clear coat struct alone, not OpenPBR's (1.6, 1). The legacy coat ignores them.          */ \
   X(CoatColor,                        clear_coat_color,                       Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
   X(CoatIor,                          clear_coat_ior,                         float,          1.f,                        3.f,                        1.5f) \
-  X(CoatDarkening,                    clear_coat_darkening,                   float,          0.f,                        1.f,                        0.f)
+  X(CoatDarkening,                    clear_coat_darkening,                   float,          0.f,                        1.f,                        0.f) \
+  /* Coat weight sources (documentation/EnergyConservingBsdf.md, "Coat weight sources"), where the energy-conserving  */ \
+  /* BSDF shades a coated material: the channel (0-3, R G B A) of CoatWeightTexture, and a ramp over the base         */ \
+  /* perceptual roughness: the coat is full at and below the min, gone at and above the max, smooth in between.       */ \
+  /* min >= max (the default 0, 0) is no ramp. The legacy coat ignores them.                                           */ \
+  X(CoatWeightTextureChannel,         clear_coat_weight_texture_channel,      int,            0,                          3,                          0) \
+  X(CoatRoughnessRampMin,             clear_coat_roughness_ramp_min,          float,          0.f,                        1.f,                        0.f) \
+  X(CoatRoughnessRampMax,             clear_coat_roughness_ramp_max,          float,          0.f,                        1.f,                        0.f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -220,7 +230,8 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
          name == "DielectricSpecular" || name == "DielectricSpecularDirectOnly" ||
          name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength" ||
          name == "BsdfModel" || name == "SpecularWeight" || name == "SpecularColor" || name == "SpecularIor" ||
-         name == "DiffuseRoughness" || name == "CoatColor" || name == "CoatIor" || name == "CoatDarkening";
+         name == "DiffuseRoughness" || name == "CoatColor" || name == "CoatIor" || name == "CoatDarkening" ||
+         name == "CoatWeightTextureChannel" || name == "CoatRoughnessRampMin" || name == "CoatRoughnessRampMax";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \

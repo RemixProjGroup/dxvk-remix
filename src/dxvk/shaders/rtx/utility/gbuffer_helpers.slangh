@@ -128,6 +128,43 @@ void polymorphicSurfaceMaterialInteractionLoadLayers(
     polymorphicSurfaceMaterialInteraction.i32data2 = coat.coatData1;
   }
 }
+
+// True for a pixel whose coat weight varies per pixel (opaqueSurfaceMaterialCoatUsesLayerImage): its weight is in the
+// layer image, and a pass that binds the image replaces the material's weight with it
+// (polymorphicSurfaceMaterialInteractionApplyLayerTexel). Passes without the image use the material's weight.
+bool polymorphicSurfaceMaterialInteractionUsesLayerImage(
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, uint surfaceIndex)
+{
+  return polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque &&
+    (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+    opaqueSurfaceCoatUsesLayerImage(surfaceIndex);
+}
+
+// Replaces the coat weight and roughness of a G-buffer read with the pixel's, from its layer image texel (RG8).
+void polymorphicSurfaceMaterialInteractionApplyLayerTexel(
+  inout PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, vec2 layerTexel)
+{
+  polymorphicSurfaceMaterialInteraction.idata0 = opaqueCoatDataFromLayerTexel(polymorphicSurfaceMaterialInteraction.idata0, layerTexel);
+}
+
+// The layer image's texel for a surface about to be written to the G-buffer, and whether to write it: every pixel with
+// layers writes its coat weight and roughness, so a read that needs them finds them (a pixel without layers writes
+// nothing; no read reaches it). The images exist only once a material needs them; before that the writes go nowhere.
+bool polymorphicSurfaceMaterialInteractionGetLayerTexel(
+  PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteraction, out vec2 layerTexel)
+{
+  layerTexel = vec2(0.0f);
+
+  if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) != surfaceMaterialTypeOpaque ||
+      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) == 0)
+  {
+    return false;
+  }
+
+  layerTexel = opaqueCoatDataToLayerTexel(polymorphicSurfaceMaterialInteraction.idata0);
+
+  return true;
+}
 #endif
 
 PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadFromGBuffer(

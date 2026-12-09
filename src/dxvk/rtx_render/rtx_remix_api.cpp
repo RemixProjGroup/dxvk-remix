@@ -764,6 +764,7 @@ namespace {
           preloadTexture(preload.subsurfaceSingleScatteringAlbedoTexture),
           preloadTexture(preload.subsurfaceRadiusTexture),
           TextureRef(),
+          src.getCoatWeightTexture(),
           src.getAnisotropyConstant(),
           src.getEmissiveIntensity(),
           src.getAlbedoConstant(),
@@ -824,7 +825,10 @@ namespace {
           src.getDiffuseRoughness(),
           src.getCoatColor(),
           src.getCoatIor(),
-          src.getCoatDarkening()
+          src.getCoatDarkening(),
+          src.getCoatWeightTextureChannel(),
+          src.getCoatRoughnessRampMin(),
+          src.getCoatRoughnessRampMax()
         };
         if (src.getLayers().isSet()) {
           OpaqueMaterialLayers layers = src.getLayers();
@@ -969,6 +973,7 @@ namespace {
           {},
           {},
           {},
+          {}, // CoatWeightTexture
           extOpaque->anisotropy,
           info.emissiveIntensity,
           tovec3(extOpaque->albedoConstant),
@@ -1041,6 +1046,9 @@ namespace {
           Vector3{ 1.f, 1.f, 1.f }, // CoatColor
           1.5f, // CoatIor
           0.f, // CoatDarkening
+          0, // CoatWeightTextureChannel
+          0.f, // CoatRoughnessRampMin
+          0.f, // CoatRoughnessRampMax
         };
         const OpaqueMaterialLayers layers = toOpaqueMaterialLayers(
           pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info), pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info),

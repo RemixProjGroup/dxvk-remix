@@ -38,8 +38,10 @@ namespace dxvk {
   // hashed only when set (isHashedOnlyWhenSet), so existing keys are unchanged.
   // The dirty set (m_dirty, 16 bytes) is not hashed.
   // 968: the OpenPBR inputs BsdfModel, SpecularWeight, SpecularColor, SpecularIor and DiffuseRoughness, also hashed only
-  // when set. 984: the OpenPBR coat inputs CoatColor, CoatIor and CoatDarkening, the same.
-  [[maybe_unused]] CheckMaterialKeyFields<sizeof(OpaqueMaterialData), 984> kOpaqueKeyFields;
+  // when set. 984: the OpenPBR coat inputs CoatColor, CoatIor and CoatDarkening, the same. 1040: the coat weight sources
+  // CoatWeightTexture, CoatWeightTextureChannel, CoatRoughnessRampMin and CoatRoughnessRampMax, the same (an empty
+  // texture adds nothing to the hash).
+  [[maybe_unused]] CheckMaterialKeyFields<sizeof(OpaqueMaterialData), 1040> kOpaqueKeyFields;
   [[maybe_unused]] CheckMaterialKeyFields<sizeof(TranslucentMaterialData), 248> kTranslucentKeyFields;
   [[maybe_unused]] CheckMaterialKeyFields<sizeof(RayPortalMaterialData), 152> kPortalKeyFields;
 
