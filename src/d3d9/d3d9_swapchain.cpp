@@ -390,9 +390,12 @@ namespace dxvk {
 
     // Without the bridge client, the game's keyboard and mouse messages are held here while the menu is open.
     // The menu has read them above. Raw input still goes to DefWindowProc, which frees its data.
+    // Key and button releases reach the game, so a key held when the menu opened is not stuck down after it closes.
+    const bool releaseMessage = message == WM_KEYUP || message == WM_SYSKEYUP || message == WM_LBUTTONUP ||
+                                message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
     const bool inputMessage = (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
                               (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
-    if (windowData.proc && inputMessage && holdsNativeGameInput() && RtxOptions::blockInputToGameInUI() &&
+    if (windowData.proc && inputMessage && !releaseMessage && holdsNativeGameInput() && RtxOptions::blockInputToGameInUI() &&
         RtxOptions::showUI() != UIType::None) {
       return message == WM_INPUT
         ? CallCharsetFunction(DefWindowProcW, DefWindowProcA, unicode, window, message, wParam, lParam)
