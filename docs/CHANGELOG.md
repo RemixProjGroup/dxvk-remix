@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Docs: website and wiki
+A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
+- Options: none.
+- Docs: [contributing-docs.md](../wiki/contributing-docs.md)
+
 ### Dead "Highlight Legacy Materials" option removed
 The developer menu's "Highlight Legacy Materials (flash red)" checkbox wrote `rtx.useHighlightLegacyMode`, which nothing in the renderer read, so it had no effect. The option and the checkbox are gone.
 - Options: removed `rtx.useHighlightLegacyMode`. A stale value in a config file is ignored, and the next save of that file drops it.
