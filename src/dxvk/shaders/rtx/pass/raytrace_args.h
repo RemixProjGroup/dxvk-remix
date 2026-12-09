@@ -607,6 +607,10 @@ struct RaytraceArgs {
   // rtx.emissiveFollowsAlphaBlend: 1 makes a standard or reverse alpha-blended surface's emission follow its opacity.
   uint emissiveFollowsAlphaBlend;
 
+  // rtx.shadowRays.firstHitSubsurface: 1 = the diffusion-profile subsurface shadow rays end at the first confirmed
+  // opaque hit (visibility.slangh). Last in the struct, so the offsets of the other members do not move.
+  uint shadowRayFirstHitSubsurface;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Subsurface shadow rays can stop at the first hit (A/B switch)
+The three shadow rays of diffusion-profile subsurface scattering searched for the closest hit, although their callers read only occlusion and attenuation; with `rtx.shadowRays.firstHitSubsurface` they stop at the first confirmed opaque hit, which should give the same image for less GPU time on occluded rays. It is a switch for a timing and screenshot A/B, after which the losing behaviour is deleted. From vidrug's pull request "Subsurface shadow rays stop at the first opaque hit".
+- Options: added `rtx.shadowRays.firstHitSubsurface` (default off; dev menu Shadow / Visibility Rays, "Subsurface Shadow Rays Stop at First Hit"). Not set by the graphics presets: it trades no quality, and it is decided by the A/B.
+- Cost while off: kernels without the diffusion-profile path are unchanged; the Full direct kernels read one constant per subsurface shadow ray (+0.04 % SPIR-V, no second traversal).
+- Docs: [SubsurfaceShadowRays.md](../documentation/SubsurfaceShadowRays.md) (with the A/B procedure)
+
 ### Fix: decal prims of a D3D9 mesh replacement no longer share draw orders with the next decals
 A D3D9 object whose USD mesh replacement has several decal prims numbered them from the object's decal rank, one step per prim, but the frontend reserved only one rank, so the prims tied with the next decals of the frame; decal prims on an object whose own draw is not a decal took a creation order outside the frame's draw order. The scene now reports the replacement's decal instances to the frontend, which reserves one rank per decal prim in draw order. The replacement itself was already built whole (2026-12-04 entry); this makes its decals stack correctly against the game's.
 - Options: none.
