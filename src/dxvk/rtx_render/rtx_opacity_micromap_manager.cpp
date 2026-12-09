@@ -287,7 +287,9 @@ namespace dxvk {
     , m_ommGeneration(s_nextOmmGeneration++)
     , m_software(software) {
     if (m_software) {
-      Logger::info(str::format("[SoftOmm] software opacity micromaps: rtx.alphaBake.softwareOmm = ", RtxOptions::softwareOmm(),
+      const SoftOmmSettings settings = RtxOptions::getSoftwareOmmSettings();
+      Logger::info(str::format("[SoftOmm] software opacity micromaps: rtx.alphaBake.softwareOmm = ", settings.mode,
+        ", softwareOmmAuto ", softOmmAutoApplies(settings) ? "on (visibility rays and the G-buffer resolve skip)" : "off",
         ", VK_EXT_opacity_micromap ", RtxOptions::getIsOpacityMicromapSupported() ? "available (hardware micromaps unused)" : "unavailable",
         ", subdivision level ", OpacityMicromapOptions::Building::subdivisionLevel()));
     }
@@ -4164,6 +4166,8 @@ namespace dxvk {
         }
         line += str::format(" | ", kPassNames[p], ": ", describe(s));
       }
+      const SoftOmmSettings settings = RtxOptions::getSoftwareOmmSettings();
+
       // rtx.alphaBake.softwareOmmResolveSkip: resolve re-traces per frame by resolve pass.
       static const char* const kResolvePassNames[SOFT_OMM_RESOLVE_PASSES] = { "other", "gbuffer", "indirect" };
       // Each pass is tagged with whether the skip acts there (the indirect pass also needs softwareOmmResolveSkipIndirect).
@@ -4171,8 +4175,7 @@ namespace dxvk {
       for (uint32_t p = 0; p < SOFT_OMM_RESOLVE_PASSES; ++p) {
         const uint64_t* r = m_softCounterTotals + SOFT_OMM_COUNTER_SLOTS + p * SOFT_OMM_RESOLVE_COUNTER_KINDS;
         const double frames = double(m_softCounterWindowFrames);
-        const bool passOn = RtxOptions::softwareOmmResolveSkip() &&
-                            (p != SOFT_OMM_RESOLVE_PASS_INDIRECT || RtxOptions::softwareOmmResolveSkipIndirect());
+        const bool passOn = p != SOFT_OMM_RESOLVE_PASS_INDIRECT ? softOmmResolveSkipOn(settings) : softOmmResolveSkipIndirectOn(settings);
         resolveLine += str::format(" | ", kResolvePassNames[p], " (", passOn ? "on" : "off", "): transparent ",
           double(r[SOFT_OMM_RESOLVE_COUNTER_TRANSPARENT]) / frames,
           ", cull-non-opaque ", double(r[SOFT_OMM_RESOLVE_COUNTER_NON_OPAQUE]) / frames, ", cap ", double(r[SOFT_OMM_RESOLVE_COUNTER_CAP]) / frames);
@@ -4193,8 +4196,8 @@ namespace dxvk {
           ", cull-non-opaque skipped ", double(t[SOFT_OMM_TRAVERSAL_COUNTER_CULLED]) / frames);
       }
       Logger::info(str::format("[SoftOmm] counters frames ", m_softCounterWindowStart, "-", frame, " (", m_softCounterWindowFrames,
-        " counted, visibility consumer ", RtxOptions::softwareOmmVisibility() ? "on" : "off", "): all passes: ", describe(sum), line,
-        " || resolve skips per frame (", RtxOptions::softwareOmmResolveSkip() ? "on" : "off", ")", resolveLine,
+        " counted, visibility consumer ", softOmmVisibilityOn(settings) ? "on" : "off", "): all passes: ", describe(sum), line,
+        " || resolve skips per frame (", softOmmResolveSkipOn(settings) ? "on" : "off", ")", resolveLine,
         " || traversal candidates per frame (mask ", RtxOptions::softwareOmmTraversal(), ")", traversalLine));
       std::fill(std::begin(m_softCounterTotals), std::end(m_softCounterTotals), 0ull);
       m_softCounterWindowStart = frame;

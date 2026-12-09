@@ -47,6 +47,7 @@
 #include "rtx_option_manager.h"
 #include "rtx_hashing.h"
 #include "rtx_mod_manager.h"
+#include "rtx_software_omm.h"
 
 enum _NV_GPU_ARCHITECTURE_ID;
 typedef enum _NV_GPU_ARCHITECTURE_ID NV_GPU_ARCHITECTURE_ID;
@@ -1484,6 +1485,13 @@ namespace dxvk {
                     "rtx.opacityMicromap.enable. They have no effect until a consumer option such as "
                     "rtx.alphaBake.softwareOmmVisibility is on. [SoftOmm] log lines report them every 300 frames.",
                     args.minValue = 0, args.maxValue = 2);
+    RTX_OPTION("rtx.alphaBake", bool, softwareOmmAuto, false,
+               "On GPUs without VK_EXT_opacity_micromap, turns on software opacity micromaps together with the "
+               "consumers that reproduce the hardware micromap image: visibility rays "
+               "(rtx.alphaBake.softwareOmmVisibility) and the primary and PSR resolve skip "
+               "(rtx.alphaBake.softwareOmmResolveSkip). Does nothing on GPUs with the extension, unless "
+               "rtx.alphaBake.softwareOmmSimulateNoExtension is on. Needs rtx.opacityMicromap.enable. The other "
+               "software micromap options still add to it.");
     RTX_OPTION("rtx.alphaBake", bool, softwareOmmSimulateNoExtension, false,
                "Testing: treats VK_EXT_opacity_micromap as unsupported, as on a GPU without the extension. With "
                "rtx.alphaBake.softwareOmm = 1, software micromaps then take over. Takes effect after a restart.");
@@ -2139,13 +2147,20 @@ namespace dxvk {
     // Hardware opacity micromaps (built, bound to BLASes, micromap pipeline flags). False while software micromaps
     // replace them (rtx.alphaBake.softwareOmm).
     static bool getEnableOpacityMicromap() { return s_instance->opacityMicromap.enable() && s_instance->opacityMicromap.isSupported && !getEnableSoftwareOmm(); }
-    // Whether rtx.alphaBake.softwareOmm is in effect (1: the extension is missing, 2: forced).
-    static bool getEnableSoftwareOmm() {
-      if (!s_instance->opacityMicromap.enable()) {
-        return false;
-      }
-      const int mode = softwareOmm();
-      return mode == 2 || (mode == 1 && !s_instance->opacityMicromap.isSupported);
+    // Whether software micromaps are in effect (rtx.alphaBake.softwareOmm, rtx.alphaBake.softwareOmmAuto).
+    static bool getEnableSoftwareOmm() { return softOmmActive(getSoftwareOmmSettings()); }
+    static SoftOmmSettings getSoftwareOmmSettings() {
+      SoftOmmSettings settings;
+      settings.opacityMicromapEnabled = s_instance->opacityMicromap.enable();
+      settings.extensionSupported = s_instance->opacityMicromap.isSupported;
+      settings.mode = softwareOmm();
+      settings.autoEnable = softwareOmmAuto();
+      settings.visibility = softwareOmmVisibility();
+      settings.counters = softwareOmmCounters();
+      settings.resolveSkip = softwareOmmResolveSkip();
+      settings.resolveSkipIndirect = softwareOmmResolveSkipIndirect();
+      settings.traversal = softwareOmmTraversal();
+      return settings;
     }
 
     static bool getEnableAnyReplacements() { return enableReplacementAssets() && (enableReplacementLights() || enableReplacementMeshes() || enableReplacementMaterials()); }

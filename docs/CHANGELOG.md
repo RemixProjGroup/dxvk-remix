@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-08
 
+### Software OMM: one switch for GPUs without VK_EXT_opacity_micromap
+`rtx.alphaBake.softwareOmmAuto` turns on software opacity micromaps on GPUs without the extension (AMD, Intel) together with the two consumers that reproduce the hardware micromap image and measured neutral on NVIDIA: visibility rays and the primary/PSR resolve skip. It does nothing on GPUs with the extension, so NVIDIA renders as before. The Opacity Micromap menu section is now shown without the extension too, with the switch in it. The gating rules moved into `rtx_software_omm.h` with a unit test (`test_software_omm`). No shader changes.
+- Options: added `rtx.alphaBake.softwareOmmAuto` (default off; preset-independent, since it only acts without the extension and trades no quality).
+- Measured: not on AMD/Intel yet. On NVIDIA the same consumer set under `softwareOmm=2` was scene A +0.08 ms against plain alpha testing (in-run A/B).
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md#gpus-without-vk_ext_opacity_micromap)
+
 ### Path Tracing: Performance: denoiser history options and the SHARC deposit limit bias
 Performance mode on the NRD path trails moving shadows and lighting changes, settles too dark where bounce light is rare, and accumulates slowly after disocclusions. Three opt-in options tune the primary NRD instances in performance mode for an in-game A/B, and the SHARC option descriptions now state that the deposit limit pins cells whose bright samples are rarer than one in `maxDepositRatio` deposits near that share of the ceiling, which darkens rooms lit only through a gap. Defaults are unchanged and no shader changed.
 - Options: added `rtx.ptPerformance.denoiserHistoryMs` (0, off), `rtx.ptPerformance.denoiserMinHistoryFrames` (8, applies only with the history cap), `rtx.ptPerformance.denoiserFastHistoryClampSigma` (0, off), `rtx.ptPerformance.denoiserSkipAntiFirefly` (off). Preset-independent until the A/B picks values. Descriptions of `rtx.sharc.maxDepositRatio` and `rtx.sharc.minSampleCount` corrected.

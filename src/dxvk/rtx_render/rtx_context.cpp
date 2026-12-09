@@ -1684,16 +1684,9 @@ namespace dxvk {
     constants.coreMaterialTable = getSceneManager().getCoreMaterialTableIndex();
     constants.coreMaterialExtTable = getSceneManager().getCoreMaterialExtTableIndex();
     constants.legacySurfaceTable = getSceneManager().getLegacySurfaceTableIndex();
-    // rtx.alphaBake.softwareOmm consumers. The table is passed only while a consumer is on.
+    // Software micromap consumers (rtx_software_omm.h). The table is passed only while a consumer is on.
     {
-      const uint32_t softOmmFlags = (RtxOptions::softwareOmmVisibility() ? SOFT_OMM_FLAG_VISIBILITY : 0u) |
-                                    (RtxOptions::softwareOmmCounters() ? SOFT_OMM_FLAG_COUNTERS : 0u) |
-                                    (RtxOptions::softwareOmmResolveSkip() ? SOFT_OMM_FLAG_RESOLVE_SKIP : 0u) |
-                                    // The indirect resolve loops skip only on top of the master switch.
-                                    (RtxOptions::softwareOmmResolveSkip() && RtxOptions::softwareOmmResolveSkipIndirect()
-                                       ? SOFT_OMM_FLAG_RESOLVE_SKIP_INDIRECT : 0u) |
-                                    // rtx.alphaBake.softwareOmmTraversal: one bit per ray query resolve pass.
-                                    ((RtxOptions::softwareOmmTraversal() << SOFT_OMM_FLAG_TRAVERSAL_SHIFT) & SOFT_OMM_FLAG_TRAVERSAL_MASK);
+      const uint32_t softOmmFlags = dxvk::softOmmFlags(RtxOptions::getSoftwareOmmSettings());
       constants.surfaceSoftOmmTable = softOmmFlags != 0 ? getSceneManager().getSoftwareOmmTableIndex() : UINT32_MAX;
       constants.softOmmFlags = constants.surfaceSoftOmmTable != UINT32_MAX ? softOmmFlags : 0u;
     }

@@ -4823,12 +4823,22 @@ namespace dxvk {
         ImGui::Unindent();
       }
 
-      if (RtxOptions::getIsOpacityMicromapSupported() && 
-          RemixGui::CollapsingHeader("Opacity Micromap", collapsingHeaderClosedFlags)) {
+      // Shown without VK_EXT_opacity_micromap too, where software micromaps can stand in.
+      if (RemixGui::CollapsingHeader("Opacity Micromap", collapsingHeaderClosedFlags)) {
         ImGui::Indent();
 
         RemixGui::Checkbox("Enable Opacity Micromap", &RtxOptions::OpacityMicromap::enableObject());
-        
+        RemixGui::Checkbox("Software Micromaps Without the Extension", &RtxOptions::softwareOmmAutoObject());
+        RemixGui::SetTooltipToLastWidgetOnHover(
+          "rtx.alphaBake.softwareOmmAuto. On GPUs without VK_EXT_opacity_micromap, bakes the micromaps into shader-readable\n"
+          "stores and turns on the software micromaps in visibility rays and the primary / PSR resolve loops.\n"
+          "Does nothing on GPUs with the extension. More software micromap options are under Opacity Micromap Diagnostics.");
+        if (!RtxOptions::getIsOpacityMicromapSupported()) {
+          ImGui::TextWrapped(RtxOptions::getEnableSoftwareOmm()
+            ? "VK_EXT_opacity_micromap is unavailable. Software micromaps are in use."
+            : "VK_EXT_opacity_micromap is unavailable. No micromaps are in use.");
+        }
+
         if (common->getOpacityMicromapManager()) {
           common->getOpacityMicromapManager()->showImguiSettings();
         }

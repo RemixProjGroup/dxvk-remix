@@ -235,4 +235,9 @@ exe = executable('test_gbuffer_variant_coverage',  files('test_gbuffer_variant_c
 test('test_gbuffer_variant_coverage', exe, env: test_env)
 tests += exe
 
+# The software opacity micromap gating rules (self-contained, no runtime link).
+exe = executable('test_software_omm',  files('test_software_omm.cpp'), include_directories : test_include_path, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_software_omm', exe, env: test_env)
+tests += exe
+
 alias_target('unit_tests', tests)
