@@ -34,6 +34,7 @@ X("rtx.rayPortalCameraInBetweenPortalsCorrectionThreshold", "Read once, when the
 X("rtx.numGeometryProcessingThreads", "Read once, when the geometry worker threads are started.")
 X("rtx.enableInputQueuePing", "Read once, when the swap chain is created.")
 X("rtx.useNewGuiInputMethod", "Read once, when the menu overlay is created.")
+X("rtx.holdGameInputInNativeHosts", "Read once, when the input hooks and the menu overlay are set up.")
 X("rtx.apiRecord.enable", "Read once, when the API host registers its device.")
 X("rtx.displacement.coneMap.cacheMaxMB", "Read once, when the cone map cache is trimmed at start-up.")
 
