@@ -639,7 +639,10 @@ namespace dxvk {
       const DxsoCtab::Constant* pCombined = findCtabMatrix(ctab, WorldSpaceCapture::worldToProjectionConstant());
       const DxsoCtab::Constant* pView = findCtabMatrix(ctab, WorldSpaceCapture::worldToViewConstant());
       const DxsoCtab::Constant* pProjection = findCtabMatrix(ctab, WorldSpaceCapture::viewToProjectionConstant());
-      if (pCombined != nullptr && !pCombined->traced && shaderCameraCombinedCandidate(loadConstantMatrix(constants, *pCombined))) {
+      // A combined constant in a shader without the view constant can hold an object times the camera. Its draws set the
+      // reference when they resolve the frame camera (resolveWorldSpaceCapture).
+      if (pCombined != nullptr && !pCombined->traced && pView != nullptr &&
+          shaderCameraCombinedCandidate(loadConstantMatrix(constants, *pCombined))) {
         m_autoCameraReference = loadConstantMatrix(constants, *pCombined);
         m_hasAutoCameraReference = true;
       } else if (pView != nullptr && pProjection != nullptr) {
@@ -938,14 +941,17 @@ namespace dxvk {
       observeAutoCamera(ctab);
     }
 
-    // A register can carry the shared camera on some draws and an object times that camera on others.
+    // A combined constant can carry the shared camera on some draws and an object times that camera on others: a traced
+    // register, or a discovered combined constant in a shader without a world-to-view constant. Each draw's constant is
+    // divided by the frame's camera, so the replay writes world positions and every draw shares one camera.
+    // See documentation/WorldSpaceShaderCapture.md, "Per-object combined matrices".
     const DxsoCtab::Constant* pRegisterCombined = findCtabMatrix(ctab, WorldSpaceCapture::worldToProjectionConstant());
-    const bool registerCombined = WorldSpaceCapture::autoDetect() && pRegisterCombined != nullptr && pRegisterCombined->traced;
+    const bool registerCombined = WorldSpaceCapture::autoDetect() && pRegisterCombined != nullptr &&
+      (pRegisterCombined->traced || findCtabMatrix(ctab, WorldSpaceCapture::worldToViewConstant()) == nullptr);
     std::optional<WorldSpaceFrameCamera> registerCamera;
+    // The projection a combined-register draw is unprojected with, when it is not the frame camera's, as a weapon's.
+    std::optional<Matrix4> registerOwnProjection;
     if (registerCombined) {
-      if (!m_worldSpaceHasMainCamera) {
-        return false;
-      }
       const Matrix4 combined = loadConstantMatrix(constants, *pRegisterCombined);
       if (!shaderMatrixHasPerspective(combined)) {
         return false;
@@ -954,9 +960,14 @@ namespace dxvk {
       const XXH64_hash_t source = XXH3_64bits(sourceParts, sizeof(sourceParts));
       WorldSpaceFrameCamera candidate;
       const auto& rs = d3d9State().renderStates;
-      const bool validCamera = splitShaderCamera(combined, candidate.worldToView, candidate.viewToProjection) &&
+      const bool splits = splitShaderCamera(combined, candidate.worldToView, candidate.viewToProjection);
+      const bool validCamera = splits && m_worldSpaceHasMainCamera &&
         similarShaderProjection(candidate.viewToProjection, m_worldSpaceMainCamera.viewToProjection);
-      if (validCamera) {
+      if (splits && !validCamera && m_worldSpaceHasMainCamera) {
+        registerOwnProjection = candidate.viewToProjection;
+      }
+      // Without a main camera yet, the votes of the frame choose one when it ends.
+      if (splits && (validCamera || !m_worldSpaceHasMainCamera)) {
         const Matrix4 parts[2] = { candidate.worldToView, candidate.viewToProjection };
         const XXH64_hash_t key = XXH3_64bits(parts, sizeof(parts));
         if (rs[D3DRS_ZENABLE] && rs[D3DRS_ZWRITEENABLE] && !rs[D3DRS_ALPHABLENDENABLE]) {
@@ -969,11 +980,15 @@ namespace dxvk {
           entry->second = 0;
         }
       }
+      if (!m_worldSpaceHasMainCamera) {
+        return false;
+      }
       if (!m_worldSpaceFrameCamera.committed) {
         const bool selected = m_worldSpaceFrameCamera.resolve(validCamera ? &candidate : nullptr, m_worldSpaceMainCamera,
                                                             m_worldSpaceMainCameraSources.count(source) != 0);
         if (selected) {
           m_autoCameraReference = combined;
+          m_hasAutoCameraReference = true;
         } else if (!m_worldSpaceFrameCamera.current) {
           m_autoCameraReference = m_worldSpaceFrameCamera.camera.viewToProjection * m_worldSpaceFrameCamera.camera.worldToView;
         }
@@ -992,9 +1007,23 @@ namespace dxvk {
     // that are already in view space: an object-to-view matrix, or bones the engine moved into view space, came first.
     // Identity for its projection would leave the replay in view space, which follows the camera, so the projection is
     // replaced with the main camera's view-to-world matrix instead and the replay writes world positions.
+    // An affine camera constant in a shader without the world-to-view constant, such as an object-to-view matrix or a
+    // second copy of the view, is replaced with the frame camera's view-to-world times its value: the object-to-world
+    // matrix, or identity for the view itself. Projections are told apart by value, since discovery can name the camera
+    // with the combined constant alone.
     std::optional<WorldSpaceFrameCamera> viewSpaceCamera;
-    const bool projectionOnlyShader = !registerCombined && pMainCamera != nullptr &&
-      findCtabMatrix(ctab, WorldSpaceCapture::worldToViewConstant()) == nullptr &&
+    const bool shaderHasView = findCtabMatrix(ctab, WorldSpaceCapture::worldToViewConstant()) != nullptr;
+    const auto isAffineCameraConstant = [&](const std::string& name) {
+      const DxsoCtab::Constant* pConstant = findCtabMatrix(ctab, name);
+      if (pConstant == nullptr || pConstant->traced || name == WorldSpaceCapture::worldToProjectionConstant()) {
+        return false;
+      }
+      const Matrix4 value = loadConstantMatrix(constants, *pConstant);
+      return !shaderMatrixHasPerspective(value) && isAffineTransform(value);
+    };
+    const bool hasAffineCameraConstant = !shaderHasView &&
+      std::any_of(m_worldSpaceNames.camera.begin(), m_worldSpaceNames.camera.end(), isAffineCameraConstant);
+    const bool projectionOnlyShader = !registerCombined && pMainCamera != nullptr && !shaderHasView && !hasAffineCameraConstant &&
       findCtabMatrix(ctab, WorldSpaceCapture::worldToProjectionConstant()) == nullptr &&
       std::none_of(m_worldSpaceNames.objectToView.begin(), m_worldSpaceNames.objectToView.end(),
                    [&](const std::string& name) { return findCtabMatrix(ctab, name) != nullptr; });
@@ -1008,11 +1037,15 @@ namespace dxvk {
         if (!shaderMatrixHasPerspective(combined)) {
           continue;
         }
-        Matrix4 residual = shaderObjectToWorld(combined, registerCamera->worldToView, registerCamera->viewToProjection,
-                                              m_worldSpaceFrameCamera.current ? &m_autoCameraReference : nullptr);
+        // A draw with a projection of its own, as a weapon drawn with another near plane, is unprojected with it.
+        Matrix4 residual = registerOwnProjection.has_value()
+          ? shaderObjectToWorld(combined, registerCamera->worldToView, *registerOwnProjection, nullptr)
+          : shaderObjectToWorld(combined, registerCamera->worldToView, registerCamera->viewToProjection,
+                                m_worldSpaceFrameCamera.current ? &m_autoCameraReference : nullptr);
         if (!isAffineTransform(residual)) {
           ++m_autoCameraRejected;
-          continue;
+          m_worldSpaceDraw.patches.clear();
+          return false;
         }
         m_worldSpaceDraw.placement = isIdentityTransform(residual) ? Matrix4() : snapTransform(residual);
         for (uint32_t row = 0; row < pConstant->registerCount; ++row) {
@@ -1091,11 +1124,17 @@ namespace dxvk {
       }
       Matrix4 residual;
       const bool isView = name == WorldSpaceCapture::worldToViewConstant();
-      const bool isProjection = name == WorldSpaceCapture::viewToProjectionConstant();
-      if (isProjection && projectionOnlyShader && pConstant->registerCount == 4 &&
-          isPerspectiveProjection(loadConstantMatrix(constants, *pConstant))) {
+      const Matrix4 value = loadConstantMatrix(constants, *pConstant);
+      const bool isProjection = name == WorldSpaceCapture::viewToProjectionConstant() || isPerspectiveProjection(value);
+      if (isProjection && projectionOnlyShader && pConstant->registerCount == 4 && isPerspectiveProjection(value)) {
         residual = inverseAffine(pMainCamera->worldToView);
         viewSpaceCamera = *pMainCamera;
+      } else if (pMainCamera != nullptr && hasAffineCameraConstant && isAffineCameraConstant(name)) {
+        residual = inverseAffine(pMainCamera->worldToView) * value;
+        viewSpaceCamera = *pMainCamera;
+        if (!registerCombined) {
+          m_worldSpaceDraw.placement = isIdentityTransform(residual) ? Matrix4() : snapTransform(residual);
+        }
       }
       if (WorldSpaceCapture::cameraResiduals() && pMainCamera != nullptr && !isProjection && pConstant->registerCount == 4 &&
           pConstant->registerIndex + pConstant->registerCount <= caps::MaxFloatConstantsVS) {
@@ -1240,11 +1279,18 @@ namespace dxvk {
       splitShaderCamera(loadConstantMatrix(constants, *pWorldToProjection), splitView, splitProjection);
     const bool hasNamedCamera = !registerCombined && (splitCamera ||
       (pWorldToView != nullptr && (pViewToProjection != nullptr || pWorldToProjection != nullptr)));
-    const bool hasCamera = hasNamedCamera || sharedCamera.has_value() || tracedSlotCamera.has_value() || viewSpaceCamera.has_value();
+    // A draw whose camera constants all became identity writes world positions and is drawn with the frame camera, not
+    // with the camera of whichever draw came before it.
+    const bool frameCameraOnly = !hasNamedCamera && !sharedCamera.has_value() && !tracedSlotCamera.has_value() &&
+      !viewSpaceCamera.has_value() && !m_worldSpaceDraw.patches.empty() && pMainCamera != nullptr;
+    const bool hasCamera = hasNamedCamera || sharedCamera.has_value() || tracedSlotCamera.has_value() || viewSpaceCamera.has_value() ||
+      frameCameraOnly;
     if (hasCamera) {
       if (!hasNamedCamera) {
         const WorldSpaceFrameCamera& drawCamera = tracedSlotCamera.has_value() ? *tracedSlotCamera
-          : viewSpaceCamera.has_value() ? *viewSpaceCamera : *sharedCamera;
+          : viewSpaceCamera.has_value() ? *viewSpaceCamera
+          : sharedCamera.has_value() ? *sharedCamera
+          : *pMainCamera;
         m_worldSpaceWorldToView = drawCamera.worldToView;
         m_worldSpaceViewToProjection = drawCamera.viewToProjection;
       } else if (splitCamera) {
@@ -1315,7 +1361,7 @@ namespace dxvk {
 
     WorldSpaceShaderDraws& shaderDraws = m_worldSpaceShaderDraws[pShader->GetBytecodeHash()];
     ++shaderDraws.draws;
-    if ((m_worldSpaceDraw.patches.empty() && !unproject) || !m_worldSpaceHasCamera) {
+    if (m_worldSpaceDraw.patches.empty() ? !unproject : !hasCamera) {
       m_worldSpaceDraw.patches.clear();
       return false;
     }
@@ -1408,10 +1454,10 @@ namespace dxvk {
     }
     // A view-space draw placed with the previous frame's camera while the camera moves waits for this frame's camera,
     // which corrects its positions. A still camera needs no correction, so those draws keep their identity across frames.
-    const bool viewSpaceNeedsCurrentCamera = viewSpaceCamera.has_value() && !m_worldSpaceFrameCamera.current &&
-      m_worldSpaceHasPreviousMainCamera &&
+    const bool cameraMoving = m_worldSpaceHasPreviousMainCamera &&
       !isNearMatrix(m_worldSpaceMainCamera.worldToView, m_worldSpacePreviousMainCamera.worldToView);
-    m_worldSpaceDraw.deferSubmission = (registerCombined || viewSpaceNeedsCurrentCamera) && !m_worldSpaceFrameCamera.current;
+    const bool needsCurrentCamera = registerCombined || (viewSpaceCamera.has_value() && cameraMoving);
+    m_worldSpaceDraw.deferSubmission = needsCurrentCamera && !m_worldSpaceFrameCamera.current;
     m_worldSpaceDraw.reference.worldToView = transformData.worldToView;
     m_worldSpaceDraw.reference.viewToProjection = transformData.viewToProjection;
     return true;
@@ -1599,6 +1645,10 @@ namespace dxvk {
     m_worldSpacePreviousMainCamera = m_worldSpaceMainCamera;
     m_worldSpaceHasPreviousMainCamera = m_worldSpaceHasMainCamera;
     m_worldSpaceMainCamera = pNearest != nullptr ? *pNearest : *pMain;
+    // The vote the main camera came from. Its sources are the draws that place geometry stored in world space, whatever
+    // projection the main camera takes below.
+    const Matrix4 votedParts[2] = { m_worldSpaceMainCamera.worldToView, m_worldSpaceMainCamera.viewToProjection };
+    XXH64_hash_t mainKey = XXH3_64bits(votedParts, sizeof(votedParts));
     if (WorldSpaceCapture::autoDetect()) {
       if (const Matrix4* projection = m_sceneProjection.sceneProjection()) {
         const ShaderCameraPose* supportedView = nullptr;
@@ -1606,6 +1656,7 @@ namespace dxvk {
           if (m_sceneProjection.supportsView(camera.worldToView) &&
               (supportedView == nullptr || camera.draws > supportedView->draws)) {
             supportedView = &camera;
+            mainKey = key;
           }
         }
         if (supportedView != nullptr) {
@@ -1644,8 +1695,6 @@ namespace dxvk {
         }
       }
     }
-    const Matrix4 mainParts[2] = { m_worldSpaceMainCamera.worldToView, m_worldSpaceMainCamera.viewToProjection };
-    const XXH64_hash_t mainKey = XXH3_64bits(mainParts, sizeof(mainParts));
     m_worldSpaceMainCameraSources.clear();
     for (const auto& [source, camera] : m_worldSpaceCameraSources) {
       if (camera == mainKey) {
