@@ -190,7 +190,8 @@ The game's light level can also set the exposure:
 | :-- | :-- |
 | `__sky.exposureBias` | `"<stops>"`: an exposure bias on top of `rtx.tonemap.exposureBias` while `rtx.weather.gameSky` is on, clamped to +-8. Auto exposure meters every weather to about the same brightness, while a game's own image is darker under an overcast sky than in sunshine; the game reports by how much, for example log2 of its light over a clear day's. |
 
-The mapping from a game's quantities to NUMOS settings is the integration's.
+The mapping from a game's quantities to NUMOS settings is the integration's. Fog that is a color rather than a
+lit medium maps onto `fogTint` (the fog's albedo per channel), so NUMOS still lights it by the sun and sky.
 
 ## Lightning from the game: `__sky.*`
 
