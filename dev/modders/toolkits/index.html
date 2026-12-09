@@ -1255,6 +1255,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1346,6 +1350,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -4340,7 +4400,12 @@ API, so many Remix Plus material features show in the viewport.</p>
 <tr>
 <td style="text-align: left;">Clear coat and pearlescent (<code>clear_coat_*</code>, <code>pearlescent_*</code>)</td>
 <td style="text-align: left;">Yes</td>
-<td style="text-align: left;">No: the viewport shows them, but the runtime does not read them from a mod (see <a href="../materials/#clear-coat-pearlescent-and-detail-layers-remix-api-only">Materials</a>)</td>
+<td style="text-align: left;">Yes (see <a href="../materials/#clear-coat-and-pearlescent-tint">Materials</a>)</td>
+</tr>
+<tr>
+<td style="text-align: left;">Energy-conserving BSDF inputs (<code>bsdf_model</code>, <code>specular_*</code>, <code>base_diffuse_roughness</code>, <code>fuzz_*</code>, <code>thin_film_ior</code>, the newer <code>clear_coat_*</code> inputs)</td>
+<td style="text-align: left;">Not checked</td>
+<td style="text-align: left;">Yes, while <code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> is not Legacy (see <a href="../materials/#energy-conserving-bsdf-and-openpbr-inputs">Materials</a>)</td>
 </tr>
 <tr>
 <td style="text-align: left;">Sky-lit particle (<code>sky_lit_particle</code>)</td>

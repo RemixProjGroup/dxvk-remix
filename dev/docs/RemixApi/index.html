@@ -1170,6 +1170,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1258,6 +1262,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -3052,6 +3112,17 @@
     <span class="md-ellipsis">
       
         Specular occlusion (1.11)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openpbr-material-parameters-112" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenPBR material parameters (1.12)
       
     </span>
   </a>
@@ -5213,6 +5284,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#openpbr-material-parameters-112" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenPBR material parameters (1.12)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -6578,6 +6660,79 @@ hold).</p>
   material, not only those with the struct.</li>
 </ul>
 </li>
+</ul>
+<h3 id="openpbr-material-parameters-112">OpenPBR material parameters (1.12)<a class="headerlink" href="#openpbr-material-parameters-112" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="cp">#define REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF 1u</span>
+<span class="cp">#define REMIXAPI_OPEN_PBR_FLAG_SPECULAR     2u</span>
+<span class="cp">#define REMIXAPI_OPEN_PBR_FLAG_COAT         4u</span>
+<span class="cp">#define REMIXAPI_OPEN_PBR_FLAG_FUZZ         8u</span>
+
+<span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">remixapi_MaterialInfoOpenPbrEXT</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">remixapi_StructType</span><span class="w"> </span><span class="n">sType</span><span class="p">;</span><span class="w">   </span><span class="c1">// REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT</span>
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w">               </span><span class="n">pNext</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">bodySize</span><span class="p">;</span><span class="w"> </span><span class="c1">// 104</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">revision</span><span class="p">;</span><span class="w"> </span><span class="c1">// 1</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">flags</span><span class="p">;</span><span class="w">    </span><span class="c1">// REMIXAPI_OPEN_PBR_FLAG_*</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">diffuseRoughness</span><span class="p">;</span><span class="w">          </span><span class="c1">// [0, 1]; 0 = Lambert</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">specularWeight</span><span class="p">;</span><span class="w">            </span><span class="c1">// FLAG_SPECULAR; [0, 1]</span>
+<span class="w">  </span><span class="n">remixapi_Float3D</span><span class="w">    </span><span class="n">specularColor</span><span class="p">;</span><span class="w">             </span><span class="c1">// FLAG_SPECULAR; linear RGB</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">specularIor</span><span class="p">;</span><span class="w">               </span><span class="c1">// FLAG_SPECULAR; [1, 3]</span>
+<span class="w">  </span><span class="n">remixapi_Float3D</span><span class="w">    </span><span class="n">coatColor</span><span class="p">;</span><span class="w">                 </span><span class="c1">// FLAG_COAT; linear RGB</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">coatIor</span><span class="p">;</span><span class="w">                   </span><span class="c1">// FLAG_COAT; [1, 3], 0 = 1.5</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">coatDarkening</span><span class="p">;</span><span class="w">             </span><span class="c1">// FLAG_COAT; [0, 1]</span>
+<span class="w">  </span><span class="kt">uint64_t</span><span class="w">            </span><span class="n">coatWeightTexture</span><span class="p">;</span><span class="w">         </span><span class="c1">// FLAG_COAT; API texture hash, 0 = none</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">coatWeightTextureChannel</span><span class="p">;</span><span class="w">  </span><span class="c1">// FLAG_COAT; 0 R, 1 G, 2 B, 3 A</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">coatRoughnessRampMin</span><span class="p">;</span><span class="w">      </span><span class="c1">// FLAG_COAT; [0, 1]</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">coatRoughnessRampMax</span><span class="p">;</span><span class="w">      </span><span class="c1">// FLAG_COAT; [0, 1]; min &gt;= max: no ramp</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">fuzzWeight</span><span class="p">;</span><span class="w">                </span><span class="c1">// FLAG_FUZZ; [0, 1]</span>
+<span class="w">  </span><span class="n">remixapi_Float3D</span><span class="w">    </span><span class="n">fuzzColor</span><span class="p">;</span><span class="w">                 </span><span class="c1">// FLAG_FUZZ; linear RGB</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">fuzzRoughness</span><span class="p">;</span><span class="w">             </span><span class="c1">// FLAG_FUZZ; [0, 1]</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">thinFilmIor</span><span class="p">;</span><span class="w">               </span><span class="c1">// [1, 3], 0 = 1.5</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">reserved</span><span class="p">;</span><span class="w">                  </span><span class="c1">// 0</span>
+<span class="p">}</span><span class="w"> </span><span class="n">remixapi_MaterialInfoOpenPbrEXT</span><span class="p">;</span>
+</code></pre></div>
+<ul>
+<li>Chained to an opaque material (<code>remixapi_MaterialInfoOpaqueEXT</code>). The OpenPBR
+  Surface inputs of the energy-conserving BSDF
+  (<code>rtx.opaqueMaterial.energyConservingBsdf.mode</code>,
+  <code>documentation/EnergyConservingBsdf.md</code>). They are the same inputs as the USD
+  inputs of <code>AperturePBR_Opacity</code> (<code>bsdf_model</code>, <code>specular_*</code>,
+  <code>base_diffuse_roughness</code>, <code>clear_coat_color</code>, <code>clear_coat_ior</code>,
+  <code>clear_coat_darkening</code>, <code>clear_coat_weight_texture*</code>,
+  <code>clear_coat_roughness_ramp_*</code>, <code>fuzz_*</code>, <code>thin_film_ior</code>).</li>
+<li><code>REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF</code> opts the material in: with the mode
+  "Opt-in materials only" it is shaded by the energy-conserving BSDF, and
+  materials without the flag stay legacy. The other fields apply only where
+  that BSDF shades the material (an opted-in material, or any opaque material
+  with the mode "All opaque materials"). The legacy BSDF ignores the struct.</li>
+<li>A field group is read only when its flag is set, otherwise the defaults
+  apply (specular 1, white, 1.5; coat white, 1.5, 0, no texture, no ramp; fuzz
+  0, white, 0.5). <code>diffuseRoughness</code> and <code>thinFilmIor</code> are always read. A
+  zero-initialised struct with only <code>FLAG_USE_NEW_BSDF</code> is a plain opt-in.</li>
+<li>Specular: the dielectric F0 becomes <code>specularWeight * specularColor *
+  ((specularIor - 1) / (specularIor + 1))^2</code>. On a material that can be metal
+  (a metallic constant above 0, a metallic texture, or spec/gloss metalness), a
+  <code>specularColor</code> other than white also tints the Fresnel of its metal texels
+  toward grazing angles (OpenPBR's F82 tint).</li>
+<li>Coat: the coat itself, its weight and roughness, comes from
+  <code>remixapi_MaterialInfoOpaqueClearCoatEXT</code>; chain both for an OpenPBR coat.
+  The coat fields here add its colour, IOR, darkening and where it is: the
+  coat weight is <code>clearCoatWeight</code> times a channel of <code>coatWeightTexture</code> (a
+  texture created with <code>CreateTexture</code>, named by hash) times a ramp over the
+  base perceptual roughness. Without the clear coat struct they change
+  nothing.</li>
+<li>Fuzz: a sheen layer over the coat and the base, for cloth, velvet and dust.</li>
+<li><code>thinFilmIor</code>: the IOR of the material's thin film
+  (<code>remixapi_MaterialInfoOpaqueEXT::thinFilmThickness_hasvalue</code>).</li>
+<li>8-bit precision for every value except the IORs' ranges and the texture.</li>
+<li><code>QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...)</code> reports
+  revision 1. A flat struct; the bridge carries it as bytes. A runtime that
+  does not know it ignores it, so a host can chain it unconditionally.</li>
+<li>The values fold into the material's content hash only when they differ from
+  the defaults, so the keys of materials without it are unchanged.</li>
+<li><code>rtx.apiRecord</code> does not record it.</li>
+<li>Setup, every input with its USD name, and a C example:
+  <a href="../../documentation/EnergyConservingBsdfGuide/">EnergyConservingBsdfGuide.md</a>.</li>
 </ul>
 <h2 id="meshes">Meshes<a class="headerlink" href="#meshes" title="Permanent link">&para;</a></h2>
 <h3 id="createmesh--createmeshbatched--destroymesh"><code>CreateMesh</code> / <code>CreateMeshBatched</code> / <code>DestroyMesh</code><a class="headerlink" href="#createmesh--createmeshbatched--destroymesh" title="Permanent link">&para;</a></h3>

@@ -1175,6 +1175,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1266,6 +1270,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -4303,18 +4363,28 @@ rtx.worldSpaceCapture.autoDetect = True
 </ol>
 <h2 id="when-auto-detection-is-not-enough">When auto-detection is not enough<a class="headerlink" href="#when-auto-detection-is-not-enough" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Manual camera constants.</strong> With <code>autoDetect</code> off, set the constant names under <strong>Camera and Transform Constants</strong>. The names are the ones in each vertex shader's constant table. The <code>[WorldSpaceCapture] vertex shader</code> log lines list each shader's matrices with their registers. For an engine that sends a world-to-view matrix and a projection to some shaders and only object-to-view or view-space bones plus the projection to others, naming the view and the projection is enough: shaders with the projection but without the view are placed through the main camera's view-to-world matrix.</li>
-<li><strong>Materials.</strong> The <strong>Shader Materials</strong> section picks the samplers for albedo, normal, gloss and emissive maps when the automatic sampler roles are wrong. <code>rtx.useVertexCapturedTexcoords</code> and <code>rtx.worldSpaceCapture.captureVertexColor</code> keep the vertex shader's UVs and color; check both in a playable scene, since vertex color can hold baked lighting.</li>
-<li><strong>Effects and passes.</strong> <strong>Draw Selection</strong> decides which draws are ray traced: repeated lighting passes, draws without a plan or an albedo texture, and blended effects.</li>
-<li><strong>Lights and emission.</strong> See <a href="../ShaderLightingTools/">ShaderLightingTools.md</a>.</li>
-<li><strong>Diagnostics.</strong> <code>rtx.worldSpaceCapture.logChangingConstants</code> logs per-constant statistics and candidate matrices. It costs memory and CPU time; leave it off for play.</li>
+<li>
+<p><strong>Manual camera constants.</strong> With <code>autoDetect</code> off, set the constant names under <strong>Camera and Transform Constants</strong>, or in the game's <code>rtx.conf</code>. The names are the ones in each vertex shader's constant table. The <code>[WorldSpaceCapture] vertex shader</code> log lines list each shader's matrices with their registers. Detection decides by what a matrix does, never by its name (the rules are in <a href="../WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>), so naming the constants is the way to override a wrong pick. For an engine with a separate view and projection (the names here are examples):</p>
+<div class="highlight"><pre><span></span><code>rtx.worldSpaceCapture.enable = True
+rtx.worldSpaceCapture.autoDetect = False
+rtx.worldSpaceCapture.worldToViewConstant = g_mView
+rtx.worldSpaceCapture.viewToProjectionConstant = g_mProj
+rtx.worldSpaceCapture.cameraConstants = g_mView, g_mProj
+</code></pre></div>
+<p>For an engine with one combined camera constant, set <code>worldToProjectionConstant</code> and list it in <code>cameraConstants</code>; a combined object-to-projection constant that each object sets for itself goes in <code>sharedCameraConstants</code>. For an engine that sends a world-to-view matrix and a projection to some shaders and only object-to-view or view-space bones plus the projection to others, naming the view and the projection is enough: shaders with the projection but without the view are placed through the main camera's view-to-world matrix.
+- <strong>Materials.</strong> The <strong>Shader Materials</strong> section picks the samplers for albedo, normal, gloss and emissive maps when the automatic sampler roles are wrong. <code>rtx.useVertexCapturedTexcoords</code> and <code>rtx.worldSpaceCapture.captureVertexColor</code> keep the vertex shader's UVs and color; check both in a playable scene, since vertex color can hold baked lighting.
+- <strong>Effects and passes.</strong> <strong>Draw Selection</strong> decides which draws are ray traced: repeated lighting passes, draws without a plan or an albedo texture, and blended effects.
+- <strong>Lights and emission.</strong> See <a href="../ShaderLightingTools/">ShaderLightingTools.md</a>.
+- <strong>Diagnostics.</strong> <code>rtx.worldSpaceCapture.logChangingConstants</code> logs per-constant statistics and candidate matrices. It costs memory and CPU time; leave it off for play.</p>
+</li>
 </ul>
 <h2 id="known-limits">Known limits<a class="headerlink" href="#known-limits" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster.</li>
 <li>Engines that subtract the camera position before the vertex shader give camera-relative positions. Orientation and placement work, but world lighting is not stable while the camera moves.</li>
 <li>Pixel shader translation covers recognized products and sampler roles only.</li>
-<li>Instanced draws stay raster.</li>
+<li>Instanced draws (stream frequency instancing) stay raster. The log names each such shader once.</li>
+<li>Geometry placed in view space by the game, such as bones already moved into view space, gets a new identity in every frame the camera moves, so it is rebuilt each frame instead of reused.</li>
 <li>Software and mixed vertex processing devices are not captured.</li>
 </ul>
 

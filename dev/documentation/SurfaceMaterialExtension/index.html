@@ -1177,6 +1177,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1268,6 +1272,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -4328,9 +4388,39 @@ at the entry's index + 1. Bits 14 and 15 are free.</p>
 <td style="text-align: left;"></td>
 </tr>
 <tr>
-<td style="text-align: left;">1-15</td>
+<td style="text-align: left;">1</td>
+<td style="text-align: left;">coat-weight texture index (<a href="../EnergyConservingBsdf/">EnergyConservingBsdf.md</a>, "Coat weight sources")</td>
+<td style="text-align: left;"><code>COAT_WEIGHT_TEXTURE</code> (2)</td>
+</tr>
+<tr>
+<td style="text-align: left;">2-5</td>
+<td style="text-align: left;">OpenPBR coat, unorm8 each: weight and perceptual roughness (word 2, the same bytes as entry A's word 26), colour R and G (3), colour B and IOR as <code>(ior - 1) / 2</code> (4), darkening (5, low byte) (<a href="../EnergyConservingBsdf/">EnergyConservingBsdf.md</a>, "Coat")</td>
+<td style="text-align: left;"><code>COAT</code> (0)</td>
+</tr>
+<tr>
+<td style="text-align: left;">5 (high byte), 6-7</td>
+<td style="text-align: left;">OpenPBR fuzz, unorm8 each: roughness (word 5's high byte), weight and colour R (6), colour G and B (7) (<a href="../EnergyConservingBsdf/">EnergyConservingBsdf.md</a>, "Fuzz")</td>
+<td style="text-align: left;"><code>FUZZ</code> (1); bits 6-7 reserved</td>
+</tr>
+<tr>
+<td style="text-align: left;">8</td>
+<td style="text-align: left;">coat roughness ramp: lower bound (low byte) and upper bound (high byte) of the base perceptual roughness, unorm8</td>
+<td style="text-align: left;"><code>COAT_ROUGHNESS_RAMP</code> (3)</td>
+</tr>
+<tr>
+<td style="text-align: left;">9</td>
+<td style="text-align: left;">the coat-weight texture's channel, 0-3 (R G B A)</td>
+<td style="text-align: left;"><code>COAT_WEIGHT_TEXTURE</code> (2)</td>
+</tr>
+<tr>
+<td style="text-align: left;">10-11</td>
+<td style="text-align: left;">metal tint R and G (word 10), metal tint B (word 11, low byte), unorm8 linear (<a href="../EnergyConservingBsdf/">EnergyConservingBsdf.md</a>, "Metal tint (F82)"); thin-film IOR as <code>(ior - 1) / 2</code>, unorm8, 0 = the default 1.5 (word 11, high byte; "Thin film")</td>
+<td style="text-align: left;"><code>METAL_TINT</code> (4), <code>THIN_FILM_IOR</code> (5)</td>
+</tr>
+<tr>
+<td style="text-align: left;">12-15</td>
 <td style="text-align: left;">reserved for the energy-conserving BSDF's inputs</td>
-<td style="text-align: left;">bits 0-7 reserved</td>
+<td style="text-align: left;"></td>
 </tr>
 <tr>
 <td style="text-align: left;">16-25</td>
@@ -4354,17 +4444,24 @@ at the entry's index + 1. Bits 14 and 15 are free.</p>
 </tr>
 <tr>
 <td style="text-align: left;">31</td>
-<td style="text-align: left;">reserved</td>
-<td style="text-align: left;"></td>
+<td style="text-align: left;">OpenPBR base diffuse roughness, unorm8 in the low byte; the high byte is reserved (<a href="../EnergyConservingBsdf/">EnergyConservingBsdf.md</a>)</td>
+<td style="text-align: left;"><code>OPEN_PBR</code> (12)</td>
 </tr>
 </tbody>
 </table>
-<p>Bits 12-15 are free.</p>
+<p>Bits 13-15 are free. <code>OPEN_PBR</code> and <code>COAT</code> are written only while <code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> lets
+the energy-conserving BSDF shade the material, and are read only by the <code>layers</code> kernels (<code>docs/ShaderVariants.md</code>).
+<code>COAT</code> is written only for a coat whose colour, IOR or darkening differs from the default. <code>COAT_WEIGHT_TEXTURE</code> and
+<code>COAT_ROUGHNESS_RAMP</code> follow the same modes and are written only when they do something (a texture; a lower bound below
+the upper one); either one makes the G-buffer keep the pixel's coat weight in the layer images.</p>
 <p>The shader reads entry B only when entry A has the <code>BSDF_ENTRY</code> flag. It then loads B's word 0 and words 24-31, one
-16-byte load each. A material without entry B reads nothing more than before.</p>
+16-byte load each. A coated material in the <code>layers</code> kernels also loads B's words 0-7 for the coat, and words 8-15 when it has coat weight
+sources. A material without
+entry B reads nothing more than before. Entry A reports B's coat-weight texture with its own textures
+(<code>forEachTextureIndex</code>), so it is retained and released with the material.</p>
 <h2 id="how-the-cpu-keeps-the-pair-together">How the CPU keeps the pair together<a class="headerlink" href="#how-the-cpu-keeps-the-pair-together" title="Permanent link">&para;</a></h2>
 <ul>
-<li><code>RtSubsurfaceMaterial</code> keeps B's words with entry A (<code>setDielectricSpecular</code>) and makes the
+<li><code>RtSubsurfaceMaterial</code> keeps B's words with entry A (<code>setDielectricSpecular</code>, <code>setSpecularOcclusion</code>, <code>setOpenPbr</code>, <code>setCoat</code>, <code>setCoatWeightSources</code>) and makes the
   B entry with <code>bsdfEntry()</code>. Entry A has a B entry when any B flag is set.</li>
 <li><code>SceneManager::trackSurfaceExtension</code> stores the pair with <code>SparseUniqueCache::trackWithSuccessor</code>: entry A goes in
   the cache's map, and entry B is appended right after it without a map entry. Entry A's hash folds in B's words, so two

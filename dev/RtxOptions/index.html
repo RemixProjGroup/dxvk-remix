@@ -1170,6 +1170,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1258,6 +1262,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -12314,6 +12374,30 @@
 <td style="text-align: left;">A flag to force the thin-film layer on the opaque material to be enabled. Should only be used for debugging or development.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.opaqueMaterial.energyConservingBsdf.diffuseRoughnessScale</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">The diffuse roughness of the energy-conserving BSDF as a fraction of the material's perceptual specular roughness, 0 to 1. 0 is Lambert diffuse. Higher values flatten rough surfaces toward the light and brighten them at grazing angles (energy-preserving Oren-Nayar), closer to the legacy diffuse term's look on rough materials. Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Gives reflection PSR to OpenPBR coats where only one of the two specular lobes is a mirror: a mirror coat over a rough or diffuse base (wet surfaces, clear lacquer), and a rough coat over a mirror base. The mirror lobe is followed as a PSR ray and the rest of the material is kept as a second surface, like the two sides of glass, and each frame one of the two is lit. Mirror reflections in such coats get the primary-surface quality of PSR mirrors, while the rest of the material accumulates more slowly in the denoiser. Pixels where the mirror lobe carries less than a quarter of the reflected light are not split. Needs rtx.enablePSRR and the PSR prepare pass (not with NRC). Off, these pixels take no PSR. Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.opaqueMaterial.energyConservingBsdf.mode</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 1: Opt-in materials only (materials with the USD input bsdf_model 1), 2: All opaque materials. A material's OpenPBR inputs (specular weight, colour and IOR, base diffuse roughness, coat, fuzz) apply only where this BSDF shades it.<br>The energy-conserving BSDF adds back the light a rough specular lobe loses to multiple scattering between microfacets, so rough metals keep their brightness, and gives the diffuse lobe only the light the specular lobe does not reflect, so a material with a raised F0 no longer reflects more light than it receives. Lambert diffuse replaces the legacy rough diffuse term. Materials keep their parameters. Rough metals get brighter, glossy non-metals with a raised F0 get darker in the diffuse, standard materials change little.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.opaqueMaterial.grazingFollowsBaseReflectivity</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>
@@ -15623,7 +15707,7 @@
 <td style="text-align: center;">True</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Diffusion profile subsurface scattering: when a material's subsurface transmittance texture is its albedo texture, reads it the same way as the albedo. It skips the software gamma decode on sRGB textures (see rtx.linearizeSrgbTextures) and applies the material's albedo tint (remixapi_MaterialInfoOpaqueAlbedoTintEXT). Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost.</td>
+<td style="text-align: left;">Diffusion profile subsurface scattering: when a material's subsurface transmittance texture is its albedo texture, reads it the same way as the albedo. It skips the software gamma decode on sRGB textures (see rtx.linearizeSrgbTextures) and applies the material's albedo tint (remixapi_MaterialInfoOpaqueAlbedoTintEXT). Without this, such textures are decoded twice and a host's tint, such as a skin tone, is lost. Thin-walled transmission of the energy-conserving BSDF reads a thin-opaque material's single-scattering albedo texture the same way when it is the albedo texture.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.suppressLightKeeping</td>

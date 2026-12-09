@@ -1170,6 +1170,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1258,6 +1262,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -2365,6 +2425,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Foliage
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -2381,6 +2459,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#thin-walled-transmission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thin-walled transmission
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -4088,6 +4196,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#thin-walled-transmission" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thin-walled transmission
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -4127,6 +4254,24 @@
     c. [Subsurface Single Scattering Albedo Map]</p>
 <p>Real-time debug interface:
 1. Debugging View: Enable <a href="../../RtxOptions/">Is Thin Opaque</a> or [rtx.debugView.debugViewIdx = 800] to verify if thin opaque materials are correctly set up.</p>
+<h2 id="thin-walled-transmission">Thin-walled transmission<a class="headerlink" href="#thin-walled-transmission" title="Permanent link">&para;</a></h2>
+<p>Where the energy-conserving BSDF shades a thin-opaque material (<code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> "All opaque materials", or "Opt-in materials only" with OpenPBR inputs), a measurement distance of 0.05 or less (after <code>rtx.subsurface.surfaceThicknessScale</code>, <code>thinOpaqueLambertMaxMeasurementDistance</code>) selects OpenPBR's thin-walled diffuse transmission instead of the legacy models below. It is meant for leaves and grass: alpha-tested cards that let the diffuse light through.</p>
+<ul>
+<li>Inputs: the transmission colour t is <code>subsurfaceSingleScatteringAlbedo</code> times <code>subsurfaceSingleScatteringAlbedoTexture</code> (each 1 when absent), times the opacity. When the texture is the material's albedo texture and <code>rtx.subsurface.transmittanceFollowsAlbedo</code> is on, it is read like the albedo: no second gamma decode of an sRGB view, and the albedo tint applied (the same extension flags as the diffusion-profile transmittance). A grey constant w with the albedo texture transmits w times the albedo. The transmittance colour, the thickness texture and the anisotropy are not used.</li>
+<li>Share: s = max(t) / max(albedo), clamped to [0, 1]. The diffuse reflection keeps 1 - s of the base diffuse energy, so (1 - s) albedo + t stays at or below 1 per channel. With t = w albedo, s = w and reflection plus transmission is the albedo.</li>
+<li>Transmission: (1 - E_spec(n.v)) t / pi on the far side, a cosine lobe. E_spec is the specular lobe's directional albedo, as for the diffuse reflection, so a white base with any share reflects plus transmits exactly 1. Indirect rays sample it and light sampling evaluates it with the same function.</li>
+<li>Layers: the transmission passes the coat and the fuzz on the view's side and on the light's side (the card has the same layers on both faces): coat base weight and fuzz base weight at n.v and at |n.l|. The light reflected back by the far face's coat is not followed, so a coated leaf transmits a little less than the energy allows.</li>
+<li>Lobe probability: the transmission lobe is weighted by (1 - E_spec) t and the view-side layer factors, the diffuse reflection by 1 - s. The minimum probability of <code>rtx.minOpaqueDiffuseTransmissionLobeSamplingProbability</code> still applies. The RTXDI target and the light-selection weight use t and 1 - s.</li>
+<li>Shadows: a thin-walled surface lets no straight-through light pass. Shadow rays see its opacity only, so leaves cast cutout shadows. Coloured shadows through leaves are not modelled.</li>
+<li>Signals: the transmission goes to the diffuse signal, as before. With t following the albedo, demodulation by the albedo removes the leaf texture from it as from the reflection.</li>
+<li>Kernels: the code is in the <code>layers</code> kernels only (<code>docs/ShaderVariants.md</code>). Outside Legacy, the first thin-opaque material selects them (sticky), so the look of a leaf never depends on an unrelated coated material. Legacy runs the same kernels as before.</li>
+<li>Debug view 924 is a furnace for this model (<code>documentation/EnergyConservingBsdf.md</code>, "Furnace debug view"). <code>scripts/verify_thin_transmission.py</code> checks the formulas on the CPU.</li>
+</ul>
+<p>Legacy shading and distances above 0.05 keep the legacy models:</p>
+<ul>
+<li>At or below 0.05 ("Lambert"): indirect rays halve the diffuse reflection and transmit (1 - F(n.v)) albedo / 2 through a cosine lobe, while light sampling evaluates the full reflection and the Hanrahan term below. The two disagree. <code>scripts/verify_thin_transmission.py</code> shows the numbers.</li>
+<li>Above 0.05: Hanrahan's single-scattering transmission with the transmittance colour, the distance and the anisotropy. It transmits at most about 0.10 (isotropic) to 0.29 (anisotropy 0.8) of the single-scattering albedo and does not reduce the reflection. Its response to the transmittance colour is not monotonic.</li>
+</ul>
 <p>Limitations and Future consideration:
 1. Multiple Scattering Support: Future iterations may provide support for multiple scattering, allowing some radiance to scatter back to the same side of the surface. This aligns closer with realism and has the potential to enhance render quality.</p>
 

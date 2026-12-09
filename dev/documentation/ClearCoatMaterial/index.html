@@ -16,7 +16,7 @@
         <link rel="prev" href="../../modders/materials/">
       
       
-        <link rel="next" href="../TextureTransforms/">
+        <link rel="next" href="../EnergyConservingBsdfGuide/">
       
       
         
@@ -1177,6 +1177,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1342,6 +1346,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#from-usd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From USD
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1423,6 +1438,62 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -4274,6 +4345,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#from-usd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From USD
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4377,7 +4459,7 @@
 
 
 <h1 id="clear-coat-and-pearlescent-materials">Clear coat and pearlescent materials<a class="headerlink" href="#clear-coat-and-pearlescent-materials" title="Permanent link">&para;</a></h1>
-<p>An opaque Remix API material can have a clear coat, a second specular lobe over the base material, and a pearlescent
+<p>An opaque material, from the Remix API or from USD, can have a clear coat, a second specular lobe over the base material, and a pearlescent
 tint that shifts the albedo with the view angle. Together they describe layered materials such as lacquered or coated
 surfaces: varnished wood, glazed ceramics, coated plastics, or automotive and other lacquered finishes over a coloured or
 metallic base, with or without a colour flip.</p>
@@ -4428,6 +4510,59 @@ predates it ignores it and renders the base material alone.</p>
 <span class="n">coat</span><span class="p">.</span><span class="n">pNext</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">opaque</span><span class="p">.</span><span class="n">pNext</span><span class="p">;</span>
 <span class="n">opaque</span><span class="p">.</span><span class="n">pNext</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">coat</span><span class="p">;</span>
 </code></pre></div>
+<h3 id="from-usd">From USD<a class="headerlink" href="#from-usd" title="Permanent link">&para;</a></h3>
+<p>An opaque material in a USD mod (an <code>AperturePBR_Opacity</code> shader) takes the same values as inputs on its shader:</p>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Type</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inputs:clear_coat_weight</code></td>
+<td><code>float</code></td>
+<td>0 (no coat)</td>
+</tr>
+<tr>
+<td><code>inputs:clear_coat_roughness</code></td>
+<td><code>float</code></td>
+<td>0.05</td>
+</tr>
+<tr>
+<td><code>inputs:pearlescent_color</code></td>
+<td><code>color3f</code></td>
+<td>(0, 0, 0)</td>
+</tr>
+<tr>
+<td><code>inputs:pearlescent_weight</code></td>
+<td><code>float</code></td>
+<td>0 (no tint)</td>
+</tr>
+<tr>
+<td><code>inputs:pearlescent_exponent</code></td>
+<td><code>float</code></td>
+<td>3</td>
+</tr>
+</tbody>
+</table>
+<p>The ranges are those of the table above, and a value outside them is clamped. An input the shader does not author keeps
+its default, so a material with none of them renders as before. Translucent and portal materials ignore the inputs.</p>
+<div class="highlight"><pre><span></span><code>def Shader "Shader"
+{
+    uniform token info:implementationSource = "sourceAsset"
+    uniform asset info:mdl:sourceAsset = @AperturePBR_Opacity.mdl@
+    uniform token info:mdl:sourceAsset:subIdentifier = "AperturePBR_Opacity"
+    float inputs:clear_coat_weight = 1
+    float inputs:clear_coat_roughness = 0.04
+    color3f inputs:pearlescent_color = (0.2, 0.35, 0.8)
+    float inputs:pearlescent_weight = 0.6
+    float inputs:pearlescent_exponent = 2
+}
+</code></pre></div>
+<p><code>AperturePBR_Opacity.mdl</code> does not declare these inputs, so other MDL renderers ignore them.</p>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
 <h3 id="data">Data<a class="headerlink" href="#data" title="Permanent link">&para;</a></h3>
 <p>The coat and the tint live in the material's surface material extension entry (the <code>SubsurfaceMaterial</code> layout), words
@@ -4441,8 +4576,14 @@ such a material.</p>
 base reflectivity are derived from it. The tint is therefore part of the albedo every later pass reads, including the
 G-buffer and the denoisers.</p>
 <h3 id="clear-coat-lobe">Clear coat lobe<a class="headerlink" href="#clear-coat-lobe" title="Permanent link">&para;</a></h3>
-<p><code>OpaqueSurfaceMaterialInteraction</code> carries the coat as <code>clearCoatWeight</code> and <code>clearCoatRoughness</code> (the GGX roughness,
-not the perceptual one), and <code>OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT</code> in its flags. With
+<p><code>OpaqueSurfaceMaterialInteraction</code> carries the coat in two packed words, <code>coatData0</code> (weight byte, perceptual
+roughness byte, coat colour red and green) and <code>coatData1</code> (colour blue, IOR byte, darkening byte), and
+<code>OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS</code> in its flags. This coat reads only the weight and the roughness,
+both rounded through float16 as the polymorphic interaction always stored them; the GGX roughness is the square of the
+perceptual one. Under the energy-conserving BSDF (<code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> 2, or 1 for a material that opts in)
+the same words feed the OpenPBR coat instead, which also uses the colour, IOR and darkening (USD inputs, or
+<code>remixapi_MaterialInfoOpenPbrEXT</code> chained next to <code>remixapi_MaterialInfoOpaqueClearCoatEXT</code>); see
+<a href="../EnergyConservingBsdf/#coat">EnergyConservingBsdf.md</a>. With
 <code>Fc(x) = 0.04 + 0.96 (1 - x)^5</code>:</p>
 <ul>
 <li>Evaluation adds the coat's GGX lobe, <code>weight * Fc(v.h) * D * V * n.l</code>, to the specular weight, and multiplies the base
@@ -4454,21 +4595,30 @@ not the perceptual one), and <code>OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_
   estimate stays unbiased. The returned solid angle PDF is that of the chosen GGX lobe, as for the other lobes.</li>
 <li><code>opaqueSurfaceMaterialInteractionCalcSolidAnglePdf</code>, used for MIS against light samples, mixes the two GGX PDFs by <code>q</code>.</li>
 <li>The approximate weight used for light selection adds the coat with the same approximations as the base specular.</li>
-<li>Reflection PSR is skipped for coated materials, because it follows only one specular lobe.</li>
+<li>Reflection PSR is skipped for coated materials, because it follows only one specular lobe. The OpenPBR coat has its
+  own PSR rules (<a href="../EnergyConservingBsdf/#coat-and-psr">EnergyConservingBsdf.md</a>).</li>
 </ul>
 <p>All lighting paths go through these functions: direct lighting and its RTXDI resampling, indirect sampling, ReSTIR GI,
 NEE caching and NRC.</p>
+<p>The coat code is compiled only into kernels with <code>OPAQUE_MATERIAL_BSDF_LAYERS</code>. The default kernels have a <code>layers</code>
+twin with the code, and the runtime binds the twins from the first frame after a coated material is created
+(<a href="../../docs/ShaderVariants/#the-layers-twins">ShaderVariants.md</a>). Until then the kernels without the coat code run.</p>
 <h3 id="g-buffer">G-buffer<a class="headerlink" href="#g-buffer" title="Permanent link">&para;</a></h3>
 <p>The G-buffer has no room for the coat, so it stores only the flag (bit 5 of the material flags in data0). Passes that
 decode a pixel from the G-buffer (<code>polymorphicSurfaceMaterialInteractionReadFromGBuffer</code>, <code>RAB_GetGBufferSurface</code>)
 read the coat from the pixel's surface material through <code>SharedSurfaceIndex</code> when the flag is set. The polymorphic
-interaction carries the coat in <code>idata0</code> as two halves.</p>
+interaction carries <code>coatData0</code> in <code>idata0</code> and <code>coatData1</code> in <code>i32data2</code> (the latter exists only in kernels with
+<code>OPAQUE_MATERIAL_BSDF_LAYERS</code>).
+Under the energy-conserving BSDF a coat whose weight varies per pixel (a coat-weight texture or a roughness ramp,
+<a href="../EnergyConservingBsdf/#coat-weight-sources">EnergyConservingBsdf.md</a>) cannot be fetched again from the material, so
+the G-buffer keeps each coated pixel's weight in the layer images, and those reads take it from there.</p>
 <h3 id="denoising">Denoising<a class="headerlink" href="#denoising" title="Permanent link">&para;</a></h3>
 <p>The coat's reflection is specular, so it is integrated into the specular signals and demodulated by the specular albedo.
 The roughness written for the denoisers and DLSS-RR (the virtual normal and roughness textures) blends from the base
-roughness to the coat roughness by the coat weight, so a glossy coat over a rough base keeps sharp reflections. The
+roughness to the coat roughness by the coat weight (by the coat's energy share for the OpenPBR coat), so a glossy coat over a rough base keeps sharp reflections. The
 specular albedo the demodulation divides by is derived from that roughness, and the composite remodulates with the same
-value, so the result is consistent.</p>
+value, so the result is consistent. For the OpenPBR coat the guide also holds the coat's own reflectance
+(<a href="../EnergyConservingBsdf/#coat">EnergyConservingBsdf.md</a>).</p>
 
 
 
@@ -4521,13 +4671,13 @@ value, so the result is consistent.</p>
         
         
           
-          <a href="../TextureTransforms/" class="md-footer__link md-footer__link--next" aria-label="Next: Texture transforms">
+          <a href="../EnergyConservingBsdfGuide/" class="md-footer__link md-footer__link--next" aria-label="Next: Energy-conserving BSDF (setup)">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Texture transforms
+                Energy-conserving BSDF (setup)
               </div>
             </div>
             <div class="md-footer__button md-icon">

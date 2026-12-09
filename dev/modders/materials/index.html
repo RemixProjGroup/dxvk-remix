@@ -1177,6 +1177,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1381,10 +1385,32 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#clear-coat-pearlescent-and-detail-layers-remix-api-only" class="md-nav__link">
+  <a href="#clear-coat-and-pearlescent-tint" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Clear coat, pearlescent and detail layers (Remix API only)
+        Clear coat and pearlescent tint
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#energy-conserving-bsdf-and-openpbr-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Energy-conserving BSDF and OpenPBR inputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#detail-layers-remix-api-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Detail layers (Remix API only)
       
     </span>
   </a>
@@ -1442,6 +1468,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -4368,10 +4450,32 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#clear-coat-pearlescent-and-detail-layers-remix-api-only" class="md-nav__link">
+  <a href="#clear-coat-and-pearlescent-tint" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Clear coat, pearlescent and detail layers (Remix API only)
+        Clear coat and pearlescent tint
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#energy-conserving-bsdf-and-openpbr-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Energy-conserving BSDF and OpenPBR inputs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#detail-layers-remix-api-only" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Detail layers (Remix API only)
       
     </span>
   </a>
@@ -4589,13 +4693,22 @@ gets a grey sky sheen even when the material has almost no specular. With
 1: unchanged at the standard F0 of 0.04 and above, proportionally less below, none at zero. It is a runtime option,
 not a material input, so it belongs in a game's <code>rtx.conf</code>. Keep <code>rtx.legacyMaterial.fresnelGrazing</code> at 1 with it
 on, since both multiply.</p>
-<p>A per-material dielectric F0 (a specular level other than 0.04) is not available.</p>
-<h3 id="clear-coat-pearlescent-and-detail-layers-remix-api-only">Clear coat, pearlescent and detail layers (Remix API only)<a class="headerlink" href="#clear-coat-pearlescent-and-detail-layers-remix-api-only" title="Permanent link">&para;</a></h3>
-<p>The <a href="../../documentation/ClearCoatMaterial/">clear coat and pearlescent tint</a> and the
-<a href="../../documentation/SecondaryTexcoordLayers/">detail normal and masked layers on a second texture coordinate set</a>
-are Remix API material structs. A USD mod cannot author them: the runtime does not read <code>clear_coat_*</code> or
-<code>pearlescent_*</code> inputs from a mod's material. Some editors show such inputs in their viewport (see
-<a href="../toolkits/">Toolkits</a>); they have no effect in game.</p>
+<p>A per-material dielectric F0 (a specular level other than 0.04) is available only through the energy-conserving
+BSDF's <code>specular_ior</code>, <code>specular_weight</code> and <code>specular_color</code> (below).</p>
+<h3 id="clear-coat-and-pearlescent-tint">Clear coat and pearlescent tint<a class="headerlink" href="#clear-coat-and-pearlescent-tint" title="Permanent link">&para;</a></h3>
+<p>An opaque material can have a <a href="../../documentation/ClearCoatMaterial/#from-usd">clear coat and a pearlescent tint</a>:
+<code>clear_coat_weight</code>, <code>clear_coat_roughness</code>, <code>pearlescent_color</code>, <code>pearlescent_weight</code> and <code>pearlescent_exponent</code>.
+They work with the legacy BSDF and with the energy-conserving BSDF.</p>
+<h3 id="energy-conserving-bsdf-and-openpbr-inputs">Energy-conserving BSDF and OpenPBR inputs<a class="headerlink" href="#energy-conserving-bsdf-and-openpbr-inputs" title="Permanent link">&para;</a></h3>
+<p><code>inputs:bsdf_model = 1</code> opts a material in to the energy-conserving opaque BSDF, which follows OpenPBR Surface: rough
+metals keep their brightness, and the diffuse gets only the light the specular does not reflect. It takes effect while
+<code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> is 1 (opt-in materials only) or 2 (all opaque materials); the default,
+0, keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
+coat's colour, IOR, darkening and per-pixel weight, a fuzz (sheen) layer for cloth and dust, and a thin-film IOR. Every
+input, with types, ranges, defaults and costs: <a href="../../documentation/EnergyConservingBsdfGuide/">Using the energy-conserving BSDF</a>.</p>
+<h3 id="detail-layers-remix-api-only">Detail layers (Remix API only)<a class="headerlink" href="#detail-layers-remix-api-only" title="Permanent link">&para;</a></h3>
+<p>The <a href="../../documentation/SecondaryTexcoordLayers/">detail normal and masked layers on a second texture coordinate set</a>
+are a Remix API material struct. A USD mod cannot author them.</p>
 <h3 id="sccr-displacement">SCCR displacement<a class="headerlink" href="#sccr-displacement" title="Permanent link">&para;</a></h3>
 <p>Height-mapped materials (<code>height_texture</code> with <code>displace_in</code> or <code>displace_out</code> above 0) use SCCR relief displacement,
 the default <code>rtx.displacement.mode</code> (3). It builds cone maps from the height maps at load time and gives deep, stable

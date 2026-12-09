@@ -1170,6 +1170,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1258,6 +1262,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -4918,6 +4978,17 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 </ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>2026-12-09: version 1.12.0, OpenPBR material parameters. New flat struct
+  <code>remixapi_MaterialInfoOpenPbrEXT</code>
+  (<code>REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT</code>, <code>0x4E56100A</code>, revision
+  1): the per-material opt-in to the energy-conserving BSDF
+  (<code>REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF</code>) and its OpenPBR inputs: diffuse
+  roughness, specular weight, colour (also the F82 metal tint) and IOR, the
+  coat's colour, IOR, darkening, weight texture and roughness ramp (the coat
+  weight and roughness stay in <code>remixapi_MaterialInfoOpaqueClearCoatEXT</code>),
+  fuzz and the thin-film IOR. No interface slot added; nothing existing
+  changes. <code>0x4E561005</code> stays reserved. See <code>docs/RemixApi.md</code>, "OpenPBR
+  material parameters (1.12)".</li>
 <li>2026-12-03: version 1.11.0, specular occlusion. New flat struct
   <code>remixapi_MaterialInfoSpecularOcclusionEXT</code>
   (<code>REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT</code>, revision 1): an

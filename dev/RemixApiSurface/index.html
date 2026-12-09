@@ -1170,6 +1170,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -1258,6 +1262,62 @@
     
   
     Clear coat
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/EnergyConservingBsdfGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (setup)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/EnergyConservingBsdf/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Energy-conserving BSDF (how it works)
   
 
     
@@ -3172,6 +3232,17 @@
     <span class="md-ellipsis">
       
         remixapi_MaterialInfoSpecularOcclusionEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remixapi_materialinfoopenpbrext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_MaterialInfoOpenPbrEXT
       
     </span>
   </a>
@@ -6627,6 +6698,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_materialinfoopenpbrext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_MaterialInfoOpenPbrEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_materialinfotranslucentext" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8482,7 +8564,7 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_MINOR</code></td>
-<td style="text-align: left;"><code>11</code></td>
+<td style="text-align: left;"><code>12</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_PATCH</code></td>
@@ -8519,6 +8601,22 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY</code></td>
 <td style="text-align: left;"><code>1u  // the F0 lights highlights only; reflections use at most 0.04</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_OPEN_PBR_FLAG_USE_NEW_BSDF</code></td>
+<td style="text-align: left;"><code>1u  // shade with the energy-conserving BSDF in "Opt-in materials only"</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_OPEN_PBR_FLAG_SPECULAR</code></td>
+<td style="text-align: left;"><code>2u  // specularWeight, specularColor and specularIor are set</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_OPEN_PBR_FLAG_COAT</code></td>
+<td style="text-align: left;"><code>4u  // the coat fields are set</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_OPEN_PBR_FLAG_FUZZ</code></td>
+<td style="text-align: left;"><code>8u  // the fuzz fields are set</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_CAMERA_FRAME_EVENT_CAMERA_CUT</code></td>
@@ -9305,6 +9403,11 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT</code></td>
 <td style="text-align: center;"><code>0x4E561009</code></td>
 <td style="text-align: left;">Added in 1.11.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT</code></td>
+<td style="text-align: center;"><code>0x4E56100A</code></td>
+<td style="text-align: left;">Added in 1.12.</td>
 </tr>
 </tbody>
 </table>
@@ -10788,6 +10891,123 @@ later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, sectio
 <td style="text-align: left;"><code>uint32_t</code></td>
 <td style="text-align: left;"><code>flags</code></td>
 <td style="text-align: left;">reserved, 0</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>reserved</code></td>
+<td style="text-align: left;">0</td>
+</tr>
+</tbody>
+</table>
+<h3 id="remixapi_materialinfoopenpbrext"><code>remixapi_MaterialInfoOpenPbrEXT</code><a class="headerlink" href="#remixapi_materialinfoopenpbrext" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>remixapi_StructType</code></td>
+<td style="text-align: left;"><code>sType</code></td>
+<td style="text-align: left;">REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>void*</code></td>
+<td style="text-align: left;"><code>pNext</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>bodySize</code></td>
+<td style="text-align: left;">104 for revision 1</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>revision</code></td>
+<td style="text-align: left;">1</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>flags</code></td>
+<td style="text-align: left;">REMIXAPI_OPEN_PBR_FLAG_*</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>diffuseRoughness</code></td>
+<td style="text-align: left;">OpenPBR base_diffuse_roughness, [0, 1]; 0 = Lambert</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>specularWeight</code></td>
+<td style="text-align: left;">With REMIXAPI_OPEN_PBR_FLAG_SPECULAR (otherwise 1, white, 1.5). The dielectric F0 becomes specularWeight * specularColor * ((specularIor - 1) / (specularIor + 1))^2, clamped to [0, 1]. On a material that can be metal (a metallic constant above 0, a metallic texture, or spec/gloss metalness), a specularColor other than white also tints the Fresnel of its metal texels toward grazing angles (OpenPBR's F82 tint, 8 bits per channel).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>remixapi_Float3D</code></td>
+<td style="text-align: left;"><code>specularColor</code></td>
+<td style="text-align: left;">linear RGB [0, 1]</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>specularIor</code></td>
+<td style="text-align: left;">[1, 3]</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>remixapi_Float3D</code></td>
+<td style="text-align: left;"><code>coatColor</code></td>
+<td style="text-align: left;">With REMIXAPI_OPEN_PBR_FLAG_COAT (otherwise white, 1.5, 0): OpenPBR coat_color (linear RGB, tints the base seen through the coat), coat_ior ([1, 3]; 0 = 1.5) and coat_darkening ([0, 1]). The coat weight is the clear coat struct's clearCoatWeight times a channel of coatWeightTexture (the OpenPBR coat_weight map) times the roughness ramp. coatWeightTexture is the hash of a texture created through the API (as remixapi_MaterialInfoMappingEXT names textures); 0 = none. coatWeightTextureChannel: 0 R, 1 G, 2 B, 3 A. The ramp reads the base perceptual roughness of each texel: the coat is full at and below coatRoughnessRampMin, none at and above coatRoughnessRampMax, and smooth in between; min &gt;= max (0 and 0) is no ramp. 8-bit precision each.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>coatIor</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>coatDarkening</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint64_t</code></td>
+<td style="text-align: left;"><code>coatWeightTexture</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>coatWeightTextureChannel</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>coatRoughnessRampMin</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>coatRoughnessRampMax</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>fuzzWeight</code></td>
+<td style="text-align: left;">With REMIXAPI_OPEN_PBR_FLAG_FUZZ (otherwise 0, white, 0.5): OpenPBR fuzz_weight ([0, 1]; 0 = no fuzz), fuzz_color (linear RGB) and fuzz_roughness ([0, 1]). A sheen layer over the coat and the base, for cloth, velvet and dust. 8-bit precision each.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>remixapi_Float3D</code></td>
+<td style="text-align: left;"><code>fuzzColor</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>fuzzRoughness</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>thinFilmIor</code></td>
+<td style="text-align: left;">OpenPBR thin_film_ior, the IOR of the material's thin film ([1, 3], 8-bit precision). It applies where the material has a thin film (remixapi_MaterialInfoOpaqueEXT thinFilmThickness_hasvalue). 0 = the default, 1.5.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>uint32_t</code></td>
