@@ -287,6 +287,14 @@ namespace {
     check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT, k16) == 2 &&
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT, k15) == 0,
           "the bridge forwards the made albedo's description with the mapping");
+    // Dielectric specular (1.10), revision 2 with the highlights-only flag.
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT) == 2 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT) == 0,
+          "CreateMaterial reads the dielectric specular");
+    check(isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT) &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT,
+                                         REMIXAPI_VERSION_MAKE(1, 10, 0)) == 2,
+          "the bridge forwards the dielectric specular as a flat struct");
     // Light gobos (1.8).
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT), "the light gobo is a flat struct");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1 &&

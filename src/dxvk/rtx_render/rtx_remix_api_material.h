@@ -91,6 +91,9 @@ namespace dxvk {
 
     // Returns the made albedo's description chained from pNext, or null.
     const remixapi_MaterialInfoMappingAlbedoEXT* findMappingAlbedo(const void* pNext);
+    // Returns the chain's remixapi_MaterialInfoDielectricSpecularEXT.
+    // Returns nullptr when there is none or its body is too small for revision 1.
+    const remixapi_MaterialInfoDielectricSpecularEXT* findDielectricSpecular(const void* pNext);
 
     // Checks a mapping, and the description of its made albedo when there is one (null otherwise), and makes its plan.
     // material is the material's hash, which keys the textures it makes unless the albedo description gives a key.

@@ -552,6 +552,54 @@ upload it in the layout the material reads, or give it its encoding at upload
 - `DestroyMaterial` frees the textures the material made.
 - `rtx.apiRecord` does not record the mapping. The runtime logs a warning once.
 
+### Dielectric specular (1.10)
+
+```c
+typedef struct remixapi_MaterialInfoDielectricSpecularEXT {
+  remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT
+  void*               pNext;
+  uint32_t            bodySize;      // 24 for revisions 1 and 2
+  uint32_t            revision;      // 2
+  remixapi_Float3D    dielectricSpecular;
+  uint32_t            flags;         // REMIXAPI_DIELECTRIC_SPECULAR_FLAG_*; 0 in revision 1
+} remixapi_MaterialInfoDielectricSpecularEXT;
+```
+
+The reflectance at normal incidence (F0) of an opaque material's non-metal
+texels, in linear RGB, in place of the standard 0.04. It is for content that
+authors a specular level and colour per material, such as spec/gloss content
+whose painted tiles carry a strong coloured highlight and whose hair carries
+almost none.
+
+- Chain it anywhere in the `remixapi_MaterialInfo` chain of a material with
+  `remixapi_MaterialInfoOpaqueEXT`.
+- With a `SMOOTHNESS_IN_GREEN` roughness texture
+  (`remixapi_MaterialInfoOpaqueSpecGlossEXT`), F0 is `dielectricSpecular` times
+  the texel's specular level (red). Otherwise it is `dielectricSpecular`.
+- Metal texels keep their albedo as F0, and the grazing reflectance is 1 as for
+  every material.
+- Components are clamped to [0, 1]. (0, 0, 0) is the standard F0.
+- Applied while `rtx.hostImport.enableMaterialDielectricSpecular` is on
+  (default off). A host that sends the struct turns the option on itself.
+- `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...)` reports
+  revision 2 (revision 1 without the flag below). A flat struct; the bridge
+  carries it as bytes.
+- The value folds into the material's content hash only when it is set, so the
+  keys of materials without it are unchanged.
+- The material's BSDF entry carries it (the extension entry after the
+  material's own, documentation/SurfaceMaterialExtension.md), so a material
+  that sets it takes two extension entries (128 bytes) on the GPU.
+- `rtx.apiRecord` does not record it: a replay shows the standard F0.
+- Revision 2, `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`: the F0 lights
+  the material's highlights from light sources only, and the reflections it
+  samples of its surroundings use at most 0.04. This matches content whose
+  shading draws light highlights but no reflections on the material (for
+  example, an engine that reflects its surroundings only on materials with an
+  environment map). Applied while
+  `rtx.hostImport.enableDielectricSpecularDirectOnly` is also on (default
+  off). Sampled reflections reused by ReSTIR GI are evaluated with the full
+  F0. `QueryStructSupport` reports revision 2.
+
 ---
 
 ### `remixapi_UpdateMaterial` (named export)
@@ -1976,7 +2024,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.9.0. 1.6, 1.7 and 1.8 append no slot to `remixapi_Interface`; 1.9 appends `SetDistortionVolumes`. The sType `0x4E561005` is
+The API version is 1.10.0. 1.6, 1.7, 1.8 and 1.10 append no slot to `remixapi_Interface`; 1.9 appends `SetDistortionVolumes`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of

@@ -5196,6 +5196,8 @@ namespace dxvk {
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
       RemixGui::Checkbox("Grazing Reflection Follows Material F0", &OpaqueMaterialOptions::grazingFollowsBaseReflectivityObject());
+      RemixGui::Checkbox("Material Dielectric Specular", &RtxOptions::HostImport::enableMaterialDielectricSpecularObject());
+      RemixGui::Checkbox("Material Dielectric Specular: Highlights Only Where Declared", &RtxOptions::HostImport::enableDielectricSpecularDirectOnlyObject());
       ImGui::Unindent();
     }
 

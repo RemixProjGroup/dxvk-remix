@@ -78,6 +78,8 @@ namespace dxvk {
     static_assert(sizeof(MaterialTexturePrepArgs) == 112, "The push constants hold scalars only");
     // The body of revision 1 of remixapi_MaterialInfoMappingAlbedoEXT, without the palette bands.
     constexpr uint32_t kAlbedoBodyRevision1 = 32;
+    static_assert(sizeof(remixapi_MaterialInfoDielectricSpecularEXT) - offsetof(remixapi_MaterialInfoDielectricSpecularEXT, bodySize) == 24,
+                  "The body of a flat struct is the same on x86 and x64");
 
     // The textures each material made, by material hash, and how many materials hold each made texture. A texture
     // under a key that the caller gave may be held by several materials. The command stream fills both, and Shutdown
@@ -352,6 +354,24 @@ namespace dxvk {
            h = static_cast<const Header*>(h->pNext), ++walked) {
         if (h->sType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT) {
           return reinterpret_cast<const remixapi_MaterialInfoMappingAlbedoEXT*>(h);
+        }
+        if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+          break;
+        }
+      }
+      return nullptr;
+    }
+
+    const remixapi_MaterialInfoDielectricSpecularEXT* findDielectricSpecular(const void* pNext) {
+      struct Header { remixapi_StructType sType; void* pNext; };
+      uint32_t walked = 0;
+      for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+           h = static_cast<const Header*>(h->pNext), ++walked) {
+        if (h->sType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT) {
+          const auto* ext = reinterpret_cast<const remixapi_MaterialInfoDielectricSpecularEXT*>(h);
+          constexpr uint32_t kBody = uint32_t(sizeof(remixapi_MaterialInfoDielectricSpecularEXT) -
+                                              offsetof(remixapi_MaterialInfoDielectricSpecularEXT, bodySize));
+          return ext->bodySize >= kBody && ext->revision >= 1 ? ext : nullptr;
         }
         if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
           break;

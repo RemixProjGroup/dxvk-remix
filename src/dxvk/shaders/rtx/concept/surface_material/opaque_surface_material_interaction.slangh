@@ -47,6 +47,14 @@ float opaqueSurfaceMaterialInteractionGetSpecularLevel(OpaqueSurfaceMaterialInte
     cb.opaqueMaterialArgs.legacySpecularLevel : 1.0f;
 }
 
+// The base reflectivity of sampled reflections. A material F0 for light-source highlights only
+// (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR) is capped at the standard dielectric F0 here.
+vec3 opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(OpaqueSurfaceMaterialInteraction material)
+{
+  return (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR) != 0 ?
+    min(material.baseReflectivity, materialBaseReflectivityDielectric) : material.baseReflectivity;
+}
+
 // The grazing reflectance (f90). With rtx.opaqueMaterial.grazingFollowsBaseReflectivity it also follows the
 // material's base reflectivity, so a material with little or no F0 has little or no grazing reflection either.
 float opaqueSurfaceMaterialInteractionGetFresnelGrazing(OpaqueSurfaceMaterialInteraction material)
@@ -1406,6 +1414,33 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   opaqueSurfaceMaterialInteraction.baseReflectivity = surface.isMatte ? vec3(0) :
     calcBaseReflectivity(albedo, metallic, opacity, opaqueSurfaceMaterialInteractionGetSpecularLevel(opaqueSurfaceMaterialInteraction));
   // NV-DXVK end
+
+  // The material's BSDF entry (SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) follows its extension entry.
+  // See documentation/SurfaceMaterialExtension.md.
+  if (!surface.isMatte && opaqueSurfaceMaterial.subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
+      (surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0)
+  {
+    const uint bsdfEntryIndex = opaqueSurfaceMaterial.subsurfaceMaterialIndex + 1;
+    const uint bsdfFlags = surfaceMaterialExtensions[bsdfEntryIndex].data[0].x & 0xFFFFu;
+    const uvec4 bsdfWords24To31 = surfaceMaterialExtensions[bsdfEntryIndex].data[3];
+
+    // The material's own dielectric F0, scaled by the specular level of a spec/gloss map. Metal texels keep their
+    // albedo as F0.
+    if ((bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR) != 0)
+    {
+      vec3 dielectricF0 = vec3(f16tof32(bsdfWords24To31.y & 0xFFFFu), f16tof32(bsdfWords24To31.y >> 16),
+                               f16tof32(bsdfWords24To31.z & 0xFFFFu));
+      if (roughnessLoaded && (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_SMOOTHNESS_IN_GREEN))
+      {
+        dielectricF0 *= roughnessSample.x;
+      }
+      opaqueSurfaceMaterialInteraction.baseReflectivity = mix(dielectricF0, albedo, metallic) * opacity;
+      if ((bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY) != 0)
+      {
+        opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR;
+      }
+    }
+  }
    
   // Note: Roughness loaded from texture is a perceptual roughness value (for optimal encoding), so this works as intended.
   calcRoughness(roughness, opaqueSurfaceMaterial.anisotropy,
@@ -1623,7 +1658,7 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   const vec3 albedo = opaqueSurfaceMaterialInteraction.albedo;
   // NV-DXVK start: Material-scoped Fresnel controls.
   const vec3 fresnel =
-    evalOpaqueSchlickFresnel(opaqueSurfaceMaterialInteraction.baseReflectivity, normalDotOutputDirection,
+    evalOpaqueSchlickFresnel(opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), normalDotOutputDirection,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
   // NV-DXVK end
 
@@ -1922,7 +1957,7 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcSpecularRef
 
   // NV-DXVK start: Material-scoped Fresnel controls.
   const vec3 fresnel = evalOpaqueSchlickFresnel(
-    opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal,
+    opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), outputDirectionDotMicrofacetNormal,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
   // NV-DXVK end
 
@@ -1935,7 +1970,7 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcSpecularRef
   if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0)
   {
     const float refractiveIndex = baseReflectivityToIoR(
-      materialIoRVacuum, calcBt709Luminance(opaqueSurfaceMaterialInteraction.baseReflectivity));
+      materialIoRVacuum, calcBt709Luminance(opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction)));
     const float thinFilmThickness = opaqueSurfaceMaterialInteraction.thinFilmThickness * OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS; // convert [0,1] range to nm
     // Note: Matching the refractive index calculation, compute the thin film assuming the material is surrounded by a vacuum and with a fixed layer IoR.
     finalFresnel = evalThinFilmFresnel(
@@ -2287,7 +2322,7 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
 
   // NV-DXVK start: Material-scoped Fresnel controls.
   const vec3 fresnel = evalOpaqueSchlickFresnel(
-    opaqueSurfaceMaterialInteraction.baseReflectivity, outputDirectionDotMicrofacetNormal,
+    opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction), outputDirectionDotMicrofacetNormal,
     opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
   // NV-DXVK end
 
@@ -2300,7 +2335,7 @@ SurfaceMaterialInteractionPSRSample opaqueSurfaceMaterialInteractionCalcPSRRefle
   if (opaqueSurfaceMaterialInteraction.thinFilmThickness > 0.0)
   {
     const float refractiveIndex = baseReflectivityToIoR(
-      materialIoRVacuum, calcBt709Luminance(opaqueSurfaceMaterialInteraction.baseReflectivity));
+      materialIoRVacuum, calcBt709Luminance(opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction)));
     const float thinFilmThickness = opaqueSurfaceMaterialInteraction.thinFilmThickness * OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS; // convert [0,1] range to nm
     // Note: Matching the refractive index calculation, compute the thin film assuming the material is surrounded by a vacuum and with a fixed layer IoR.
     finalFresnel = evalThinFilmFresnel(

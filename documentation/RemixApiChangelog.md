@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-03: `remixapi_MaterialInfoDielectricSpecularEXT` revision 2: the
+  former `reserved` field is `flags`, with
+  `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (the F0 lights highlights
+  only; sampled reflections use at most 0.04). Same body size; a revision 1
+  body has 0 there. Applied while
+  `rtx.hostImport.enableDielectricSpecularDirectOnly` is on. No version change.
+  See `docs/RemixApi.md`, "Dielectric specular (1.10)".
+- 2026-12-02: version 1.10.0, dielectric specular. New flat struct
+  `remixapi_MaterialInfoDielectricSpecularEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT`, revision 1): the
+  F0 of an opaque material's non-metal texels, times the specular level of a
+  `SMOOTHNESS_IN_GREEN` spec/gloss map, in place of 0.04. Applied while
+  `rtx.hostImport.enableMaterialDielectricSpecular` is on. No interface slot
+  change. See `docs/RemixApi.md`, "Dielectric specular (1.10)".
 - 2026-12-02: version 1.9.0, distortion volumes. New `remixapi_DistortionVolume`,
   `REMIXAPI_MAX_DISTORTION_VOLUMES` (64) and `SetDistortionVolumes`, appended to
   `remixapi_Interface` (written for callers of 1.9 or later; not through the

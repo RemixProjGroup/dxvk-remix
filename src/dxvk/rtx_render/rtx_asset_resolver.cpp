@@ -34,7 +34,8 @@ namespace dxvk {
   template<size_t Size, size_t Expected> struct CheckMaterialKeyFields {
     static_assert(Size == Expected, "a material struct changed: check whether its hashed fields (material keys) changed");
   };
-  [[maybe_unused]] CheckMaterialKeyFields<sizeof(OpaqueMaterialData), 904> kOpaqueKeyFields;
+  // 920: DielectricSpecular and DielectricSpecularDirectOnly are hashed only when set (isHashedOnlyWhenSet), so existing keys are unchanged.
+  [[maybe_unused]] CheckMaterialKeyFields<sizeof(OpaqueMaterialData), 920> kOpaqueKeyFields;
   [[maybe_unused]] CheckMaterialKeyFields<sizeof(TranslucentMaterialData), 240> kTranslucentKeyFields;
   [[maybe_unused]] CheckMaterialKeyFields<sizeof(RayPortalMaterialData), 144> kPortalKeyFields;
 

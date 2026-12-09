@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 9
+#define REMIXAPI_VERSION_MINOR 10
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -187,6 +187,8 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT     = 0x4E561006,
     // Added in 1.8.
     REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT                  = 0x4E561007,
+    // Added in 1.10.
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT = 0x4E561008,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -526,6 +528,23 @@ extern "C" {
     void*               pNext;
     remixapi_Bool       emissionAnimatedOnly; // Play the sheet on the emissive texture only; the others keep the whole UV range.
   } remixapi_MaterialInfoSpriteSheetEXT;
+  // Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. The reflectance
+  // at normal incidence (F0, linear RGB) of the material's non-metal texels, for content that authors a specular
+  // level per material instead of the standard dielectric F0 of 0.04. With a SMOOTHNESS_IN_GREEN roughness texture
+  // (remixapi_MaterialInfoOpaqueSpecGlossEXT) it is multiplied by the texel's specular level (red). Metal texels keep
+  // their albedo as F0. Components are clamped to [0, 1]. Applied while rtx.hostImport.enableMaterialDielectricSpecular
+  // is on. Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or
+  // later. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.10.
+  // Revision 2: flags (REMIXAPI_DIELECTRIC_SPECULAR_FLAG_*), 0 in revision 1.
+  #define REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY 1u  // the F0 lights highlights only; reflections use at most 0.04
+  typedef struct remixapi_MaterialInfoDielectricSpecularEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 24 for revisions 1 and 2
+    uint32_t            revision;      // 2
+    remixapi_Float3D    dielectricSpecular;
+    uint32_t            flags;         // REMIXAPI_DIELECTRIC_SPECULAR_FLAG_*; revision 1: 0
+  } remixapi_MaterialInfoDielectricSpecularEXT;
 
   typedef struct remixapi_MaterialInfoTranslucentEXT {
     remixapi_StructType sType;

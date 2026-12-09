@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-08
 
+### Per-material dielectric specular (Remix API 1.10)
+Every non-metal reflected a fixed 4% at normal incidence, while spec/gloss content authors a specular strength and colour per material: strongly painted tiles came out matte, and hair cards with almost no specular took a grey sheen on every layer. A host can now give a material its own dielectric F0 with `remixapi_MaterialInfoDielectricSpecularEXT`, scaled per texel by the specular level of a spec/gloss map. With `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (revision 2) the F0 drives light-source highlights only, and sampled reflections use at most the standard 0.04, for content that draws highlights but no reflections on a material; sampled reflections that ReSTIR GI reuses are evaluated with the full F0. Materials without the struct are unchanged, and their material keys stay the same. The F0 lives in a second extension entry per material (the BSDF entry, `documentation/SurfaceMaterialExtension.md`), so a material with it uses 64 more bytes of GPU material data and one more 16-byte load at material creation; materials without it read nothing more. The clear coat's G-buffer flag moves from bit 3 to bit 5 of the material flags to make room for the highlights-only flag; coated materials render as before.
+- API: `remixapi_MaterialInfoDielectricSpecularEXT` (`0x4E561008`, revision 2), `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`. No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.hostImport.enableMaterialDielectricSpecular` and `rtx.hostImport.enableDielectricSpecularDirectOnly` (both default off), checkboxes under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Dielectric specular (1.10)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
 ### Distortion volumes for RemixFX (Remix API 1.9)
 A host can describe screen distortion (a game's refraction and heat-haze shells, which only bend the view behind them and are solid spheres when path traced) as spheres with the new `SetDistortionVolumes`. The runtime hands them to RemixFX effects at binding 17 with their count in the frame data, and each effect decides how they bend the view; nothing is traced.
 - API: `remixapi_DistortionVolume`, `REMIXAPI_MAX_DISTORTION_VOLUMES` (64), `SetDistortionVolumes` appended to `remixapi_Interface` (written for callers of 1.9 or later; not through the bridge).

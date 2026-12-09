@@ -565,7 +565,9 @@ namespace dxvk {
       0.f, // TextureScrollAngle
       Vector2(1.f), // TextureScale
       Vector2(0.f), // TextureOffset
-      0.f // TextureRotation
+      0.f, // TextureRotation
+      Vector3(0.f), // DielectricSpecular: the standard F0
+      false // DielectricSpecularDirectOnly
     ));
 
     m_hasInitializedMaterialDataThisFrame = true;

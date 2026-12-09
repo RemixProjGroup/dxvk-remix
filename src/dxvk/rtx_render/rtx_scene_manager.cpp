@@ -2603,6 +2603,11 @@ namespace dxvk {
       // And the albedo tint toggle (rtx.hostImport.enableMaterialAlbedoTint).
       const uint32_t albedoTintToggle = RtxOptions::HostImport::enableMaterialAlbedoTint() ? 1u : 0u;
       preCreationHash = XXH64(&albedoTintToggle, sizeof(albedoTintToggle), preCreationHash);
+      // And the dielectric specular toggle (rtx.hostImport.enableMaterialDielectricSpecular).
+      const uint32_t dielectricSpecularToggle = RtxOptions::HostImport::enableMaterialDielectricSpecular() ? 1u : 0u;
+      preCreationHash = XXH64(&dielectricSpecularToggle, sizeof(dielectricSpecularToggle), preCreationHash);
+      const uint32_t dielectricDirectOnlyToggle = RtxOptions::HostImport::enableDielectricSpecularDirectOnly() ? 1u : 0u;
+      preCreationHash = XXH64(&dielectricDirectOnlyToggle, sizeof(dielectricDirectOnlyToggle), preCreationHash);
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
@@ -2639,7 +2644,16 @@ namespace dxvk {
       patch->pending.emplace(extension);
       return patch->slot;
     }
-    const uint32_t slot = m_surfaceMaterialExtensionCache.track(extension);
+    // An entry with a BSDF entry keeps it at its index + 1.
+    const RtSubsurfaceMaterial& entry = extension.getSubsurfaceMaterial();
+    uint32_t slot;
+    if (entry.hasBsdfEntry()) {
+      RtSurfaceMaterial successor { entry.bsdfEntry() };
+      successor.setLiveKey(liveKey);
+      slot = m_surfaceMaterialExtensionCache.trackWithSuccessor(extension, successor);
+    } else {
+      slot = m_surfaceMaterialExtensionCache.track(extension);
+    }
     if (patch != nullptr) {
       patch->slot = slot;
     }
@@ -2748,6 +2762,14 @@ namespace dxvk {
       const bool hasAlbedoTint = RtxOptions::HostImport::enableMaterialAlbedoTint()
         && albedoOpacityTextureIndex != kSurfaceMaterialInvalidTextureIndex
         && (albedoTint.x != 1.f || albedoTint.y != 1.f || albedoTint.z != 1.f);
+
+      // Per-material dielectric F0 (remixapi_MaterialInfoDielectricSpecularEXT), carried by the extension's BSDF entry.
+      const Vector3 dielectricSpecular = opaqueMaterialData.getDielectricSpecular();
+      const bool hasDielectricSpecular = RtxOptions::HostImport::enableMaterialDielectricSpecular()
+        && (dielectricSpecular.x > 0.f || dielectricSpecular.y > 0.f || dielectricSpecular.z > 0.f);
+      const bool dielectricSpecularDirectOnly = hasDielectricSpecular
+        && RtxOptions::HostImport::enableDielectricSpecularDirectOnly()
+        && opaqueMaterialData.getDielectricSpecularDirectOnly();
 
       // The layers (remixapi_MaterialInfoOpaqueDetailLayersEXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
       // remixapi_MaterialInfoOpaqueClearCoatEXT), carried by the surface material extension entry.
@@ -2876,7 +2898,7 @@ namespace dxvk {
           }
         }
 
-        const auto subsurfaceMaterial = RtSubsurfaceMaterial{
+        auto subsurfaceMaterial = RtSubsurfaceMaterial{
           subsurfaceTransmittanceTextureIndex,
           subsurfaceThicknessTextureIndex,
           subsurfaceSingleScatteringAlbedoTextureIndex,
@@ -2892,10 +2914,13 @@ namespace dxvk {
           transmittanceFlags,
           materialLayers,
         };
+        if (hasDielectricSpecular) {
+          subsurfaceMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet()) {
-        // An extension entry that carries only the albedo tint or the layers.
-        const auto tintOnlyMaterial = RtSubsurfaceMaterial{
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular) {
+        // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
+        auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
           kSurfaceMaterialInvalidTextureIndex,
           kSurfaceMaterialInvalidTextureIndex,
@@ -2908,6 +2933,9 @@ namespace dxvk {
           0,
           materialLayers,
         };
+        if (hasDielectricSpecular) {
+          tintOnlyMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 
@@ -3149,9 +3177,16 @@ namespace dxvk {
       // Two slots of one material can end up equal after an option changed, and only one slot can hold that content.
       // A slot without users gives way. Its old content stays correct for the inputs it was built from, and the
       // per-frame lookup, which may still name it, is cleared.
+      // A BSDF entry can only be written in place where the slot already has one after it.
       uint32_t other = 0;
+      const bool needsSuccessor = extension.pending.has_value() && extension.pending->getSubsurfaceMaterial().hasBsdfEntry();
+      const auto& extensions = m_surfaceMaterialExtensionCache.getObjectTable();
+      const bool hasSuccessor = extension.slot + 1 < extensions.size() &&
+        extensions[extension.slot + 1].getType() == RtSurfaceMaterialType::Subsurface &&
+        extensions[extension.slot + 1].getSubsurfaceMaterial().isBsdfEntry();
       const bool conflict = (m_surfaceMaterialCache.find(next, other) && other != live.slot) ||
-        (extension.pending.has_value() && m_surfaceMaterialExtensionCache.find(*extension.pending, other) && other != extension.slot);
+        (extension.pending.has_value() && m_surfaceMaterialExtensionCache.find(*extension.pending, other) && other != extension.slot) ||
+        (needsSuccessor && !hasSuccessor);
       if (conflict) {
         if (users != 0) {
           return false;
@@ -3172,6 +3207,11 @@ namespace dxvk {
       }
       if (extension.pending.has_value()) {
         m_surfaceMaterialExtensionCache.overwrite(extension.slot, *extension.pending);
+        if (needsSuccessor) {
+          RtSurfaceMaterial successor { extension.pending->getSubsurfaceMaterial().bsdfEntry() };
+          successor.setLiveKey(live.build.liveKey);
+          m_surfaceMaterialExtensionCache.overwriteSuccessor(extension.slot + 1, successor);
+        }
       }
       m_surfaceMaterialCache.overwrite(live.slot, next);
       if (refsChange) {

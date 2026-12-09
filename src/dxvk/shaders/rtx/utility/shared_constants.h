@@ -78,9 +78,13 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_HEIGHT_TEXTURE (1 << 0)
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_THIN_FILM_LAYER (1 << 1)
+// The base reflectivity holds a material F0 that applies to light-source highlights only. Sampled reflections use at
+// most the standard dielectric F0 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY).
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR (1 << 3)
+// Bit 4 is free.
 // The interaction has a clear coat (OpaqueSurfaceMaterialInteraction::clearCoatWeight). The G-buffer keeps only this bit,
 // and its decode reads the coat from the surface's material. See documentation/ClearCoatMaterial.md.
-#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT (1 << 3)
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT (1 << 5)
 // flags overlap with type field when in gbuffer, which occupies last 2 bits.
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK 0x3F
 
@@ -112,6 +116,19 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_EXTENSION_FLAG_LAYER_MASK_VERTEX_THRESHOLD (1 << 12)
 #define SURFACE_MATERIAL_EXTENSION_FLAGS_SECONDARY_TEXCOORD_LAYERS \
   (SURFACE_MATERIAL_EXTENSION_FLAG_DETAIL_NORMAL | SURFACE_MATERIAL_EXTENSION_FLAG_MASKED_LAYER)
+// The entry has a BSDF entry ("entry B") at its index + 1. Bits 14 and 15 are free.
+// See documentation/SurfaceMaterialExtension.md.
+#define SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY (1 << 13)
+
+// Bits for word 0 of a BSDF entry. Bits 0 to 7 are reserved for the energy-conserving BSDF's inputs.
+// Bit 8 and words 16 to 25 are reserved for the layer list of the deferred layered materials.
+// The entry carries its opaque material's dielectric F0 in words 26 to 28, as f16 linear RGB
+// (remixapi_MaterialInfoDielectricSpecularEXT).
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR (1 << 9)
+// With DIELECTRIC_SPECULAR: the F0 lights highlights from light sources only, and reflections of the surroundings use
+// at most the standard dielectric F0 (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR).
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY (1 << 10)
+#define SURFACE_MATERIAL_BSDF_ENTRY_DIELECTRIC_SPECULAR_WORD 26
 
 // Note: Bits for flags field in TranslucentSurfaceMaterial and TranslucentSurfaceMaterialInteraction
 // If set, then the texture bound to transmittanceOrDiffuseTextureIndex is an albedo map for the diffuse layer

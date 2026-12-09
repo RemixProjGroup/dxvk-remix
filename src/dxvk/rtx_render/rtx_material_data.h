@@ -115,7 +115,11 @@
   X(SpecularMetalTint,                specular_metal_tint,                    Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(0.f)) \
   /* Gamma-space RGB multiplier on the sampled albedo texture (remixapi_MaterialInfoOpaqueAlbedoTintEXT). */ \
   X(AlbedoTint,                       albedo_tint,                            Vector3,        Vector3(0.f),               Vector3(16.f),              Vector3(1.f)) \
-  LIST_TEXTURE_TRANSFORM_CONSTANTS(X)
+  LIST_TEXTURE_TRANSFORM_CONSTANTS(X) \
+  /* Dielectric F0, linear RGB (remixapi_MaterialInfoDielectricSpecularEXT). 0 = the standard 0.04. */ \
+  X(DielectricSpecular,               dielectric_specular,                    Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(0.f)) \
+  /* The dielectric F0 lights highlights only (REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY). */ \
+  X(DielectricSpecularDirectOnly,     dielectric_specular_direct_only,        bool,           false,                      true,                       false)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -190,7 +194,8 @@
 // The hash is the default API material key, so materials without a transform keep their keys.
 constexpr bool isHashedOnlyWhenSet(std::string_view name) {
   return name == "TextureScrollRate" || name == "TextureScrollAngle" || name == "TextureScale" ||
-         name == "TextureOffset" || name == "TextureRotation";
+         name == "TextureOffset" || name == "TextureRotation" ||
+         name == "DielectricSpecular" || name == "DielectricSpecularDirectOnly";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \
@@ -243,6 +248,8 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
 #define WRITE_TEXTURE_HASH(name, usd_attr, type, minVal, maxVal, defaultVal) \
       h += m_##name.getImageHash();
 
+// Constants added after material keys were published fold in only when they differ from their default, so the keys of
+// materials that do not use them stay the same (see rtx_asset_resolver.cpp).
 #define WRITE_CONSTANT_HASH(name, usd_attr, type, minVal, maxVal, defaultVal) \
       if (!isHashedOnlyWhenSet(#name) || m_##name != defaultVal) { \
         h = XXH64(&m_##name, sizeof(m_##name), h); \

@@ -76,7 +76,7 @@ NEE caching and NRC.
 
 ### G-buffer
 
-The G-buffer has no room for the coat, so it stores only the flag (bit 3 of the material flags in data0). Passes that
+The G-buffer has no room for the coat, so it stores only the flag (bit 5 of the material flags in data0). Passes that
 decode a pixel from the G-buffer (`polymorphicSurfaceMaterialInteractionReadFromGBuffer`, `RAB_GetGBufferSurface`)
 read the coat from the pixel's surface material through `SharedSurfaceIndex` when the flag is set. The polymorphic
 interaction carries the coat in `idata0` as two halves.
