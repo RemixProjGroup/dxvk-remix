@@ -30,16 +30,16 @@ Entry format:
 
 ## 2026-12-08
 
+### Docs: website and wiki
+A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
+- Options: none.
+- Docs: [contributing-docs.md](../wiki/contributing-docs.md)
+
 ### Remix menu can hold the game's input in games without the bridge; menu cursor fixes
 - **Input hold, opt-in.** With `rtx.holdGameInputInNativeHosts` on, a game that loads the runtime in its own process (64-bit games and Remix API hosts) sees no cursor movement and no keys while the Remix menu is open, as the bridge client already does for 32-bit games. The game's `GetCursorPos`, `SetCursorPos`, `GetAsyncKeyState`, `GetKeyState` and `GetKeyboardState` are hooked with Microsoft Detours and answer as if nothing moved, and its window procedure gets no keyboard or mouse messages, while the menu reads the real state. The overlay then registers raw keyboard input without `RIDEV_NOLEGACY`, which otherwise suppresses the game's own keyboard messages even with the menu closed. Off, nothing is hooked or held.
 - **Menu cursor, every game.** The menu replaces the system cursor with its own only while the cursor is over the game window, so the process's other windows keep their cursor. It counts every `ShowCursor` call it makes, keeps the display count at the first hidden or shown value instead of moving it further every frame, and undoes exactly its own calls when the menu closes or the cursor leaves the game window. A cursor the game shows comes back, and a cursor the game hides stays hidden.
 - Options: added `rtx.holdGameInputInNativeHosts` (default off, read at start; on the Remix Logic write deny list, so a graph cannot change it). The cursor handling has no option.
 - Commits: the commit that adds this entry.
-
-### Docs: website and wiki
-A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.
-- Options: none.
-- Docs: [contributing-docs.md](../wiki/contributing-docs.md)
 
 ### Dead "Highlight Legacy Materials" option removed
 The developer menu's "Highlight Legacy Materials (flash red)" checkbox wrote `rtx.useHighlightLegacyMode`, which nothing in the renderer read, so it had no effect. The option and the checkbox are gone.
