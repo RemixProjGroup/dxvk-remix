@@ -659,6 +659,20 @@ void applySkyContribution(
 // and the haze debug views describe that layer only.
 static bool gHazePrimaryLayer = false;
 
+// The inputs of the primary layer's haze composite, kept for the far-field check views (applyHazeCheckViews).
+struct HazeCheckInputs
+{
+  bool valid;
+  bool primaryMiss;
+  float viewDistance;
+  vec3 volumeAttenuation;
+  vec3 radianceThroughput;
+  vec4 cloudOverPixel;
+  vec3 skyInput;
+};
+
+static HazeCheckInputs gHazeCheck = {};
+
 #if COMPOSITE_SKY_PROVIDER
 // The haze debug views (DEBUG_VIEW_HAZE_*), written to the debug view so exposure and the tonemapper do not
 // touch them. Every view has a mid-grey patch (0.18) in its top left corner, as a check that the display
@@ -751,48 +765,15 @@ void applyAerialPerspective(
     {
       storeHazeDebugView(pixelCoordinate, inScatter, transmittance, v3NearInScatter);
     }
-    if (gHazePrimaryLayer && primaryMiss && cb.debugViewIdx == DEBUG_VIEW_HAZE_GATE)
+    if (gHazePrimaryLayer)
     {
-      // Sky pixels only: grey where the identity holds to 1e-3, red rising to full at 1e-1. Surfaces black.
-      const float error = numosHazeGateError(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter,
-        SkyApFarTransmittance, SkyApSampler, pixelCoordinate, volumeAttenuation, radianceThroughput, cloudOverPixel,
-        skyInput);
-      storeInDebugView(pixelCoordinate, error <= 1e-3f ? vec3(0.5f)
-        : vec3(0.5f + 0.5f * saturate(log10(error / 1e-3f) / 2.0f), 0.0f, 0.0f));
-    }
-    else if (gHazePrimaryLayer && cb.debugViewIdx == DEBUG_VIEW_HAZE_GATE)
-    {
-      storeInDebugView(pixelCoordinate, vec3(0.0f));
-    }
-    if (gHazePrimaryLayer && cb.debugViewIdx >= DEBUG_VIEW_HAZE_ENVELOPE && cb.debugViewIdx <= DEBUG_VIEW_HAZE_FULL_IDENTITY)
-    {
-      // Far-field checks: grey 0.5 + 5 x the signed relative difference; mid-grey (0.18) patch top left.
-      const vec2 checkUV = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
-      float difference = 0.0f;
-      bool show = true;
-      if (cb.debugViewIdx == DEBUG_VIEW_HAZE_ENVELOPE)
-      {
-        difference = numosHazeEnvelopeError(cb.camera, skyArgs, SkyApNearScatter, SkyApFarScatter, SkyApFarTransmittance,
-          SkyApSampler, pixelCoordinate, primaryMiss, viewDistance);
-      }
-      else if (cb.debugViewIdx == DEBUG_VIEW_HAZE_PROFILE)
-      {
-        difference = numosHazeProfileStep(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter, SkyApFarTransmittance,
-          SkyApSampler, pixelCoordinate);
-      }
-      else
-      {
-        show = primaryMiss;
-        if (show)
-        {
-          difference = numosHazeFullIdentityError(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter,
-            SkyApFarTransmittance, SkyApSampler, pixelCoordinate, volumeAttenuation, radianceThroughput, cloudOverPixel,
-            skyInput);
-        }
-      }
-      const vec3 color = checkUV.x < 0.04f && checkUV.y < 0.07f ? vec3(0.18f)
-                       : show ? vec3(saturate(0.5f + 5.0f * difference)) : vec3(0.0f);
-      storeInDebugView(pixelCoordinate, color);
+      gHazeCheck.valid = true;
+      gHazeCheck.primaryMiss = primaryMiss;
+      gHazeCheck.viewDistance = viewDistance;
+      gHazeCheck.volumeAttenuation = volumeAttenuation;
+      gHazeCheck.radianceThroughput = radianceThroughput;
+      gHazeCheck.cloudOverPixel = cloudOverPixel;
+      gHazeCheck.skyInput = skyInput;
     }
     radianceOutput /= scale;
     return;
@@ -802,6 +783,62 @@ void applyAerialPerspective(
     SkyApSampler, pixelCoordinate, primaryMiss, viewDistance, volumeAttenuation, radianceThroughput,
     cloudOverPixel, radianceOutput);
   radianceOutput /= scale;
+#endif
+}
+
+// The haze check views (DEBUG_VIEW_HAZE_GATE to DEBUG_VIEW_HAZE_FULL_IDENTITY) for the primary layer. Each check
+// evaluates the haze several times, so the views run once per pixel here instead of in every applyAerialPerspective.
+void applyHazeCheckViews(uint2 pixelCoordinate)
+{
+#if COMPOSITE_SKY_PROVIDER
+  const HazeCheckInputs h = gHazeCheck;
+  if (!h.valid || cb.debugViewIdx < DEBUG_VIEW_HAZE_GATE || cb.debugViewIdx > DEBUG_VIEW_HAZE_FULL_IDENTITY)
+  {
+    return;
+  }
+  if (h.primaryMiss && cb.debugViewIdx == DEBUG_VIEW_HAZE_GATE)
+  {
+    // Sky pixels only: grey where the identity holds to 1e-3, red rising to full at 1e-1. Surfaces black.
+    const float error = numosHazeGateError(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter,
+      SkyApFarTransmittance, SkyApSampler, pixelCoordinate, h.volumeAttenuation, h.radianceThroughput, h.cloudOverPixel,
+      h.skyInput);
+    storeInDebugView(pixelCoordinate, error <= 1e-3f ? vec3(0.5f)
+      : vec3(0.5f + 0.5f * saturate(log10(error / 1e-3f) / 2.0f), 0.0f, 0.0f));
+  }
+  else if (cb.debugViewIdx == DEBUG_VIEW_HAZE_GATE)
+  {
+    storeInDebugView(pixelCoordinate, vec3(0.0f));
+  }
+  if (cb.debugViewIdx >= DEBUG_VIEW_HAZE_ENVELOPE && cb.debugViewIdx <= DEBUG_VIEW_HAZE_FULL_IDENTITY)
+  {
+    // Far-field checks: grey 0.5 + 5 x the signed relative difference; mid-grey (0.18) patch top left.
+    const vec2 checkUV = cameraPixelCoordinateToScreenUV(cb.camera, pixelCoordinate);
+    float difference = 0.0f;
+    bool show = true;
+    if (cb.debugViewIdx == DEBUG_VIEW_HAZE_ENVELOPE)
+    {
+      difference = numosHazeEnvelopeError(cb.camera, skyArgs, SkyApNearScatter, SkyApFarScatter, SkyApFarTransmittance,
+        SkyApSampler, pixelCoordinate, h.primaryMiss, h.viewDistance);
+    }
+    else if (cb.debugViewIdx == DEBUG_VIEW_HAZE_PROFILE)
+    {
+      difference = numosHazeProfileStep(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter, SkyApFarTransmittance,
+        SkyApSampler, pixelCoordinate);
+    }
+    else
+    {
+      show = h.primaryMiss;
+      if (show)
+      {
+        difference = numosHazeFullIdentityError(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, SkyApFarScatter,
+          SkyApFarTransmittance, SkyApSampler, pixelCoordinate, h.volumeAttenuation, h.radianceThroughput, h.cloudOverPixel,
+          h.skyInput);
+      }
+    }
+    const vec3 color = checkUV.x < 0.04f && checkUV.y < 0.07f ? vec3(0.18f)
+                     : show ? vec3(saturate(0.5f + 5.0f * difference)) : vec3(0.0f);
+    storeInDebugView(pixelCoordinate, color);
+  }
 #endif
 }
 
@@ -1280,6 +1317,7 @@ vec4 compositeResult(
         primaryAttenuation, cloudOverPixel, radianceLayer);
     }
   }
+  applyHazeCheckViews(pixelCoordinate);
   if (alphaBlendSurfaceValid) {
     applyAerialPerspective(pixelCoordinate, false, alphaBlendHitDistance, alphaVolumeAttenuation,
       vec3(1.0f - backgroundAlpha), vec4(0.0f), alphaBlendOutput);
