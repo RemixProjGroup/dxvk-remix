@@ -507,6 +507,11 @@ namespace dxvk {
     ResetWindowProcsOf(this);
     RestoreDisplayMode(m_monitor);
 
+    // A Remix API host may shut the runtime down with the menu open, after which no present releases the input.
+    if (holdsNativeGameInput()) {
+      holdGameInput(false);
+    }
+
     m_device->waitForSubmission(&m_presentStatus);
 
     // NV-DXVK start: DLFG integration

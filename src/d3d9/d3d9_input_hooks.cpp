@@ -53,6 +53,7 @@ namespace dxvk {
 
     HMODULE g_runtimeModule = nullptr;
     std::atomic<bool> g_held { false };
+    std::mutex g_installMutex;
     bool g_installed = false;
 
     // The cursor position the game last read or set while its input was not held.
@@ -129,22 +130,41 @@ namespace dxvk {
   }
 
   bool installInputHooks() {
-    static std::once_flag s_once;
-    std::call_once(s_once, [] {
-      GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                         reinterpret_cast<LPCWSTR>(&installInputHooks), &g_runtimeModule);
-      if (DetourTransactionBegin() != NO_ERROR) {
-        return;
-      }
-      DetourUpdateThread(GetCurrentThread());
-      DetourAttach(&reinterpret_cast<PVOID&>(g_origGetCursorPos), reinterpret_cast<PVOID>(hookedGetCursorPos));
-      DetourAttach(&reinterpret_cast<PVOID&>(g_origSetCursorPos), reinterpret_cast<PVOID>(hookedSetCursorPos));
-      DetourAttach(&reinterpret_cast<PVOID&>(g_origGetAsyncKeyState), reinterpret_cast<PVOID>(hookedGetAsyncKeyState));
-      DetourAttach(&reinterpret_cast<PVOID&>(g_origGetKeyState), reinterpret_cast<PVOID>(hookedGetKeyState));
-      DetourAttach(&reinterpret_cast<PVOID&>(g_origGetKeyboardState), reinterpret_cast<PVOID>(hookedGetKeyboardState));
-      g_installed = DetourTransactionCommit() == NO_ERROR;
-    });
+    std::lock_guard lock(g_installMutex);
+    if (g_installed) {
+      return true;
+    }
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&installInputHooks), &g_runtimeModule);
+    if (DetourTransactionBegin() != NO_ERROR) {
+      return false;
+    }
+    DetourUpdateThread(GetCurrentThread());
+    DetourAttach(&reinterpret_cast<PVOID&>(g_origGetCursorPos), reinterpret_cast<PVOID>(hookedGetCursorPos));
+    DetourAttach(&reinterpret_cast<PVOID&>(g_origSetCursorPos), reinterpret_cast<PVOID>(hookedSetCursorPos));
+    DetourAttach(&reinterpret_cast<PVOID&>(g_origGetAsyncKeyState), reinterpret_cast<PVOID>(hookedGetAsyncKeyState));
+    DetourAttach(&reinterpret_cast<PVOID&>(g_origGetKeyState), reinterpret_cast<PVOID>(hookedGetKeyState));
+    DetourAttach(&reinterpret_cast<PVOID&>(g_origGetKeyboardState), reinterpret_cast<PVOID>(hookedGetKeyboardState));
+    g_installed = DetourTransactionCommit() == NO_ERROR;
     return g_installed;
+  }
+
+  void uninstallInputHooks() {
+    std::lock_guard lock(g_installMutex);
+    if (!g_installed) {
+      return;
+    }
+    holdGameInput(false);
+    if (DetourTransactionBegin() != NO_ERROR) {
+      return;
+    }
+    DetourUpdateThread(GetCurrentThread());
+    DetourDetach(&reinterpret_cast<PVOID&>(g_origGetCursorPos), reinterpret_cast<PVOID>(hookedGetCursorPos));
+    DetourDetach(&reinterpret_cast<PVOID&>(g_origSetCursorPos), reinterpret_cast<PVOID>(hookedSetCursorPos));
+    DetourDetach(&reinterpret_cast<PVOID&>(g_origGetAsyncKeyState), reinterpret_cast<PVOID>(hookedGetAsyncKeyState));
+    DetourDetach(&reinterpret_cast<PVOID&>(g_origGetKeyState), reinterpret_cast<PVOID>(hookedGetKeyState));
+    DetourDetach(&reinterpret_cast<PVOID&>(g_origGetKeyboardState), reinterpret_cast<PVOID>(hookedGetKeyboardState));
+    g_installed = DetourTransactionCommit() != NO_ERROR;
   }
 
   void holdGameInput(bool held) {
@@ -164,6 +184,26 @@ namespace dxvk {
       g_origSetCursorPos(g_heldCursor.x, g_heldCursor.y);
     }
     g_held.store(held, std::memory_order_relaxed);
+  }
+
+  namespace {
+    // Returns true while the process exits, when the other threads are already gone and may have left a lock held.
+    bool processExiting() {
+      typedef BOOLEAN(NTAPI* PFN_RtlDllShutdownInProgress)();
+      static const auto shutdownInProgress = reinterpret_cast<PFN_RtlDllShutdownInProgress>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
+      return shutdownInProgress != nullptr && shutdownInProgress();
+    }
+
+    // The hooks point into this module, so they are removed when a host unloads it, as
+    // remixapi_lib_shutdownAndUnloadRemixDll does. The CRT runs this destructor on DLL_PROCESS_DETACH.
+    struct InputHookUnloadGuard {
+      ~InputHookUnloadGuard() {
+        if (!processExiting()) {
+          uninstallInputHooks();
+        }
+      }
+    } g_unloadGuard;
   }
 
 }

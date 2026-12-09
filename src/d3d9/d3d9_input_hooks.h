@@ -32,6 +32,9 @@ namespace dxvk {
   // Returns false when they could not be hooked.
   bool installInputHooks();
 
+  // Releases the game's input and removes the hooks. Runs when the runtime unloads.
+  void uninstallInputHooks();
+
   // Holds or releases the game's input. Called with the menu's state, and safe to call every frame.
   void holdGameInput(bool held);
 
