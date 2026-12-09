@@ -35,7 +35,7 @@ All controls are in the developer menu, **Game Setup → Step 2: Parameter Tunin
 
 ## When auto-detection is not enough
 
-- **Manual camera constants.** With `autoDetect` off, set the constant names under **Camera and Transform Constants**. The names are the ones in each vertex shader's constant table.
+- **Manual camera constants.** With `autoDetect` off, set the constant names under **Camera and Transform Constants**. The names are the ones in each vertex shader's constant table. The `[WorldSpaceCapture] vertex shader` log lines list each shader's matrices with their registers. For an engine that sends a world-to-view matrix and a projection to some shaders and only object-to-view or view-space bones plus the projection to others, naming the view and the projection is enough: shaders with the projection but without the view are placed through the main camera's view-to-world matrix.
 - **Materials.** The **Shader Materials** section picks the samplers for albedo, normal, gloss and emissive maps when the automatic sampler roles are wrong. `rtx.useVertexCapturedTexcoords` and `rtx.worldSpaceCapture.captureVertexColor` keep the vertex shader's UVs and color; check both in a playable scene, since vertex color can hold baked lighting.
 - **Effects and passes.** **Draw Selection** decides which draws are ray traced: repeated lighting passes, draws without a plan or an albedo texture, and blended effects.
 - **Lights and emission.** See [ShaderLightingTools.md](ShaderLightingTools.md).
