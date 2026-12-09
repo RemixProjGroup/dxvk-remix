@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `7` |
+| `REMIXAPI_VERSION_MINOR` | `8` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -38,6 +38,10 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_CAMERA_FRAME_EVENT_HISTORY_INVALID` | `0x2u` |
 | `REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT` | `0x8u` |
 | `REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT` | `256` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_CLAMP` | `0u // Black.` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_REPEAT` | `1u // The image tiles.` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_MIRROR` | `2u // The image tiles, every other copy flipped.` |
+| `REMIXAPI_LIGHT_GOBO_WRAP_EXTEND` | `3u // The edge texels continue.` |
 | `REMIXAPI_TEXTURE_HOST_IMPORT_FLAG_REPLACE` | `0x1u` |
 | `REMIXAPI_TEXTURE_ENCODING_NONE` | `0u` |
 | `REMIXAPI_TEXTURE_ENCODING_NORMAL_TANGENT_XY` | `1u  // normal: unsigned X/Y, Z rebuilt` |
@@ -217,6 +221,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT` | `0x4E561003` | Added in 1.6. |
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT` | `0x4E561004` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT` | `0x4E561006` | Added in 1.7. 0x4E561005 is reserved for the deferred layered materials; never give it to another struct. |
+| `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT` | `0x4E561007` | Added in 1.8. |
 
 ### `remixapi_ErrorCode`
 
@@ -1017,6 +1022,28 @@ New particle system struct with animated curve support
 | `remixapi_Bool` | `shaping_hasvalue` |  |
 | `remixapi_LightInfoLightShaping` | `shaping_value` |  |
 | `float` | `volumetricRadianceScale` |  |
+
+### `remixapi_LightInfoGoboEXT`
+
+Chain on the remixapi_LightInfo of a sphere light (remixapi_LightInfoSphereEXT) to project a texture (a gobo) from
+the light along its shaping direction, as the USD gobo attributes of documentation/LightGobos.md do. The light
+needs shaping, or the gobo is ignored. Other fields left zero keep the default of their USD attribute.
+A flat struct (docs/api-vnext-design.md, section 3.5). CreateLight and UpdateLightDefinition read it; the 32-bit
+bridge does not carry it yet.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 48 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint64_t` | `textureHash` | The hash of a texture created with CreateTexture or imported, as the material "0x<hash>" paths name it. The light renders without its gobo until a texture with this hash exists and is resident. |
+| `remixapi_Float3D` | `up` | The direction the top of the image faces, across the shaping direction. Zero uses the world up axis. |
+| `float` | `fovDegrees` | The full angle the longer side of the image spans, in degrees. Zero uses twice the shaping cone angle. |
+| `float` | `rotationDegrees` | Turns the image around the shaping direction, counterclockwise as seen from the light, in degrees. |
+| `uint32_t` | `wrapMode` | REMIXAPI_LIGHT_GOBO_WRAP_*. |
+| `remixapi_Bool` | `invert` | Projects the inverse of the image. |
+| `remixapi_Bool` | `useAlpha` | Takes the image from the texture's alpha channel instead of its color. |
 
 ### `remixapi_LightInfoRectEXT`
 

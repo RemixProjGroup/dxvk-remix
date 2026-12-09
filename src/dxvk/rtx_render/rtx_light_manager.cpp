@@ -728,7 +728,8 @@ namespace dxvk {
           return kNotSimilar;
         }
 
-        if (pGoboA != nullptr && pGoboA->texture.getUniqueKey() != pGoboB->texture.getUniqueKey()) {
+        if (pGoboA != nullptr && (pGoboA->texture.getUniqueKey() != pGoboB->texture.getUniqueKey() ||
+                                  pGoboA->textureHash != pGoboB->textureHash)) {
           return kNotSimilar;
         }
       }
@@ -1104,24 +1105,33 @@ namespace dxvk {
     }
 
     SceneManager& sceneManager = device()->getCommon()->getSceneManager();
+    const RtxTextureManager& textureManager = device()->getCommon()->getTextureManager();
 
     // Note: Every gobo index is resolved again each frame, so no light keeps an index from an earlier texture table.
     // A light that is updated after this call has no index and renders without its gobo for that frame.
-    const auto trackGoboTexture = [&sceneManager](const RtLight& light) {
+    const auto trackGoboTexture = [&sceneManager, &textureManager](const RtLight& light) {
       const RtLightGobo* pGobo = light.getGobo();
       if (pGobo == nullptr) {
         return;
       }
 
+      TextureRef texture = pGobo->texture;
+      if (!texture.isValid() && pGobo->textureHash != 0) {
+        TextureRef keyed;
+        if (textureManager.findTextureByUniqueKey(pGobo->textureHash, keyed) && keyed.getImageHash() == pGobo->textureHash) {
+          texture = keyed;
+        }
+      }
+
       // Note: Tracked synchronously like the dome light texture so all of its mips stay resident.
       uint32_t textureIndex = BINDING_INDEX_INVALID;
-      sceneManager.trackTexture(pGobo->texture, textureIndex, true, false);
+      sceneManager.trackTexture(texture, textureIndex, true, false);
 
       // Note: A texture without an image would sample the black dummy texture and turn the light off,
       // so the light renders without its gobo until the texture has an image.
-      const DxvkImageView* pImageView = pGobo->texture.getImageView();
+      const DxvkImageView* pImageView = texture.getImageView();
       if (textureIndex >= BINDING_INDEX_INVALID || pImageView == nullptr) {
-        const Rc<ManagedTexture>& managedTexture = pGobo->texture.getManagedTexture();
+        const Rc<ManagedTexture>& managedTexture = texture.getManagedTexture();
         if (managedTexture != nullptr && managedTexture->m_state.load() == ManagedTexture::State::kFailed) {
           ONCE(Logger::warn("A light gobo texture failed to load. Lights using it are rendered without their gobo."));
         }
@@ -1131,7 +1141,7 @@ namespace dxvk {
       }
 
       // Note: The automatic aspect uses the asset's size, as smaller mips round the sides of the image.
-      const Rc<ManagedTexture>& managedTexture = pGobo->texture.getManagedTexture();
+      const Rc<ManagedTexture>& managedTexture = texture.getManagedTexture();
       const bool hasAssetData = managedTexture != nullptr && managedTexture->m_assetData != nullptr;
       const VkExtent3D extent = hasAssetData ? managedTexture->m_assetData->info().extent : pImageView->mipLevelExtent(0);
       light.setGoboTexture(static_cast<uint16_t>(textureIndex), extent.width, extent.height, pImageView->info().format);

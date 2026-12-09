@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 7
+#define REMIXAPI_VERSION_MINOR 8
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -185,6 +185,8 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT                    = 0x4E561004,
     // Added in 1.7. 0x4E561005 is reserved for the deferred layered materials; never give it to another struct.
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT     = 0x4E561006,
+    // Added in 1.8.
+    REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT                  = 0x4E561007,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -950,6 +952,39 @@ extern "C" {
     remixapi_LightInfoLightShaping shaping_value;
     float                          volumetricRadianceScale;
   } remixapi_LightInfoSphereEXT;
+
+  // Values of remixapi_LightInfoGoboEXT::wrapMode: what the gobo projects outside its image.
+  #define REMIXAPI_LIGHT_GOBO_WRAP_CLAMP  0u // Black.
+  #define REMIXAPI_LIGHT_GOBO_WRAP_REPEAT 1u // The image tiles.
+  #define REMIXAPI_LIGHT_GOBO_WRAP_MIRROR 2u // The image tiles, every other copy flipped.
+  #define REMIXAPI_LIGHT_GOBO_WRAP_EXTEND 3u // The edge texels continue.
+
+  // Chain on the remixapi_LightInfo of a sphere light (remixapi_LightInfoSphereEXT) to project a texture (a gobo) from
+  // the light along its shaping direction, as the USD gobo attributes of documentation/LightGobos.md do. The light
+  // needs shaping, or the gobo is ignored. Other fields left zero keep the default of their USD attribute.
+  // A flat struct (docs/api-vnext-design.md, section 3.5). CreateLight and UpdateLightDefinition read it; the 32-bit
+  // bridge does not carry it yet.
+  typedef struct remixapi_LightInfoGoboEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 48 for revision 1
+    uint32_t            revision;      // 1
+    // The hash of a texture created with CreateTexture or imported, as the material "0x<hash>" paths name it.
+    // The light renders without its gobo until a texture with this hash exists and is resident.
+    uint64_t            textureHash;
+    // The direction the top of the image faces, across the shaping direction. Zero uses the world up axis.
+    remixapi_Float3D    up;
+    // The full angle the longer side of the image spans, in degrees. Zero uses twice the shaping cone angle.
+    float               fovDegrees;
+    // Turns the image around the shaping direction, counterclockwise as seen from the light, in degrees.
+    float               rotationDegrees;
+    // REMIXAPI_LIGHT_GOBO_WRAP_*.
+    uint32_t            wrapMode;
+    // Projects the inverse of the image.
+    remixapi_Bool       invert;
+    // Takes the image from the texture's alpha channel instead of its color.
+    remixapi_Bool       useAlpha;
+  } remixapi_LightInfoGoboEXT;
 
   typedef struct remixapi_LightInfoRectEXT {
     remixapi_StructType            sType;

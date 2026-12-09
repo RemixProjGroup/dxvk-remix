@@ -154,6 +154,9 @@ struct RtLightGoboFrames {
 // A texture projected from a sphere light along its shaping direction, see documentation/LightGobos.md.
 struct RtLightGobo {
   TextureRef texture;
+  // The unique key of an API texture, used when texture is empty. The light manager looks it up each frame,
+  // so a texture created after the light is found when it arrives.
+  uint64_t textureHash = 0;
   Vector2 scale { 1.0f, 1.0f };
   Vector2 offset { 0.0f, 0.0f };
   // Rotation around the shaping direction, counterclockwise as seen from the light.

@@ -287,6 +287,16 @@ namespace {
     check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT, k16) == 2 &&
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT, k15) == 0,
           "the bridge forwards the made albedo's description with the mapping");
+    // Light gobos (1.8).
+    check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT), "the light gobo is a flat struct");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1,
+          "both light functions read the light gobo");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 0 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 0,
+          "only lights read the light gobo");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 0,
+          "the bridge does not forward the light gobo");
     // A newer client gets every struct that an older one gets.
     const uint64_t versions[] = {
       REMIXAPI_VERSION_MAKE(1, 0, 0), REMIXAPI_VERSION_MAKE(1, 1, 0), REMIXAPI_VERSION_MAKE(1, 4, 0), k15, k16,

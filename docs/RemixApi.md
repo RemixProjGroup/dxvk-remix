@@ -1332,6 +1332,46 @@ changing how they light surfaces. The light still takes part in the
 volumetrics passes' light sampling, where it adds nothing. 1 is the
 neutral value. The developer option
 `rtx.volumetrics.debugDisableRadianceScaling` treats every scale as 1.
+### Light gobos (1.8)
+
+```c
+typedef struct remixapi_LightInfoGoboEXT {  // flat, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;         // 48 for revision 1
+  uint32_t            revision;         // 1
+  uint64_t            textureHash;      // a texture from CreateTexture or an import
+  remixapi_Float3D    up;               // zero: the world up axis
+  float               fovDegrees;       // zero: twice the shaping cone angle
+  float               rotationDegrees;
+  uint32_t            wrapMode;         // REMIXAPI_LIGHT_GOBO_WRAP_CLAMP, _REPEAT, _MIRROR or _EXTEND
+  remixapi_Bool       invert;
+  remixapi_Bool       useAlpha;
+} remixapi_LightInfoGoboEXT;
+```
+
+Chain `remixapi_LightInfoGoboEXT` on the `remixapi_LightInfo` of a sphere light
+with shaping (`CreateLight`, `CreateLightBatched`, `UpdateLightDefinition`) to
+project a texture from it, as a USD light's `inputs:shaping:gobo:*` attributes do
+(`documentation/LightGobos.md`). The fields mean what the USD attributes of the
+same names mean, and the attributes the struct does not carry keep their
+defaults.
+
+- **The texture** is named by its hash, like the `0x<hash>` paths of a material.
+  Upload it first with `CreateTexture` (a BC texture can go up as the game stores
+  it, with `remixapi_TextureInfoHostImportEXT`). The light can be created before
+  the texture: it renders without its gobo until a texture with that hash is
+  resident, and the runtime looks the hash up each frame. Destroying the texture
+  takes the gobo away again.
+- **`up`** orients the image: its top faces `up`, projected across the shaping
+  direction. The light's `remixapi_LightInfoSphereEXT` has no orientation of its
+  own, so pass the light's up axis when the image has to turn with the light.
+- A `textureHash` of 0 attaches no gobo, and a light without shaping ignores the
+  struct with a one-time warning. `CreateLight` returns `INVALID_ARGUMENTS` for a
+  revision below 1, a `bodySize` below 48, an unknown `wrapMode` or a value that
+  is not finite.
+- `QueryStructSupport` reports revision 1 on both light functions. The 32-bit
+  bridge does not carry it yet.
 
 ### `DrawLightInstance`
 
@@ -1911,7 +1951,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.7.0. 1.6 and 1.7 append no slot to `remixapi_Interface`. The sType `0x4E561005` is
+The API version is 1.8.0. 1.6, 1.7 and 1.8 append no slot to `remixapi_Interface`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of

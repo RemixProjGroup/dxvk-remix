@@ -1130,6 +1130,66 @@ namespace {
       return RtLightShaping{};
     }
 
+    // Returns the remixapi_LightInfoGoboEXT chained from pNext, or null.
+    const remixapi_LightInfoGoboEXT* findLightGobo(const void* pNext) {
+      struct Header { remixapi_StructType sType; void* pNext; };
+      uint32_t walked = 0;
+      for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+           h = static_cast<const Header*>(h->pNext), ++walked) {
+        if (h->sType == REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) {
+          return reinterpret_cast<const remixapi_LightInfoGoboEXT*>(h);
+        }
+        if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+          break;
+        }
+      }
+      return nullptr;
+    }
+
+    static_assert(sizeof(remixapi_LightInfoGoboEXT) - offsetof(remixapi_LightInfoGoboEXT, bodySize) == 48,
+                  "The body of a flat struct is the same on x86 and x64");
+
+    // Attaches the gobo of an API sphere light, see documentation/LightGobos.md.
+    // Returns false when the gobo struct holds values the API does not allow.
+    bool attachLightGobo(RtLight& light, const remixapi_LightInfoGoboEXT& src, const remixapi_LightInfoLightShaping* shaping) {
+      constexpr uint32_t kBody = uint32_t(sizeof(remixapi_LightInfoGoboEXT) - offsetof(remixapi_LightInfoGoboEXT, bodySize));
+      const bool finite = std::isfinite(src.up.x) && std::isfinite(src.up.y) && std::isfinite(src.up.z) &&
+                          std::isfinite(src.fovDegrees) && std::isfinite(src.rotationDegrees);
+      if (src.revision < 1 || src.bodySize < kBody || src.wrapMode > REMIXAPI_LIGHT_GOBO_WRAP_EXTEND || !finite) {
+        return false;
+      }
+      if (src.textureHash == 0) {
+        return true;
+      }
+      // The gobo is projected along the shaping axis, so only sphere lights with shaping can carry one.
+      if (shaping == nullptr) {
+        ONCE(Logger::warn("Ignoring a light gobo on an API sphere light without shaping. Light gobos need a shaping direction."));
+        return true;
+      }
+
+      constexpr float kMinFovDegrees = 1.0f;
+      constexpr float kMaxFovDegrees = 179.0f;
+      const float fovDegrees = src.fovDegrees > 0.0f ? src.fovDegrees : 2.0f * std::abs(shaping->coneAngleDegrees);
+
+      auto gobo = std::make_shared<RtLightGobo>();
+      gobo->textureHash = src.textureHash;
+      gobo->fovRadians = DegToRad(std::clamp(fovDegrees, kMinFovDegrees, kMaxFovDegrees));
+      gobo->rotationRadians = DegToRad(src.rotationDegrees);
+      switch (src.wrapMode) {
+      case REMIXAPI_LIGHT_GOBO_WRAP_REPEAT: gobo->wrapMode = RtLightGoboWrapMode::Repeat; break;
+      case REMIXAPI_LIGHT_GOBO_WRAP_MIRROR: gobo->wrapMode = RtLightGoboWrapMode::Mirror; break;
+      case REMIXAPI_LIGHT_GOBO_WRAP_EXTEND: gobo->wrapMode = RtLightGoboWrapMode::Extend; break;
+      default: gobo->wrapMode = RtLightGoboWrapMode::Clamp; break;
+      }
+      gobo->invert = src.invert != 0;
+      gobo->useAlpha = src.useAlpha != 0;
+
+      const Vector3 sceneUp = RtxOptions::zUp() ? Vector3(0.0f, 0.0f, 1.0f) : Vector3(0.0f, 1.0f, 0.0f);
+      const Vector3 up = tovec3(src.up);
+      light.setGobo(std::move(gobo), lengthSqr(up) > 0.0f ? normalize(up) : sceneUp);
+      return true;
+    }
+
     std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
       if (auto src = pnext::find<remixapi_LightInfoUSDEXT>(&info)) {
         if (auto lightData = LightData::tryCreate(*src)) {
@@ -1144,13 +1204,21 @@ namespace {
           return {};
         }
 
-        return RtSphereLight::tryCreate(
+        std::optional<RtLight> light = RtSphereLight::tryCreate(
           tovec3(src->position),
           tovec3(info.radiance),
           src->radius,
           *shaping,
           src->volumetricRadianceScale
         );
+        if (light.has_value()) {
+          if (const remixapi_LightInfoGoboEXT* gobo = findLightGobo(info.pNext)) {
+            if (!attachLightGobo(*light, *gobo, src->shaping_hasvalue ? &src->shaping_value : nullptr)) {
+              return {};
+            }
+          }
+        }
+        return light;
       }
       if (auto src = pnext::find<remixapi_LightInfoRectEXT>(&info)) {
         const auto shaping = toRtLightShaping(src->shaping_hasvalue ? &src->shaping_value : nullptr);

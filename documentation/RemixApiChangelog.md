@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own palette row through its V coordinate. `REMIXAPI_MAX_PALETTE_BANDS` (64).
   `QueryStructSupport` reports revision 2. Revision 1 bodies read as before.
   See `docs/RemixApi.md`, "The made albedo".
+- 2026-12-01: version 1.8.0, light gobos. New flat struct
+  `remixapi_LightInfoGoboEXT` (`REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT` =
+  0x4E561007, revision 1, 48-byte body) and the `REMIXAPI_LIGHT_GOBO_WRAP_*`
+  values. Chained on the `remixapi_LightInfo` of a sphere light with shaping
+  (`CreateLight`, `CreateLightBatched`, `UpdateLightDefinition`), it projects a
+  texture named by its hash from the light: texture, up direction, field of view,
+  rotation, wrap mode, invert and alpha. `QueryStructSupport` reports it on both
+  light functions. The bridge does not forward it. See `docs/RemixApi.md`, "Light
+  gobos (1.8)".
 - 2026-11-17: version 1.7.0. Light replacements apply to API lights: a
   `light_<key>` prim in a mod replaces, tunes or turns off the light created
   with that `remixapi_LightInfo::hash`. `remixapi_AssetKeyEXT` can be chained

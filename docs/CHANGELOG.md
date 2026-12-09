@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-08
 
+### Light gobos on API lights (Remix API 1.8)
+A host can now give an API sphere light a gobo by chaining the new flat struct `remixapi_LightInfoGoboEXT` (`0x4E561007`), which names an API-uploaded texture by its hash, as USD lights do with their `inputs:shaping:gobo:*` attributes. Game lights that carry a gobo texture can project it without a USD mod. `QueryStructSupport` reports it on `CreateLight` and `UpdateLightDefinition`; the 32-bit bridge does not forward it yet. `rtx.apiRecord` records it.
+- API: `remixapi_LightInfoGoboEXT`, `REMIXAPI_LIGHT_GOBO_WRAP_*`. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light gobos (1.8)"; [LightGobos.md](../documentation/LightGobos.md), "Data flow"; [RemixApi-Migration.md](RemixApi-Migration.md).
+
 ### Light replacements for API lights; asset keys fall back to the default key
 `light_<key>` prims in mods now replace, tune or turn off lights that a plugin creates through the Remix API, as they already did for D3D9 game lights; API lights never got a replacement lookup, so modders could not touch the lights of API hosts. The key is the light's hash, or the host's `remixapi_AssetKeyEXT` key and aliases when it chains one on `remixapi_LightInfo`; unauthored values come from the API light, every update is merged again, a hot reload updates live lights, and the gobo textures of replacement lights resolve. Keyed meshes and materials now also fall back to their default key (mesh hash, material content hash) after the key and aliases miss, the same order as lights, so existing `mesh_`/`mat_` replacements keep matching when a host starts sending `remixapi_AssetKeyEXT`. Part of API 1.7: `QueryStructSupport` reports `remixapi_AssetKeyEXT` on `CreateLight` and `UpdateLightDefinition`; the bridge does not forward it on lights.
 - Options: none. The existing "Enable Enhanced Lights" (`rtx.enableReplacementLights`) also covers API lights. It applies mod content and costs nothing without mods.
