@@ -61,7 +61,7 @@ Useful meson options, passed with `-MesonArgs` (for example `.\scripts\build.ps1
 
 Changing an option on an existing build dir reconfigures it; `-Clean` starts over.
 
-The build has known traps: the toolchain is fixed per build dir, many-core machines need the job count capped at 4, and a shader change can need a second build before `d3d9.dll` relinks. The [`rtx-build` skill](../.claude/skills/rtx-build/SKILL.md) describes each one and its fix.
+The build has known traps: the toolchain is fixed per build dir, the job count must fit the RAM (`build.ps1` picks one job per 4 GB, at most the CPU count and 16), and a shader change can need a second build before `d3d9.dll` relinks. The [`rtx-build` skill](../.claude/skills/rtx-build/SKILL.md) describes each one and its fix.
 
 The bridge builds separately with `.\bridge\scripts\build.ps1` (see the [`bridge-build` skill](../.claude/skills/bridge-build/SKILL.md)).
 

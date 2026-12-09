@@ -1405,7 +1405,7 @@ namespace dxvk {
       why = str::format("the Remix render thread (CPU) holds the frame rate: ", f1(csCpuMs), " ms of CPU per frame");
     } else {
       why = str::format("the GPU waits for frames (busy ", uint32_t(gpuBusy * 100.0),
-                        "%): the game thread or the bridge holds the frame rate, see [Perf] in remix-comp.log and [PerfBridge] in bridge32.log");
+                        "%): the game thread or the bridge holds the frame rate, see [Perf] in remix-dxvk.log and [PerfBridge] in bridge32.log");
     }
     if (nativeDlss) {
       why += ". DLSS renders at the full output size, so a driver DLSS override is likely";
@@ -1533,7 +1533,7 @@ namespace dxvk {
       "[PerfSummary] ", when, ": ", session.windows.size(), " windows of ", uint32_t(kPerfWindowSeconds),
       " s of ray traced frames, median ", f1(sortedAt(fps, 0.5)), " fps, worst window ", f1(fps.front()),
       " fps | most often held by ", kPerfVerdictNames[top], " (", shares, ") | slowest windows: ", worst,
-      " (the [Session] status lines in remix-comp.log at those times name the place)"));
+      " (the [Session] status lines in remix-dxvk.log at those times name the place)"));
   }
 
   void RtxContext::setScreenOverlayData(Rc<DxvkBuffer> stagingBuffer, uint32_t width, uint32_t height, VkFormat format, float opacity) {

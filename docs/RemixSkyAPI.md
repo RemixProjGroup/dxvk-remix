@@ -53,7 +53,7 @@ All `NoSave`; set them whenever they change (every frame is fine).
 
 | Key | Value |
 |---|---|
-| `rtx.weather.gameWeather` | the current weather: one id, or several separated by commas, **most specific first** (`"0002B52A, CommonwealthClear, pleasant"`). Ids are any strings the game has: FormIDs, editor names, classes. Empty = none. |
+| `rtx.weather.gameWeather` | the current weather: one id, or several separated by commas, **most specific first** (`"0012AB30, ClearWeather, pleasant"`). Ids are any strings the game has: FormIDs, editor names, classes. Empty = none. |
 | `rtx.weather.gameWeatherOutgoing` | the weather being left, same form, when the game blends weathers itself |
 | `rtx.weather.gameWeatherBlend` | `0..1`: the game's own blend from outgoing to current, followed exactly; `-1` (default): the runtime blends to a new weather over the preset's transition time |
 
@@ -66,7 +66,7 @@ One file per preset, `<name>.conf`, in `rtx.weather.presetDirectory` (default `r
 folder). A preset lists the settings it overrides, in rtx.conf syntax, plus keys of its own:
 
 ```
-weather.bindings = 001C3D5E, CommonwealthGSRadstorm
+weather.bindings = 0012AB34, StormWeather
 weather.transitionSeconds = 8
 weather.enabled = true
 
@@ -81,7 +81,7 @@ Any `rtx.atmosphere.*` key may appear (weather fields and others: the sun, cloud
 it shows, exactly those keys override the user's settings. A number or a colour written `x<value>` is a
 multiplier on the user's own value (`x0.75, 0.9, 0.6` per channel), so the preset follows the user's tuning.
 `weather.enabled = false` keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
-PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus) are written to the folder once (a
+PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.
 
 Edit them in the dev menu: Sky > Weather > Open Weather Presets opens the editor window.

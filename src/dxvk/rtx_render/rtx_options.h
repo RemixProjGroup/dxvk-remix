@@ -1247,7 +1247,9 @@ namespace dxvk {
 
     RTX_OPTION_ARGS("rtx", bool, useWhiteMaterialMode, false, "Override all objects' materials by white material",
                     args.environment = "RTX_USE_WHITE_MATERIAL_MODE");
-    RTX_OPTION("rtx", bool, useHighlightLegacyMode, false, "");
+    RTX_OPTION("rtx", bool, useHighlightLegacyMode, false,
+               "The developer menu's Highlight Legacy Materials (flash red) toggle. Nothing in the renderer reads it, so "
+               "it has no effect.");
     RTX_OPTION("rtx", bool, linearizeSrgbTextures, true,
                "Detects opaque albedo and emissive textures that use an sRGB format and skips the path tracer's "
                "software gamma conversion for them, because the texture hardware already converts them on read. This "
@@ -1255,8 +1257,9 @@ namespace dxvk {
                "software conversion.\n"
                "Turn it off to always apply the software conversion, whatever the texture format.");
     RTX_OPTION("rtx", bool, enableSpecularMetal, true,
-               "For API materials that describe a specular/gloss roughness map (remixapi_MaterialInfoOpaqueSpecGlossEXT "
-               "with a non-zero metal strength), derives a per-pixel metalness from the map's red (specular) channel. "
+               "For materials that describe a specular/gloss roughness map with a non-zero metal strength (API materials "
+               "through remixapi_MaterialInfoOpaqueSpecGlossEXT, and USD materials through "
+               "inputs:specular_metal_strength), derives a per-pixel metalness from the map's red (specular) channel. "
                "Turn it off to keep such materials dielectric, using only the constant metalness. Roughness is "
                "unaffected.");
     RTX_OPTION("rtx", float, nativeMipBias, 0.0f,
@@ -1804,8 +1807,9 @@ namespace dxvk {
                  "When off, the export returns an error so the host uses its own path, and a repeated import keeps the "
                  "first image.");
       RTX_OPTION("rtx.hostImport", bool, enableMaterialAlbedoTint, true,
-                 "Applies the albedo tint an API material declares (remixapi_MaterialInfoOpaqueAlbedoTintEXT) to its "
-                 "albedo texture, so a host can share one untinted texture between differently tinted materials. "
+                 "Applies the albedo tint a material declares (remixapi_MaterialInfoOpaqueAlbedoTintEXT for API materials, "
+                 "inputs:albedo_tint for USD materials) to its albedo texture, so a host can share one untinted texture "
+                 "between differently tinted materials. "
                  "Materials without a tint are unaffected. Takes effect immediately.");
       RTX_OPTION("rtx.hostImport", bool, shareGeometryAcrossMaterials, true,
                  "API instances with a per-instance material override (remixapi_InstanceInfoMaterialOverrideEXT) share "

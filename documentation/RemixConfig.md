@@ -120,7 +120,7 @@ Dynamic layers are controlled through the Remix Logic system using `RtxOptionLay
 
 #### Creating a Config File for Dynamic Layers
 
-To create a `.conf` file that can be loaded by a dynamic layer:
+To create a `.conf` file that can be loaded by a dynamic layer (the Remix Logic side of this is in [RemixLogic.md](RemixLogic.md#conf-file-creation)):
 
 1. Launch the game.
 2. Open the Developer Menu and make the changes you want for your dynamic layer (e.g., indoor lighting settings). Avoid changing user settings like graphics quality or UI preferences.

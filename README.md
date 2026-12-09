@@ -35,7 +35,7 @@ option is listed in [`RtxOptions.md`](RtxOptions.md).
 | :-- | :-- |
 | **HDR10 output** | Follows Windows: when HDR is on for your display, the image rolls off to your display's peak brightness on a 10-bit HDR swap chain. Players can turn it off in the Alt+X menu. |
 | **New tone curve** | One smooth, natural tone curve by TheGreatHmmmmm, with a choice of two color primaries. An interactive chart in the developer menu shows the curve, and its handles edit exposure, contrast and peak brightness. |
-| **Color grade presets** | Editable looks (color matrix, color balance, saturation, contrast and curve shape) saved as files in `rtx-remix/colorgrade`. Pick one in the Alt+X menu, edit it live in the developer menu, and the runtime blends smoothly from one look to the next. |
+| **Color grade presets** | Editable looks (color matrix, color balance, saturation, contrast and curve shape) saved as files in `rtx-remix/colorgrade`. Pick one in the Alt+X menu, edit it live in the developer menu, and the runtime can blend from one look to the next (`rtx.tonemap.gradeBlendSeconds`, 0 by default: switches at once). |
 | **Screenshots** | Print Screen, or the Take Screenshot button in the Alt+X menu, saves the frame with the game's own interface and without the Remix menu, without a hitch. In HDR it saves an HDR PNG and a matching SDR PNG that shows correctly in ordinary viewers. |
 | **SCCR relief displacement** | A new default displacement mode that gives height-mapped surfaces deep, stable relief with correct depth and motion vectors. An optional shell-tracing mode keeps deep relief connected across triangle edges. |
 | **Light BVH light sampling** | An optional light selection (`rtx.lightSampling.mode = 1`): it picks lights by their bounds, power and direction, which keeps scenes with very many lights fast. RTXDI is the default. |
@@ -108,7 +108,7 @@ option is listed in [`RtxOptions.md`](RtxOptions.md).
 
 | Feature | What it does |
 | :-- | :-- |
-| **AMD and Intel GPUs** | Fixes for crashes at startup, safer default ray tracing modes, ReSTIR GI indirect lighting, the startup shader prewarm, and a detailed report when the GPU stops responding. |
+| **AMD and Intel GPUs** | Fixes for crashes at startup, safer default ray tracing modes, SHaRC indirect lighting (ReSTIR GI on GPUs without the features SHaRC needs), the startup shader prewarm, and a detailed report when the GPU stops responding. |
 | **Vulkan correctness** | A full validation sweep through every major rendering path fixed invalid usage that NVIDIA drivers tolerate and other drivers may not. |
 | **Stable objects in D3D9 games** | Identical props, skinned characters and objects from streamed buffers keep their own identity, so they no longer flicker, smear or swap places. |
 | **Alt-tab and windows** | No garbage frame after alt-tab into a fullscreen game, and a second game window no longer splits the frame. |
@@ -146,24 +146,28 @@ hash categories, game values and VRAM control.
 | **Remix API hosts** | Games, emulators and plugins that call the Remix C API ([`remix_c.h`](public/include/remix/remix_c.h)). A host can render through the API's own D3D9 device, from its own D3D11 device, or share the finished frame with an editor. |
 
 Remix Plus is built and tested on x64 Windows. It needs a GPU and driver with Vulkan ray tracing support. NVIDIA
-RTX GPUs get the full feature set; AMD and Intel GPUs run with ReSTIR GI indirect lighting and without the
-NVIDIA-only features (DLSS, Ray Reconstruction, DLSS-NR).
+RTX GPUs get the full feature set; AMD and Intel GPUs run with SHaRC indirect lighting (ReSTIR GI on GPUs without the
+features SHaRC needs) and without the NVIDIA-only features (DLSS, Ray Reconstruction, DLSS-NR).
 
 ## Install (players)
 
 1. Download the latest Remix Plus zip from the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page.
-2. Extract **every file** into the game's folder, next to the game's executable, and replace existing files.
-   - 32-bit games: the bridge's `d3d9.dll` and launcher go at the top, and the runtime goes in `.trex`.
-   - 64-bit games: the runtime files go next to the executable.
+   One zip serves 32-bit and 64-bit games; its `README.txt` has the same steps.
+2. Copy **every file** into the game's folder, next to the game's executable, and replace existing files.
+   - 32-bit games: copy the contents of the zip's `game folder`: the bridge's `d3d9.dll` and the `.trex` folder with
+     the runtime. Replace an existing `.trex` folder completely.
+   - 64-bit games: copy the contents of `game folder/.trex` next to the executable instead, without the bridge's
+     `d3d9.dll`.
 3. Start the game. On the first launch, a progress screen may appear while shaders compile.
 4. Press **Alt+X** to open the Remix menu.
 
 The runtime loads many DLLs that ship beside `d3d9.dll`, so a partial copy fails to load. Remix mods go in
 `rtx-remix/mods/`; see [`documentation/RemixModsForPlayers.md`](documentation/RemixModsForPlayers.md).
 
-The x64 package's `d3d11-forwarders` folder holds `d3d11.dll` and `dxgi.dll` for Remix API plugins that render a
-D3D11 game. Copy them next to `d3d9.dll` only when a plugin's instructions say so: any D3D11 game that finds them in
-its folder runs its D3D11 calls through Remix, without path tracing.
+The x64 development builds from GitHub Actions have a `d3d11-forwarders` folder (the v2.0.0 release does not) with
+`d3d11.dll` and `dxgi.dll` for Remix API plugins that render a D3D11 game. Copy them next to `d3d9.dll` only when a
+plugin's instructions say so: any D3D11 game that finds them in its folder runs its D3D11 calls through Remix, without
+path tracing.
 
 ## Graphics presets
 
@@ -184,7 +188,7 @@ pixel. Very Low runs Low's settings.
 | | Ultra | High | Medium | Low |
 | :-- | :-- | :-- | :-- | :-- |
 | **performance mode** | Off | Off | On | On |
-| **Light bounces** | 1 to 4 | 1 to 4 | 0 to 2 | 0 to 2 |
+| **Light bounces** | 1 to 4 | 1 to 4 | 0 to 2 | 0 to 1 |
 | **Indirect lighting** (SHaRC; ReSTIR GI on GPUs without 64-bit buffer atomics) | Ultra cache update | High cache update, about half the cost of Ultra | Medium | Medium |
 | **Separate direct and indirect denoising** | On | On | Off | Off |
 | **Sparse rendering** (with Ray Reconstruction on) | Off: full image quality | A share of pixels traced, set by the preset and render resolution; off when it would be close to full rate | Fewer pixels | Fewest pixels |
@@ -230,7 +234,8 @@ keeps every setting as you set it.
 
 - Windows 10 or 11.
 - Visual Studio 2026 (VS 18) or its Build Tools, with the x64 C++ tools. `scripts/build.ps1` prefers VS 18 and falls
-  back to VS 2022 or 2019. The bridge builds with VS 2019 or 2022.
+  back to VS 2022 or 2019. The bridge builds with VS 2019, or VS 2022 with the "MSVC v142 - VS 2019 C++ x64/x86 build
+  tools" component.
 - [Windows SDK 10.0.19041.0](https://developer.microsoft.com/en-us/windows/downloads/sdk-archive/) or newer.
 - [Meson 1.8.2+](https://mesonbuild.com/) and Ninja (`pip install --user meson ninja`).
 - [Vulkan SDK 1.4.313.2+](https://vulkan.lunarg.com/sdk/home#windows).
@@ -261,7 +266,7 @@ git submodule update --init --recursive   # if you cloned without --recursive
 | `-Denable_d3d11=true -Denable_dxgi=true` | Builds DXVK's D3D11 and DXGI modules, which Remix API hosts that render with D3D11 need. Both are off by default. |
 | `-Drelease_build=true` (default) | Leaves local paths out of the binary, installs no PDB, EXP or LIB, and runs an extra SPIR-V optimization pass. Set it to false for a development build. |
 | `-Dbuild_tag=<name>` | Prints `Build: <name>` once at startup in `remix-dxvk.log` (default `dev`). |
-| `-Jobs` | The script caps the job count at 4, because more parallel jobs can run the compiler out of memory. |
+| `-Jobs` | Ninja job count. By default the script picks one job per 4 GB of RAM, at most the logical CPU count and 16, because more parallel jobs can run the compiler out of memory. |
 
 **Build the bridge** (32-bit client and 64-bit server) into `bridge/_output/`:
 

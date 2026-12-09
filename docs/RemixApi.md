@@ -32,7 +32,7 @@ here apply to both.
 The recommended pattern is to **vendor `remix_c.h` directly into your
 project's `extern/` tree and include it as the type definition source**.
 Do not hand-type the structs, do not generate bindings — the header is
-small (about 1,800 lines), self-contained (no dependencies beyond `<stdint.h>`
+small (about 2,000 lines), self-contained (no dependencies beyond `<stdint.h>`
 and optionally `<windows.h>`), and ABI-stable within a major version.
 
 A working CMake setup looks like this:

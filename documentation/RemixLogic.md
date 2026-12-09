@@ -39,7 +39,7 @@ These components generate output values by examining the renderable state, or ot
 * Output how many times the game used a specific texture this frame
 * Output the current camera position
 * Determine if a given key combination is currently pressed
-* Read a global value stored by another graph
+* Read a value the game publishes (Game Value Read)
 
 ## Transform Components
 
@@ -657,7 +657,7 @@ Note that graphs are batched by a topological hash.  This means that large numbe
 
 # Conf file creation
 
-To create new .conf files to use with RtxOptionLayerAction, follow these steps:
+To create new .conf files to use with RtxOptionLayerAction, follow these steps. [RemixConfig.md](RemixConfig.md#creating-a-config-file-for-dynamic-layers) describes the same task from the config side.
 
 ## Initial Setup:
 

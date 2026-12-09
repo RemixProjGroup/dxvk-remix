@@ -89,16 +89,17 @@ still when you read scene counters. Turn off V-Sync and frame limits. Turn off d
 
 | GPU | Auto picks |
 | :-- | :-- |
-| NVIDIA RTX 40 and 50 series | High |
-| NVIDIA RTX 30 series | Medium |
-| NVIDIA RTX 20 series, other GPUs | Low |
+| NVIDIA RTX 30, 40 and 50 series | Medium |
+| NVIDIA RTX 30 series with 8 GB of VRAM or less | Low |
+| NVIDIA RTX 20 series, older NVIDIA GPUs, other vendors | Low |
 
-A GPU with 8 GB of VRAM or less gets one step lower, and turns on `rtx.lowMemoryGpu`. On non-NVIDIA GPUs, Auto also uses
-a resolution scale of 0.5.
+Auto never picks above Medium. A GPU with 8 GB of VRAM or less also turns on `rtx.lowMemoryGpu`. On non-NVIDIA GPUs,
+Auto also uses a resolution scale of 0.5. Very Low runs Low's settings. The players' guide has the same rule:
+[What Auto picks](../wiki/players/presets-and-performance.md#what-auto-picks).
 
 | | Ultra | High | Medium | Low |
 | :-- | :-- | :-- | :-- | :-- |
-| Light bounces | 1 to 4 | 1 to 4 | 0 to 2 | 0 to 2 |
+| Light bounces | 1 to 4 | 1 to 4 | 0 to 2 | 0 to 1 |
 | SHaRC indirect update | Ultra | High | Medium | Medium |
 | NRC preset (where selected) | Ultra | Ultra | Medium | Medium |
 | Separate direct and indirect denoising | On | On | Off | Off |
