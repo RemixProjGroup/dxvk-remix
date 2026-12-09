@@ -317,6 +317,22 @@
 // transparent texel the raster alpha test skipped), blue = only the raster found a surface, black = both missed.
 #define DEBUG_VIEW_RASTER_FIRST_HIT_VALIDATION 916
 
+// NUMOS haze v3 (rtx.atmosphere.hazeMode v3 and reference; composite.comp.slang storeHazeDebugView), written
+// to the debug view with a fixed scale and a mid-grey patch in the top left corner.
+// In-scatter: false color luminance in cd/m^2 with the legend strip. Transmittance: grey. Reference error: the
+// real-time near field against the reference. Haze only: the in-scatter per channel, log encoded. Gate: on sky
+// pixels, the sky composite against a surface at the near range (numosHazeGateError).
+#define DEBUG_VIEW_HAZE_IN_SCATTER 930
+#define DEBUG_VIEW_HAZE_TRANSMITTANCE 931
+#define DEBUG_VIEW_HAZE_REFERENCE_ERROR 932
+#define DEBUG_VIEW_HAZE_ONLY 933
+#define DEBUG_VIEW_HAZE_GATE 934
+// Step 1.3 checks, each a signed relative luminance difference encoded as grey 0.5 + 5 x difference (0 at -10 %,
+// 1 at +10 %; numosHazeEnvelopeError, numosHazeProfileStep, numosHazeFullIdentityError).
+#define DEBUG_VIEW_HAZE_ENVELOPE 935
+#define DEBUG_VIEW_HAZE_PROFILE 936
+#define DEBUG_VIEW_HAZE_FULL_IDENTITY 937
+
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,
   FinalRenderWithMaterialProperties,

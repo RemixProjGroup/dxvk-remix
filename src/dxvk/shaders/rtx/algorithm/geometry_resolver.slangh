@@ -1971,6 +1971,21 @@ void geometryResolverStorePsrAerialSurfaceDistance(uvec2 pixelCoordinate, float 
   AtmosphereForeground[pixelCoordinate] = foreground;
 }
 
+// Stores the world direction of a PSR reflection in AtmosphereForeground.rgb, so the composite can lay the
+// haze along the reflected ray instead of along the straight virtual ray behind the mirror.
+// The PSR passes leave the rgb alone (geometryResolverVertex).
+void geometryResolverStorePsrReflectionDirection(uvec2 pixelCoordinate, vec3 directionWorld)
+{
+  if (!skyProviderActive())
+  {
+    return;
+  }
+
+  vec4 foreground = AtmosphereForeground[pixelCoordinate];
+  foreground.rgb = directionWorld;
+  AtmosphereForeground[pixelCoordinate] = foreground;
+}
+
 // Returns true when the deferred decal kernel resolves the primary rays' unordered particles (geometryResolverDeferredUnorderedParticles).
 // Returns false in the PSR passes, whose segments are not camera rays.
 bool gbufferDeferUnorderedParticles()
@@ -2206,7 +2221,10 @@ void geometryResolverVertex(
   geometryResolverState.radiance += emissiveRadiance * geometryResolverState.attenuation;
   if (cb.skyMode == 1) {
     vec4 foreground = AtmosphereForeground[geometryResolverState.pixelCoordinate];
+#ifndef GBUFFER_PSR
+    // On a PSR pixel the rgb holds the reflection's direction instead (geometryResolverStorePsrReflectionDirection).
     foreground.rgb = geometryResolverState.radiance;
+#endif
     if (nearestContributorDistance < floatMax) {
       const float depthKm = max(skyProviderWorldToKm(nearestContributorDistance), 1e-5f);
       foreground.w = foreground.w > 0.0f ? min(foreground.w, depthKm) : depthKm;
@@ -2542,6 +2560,7 @@ void geometryResolverVertex(
         packedGeometryFlags);
 
       storeReflectionPSRData(psrData, geometryResolverState.pixelCoordinate);
+      geometryResolverStorePsrReflectionDirection(geometryResolverState.pixelCoordinate, sampledRay.direction);
 
       geometryResolverState.coneRadius = sampledRay.coneRadius;
 
@@ -2896,9 +2915,12 @@ void geometryPSRResolverVertex(
     {
       // A PSR path is delta from the camera on (mirror, glass, water), so no light sample reaches the sun
       // along it and it carries the disks, behind the cloud dome in their direction.
+      // The haze between the last PSR surface and the sky is added here, the haze in front of the
+      // first one in the composite.
       skyRadiance = skyProviderRadiance(ray.direction, geometryPSRResolverState.pixelCoordinate,
                                         /*isPrimaryRay=*/ false, /*applySkyIndirectScale=*/ false,
                                         NUMOS_SKY_DISKS_ALL);
+      skyRadiance = skyProviderHazeSky(skyRadiance, ray.origin, ray.direction, 2u);
     }
     else
     {
@@ -4127,6 +4149,7 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
       packedGeometryFlags);
 
     storeReflectionPSRData(psrData, pixelCoordinate);
+    geometryResolverStorePsrReflectionDirection(pixelCoordinate, sampledRay.direction);
     useAlternateDisocclusionThreshold =
       useAlternateDisocclusionThreshold || reflectionPSRSample.useAlternateDisocclusionThreshold;
   }
