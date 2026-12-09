@@ -3,6 +3,6 @@
 //
 // X(name, present)
 
-X("optionWrites", false)
+X("optionWrites", true)
 X("gameValueWrites", true)
 X("globalGraphs", false)

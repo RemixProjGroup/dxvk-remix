@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix Logic: graphs write RTX options
+New components Rtx Option Write Bool, Number, Vector2, Vector3, Color3 and Color4 set one RTX option each while their graph runs, with a per-node strength and priority. The values go into in-memory layers named `Remix Logic/Option Writes` that are never saved, and are removed when the node is disabled or its graph is destroyed. Options the catalogue marks `refused` (user settings, `NoSave` options, the deny list) are refused. Graph instances now also run their components' cleanup when all graphs are cleared, which before left option layers referenced and game values set.
+- Options: added `rtx.graph.enableOptionWrites` (default off), with the checkbox Allow Graph Option Writes in the Option Layers section.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#option-writes), [RemixConfig.md](../documentation/RemixConfig.md)
+
 ### Remix Logic: graphs write game values
 New components Game Value Write Number, Game Value Write Bool and Game Value Write String, and Game Value Read String. A graph can now drive anything that reads a game value, such as the game grade, the sky conventions and RemixFx parameters bound to a game value, and graphs can share values under `logic.*` keys. Writes happen only when the value changes, and a component removes its key on cleanup unless another writer changed it since.
 - Options: none.

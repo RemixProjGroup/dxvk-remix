@@ -240,6 +240,26 @@ namespace dxvk {
     void readOption(const Config& options, const RtxOptionLayer* layer);
     bool loadFromEnvironmentVariable(const RtxOptionLayer* envLayer, std::string* outValue = nullptr);
     void disableLayerValue(const RtxOptionLayer* layer);
+
+    enum class LayerWriteResult {
+      Unchanged,  // The layer already held the value with this blend. Nothing was dirtied.
+      Written,
+      Blocked,    // The layer holds another writer's value with a strength at least as high.
+    };
+
+    // Writes value with its own blend strength and threshold into layer, for writers that do not know the option's
+    // C++ type (Remix Logic's option write components). value is clamped to the option's limits in place first.
+    // Several writers can share one layer. A stored value is the caller's own when it equals previous with strength
+    // previousStrength (what the caller last wrote; previous is null when it holds nothing). Any other stored value
+    // is another writer's, and it is kept while its strength is at least blendStrength.
+    // Only bool, int, float and vector options are supported. Takes the option update mutex.
+    LayerWriteResult writeLayerValue(GenericValue& value, float blendStrength, float blendThreshold,
+                                     const GenericValue* previous, float previousStrength,
+                                     const RtxOptionLayer* layer);
+
+    // Removes the layer's value only while it equals expected with strength expectedStrength, so a writer never
+    // removes another writer's value. Returns true when the value was removed. Takes the option update mutex.
+    bool removeLayerValueIfEqual(const GenericValue& expected, float expectedStrength, const RtxOptionLayer* layer);
     void updateLayerBlendStrength(const RtxOptionLayer& optionLayer);
     void moveLayerValue(const RtxOptionLayer* sourceLayer, const RtxOptionLayer* destLayer);
     void clearFromStrongerLayers(const RtxOptionLayer* targetLayer = nullptr,

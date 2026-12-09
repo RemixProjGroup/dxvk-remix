@@ -256,6 +256,15 @@ void RtGraphBatch::removeAllInstances() {
   // This removes all of the instances and clears out the per-instance data
   // It retains the graph structure (the list of components and their properties).
 
+  for (auto& batch : m_componentBatches) {
+    const auto* spec = batch->getSpec();
+    if (spec && spec->cleanup) {
+      for (size_t index = 0; index < m_graphInstances.size(); index++) {
+        spec->cleanup(*batch, index);
+      }
+    }
+  }
+
   m_graphInstances.clear();
 
   // clear out the contents of each of the property vectors, but keep the actual vectors around.

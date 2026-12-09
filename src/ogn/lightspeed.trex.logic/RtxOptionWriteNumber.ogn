@@ -1,0 +1,67 @@
+{
+  "lightspeed.trex.logic.RtxOptionWriteNumber": {
+    "description": ["Writes a Float or Int option while the graph runs.\n\nThe value goes into an in-memory option layer for Remix Logic at the given priority. It is never saved, and it is removed when the component is disabled or the graph is destroyed. Float options blend with the layers below by Strength. Int options apply when Strength reaches 0.5.\n\nWrites happen only while rtx.graph.enableOptionWrites is on. Options a graph cannot write (user settings, options without a saved value, and options read only at start-up) are refused and logged once."],
+    "version": 1,
+    "uiName": "Rtx Option Write Number",
+    "language": "python",
+    "categoryDefinitions": "config/CategoryDefinition.json",
+    "categories": "Act",
+    "inputs": {
+      "optionName": {
+        "description": ["The full name of the RTX option to write (e.g., 'rtx.someOption')."],
+        "type": "token",
+        "default": "",
+        "metadata": {
+          "tokenCategory": "String"
+        },
+        "uiName": "Option Name"
+      },
+      "value": {
+        "description": ["The value to write. It is rounded to the nearest integer for an Int option, and clamped to the option's limits."],
+        "type": "float",
+        "default": 0.000000,
+        "uiName": "Value"
+      },
+      "enabled": {
+        "description": ["If false, the component's value is removed and the option returns to what the other layers set."],
+        "type": "bool",
+        "default": true,
+        "optional": true,
+        "uiName": "Enabled"
+      },
+      "strength": {
+        "description": ["The blend strength of the value (0.0 = no effect, 1.0 = full effect). Float and vector options blend with the layers below; Bool, Int and Vector2i options apply when it reaches 0.5. If two components write the same option at the same priority, the higher strength wins."],
+        "type": "float",
+        "default": 1.000000,
+        "metadata": {
+          "hardMin": 0.000000,
+          "hardMax": 1.000000
+        },
+        "optional": true,
+        "uiName": "Strength"
+      },
+      "priority": {
+        "description": ["The priority of the option layer the value is written to. Numbers are rounded to the nearest positive integer. Higher values are blended on top of lower values, including the layers of Rtx Option Layer Action components."],
+        "type": "float",
+        "default": 10000.000000,
+        "metadata": {
+          "hardMin": 100.000000,
+          "hardMax": 10000000.000000,
+          "softMin": 1000.000000,
+          "softMax": 20000.000000,
+          "uiStep": 100.000000
+        },
+        "optional": true,
+        "uiName": "Priority"
+      }
+    },
+    "outputs": {
+      "applied": {
+        "description": ["True while the component's value is in its option layer. False when writes are off (rtx.graph.enableOptionWrites), the component is disabled, the option was refused, or a stronger component writes the same option at the same priority."],
+        "type": "bool",
+        "default": false,
+        "uiName": "Applied"
+      }
+    }
+  }
+}

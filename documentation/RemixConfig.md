@@ -57,6 +57,7 @@ This means:
 - User preferences override mod developer settings
 - When a quality preset is selected (not "Custom"), the settings it applies override user preferences
 - Remix Logic graphs can activate dynamic layers to temporarily merge with or override settings
+- Remix Logic graphs can also set single options, into in-memory dynamic layers named `Remix Logic/Option Writes` that are never saved, while `rtx.graph.enableOptionWrites` is on (see [Option Writes](RemixLogic.md#option-writes))
 
 ### Layer Blending
 

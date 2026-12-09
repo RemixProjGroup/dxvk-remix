@@ -42,6 +42,8 @@ class GraphManager {
 public:
   RTX_OPTION("rtx.graph", bool, enable, true, "Enable graph loading.  If disabled, all graphs will be unloaded, losing any state.");
   RTX_OPTION("rtx.graph", bool, pauseGraphUpdates, false, "Pause graph updating.  If enabled, graphs logic will not be updated, but graph state will be retained.");
+  RTX_OPTION("rtx.graph", bool, enableOptionWrites, false, "Let Remix Logic graphs write RTX options.  If disabled, the Rtx Option Write components write nothing and remove the values they wrote.\n"
+             "Their values go into in-memory option layers named 'Remix Logic/Option Writes', which are never saved.  Options a graph cannot write are listed in the Remix Logic catalogue.");
 
   GraphManager() {
     static std::once_flag schemaWriteFlag;
@@ -132,7 +134,11 @@ public:
     m_instanceResetQueue.push_back(instanceId);
   }
 
+  // Runs every instance's cleanup callbacks, so components release what they hold (option layers, written values).
   void clear() {
+    for (auto& batch : m_batches) {
+      batch.second.removeAllInstances();
+    }
     m_batches.clear();
     m_graphInstances.clear();
   }

@@ -2262,6 +2262,14 @@ namespace dxvk {
           "Pausing the graph execution will allow controlling these values without interference.");
       }
 
+      RemixGui::Checkbox("Allow Graph Option Writes", &GraphManager::enableOptionWritesObject());
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+          "Lets the Rtx Option Write components of Remix Logic graphs write RTX options.\n"
+          "Their values appear in the 'Remix Logic/Option Writes' layers and are never saved.\n"
+          "Turning this off removes the values they wrote.");
+      }
+
         // Pre-compute lowercased filter once for efficiency
       std::string filterLower = optionLayerFilter;
       std::transform(filterLower.begin(), filterLower.end(), filterLower.begin(), ::tolower);

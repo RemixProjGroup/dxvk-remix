@@ -48,6 +48,8 @@ These components alter the renderable state.
 
  Examples include:
 * Alter the Remix configuration by applying an RtxOptionLayer (and animating its blend strength)
+* Set a single RTX option (see [Option Writes](#option-writes))
+* Write a game value that the runtime, RemixFx effects or other graphs read (see [Game Values](#game-values))
 * Store a global value so another graph can read it.
 * Change the brightness of a light.
 * Change the scale of a mesh.
@@ -586,6 +588,18 @@ The catalogue lists the options' declared flags. The runtime adds `InvalidatesDr
 - Without a build: `python scripts/gen_logic_catalogue.py`. It reads the options from the source as `scripts/gen_rtx_options_md.py` does and the components from the `.ogn` files, so regenerate those first when a component changes. `--check` fails when the file is out of date, when a deny-list entry matches no option, or when a game value in the [Convention namespaces](../docs/RemixApi.md#convention-namespaces) table is missing from `rtx_graph_game_values.inl`.
 - From the runtime: with `RTX_GRAPH_WRITE_OGN_SCHEMA=1` the runtime also writes the catalogue, to `RTX_GRAPH_CATALOGUE_PATH` (default `rtx-remix/remix-logic-catalogue.json`).
 - `test_graph_documentation` compares the runtime's catalogue with the golden copy.
+
+## Option Writes
+
+The Rtx Option Write components (Bool, Number, Vector2, Vector3, Color3, Color4) set one RTX option each while their graph runs. They are off by default: they write only while `rtx.graph.enableOptionWrites` is on (the **Allow Graph Option Writes** checkbox next to **Pause Graph Execution** in the developer menu's Option Layers section).
+
+- **Where the value goes.** Every write component with the same Priority input shares one in-memory option layer named `Remix Logic/Option Writes`, which the Option Layers view lists like any other dynamic layer. Nothing in it is ever saved to a `.conf` file. The layer sits in the priority order of the other dynamic layers, including those of Rtx Option Layer Action components; the user and quality layers still outrank it.
+- **Strength.** Each component's Strength input is the blend strength of its own value, not of the layer. Float and vector options blend with the layers below by it; Bool, Int and Vector2i options apply once it reaches 0.5. Setting a blend strength on the logic layer itself in the Option Layers view overrides every component's strength until the graphs change it again.
+- **Types.** Number writes Float and Int options (rounded to the nearest integer), Vector2 writes Vector2 and Vector2i options (rounded per component), Vector3 and Color3 write Vector3 options, Color4 writes Vector4 options. The value is clamped to the option's limits.
+- **Removal.** The value is removed when the component is disabled, when `rtx.graph.enableOptionWrites` is turned off, when the Option Name or Priority input changes, and when the graph instance is destroyed (including when the mod is unloaded or graphs are disabled). The option then returns to what the other layers set.
+- **Refusals.** Options whose write class (below) is `refused`, options of another type than the component's socket and unknown names are refused: the component writes nothing, its Applied output is false, and a warning is logged once per name.
+- **Two writers.** When two components write the same option at the same priority, the one with the higher strength wins and the other's Applied output is false. A tie keeps the value that was written first. Each component retries every frame, so when the winner is disabled or destroyed the next one takes over. Use different priorities to make the order explicit.
+- **Cost.** A component whose inputs do not change does not dirty its option. An option of the `costly` class runs its `onChange` callback or retranslates the scene each time the value changes, so avoid animating it.
 
 ## Which Options a Graph Can Write
 

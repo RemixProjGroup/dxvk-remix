@@ -12,6 +12,12 @@ This documentation provides detailed information about all available components 
 | [Game Value Write Number](GameValueWriteNumber.md) | Writes a number to a game value \(remixapi\_SetGameValue\)\.<br/><br/>Writes the value under the key only when i\.\.\. | 1 |
 | [Game Value Write String](GameValueWriteString.md) | Writes text to a game value \(remixapi\_SetGameValue\)\.<br/><br/>Writes the value under the key only when it ch\.\.\. | 1 |
 | [Rtx Option Layer Action](RtxOptionLayerAction.md) | Activates and controls configuration layers at runtime based on game conditions\.<br/><br/>Controls an RtxOpt\.\.\. | 1 |
+| [Rtx Option Write Bool](RtxOptionWriteBool.md) | Writes a Bool option while the graph runs\.<br/><br/>The value goes into an in\-memory option layer for Remix \.\.\. | 1 |
+| [Rtx Option Write Color3](RtxOptionWriteColor3.md) | Writes a Vector3 option holding a color while the graph runs\.<br/><br/>The value goes into an in\-memory opti\.\.\. | 1 |
+| [Rtx Option Write Color4](RtxOptionWriteColor4.md) | Writes a Vector4 option while the graph runs\.<br/><br/>The value goes into an in\-memory option layer for Rem\.\.\. | 1 |
+| [Rtx Option Write Number](RtxOptionWriteNumber.md) | Writes a Float or Int option while the graph runs\.<br/><br/>The value goes into an in\-memory option layer fo\.\.\. | 1 |
+| [Rtx Option Write Vector2](RtxOptionWriteVector2.md) | Writes a Vector2 or Vector2i option while the graph runs\.<br/><br/>The value goes into an in\-memory option l\.\.\. | 1 |
+| [Rtx Option Write Vector3](RtxOptionWriteVector3.md) | Writes a Vector3 option while the graph runs\.<br/><br/>The value goes into an in\-memory option layer for Rem\.\.\. | 1 |
 
 ### Transform
 
@@ -105,8 +111,8 @@ This documentation provides detailed information about all available components 
 
 ## Statistics
 
-- **Total Components:** 74
-- **Categorized Components:** 74
+- **Total Components:** 80
+- **Categorized Components:** 80
 - **Categories:** 5
 
 ---
