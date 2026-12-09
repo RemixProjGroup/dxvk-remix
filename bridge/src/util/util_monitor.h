@@ -32,6 +32,9 @@
 
 namespace bridge_util {
 
+  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE (v1), which the bridge client sets for the game process and uses to place windows.
+  static const HANDLE kDpiAwarenessPerMonitor = reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-3));
+
   /**
    * \brief Makes this thread measure and place windows in physical pixels while it lives
    *
@@ -51,8 +54,7 @@ namespace bridge_util {
         ::GetProcAddress(::GetModuleHandleW(L"user32.dll"), "SetThreadDpiAwarenessContext"));
       m_setContext = setContext;
       if (m_setContext != nullptr) {
-        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
-        m_previous = m_setContext(reinterpret_cast<HANDLE>(static_cast<LONG_PTR>(-4)));
+        m_previous = m_setContext(kDpiAwarenessPerMonitor);
       }
     }
 

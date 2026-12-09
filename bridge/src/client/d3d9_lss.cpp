@@ -43,6 +43,7 @@
 #include "util_common.h"
 #include "util_devicecommand.h"
 #include "util_modulecommand.h"
+#include "util_monitor.h"
 #include "util_filesys.h"
 #include "util_hack_d3d_debug.h"
 #include "util_messagechannel.h"
@@ -268,9 +269,8 @@ static void setProcessDpiAware() {
     return;
   }
 
-  // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE
-  const HANDLE kPerMonitorAware = (HANDLE) (LONG_PTR) -3;
-  if (setContext(kPerMonitorAware)) {
+  // Per-monitor v1 leaves the game's dialogs and non-client area as the game lays them out. v2 would rescale them per monitor.
+  if (setContext(bridge_util::kDpiAwarenessPerMonitor)) {
     Logger::info("Process set as per-monitor DPI aware");
     return;
   }
