@@ -139,8 +139,30 @@ namespace dxvk {
            zero(m[3][3]) && !zero(m[3][2]);
   }
 
+  bool shaderMatrixIsProjectionInEitherLayout(const Matrix4& matrix) {
+    return shaderMatrixIsProjection(matrix) || shaderMatrixIsProjection(transpose(matrix));
+  }
+
+  bool shaderMatrixIsInverseProjection(const Matrix4& matrix) {
+    for (uint32_t column = 0; column < 4; ++column) {
+      for (uint32_t row = 0; row < 4; ++row) {
+        if (!std::isfinite(matrix[column][row])) {
+          return false;
+        }
+      }
+    }
+    // A deferred renderer's unprojection matrix turns clip or screen positions back into view space. Its inverse, in
+    // either register layout, is a pure projection.
+    const double scale = std::abs(determinant(matrix));
+    if (!(scale > 1e-12)) {
+      return false;
+    }
+    return shaderMatrixIsProjectionInEitherLayout(inverse(matrix));
+  }
+
   bool shaderCameraCombinedCandidate(const Matrix4& matrix) {
-    return shaderMatrixHasPerspective(matrix) && !shaderMatrixIsProjection(matrix);
+    return shaderMatrixHasPerspective(matrix) && !shaderMatrixIsProjectionInEitherLayout(matrix) &&
+      !shaderMatrixIsInverseProjection(matrix);
   }
 
   bool splitShaderCamera(const Matrix4& combined, Matrix4& worldToView, Matrix4& viewToProjection) {

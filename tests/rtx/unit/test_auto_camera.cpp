@@ -39,6 +39,25 @@ namespace {
     require(!shaderMatrixIsProjection(invalid) && !shaderCameraCombinedCandidate(invalid), "An invalid matrix became a camera.");
   }
 
+  // A deferred renderer's unprojection matrix, in its declared layout and with its depth block transposed as a
+  // shader reading it with the other multiplication order sees it, is never a combined camera.
+  void testInverseProjectionIsNotCamera() {
+    const auto p = projection();
+    const Matrix4 inverseP = inverse(p);
+    require(shaderMatrixIsInverseProjection(inverseP), "An inverse projection was not recognized.");
+    require(shaderMatrixIsInverseProjection(transpose(inverseP)), "A transposed inverse projection was not recognized.");
+    require(!shaderCameraCombinedCandidate(inverseP) && !shaderCameraCombinedCandidate(transpose(inverseP)),
+            "An inverse projection became a combined world camera.");
+    require(!shaderCameraCombinedCandidate(transpose(p)), "A transposed projection became a combined world camera.");
+    Matrix4 view;
+    view[0] = Vector4(0.8f, 0.f, -0.6f, 0.f);
+    view[2] = Vector4(0.6f, 0.f, 0.8f, 0.f);
+    view[3] = Vector4(100.f, 20.f, -50.f, 1.f);
+    require(!shaderMatrixIsInverseProjection(p * view), "A real combined camera was taken for an inverse projection.");
+    require(shaderCameraCombinedCandidate(p * view), "A real combined camera was rejected.");
+    require(!shaderMatrixIsInverseProjection(Matrix4()), "Identity was taken for an inverse projection.");
+  }
+
   dxvk::Matrix4 cameraProjection(float degrees) {
     auto p = projection();
     p[1].y = 1.f / std::tan(degrees * 3.14159265f / 360.f);
@@ -360,6 +379,7 @@ int main() {
     testNearbyProjectionCandidates();
     testProjectionTransitions();
     testProjectionIsNotCombinedCamera();
+    testInverseProjectionIsNotCamera();
     testSharedNameWithObjectVariants();
     testRegisterConsensus();
     testFrameReference();

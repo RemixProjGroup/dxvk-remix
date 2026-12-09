@@ -118,6 +118,11 @@ namespace dxvk {
   Matrix4 shaderCaptureReferenceTransform(const ShaderCameraPose& captured, const ShaderCameraPose& target);
 
   bool shaderMatrixIsProjection(const Matrix4& matrix);
+  // A pure projection in the declared register layout or transposed.
+  bool shaderMatrixIsProjectionInEitherLayout(const Matrix4& matrix);
+  // An inverse projection, as deferred renderers use to rebuild view-space positions from depth: its inverse, in
+  // either register layout, is a pure projection. It is never a camera.
+  bool shaderMatrixIsInverseProjection(const Matrix4& matrix);
   bool shaderCameraCombinedCandidate(const Matrix4& matrix);
   bool splitShaderCamera(const Matrix4& combined, Matrix4& worldToView, Matrix4& viewToProjection);
   bool shaderObjectFollowsCamera(const Matrix4& objectToWorld, const Matrix4& worldToView);
