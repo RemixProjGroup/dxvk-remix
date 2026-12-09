@@ -111,6 +111,8 @@ namespace dxvk {
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
     void dropLights();
     void gatherLocalLights(RtxContext& ctx);
+    // Bakes the gobos of the lights gatherLocalLights gave a layer into the haze's light shaping atlas.
+    void bakeShapingAtlas(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput);
     // Reads the strikes the game reports (__sky.lightningStrike) into this frame's inputs.
     void readGameLightning(numos::Settings& settings, numos::FrameInputs& in);
 

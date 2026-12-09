@@ -99,6 +99,9 @@
 #define COMPOSITE_SKY_AP_TILE_DEPTH_INPUT                          95
 // The haze reference's accumulation (FrameOutputs::hazeReference): in-scatter sum and sample count per pixel.
 #define COMPOSITE_SKY_HAZE_REFERENCE_INPUT                         96
+// The haze's light shaping atlas (FrameOutputs::hazeShapingAtlas) and its mipmapped sampler, for the per-pixel glow.
+#define COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT                     97
+#define COMPOSITE_SKY_HAZE_SHAPING_SAMPLER                         98
 
 // Inputs/Outputs
 

@@ -603,6 +603,10 @@ namespace dxvk {
         setting("hazeGroundFromCamera", "Ground From Eye Height");
         setting("hazeEyeHeightWorldUnits", "Eye Height", 1.0f, 0.0f, 10000.0f, "%.0f units");
         ImGui::EndDisabled();
+        ImGui::BeginDisabled(intValue("hazeMode") != 1);
+        setting("hazeGlowTileMaxCount", "Lamp Glow Lights Per Tile", 1.0f, 0.0f, 64.0f);
+        setting("hazeGlowWindowFroxels", "Lamp Glow Reach", 0.05f, 1.5f, 8.0f, "%.2f froxels");
+        ImGui::EndDisabled();
         ImGui::BeginDisabled(intValue("hazeMode") != 2);
         setting("hazeReferenceShadows", "Reference Shadow Rays");
         setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 16.0f);
