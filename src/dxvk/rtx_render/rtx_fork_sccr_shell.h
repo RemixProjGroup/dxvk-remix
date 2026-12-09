@@ -146,7 +146,9 @@ namespace dxvk {
                "instead of sliding. Builds per-mesh data (see the SCCR Shell Edges debug view) and marches primary and "
                "reflected (PSR) hits closer than rtx.displacement.shell.maxDistance. The outline stays the mesh's.\n"
                "While on, SCCR ignores the zero plane (the mesh is the top of the relief) and always uses world-unit "
-               "depth, so rtx.displacement.referenceWorldUnitsPerUv must be above 0. SCCR mode only. Skinned and "
+               "depth, so rtx.displacement.referenceWorldUnitsPerUv must be above 0. The relief is then the material depth times "
+               "referenceWorldUnitsPerUv deep on every surface, which matches the other displacement modes only where a "
+               "surface has that texture density. SCCR mode only. Skinned and "
                "vertex-animated meshes use plain SCCR. Turning it off, or leaving SCCR mode, frees the data.");
     RTX_OPTION("rtx.displacement.shell", float, maxDistance, 2000.0f,
                "SCCR shell tracing: the hit distance, in world units, beyond which pixels use plain SCCR instead of the "

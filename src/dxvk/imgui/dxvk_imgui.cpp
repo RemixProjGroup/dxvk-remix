@@ -4434,8 +4434,11 @@ namespace dxvk {
     ImGui::BeginDisabled(sccrShellOn);
     RemixGui::Checkbox("World-Unit Depth", &RtxOptions::Displacement::enableWorldUnitDepthObject());
     ImGui::EndDisabled();
+    // Only world-unit depth and shell tracing read these two.
+    ImGui::BeginDisabled(!RtxOptions::Displacement::enableWorldUnitDepth() && !sccrShellOn);
     RemixGui::DragFloat("Reference World Units per UV", &RtxOptions::Displacement::referenceWorldUnitsPerUvObject(), 1.0f, 1.0f, 100000.0f, "%.1f", sliderFlags);
     RemixGui::DragFloat("Max World Depth Scale", &RtxOptions::Displacement::maxWorldUnitDepthScaleObject(), 0.05f, 1.0f, 16.0f, "%.2f", sliderFlags);
+    ImGui::EndDisabled();
     ImGui::BeginDisabled(sccrShellOn);
     RemixGui::DragFloat("Zero Plane (-1 = as authored)", &RtxOptions::Displacement::zeroPlaneObject(), 0.01f, -1.0f, 1.0f, "%.2f", sliderFlags);
     ImGui::EndDisabled();

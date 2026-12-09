@@ -495,7 +495,11 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", bool, enableReSTIRGI, true, "Whether ReSTIR GI accounts for displacement mapping");
       RTX_OPTION("rtx.displacement", bool, enableIndirectHit, false, "Whether indirect ray hits account for displacement mapping (Enabling this is expensive.  Without it, non-perfect reflections of displaced objects will not show displacement.)");
       RTX_OPTION("rtx.displacement", bool, enablePSR, false, "Enable PSR (perfect reflections) for materials with displacement.  Rays that have been perfectly reflected off a POM surface will not collide correctly with other parts of that same surface.");
-      RTX_OPTION("rtx.displacement", float, displacementFactor, 1.0f, "Scaling factor for all displacement maps");
+      RTX_OPTION("rtx.displacement", float, displacementFactor, 1.0f,
+                 "Scaling factor for all displacement maps. The relief depth is the material's displace-in plus "
+                 "displace-out depth times this factor, in units of the world size of one texture repeat, and it "
+                 "means the same in every mode. SCCR differs only with rtx.displacement.enableWorldUnitDepth or "
+                 "shell tracing on.");
       RTX_OPTION("rtx.displacement", float, displacementInFactor, 1.0f, "Scale factor for inwards displacement");
       RTX_OPTION("rtx.displacement", float, displacementOutFactor, 1.0f, "Scale factor for outwards displacement");
       RTX_OPTION("rtx.displacement", uint, maxIterations, 64, "The max number of times the POM raymarch will iterate.");
@@ -531,12 +535,15 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", float, curvatureScale, 1.0f,
                  "SCCR: the strength of rtx.displacement.enableCurvatureCorrection. 1 follows the vertex normals (a "
                  "circular arc between two vertices). 0 is the flat triangle.");
-      RTX_OPTION("rtx.displacement", bool, enableWorldUnitDepth, true,
+      RTX_OPTION("rtx.displacement", bool, enableWorldUnitDepth, false,
                  "SCCR: keeps the displacement depth constant in world units, whatever the texture tiling. Material "
-                 "depths are given in UV units, so without this a densely tiled surface gets shallow relief and a "
-                 "stretched one deep relief. The depth is scaled by rtx.displacement.referenceWorldUnitsPerUv divided "
-                 "by the triangle's world units per UV, limited by rtx.displacement.maxWorldUnitDepthScale. "
-                 "Self-shadows use the same depth.");
+                 "depths are given in UV units (a ratio of the world size of one texture repeat), so without this a "
+                 "densely tiled surface gets shallow relief and a stretched one deep relief, exactly as in the "
+                 "RaymarchPOM and QuadtreePOM modes. With it, the depth is scaled by "
+                 "rtx.displacement.referenceWorldUnitsPerUv divided by the triangle's world units per UV, limited by "
+                 "rtx.displacement.maxWorldUnitDepthScale, so the same material depth only gives the same relief as "
+                 "the other modes at the reference density. Self-shadows use the same depth. Shell tracing "
+                 "(rtx.displacement.shell.enable) always uses world-unit depth.");
       RTX_OPTION("rtx.displacement", float, referenceWorldUnitsPerUv, 256.0f,
                  "SCCR: the texture density, in world units per UV unit (the world size of one texture repeat), at "
                  "which rtx.displacement.enableWorldUnitDepth leaves material depths unchanged. This depends on the "

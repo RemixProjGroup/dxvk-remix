@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-08
 
+### SCCR displacement depth matches the other modes
+The same material depth and displacement factors now give the same relief depth in SCCR as in RaymarchPOM and QuadtreePOM: material depth times the world size of one texture repeat. SCCR's world-unit depth rescaled every surface to the depth it would have at `rtx.displacement.referenceWorldUnitsPerUv` (256), so a surface tiled 4 times as densely got relief 4 times as deep as in the other modes, and a stretched one shallower relief. The derivation is in [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes), and `scripts/check_pom_depth_mapping.py` checks it.
+- Options: default flipped `rtx.displacement.enableWorldUnitDepth` → false. Preset-independent: it changes what a depth means, not quality.
+- Migration: content tuned in SCCR mode on the old default looks different on surfaces whose texture density is not 256 world units per repeat. Add `rtx.displacement.enableWorldUnitDepth = True` to the game's `rtx.conf` to keep the old SCCR depths. Shell tracing (`rtx.displacement.shell.enable`) still always uses world-unit depth, so it matches the other modes only at the reference density.
+- No shader change. With the new default, SCCR's depth scale constant is 1.
+- Docs: [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes)
+
 ### Subsurface shadow rays can stop at the first hit (A/B switch)
 The three shadow rays of diffusion-profile subsurface scattering searched for the closest hit, although their callers read only occlusion and attenuation; with `rtx.shadowRays.firstHitSubsurface` they stop at the first confirmed opaque hit, which should give the same image for less GPU time on occluded rays. It is a switch for a timing and screenshot A/B, after which the losing behaviour is deleted. From vidrug's pull request "Subsurface shadow rays stop at the first opaque hit".
 - Options: added `rtx.shadowRays.firstHitSubsurface` (default off; dev menu Shadow / Visibility Rays, "Subsurface Shadow Rays Stop at First Hit"). Not set by the graphics presets: it trades no quality, and it is decided by the A/B.
