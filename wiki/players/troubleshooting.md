@@ -68,6 +68,9 @@ own process, and some of them still read the mouse and keys. Turn on **Hold Game
 the developer menu's **Developer Options** (`rtx.holdGameInputInNativeHosts = True` in `rtx.conf`) and restart the game. It needs
 `rtx.blockInputToGameInUI` on, which is the default (Alt+Backspace toggles it).
 
+This holds the cursor, the keys the game checks and the mouse and keyboard messages of the game window. A game that reads
+the mouse and keyboard through DirectInput still reacts while the menu is open.
+
 ## Alt-tab
 
 Alt-tab back into a fullscreen 32-bit game no longer shows a garbage frame, and a second game window no longer breaks
