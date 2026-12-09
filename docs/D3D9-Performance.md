@@ -480,8 +480,8 @@ often the only lever you have, along with the [bridge settings](#frame-latency-s
 
 ## 7. VRAM
 
-Both lines are in `remix-dxvk.log`. `rtx.vramBudget.logIntervalFrames` (300) and `rtx.accelMemoryLogIntervalFrames`
-(300) set how often they appear.
+These lines are in `remix-dxvk.log`. `rtx.vramBudget.logIntervalFrames` (300) and `rtx.accelMemoryLogIntervalFrames`
+(300) set how often `[VramBudget]` and `[AccelMem]` appear.
 
 ### `[VramBudget]`
 
@@ -505,6 +505,16 @@ At levels 1 and above, your textures drop mips and your micromaps get evicted, s
 quality or speed. Lower your texture sizes first. `app textures` is the game's own, and `material textures` holds streamed material textures such as your replacements.
 
 `[OmmCache]` follows `[OmmChurn]` and says what fills the micromap budget: items by state and triangle count, reserved MiB against the buffers alive, the largest item, and how many items nothing used for 600 frames. A budget far above the buffers alive means big meshes are still baking, since a bake reserves the array and the micromap at once.
+
+### `[VramGrowth]`
+
+Written when the driver's usage or Remix's used memory moved by 128 MiB, at most every 5 seconds, and once a minute
+otherwise. The logger's repeat limit does not hold it back, so it still shows growth after `[VramBudget]` and
+`[AccelMem]` have fallen to one line every 5 minutes. It gives the driver's usage against the budget, Remix's allocated,
+dedicated and used memory, the usage outside Remix's allocations, every memory category, the D3D9 textures the game
+holds and the images still alive after the game released them, then the change since the last line. If memory grows
+while you repeat one action, such as opening a menu, the category that grows with it names the cause. A rising count of
+images alive after the game released them means Remix keeps game textures.
 
 ### `[AccelMem]`
 

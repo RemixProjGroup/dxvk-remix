@@ -30,6 +30,15 @@ Entry format:
 
 ## 2026-12-08
 
+### VRAM diagnostics: game textures Remix still holds
+The `[VramBudget]` figure "images Remix holds after the game released them" now counts D3D9 textures too; only the D3D11 frontend fed it before, so it read 0 in a D3D9 game. A D3D9 game's log now shows, without a debugger, whether app texture memory grows because Remix keeps game textures after the game released them. Images in flight count for a few frames, so the figure should stay small and flat. The D3D9 frontend also counts the textures the game holds, for the `[VramGrowth]` line.
+- Options: none.
+
+### VRAM diagnostics: a growth line the log's repeat limit does not hide
+`[VramGrowth]` lines in remix-dxvk.log give the driver's device-local usage (VK_EXT_memory_budget) next to the allocator's allocated, dedicated and used bytes, every memory category, how much of the driver's usage lies outside the allocator, the D3D9 textures the game holds, and the images still alive after the game released them, with the change since the last line. A line is written whenever usage or the allocator's used bytes moved by 128 MiB, at most every 5 seconds, and once a minute otherwise. The `[VramBudget]` and `[AccelMem]` lines carry the same figures but fall to one line every 5 minutes after the first minute, so a short session that grew by gigabytes, such as one D3D9 game's 3 GB over 50 pause-menu openings, logged no category figures at all. The line needs `rtx.vramBudget.enable` (on by default) and VK_EXT_memory_budget.
+- Options: none.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md), [RemixApi-Performance.md](RemixApi-Performance.md)
+
 ### Remix Logic: global graphs
 `OmniGraph` prims under a mod's `/RootNode/logic` run as global graphs: one instance each while the mod is loaded, instead of one per replaced mesh or light. Hot reload treats `/RootNode/logic` as its own section, so adding, editing and removing a global graph takes effect without touching the rest of the mod. A global graph that targets a prim is refused, and the developer menu lists the instances as `Global: ...`.
 - Options: added `rtx.graph.enableGlobalGraphs` (default off), with the checkbox Run Global Graphs in the Option Layers section.
