@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 8
+#define REMIXAPI_VERSION_MINOR 9
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -2463,6 +2463,30 @@ extern "C" {
     float               paletteRowEnd; // revision 2: the row of the last band's far edge, 0 to 1
   } remixapi_MaterialInfoMappingAlbedoEXT;
 
+  // A screen distortion volume: a sphere that bends the view of what is behind it, as a game's refraction or
+  // heat-haze shells do. The runtime hands the volumes to RemixFX effects (docs/RemixFx.md, "Distortion volumes");
+  // it does not trace them and draws nothing for them by itself.
+  // position: the sphere's center relative to the camera of this frame's SetupCamera, in world axes and units.
+  // radius: in world units. strength: how far the effect bends the view; 0 bends nothing.
+  // Added in 1.9.
+  typedef struct remixapi_DistortionVolume {
+    remixapi_Float3D position;
+    float            radius;
+    float            strength;
+  } remixapi_DistortionVolume;
+
+  // Replaces the frame's distortion volumes (at most REMIXAPI_MAX_DISTORTION_VOLUMES; the rest are dropped).
+  // They stay until the next call: call it every frame they change, with count 0 to clear them.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a null array with a nonzero count.
+  // Any thread. Not through the bridge. Added in 1.9.
+  #define REMIXAPI_MAX_DISTORTION_VOLUMES 64u
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_SetDistortionVolumes)(
+    const remixapi_DistortionVolume* volumes,
+    uint32_t                         count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetDistortionVolumes(
+    const remixapi_DistortionVolume* volumes,
+    uint32_t                         count);
+
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
   //       that existed at its own version, and the runtime writes only that prefix.
@@ -2554,6 +2578,9 @@ extern "C" {
     // Added in 1.5. The runtime writes them only for callers that pass 1.5 or later.
     PFN_remixapi_ImportD3D9Buffer           ImportD3D9Buffer;
     PFN_remixapi_ImportD3D9TextureVNext     ImportD3D9TextureVNext;
+
+    // Added in 1.9. The runtime writes it only for callers that pass 1.9 or later.
+    PFN_remixapi_SetDistortionVolumes       SetDistortionVolumes;
   } remixapi_Interface;
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(

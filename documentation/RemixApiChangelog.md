@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-02: version 1.9.0, distortion volumes. New `remixapi_DistortionVolume`,
+  `REMIXAPI_MAX_DISTORTION_VOLUMES` (64) and `SetDistortionVolumes`, appended to
+  `remixapi_Interface` (written for callers of 1.9 or later; not through the
+  bridge). The volumes reach RemixFX effects at binding 17 (formerly reserved),
+  with their count in the frame data's former padding word
+  (`distortionVolumeCount`). See `docs/RemixApi.md`, "Distortion volumes", and
+  `docs/RemixFx.md`, "Distortion volumes".
 - 2026-12-02: `remixapi_MaterialInfoMappingAlbedoEXT` revision 2 (body 40
   bytes): `paletteBands` and `paletteRowEnd` make a palette albedo as bands of
   palette rows stacked along V, so a host gives each vertex (each particle) its

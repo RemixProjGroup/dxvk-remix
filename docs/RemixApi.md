@@ -1674,6 +1674,31 @@ in-memory layer has no save button.
 
 ---
 
+## Distortion volumes — `SetDistortionVolumes` (1.9)
+
+```c
+typedef struct remixapi_DistortionVolume {
+  remixapi_Float3D position;  // the center relative to this frame's SetupCamera camera, world axes and units
+  float            radius;    // world units
+  float            strength;  // 0 bends nothing
+} remixapi_DistortionVolume;
+
+remixapi_ErrorCode SetDistortionVolumes(const remixapi_DistortionVolume* volumes, uint32_t count);
+```
+
+Screen distortion, such as a game's refraction or heat-haze shells, as
+spheres. The call replaces the set (at most `REMIXAPI_MAX_DISTORTION_VOLUMES`,
+64; the rest are dropped); the set stays until the next call, so call it every
+frame it changes and with `count` 0 to clear it. The runtime neither traces nor
+draws the volumes: RemixFX effects read them at binding 17
+([RemixFx.md](RemixFx.md#distortion-volumes)) and decide how they bend the
+view. Any thread. Not through the bridge (the slot stays null there). Returns
+`INVALID_ARGUMENTS` for a null array with a nonzero count. Appended to
+`remixapi_Interface` in 1.9; the runtime writes the slot only for callers that
+pass 1.9 or later.
+
+---
+
 ## Game-state — `SetGameValue` / `GetGameValue`
 
 ```c
@@ -1951,7 +1976,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.8.0. 1.6, 1.7 and 1.8 append no slot to `remixapi_Interface`. The sType `0x4E561005` is
+The API version is 1.9.0. 1.6, 1.7 and 1.8 append no slot to `remixapi_Interface`; 1.9 appends `SetDistortionVolumes`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of

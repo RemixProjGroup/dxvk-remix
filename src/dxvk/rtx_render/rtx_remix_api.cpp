@@ -31,6 +31,7 @@
 #include "rtx_globals.h"
 #include "rtx_options.h"
 #include "rtx_debug_view.h"
+#include "rtx_external_effects.h"
 #include "rtx_fork_game_state.h"
 
 #include "../dxvk_device.h"
@@ -4788,6 +4789,17 @@ extern "C"
     return dxvk::fork_hooks::drawScreenOverlay(remixDevice, pPixelData, width, height, format, opacity);
   }
 
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SetDistortionVolumes(
+    const remixapi_DistortionVolume* volumes,
+    uint32_t count) {
+    if (volumes == nullptr && count != 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    std::vector<remixapi_DistortionVolume> copy(volumes, volumes + std::min(count, REMIXAPI_MAX_DISTORTION_VOLUMES));
+    dxvk::RtxExternalEffects::instance().setDistortionVolumes(std::move(copy));
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetGameValue(
     const char* key,
     const char* value) {
@@ -6054,12 +6066,13 @@ extern "C"
       interf.UpdateInstances = remixapi_UpdateInstances;
       interf.DestroyInstances = remixapi_DestroyInstances;
       interf.ImportD3D9Buffer = remixapi_ImportD3D9Buffer;
+      interf.SetDistortionVolumes = remixapi_SetDistortionVolumes;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 456, "Add/remove function registration");
+    static_assert(sizeof(interf) == 464, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));

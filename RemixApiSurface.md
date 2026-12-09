@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `8` |
+| `REMIXAPI_VERSION_MINOR` | `9` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -121,6 +121,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_PALETTE_FLAG_INPUT_SRGB` | `0x1u` |
 | `REMIXAPI_PALETTE_FLAG_LINEAR` | `0x2u` |
 | `REMIXAPI_MAX_PALETTE_BANDS` | `64u` |
+| `REMIXAPI_MAX_DISTORTION_VOLUMES` | `64u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -1674,6 +1675,21 @@ REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB. remixapi_MaterialInfoMappingAlbedoEXT says
 | `uint32_t` | `paletteBands` | revision 2: 0 or 1 = one row, at most REMIXAPI_MAX_PALETTE_BANDS |
 | `float` | `paletteRowEnd` | revision 2: the row of the last band's far edge, 0 to 1 |
 
+### `remixapi_DistortionVolume`
+
+A screen distortion volume: a sphere that bends the view of what is behind it, as a game's refraction or
+heat-haze shells do. The runtime hands the volumes to RemixFX effects (docs/RemixFx.md, "Distortion volumes");
+it does not trace them and draws nothing for them by itself.
+position: the sphere's center relative to the camera of this frame's SetupCamera, in world axes and units.
+radius: in world units. strength: how far the effect bends the view; 0 bends nothing.
+Added in 1.9.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_Float3D` | `position` |  |
+| `float` | `radius` |  |
+| `float` | `strength` |  |
+
 ### `remixapi_RetainedInstanceUpdate`
 
 | Type | Field | Notes |
@@ -2513,6 +2529,15 @@ Parameters:
 - `uint64_t* out_hash`
 - `remixapi_TextureHandle* out_handle`
 
+### `PFN_remixapi_SetDistortionVolumes`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_DistortionVolume* volumes`
+- `uint32_t count`
+
 ---
 
 ## `remixapi_Interface` table
@@ -2582,3 +2607,4 @@ that existed at its own version, and the runtime writes only that prefix.
 | `PFN_remixapi_DestroyInstances` | `DestroyInstances` |  |
 | `PFN_remixapi_ImportD3D9Buffer` | `ImportD3D9Buffer` | Added in 1.5. The runtime writes them only for callers that pass 1.5 or later. |
 | `PFN_remixapi_ImportD3D9TextureVNext` | `ImportD3D9TextureVNext` |  |
+| `PFN_remixapi_SetDistortionVolumes` | `SetDistortionVolumes` | Added in 1.9. The runtime writes it only for callers that pass 1.9 or later. |

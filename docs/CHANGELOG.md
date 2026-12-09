@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-08
 
+### Distortion volumes for RemixFX (Remix API 1.9)
+A host can describe screen distortion (a game's refraction and heat-haze shells, which only bend the view behind them and are solid spheres when path traced) as spheres with the new `SetDistortionVolumes`. The runtime hands them to RemixFX effects at binding 17 with their count in the frame data, and each effect decides how they bend the view; nothing is traced.
+- API: `remixapi_DistortionVolume`, `REMIXAPI_MAX_DISTORTION_VOLUMES` (64), `SetDistortionVolumes` appended to `remixapi_Interface` (written for callers of 1.9 or later; not through the bridge).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Distortion volumes"; [RemixFx.md](RemixFx.md#distortion-volumes); [RemixApi-Migration.md](RemixApi-Migration.md)
+
 ### Light gobos on API lights (Remix API 1.8)
 A host can now give an API sphere light a gobo by chaining the new flat struct `remixapi_LightInfoGoboEXT` (`0x4E561007`), which names an API-uploaded texture by its hash, as USD lights do with their `inputs:shaping:gobo:*` attributes. Game lights that carry a gobo texture can project it without a USD mod. `QueryStructSupport` reports it on `CreateLight` and `UpdateLightDefinition`; the 32-bit bridge does not forward it yet. `rtx.apiRecord` records it.
 - API: `remixapi_LightInfoGoboEXT`, `REMIXAPI_LIGHT_GOBO_WRAP_*`. No interface slot.

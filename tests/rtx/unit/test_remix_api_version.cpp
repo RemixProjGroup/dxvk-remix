@@ -91,6 +91,10 @@ namespace {
                  "1.6 appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 7, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
                  "1.7 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 8, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "1.8 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 9, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "a 1.9 client gets the distortion volume slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");

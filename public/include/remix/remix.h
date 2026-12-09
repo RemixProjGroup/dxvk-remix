@@ -203,6 +203,8 @@ namespace remix {
     Result< void >                    UpdateLightDefinition(remixapi_LightHandle handle, const remixapi_LightInfo& info);
     Result< void >                    SetConfigVariable(const char* key, const char* value);
     Result< void >                    SetGameValue(const char* key, const char* value);
+    // Added in 1.9. Not available through the bridge.
+    Result< void >                    SetDistortionVolumes(const remixapi_DistortionVolume* volumes, uint32_t count);
     remixapi_ErrorCode                GetGameValue(const char* key, char* out_buffer, uint32_t in_buffer_size, uint32_t* out_actual_size);
     // Added in 1.1. Both return REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have them.
     Result< uint32_t >                QueryStructSupport(uint32_t function, remixapi_StructType sType);
@@ -273,7 +275,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 456,
+      static_assert(sizeof(remixapi_Interface) == 464,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -315,6 +317,13 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.SetConfigVariable(key, value);
+  }
+
+  inline Result< void > Interface::SetDistortionVolumes(const remixapi_DistortionVolume* volumes, uint32_t count) {
+    if (!m_CInterface.SetDistortionVolumes) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.SetDistortionVolumes(volumes, count);
   }
 
   inline Result< void > Interface::SetGameValue(const char* key, const char* value) {

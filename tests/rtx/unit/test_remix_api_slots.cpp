@@ -86,6 +86,7 @@ namespace dxvk {
     constexpr size_t kBufferMeshInterfaceBytes = 48 * sizeof(void*);
     constexpr size_t kDeformingInterfaceBytes = 51 * sizeof(void*);
     constexpr size_t kInstanceInterfaceBytes = 55 * sizeof(void*);
+    constexpr size_t kD3D9ImportInterfaceBytes = 57 * sizeof(void*);
 
   }
 
@@ -97,8 +98,10 @@ namespace dxvk {
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 2, 0), kBufferMeshInterfaceBytes, "1.2.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 3, 0), kDeformingInterfaceBytes, "1.3.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 4, 0), kInstanceInterfaceBytes, "1.4.0 client keeps its canary");
-    // 1.6 appends no slot, so a 1.5 client gets the whole interface.
-    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 5, 0), kCurrentInterfaceBytes, "1.5.0 client gets the whole interface");
+    // 1.6 to 1.8 append no slot, so they get the 1.5 interface; 1.9 appends SetDistortionVolumes.
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 5, 0), kD3D9ImportInterfaceBytes, "1.5.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 8, 0), kD3D9ImportInterfaceBytes, "1.8.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 9, 0), kCurrentInterfaceBytes, "1.9.0 client gets the whole interface");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),

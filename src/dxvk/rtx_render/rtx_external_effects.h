@@ -10,6 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include <remix/remix_c.h>
+
 #include "dxvk_shader.h"
 #include "rtx_external_effect_image.h"
 #include "rtx_external_effect_manifest.h"
@@ -61,6 +63,8 @@ namespace dxvk {
     // True for an enabled effect that follows a game value the game sets, while
     // rtx.postfx.external.runGameDrivenWithPostFxOff is on.
     bool runsWithPostFxOff(const std::string& id) const;
+    // remixapi_SetDistortionVolumes: replaces the volumes effects read at binding 17. Any thread.
+    void setDistortionVolumes(std::vector<remixapi_DistortionVolume>&& volumes);
     bool setEffectEnabled(const std::string& id, bool enabled);
 
     bool getParameter(
@@ -261,6 +265,10 @@ namespace dxvk {
     std::vector<Effect> m_effects;
     Rc<DxvkBuffer> m_frameDataBuffer;
     Rc<DxvkBuffer> m_parameterBuffer;
+    Rc<DxvkBuffer> m_distortionBuffer;
+    DxvkDevice* m_distortionBufferDevice = nullptr;
+    std::mutex m_distortionMutex;
+    std::vector<remixapi_DistortionVolume> m_distortionVolumes;
     // Device that created both uniform buffers, which are valid only for that device.
     DxvkDevice* m_uniformBufferDevice = nullptr;
     bool m_loaded = false;
