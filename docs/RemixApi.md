@@ -440,6 +440,7 @@ X in alpha) and Y from G; `INVERT` flips Y, and `encoding`
 | `REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE` | The luminance of the albedo texture's sample. |
 | `REMIXAPI_ALPHA_SOURCE_SLOT` | The alpha slot's texture and channel. |
 | `REMIXAPI_ALPHA_SOURCE_NONE` | Opaque, e.g. BC1 data whose alpha means something else. |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` | The largest of the albedo texture's stored R, G and B, for masks that mark the background black in every channel (1.7, mapping revision 2). |
 
 With `ALBEDO_ALPHA` or `ALBEDO_LUMINANCE`, the alpha slot's `scale`, `bias`
 and `INVERT` still apply. Alpha test and blending stay
@@ -451,6 +452,62 @@ chained too, the two multiply. With `albedoFloor` above 0 the albedo is
 `max(albedo * albedoTint, albedoFloor)` per channel. `paletteTexture` replaces
 the albedo's color with `palette(u = luminance, v = paletteRow)`, read with
 linear filtering; the albedo's alpha stays.
+
+**The made albedo (1.7).** Chain `remixapi_MaterialInfoMappingAlbedoEXT`
+(flat, `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT`, body 32 bytes,
+40 for revision 2)
+next to the mapping to say how its made albedo is made and named. A
+zero-filled body changes nothing, and without the mapping it is not read.
+
+```c
+typedef struct remixapi_MaterialInfoMappingAlbedoEXT {
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;      // 32, or 40 for revision 2
+  uint32_t            revision;      // 1 or 2
+  uint64_t            madeHash;      // 0 = a hash derived from the material
+  uint32_t            paletteInput;  // REMIXAPI_PALETTE_INPUT_LUMINANCE, _R, _G, _B
+  uint32_t            paletteFlags;  // REMIXAPI_PALETTE_FLAG_INPUT_SRGB, _LINEAR
+  float               paletteGamma;  // 0 means 1
+  float               paletteShade;  // 0 = off
+  uint32_t            paletteBands;  // revision 2 (1.9): 0 or 1 = one row, at most 64
+  float               paletteRowEnd; // revision 2 (1.9): the far edge of the last band's rows
+} remixapi_MaterialInfoMappingAlbedoEXT;
+```
+
+- `madeHash` registers the made albedo under the caller's hash instead of one
+  derived from the material, so a host can keep the hash its converted texture
+  had (texture lists in `rtx.conf`, replacements and captures keep matching).
+  Materials that give the same `madeHash` share one made texture, which stays
+  while one of them lives, so give the same value only to albedos made the same
+  way from the same textures. It must not be the hash of a texture the caller
+  creates: the runtime then makes nothing and the material reads that texture.
+- The palette fields reproduce a shader's palette lookup. The lookup reads
+  `paletteInput` of the albedo (after its scale and bias), linearized first
+  with `INPUT_SRGB`, at u = pow(input, `paletteGamma`) and v = `paletteRow`.
+  With `paletteShade` nonzero the entry is multiplied by
+  `paletteShade * input`. With `LINEAR` the palette is read as its format
+  decodes it (an sRGB palette is filtered in linear space), the shaded entry
+  is clamped to 1, and the made albedo holds it gamma-encoded; without it the
+  palette's stored values are used, as without the struct.
+- Palette bands (revision 2, 1.9) give each vertex its own palette row, as
+  particles whose engine picks a row per particle need (fire that is white-hot
+  in its core and orange at its edges). With `paletteBands` of 2 or more and a
+  palette, the made albedo is `paletteBands` copies of the albedo stacked along
+  V, band k looked up at row `paletteRow + (paletteRowEnd - paletteRow) *
+  (k + 0.5) / paletteBands`. The host moves each vertex's V into the band of
+  its row, `v' = (k + v) / paletteBands`, keeping v inside 0..1 (no V
+  wrapping). The texture holds `paletteBands` times the albedo's texels.
+- `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL,
+  REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT)` reports revision 2
+  on a runtime that reads the bands, 1 on one that reads only the revision 1
+  body. An unknown input or flag, a negative or non-finite gamma or shade,
+  more than 64 bands, a non-finite `paletteRowEnd`, or a body shorter than 32
+  bytes returns `INVALID_ARGUMENTS`. The band fields are read only from a
+  revision 2 body of 40 bytes or more.
+- A made albedo is an RGBA8 copy made once on the GPU, so a palette or a
+  luminance alpha saves the host's CPU decode, not memory: the source texture
+  stays next to the copy for as long as the host keeps it.
 
 **Vertex color.**
 
@@ -486,7 +543,8 @@ upload it in the layout the material reads, or give it its encoding at upload
   creates the material again (a repeat of the same description returns at
   once, so destroy it first or change the description).
 - A mapping that cannot be read returns `INVALID_ARGUMENTS`: an unknown
-  channel, flag or `alphaSource`, `texcoordSet` not 0, a non-finite scale,
+  channel, flag or `alphaSource` (`ALBEDO_MAX_RGB` needs a runtime that reports
+  revision 2), `texcoordSet` not 0, a non-finite scale,
   bias, tint or floor, an alpha texture without `ALPHA_SOURCE_SLOT` (or the
   reverse), an alpha source, palette, floor or scale on an albedo without a
   texture, a body shorter than revision 1, or no
@@ -1785,7 +1843,9 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.6.0. 1.6 appends no slot to `remixapi_Interface`. The runtime accepts a caller with the same major
+The API version is 1.7.0. 1.6 and 1.7 append no slot to `remixapi_Interface`. The sType `0x4E561005` is
+reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
+reports revision 0 for it. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of
 `remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the

@@ -61,9 +61,17 @@ namespace dxvk {
       float tint[3] = { 1.f, 1.f, 1.f };
       float floorValue = 0.f;
       float paletteRow = 0.f;
-      // MATERIAL_TEXTURE_PREP_USE_PALETTE and _USE_FLOOR.
+      // remixapi_MaterialInfoMappingAlbedoEXT's palette lookup. The defaults are the lookup of the mapping alone.
+      float paletteGamma = 1.f;
+      float paletteShade = 0.f;
+      // remixapi_MaterialInfoMappingAlbedoEXT's palette bands (revision 2). 0 or 1 is one row.
+      uint32_t paletteBands = 0;
+      float paletteRowEnd = 0.f;
+      // MATERIAL_TEXTURE_PREP_USE_PALETTE, _USE_FLOOR and the palette input bits.
       uint32_t flags = 0;
       bool alias = false;
+      // The caller gave the key (remixapi_MaterialInfoMappingAlbedoEXT::madeHash), so other materials may share the texture.
+      bool sharedKey = false;
       // The HostTextureEncoding of the texture, or kSourceEncoding for the encoding of sources[0].
       uint8_t encoding = 0;
     };
@@ -81,9 +89,14 @@ namespace dxvk {
     // Returns the mapping chained from pNext, or null.
     const remixapi_MaterialInfoMappingEXT* findMapping(const void* pNext);
 
-    // Checks a mapping and makes its plan. material is the material's hash, which keys the textures it makes.
+    // Returns the made albedo's description chained from pNext, or null.
+    const remixapi_MaterialInfoMappingAlbedoEXT* findMappingAlbedo(const void* pNext);
+
+    // Checks a mapping, and the description of its made albedo when there is one (null otherwise), and makes its plan.
+    // material is the material's hash, which keys the textures it makes unless the albedo description gives a key.
     // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping that cannot be read.
-    remixapi_ErrorCode makePlan(const remixapi_MaterialInfoMappingEXT& mapping, uint64_t material, Plan& out);
+    remixapi_ErrorCode makePlan(const remixapi_MaterialInfoMappingEXT& mapping, const remixapi_MaterialInfoMappingAlbedoEXT* albedo,
+                                uint64_t material, Plan& out);
 
     // Command stream: drops the textures that the material made before, then makes and registers the plan's textures.
     void runPlan(DxvkContext& ctx, uint64_t material, const Plan& plan);

@@ -43,29 +43,44 @@ made) with the version the runtime was built with:
 
 The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.
 
-Remix Plus reports API version **1.4.0**. `rebased-9-19` and the first Remix Plus release candidate report
+Remix Plus reports API version **1.7.0**. `rebased-9-19` and the first Remix Plus release candidate report
 `0.1000.1`. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.
 
-| Your header | Remix Plus runtime 1.4.0 | Remix Plus runtime 1.3.0 | Remix Plus runtime 1.2.0 | Remix Plus runtime 1.1.0 | Remix Plus runtime 1.0.0 | `rebased-9-19` runtime 0.1000.1 |
-| :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| NVIDIA dxvk-remix 0.6.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
-| Other forks, for example 0.1003.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
-| `rebased-9-19` or Remix Plus rc1, 0.1000.x | Accepted, 1.0 table | Accepted, 1.0 table | Accepted, 1.0 table | Accepted, 1.0 table | Accepted | Accepted |
-| Remix Plus 1.0.0 | Accepted, 1.0 table | Accepted, 1.0 table | Accepted, 1.0 table | Accepted, 1.0 table | Accepted | `INCOMPATIBLE_VERSION` |
-| Remix Plus 1.1.0 | Accepted, 1.1 table | Accepted, 1.1 table | Accepted, 1.1 table | Accepted | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
-| Remix Plus 1.2.0 | Accepted, 1.2 table | Accepted, 1.2 table | Accepted | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
-| Remix Plus 1.3.0 | Accepted, 1.3 table | Accepted | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
-| Remix Plus 1.4.0 | Accepted | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with a lower minimum | `INCOMPATIBLE_VERSION`; retry with `REMIXAPI_VERSION_BASELINE` | `INCOMPATIBLE_VERSION` |
-| A later Remix Plus 1.y, y > 4 | `INCOMPATIBLE_VERSION` (a runtime 1.z accepts headers 1.0 to 1.z) | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
+| Your header | Remix Plus runtime 1.z | `rebased-9-19` runtime 0.1000.1 |
+| :-- | :-- | :-- |
+| NVIDIA dxvk-remix 0.6.x, or another fork such as 0.1003.x | `INCOMPATIBLE_VERSION` | `INCOMPATIBLE_VERSION` |
+| `rebased-9-19` or Remix Plus rc1, 0.1000.x | Accepted, 1.0 table | Accepted |
+| Remix Plus 1.0.0 | Accepted, 1.0 table | `INCOMPATIBLE_VERSION` |
+| Remix Plus 1.y, y <= z | Accepted, the 1.y table | `INCOMPATIBLE_VERSION` |
+| Remix Plus 1.y, y > z | `INCOMPATIBLE_VERSION`; retry with a lower minimum (`REMIXAPI_VERSION_BASELINE` for a 1.0 runtime) | `INCOMPATIBLE_VERSION` |
 
 A 1.1 or later runtime writes only the part of `remixapi_Interface` that the caller's version knows, so a caller built
-against an older header never has more written than its struct holds. A plugin built against 1.1 that should also
-run on 1.0 runtimes loads with `remixapi_lib_loadRemixDllAndInitializeMinVersion` and `REMIXAPI_VERSION_BASELINE`:
-on a 1.0 runtime the retry succeeds and the slots added in 1.1 stay null. The same holds for a 1.2 plugin on a
-1.1 or 1.0 runtime: the slots added in 1.2 (the buffer mesh calls) stay null, for a 1.3 plugin on an older
-runtime: the slots added in 1.3 (host buffers and mesh updates) stay null, and for a 1.4 plugin on an older runtime:
-the slots added in 1.4 (scene conventions and instances by id) stay null.
+against an older header never has more written than its struct holds. A plugin built against a newer header that
+should also run on older runtimes loads with `remixapi_lib_loadRemixDllAndInitializeMinVersion` and the oldest version
+it accepts (`REMIXAPI_VERSION_BASELINE` for 1.0): on an older runtime the retry succeeds, and the slots added after
+that runtime's minor stay null. Structs a runtime does not read are reported with revision 0 by `QueryStructSupport`
+(1.1 and later), so a plugin checks each struct it relies on rather than the version number.
+
+What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/RemixApiChangelog.md`):
+
+| Minor | Interface slots appended | Structs and flags |
+| :-- | :-- | :-- |
+| 1.1 | `QueryStructSupport`, `TakeIgnoredStructs` | struct discovery |
+| 1.2 | `QueryFormatSupport` to `CreateMeshFromBuffers` | meshes from buffers |
+| 1.3 | `CreateHostBuffer` to `UpdateMeshFromBuffers` | deforming and skinned meshes |
+| 1.4 | `SetSceneConventions` to `DestroyInstances` | scene conventions, instances by id, instance streams |
+| 1.5 | `ImportD3D9Buffer`, `ImportD3D9TextureVNext` | D3D9 buffers and textures |
+| 1.6 | none | `remixapi_MaterialInfoMappingEXT`, `remixapi_InstanceTintEXT`, compressed texture formats |
+| 1.7 | none | `remixapi_MaterialInfoMappingAlbedoEXT` (palette lookups, palette bands, named made albedos), `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` |
+
+**Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
+albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is
+reserved for that struct and is never given to another one. This runtime does not read it: `QueryStructSupport`
+reports revision 0 for it on every function, and `CreateMaterial` skips a struct with that sType like any unknown
+struct and reports it through `TakeIgnoredStructs`. A plugin built against a development header that declares it
+keeps working, without the layers. If layered materials ship later, check `QueryStructSupport` for the revision
+before relying on them.
 
 The `rebased-9-19` table and structs are the same as 1.0.0's, so a binary built against the 0.1000.x header keeps
 working unrebuilt. Struct fields that are read only from newer callers stay gated on the caller's version: a
@@ -157,6 +172,7 @@ runtime, these values differ:
 | Item | Development header | This header | What a client must do |
 | :-- | :-- | :-- | :-- |
 | `REMIXAPI_ERROR_CODE_UNSUPPORTED_STRUCT` | `0x4E560002` | `0x4E560004` | Rebuild against this header. `0x4E560002` is `REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL` (`remixapi_GetConfigValue`). Only the v-next calls with `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN` return it. |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_LAYERS_EXT` (`0x4E561005`, `remixapi_MaterialInfoLayersEXT`) | declared, revision 1 | not declared; the value is reserved | Nothing. `CreateMaterial` skips the struct and `QueryStructSupport` reports revision 0, so the material renders without its layers. Layered materials are deferred to a later version. |
 
 ### Probing optional named exports
 

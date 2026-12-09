@@ -149,8 +149,12 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
-    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT:
       return 1;
+    // Revision 2 takes REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB.
+    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT:
+    // Revision 2 takes the palette bands.
+    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT:
+      return 2;
     default:
       return 0;
     }

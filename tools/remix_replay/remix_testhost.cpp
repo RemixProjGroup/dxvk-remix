@@ -3204,6 +3204,13 @@ int wmain(int argc, wchar_t** argv) {
   const auto toByte = [](float value) {
     return uint8_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
   };
+  const auto srgbToLinear = [](float c) {
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+  };
+  const auto linearToSrgb = [](float c) {
+    c = std::clamp(c, 0.f, 1.f);
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.f / 2.4f) - 0.055f;
+  };
   const auto luminance = [](const uint8_t* texel) {
     return 0.2126f * float(texel[0]) / 255.f + 0.7152f * float(texel[1]) / 255.f + 0.0722f * float(texel[2]) / 255.f;
   };
@@ -3309,6 +3316,13 @@ int wmain(int argc, wchar_t** argv) {
     mapping.revision = 1;
     return mapping;
   };
+  const auto newMappingAlbedo = []() {
+    remixapi_MaterialInfoMappingAlbedoEXT albedo {};
+    albedo.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT;
+    albedo.bodySize = uint32_t(sizeof(albedo) - offsetof(remixapi_MaterialInfoMappingAlbedoEXT, bodySize));
+    albedo.revision = 1;
+    return albedo;
+  };
   // The engine's textures of the mapping and tint cases, 64 x 64 with mips: an albedo checker of a bright and a dark
   // color, a packed map (gloss in G, metalness in B), a mask in R, and a normal map with X in A and Y in G.
   constexpr uint64_t kMapAlbedo = 0x6100000000000001ull;
@@ -3335,6 +3349,23 @@ int wmain(int argc, wchar_t** argv) {
     return std::array<uint8_t, 4> { 0, uint8_t(odd ? 98 : 158), 0, uint8_t(odd ? 168 : 88) };
   });
   const std::vector<uint8_t> mapPalette = { 40, 20, 120, 255, 250, 180, 30, 255 };
+  // Cubes 3 and 4: a checker of a dark blue (bright in B only) and a near-black, a gradient with the gray in G and other
+  // values in R and B, and a 4 x 2 sRGB palette.
+  constexpr uint64_t kMapMaxAlpha = 0x6100000000000006ull;
+  constexpr uint64_t kMapGray = 0x6100000000000007ull;
+  constexpr uint64_t kMapPaletteSrgb = 0x6100000000000008ull;
+  constexpr uint64_t kMadeAlbedo4 = 0x6100000000000020ull;
+  const std::vector<uint8_t> mapMaxAlpha = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t y, uint32_t s) {
+    return checkerOdd(x, y, s) ? std::array<uint8_t, 4> { 20, 30, 200, 255 } : std::array<uint8_t, 4> { 10, 10, 10, 255 };
+  });
+  const std::vector<uint8_t> mapGray = rgbaMips(64, mapMips, [&](uint32_t x, uint32_t, uint32_t s) {
+    const uint8_t g = uint8_t((x * 255) / std::max(1u, s - 1));
+    return std::array<uint8_t, 4> { uint8_t(255 - g), g, 128, 255 };
+  });
+  const std::vector<uint8_t> mapPaletteSrgb = {
+    255, 0, 0, 255,   0, 255, 0, 255,   0, 0, 255, 255,       255, 255, 255, 255,
+    30, 10, 5, 255,   120, 60, 20, 255, 200, 150, 80, 255,    250, 230, 190, 255,
+  };
 
   // --material-mapping: three cubes in a row at y = 3.6, z = -1.
   //   0: albedo scaled and biased (0.5, 0.25), opacity from the albedo's luminance (alpha-tested), roughness from the
@@ -3342,9 +3373,15 @@ int wmain(int argc, wchar_t** argv) {
   //      153) multiplying the albedo.
   //   1: opacity from the mask's R (an alpha slot), and a normal map with X in A and Y in G flipped, as tangent X / Y.
   //   2: the albedo through a 2-texel palette at its luminance, tinted (0.8, 0.6, 1.0) and floored at 0.2.
+  //   3 (x = 4): opacity from the largest of the albedo's R, G and B (alpha-tested), which keeps the dark blue squares
+  //      that a luminance alpha cuts.
+  //   4 (x = -4): the gradient through the sRGB palette's second row by its G, linearized, at u = pow(G, 1 / 2.2),
+  //      looked up in linear space and shaded by 1.8 x G, under a made albedo hash that a second material shares and
+  //      drops at once.
   // It also sends the case's rejections and prints "material-mapping: N calls, M unexpected results".
   CaseCalls mappingCase { "material-mapping" };
-  uint64_t mappingInstances[3] = {};
+  uint64_t mappingInstances[5] = {};
+  const float mappingX[5] = { -2.f, 0.f, 2.f, 4.f, -4.f };
   constexpr uint32_t kMappingVertexColor = 0xFFFFCC99u;  // A 255, R 255, G 204, B 153
   if (materialMapping) {
     createTexture(kMapAlbedo, 64, 64, mapMips, mapAlbedo, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping albedo");
@@ -3352,13 +3389,20 @@ int wmain(int argc, wchar_t** argv) {
     createTexture(kMapMask, 64, 64, mapMips, mapMask, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping mask");
     createTexture(kMapNormal, 64, 64, mapMips, mapNormal, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping normal");
     createTexture(kMapPalette, 2, 1, 1, mapPalette, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping palette");
+    createTexture(kMapMaxAlpha, 64, 64, mapMips, mapMaxAlpha, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping max alpha");
+    createTexture(kMapGray, 64, 64, mapMips, mapGray, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping gray");
+    createTexture(kMapPaletteSrgb, 4, 2, 1, mapPaletteSrgb, REMIXAPI_FORMAT_R8G8B8A8_SRGB, 0, 0, "CreateTexture mapping sRGB palette");
 
     uint32_t revision = 0;
     mappingCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT,
                                                   &revision), kOk, "QueryStructSupport mapping");
-    mappingCase.expect(revision == 1 ? kOk : kInvalid, kOk, "the runtime reads material descriptions");
+    mappingCase.expect(revision == 2 ? kOk : kInvalid, kOk, "the runtime reads material descriptions with the largest-channel alpha");
+    revision = 0;
+    mappingCase.expect(g_remix.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT,
+                                                  &revision), kOk, "QueryStructSupport made albedo");
+    mappingCase.expect(revision == 1 ? kOk : kInvalid, kOk, "the runtime reads the made albedo's description");
 
-    remixapi_MaterialHandle materials[3] = {};
+    remixapi_MaterialHandle materials[5] = {};
     if (!materialMappingReference) {
       remixapi_MaterialInfoMappingEXT m0 = newMapping();
       m0.albedo = slotOf(kMapAlbedo, REMIXAPI_TEXTURE_CHANNEL_R, 0, 0.5f, 0.25f);
@@ -3384,6 +3428,29 @@ int wmain(int argc, wchar_t** argv) {
       m2.albedoFloor = 0.2f;
       mappingCase.expect(createMaterial(0x7100000000000003ull, {}, false, &m2, materials[2]), kOk, "CreateMaterial mapping 2");
 
+      remixapi_MaterialInfoMappingEXT m3 = newMapping();
+      m3.revision = 2;
+      m3.albedo = slotOf(kMapMaxAlpha, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m3.alphaSource = REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB;
+      mappingCase.expect(createMaterial(0x7100000000000004ull, {}, true, &m3, materials[3]), kOk, "CreateMaterial mapping 3");
+
+      remixapi_MaterialInfoMappingAlbedoEXT a4 = newMappingAlbedo();
+      a4.madeHash = kMadeAlbedo4;
+      a4.paletteInput = REMIXAPI_PALETTE_INPUT_G;
+      a4.paletteFlags = REMIXAPI_PALETTE_FLAG_INPUT_SRGB | REMIXAPI_PALETTE_FLAG_LINEAR;
+      a4.paletteGamma = 1.f / 2.2f;
+      a4.paletteShade = 1.8f;
+      remixapi_MaterialInfoMappingEXT m4 = newMapping();
+      m4.pNext = &a4;
+      m4.albedo = slotOf(kMapGray, REMIXAPI_TEXTURE_CHANNEL_R, 0, 1.f, 0.f);
+      m4.paletteTexture = kMapPaletteSrgb;
+      m4.paletteRow = 0.75f;
+      // The first material makes the albedo, the second shares it, and the first goes again at once.
+      remixapi_MaterialHandle shared = nullptr;
+      mappingCase.expect(createMaterial(0x7100000000000005ull, {}, false, &m4, shared), kOk, "CreateMaterial mapping 4, shared");
+      mappingCase.expect(createMaterial(0x7100000000000006ull, {}, false, &m4, materials[4]), kOk, "CreateMaterial mapping 4");
+      mappingCase.expect(g_remix.DestroyMaterial(shared), kOk, "DestroyMaterial mapping 4, shared");
+
       // Rejections. A material with a mapping that cannot be read is not made.
       remixapi_MaterialHandle rejected = nullptr;
       remixapi_MaterialInfoMappingEXT bad = m0;
@@ -3407,6 +3474,23 @@ int wmain(int argc, wchar_t** argv) {
       bad = m1;
       bad.normal.encoding = REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_RED;
       mappingCase.expect(createMaterial(0x71000000000000F7ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial normal encoding");
+      bad = m3;
+      bad.alphaSource = 5;
+      mappingCase.expect(createMaterial(0x71000000000000F9ull, {}, false, &bad, rejected), kInvalid, "CreateMaterial unknown alpha source");
+      remixapi_MaterialInfoMappingAlbedoEXT badAlbedo = a4;
+      bad = m4;
+      bad.pNext = &badAlbedo;
+      badAlbedo.paletteInput = 4;
+      mappingCase.expect(createMaterial(0x71000000000000FAull, {}, false, &bad, rejected), kInvalid, "CreateMaterial unknown palette input");
+      badAlbedo = a4;
+      badAlbedo.paletteFlags = 0x4;
+      mappingCase.expect(createMaterial(0x71000000000000FBull, {}, false, &bad, rejected), kInvalid, "CreateMaterial reserved palette flag");
+      badAlbedo = a4;
+      badAlbedo.bodySize = 8;
+      mappingCase.expect(createMaterial(0x71000000000000FCull, {}, false, &bad, rejected), kInvalid, "CreateMaterial short made-albedo body");
+      badAlbedo = a4;
+      badAlbedo.paletteGamma = -1.f;
+      mappingCase.expect(createMaterial(0x71000000000000FDull, {}, false, &bad, rejected), kInvalid, "CreateMaterial negative palette gamma");
       remixapi_MaterialInfoTranslucentEXT translucent {};
       translucent.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT;
       translucent.pNext = &m2;
@@ -3457,6 +3541,31 @@ int wmain(int argc, wchar_t** argv) {
           p[c] = toByte(std::max(entry * tint[c], 0.2f));
         }
       });
+      const std::vector<uint8_t> albedo3 = convertTexels(mapMaxAlpha, [&](uint8_t* p) {
+        p[3] = std::max(p[0], std::max(p[1], p[2]));
+      });
+      const std::vector<uint8_t> albedo4 = convertTexels(mapGray, [&](uint8_t* p) {
+        // The palette's second row (v = 0.75 is its texel center), filtered in linear space at u.
+        const float value = srgbToLinear(float(p[1]) / 255.f);
+        const float x = std::clamp(std::pow(value, 1.f / 2.2f) * 4.f - 0.5f, 0.f, 3.f);
+        const int x0 = int(std::floor(x));
+        const int x1 = std::min(x0 + 1, 3);
+        const float w = x - float(x0);
+        for (int c = 0; c < 3; ++c) {
+          const float e0 = srgbToLinear(float(mapPaletteSrgb[size_t(4 + x0) * 4 + c]) / 255.f);
+          const float e1 = srgbToLinear(float(mapPaletteSrgb[size_t(4 + x1) * 4 + c]) / 255.f);
+          p[c] = toByte(linearToSrgb((e0 + (e1 - e0) * w) * 1.8f * value));
+        }
+      });
+      constexpr uint64_t kRefAlbedo3 = 0x6100000000000017ull, kRefAlbedo4 = 0x6100000000000018ull;
+      createTexture(kRefAlbedo3, 64, 64, mapMips, albedo3, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 3");
+      createTexture(kRefAlbedo4, 64, 64, mapMips, albedo4, REMIXAPI_FORMAT_R8G8B8A8_UNORM, 0, 0, "CreateTexture mapping reference albedo 4");
+      MaterialTextures t3;
+      t3.albedo = kRefAlbedo3;
+      check(createMaterial(0x7100000000000004ull, t3, true, nullptr, materials[3]), "CreateMaterial mapping reference 3");
+      MaterialTextures t4;
+      t4.albedo = kRefAlbedo4;
+      check(createMaterial(0x7100000000000006ull, t4, false, nullptr, materials[4]), "CreateMaterial mapping reference 4");
       constexpr uint64_t kRefAlbedo0 = 0x6100000000000011ull, kRefRoughness0 = 0x6100000000000012ull;
       constexpr uint64_t kRefMetallic0 = 0x6100000000000013ull, kRefAlbedo1 = 0x6100000000000014ull;
       constexpr uint64_t kRefNormal1 = 0x6100000000000015ull, kRefAlbedo2 = 0x6100000000000016ull;
@@ -3480,10 +3589,10 @@ int wmain(int argc, wchar_t** argv) {
       t2.albedo = kRefAlbedo2;
       check(createMaterial(0x7100000000000003ull, t2, false, nullptr, materials[2]), "CreateMaterial mapping reference 2");
     }
-    for (int k = 0; k < 3; ++k) {
+    for (int k = 0; k < 5; ++k) {
       const remixapi_MeshHandle mesh = createCubeMesh(0x8100000000000001ull + uint64_t(k), materials[k],
                                                       k == 0 ? kMappingVertexColor : 0xFFFFFFFFu);
-      retainCube(mesh, -2.f + 2.f * float(k), 3.6f, -1.f, mappingInstances[k]);
+      retainCube(mesh, mappingX[k], 3.6f, -1.f, mappingInstances[k]);
     }
   }
 
@@ -4816,7 +4925,7 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (materialMapping) {
     std::printf("%s: %d calls, %d unexpected results\n", mappingCase.name, mappingCase.calls, mappingCase.unexpected);
-    destroyRetained(mappingInstances, 3);
+    destroyRetained(mappingInstances, 5);
   }
   if (instanceTint) {
     std::printf("%s: %d calls, %d unexpected results\n", tintCase.name, tintCase.calls, tintCase.unexpected);

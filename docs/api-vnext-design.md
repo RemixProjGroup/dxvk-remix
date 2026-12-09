@@ -1,6 +1,6 @@
 # Remix API v-next: describe, don't convert
 
-Design doc, 2026-11-05, ABI section revised 2026-11-07. Status: API 1.1 to 1.6 are implemented on this line; Phase 5b (layered materials, 1.7) is not. The version history is in `documentation/RemixApiChangelog.md` and the reference in `docs/RemixApi.md`. Error codes renumbered 2026-12-07 (section 3.3, R6).
+Design doc, 2026-11-05, ABI section revised 2026-11-07. Status: API 1.1 to 1.7 are implemented on this line. 1.7 holds the engine palette lookups and named made albedos (7.7) only; Phase 5b (layered materials) is deferred to a later version, and its sType 0x4E561005 is reserved for it (7.6). The version history is in `documentation/RemixApiChangelog.md` and the reference in `docs/RemixApi.md`. Error codes renumbered 2026-12-07 (section 3.3, R6).
 
 Sources read (read only): `dxvk-remix` `dev` @ `d5fa4e2a5` (`public/include/remix/remix_c.h`, `src/dxvk/rtx_render/rtx_remix_api.cpp`, `rtx_frontend_interface.h`, `rtx_scene_interface.h`, `rtx_scene_types.h`, `rtx_remix_pnext.h`, `shaders/rtx/pass/interleave_geometry.h`, `src/frontends/api/api_d3d11_host.cpp`, `bridge/src/client/remix_api.cpp`, `docs/RemixApi-Migration.md`, `docs/frontend-conformance.md`); another runtime line's bridge `remixapi_ImportD3D9Texture`; and two kinds of plugin: an open-world plugin on the D3D11 host path and a D3D9 wrapper plugin behind the bridge.
 
@@ -759,7 +759,7 @@ typedef struct remixapi_TextureSlot {
 // Chain on remixapi_MaterialInfo (with OpaqueEXT). Flat. A runtime without it uses the base fields, so the plugin
 // fills those with a usable fallback. Check QueryStructSupport before relying on it.
 typedef struct remixapi_MaterialInfoMappingEXT {
-  remixapi_StructType  sType;        // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT (0x4E561005)
+  remixapi_StructType  sType;        // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT (0x4E561003)
   void*                pNext;
   uint32_t             bodySize;
   uint32_t             revision;     // 1
@@ -796,7 +796,7 @@ As built (API 1.6), the slot and the mapping differ from the draft as 7.5 lists:
 
 As built, Phase 4 brought `ImportD3D9TextureVNext` (4.11), and Phase 5a takes the other formats through `TextureInfoHostImportEXT::vkFormat` instead of new `remixapi_Format` values (7.5).
 
-### 7.4 Layers
+### 7.4 Layers (deferred; see 7.6)
 
 ```c
 #define REMIXAPI_LAYER_MASK_VERTEX_WEIGHT  0u  // LAYER_WEIGHTS attribute, component maskChannel
@@ -845,6 +845,27 @@ Each change was made when the code showed that the draft would not work as writt
 - **No new slot.** Phase 5a adds structs, a flag and a format use, so 1.6 appends nothing to `remixapi_Interface`. The minor version is the opt-in for the tint flag and for the bridge's forwarding of flat structs on `CreateMaterial` and `DrawInstance` and of `TextureInfoHostImportEXT`.
 - **The sTypes are 0x4E561003 (mapping) and 0x4E561004 (instance tint)**, the next free values of the flat range.
 - **Not recorded.** `rtx.apiRecord` does not record the mapping or the tint yet (risk 11). The runtime logs a warning once for the mapping.
+
+### 7.6 Layered materials (Phase 5b): deferred
+
+The layered-material struct of Phase 5b (a per-hit blend of up to four albedo, normal and roughness layers in the opaque
+material) is deferred to a later API version. Its storage in the surface material extension entry overlapped the detail
+layers and clear coat (`remixapi_MaterialInfoOpaqueDetailLayersEXT`, `remixapi_MaterialInfoOpaqueClearCoatEXT`), so it
+needs the second extension entry (the BSDF entry, `documentation/SurfaceMaterialExtension.md`), which reserves bit 8
+and words 16-25 for the layer list. Its sType, 0x4E561005, is reserved for it: until it ships, a client that chains it
+gets revision 0 from `QueryStructSupport` and the struct is skipped, and no other struct is ever given that value.
+Version 1.7 holds only the engine lookups and named made albedos of 7.7. The Phase 5b text in this document describes
+the design, not the current runtime.
+
+### 7.7 Engine lookups and named made albedos (1.7)
+
+A plugin that moved its remaining CPU texture conversions onto 5a's pass found three gaps. Each is filled additively: a new alpha source behind a revision of the mapping, and a new flat struct, so 1.6 mappings make the same textures under the same keys.
+
+- **Palette lookups as shaders do them.** 5a's palette reads u from the luminance of the stored values. Engine shaders read it from one channel of the sampled (linearized) value, raise it to a gamma, look the palette up in linear space and may shade the entry by the gray value (blended hair, for example). A luminance lookup changes the colors, worst in the darks and on BC1, whose green has more bits than red and blue. `remixapi_MaterialInfoMappingAlbedoEXT` (0x4E561006) adds the input channel, an sRGB input flag, the gamma, a linear lookup flag and the shade multiplier, which the pass applies in the same place as before. A pre-warped 256-entry palette made on the host would fold the gamma and the shade in, but not the channel or the linear filtering, and it would put CPU work back.
+- **An opacity from the brightest channel.** Masks that mark the background black in every channel, as some distant-object atlases do, keep a texel when any channel is bright. Rec. 709 luminance cuts dark blue and dark red texels that belong to the object, so `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` takes the largest of R, G and B. The value needs no new field, so the mapping keeps its body and reports revision 2.
+- **Made albedos under the caller's hash.** A made texture was keyed by the material, so moving a converted texture to the pass changed the hash that `rtx.conf` texture lists, replacements and captures match. `madeHash` registers the made albedo under the hash the host gave its converted texture. Two materials can now name one made texture, so the pass counts the materials that hold each made texture and drops its table entry with the last one. A made texture keyed by the material has one holder, as before.
+- **No memory is saved.** A made albedo is an RGBA8 copy with the source's mips, and the source stays as long as the host keeps it. These cases move the host's decode to the GPU. They do not shrink the textures.
+- **No hue-preserving floor.** The one host that asked for one used it to work around metals whose albedo is near black. That is not engine behavior, so the host moved to the per-channel `albedoFloor`.
 
 ---
 
@@ -911,7 +932,7 @@ Sizes are rough agent-days for the runtime side, at LLM pace.
 
 **Phase 5: materials (~3–4 days for 5a, ~5–8 days for 5b).**
 - 5a: `MaterialInfoMappingEXT` (slots, alpha source, tint, palette, albedo floor), per-instance tint (`InstanceTintEXT`, `REMIXAPI_INSTANCE_UPDATE_TINT`), BC formats through `TextureInfoHostImportEXT::vkFormat` with `REMIXAPI_FORMAT_USE_TEXTURE`. Implemented as API 1.6 (7.5). `remix_testhost` cases `--material-mapping`, `--instance-tint` and `--bc-textures`, each with a reference mode.
-- 5b: `MaterialInfoLayersEXT` for terrain and layered materials (hair, decals).
+- 5b: `MaterialInfoLayersEXT` for terrain and layered materials (hair, decals). Deferred to a later version (7.6); its sType 0x4E561005 is reserved for it.
 
 Every phase lands with a `docs/CHANGELOG.md` entry, `docs/RemixApi.md` and migration-guide sections, a conformance row, and a dev-menu counter for the new `[SceneInput]` reasons.
 
@@ -928,7 +949,7 @@ Every phase lands with a `docs/CHANGELOG.md` entry, `docs/RemixApi.md` and migra
 7. **Format coverage.** Every engine format the plugin passes must decode on the GPU. A missing case fails with `UNSUPPORTED_FORMAT`, and the plugin falls back to its CPU path for that mesh. `QueryFormatSupport` lets it decide up front.
 8. **Bridge address space.** Shared-heap host buffers take 32-bit address space in the game process, which is already tight in some games. Host buffers should be small and short-lived; geometry should come from `ImportD3D9Buffer` instead.
 9. **Divergent lines.** Some features this design builds on exist only on a game line (D3D9 texture import, retained calls in the bridge, terrain layers). They must reach `dev` first, or v-next forks again.
-10. **Layered materials** touch the surface material format, the shaders, opacity micromaps and the terrain baker. Biggest runtime risk; last phase.
+10. **Layered materials** touch the surface material format, the shaders, opacity micromaps and the terrain baker. Biggest runtime risk; last phase. (Deferred, 7.6.)
 11. **Recording and replay.** New calls that reference GPU buffers must be recorded with their data (a GPU readback at record time). Without that, replays of v-next sessions are incomplete.
 12. **Testing on one GPU vendor.** Decode and skinning changes run in compute shaders. Shader regressions on other vendors would only show through the existing AMD checks (RGA) unless other hardware is used.
 

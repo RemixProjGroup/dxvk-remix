@@ -241,21 +241,22 @@ namespace {
           "DrawInstance does not forward flat structs for 1.5 clients");
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT) && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT) &&
           isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) &&
+          isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT) &&
           !isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_DESC_INFO),
           "the flat range holds the flat structs");
 
     // Material descriptions and instance tints (1.6).
     constexpr uint64_t k15 = REMIXAPI_VERSION_MAKE(1, 5, 0);
     constexpr uint64_t k16 = REMIXAPI_VERSION_MAKE(1, 6, 0);
-    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 1,
-          "CreateMaterial reads material descriptions");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 2,
+          "CreateMaterial reads material descriptions, with the largest-channel alpha source");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) == 1 &&
           runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) == 1 &&
           runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT) == 1,
           "instances read tints");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 0,
           "instances skip material descriptions");
-    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, k16) == 1 &&
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, k16) == 2 &&
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, k15) == 0,
           "the bridge forwards material descriptions for 1.6 clients only");
     check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT, k16) == 1 &&
@@ -266,8 +267,21 @@ namespace {
     check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT, k16) == 1 &&
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT, k15) == 0,
           "the bridge forwards the texture's VkFormat and encoding for 1.6 clients only");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 1,
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT) == 2,
           "a client of this header's version gets material descriptions");
+
+    // Palette lookups and the made albedo (1.7). 0x4E561005 is reserved and read by no function.
+    constexpr uint64_t k17 = REMIXAPI_VERSION_MAKE(1, 7, 0);
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, static_cast<remixapi_StructType>(0x4E561005)) == 0,
+          "the reserved sType is read by no function");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, k17) == 2,
+          "a 1.7 client keeps material descriptions");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT) == 2 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT) == 0,
+          "CreateMaterial reads the made albedo's description with its palette bands");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT, k16) == 2 &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT, k15) == 0,
+          "the bridge forwards the made albedo's description with the mapping");
     // A newer client gets every struct that an older one gets.
     const uint64_t versions[] = {
       REMIXAPI_VERSION_MAKE(1, 0, 0), REMIXAPI_VERSION_MAKE(1, 1, 0), REMIXAPI_VERSION_MAKE(1, 4, 0), k15, k16,
@@ -275,7 +289,7 @@ namespace {
     const remixapi_StructType laterTypes[] = {
       REMIXAPI_STRUCT_TYPE_OBJECT_IDENTITY_EXT, REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT,
       REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT,
-      REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT,
+      REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT,
     };
     for (uint32_t function : kFunctions) {
       for (size_t v = 1; v < sizeof(versions) / sizeof(versions[0]); ++v) {

@@ -71,6 +71,7 @@ float readChannel(float4 value, uint channel)
   case 1: return value.g;
   case 2: return value.b;
   case 3: return value.a;
+  case MATERIAL_TEXTURE_PREP_CHANNEL_MAX_RGB: return max(value.r, max(value.g, value.b));
   default: return prepLuminance(value.rgb);
   }
 }
@@ -104,8 +105,17 @@ void main(uint2 idx : SV_DispatchThreadID)
     return;
   }
 
+  // Palette bands stack copies of the source along V. A mip too small to hold every band repeats the last.
+  const uint bands = max(cb.paletteBands, 1u);
+  const uint bandHeight = max(cb.extent.y / bands, 1u);
+  const uint band = min(idx.y / bandHeight, bands - 1u);
+  const uint2 local = uint2(idx.x, min(idx.y - band * bandHeight, bandHeight - 1u));
+  const float paletteRow = bands > 1u
+    ? lerp(cb.paletteRow, cb.paletteRowEnd, (float(band) + 0.5f) / float(bands))
+    : cb.paletteRow;
+
   // Texel centers. The sources are read with nearest filtering, so a source of the output's size reads its own texels.
-  const float2 uv = (float2(idx) + 0.5f) / float2(cb.extent);
+  const float2 uv = (float2(local) + 0.5f) / float2(cb.extent.x, bandHeight);
   const float4 source0 = storedValues(Source0.SampleLevel(uv, cb.lod0), (cb.flags & MATERIAL_TEXTURE_PREP_SOURCE0_SRGB) != 0);
   const float4 source1 = storedValues(Source1.SampleLevel(uv, cb.lod1), (cb.flags & MATERIAL_TEXTURE_PREP_SOURCE1_SRGB) != 0);
 
@@ -117,9 +127,27 @@ void main(uint2 idx : SV_DispatchThreadID)
 
   if ((cb.flags & MATERIAL_TEXTURE_PREP_USE_PALETTE) != 0)
   {
-    const float2 paletteUv = float2(saturate(prepLuminance(saturate(result.rgb))), saturate(cb.paletteRow));
-    const float4 entry = storedValues(Palette.SampleLevel(paletteUv, 0.0f), (cb.flags & MATERIAL_TEXTURE_PREP_PALETTE_SRGB) != 0);
-    result.rgb = entry.rgb;
+    const float3 rgb = saturate(result.rgb);
+    const uint input = (cb.flags >> MATERIAL_TEXTURE_PREP_PALETTE_INPUT_SHIFT) & MATERIAL_TEXTURE_PREP_PALETTE_INPUT_MASK;
+    float value = input == 1 ? rgb.r : input == 2 ? rgb.g : input == 3 ? rgb.b : prepLuminance(rgb);
+    if ((cb.flags & MATERIAL_TEXTURE_PREP_PALETTE_INPUT_SRGB) != 0)
+    {
+      value = gammaToLinearChannel(value);
+    }
+    // pow(x, 1) is not exact on every GPU, so a gamma of 1 skips it.
+    const float u = cb.paletteGamma != 1.0f ? pow(saturate(value), cb.paletteGamma) : value;
+    const float2 paletteUv = float2(saturate(u), saturate(paletteRow));
+    const float4 sampled = Palette.SampleLevel(paletteUv, 0.0f);
+    const float shade = cb.paletteShade != 0.0f ? cb.paletteShade * value : 1.0f;
+    if ((cb.flags & MATERIAL_TEXTURE_PREP_PALETTE_LINEAR) != 0)
+    {
+      const float3 shaded = saturate(sampled.rgb * shade);
+      result.rgb = float3(linearToGammaChannel(shaded.r), linearToGammaChannel(shaded.g), linearToGammaChannel(shaded.b));
+    }
+    else
+    {
+      result.rgb = storedValues(sampled, (cb.flags & MATERIAL_TEXTURE_PREP_PALETTE_SRGB) != 0).rgb * shade;
+    }
   }
 
   if ((cb.flags & MATERIAL_TEXTURE_PREP_USE_FLOOR) != 0)

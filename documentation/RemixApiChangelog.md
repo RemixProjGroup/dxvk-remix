@@ -6,6 +6,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-02: `remixapi_MaterialInfoMappingAlbedoEXT` revision 2 (body 40
+  bytes): `paletteBands` and `paletteRowEnd` make a palette albedo as bands of
+  palette rows stacked along V, so a host gives each vertex (each particle) its
+  own palette row through its V coordinate. `REMIXAPI_MAX_PALETTE_BANDS` (64).
+  `QueryStructSupport` reports revision 2. Revision 1 bodies read as before.
+  See `docs/RemixApi.md`, "The made albedo".
+- 2026-11-08: version 1.7.0, material descriptions. No slot is appended to
+  `remixapi_Interface`. New flat struct
+  `remixapi_MaterialInfoMappingAlbedoEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT` = 0x4E561006),
+  chained with `remixapi_MaterialInfoMappingEXT`: `madeHash` registers the
+  made albedo under the caller's hash (materials that give the same hash share
+  one made texture), and `paletteInput` (`REMIXAPI_PALETTE_INPUT_*`),
+  `paletteFlags` (`REMIXAPI_PALETTE_FLAG_INPUT_SRGB`, `_LINEAR`),
+  `paletteGamma` and `paletteShade` describe a shader's palette lookup. A
+  zero-filled body changes nothing. New alpha source
+  `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` (4), the largest of the albedo's R, G
+  and B; `QueryStructSupport` reports revision 2 of
+  `remixapi_MaterialInfoMappingEXT` on a runtime that takes it (the body is
+  unchanged). The bridge forwards the struct as it forwards every flat struct
+  on `CreateMaterial`. See `docs/RemixApi.md`, "Material descriptions", and
+  `docs/api-vnext-design.md`, section 7.7.
+  The sType 0x4E561005 is reserved for layered materials, which are deferred
+  to a later version: `QueryStructSupport` reports revision 0 for it on every
+  function, and no other struct will take it.
 - 2026-11-07: version 1.6.0. Material descriptions, instance tints and
   compressed textures as is. No slot is appended to `remixapi_Interface`.
   New flat structs `remixapi_MaterialInfoMappingEXT`

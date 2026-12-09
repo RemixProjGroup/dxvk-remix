@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 6
+#define REMIXAPI_VERSION_MINOR 7
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -183,6 +183,8 @@ extern "C" {
     // Added in 1.6.
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT            = 0x4E561003,
     REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT                    = 0x4E561004,
+    // Added in 1.7. 0x4E561005 is reserved for the deferred layered materials; never give it to another struct.
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT     = 0x4E561006,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -2328,6 +2330,9 @@ extern "C" {
   #define REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE 1u  // the luminance of the albedo texture's sample
   #define REMIXAPI_ALPHA_SOURCE_SLOT             2u  // the alpha slot's texture
   #define REMIXAPI_ALPHA_SOURCE_NONE             3u  // opaque, e.g. BC1 data whose alpha means something else
+  // The largest of the albedo texture's stored R, G and B, for masks that mark the background black in every channel.
+  // Read by a runtime whose QueryStructSupport reports revision 2 of remixapi_MaterialInfoMappingEXT. Added in 1.7.
+  #define REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB   4u
 
   // How a material uses the vertex color (remixapi_MaterialInfoMappingEXT::vertexColor).
   #define REMIXAPI_VERTEX_COLOR_IGNORE           0u
@@ -2352,12 +2357,13 @@ extern "C" {
   // changes it), as a D3D9 stage that modulates the texture by the diffuse color does.
   // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping it cannot read, or without
   // remixapi_MaterialInfoOpaqueEXT. A flat struct (docs/api-vnext-design.md, section 3.5).
-  // Added in 1.6. Through the bridge for callers of 1.6 or later.
+  // Added in 1.6. Through the bridge for callers of 1.6 or later. Revision 2 (1.7) has the same body and adds
+  // REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB. remixapi_MaterialInfoMappingAlbedoEXT says how the made albedo is made and named.
   typedef struct remixapi_MaterialInfoMappingEXT {
     remixapi_StructType  sType;          // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT
     void*                pNext;
-    uint32_t             bodySize;       // 272 for revision 1
-    uint32_t             revision;       // 1
+    uint32_t             bodySize;       // 272 for revisions 1 and 2
+    uint32_t             revision;       // 1 or 2
     remixapi_TextureSlot albedo;
     remixapi_TextureSlot normal;
     remixapi_TextureSlot roughness;
@@ -2373,6 +2379,52 @@ extern "C" {
     float                paletteRow;     // 0 to 1
     uint32_t             _reserved;      // must be 0
   } remixapi_MaterialInfoMappingEXT;
+
+  // The value that a palette lookup reads from the albedo (remixapi_MaterialInfoMappingAlbedoEXT::paletteInput), after
+  // the albedo slot's scale and bias.
+  #define REMIXAPI_PALETTE_INPUT_LUMINANCE 0u  // the luminance of the stored values, as without the struct
+  #define REMIXAPI_PALETTE_INPUT_R         1u
+  #define REMIXAPI_PALETTE_INPUT_G         2u
+  #define REMIXAPI_PALETTE_INPUT_B         3u
+
+  // remixapi_MaterialInfoMappingAlbedoEXT::paletteFlags. Other bits are reserved and must be 0.
+  // The input holds gamma-encoded values, which are linearized before paletteGamma and paletteShade apply.
+  #define REMIXAPI_PALETTE_FLAG_INPUT_SRGB 0x1u
+  // The lookup runs in linear space. The palette is read as its format decodes it (an sRGB palette is filtered in linear
+  // space), the shaded entry is clamped to 1, and the made albedo holds it gamma-encoded. Without the flag, the
+  // palette's stored values are the albedo.
+  #define REMIXAPI_PALETTE_FLAG_LINEAR     0x2u
+
+  // Chain on remixapi_MaterialInfo, together with remixapi_MaterialInfoMappingEXT: how the mapping's made albedo is made
+  // and which hash it is registered under. Without the mapping it is not read. A zero-filled body changes nothing.
+  // madeHash: a nonzero value is the hash that the made albedo is registered under, instead of one that the runtime
+  // derives from the material. Materials that give the same madeHash share one made texture, which stays while one of
+  // them lives, so give the same value only to albedos made the same way from the same textures. It must not be the hash
+  // of a texture that the caller creates. It is not read when the material reads its albedo texture as it is.
+  // Palette: with paletteTexture, u = pow(input, paletteGamma) and v = paletteRow. With paletteShade nonzero, the entry
+  // is multiplied by paletteShade * input, as shaders that shade a palette by its gray value do.
+  // Palette bands (revision 2): with paletteBands of 2 or more and a palette, the made albedo is paletteBands copies of
+  // the albedo stacked along V, band k looked up at row paletteRow + (paletteRowEnd - paletteRow) * (k + 0.5) /
+  // paletteBands. A caller that moves each vertex's V into a band, v' = (k + v) / paletteBands, gives each particle or
+  // vertex its own palette row. The texture holds paletteBands times the albedo's texels.
+  // Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a body it cannot read. Read by a runtime whose
+  // QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or later; the band fields by one
+  // that reports revision 2 or later. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.7, revision 2
+  // in 1.9. Through the bridge for callers of 1.6 or later.
+  #define REMIXAPI_MAX_PALETTE_BANDS 64u
+  typedef struct remixapi_MaterialInfoMappingAlbedoEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 32 for revision 1, 40 for revision 2
+    uint32_t            revision;      // 1 or 2
+    uint64_t            madeHash;      // 0 = a hash derived from the material
+    uint32_t            paletteInput;  // REMIXAPI_PALETTE_INPUT_*
+    uint32_t            paletteFlags;  // REMIXAPI_PALETTE_FLAG_*
+    float               paletteGamma;  // 0 means 1
+    float               paletteShade;  // 0 = off
+    uint32_t            paletteBands;  // revision 2: 0 or 1 = one row, at most REMIXAPI_MAX_PALETTE_BANDS
+    float               paletteRowEnd; // revision 2: the row of the last band's far edge, 0 to 1
+  } remixapi_MaterialInfoMappingAlbedoEXT;
 
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct

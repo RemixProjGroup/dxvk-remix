@@ -1673,6 +1673,16 @@ namespace {
       bytes(&mapping->bodySize, sizeof(*mapping) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
     }
 
+    if (const remixapi_MaterialInfoMappingAlbedoEXT* albedo = dxvk::remix_material::findMappingAlbedo(info.pNext)) {
+      // A revision 1 body is shorter than the struct, so the body is copied into a zeroed struct first.
+      constexpr size_t kBodyOffset = offsetof(remixapi_MaterialInfoMappingAlbedoEXT, bodySize);
+      remixapi_MaterialInfoMappingAlbedoEXT body = {};
+      std::memcpy(&body.bodySize, &albedo->bodySize,
+                  std::min<size_t>(albedo->bodySize, sizeof(body) - kBodyOffset));
+      pod(albedo->sType);
+      bytes(&body.bodySize, sizeof(body) - kBodyOffset);
+    }
+
     if (const remixapi_AssetKeyEXT* assetKey = findAssetKey(info.pNext)) {
       pod(assetKey->sType);
       pod(assetKey->key);
@@ -1712,7 +1722,8 @@ namespace {
       if (pnext::find<remixapi_MaterialInfoOpaqueEXT>(info) == nullptr) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
-      const remixapi_ErrorCode status = dxvk::remix_material::makePlan(*mapping, info->hash, plan);
+      const remixapi_ErrorCode status =
+        dxvk::remix_material::makePlan(*mapping, dxvk::remix_material::findMappingAlbedo(info->pNext), info->hash, plan);
       if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
         return status;
       }

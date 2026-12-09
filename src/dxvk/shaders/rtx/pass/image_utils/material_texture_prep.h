@@ -38,9 +38,10 @@
 #define MATERIAL_TEXTURE_PREP_FROM_SOURCE0 1u
 #define MATERIAL_TEXTURE_PREP_FROM_SOURCE1 2u
 #define MATERIAL_TEXTURE_PREP_FROM_MASK    0x3u
-// Bits 2-4: the source channel, as REMIXAPI_TEXTURE_CHANNEL_* (4 = luminance).
+// Bits 2-4: the source channel, as REMIXAPI_TEXTURE_CHANNEL_* (4 = luminance), or the largest of R, G and B.
 #define MATERIAL_TEXTURE_PREP_CHANNEL_SHIFT 2u
 #define MATERIAL_TEXTURE_PREP_CHANNEL_MASK  0x7u
+#define MATERIAL_TEXTURE_PREP_CHANNEL_MAX_RGB 5u
 // The value is 1 - sample, after the linearization below.
 #define MATERIAL_TEXTURE_PREP_INVERT       (1u << 5)
 // The sample is gamma-encoded and is linearized first.
@@ -50,10 +51,17 @@
 #define MATERIAL_TEXTURE_PREP_SOURCE0_SRGB (1u << 0)
 #define MATERIAL_TEXTURE_PREP_SOURCE1_SRGB (1u << 1)
 #define MATERIAL_TEXTURE_PREP_PALETTE_SRGB (1u << 2)
-// RGB = palette(luminance(RGB), paletteRow).
+// RGB = palette(u = pow(input, paletteGamma), v = paletteRow), shaded by paletteShade * input when paletteShade is not 0.
 #define MATERIAL_TEXTURE_PREP_USE_PALETTE  (1u << 3)
 // RGB = max(RGB * tint, floor), after the palette.
 #define MATERIAL_TEXTURE_PREP_USE_FLOOR    (1u << 4)
+// Bits 5-6: the palette input, as REMIXAPI_PALETTE_INPUT_* (0 = luminance, 1 to 3 = R, G, B).
+#define MATERIAL_TEXTURE_PREP_PALETTE_INPUT_SHIFT 5u
+#define MATERIAL_TEXTURE_PREP_PALETTE_INPUT_MASK  0x3u
+// The palette input is gamma-encoded and is linearized first.
+#define MATERIAL_TEXTURE_PREP_PALETTE_INPUT_SRGB (1u << 7)
+// The palette is read as its view decodes it, and the shaded entry is linear and is gamma-encoded for the output.
+#define MATERIAL_TEXTURE_PREP_PALETTE_LINEAR     (1u << 8)
 
 // Scalars only, so the layout is the same in C++ and Slang.
 struct MaterialTexturePrepArgs {
@@ -83,6 +91,13 @@ struct MaterialTexturePrepArgs {
 
   float floorValue;
   uint flags;
+  float paletteGamma;  // 1 leaves the input as it is
+  float paletteShade;  // 0 = no shade
+
+  // Palette bands: the output is this many copies of the source stacked along V, band k looked up at the row
+  // paletteRow + (paletteRowEnd - paletteRow) * (k + 0.5) / paletteBands. 1 is one row.
+  uint paletteBands;
+  float paletteRowEnd;
   uint pad0;
   uint pad1;
 };

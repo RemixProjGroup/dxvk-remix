@@ -369,7 +369,18 @@ namespace dxvk {
       require(interf.QueryStructSupport(function, sType, &revision) == REMIXAPI_ERROR_CODE_SUCCESS, "a known function answers");
       return revision == 1;
     };
-    require(reads(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT), "the runtime reads material descriptions");
+    revision = 0xFFFFu;
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT,
+                                      &revision) == REMIXAPI_ERROR_CODE_SUCCESS && revision == 2,
+            "the runtime reads material descriptions, with the largest-channel alpha source");
+    revision = 0xFFFFu;
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT,
+                                      &revision) == REMIXAPI_ERROR_CODE_SUCCESS && revision == 2,
+            "the runtime reads the made albedo's description, with palette bands");
+    revision = 2;
+    require(interf.QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, static_cast<remixapi_StructType>(0x4E561005),
+                                      &revision) == REMIXAPI_ERROR_CODE_SUCCESS && revision == 0,
+            "the reserved sType 0x4E561005 is read by no function");
     require(reads(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT), "DrawInstance reads tints");
     require(reads(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT), "instance descriptions read tints");
     require(reads(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT), "textures read VkFormats");

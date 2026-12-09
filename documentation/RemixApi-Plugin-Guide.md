@@ -193,6 +193,8 @@ the full rules.
   tints on `DrawInstance`, and `remixapi_TextureInfoHostImportEXT` on `CreateTexture`, so a BC format outside
   `remixapi_Format` reaches the runtime as it is. A material description names textures by the hash you gave
   `CreateTexture` (or the hash `ImportD3D9TextureVNext` returned), not by the bridge's handle.
+  The same holds for the made albedo's description of 1.7 (`remixapi_MaterialInfoMappingAlbedoEXT`), which the
+  client forwards with the mapping for callers of 1.6 or later.
 
 Build the bridge client, the bridge server and the runtime from the same tree. The client checks your version with
 the same rule as the runtime (below). The server initializes the runtime with its own compiled version, and a

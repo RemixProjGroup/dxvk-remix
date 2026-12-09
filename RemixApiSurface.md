@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `6` |
+| `REMIXAPI_VERSION_MINOR` | `7` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -105,10 +105,18 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_ALPHA_SOURCE_ALBEDO_LUMINANCE` | `1u  // the luminance of the albedo texture's sample` |
 | `REMIXAPI_ALPHA_SOURCE_SLOT` | `2u  // the alpha slot's texture` |
 | `REMIXAPI_ALPHA_SOURCE_NONE` | `3u  // opaque, e.g. BC1 data whose alpha means something else` |
+| `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` | `4u` |
 | `REMIXAPI_VERTEX_COLOR_IGNORE` | `0u` |
 | `REMIXAPI_VERTEX_COLOR_MULTIPLY_ALBEDO` | `1u  // albedo and emissive by RGB, opacity by A` |
 | `REMIXAPI_VERTEX_COLOR_ALPHA_ONLY` | `2u  // opacity by A` |
 | `REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB` | `3u  // albedo and emissive by RGB` |
+| `REMIXAPI_PALETTE_INPUT_LUMINANCE` | `0u  // the luminance of the stored values, as without the struct` |
+| `REMIXAPI_PALETTE_INPUT_R` | `1u` |
+| `REMIXAPI_PALETTE_INPUT_G` | `2u` |
+| `REMIXAPI_PALETTE_INPUT_B` | `3u` |
+| `REMIXAPI_PALETTE_FLAG_INPUT_SRGB` | `0x1u` |
+| `REMIXAPI_PALETTE_FLAG_LINEAR` | `0x2u` |
+| `REMIXAPI_MAX_PALETTE_BANDS` | `64u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -208,6 +216,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT` | `0x4E561002` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT` | `0x4E561003` | Added in 1.6. |
 | `REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT` | `0x4E561004` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT` | `0x4E561006` | Added in 1.7. 0x4E561005 is reserved for the deferred layered materials; never give it to another struct. |
 
 ### `remixapi_ErrorCode`
 
@@ -1596,14 +1605,15 @@ The vertex color applies to an instance whose texture stage state is the default
 changes it), as a D3D9 stage that modulates the texture by the diffuse color does.
 Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a mapping it cannot read, or without
 remixapi_MaterialInfoOpaqueEXT. A flat struct (docs/api-vnext-design.md, section 3.5).
-Added in 1.6. Through the bridge for callers of 1.6 or later.
+Added in 1.6. Through the bridge for callers of 1.6 or later. Revision 2 (1.7) has the same body and adds
+REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB. remixapi_MaterialInfoMappingAlbedoEXT says how the made albedo is made and named.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |
 | `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_EXT |
 | `void*` | `pNext` |  |
-| `uint32_t` | `bodySize` | 272 for revision 1 |
-| `uint32_t` | `revision` | 1 |
+| `uint32_t` | `bodySize` | 272 for revisions 1 and 2 |
+| `uint32_t` | `revision` | 1 or 2 |
 | `remixapi_TextureSlot` | `albedo` |  |
 | `remixapi_TextureSlot` | `normal` |  |
 | `remixapi_TextureSlot` | `roughness` |  |
@@ -1618,6 +1628,22 @@ Added in 1.6. Through the bridge for callers of 1.6 or later.
 | `uint64_t` | `paletteTexture` | a texture's hash, 0 = off |
 | `float` | `paletteRow` | 0 to 1 |
 | `uint32_t` | `_reserved` | must be 0 |
+
+### `remixapi_MaterialInfoMappingAlbedoEXT`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 32 for revision 1, 40 for revision 2 |
+| `uint32_t` | `revision` | 1 or 2 |
+| `uint64_t` | `madeHash` | 0 = a hash derived from the material |
+| `uint32_t` | `paletteInput` | REMIXAPI_PALETTE_INPUT_* |
+| `uint32_t` | `paletteFlags` | REMIXAPI_PALETTE_FLAG_* |
+| `float` | `paletteGamma` | 0 means 1 |
+| `float` | `paletteShade` | 0 = off |
+| `uint32_t` | `paletteBands` | revision 2: 0 or 1 = one row, at most REMIXAPI_MAX_PALETTE_BANDS |
+| `float` | `paletteRowEnd` | revision 2: the row of the last band's far edge, 0 to 1 |
 
 ### `remixapi_RetainedInstanceUpdate`
 

@@ -73,13 +73,21 @@ namespace dxvk {
     static_assert(sizeof(remixapi_TextureSlot) == 32, "A slot keeps the 8-byte alignment of the slots after it");
     static_assert(sizeof(remixapi_MaterialInfoMappingEXT) - offsetof(remixapi_MaterialInfoMappingEXT, bodySize) == 272,
                   "The body of a flat struct is the same on x86 and x64");
-    static_assert(sizeof(MaterialTexturePrepArgs) == 96, "The push constants hold scalars only");
+    static_assert(sizeof(remixapi_MaterialInfoMappingAlbedoEXT) - offsetof(remixapi_MaterialInfoMappingAlbedoEXT, bodySize) == 40,
+                  "The body of a flat struct is the same on x86 and x64");
+    static_assert(sizeof(MaterialTexturePrepArgs) == 112, "The push constants hold scalars only");
+    // The body of revision 1 of remixapi_MaterialInfoMappingAlbedoEXT, without the palette bands.
+    constexpr uint32_t kAlbedoBodyRevision1 = 32;
 
-    // The textures each material made, by material hash. The command stream fills it, and Shutdown clears it.
+    // The textures each material made, by material hash, and how many materials hold each made texture. A texture
+    // under a key that the caller gave may be held by several materials. The command stream fills both, and Shutdown
+    // clears them.
     std::mutex s_madeMutex;
     std::unordered_map<uint64_t, std::vector<uint64_t>> s_madeTextures;
+    std::unordered_map<uint64_t, uint32_t> s_madeHolders;
 
     constexpr uint32_t kKnownSlotFlags = REMIXAPI_TEXTURE_SLOT_FLAG_INVERT | REMIXAPI_TEXTURE_SLOT_FLAG_SRGB;
+    constexpr uint32_t kKnownPaletteFlags = REMIXAPI_PALETTE_FLAG_INPUT_SRGB | REMIXAPI_PALETTE_FLAG_LINEAR;
 
     bool isFiniteValue(float value) {
       return std::isfinite(value);
@@ -126,14 +134,27 @@ namespace dxvk {
       key = XXH64(prep.tint, sizeof(prep.tint), key);
       key = XXH64(&prep.floorValue, sizeof(prep.floorValue), key);
       key = XXH64(&prep.paletteRow, sizeof(prep.paletteRow), key);
+      // Folded only when set, so the keys of mappings without a palette lookup stay as they are.
+      if (prep.paletteGamma != 1.f || prep.paletteShade != 0.f) {
+        key = XXH64(&prep.paletteGamma, sizeof(prep.paletteGamma), key);
+        key = XXH64(&prep.paletteShade, sizeof(prep.paletteShade), key);
+      }
+      // Folded only when set, so the keys of mappings without palette bands stay as they are.
+      if (prep.paletteBands > 1) {
+        key = XXH64(&prep.paletteBands, sizeof(prep.paletteBands), key);
+        key = XXH64(&prep.paletteRowEnd, sizeof(prep.paletteRowEnd), key);
+      }
       key = XXH64(&prep.flags, sizeof(prep.flags), key);
       const uint32_t aliasAndEncoding = (prep.alias ? 0x100u : 0u) | prep.encoding;
       key = XXH64(&aliasAndEncoding, sizeof(aliasAndEncoding), key);
       return key != 0 ? key : 1;
     }
 
+    // A prep whose key the caller gave keeps it.
     void addPrep(uint64_t material, Prep&& prep, Plan& out) {
-      prep.key = prepKey(material, prep);
+      if (!prep.sharedKey) {
+        prep.key = prepKey(material, prep);
+      }
       out.textures[prep.output] = prep.key;
       out.preps.push_back(std::move(prep));
     }
@@ -206,13 +227,15 @@ namespace dxvk {
                                   DxvkImageView* palette) {
       const VkExtent3D base = source0->mipLevelExtent(0);
       const uint32_t mips = std::max(source0->info().numLevels, 1u);
+      // Palette bands stack copies of the albedo along V, one palette row each.
+      const uint32_t bands = std::max(prep.paletteBands, 1u);
 
       DxvkImageCreateInfo imageInfo = {};
       imageInfo.type        = VK_IMAGE_TYPE_2D;
       imageInfo.format      = VK_FORMAT_R8G8B8A8_UNORM;
       imageInfo.flags       = 0;
       imageInfo.sampleCount = VK_SAMPLE_COUNT_1_BIT;
-      imageInfo.extent      = { base.width, base.height, 1u };
+      imageInfo.extent      = { base.width, base.height * bands, 1u };
       imageInfo.numLayers   = 1;
       imageInfo.mipLevels   = mips;
       imageInfo.usage       = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
@@ -265,6 +288,10 @@ namespace dxvk {
       args.tintB = prep.tint[2];
       args.paletteRow = prep.paletteRow;
       args.floorValue = prep.floorValue;
+      args.paletteGamma = prep.paletteGamma;
+      args.paletteShade = prep.paletteShade;
+      args.paletteBands = bands;
+      args.paletteRowEnd = prep.paletteRowEnd;
       args.flags = prep.flags;
       args.flags |= TextureUtils::isSRGB(view0->info().format) ? MATERIAL_TEXTURE_PREP_SOURCE0_SRGB : 0u;
       args.flags |= TextureUtils::isSRGB(view1->info().format) ? MATERIAL_TEXTURE_PREP_SOURCE1_SRGB : 0u;
@@ -318,12 +345,43 @@ namespace dxvk {
       return nullptr;
     }
 
-    remixapi_ErrorCode makePlan(const remixapi_MaterialInfoMappingEXT& mapping, uint64_t material, Plan& out) {
+    const remixapi_MaterialInfoMappingAlbedoEXT* findMappingAlbedo(const void* pNext) {
+      struct Header { remixapi_StructType sType; void* pNext; };
+      uint32_t walked = 0;
+      for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+           h = static_cast<const Header*>(h->pNext), ++walked) {
+        if (h->sType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_MAPPING_ALBEDO_EXT) {
+          return reinterpret_cast<const remixapi_MaterialInfoMappingAlbedoEXT*>(h);
+        }
+        if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+          break;
+        }
+      }
+      return nullptr;
+    }
+
+    remixapi_ErrorCode makePlan(const remixapi_MaterialInfoMappingEXT& mapping, const remixapi_MaterialInfoMappingAlbedoEXT* albedoInfo,
+                                uint64_t material, Plan& out) {
       constexpr uint32_t kBody = uint32_t(sizeof(remixapi_MaterialInfoMappingEXT) -
                                           offsetof(remixapi_MaterialInfoMappingEXT, bodySize));
+      constexpr uint32_t kAlbedoBody = uint32_t(sizeof(remixapi_MaterialInfoMappingAlbedoEXT) -
+                                                offsetof(remixapi_MaterialInfoMappingAlbedoEXT, bodySize));
       out = Plan {};
       if (mapping.revision < 1 || mapping.bodySize < kBody || mapping._reserved != 0 ||
-          mapping.alphaSource > REMIXAPI_ALPHA_SOURCE_NONE || mapping.vertexColor > REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB) {
+          mapping.alphaSource > REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB || mapping.vertexColor > REMIXAPI_VERTEX_COLOR_MULTIPLY_RGB) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      if (albedoInfo != nullptr &&
+          (albedoInfo->revision < 1 || albedoInfo->bodySize < kAlbedoBodyRevision1 || albedoInfo->paletteInput > REMIXAPI_PALETTE_INPUT_B ||
+           (albedoInfo->paletteFlags & ~kKnownPaletteFlags) != 0 || !isFiniteValue(albedoInfo->paletteGamma) ||
+           albedoInfo->paletteGamma < 0.f || !isFiniteValue(albedoInfo->paletteShade) || albedoInfo->paletteShade < 0.f)) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      // The band fields are read from revision 2 bodies only.
+      const bool readBands = albedoInfo != nullptr && albedoInfo->revision >= 2 && albedoInfo->bodySize >= kAlbedoBody;
+      const uint32_t paletteBands = readBands ? albedoInfo->paletteBands : 0u;
+      const float paletteRowEnd = readBands ? albedoInfo->paletteRowEnd : 0.f;
+      if (paletteBands > REMIXAPI_MAX_PALETTE_BANDS || !isFiniteValue(paletteRowEnd)) {
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
       const remixapi_TextureSlot* const slots[] = {
@@ -395,6 +453,13 @@ namespace dxvk {
           prep.channels[3] = scalarChannel(read, MATERIAL_TEXTURE_PREP_FROM_SOURCE0);
           break;
         }
+        case REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB:
+        {
+          remixapi_TextureSlot read = alpha;
+          read.channel = MATERIAL_TEXTURE_PREP_CHANNEL_MAX_RGB;
+          prep.channels[3] = scalarChannel(read, MATERIAL_TEXTURE_PREP_FROM_SOURCE0);
+          break;
+        }
         case REMIXAPI_ALPHA_SOURCE_SLOT:
           prep.sources[1] = alpha.texture;
           prep.channels[3] = scalarChannel(alpha, MATERIAL_TEXTURE_PREP_FROM_SOURCE1);
@@ -409,6 +474,17 @@ namespace dxvk {
           prep.palette = mapping.paletteTexture;
           prep.paletteRow = mapping.paletteRow;
           prep.flags |= MATERIAL_TEXTURE_PREP_USE_PALETTE;
+          if (albedoInfo != nullptr) {
+            prep.flags |= albedoInfo->paletteInput << MATERIAL_TEXTURE_PREP_PALETTE_INPUT_SHIFT;
+            prep.flags |= (albedoInfo->paletteFlags & REMIXAPI_PALETTE_FLAG_INPUT_SRGB) != 0 ? MATERIAL_TEXTURE_PREP_PALETTE_INPUT_SRGB : 0u;
+            prep.flags |= (albedoInfo->paletteFlags & REMIXAPI_PALETTE_FLAG_LINEAR) != 0 ? MATERIAL_TEXTURE_PREP_PALETTE_LINEAR : 0u;
+            prep.paletteGamma = albedoInfo->paletteGamma == 0.f ? 1.f : albedoInfo->paletteGamma;
+            prep.paletteShade = albedoInfo->paletteShade;
+          }
+          if (paletteBands > 1) {
+            prep.paletteBands = paletteBands;
+            prep.paletteRowEnd = paletteRowEnd;
+          }
         }
         if (useFloor) {
           prep.tint[0] = tint[0];
@@ -418,6 +494,10 @@ namespace dxvk {
           prep.flags |= MATERIAL_TEXTURE_PREP_USE_FLOOR;
         }
         prep.encoding = uint8_t(HostTextureEncoding::None);
+        if (albedoInfo != nullptr && albedoInfo->madeHash != 0) {
+          prep.key = albedoInfo->madeHash;
+          prep.sharedKey = true;
+        }
         addPrep(material, std::move(prep), out);
       }
 
@@ -496,9 +576,20 @@ namespace dxvk {
         keys = std::move(found->second);
         s_madeTextures.erase(found);
       }
-      // The material holds its textures until it is made again or destroyed, so only the texture table's entries go.
+      // The material holds its textures until it is made again or destroyed, so only the texture table's entries go,
+      // once no other material holds them.
       RtxTextureManager& textureManager = ctx.getCommonObjects()->getTextureManager();
       for (uint64_t key : keys) {
+        {
+          std::lock_guard lock { s_madeMutex };
+          const auto holders = s_madeHolders.find(key);
+          if (holders != s_madeHolders.end()) {
+            if (--holders->second != 0) {
+              continue;
+            }
+            s_madeHolders.erase(holders);
+          }
+        }
         TextureRef ref;
         if (textureManager.findTextureByUniqueKey(size_t(key), ref)) {
           textureManager.releaseTexture(ref);
@@ -515,6 +606,29 @@ namespace dxvk {
       std::vector<uint64_t> made;
       made.reserve(plan.preps.size());
       for (const Prep& prep : plan.preps) {
+        // A texture under a key that the caller gave is made once and shared. A live texture under that key that no
+        // material made is the caller's own, and the material reads it as it is.
+        if (prep.sharedKey) {
+          bool held = false;
+          {
+            std::lock_guard lock { s_madeMutex };
+            const auto holders = s_madeHolders.find(prep.key);
+            if (holders != s_madeHolders.end()) {
+              ++holders->second;
+              held = true;
+            }
+          }
+          if (held) {
+            made.push_back(prep.key);
+            continue;
+          }
+          TextureRef existing;
+          if (textureManager.findTextureByUniqueKey(size_t(prep.key), existing)) {
+            ONCE(Logger::warn(str::format("[RemixApi] Material 0x", std::hex, material, ": its made albedo's hash 0x", prep.key,
+                                          std::dec, " names a texture that the caller created, so nothing is made for it.")));
+            continue;
+          }
+        }
         TextureRef source0;
         TextureRef source1;
         TextureRef palette;
@@ -544,6 +658,8 @@ namespace dxvk {
         uint32_t index = 0;
         textureManager.addTexture(TextureRef(view, size_t(prep.key), prep.key, encoding), 0, false, index);
         made.push_back(prep.key);
+        std::lock_guard lock { s_madeMutex };
+        ++s_madeHolders[prep.key];
       }
       if (!made.empty()) {
         std::lock_guard lock { s_madeMutex };
@@ -568,6 +684,7 @@ namespace dxvk {
     void clear() {
       std::lock_guard lock { s_madeMutex };
       s_madeTextures.clear();
+      s_madeHolders.clear();
     }
   }
 }

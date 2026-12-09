@@ -87,6 +87,8 @@ namespace {
                  "a 1.4 client gets the instance slots");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 5, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
                  "a 1.5 client gets the D3D9 import slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 6, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "1.6 appends no slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");
