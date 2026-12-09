@@ -13,7 +13,30 @@ Outlines are not carved: a silhouette keeps the mesh's own outline.
 ## Layer 1: cone relief
 
 A texture-space parallax march, as in POM, with three changes: relaxed cone maps for the step size, a correction for
-the mesh's curvature, and world-unit depth.
+the mesh's curvature, and optional world-unit depth.
+
+### Depth across modes
+
+Every mode reads the same material depth, `H = (|displaceIn| + displaceOut) · displacementFactor` (with the in and out
+factors), in units of the world size of one texture repeat. With `L` the triangle's world units per UV, the larger of
+`|dP/du|` and `|dP/dv|` (the scale `genTangSpace` divides `rawTangent` and `rawBitangent` by), the world depth of the
+relief is:
+
+| Mode | UV offset at full depth | World depth |
+|---|---|---|
+| RaymarchPOM, QuadtreePOM | `v.xy / v.z · H` | `H · L` |
+| SCCR layer 1, world-unit depth off (default) | `v.xy / v.z · H` | `H · L` |
+| SCCR layer 1, `rtx.displacement.enableWorldUnitDepth` | `v.xy / v.z · H · clamp(R / L, 1/M, M)` | `H · L · clamp(R / L, 1/M, M)` |
+| SCCR shell tracing | prisms of depth `D` | `D = H · R` |
+
+`v` is the view direction in the parallax frame, `R` is `rtx.displacement.referenceWorldUnitsPerUv` and `M` is
+`rtx.displacement.maxWorldUnitDepthScale`. The frame's tangents have the UV anisotropy in them, so the result holds for
+any view angle and UV rotation or stretch. `scripts/check_pom_depth_mapping.py` checks the table numerically.
+
+So the same depth and factors give the same relief in every mode by default. World-unit depth and shell tracing keep
+the relief the same world depth on every surface of a material instead, which equals the other modes only where
+`L = R`. Shell tracing needs that, since neighbouring prisms must share one depth. While it runs, layer 1 also uses
+world-unit depth (see the hand-off in Layer 2, The march).
 
 ### Cone maps
 
@@ -49,8 +72,8 @@ advance = max(c · gap / (|dirUv| + c), minStep)
 
 - **Step LOD:** no step is shorter than one pixel footprint, from ray-cone gradients along `dirUv`. The march is skipped
   when the total parallax is under 0.25 footprint.
-- **World-unit depth:** depth × `referenceWorldUnitsPerUv / uvToWorld`, clamped to [1/4, 4]. Relief depth therefore
-  does not scale with a mesh's UV density.
+- **World-unit depth** (`rtx.displacement.enableWorldUnitDepth`, off by default): depth × `referenceWorldUnitsPerUv /
+  uvToWorld`, clamped to [1/4, 4]. Relief depth then does not scale with a mesh's UV density. See Depth across modes.
 - **Curvature correction:** the relief lies on a half-strength Phong patch per triangle (Boubekeur and Alexa 2008).
   - The patch's height and slope fold into the ray as an affine `τ = βt + α`.
   - Its quadratic term becomes a field offset with narrowed cones, `c′ = 1 / (1/c + |∇|)`.

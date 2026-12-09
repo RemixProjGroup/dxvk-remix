@@ -40,6 +40,24 @@ namespace dxvk {
         return true;
       }
 
+      // Removes the key. Thread-safe.
+      void erase(const std::string& key) {
+        std::lock_guard<std::mutex> lock{ m_lock };
+        m_values.erase(key);
+      }
+
+      // Removes the key only while it still holds expected, so a writer clearing its own value never removes a value
+      // another writer set since. Returns true when the key was removed. Thread-safe.
+      bool eraseIfEqual(const std::string& key, const std::string& expected) {
+        std::lock_guard<std::mutex> lock{ m_lock };
+        auto it = m_values.find(key);
+        if (it == m_values.end() || it->second != expected) {
+          return false;
+        }
+        m_values.erase(it);
+        return true;
+      }
+
     private:
       GameStateStore() = default;
       GameStateStore(const GameStateStore&) = delete;

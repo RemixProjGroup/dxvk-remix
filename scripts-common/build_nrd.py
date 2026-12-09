@@ -32,6 +32,13 @@ CMAKE_OPTIONS = {
     "NRD_SUPPORTS_QUAD_INTRINSICS": "OFF",
 }
 
+# Compiler flags for the clang-cl cross build, the same ones build-win64-clang.txt gives the runtime.
+# The runtime's cross file builds with SSE4.1, and clang-cl rejects SSE4.1 intrinsics without it.
+# clang-cl contracts a*b+c by default and folds constant ones as a fused multiply-add,
+# so results would depend on what the compiler could see. MSVC's /fp:precise does not contract.
+# _MSC_VER is set to match the xwin CRT and STL headers (14.44) instead of clang-cl's default of 1933.
+XWIN_FLAGS = "/clang:-msse4.1 /clang:-ffp-contract=off /clang:-fms-compatibility-version=19.44"
+
 
 def cmake_version(cmake):
     try:
@@ -68,9 +75,8 @@ def write_toolchain(path, tools, rc_include):
         'set(CMAKE_LINKER "%s/lld-link")' % tools,
         'set(CMAKE_RC_COMPILER "%s/llvm-rc")' % tools,
         "set(CMAKE_AR llvm-lib)",
-        # The runtime's cross file builds with SSE4.1, and clang-cl rejects SSE4.1 intrinsics without it.
-        'set(CMAKE_C_FLAGS_INIT "/clang:-msse4.1")',
-        'set(CMAKE_CXX_FLAGS_INIT "/clang:-msse4.1")',
+        'set(CMAKE_C_FLAGS_INIT "%s")' % XWIN_FLAGS,
+        'set(CMAKE_CXX_FLAGS_INIT "%s")' % XWIN_FLAGS,
         # NRD.dll needs no manifest, so the build does not need mt.exe.
         'set(CMAKE_SHARED_LINKER_FLAGS_INIT "/MANIFEST:NO")',
         "set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)",
@@ -143,7 +149,7 @@ def main():
     stamp = os.path.join(build, "nrd-build.stamp")
     key = source_revision(source) + " " + repr(sorted(CMAKE_OPTIONS.items()))
     if args.xwin_tools:
-        key += " xwin"
+        key += " xwin " + XWIN_FLAGS
 
     if os.path.exists(dll) and os.path.exists(os.path.join(source, "Shaders", "NRDConfig.hlsli")) and os.path.exists(stamp):
         with open(stamp, encoding="utf-8") as file:
@@ -167,6 +173,11 @@ def main():
     defines = ["-D%s=%s" % item for item in definitions.items()]
 
     cmake_build = os.path.join(build, "cmake")
+    if args.xwin_tools:
+        # CMake reads the toolchain's initial flags only into a new cache, so a changed key starts a fresh one.
+        cache = os.path.join(cmake_build, "CMakeCache.txt")
+        if os.path.exists(cache):
+            os.remove(cache)
     subprocess.run([cmake, "-S", source, "-B", cmake_build, "-G", "Ninja"] + defines, check=True)
     if args.xwin_tools:
         link_host_shadermake(cmake_build)

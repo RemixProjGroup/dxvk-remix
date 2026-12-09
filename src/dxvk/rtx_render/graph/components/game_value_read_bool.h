@@ -4,11 +4,10 @@
 // (written via remixapi_SetGameValue) and emits it as a Bool.
 // See rtx_fork_game_state.h for the backing store.
 
-#include <cctype>
 #include <string>
 
 #include "../rtx_graph_component_macros.h"
-#include "../../rtx_fork_game_state.h"
+#include "game_value_utils.h"
 
 namespace dxvk {
 namespace components {
@@ -46,18 +45,10 @@ void GameValueReadBool::updateRange(const Rc<DxvkContext>& context, const size_t
     const std::string& key = m_key[i];
     if (!key.empty()) {
       std::string raw;
+      bool parsed = false;
       if (store.tryGet(key, raw)) {
-        // Case-insensitive comparison against a small accepted set.
-        std::string lower;
-        lower.reserve(raw.size());
-        for (char c : raw) {
-          lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-        }
-
-        if (lower == "1" || lower == "true") {
-          value = true;
-        } else if (lower == "0" || lower == "false") {
-          value = false;
+        if (game_value::parseBool(raw, parsed)) {
+          value = parsed;
         } else {
           ONCE(Logger::warn(str::format("GameValueReadBool: value for key '", key, "' is not a bool ('", raw, "').")));
         }

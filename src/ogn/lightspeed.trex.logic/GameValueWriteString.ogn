@@ -1,0 +1,44 @@
+{
+  "lightspeed.trex.logic.GameValueWriteString": {
+    "description": ["Writes text to a game value (remixapi_SetGameValue).\n\nWrites the value under the key only when it changes, so other writers of the same key, such as the game's plugin, are not overwritten every frame. The last writer wins."],
+    "version": 1,
+    "uiName": "Game Value Write String",
+    "language": "python",
+    "categoryDefinitions": "config/CategoryDefinition.json",
+    "categories": "Act",
+    "inputs": {
+      "key": {
+        "description": ["The game-value key to write. Use the prefix 'logic.' for values only graphs use, such as a value one graph writes and another reads."],
+        "type": "token",
+        "default": "",
+        "metadata": {
+          "tokenCategory": "String"
+        },
+        "uiName": "Key"
+      },
+      "value": {
+        "description": ["The text to write."],
+        "type": "token",
+        "default": "",
+        "metadata": {
+          "tokenCategory": "String"
+        },
+        "uiName": "Value"
+      },
+      "enabled": {
+        "description": ["If false, nothing is written and the key keeps its last value."],
+        "type": "bool",
+        "default": true,
+        "optional": true,
+        "uiName": "Enabled"
+      },
+      "clearOnCleanup": {
+        "description": ["If true, the key is removed when the graph is unloaded or the key input changes, unless something else has written the key since."],
+        "type": "bool",
+        "default": true,
+        "optional": true,
+        "uiName": "Clear On Cleanup"
+      }
+    }
+  }
+}

@@ -4,6 +4,10 @@ Remix Plus build
 Remix Plus is a community fork of NVIDIA RTX Remix (dxvk-remix). It is not
 affiliated with, endorsed by or supported by NVIDIA.
 
+This is a development build from GitHub Actions. Releases on the Releases
+page are one zip for 32-bit and 64-bit games, laid out differently, with
+their own README.txt.
+
 Installation:
 
 1. Pick the package for your game. Most D3D9 games are 32-bit and need the

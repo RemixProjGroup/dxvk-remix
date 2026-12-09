@@ -12,3 +12,12 @@ To take the best advantage of OMMs, author your assets considering following:
 
 Caveats:
 - Similar to other instance tracking cases in Remix, the runtime hashes OMM signatures and uses the hashes to differentiate among the OMMs. However, although it's rarely the case, but should two OMMs hash collide they will be treated as equal. This will result in an incorrect OMM being bound for a triangle and, thus, having wrong opacity cutouts being applied. In that case, a triangle can appear transparent in areas where it should be opaque. If that happens, tag such texture as [rtx.opacityMicromapIgnoreTextures](../RtxOptions.md) to avoid generating OMMs for them and report this as an issue on github.
+## GPUs without VK_EXT_opacity_micromap
+
+Hardware OMMs need the `VK_EXT_opacity_micromap` Vulkan extension, which current AMD and Intel drivers do not expose. On such GPUs Remix can use software OMMs instead: the micromaps are baked the same way, kept in GPU buffers, and the ray tracing shaders look up a hit's micro-triangle there before they run the alpha test. Transparent micro-triangles are then skipped without a texture read, and opaque ones are accepted without one. The image is the same as with hardware OMMs.
+
+- Turn on [rtx.alphaBake.softwareOmmAuto](../RtxOptions.md) ("Software Micromaps Without the Extension" in the Opacity Micromap section of the Remix menu). It does nothing on GPUs that have the extension.
+- It uses visibility (shadow) rays and the primary/PSR rays. The other software OMM options in Opacity Micromap Diagnostics add more ray types (`rtx.alphaBake.softwareOmmResolveSkipIndirect`, `rtx.alphaBake.softwareOmmTraversal`). They cost time on NVIDIA and have not been measured on other GPUs yet.
+- Software OMMs use the same VRAM budget as hardware OMMs ([rtx.opacityMicromap.cache.maxVidmemSizePercentage](../RtxOptions.md)).
+- The `[SoftOmm]` log lines report the stores every 300 frames. `rtx.alphaBake.softwareOmmCounters` adds per-pass counts of how many candidates the lookup resolved.
+- To try it on a GPU with the extension, set `rtx.alphaBake.softwareOmmSimulateNoExtension = True` and restart.

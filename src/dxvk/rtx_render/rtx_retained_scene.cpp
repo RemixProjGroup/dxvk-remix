@@ -157,7 +157,8 @@ namespace dxvk {
     }
 
     // The draw order of an object's decal part: the object's order, then one more per decal part before it
-    // (8 bits on the GPU, so it wraps).
+    // (8 bits on the GPU, so it wraps). The frontend reserves that many orders for the object
+    // (InstanceFeedback::decalParts), so the parts do not share an order with the next decal object.
     uint32_t decalPartOrder(uint8_t objectOrder, uint32_t decalPart) {
       return (uint32_t(objectOrder) + decalPart) & 0xFFu;
     }
@@ -418,6 +419,11 @@ namespace dxvk {
     m_buildingNow = false;
     if (entry.lane == Lane::Direct) {
       result.kind = frontend::InstanceFeedback::Kind::Accepted;
+      if (result.replaced) {
+        for (const Submesh& sub : entry.subs) {
+          result.decalParts += sub.instance != nullptr && sub.instance->surface.alphaState.isDecal ? 1 : 0;
+        }
+      }
       adoptExpansion(ctx, entry, std::move(expansion), result);
     } else {
       result.kind = frontend::InstanceFeedback::Kind::Rejected;

@@ -34,6 +34,12 @@ namespace dxvk {
 
 // Each lookup asks the winner of a clash on the hash first, then walks the mods from the highest
 // precedence down. See documentation/RemixModOrder.md, "Precedence".
+void AssetReplacer::getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>& out) {
+  for (const auto& mod : m_modManager.mods()) {
+    mod->replacements().appendGlobalGraphs(out);
+  }
+}
+
 std::shared_ptr<const ReplacementBucket> AssetReplacer::getReplacementsForMesh(XXH64_hash_t hash) {
   if (!RtxOptions::getEnableReplacementMeshes())
     return nullptr;

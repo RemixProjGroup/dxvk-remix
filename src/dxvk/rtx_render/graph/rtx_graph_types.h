@@ -473,8 +473,19 @@ const ComponentSpecVariantMap& getAllComponentSpecVariants(const RtComponentType
 // Returns nullptr if component type not found
 const RtComponentSpec* getAnyComponentSpecVariant(const RtComponentType& componentType);
 
+// Returns one spec per registered component, sorted by full name. Old names do not add entries.
+std::vector<const RtComponentSpec*> getRegisteredComponentSpecs();
+
 bool writeAllOGNSchemas(const char* outputFolderPath);
 bool writeAllMarkdownDocs(const char* outputFolderPath);
+
+// The number of distinct components in the registry. Old names of a component are not counted.
+size_t getRegisteredComponentCount();
+// The number of components in rtx_component_list.h.
+size_t getExpectedComponentCount();
+// Logs an error and returns false when the registry holds fewer components than rtx_component_list.h lists.
+// That happens when a compiler skips the registration (clang-cl did before getSpec used `registered`).
+bool checkComponentRegistry();
 
 // Stores all of the information about what components the graph contains and how they are related.
 struct RtGraphTopology {
@@ -523,6 +534,9 @@ private:
   static inline bool registered = registerType();
 public:
   const RtComponentSpec* getSpec() const final {
+    // A class template's static data member is only initialized when something uses it, and clang does not
+    // instantiate unused ones as MSVC does. Using `registered` here registers every component whose vtable is emitted.
+    (void) registered;
     return Derived::getStaticSpec();
   }
 };
@@ -533,7 +547,9 @@ public:
 #ifdef _WIN32
 extern "C" __declspec(dllexport) bool writeAllOGNSchemas(const char* outputFolderPath);
 extern "C" __declspec(dllexport) bool writeAllMarkdownDocs(const char* outputFolderPath);
+extern "C" __declspec(dllexport) void getComponentRegistryCounts(size_t* registered, size_t* expected);
 #else
 extern "C" __attribute__((visibility("default"))) bool writeAllOGNSchemas(const char* outputFolderPath);
 extern "C" __attribute__((visibility("default"))) bool writeAllMarkdownDocs(const char* outputFolderPath);
+extern "C" __attribute__((visibility("default"))) void getComponentRegistryCounts(size_t* registered, size_t* expected);
 #endif

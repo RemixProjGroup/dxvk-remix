@@ -260,6 +260,10 @@ namespace remix_record {
     io.pod(s.albedoTint);
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_MaterialInfoOpaqueSkyLitParticleEXT& s) {
+    io.pod(s.skyLitParticle);
+  }
+
   template<class IO> void ioExt(IO& io, remixapi_MaterialInfoOpaqueDetailLayersEXT& s) {
     io.wstr(s.detailNormalTexture);
     io.pod(s.detailNormalStrength);
@@ -591,6 +595,7 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT, remixapi_MaterialInfoOpaqueDetailLayersEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT,  remixapi_MaterialInfoOpaqueClearCoatEXT) \
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT)\
+  X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT, remixapi_MaterialInfoOpaqueSkyLitParticleEXT)\
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT,               remixapi_LightInfoDistantEXT)            \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT,              remixapi_LightInfoCylinderEXT)           \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT,                  remixapi_LightInfoDiskEXT)               \

@@ -40,6 +40,11 @@ public:
   // Make a RtGraphTopology object from a USD graph prim.
   static RtGraphState parseGraph(AssetReplacements& replacements, const pxr::UsdPrim& graphPrim, PathToOffsetMap& pathToOffsetMap);
 
+  // Returns true when a node of the graph has a Prim property (input, state or output) with a relationship target,
+  // and sets outPropertyPath to that property. Global graphs (under /RootNode/logic) have no mesh or light whose
+  // prims a target could resolve to, so such a graph is not loaded as a global graph.
+  static bool findPrimTarget(const pxr::UsdPrim& graphPrim, std::string& outPropertyPath);
+
   // Friend class for testing
   friend class GraphUsdParserTestApp;
 

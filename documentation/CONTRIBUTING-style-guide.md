@@ -1,6 +1,6 @@
 # C++ Coding Style Guide
 
-This document outlines our project's C++ code formatting standards, commenting styles, memory management practices, and other essential guidelines. Adhering to these will help maintain the quality and consistency of our codebase.  For shader code guidelines and information, please refer to [this](src/dxvk/shaders/rtx/README.md) specific document.
+This document outlines our project's C++ code formatting standards, commenting styles, memory management practices, and other essential guidelines. Adhering to these will help maintain the quality and consistency of our codebase.  For shader code guidelines and information, please refer to [this](../src/dxvk/shaders/rtx/README.md) specific document.
 
 ## Code Formatting Guidelines
 

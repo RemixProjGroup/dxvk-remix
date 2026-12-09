@@ -16,7 +16,14 @@ These tests currently focus on the important SSE operations and math algorithms 
 
 ## Running Locally
 
-1. Open a powershell window in `dxvk-remix-nv/` and run `.\build_dxvk.ps1 -BuildFlavour release -BuildSubDir _Comp64UnitTest -Backend ninja -EnableTracy false -BuildTarget unit_tests -InstallTags unit`
-2. Then change directory into `_Comp64UnitTest/` and run `meson test --verbose <test_name>`.  Leave off the test name to run all tests.
+Build and run the tests in their own build dir (`_Comp64UnitTest`), not in a game build dir. From the repository root, in a shell with the Visual Studio x64 environment (`vcvarsall.bat x64`):
 
-Note: If the above steps don't work, check `tools/ci/gitlab/unit_test.yml` to see if the commands have changed.
+```powershell
+meson setup --buildtype release --backend ninja _Comp64UnitTest
+cd _Comp64UnitTest
+meson compile unit_tests
+meson install --tags unit      # copies the DLLs the tests load next to them
+meson test --verbose           # or: meson test --verbose <test name>
+```
+
+The [`run-unit-tests` skill](../.agents/skills/run-unit-tests/SKILL.md) has the exact commands and the build rules. On Linux, see the [Linux build page](../wiki/developers/building-linux.md#unit-tests).

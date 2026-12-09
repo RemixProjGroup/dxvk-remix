@@ -250,6 +250,9 @@ namespace dxvk {
       AxisAlignedBoundingBox lightBounds;  // the replacement's lights
       uint32_t lights = 0;                 // the replacement's lights, which the instance owns
       uint32_t lightsCreated = 0;          // the lights this build created; the rest carried over from the last one
+      // The replacement's decal instances. They take consecutive decal orders from the object's (setSortOrder), so a
+      // frontend that ranks its decals reserves this many ranks for the object.
+      uint32_t decalParts = 0;
     };
 
     // What the asset resolver has for a description's asset keys. A frontend reads it only to choose what it sends:

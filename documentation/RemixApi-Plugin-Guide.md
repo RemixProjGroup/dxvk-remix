@@ -143,7 +143,8 @@ The client also exports `remixapi_RegisterCallbacks` and the color grading funct
 and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)). It exports none of the other named
 exports, such as retained instances or host settings.
 
-Chained structs: the client forwards the opaque, subsurface, translucent and portal extensions of a material; the
+Chained structs: the client forwards the opaque, subsurface, translucent, portal and sky-lit particle
+(`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the
 object picking, blend, bone transform and particle system extensions of an instance; and every light shape. It drops
 every other extension with a warning, including every extension chained to `remixapi_MeshInfo::pNext`. The client forwards each surface's skinning data (`remixapi_MeshInfoSkinning`), with
 `blendWeights_count` and `blendIndices_count` set to `bonesPerVertex * vertices_count` as `remix_c.h` requires.
@@ -180,7 +181,7 @@ Newer features are named exports rather than table slots. Look each one up with 
 and treat a null pointer as "this runtime does not have it". Extensions that come with a version query
 (`remixapi_GetSpecGlossMaterialVersion`, `remixapi_GetMaterialAlbedoTintVersion`,
 `remixapi_GetInstanceMaterialOverrideVersion`, `remixapi_GetSecondaryTexcoordVersion`,
-`remixapi_GetClearCoatMaterialVersion`) should be chained only when the query exists and returns a revision
+`remixapi_GetClearCoatMaterialVersion`, `remixapi_GetSkyLitParticleMaterialVersion`) should be chained only when the query exists and returns a revision
 you support. [RemixApi-Migration.md](../docs/RemixApi-Migration.md#2-version-and-compatibility) has the version
 table and the probing pattern.
 
@@ -243,8 +244,8 @@ drops everything you created, so call it only when your plugin is done.
 A D3D11 game registers its `ID3D11Device` once on its render thread with `remixapi_RegisterD3D11Device`, skips
 `Startup`, and ends each frame with `remixapi_RenderD3D11(backBufferTexture, 1)` followed by its own swapchain
 `Present`. `Present` returns `REMIX_DEVICE_WAS_NOT_REGISTERED` on this path. The runtime must be built with the
-D3D11 and DXGI modules, and the game must load the runtime's `d3d11.dll` and `dxgi.dll`. Release packages have both
-in the x64 package's `d3d11-forwarders` folder. Your plugin's install steps copy them next to `d3d9.dll`. This path
+D3D11 and DXGI modules, and the game must load the runtime's `d3d11.dll` and `dxgi.dll`. The x64 development builds from
+GitHub Actions have both in a `d3d11-forwarders` folder; the v2.0.0 release zip does not. Your plugin's install steps copy them next to `d3d9.dll`. This path
 also has GPU texture import and GPU UI overlays.
 [RemixApi-Migration.md](../docs/RemixApi-Migration.md#47-the-d3d11-host-path) and
 [api-host-path-migration.md](../docs/api-host-path-migration.md) describe it.

@@ -32,7 +32,7 @@ here apply to both.
 The recommended pattern is to **vendor `remix_c.h` directly into your
 project's `extern/` tree and include it as the type definition source**.
 Do not hand-type the structs, do not generate bindings — the header is
-small (about 1,800 lines), self-contained (no dependencies beyond `<stdint.h>`
+small (about 2,000 lines), self-contained (no dependencies beyond `<stdint.h>`
 and optionally `<windows.h>`), and ABI-stable within a major version.
 
 A working CMake setup looks like this:
@@ -332,6 +332,7 @@ Optional extensions chain next to the type-specific one:
 | :-- | :-- |
 | `remixapi_MaterialInfoTextureTransformEXT` | Scale, rotate, offset or scroll all of an opaque or translucent material's textures. Not forwarded by the 32-bit bridge. See [`TextureTransforms.md`](../documentation/TextureTransforms.md). |
 | `remixapi_MaterialInfoOpaqueClearCoatEXT` | Coated and lacquered surfaces: a clear coat (a second, dielectric GGX specular lobe over the base) and a pearlescent albedo shift towards grazing angles. Opaque only. Check `remixapi_GetClearCoatMaterialVersion`. Not forwarded by the 32-bit bridge. See [`ClearCoatMaterial.md`](../documentation/ClearCoatMaterial.md). |
+| `remixapi_MaterialInfoOpaqueSkyLitParticleEXT` | `skyLitParticle`: a particle drawn with the material also takes the sky provider's light (NUMOS, clouds included), scaled by `rtx.particles.skyAmbientScale`. Only for particles that see open sky, such as rain, snow or outdoor dust. Opaque only. Check `remixapi_GetSkyLitParticleMaterialVersion`. Forwarded by the 32-bit bridge. |
 | `remixapi_MaterialInfoOpaqueDetailLayersEXT` | A detail normal map and a masked layer (albedo, roughness and metallic towards constants) read with the mesh's second texture coordinate set, for example a tiled detail normal and worn edges. Opaque only. Check `remixapi_GetSecondaryTexcoordVersion`. Not forwarded by the 32-bit bridge. See [`SecondaryTexcoordLayers.md`](../documentation/SecondaryTexcoordLayers.md). |
 | `remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT` | Weights the detail layers per vertex by a vertex colour channel: the detail normal's strength, and a threshold on the layer mask. Next to `remixapi_MaterialInfoOpaqueDetailLayersEXT` only. Check `remixapi_GetSecondaryTexcoordVersion` >= 2. Not forwarded by the 32-bit bridge. See [`SecondaryTexcoordLayers.md`](../documentation/SecondaryTexcoordLayers.md#vertex-colour-weights). |
 
@@ -1024,6 +1025,7 @@ independently of the typed C API.
 | `__sky.settings`, `__sky.exposureBias` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |
 | `__grade.saturation`, `__grade.contrast`, `__grade.brightness`, `__grade.tint` | `SetGameValue` (read while `rtx.tonemap.gameGrade` is on) | [`RemixGradeAPI.md`](../documentation/RemixGradeAPI.md) |
+| `logic.*` | `SetGameValue`, and the Game Value Write components of Remix Logic graphs | [`RemixLogic.md`](../documentation/RemixLogic.md#game-values) |
 | any key a RemixFx effect binds with `param.<id>.gameValue` | `SetGameValue` (read while that effect runs) | [`RemixFx.md`](RemixFx.md#binding-a-parameter-to-a-game-value) |
 
 When a new fork-side subsystem starts publishing a `__<ns>.*`

@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- 2026-12-08: `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT`, `0x4E56000D`) chains next to
+  `remixapi_MaterialInfoOpaqueEXT`. With `skyLitParticle` true, a particle drawn with the material also takes the sky
+  provider's light, scaled by `rtx.particles.skyAmbientScale`. Materials without it, or with it false, keep their
+  hash. The 32-bit bridge forwards it. The named export `remixapi_GetSkyLitParticleMaterialVersion` returns 1.
 - 2026-12-02: `remixapi_MaterialInfoSpriteSheetEXT` (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT`, `0x4E56000C`)
   chains on `remixapi_MaterialInfo` and carries `emissionAnimatedOnly`: the sprite sheet plays on the emissive
   texture only, as a USD material's `inputs:enable_emission_animated_only` does. API materials could not set it.
@@ -81,6 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract; `remix_c.h` and `remixapi_Interface` are unchanged.
 
 ### Fixed
+- 2026-12-08: a cyclic or overlong `pNext` chain no longer hangs the runtime or the bridge
+  client. Every chain walk stops after 64 structs and logs a warning once per walk. A struct past
+  that counts as not chained, and `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`
+  for such a chain. The surface is unchanged.
 - 2026-11-21: the bridge client's `CreateMesh` no longer hangs when
   `remixapi_MeshInfo::pNext` is set. It drops each mesh extension with a warning
   and sends the mesh. The surface is unchanged.

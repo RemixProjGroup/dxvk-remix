@@ -687,6 +687,7 @@ namespace dxvk {
       " sparseRate=", f3(sparseRate),
       " separateDenoisers=", RtxOptions::resolvedDenoiseDirectAndIndirectLightingSeparately() ? 1 : 0,
       " reducedDenoiser=", PtPerformance::reducesDenoiser() ? 1 : 0,
+      " denoiserHistoryTuned=", PtPerformance::tunesDenoiserHistory() ? 1 : 0,
       " indirectAlphaOpaqueFrom=", alphaOpaqueDistance < 0.0f ? std::string("-") : f2(alphaOpaqueDistance),
       " cacheHit=", pctOrDash(rc[PT_PERFORMANCE_COUNTER_CACHE_HITS], rc[PT_PERFORMANCE_COUNTER_CACHE_QUERIES]),
       " cacheHitResolvable=", pctOrDash(rc[PT_PERFORMANCE_COUNTER_CACHE_HITS], resolvableQueries),
@@ -724,6 +725,10 @@ namespace dxvk {
         " lostRerequests=", churn.lostRerequests, " evictions=", churn.evictions,
         " (younger than minUsageFrameAge ", churn.evictedYoungerThan900, ")",
         " mergedInUseRefreshes=", churn.mergedTouches,
+        // The request filter's table: hashes waiting in it now against its cap, entries dropped as stale, and
+        // requests refused because it was full (with the table at the cap nothing new is ever baked).
+        " requestStats=", omm->getRequestStatisticsCount(), "/", OpacityMicromapOptions::BuildRequests::maxRequests(),
+        " (purged ", churn.requestStatsPurged, ", refusedAtCap ", churn.requestsRefusedAtCap, ")",
         " | rebakeOnTextureChange=", OpacityMicromapOptions::rebakeOnTextureChange() ? 1 : 0,
         " rerequestLost=", OpacityMicromapOptions::rerequestLostMicromaps() ? 1 : 0,
         " keepMergedInUse=", OpacityMicromapOptions::Cache::keepMergedBlasMicromapsInUse() ? 1 : 0,

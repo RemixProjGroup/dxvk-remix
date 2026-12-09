@@ -1,0 +1,228 @@
+# Website and wiki for Remix Plus, built with MkDocs + Material.
+# Preview: pip install -r wiki/requirements.txt && mkdocs serve
+# How the site is put together: wiki/contributing-docs.md
+site_name: Remix Plus
+site_description: Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games
+site_url: https://remixprojgroup.github.io/dxvk-remix/
+repo_url: https://github.com/RemixProjGroup/dxvk-remix
+repo_name: RemixProjGroup/dxvk-remix
+# Pull requests go to dev. wiki/gen/hooks.py gives every page its repository
+# path, so edit links work for wiki pages and for documents mounted from
+# documentation/, docs/ and the repository root.
+edit_uri: edit/dev/
+copyright: Remix Plus is not affiliated with, endorsed by or supported by NVIDIA.
+
+# The wiki's own pages. The existing documents in documentation/, docs/ and the
+# repository root stay where they are; wiki/gen/hooks.py adds them to the site
+# at their repository paths (see wiki/contributing-docs.md).
+docs_dir: wiki
+exclude_docs: |
+  gen/
+  overrides/
+  requirements.txt
+
+hooks:
+  - wiki/gen/hooks.py
+
+watch:
+  - documentation
+  - docs
+
+# With --strict, every warning fails the build: broken links, missing
+# anchors, and pages missing from the nav.
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+  nav:
+    omitted_files: warn
+    not_found: warn
+    absolute_links: warn
+
+theme:
+  name: material
+  # main.html adds the dev docs banner (extra.dev_docs).
+  custom_dir: wiki/overrides
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: green
+      accent: light green
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: green
+      accent: light green
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+
+plugins:
+  - search
+
+extra:
+  # Versioned site, deployed with mike (.github/workflows/pages.yml): "dev"
+  # from the dev branch, the release version (for example "2.0", alias
+  # "latest") from main and release tags. The site opens on "latest".
+  version:
+    provider: mike
+    default: latest
+  # Links to repository files that are not on the site go to this branch on
+  # GitHub (wiki/gen/hooks.py): main for the release docs, dev for the dev docs.
+  source_branch: !ENV [DOCS_SOURCE_BRANCH, main]
+  # True for the dev docs: every page shows the development docs banner.
+  dev_docs: !ENV [DOCS_DEV, false]
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/RemixProjGroup/dxvk-remix
+      name: GitHub
+    - icon: material/download
+      link: https://github.com/RemixProjGroup/dxvk-remix/releases
+      name: Releases
+    - icon: fontawesome/brands/discord
+      link: https://discord.gg/c7J6gUhXMk
+      name: RTX Remix Discord
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      # GitHub-style anchors, so "#section" links in the repository documents
+      # work on GitHub and on the site alike.
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  # The docs nest lists with 2 spaces, as GitHub renders them.
+  - mdx_truly_sane_lists:
+      nested_indent: 2
+
+# Paths under wiki/ are written without the "wiki/" prefix. Repository
+# documents are written with their repository path.
+nav:
+  - Home: index.md
+  - Players:
+      - players/index.md
+      - Supported games and setups: players/supported-setups.md
+      - Install: players/install.md
+      - Installing Remix mods: documentation/RemixModsForPlayers.md
+      - The Alt+X menu: players/alt-x-menu.md
+      - Presets and performance: players/presets-and-performance.md
+      - HDR, color and screenshots: players/hdr-color-screenshots.md
+      - Sky and weather: players/sky-and-weather.md
+      - Linux and Proton: players/linux-proton.md
+      - Linux guide: documentation/Linux.md
+      - Troubleshooting: players/troubleshooting.md
+      - Logs and crash reports: players/logs-and-crash-reports.md
+      - FAQ: players/faq.md
+  - Modding:
+      - modders/index.md
+      - Toolkits: modders/toolkits.md
+      - Captures and replacements: modders/captures-and-replacements.md
+      - Decals in mesh replacements: documentation/MeshReplacementDecals.md
+      - Mod order: documentation/RemixModOrder.md
+      - Packaging mods: documentation/RemixModPackaging.md
+      - Materials:
+          - modders/materials.md
+          - Clear coat: documentation/ClearCoatMaterial.md
+          - Texture transforms: documentation/TextureTransforms.md
+          - Secondary texture coordinates: documentation/SecondaryTexcoordLayers.md
+      - Lights:
+          - modders/lights.md
+          - Light gobos (setup): docs/LightGobos.md
+      - Remix Logic:
+          - modders/remix-logic.md
+          - Remix Logic reference: documentation/RemixLogic.md
+          - Component reference: documentation/components/index.md
+      - Game setup:
+          - Texture categories: modders/texture-categories.md
+          - Remix Config: documentation/RemixConfig.md
+          - D3D9 performance for content: docs/D3D9-Performance.md
+      - Post-processing:
+          - modders/post-processing.md
+          - RemixFX shader guide: documentation/RemixFx-Shader-Guide.md
+      - Weather presets: modders/weather-presets.md
+  - Features:
+      - features/index.md
+      - Path tracing performance mode: documentation/PtPerformance.md
+      - SHaRC radiance cache: documentation/SharcRadianceCache.md
+      - SCCR displacement: documentation/SccrDisplacement.md
+      - Opacity micromaps: documentation/OpacityMicromap.md
+      - Subsurface shadow rays: documentation/SubsurfaceShadowRays.md
+      - Anti-culling: documentation/AntiCullingSystem.md
+      - Terrain: documentation/TerrainSystem.md
+      - Foliage: documentation/FoliageSystem.md
+      - Light gobos (how they work): documentation/LightGobos.md
+      - Frame rate limit: documentation/FrameRateLimit.md
+      - RemixFX effects: docs/RemixFx.md
+      - Post-processing stack: docs/PostProcessingStack.md
+      - NTSC/VHS effect: NTSC.md
+  - Remix API:
+      - api/index.md
+      - Remix Plus extensions: api/extensions.md
+      - Plugin guide: documentation/RemixApi-Plugin-Guide.md
+      - API reference: docs/RemixApi.md
+      - Generated API surface: RemixApiSurface.md
+      - Migrating to the Remix Plus API: docs/RemixApi-Migration.md
+      - Host path performance: docs/api-host-path-migration.md
+      - API performance: docs/RemixApi-Performance.md
+      - Sky API: docs/RemixSkyAPI.md
+      - Grade API: documentation/RemixGradeAPI.md
+      - API changelog: documentation/RemixApiChangelog.md
+      - SDK setup: documentation/RemixSDK.md
+  - Developers:
+      - developers/index.md
+      - Architecture: developers/architecture.md
+      - Plugins and frontends: developers/plugins-and-frontends.md
+      - Building on Windows: developers/building-windows.md
+      - Building on Linux: developers/building-linux.md
+      - Testing: developers/testing.md
+      - Debugging: developers/debugging.md
+      - Differences from upstream: developers/upstream-differences.md
+      - Contributing:
+          - Getting started: docs/CONTRIBUTING.md
+          - Repository rules: AGENTS.md
+          - Branch names: docs/BRANCHING.md
+          - Code style: documentation/CONTRIBUTING-style-guide.md
+          - Writing the docs: contributing-docs.md
+      - Internals:
+          - Shader variants: docs/ShaderVariants.md
+          - Unit tests: documentation/UnitTest.md
+          - Frontend conformance: docs/frontend-conformance.md
+          - GPU printing: documentation/GpuPrint.md
+          - Crash reporting: documentation/SentryCrashReporting.md
+          - Bridge input neutralization: documentation/BridgeInputNeutralization.md
+      - Upstream:
+          - Upstream review log: docs/upstream-sync.md
+          - DXVK D3D9 triage: docs/dxvk-upstream-d3d9-triage.md
+  - Reference:
+      - Runtime options: RtxOptions.md
+      - Glossary: reference/glossary.md
+      - Credits: CREDITS.md
+  - Changelog: docs/CHANGELOG.md

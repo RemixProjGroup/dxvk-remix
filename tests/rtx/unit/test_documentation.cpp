@@ -30,6 +30,7 @@
 #include <windows.h>
 #include "../../test_utils.h"
 #include "../../../src/util/util_filesys.h"
+#include "test_dll_path.h"
 
 #ifndef BUILD_SOURCE_ROOT
 // Fallback for when BUILD_SOURCE_ROOT is not defined (e.g., during static analysis)
@@ -152,11 +153,7 @@ namespace test_documentation_app {
 
 int main(int n, const char* args[]) {
   try {
-    if (n < 2) {
-      throw dxvk::DxvkError("Expected D3D9 runtime path as argument.");
-    }
-
-    test_documentation_app::run_test(args[1]);
+    test_documentation_app::run_test(test_dll_path::find(n, args, 1, TEST_D3D9_DLL_PATH).c_str());
   }
   catch (const dxvk::DxvkError& error) {
     std::cerr << error.message() << std::endl;

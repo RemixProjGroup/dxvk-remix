@@ -22,6 +22,7 @@
 #pragma once
 
 #include "rtx_asset_resolver.h"
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -177,6 +178,34 @@ namespace dxvk {
   // Contains and owns the replacements, material and geometry objects.
   class AssetReplacements {
   public:
+    // A global graph: an OmniGraph prim under /RootNode/logic, which runs once while its mod is loaded instead of
+    // once per replaced mesh or light. SceneManager::syncGlobalGraphs keeps one instance of each.
+    struct GlobalGraph {
+      std::string primPath;
+      std::shared_ptr<RtGraphState> graphState;
+    };
+
+    // Changes whenever any table's global graphs change, so the scene manager can skip the sync on other frames.
+    static uint64_t globalGraphGeneration() {
+      return globalGraphGenerationCounter().load(std::memory_order_acquire);
+    }
+
+    // Replaces the global graphs of this table, and marks the logic section as walked so mergeFrom installs them.
+    void setGlobalGraphs(std::vector<GlobalGraph>&& graphs) {
+      {
+        std::lock_guard<sync::Spinlock> lock(m_spinlock);
+        m_globalGraphs = std::move(graphs);
+        m_globalGraphsWalked = true;
+      }
+      bumpGlobalGraphGeneration();
+    }
+
+    // Appends this table's global graphs to out.
+    void appendGlobalGraphs(std::vector<GlobalGraph>& out) const {
+      std::lock_guard<sync::Spinlock> lock(m_spinlock);
+      out.insert(out.end(), m_globalGraphs.begin(), m_globalGraphs.end());
+    }
+
     // Returns the bucket of replacements of type T for a given hash value, or a nullptr
     // if no replacements were found. The strong ref is copied under the lock, so the
     // caller's bucket stays alive even if another thread replaces the map entry.
@@ -332,6 +361,7 @@ namespace dxvk {
       // Replaced/erased entries are destroyed after the lock below is released, not while
       // other threads are busy-spinning on it.
       std::vector<std::shared_ptr<void>> doomed;
+      bool globalGraphsChanged = false;
       {
         std::scoped_lock lock(m_spinlock, src.m_spinlock);
 
@@ -420,6 +450,17 @@ namespace dxvk {
           m_graphTopologies.insert_or_assign(hash, std::move(topo));
         }
 
+        // A walk of /RootNode/logic replaces every global graph of the mod; other walks keep the live ones.
+        if (src.m_globalGraphsWalked) {
+          for (auto& graph : m_globalGraphs) {
+            doomed.push_back(std::move(graph.graphState));
+          }
+          m_globalGraphs = std::move(src.m_globalGraphs);
+          src.m_globalGraphs.clear();
+          src.m_globalGraphsWalked = false;
+          globalGraphsChanged = true;
+        }
+
         // Only unfiltered mesh walks produce secret metadata.
         // Filtered hot reloads skip the secret pass, so they keep the live list.
         if (changes.fullMeshRebuild || !src.m_secretReplacements.empty()) {
@@ -461,6 +502,9 @@ namespace dxvk {
           sweepOrphans(m_graphTopologies);
         }
       }
+      if (globalGraphsChanged) {
+        bumpGlobalGraphGeneration();
+      }
     }
 
     // Destroys all replacements and stored objects.
@@ -473,6 +517,19 @@ namespace dxvk {
       m_graphTopologies.clear();
       m_materialPathIndex.clear();
       m_secretReplacements.clear();
+      const bool hadGlobalGraphs = !m_globalGraphs.empty();
+      m_globalGraphs.clear();
+      m_globalGraphsWalked = false;
+      if (hadGlobalGraphs) {
+        bumpGlobalGraphGeneration();
+      }
+    }
+
+    ~AssetReplacements() {
+      // A mod removed without clear() must not leave its global graphs running.
+      if (!m_globalGraphs.empty()) {
+        bumpGlobalGraphGeneration();
+      }
     }
 
     const SecretReplacements& secretReplacements() const {
@@ -480,6 +537,14 @@ namespace dxvk {
     }
 
   private:
+    static std::atomic<uint64_t>& globalGraphGenerationCounter() {
+      static std::atomic<uint64_t> s_generation { 0 };
+      return s_generation;
+    }
+    static void bumpGlobalGraphGeneration() {
+      globalGraphGenerationCounter().fetch_add(1, std::memory_order_acq_rel);
+    }
+
     template<typename Cache, typename Ptr>
     bool getCached(Cache& cache, XXH64_hash_t hash, Ptr& obj) {
       std::lock_guard<sync::Spinlock> lock(m_spinlock);
@@ -518,6 +583,11 @@ namespace dxvk {
     // registerMaterialPath / collectMaterialHashesUnderPath.
     std::unordered_map<std::string, XXH64_hash_t> m_materialPathIndex;
 
+    // The OmniGraph prims under /RootNode/logic, in walk order. m_globalGraphsWalked is set on a scratch table whose
+    // walk covered the logic section, so a hot reload that did not walk it keeps the live graphs.
+    std::vector<GlobalGraph> m_globalGraphs;
+    bool m_globalGraphsWalked = false;
+
     // Secret replacements if any
     SecretReplacements m_secretReplacements;
   };
@@ -530,6 +600,9 @@ namespace dxvk {
     std::shared_ptr<const ReplacementBucket> getReplacementsForMesh(XXH64_hash_t hash);
     std::shared_ptr<const ReplacementBucket> getReplacementsForLight(XXH64_hash_t hash);
     std::shared_ptr<MaterialData> getReplacementMaterial(XXH64_hash_t hash);
+
+    // The global graphs of every loaded mod, in mod order (see AssetReplacements::GlobalGraph).
+    void getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>& out);
 
     // process the replacement USD and create all the m_replacements entries.
     void initialize(const Rc<DxvkContext>& context);

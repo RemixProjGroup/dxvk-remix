@@ -73,10 +73,18 @@ done
 export WINEPREFIX="${WINEPREFIX:-${XDG_DATA_HOME:-${HOME}/.local/share}/dxvk-remix/wine}"
 export WINEDEBUG="${WINEDEBUG:--all}"
 if [[ ! -f "${WINEPREFIX}/system.reg" ]]; then
+  for tool in wineboot wineserver; do
+    if ! command -v "${tool}" >/dev/null 2>&1; then
+      echo "'${tool}' is not on PATH; it is needed once, to create the Wine prefix ${WINEPREFIX}." >&2
+      exit 1
+    fi
+  done
   echo "Creating the Wine prefix ${WINEPREFIX}"
   mkdir -p "${WINEPREFIX}"
-  wineboot -i >/dev/null 2>&1
-  wineserver -w
+  if ! wineboot -i >/dev/null 2>&1 || ! wineserver -w || [[ ! -f "${WINEPREFIX}/system.reg" ]]; then
+    echo "Creating the Wine prefix ${WINEPREFIX} failed. Run 'WINEPREFIX=${WINEPREFIX} wineboot -i' to see why." >&2
+    exit 1
+  fi
 fi
 
 export PATH="${repo}/scripts-common/xwin:${PATH}"
@@ -100,8 +108,13 @@ else
   meson configure "${build_dir}" --prefix "${install_prefix}" "$@"
 fi
 
+# The shaders are built first, in their own ninja run, as scripts/build.ps1 does. The generated rtx_shaders/*.h are
+# not declared outputs of the rtx_shaders target, so in a single run ninja has already checked the objects that
+# include them before they change, and a new or removed shader variant would reach d3d9.dll only one build later.
+meson compile -C "${build_dir}" -j "${jobs}" src/dxvk/rtx_shaders:custom
 meson compile -C "${build_dir}" -j "${jobs}"
-meson install -C "${build_dir}"
+# Everything is built; without --no-rebuild, install would run ninja again and the always-stale shader step with it.
+meson install -C "${build_dir}" --no-rebuild
 
 echo "=== Runtime build OK ==="
 ls -l "${build_dir}/src/d3d9/d3d9.dll" _output/d3d9.dll

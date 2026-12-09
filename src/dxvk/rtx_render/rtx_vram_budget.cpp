@@ -23,6 +23,9 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <iterator>
 #include <mutex>
 #include <unordered_map>
 
@@ -206,6 +209,99 @@ namespace dxvk {
 
       std::string mib(uint64_t bytes) {
         return str::format(bytes >> 20, " MiB");
+      }
+
+      std::string signedMib(int64_t bytes) {
+        return bytes < 0 ? str::format("-", uint64_t(-bytes) >> 20, " MiB") : str::format("+", uint64_t(bytes) >> 20, " MiB");
+      }
+
+      // State of the [VramGrowth] line. Render thread only.
+      struct GrowthLog {
+        uint64_t lastMs = 0;
+        uint64_t lastSampleMs = 0;
+        uint64_t usage = 0;
+        uint64_t used = 0;
+        uint64_t categories[DxvkMemoryStats::Category::Count] = {};
+        bool written = false;
+      };
+      GrowthLog s_growth;
+
+      // Logs the driver's device-local usage next to the allocator's totals and categories, through Logger::status,
+      // so the logger's repeat limit does not hide them in a short session.
+      // A line is written when usage or the allocator's used bytes moved by kGrowthStepBytes and kGrowthMinMs passed,
+      // and every kGrowthMaxMs otherwise.
+      void logGrowth(DxvkMemoryAllocator& allocator, uint64_t usage, uint64_t budget) {
+        constexpr int64_t kGrowthStepBytes = int64_t(128) << 20;
+        constexpr uint64_t kGrowthMinMs = 5000;
+        constexpr uint64_t kGrowthMaxMs = 60000;
+        const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count());
+        constexpr uint64_t kGrowthSampleMs = 1000;
+        if (s_growth.written && (now - s_growth.lastMs < kGrowthMinMs || now - s_growth.lastSampleMs < kGrowthSampleMs)) {
+          return;
+        }
+        s_growth.lastSampleMs = now;
+
+        const VkPhysicalDeviceMemoryProperties& props = allocator.getMemoryProperties();
+        uint64_t allocated = 0, used = 0;
+        uint64_t categories[DxvkMemoryStats::Category::Count] = {};
+        for (uint32_t heapId = 0; heapId < props.memoryHeapCount; heapId++) {
+          if (!(props.memoryHeaps[heapId].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)) {
+            continue;
+          }
+          const DxvkMemoryStats& stats = allocator.getMemoryHeaps()[heapId].stats;
+          allocated += stats.totalAllocated();
+          used += stats.totalUsed();
+          for (uint32_t c = DxvkMemoryStats::Category::First; c <= DxvkMemoryStats::Category::Last; c++) {
+            categories[c] += stats.usedByCategory(DxvkMemoryStats::Category(c));
+          }
+        }
+
+        const bool moved = std::abs(int64_t(usage) - int64_t(s_growth.usage)) >= kGrowthStepBytes ||
+                           std::abs(int64_t(used) - int64_t(s_growth.used)) >= kGrowthStepBytes;
+        if (s_growth.written && !moved && now - s_growth.lastMs < kGrowthMaxMs) {
+          return;
+        }
+
+        uint64_t chunkBytes = 0;
+        for (uint32_t heapId = 0; heapId < props.memoryHeapCount; heapId++) {
+          if (props.memoryHeaps[heapId].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            chunkBytes += allocator.getChunkUsage(heapId).chunkBytes;
+          }
+        }
+
+        std::string byCategory;
+        std::string changes;
+        for (uint32_t c = DxvkMemoryStats::Category::First; c <= DxvkMemoryStats::Category::Last; c++) {
+          const char* name = DxvkMemoryStats::categoryToString(DxvkMemoryStats::Category(c));
+          byCategory += str::format(c == DxvkMemoryStats::Category::First ? "" : ", ", name, " ", mib(categories[c]));
+          const int64_t delta = int64_t(categories[c]) - int64_t(s_growth.categories[c]);
+          if (s_growth.written && std::abs(delta) >= (int64_t(16) << 20)) {
+            changes += str::format(changes.empty() ? "" : ", ", name, " ", signedMib(delta));
+          }
+        }
+
+        const DxvkAppImageStats& appImages = DxvkAppImageStats::get();
+        Logger::status(str::format(
+          "[VramGrowth] driver usage ", mib(usage), " / budget ", mib(budget),
+          " | dxvk allocated ", mib(allocated), " (dedicated ", mib(allocated > chunkBytes ? allocated - chunkBytes : 0),
+          "), used ", mib(used), ", driver usage outside dxvk allocations ", signedMib(int64_t(usage) - int64_t(allocated)),
+          " | used by category: ", byCategory,
+          " | D3D9 textures the game holds ", appImages.d3d9Textures.load(), " / ",
+          mib(uint64_t(std::max<int64_t>(appImages.d3d9TextureBytes.load(), 0))),
+          ", images alive after the game released them ", appImages.heldAfterRelease.load(), " / ",
+          mib(uint64_t(std::max<int64_t>(appImages.heldAfterReleaseBytes.load(), 0))),
+          s_growth.written
+            ? str::format(" | since the last line (", (now - s_growth.lastMs) / 1000, " s): driver usage ",
+                          signedMib(int64_t(usage) - int64_t(s_growth.usage)), ", dxvk used ", signedMib(int64_t(used) - int64_t(s_growth.used)),
+                          changes.empty() ? std::string() : str::format(" (", changes, ")"))
+            : std::string()));
+
+        s_growth.lastMs = now;
+        s_growth.usage = usage;
+        s_growth.used = used;
+        std::copy(std::begin(categories), std::end(categories), std::begin(s_growth.categories));
+        s_growth.written = true;
       }
 
       void addPoolUsage(DxvkMemoryAllocator::PoolUsage& sum, const DxvkMemoryAllocator::PoolUsage& pool) {
@@ -404,6 +500,7 @@ namespace dxvk {
       if (budget == 0) {
         return;
       }
+      logGrowth(allocator, usage, budget);
 
       // The level follows demand, the driver's usage minus the free space inside chunks. New
       // allocations of a chunk's class fill that space before a new chunk is made, so it is

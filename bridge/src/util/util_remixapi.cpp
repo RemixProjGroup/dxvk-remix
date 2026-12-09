@@ -354,7 +354,15 @@ void MaterialInfoOpaque::_dtor() {
                                          subsurfaceTransmittanceColor, \
                                          subsurfaceMeasurementDistance, \
                                          subsurfaceSingleScatteringAlbedo, \
-                                         subsurfaceVolumetricAnisotropy
+                                         subsurfaceVolumetricAnisotropy, \
+                                         subsurfaceDiffusionProfile, \
+                                         subsurfaceRadius, \
+                                         subsurfaceRadiusScale, \
+                                         subsurfaceMaxSampleRadius, \
+                                         subsurfaceRadiusTexture
+// Every field of remixapi_MaterialInfoOpaqueSubsurfaceEXT after pNext is listed: the server deserializes into an
+// uninitialized struct, so a field left out here reaches the runtime as garbage (a garbage subsurfaceRadiusTexture
+// is read as a path and kills the CS thread).
 uint32_t MaterialInfoOpaqueSubsurface::_calcSize() const {
   return fold_helper::calcSize(MaterialInfoOpaqueSubsurfaceVars);
 }
@@ -369,6 +377,7 @@ void MaterialInfoOpaqueSubsurface::_dtor() {
   delete subsurfaceTransmittanceTexture;
   delete subsurfaceThicknessTexture;
   delete subsurfaceSingleScatteringAlbedoTexture;
+  delete subsurfaceRadiusTexture;
 }
 
 
@@ -409,6 +418,22 @@ void MaterialInfoPortal::_deserialize(void*& pDeserialize) {
   fold_helper::deserialize(pDeserialize, MaterialInfoPortalVars);
 }
 void MaterialInfoPortal::_dtor() {
+}
+
+
+#define MaterialInfoOpaqueSkyLitParticleVars sType, \
+                                             skyLitParticle
+uint32_t MaterialInfoOpaqueSkyLitParticle::_calcSize() const {
+  return fold_helper::calcSize(MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueSkyLitParticleVars);
+}
+void MaterialInfoOpaqueSkyLitParticle::_dtor() {
 }
 
 //////////////

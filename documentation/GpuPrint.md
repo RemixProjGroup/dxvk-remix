@@ -5,6 +5,6 @@ GPU Print allows printing of values observed for a particular pixel on the GPU i
 Usage:
 1. Include `"rtx/utility/gpu_printing.slangh"` in shader file.
 2. Add `GpuPrint::write(pixelIndex, data);` to your shader code with the data you want to print.
-3. Enable GPU printing functionality in `Developer Settings Menu GUI \ Debug`
+3. In the developer menu, turn on `Rendering > Debug > Enable GPU Printing On Press CTRL`.
 4. Point a mouse at a pixel of interest and press CTRL to print out the data. Alternatively, specify the pixel coordinate in GpuPrint's GUI and press CTRL.
 5. See the output in the log output (printed at info level) channel and/or a debugger IDE output window.

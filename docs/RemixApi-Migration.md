@@ -113,6 +113,14 @@ upstream live from `0x4E560000` on, a range upstream does not use, so a future u
 | `REMIXAPI_STRUCT_TYPE_EXTERNAL_FRAME_EXT` | `0x4E560003` |
 | `REMIXAPI_STRUCT_TYPE_COLOR_GRADE_EXT` | `0x4E560004` |
 | `REMIXAPI_STRUCT_TYPE_CONFIG_LAYER_INFO_EXT` | `0x4E560005` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT` | `0x4E560006` |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT` | `0x4E560007` |
+| `REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT` | `0x4E560008` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT` | `0x4E560009` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT` | `0x4E56000A` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT` | `0x4E56000B` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |
 
 The structs added earlier in this line took the next upstream numbers (29 to 33: refresh geometry, spec/gloss,
 albedo tint, material override, texture host import). They keep those values.
@@ -146,8 +154,8 @@ const bool hasMaterialOverride = pfnOverrideVersion != NULL && pfnOverrideVersio
 
 Versioned extensions have a version query: `remixapi_GetSpecGlossMaterialVersion`,
 `remixapi_GetMaterialAlbedoTintVersion`, `remixapi_GetInstanceMaterialOverrideVersion`,
-`remixapi_GetSecondaryTexcoordVersion` and `remixapi_GetClearCoatMaterialVersion`.
-`remixapi_GetSecondaryTexcoordVersion` returns 2, as revision 2 adds the detail layers' vertex weights, and the others
+`remixapi_GetSecondaryTexcoordVersion`, `remixapi_GetClearCoatMaterialVersion` and
+`remixapi_GetSkyLitParticleMaterialVersion`. `remixapi_GetSecondaryTexcoordVersion` returns 2, as revision 2 adds the detail layers' vertex weights, and the others
 return 1. Chain the matching struct only when the query exists and returns a revision you support. A runtime
 without the struct skips it, and the result is then wrong rather than an error: an untinted texture, a spec map read as roughness, or the
 mesh's own material.
@@ -394,6 +402,8 @@ checking their version export:
   roughness encoding and an optional metalness ramp from the specular level.
 - `remixapi_MaterialInfoOpaqueAlbedoTintEXT`: multiplies the albedo texture by `albedoTint`, so one texture serves
   differently tinted materials.
+- `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`: a particle drawn with the material also takes the sky provider's
+  light. Only for particles that see open sky.
 - `remixapi_InstanceInfoMaterialOverrideEXT` (on `remixapi_InstanceInfo`): draws a mesh with another material, so
   you create one mesh per unique geometry. Opaque instances of one mesh share one geometry copy and BLAS across
   materials (`rtx.hostImport.shareGeometryAcrossMaterials`, default on).
