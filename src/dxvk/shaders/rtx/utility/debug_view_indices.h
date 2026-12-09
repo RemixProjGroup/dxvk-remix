@@ -317,6 +317,10 @@
 // transparent texel the raster alpha test skipped), blue = only the raster found a surface, black = both missed.
 #define DEBUG_VIEW_RASTER_FIRST_HIT_VALIDATION 916
 
+// BSDF furnace (bsdf_furnace.slangh): test opaque materials under a uniform white environment, integrated with the
+// material functions. R = sampled lobes, G = evaluated BSDF over its PDF. Layout in documentation/EnergyConservingBsdf.md.
+#define DEBUG_VIEW_BSDF_FURNACE 917
+
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,
   FinalRenderWithMaterialProperties,

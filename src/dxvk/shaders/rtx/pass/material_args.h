@@ -50,7 +50,13 @@ struct OpaqueMaterialArgs {
   // 0: specular occlusion off. Else the estimator (SPECULAR_OCCLUSION_ESTIMATOR_*, shared_constants.h).
   uint specularOcclusionMode = 0;
   float specularOcclusionStrength = 1.f;
+  // ENERGY_CONSERVING_BSDF_MODE_* (shared_constants.h).
+  uint energyConservingBsdfMode = 0;
+  // The energy-conserving BSDF's diffuse roughness as a fraction of the perceptual specular roughness.
+  float energyConservingBsdfDiffuseRoughnessScale = 0.f;
   uint pad0 = 0;
+  uint pad1 = 0;
+  uint pad2 = 0;
 };
 
 struct TranslucentMaterialArgs {
@@ -106,6 +112,39 @@ public:
   // The shader's mode: 0 off, else the estimator plus one.
   static uint32_t shaderMode() {
     return enable() ? uint32_t(std::clamp(estimator(), 0, 1)) + 1u : 0u;
+  }
+};
+
+enum class EnergyConservingBsdfMode : int {
+  Legacy = 0,
+  All = 2,
+};
+
+static_assert(static_cast<int>(EnergyConservingBsdfMode::Legacy) == ENERGY_CONSERVING_BSDF_MODE_LEGACY &&
+              static_cast<int>(EnergyConservingBsdfMode::All) == ENERGY_CONSERVING_BSDF_MODE_ALL,
+              "The mode values are the shader's ENERGY_CONSERVING_BSDF_MODE_* values.");
+
+struct EnergyConservingBsdfOptions {
+  friend class ImGUI;
+
+  RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::Legacy,
+             "Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 2: All opaque materials.\n"
+             "The energy-conserving BSDF adds back the light a rough specular lobe loses to multiple scattering "
+             "between microfacets, so rough metals keep their brightness, and gives the diffuse lobe only the light "
+             "the specular lobe does not reflect, so a material with a raised F0 no longer reflects more light than "
+             "it receives. Lambert diffuse replaces the legacy rough diffuse term. Materials keep their parameters. "
+             "Rough metals get brighter, glossy non-metals with a raised F0 get darker in the diffuse, standard "
+             "materials change little.");
+  RTX_OPTION("rtx.opaqueMaterial.energyConservingBsdf", float, diffuseRoughnessScale, 0.0f,
+             "The diffuse roughness of the energy-conserving BSDF as a fraction of the material's perceptual specular "
+             "roughness, 0 to 1. 0 is Lambert diffuse. Higher values flatten rough surfaces toward the light and "
+             "brighten them at grazing angles (energy-preserving Oren-Nayar), closer to the legacy diffuse term's "
+             "look on rough materials. Only used while rtx.opaqueMaterial.energyConservingBsdf.mode is not Legacy.");
+
+public:
+  static void fillShaderParams(OpaqueMaterialArgs& args) {
+    args.energyConservingBsdfMode = static_cast<uint32_t>(mode());
+    args.energyConservingBsdfDiffuseRoughnessScale = std::clamp(diffuseRoughnessScale(), 0.0f, 1.0f);
   }
 };
 
@@ -171,6 +210,7 @@ public:
     args.specularOcclusionMode = SpecularOcclusionOptions::shaderMode();
     args.specularOcclusionStrength = std::clamp(SpecularOcclusionOptions::strength(), 0.f, 1.f);
     args.grazingFollowsBaseReflectivity = grazingFollowsBaseReflectivity() || args.specularOcclusionMode != 0;
+    EnergyConservingBsdfOptions::fillShaderParams(args);
   }
 };
 

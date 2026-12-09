@@ -25,6 +25,7 @@
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/integrate/integrate_direct_binding_indices.h"
+#include "rtx/utility/debug_view_indices.h"
 
 #include <rtx_shaders/integrate_direct_rayquery.h>
 #include <rtx_shaders/integrate_direct_rayquery_raygen.h>
@@ -35,6 +36,7 @@
 #include <rtx_shaders/integrate_direct_sun_nosss_rayquery.h>
 #include <rtx_shaders/integrate_direct_validate_rayquery.h>
 #include <rtx_shaders/integrate_direct_sun_validate_rayquery.h>
+#include <rtx_shaders/integrate_direct_furnace_rayquery.h>
 #include <rtx_shaders/integrate_direct_split_shade_lean_rayquery.h>
 #include <rtx_shaders/integrate_direct_split_shade_sun_lean_rayquery.h>
 #include <rtx_shaders/integrate_direct_split_trace_lean_rayquery.h>
@@ -369,6 +371,13 @@ namespace dxvk {
     switch (RtxOptions::renderPassIntegrateDirectRaytraceMode()) {
     case RaytraceMode::RayQuery:
     {
+      // The BSDF furnace views have their own kernel (integrate_direct_furnace_rayquery).
+      if (isBsdfFurnaceDebugView(rtOutput.m_raytraceArgs.debugView)) {
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT,
+          GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateDirectRayGenShader, integrate_direct_furnace_rayquery));
+        sparseRendering.dispatchLaunch(*ctx, sparseArgs, COMPACT_ACTIVE_PIXELS_LAUNCH_INTEGRATE_DIRECT, workgroups);
+        break;
+      }
       SlimLevel slimLevel = selectSlimLevel(ctx->getFrameFeatures());
       // The core forms (Lean only).
       const bool coreTableValid = rtOutput.m_raytraceArgs.coreMaterialTable != UINT32_MAX;
@@ -603,6 +612,10 @@ namespace dxvk {
     return full
       ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateDirectRayGenShader, integrate_direct_rayquery)
       : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateDirectRayGenShader, integrate_direct_nosss_rayquery);
+  }
+
+  bool DxvkPathtracerIntegrateDirect::isBsdfFurnaceDebugView(const uint32_t debugView) {
+    return debugView == DEBUG_VIEW_BSDF_FURNACE;
   }
 
   bool DxvkPathtracerIntegrateDirect::isSplitLevel(const SlimLevel level) {

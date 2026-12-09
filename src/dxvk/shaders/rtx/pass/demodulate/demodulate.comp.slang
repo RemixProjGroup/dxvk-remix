@@ -27,6 +27,7 @@
 #include "rtx/utility/color.slangh"
 #include "rtx/utility/common.slangh"
 #include "rtx/utility/brdf.slangh"
+#include "rtx/utility/bsdf_energy.slangh"
 #include "rtx/utility/packing.slangh"
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
@@ -591,6 +592,25 @@ void outputToDebugViewAtTheEnd(
 // albedo (re-read for the debug view), and runs the per-lobe demodulation. The helper internally
 // gates on isPixelActive — the direct/indirect integrator does not produce valid inputs for
 // sparse-inactive pixels, so it returns empty signals on those.
+// The specular albedo guide for demodulation and the denoisers. The energy-conserving BSDF uses its own energy table,
+// so the guide matches what the specular lobe reflects.
+vec3 calcSpecularAlbedoGuide(vec3 baseReflectivity, float perceptualRoughness, float normalDotViewDirection)
+{
+  if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL)
+  {
+    const float grazingReflectance = cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity ?
+      calcGrazingReflectanceFromBaseReflectivity(baseReflectivity, 1.0f) :
+      1.0f;
+
+    return bsdfCalcSpecularEnergy(
+      baseReflectivity, grazingReflectance, calcRoughness(perceptualRoughness), abs(normalDotViewDirection)).albedo;
+  }
+
+  return evalSpecularAlbedoGGXSchlick(
+    baseReflectivity, calcRoughness(perceptualRoughness), normalDotViewDirection,
+    calcSpecularAlbedoGrazingReflectance(baseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
+}
+
 PrimaryDemodulationSignals demodulatePrimaryPath(
   uvec2 pixelCoordinate,
   uvec2 localIndex,
@@ -616,9 +636,7 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     // Note: Virtual world normal used so direction does not need to be read from the GBuffer; the camera direction
     // can be re-derived since virtual normals are oriented with respect to the camera.
     const float primaryNormalDotViewDirection = dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
-    primarySpecularAlbedo = evalSpecularAlbedoGGXSchlick(
-      primaryBaseReflectivity, calcRoughness(primaryPerceptualRoughness), primaryNormalDotViewDirection,
-      calcSpecularAlbedoGrazingReflectance(primaryBaseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
+    primarySpecularAlbedo = calcSpecularAlbedoGuide(primaryBaseReflectivity, primaryPerceptualRoughness, primaryNormalDotViewDirection);
   }
 
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
@@ -757,9 +775,8 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   // Note: Virtual world normal used so direction does not need to be read from the GBuffer; the camera direction
   // can be re-derived since virtual normals are oriented with respect to the camera.
   const float secondaryNormalDotViewDirection = dot(secondaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
-  const vec3 secondarySpecularAlbedo = evalSpecularAlbedoGGXSchlick(
-    secondaryBaseReflectivity, calcRoughness(secondaryPerceptualRoughness), secondaryNormalDotViewDirection,
-    calcSpecularAlbedoGrazingReflectance(secondaryBaseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
+  const vec3 secondarySpecularAlbedo =
+    calcSpecularAlbedoGuide(secondaryBaseReflectivity, secondaryPerceptualRoughness, secondaryNormalDotViewDirection);
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData1.SecondarySpecularAlbedo[pixelCoordinate].xyz = secondarySpecularAlbedo;
 

@@ -1,0 +1,138 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/utility/debug_view_helpers.slangh"
+
+// The BSDF furnace debug view (DEBUG_VIEW_BSDF_FURNACE), compiled only into integrate_direct_furnace_rayquery
+// (BSDF_FURNACE=1): the share of a uniform white environment that test opaque
+// materials reflect, integrated with the path tracer's own material functions and options.
+// The layout and the readback are in documentation/EnergyConservingBsdf.md, "Furnace debug view".
+
+#define BSDF_FURNACE_COLUMNS 4
+#define BSDF_FURNACE_ROWS 24
+#define BSDF_FURNACE_SAMPLES 8
+
+static const float bsdfFurnaceNormalDotView[BSDF_FURNACE_COLUMNS] = { 1.0f, 0.7f, 0.4f, 0.2f };
+static const float bsdfFurnaceCalibration[2 * BSDF_FURNACE_COLUMNS] = { 0.0f, 0.5f, 1.0f, 1.5f, 0.25f, 0.75f, 1.25f, 2.0f };
+static const float bsdfFurnaceMetalRoughness[6] = { 0.1f, 0.3f, 0.5f, 0.7f, 0.85f, 1.0f };
+static const float bsdfFurnaceDielectricBaseReflectivity[4] = { 0.04f, 0.2f, 0.5f, 0.86f };
+static const float bsdfFurnaceDielectricRoughness[4] = { 0.2f, 0.5f, 0.8f, 1.0f };
+
+OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float baseReflectivity, float perceptualRoughness)
+{
+  OpaqueSurfaceMaterialInteraction material;
+
+  material.shadingNormal = materialTangentSpaceNormal;
+  material.opacity = 1.0f;
+  material.albedo = albedo;
+  material.normalDetail = 0.0f;
+  material.baseReflectivity = vec3(baseReflectivity);
+  calcRoughness(perceptualRoughness, 0.0f, material.isotropicRoughness, material.anisotropicRoughness);
+  material.emissiveRadiance = vec3(0.0f);
+  material.subsurfaceMaterialInteraction.packedTransmittanceColor = 0;
+  material.subsurfaceMaterialInteraction.measurementDistance = float16_t(0.0f);
+  material.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo = 0;
+  material.subsurfaceMaterialInteraction.volumetricAnisotropy = uint8_t(0);
+  material.subsurfaceMaterialInteraction.maxSampleRadius = uint8_t(0);
+  material.thinFilmThickness = 0.0f;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  material.clearCoatWeight = 0.0f;
+  material.clearCoatRoughness = 0.0f;
+#endif
+  material.dlssControlMask = 0;
+  material.flags = uint8_t(0);
+
+  return material;
+}
+
+// Writes R = the furnace value from the sampled lobes (throughput over lobe probability, as indirect rays use it)
+// and G = the value from the evaluated BSDF over its solid angle PDF (as light sampling and MIS use them).
+// The two calibration rows write known constants into R and G.
+void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
+{
+  const uvec2 resolution = cb.camera.resolution;
+  const uint column = min(pixelCoordinate.x * BSDF_FURNACE_COLUMNS / resolution.x, BSDF_FURNACE_COLUMNS - 1);
+  const uint row = min(pixelCoordinate.y * BSDF_FURNACE_ROWS / resolution.y, BSDF_FURNACE_ROWS - 1);
+
+  if (row < 2)
+  {
+    const float value = bsdfFurnaceCalibration[row * BSDF_FURNACE_COLUMNS + column];
+    storeInDebugView(pixelCoordinate, vec3(value, value, 0.0f));
+    return;
+  }
+
+  OpaqueSurfaceMaterialInteraction material;
+
+  if (row < 8)
+  {
+    material = bsdfFurnaceCreateMaterial(vec3(0.0f), 1.0f, bsdfFurnaceMetalRoughness[row - 2]);
+  }
+  else
+  {
+    const uint dielectricIndex = row - 8;
+    material = bsdfFurnaceCreateMaterial(
+      vec3(1.0f), bsdfFurnaceDielectricBaseReflectivity[dielectricIndex / 4], bsdfFurnaceDielectricRoughness[dielectricIndex % 4]);
+  }
+
+  const float normalDotView = bsdfFurnaceNormalDotView[column];
+  MinimalRayInteraction minimalRayInteraction;
+  minimalRayInteraction.coneRadius = 0.0f;
+  minimalRayInteraction.viewDirection = vec3(sqrt(1.0f - normalDotView * normalDotView), 0.0f, normalDotView);
+
+  const vec4 tangentToWorldSpaceQuaternion = quaternionCreateOrientation(materialTangentSpaceNormal, material.shadingNormal);
+  RNG randomState = createRNG(pixelCoordinate, cb.frameIdx);
+
+  float sampledSum = 0.0f;
+  float evaluatedSum = 0.0f;
+
+  for (uint sampleIndex = 0; sampleIndex < BSDF_FURNACE_SAMPLES; ++sampleIndex)
+  {
+    SurfaceMaterialInteractionSample materialSample;
+    SurfaceMaterialInteractionLobeSample lobeSample;
+    bool insideMedium = false;
+    bool penetrateSurface = false;
+
+    opaqueSurfaceMaterialInteractionCalcSample(
+      material, getNextSampleBlueNoise(randomState), randomState, tangentToWorldSpaceQuaternion, minimalRayInteraction,
+      materialSample, lobeSample, insideMedium, penetrateSurface);
+
+    if (lobeSample.pdf <= 0.0f || materialSample.solidAnglePdf <= 0.0f)
+    {
+      continue;
+    }
+
+    sampledSum += calcBt709Luminance(materialSample.throughput) / lobeSample.pdf;
+
+    const SurfaceMaterialInteractionSplitWeight splitWeight =
+      opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, materialSample.inputDirection);
+    const float solidAnglePdf =
+      opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(material, minimalRayInteraction, materialSample.inputDirection);
+
+    if (solidAnglePdf > 0.0f)
+    {
+      evaluatedSum += calcBt709Luminance(splitWeight.diffuseReflectionWeight + splitWeight.specularReflectionWeight) / solidAnglePdf;
+    }
+  }
+
+  storeInDebugView(pixelCoordinate, vec3(sampledSum, evaluatedSum, 0.0f) / float(BSDF_FURNACE_SAMPLES));
+}

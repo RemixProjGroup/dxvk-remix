@@ -83,6 +83,8 @@ namespace dxvk {
 
     // The split kernels of the Lean levels.
     static bool isSplitLevel(const SlimLevel level);
+    // True for the debug views the furnace kernel renders (bsdf_furnace.slangh).
+    static bool isBsdfFurnaceDebugView(const uint32_t debugView);
     Rc<DxvkShader> getSplitShadeShader(const bool dedicatedSun) const;
     Rc<DxvkShader> getSplitTraceShader(const SlimLevel slimLevel) const;
     // Creates the kernels a level binds, for prewarming.

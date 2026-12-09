@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-08
 
+### Energy-conserving opaque BSDF
+The legacy opaque BSDF loses the light that scatters more than once between microfacets (a white rough metal keeps 31 to 64 percent) and its diffuse lobe ignores the material's real F0, so a white non-metal can reflect more light than it receives. A new mode compensates the specular lobe for multiple scattering (Turquin 2019) and couples an energy-preserving Oren-Nayar diffuse (EON, the base diffuse of OpenPBR 1.1) to the specular energy, from a 32 x 32 table baked into the shaders, so a white material reflects exactly 1. It uses the same material data and needs no new binding. Legacy, the default, renders as before.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.mode` (0: Legacy, the default; 2: all opaque materials; 1 is kept for a per-material opt-in) and `rtx.opaqueMaterial.energyConservingBsdf.diffuseRoughnessScale` (0, Lambert).
+- Debug view 917 (BSDF furnace) measures the BSDF in the engine. It has a kernel of its own, `integrate_direct_furnace_rayquery`, so the other kernels carry no furnace code.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
 ### Shader twins; the clear coat moves behind the `layers` twins
 A `//!twin` line in a shader file builds each named variant twice: the variant itself with a feature compiled out, and `<name>_layers` with it in. `ShaderManager::setTwinSuffix` swaps every lookup of a base name to its twin, so no call site changes. The first user is the clear coat (`remixapi_MaterialInfoOpaqueClearCoatEXT`): its code now sits behind `OPAQUE_MATERIAL_BSDF_LAYERS` in the kernels the default settings bind, and the `layers` twins are bound from the first frame on which a material with a clear coat exists (sticky). Scenes without a clear coat run kernels without its code; scenes with one render as before.
 - Kernels: 582 to 673 (91 twins). Each twin's SPIR-V is byte-identical to the kernel of the same name before this change, and so is every kernel without a twin (491). The 91 base kernels lose the coat code (1.9 percent less SPIR-V).

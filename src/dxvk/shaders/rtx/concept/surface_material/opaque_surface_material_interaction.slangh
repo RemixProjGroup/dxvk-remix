@@ -23,6 +23,7 @@
 
 #include "opaque_surface_material_blending.slangh"
 #include "rtx/algorithm/specular_occlusion.slangh"
+#include "rtx/utility/bsdf_energy.slangh"
 
 // Opaque Surface Material Interaction Constants
 
@@ -163,6 +164,36 @@ uint opaqueSurfaceMaterialInteractionPackClearCoat(OpaqueSurfaceMaterialInteract
          (uint(float16BitsToUint16(float16_t(material.clearCoatRoughness))) << 16);
 }
 #endif
+
+// Returns true when the energy-conserving BSDF shades the material (documentation/EnergyConservingBsdf.md).
+bool opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(OpaqueSurfaceMaterialInteraction material)
+{
+  return cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL;
+}
+
+// The specular energy of the energy-conserving BSDF for a view angle. baseReflectivity is the F0 of the path:
+// the sampled base reflectivity for sampled reflections, the full one for light evaluation.
+BsdfSpecularEnergy opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
+  OpaqueSurfaceMaterialInteraction material, vec3 baseReflectivity, float normalDotOutputDirection)
+{
+  return bsdfCalcSpecularEnergy(
+    baseReflectivity, opaqueSurfaceMaterialInteractionGetFresnelGrazing(material),
+    material.isotropicRoughness, saturate(normalDotOutputDirection));
+}
+
+// The diffuse BRDF of the energy-conserving BSDF without the cosine: EON scaled by what the specular lobe leaves.
+vec3 opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
+  OpaqueSurfaceMaterialInteraction material, BsdfSpecularEnergy specularEnergy,
+  float /* l.v */ inputDirectionDotOutputDirection,
+  float /* n.l */ normalDotInputDirection,
+  float /* n.v */ normalDotOutputDirection)
+{
+  const float diffuseRoughness = cb.opaqueMaterialArgs.energyConservingBsdfDiffuseRoughnessScale * sqrt(material.isotropicRoughness);
+
+  return evalEnergyPreservingOrenNayarDiffuse(
+    material.albedo, diffuseRoughness, inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection) *
+    (vec3(1.0f) - specularEnergy.albedo);
+}
 
 #ifdef OPAQUE_MATERIAL_USE_POM
 // Parallax Occlusion Mapping Helper Functions
@@ -1702,6 +1733,20 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
   // effect rather than being reduced to a single value too soon.
   float diffuseReflectionAlbedoApprox = calcBt709Luminance((vec3(1.0f) - fresnel) * albedo);
   float specularReflectionAlbedoApprox = calcBt709Luminance(fresnel);
+  const float opacityTransmissionAlbedoApprox = 1.0f - opaqueSurfaceMaterialInteraction.opacity;
+  float diffuseTransmissionAlbedoApprox = calcBt709Luminance(vec3(1.0f) - fresnel);
+
+  // The energy-conserving BSDF weighs the lobes by their directional albedos from the energy table.
+  if (opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    const BsdfSpecularEnergy specularEnergy = opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+      normalDotOutputDirection);
+
+    diffuseReflectionAlbedoApprox = calcBt709Luminance((vec3(1.0f) - specularEnergy.albedo) * albedo);
+    specularReflectionAlbedoApprox = calcBt709Luminance(specularEnergy.albedo);
+    diffuseTransmissionAlbedoApprox = calcBt709Luminance(vec3(1.0f) - specularEnergy.albedo);
+  }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // The clear coat joins the specular lobe and takes its share from the base lobes below it.
@@ -1712,8 +1757,6 @@ bool opaqueSurfaceMaterialInteractionCalcLobeProbability(
     specularReflectionAlbedoApprox = specularReflectionAlbedoApprox * (1.0f - coatReflectance) + coatReflectance;
   }
 #endif
-  const float opacityTransmissionAlbedoApprox = 1.0f - opaqueSurfaceMaterialInteraction.opacity;
-  const float diffuseTransmissionAlbedoApprox = calcBt709Luminance(vec3(1.0f) - fresnel);
 
   // Calculate lobe probabilities
 
@@ -1890,10 +1933,26 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcDiffuseRefl
   // The original hammon diffuse does sampling on hemisphere, so we can just normalize the weight again with 1/2.
   const vec3 lambertTransmissionWeight = (isThinOpaqueSubsurface && subsurfaceMaterial.measurementDistance <= 0.05f) ? 0.5f : 1.0f;
 
-  const vec3 weight =
-    evalHammonDiffuse(opaqueSurfaceMaterialInteraction.albedo, opaqueSurfaceMaterialInteraction.isotropicRoughness,
-      inputDirectionDotOutputDirection, normalDotInputDirection,
-      normalDotOutputDirection, normalDotMicrofacetNormal) * lambertTransmissionWeight;
+  vec3 weight;
+
+  if (opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    const BsdfSpecularEnergy specularEnergy = opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+      normalDotOutputDirection);
+
+    weight = opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
+      opaqueSurfaceMaterialInteraction, specularEnergy,
+      inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection) * lambertTransmissionWeight;
+  }
+  else
+  {
+    weight =
+      evalHammonDiffuse(opaqueSurfaceMaterialInteraction.albedo, opaqueSurfaceMaterialInteraction.isotropicRoughness,
+        inputDirectionDotOutputDirection, normalDotInputDirection,
+        normalDotOutputDirection, normalDotMicrofacetNormal) * lambertTransmissionWeight;
+  }
+
   const vec3 throughput =
     saferPositiveDivide(weight, vec3(cosineHemisphereSolidAnglePdf), materialEpsilon, materialMaximum) *
     normalDotInputDirection;
@@ -2049,7 +2108,14 @@ SurfaceMaterialInteractionSample opaqueSurfaceMaterialInteractionCalcSpecularRef
   // Note: Simplified version of (weight / solidAnglePdf) * (n.l) when sampling from the distribution of
   // visible normals.
   // [Heitz 2014, "Importance sampling microfacet-based BSDFs using the distribution of visible normals"]
-  const vec3 throughput = finalFresnel * G2OverG1;
+  vec3 throughput = finalFresnel * G2OverG1;
+
+  if (opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    throughput *= opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteractionGetSampledBaseReflectivity(opaqueSurfaceMaterialInteraction),
+      normalDotOutputDirection).multipleScatteringFactor;
+  }
 
   // Calculate the solid angle PDF of the sample
   // Note: Ideally the PDF wouldn't be needed here as it's already been baked into the throughput for a simpler calculation
@@ -2762,11 +2828,33 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
   // which makes it non-trivial to modify. This should be fine though as the thin film will only add a small bit of extra reflection in some cases (due to having two Fresnel layers),
   // or attenuate the reflected signal due to destructive interference, nothing major enough that'd majorly change the amount of transmitted light to make the diffuse contribution look very
   // wrong, though it may be slightly the wrong color in some instances, assuming that transmitted light interferes in the same way.
-  vec3 diffuseReflectionWeight = evalHammonDiffuse(
-    opaqueSurfaceMaterialInteraction.albedo, opaqueSurfaceMaterialInteraction.isotropicRoughness,
-    inputDirectionDotOutputDirection, normalDotInputDirection,
-    normalDotOutputDirection, normalDotMicrofacetNormal);
-  vec3 specularReflectionWeight = min(finalFresnel * normalDistributionFunction * visibility, vec3(float16Max));
+  vec3 diffuseReflectionWeight;
+  vec3 specularReflectionWeight;
+
+  if (opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(opaqueSurfaceMaterialInteraction))
+  {
+    const BsdfSpecularEnergy specularEnergy = opaqueSurfaceMaterialInteractionCalcSpecularEnergy(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterialInteraction.baseReflectivity, normalDotOutputDirection);
+
+    diffuseReflectionWeight = opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
+      opaqueSurfaceMaterialInteraction, specularEnergy,
+      inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection);
+    // D x V consistent with the specular PDF near roughness 0, clamped as a projected weight (see
+    // evalGGXBoundedVndfConsistentDistributionVisibility); the same D x V as above elsewhere.
+    const float distributionVisibility = evalGGXBoundedVndfConsistentDistributionVisibility(
+      opaqueSurfaceMaterialInteraction.anisotropicRoughness, tangentInputDirection, tangentOutputDirection);
+    specularReflectionWeight = min(
+      finalFresnel * distributionVisibility * specularEnergy.multipleScatteringFactor,
+      vec3(float16Max / max(normalDotInputDirection, materialEpsilon)));
+  }
+  else
+  {
+    diffuseReflectionWeight = evalHammonDiffuse(
+      opaqueSurfaceMaterialInteraction.albedo, opaqueSurfaceMaterialInteraction.isotropicRoughness,
+      inputDirectionDotOutputDirection, normalDotInputDirection,
+      normalDotOutputDirection, normalDotMicrofacetNormal);
+    specularReflectionWeight = min(finalFresnel * normalDistributionFunction * visibility, vec3(float16Max));
+  }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // The clear coat's GGX lobe over the base lobes, which keep the light that crosses the coat both ways.
