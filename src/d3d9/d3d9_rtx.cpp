@@ -988,6 +988,16 @@ namespace dxvk {
       : m_worldSpaceHasMainCamera ? &m_worldSpaceMainCamera : nullptr;
     // The camera an accepted traced slot splits into, which is this frame's value rather than the main camera's.
     std::optional<WorldSpaceFrameCamera> tracedSlotCamera;
+    // A shader with the projection constant but neither the world-to-view nor the combined constant projects positions
+    // that are already in view space: an object-to-view matrix, or bones the engine moved into view space, came first.
+    // Identity for its projection would leave the replay in view space, which follows the camera, so the projection is
+    // replaced with the main camera's view-to-world matrix instead and the replay writes world positions.
+    std::optional<WorldSpaceFrameCamera> viewSpaceCamera;
+    const bool projectionOnlyShader = !registerCombined && pMainCamera != nullptr &&
+      findCtabMatrix(ctab, WorldSpaceCapture::worldToViewConstant()) == nullptr &&
+      findCtabMatrix(ctab, WorldSpaceCapture::worldToProjectionConstant()) == nullptr &&
+      std::none_of(m_worldSpaceNames.objectToView.begin(), m_worldSpaceNames.objectToView.end(),
+                   [&](const std::string& name) { return findCtabMatrix(ctab, name) != nullptr; });
     for (const std::string& name : m_worldSpaceNames.camera) {
       const DxsoCtab::Constant* pConstant = findCtabMatrix(ctab, name);
       if (pConstant == nullptr) {
@@ -1082,6 +1092,11 @@ namespace dxvk {
       Matrix4 residual;
       const bool isView = name == WorldSpaceCapture::worldToViewConstant();
       const bool isProjection = name == WorldSpaceCapture::viewToProjectionConstant();
+      if (isProjection && projectionOnlyShader && pConstant->registerCount == 4 &&
+          isPerspectiveProjection(loadConstantMatrix(constants, *pConstant))) {
+        residual = inverseAffine(pMainCamera->worldToView);
+        viewSpaceCamera = *pMainCamera;
+      }
       if (WorldSpaceCapture::cameraResiduals() && pMainCamera != nullptr && !isProjection && pConstant->registerCount == 4 &&
           pConstant->registerIndex + pConstant->registerCount <= caps::MaxFloatConstantsVS) {
         const Matrix4 reference = isView ? pMainCamera->worldToView : pMainCamera->viewToProjection * pMainCamera->worldToView;
@@ -1225,10 +1240,11 @@ namespace dxvk {
       splitShaderCamera(loadConstantMatrix(constants, *pWorldToProjection), splitView, splitProjection);
     const bool hasNamedCamera = !registerCombined && (splitCamera ||
       (pWorldToView != nullptr && (pViewToProjection != nullptr || pWorldToProjection != nullptr)));
-    const bool hasCamera = hasNamedCamera || sharedCamera.has_value() || tracedSlotCamera.has_value();
+    const bool hasCamera = hasNamedCamera || sharedCamera.has_value() || tracedSlotCamera.has_value() || viewSpaceCamera.has_value();
     if (hasCamera) {
       if (!hasNamedCamera) {
-        const WorldSpaceFrameCamera& drawCamera = tracedSlotCamera.has_value() ? *tracedSlotCamera : *sharedCamera;
+        const WorldSpaceFrameCamera& drawCamera = tracedSlotCamera.has_value() ? *tracedSlotCamera
+          : viewSpaceCamera.has_value() ? *viewSpaceCamera : *sharedCamera;
         m_worldSpaceWorldToView = drawCamera.worldToView;
         m_worldSpaceViewToProjection = drawCamera.viewToProjection;
       } else if (splitCamera) {
@@ -1265,11 +1281,22 @@ namespace dxvk {
       const char* pCameraDescription = "none";
       if (hasNamedCamera) {
         pCameraDescription = pViewToProjection != nullptr ? "view+projection" : "view+combined";
+      } else if (viewSpaceCamera.has_value()) {
+        pCameraDescription = "projection of view-space positions (replaced with the main camera's view-to-world)";
       } else if (sharedCamera.has_value()) {
         pCameraDescription = "shared";
       }
+      // The matrices of the constant table, so a log shows what a shader offers when no camera constant matches.
+      std::string matrices;
+      for (const DxsoCtab::Constant& constant : ctab) {
+        if (constant.isMatrix()) {
+          matrices += str::format(matrices.empty() ? "" : ", ", constant.name, " c", constant.registerIndex, "x",
+                                  constant.registerCount, constant.traced ? " traced" : "");
+        }
+      }
       Logger::info(str::format("[WorldSpaceCapture] vertex shader ", std::hex, pShader->GetBytecodeHash(), std::dec,
-                               ": ", ctab.size(), " named constants, ", m_worldSpaceDraw.patches.size(), " registers replaced, camera ",
+                               ": ", ctab.size(), " named constants (matrices: ", matrices.empty() ? std::string("none") : matrices,
+                               "), ", m_worldSpaceDraw.patches.size(), " registers replaced, camera ",
                                pCameraDescription,
                                m_worldSpaceDraw.patches.empty() ? std::string(" -> not ray traced (no named camera constant)")
                                  : std::string(" -> world space"),
@@ -1379,7 +1406,12 @@ namespace dxvk {
       const uint64_t source[2] = { meshKey, pShader->GetBytecodeHash() };
       m_sceneMotion.observe(XXH3_64bits(source, sizeof(source)), *measuredPlacement);
     }
-    m_worldSpaceDraw.deferSubmission = registerCombined && !m_worldSpaceFrameCamera.current;
+    // A view-space draw placed with the previous frame's camera while the camera moves waits for this frame's camera,
+    // which corrects its positions. A still camera needs no correction, so those draws keep their identity across frames.
+    const bool viewSpaceNeedsCurrentCamera = viewSpaceCamera.has_value() && !m_worldSpaceFrameCamera.current &&
+      m_worldSpaceHasPreviousMainCamera &&
+      !isNearMatrix(m_worldSpaceMainCamera.worldToView, m_worldSpacePreviousMainCamera.worldToView);
+    m_worldSpaceDraw.deferSubmission = (registerCombined || viewSpaceNeedsCurrentCamera) && !m_worldSpaceFrameCamera.current;
     m_worldSpaceDraw.reference.worldToView = transformData.worldToView;
     m_worldSpaceDraw.reference.viewToProjection = transformData.viewToProjection;
     return true;
