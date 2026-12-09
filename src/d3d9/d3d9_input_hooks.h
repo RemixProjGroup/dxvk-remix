@@ -22,9 +22,10 @@
 #pragma once
 
 // Holds the game's view of the cursor and keyboard still while the Remix menu is open, in games that load the runtime
-// in their own process instead of through the bridge, whose client does the same for 32-bit games. The game's
-// GetCursorPos, SetCursorPos, GetAsyncKeyState, GetKeyState and GetKeyboardState calls are answered as if nothing
-// moved or was pressed, while the runtime's own calls, the Remix menu's among them, get the real state.
+// in their own process instead of through the bridge. The game's GetCursorPos, SetCursorPos, GetAsyncKeyState,
+// GetKeyState and GetKeyboardState calls are answered as if nothing moved or was pressed, while the runtime's own
+// calls, the Remix menu's among them, get the real state.
+// DirectInput and GetRawInputBuffer are not hooked, so games that read input through them are not held.
 
 namespace dxvk {
 

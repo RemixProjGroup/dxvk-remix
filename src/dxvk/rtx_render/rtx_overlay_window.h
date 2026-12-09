@@ -42,15 +42,13 @@ namespace fork_hooks {
       GameOverlay&, HWND, UINT, WPARAM, LPARAM);
   public:
     RTX_OPTION("rtx", bool, holdGameInputInNativeHosts, false,
-               "Holds the game's input while the Remix menu is open, in games that load the runtime in their own process "
+               "Holds the game's mouse and keyboard input while the Remix menu is open, in games that load Remix in their own process "
                "(64-bit games and Remix API hosts). "
-               "On, while the menu is open and rtx.blockInputToGameInUI is on, the game's cursor and key state reads "
-               "(GetCursorPos, SetCursorPos, GetAsyncKeyState, GetKeyState and GetKeyboardState, hooked with Microsoft Detours) "
-               "answer as if nothing moved, and its window procedure gets no keyboard or mouse messages. "
-               "The overlay then registers raw keyboard input without RIDEV_NOLEGACY, so the game gets its keyboard messages "
-               "while the menu is closed. "
-               "Off, nothing is hooked or held, and the overlay registers raw keyboard input with RIDEV_NOLEGACY. "
-               "Has no effect with the bridge, whose client holds the input of 32-bit games. Read when the game starts.");
+               "The game sees a still cursor and no pressed keys, and its window gets no key presses, mouse moves, clicks or raw input. "
+               "Key and button releases still reach it, so no key stays stuck. "
+               "Games that read input through DirectInput or buffered raw input are not held. "
+               "On, the game also gets its own keyboard messages while the menu is closed, which the menu's raw input otherwise suppresses. "
+               "Needs rtx.blockInputToGameInUI. Has no effect with the bridge. Read when the game starts.");
 
     GameOverlay() = delete;
 
