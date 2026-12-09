@@ -40,7 +40,7 @@ jobs:
         submodules: recursive
 
     - name: Setup Meson
-      run: pip install meson==1.1.0
+      run: pip install meson==1.8.2
 
     - name: Build
       shell: pwsh
@@ -62,10 +62,10 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
-    - name: Copy readme and license notices
+    - name: Copy readme, license notices and remixplus-settings.conf
       shell: pwsh
       run: |
-        Copy-Item -Path artifacts_readme.txt, LICENSE, LICENSE-MIT, CREDITS.md, ThirdPartyLicenses.txt -Destination _output\ -Force
+        Copy-Item -Path artifacts_readme.txt, LICENSE, LICENSE-MIT, CREDITS.md, ThirdPartyLicenses.txt, remixplus-settings.conf -Destination _output\ -Force
 
     - name: Upload x64 binaries
       uses: actions/upload-artifact@v7
@@ -76,6 +76,7 @@ jobs:
           _output\*.exe
           _output\*.pdb
           _output\*.txt
+          _output\remixplus-settings.conf
           _output\LICENSE
           _output\LICENSE-MIT
           _output\CREDITS.md
@@ -116,6 +117,7 @@ jobs:
           _output\*.exe
           _output\*.pdb
           _output\*.txt
+          _output\remixplus-settings.conf
           _output\LICENSE
           _output\LICENSE-MIT
           _output\CREDITS.md

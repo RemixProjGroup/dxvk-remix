@@ -324,6 +324,7 @@ namespace dxvk {
           bool replaced = false;
           AxisAlignedBoundingBox lightBounds;   // object space, the replacement's lights
           uint32_t lights = 0;
+          uint32_t decalParts = 0;      // the replacement's decal instances (InstanceFeedback::decalParts)
           bool skinned = false;         // Never kept unseen (LifetimePolicy), as the tracker does for skinned instances
           bool nonMainCamera = false;   // Never kept unseen either (the anti-culling frustum is the main camera's)
           // A 3D-skybox object, described as a Main-camera entry. skyTransforms are its latest sky-camera transforms,
@@ -1051,8 +1052,15 @@ namespace dxvk {
               object.bounds = result.bounds;
               object.lightBounds = result.lightBounds;
               object.lights = result.lights;
+              object.decalParts = result.decalParts;
             }
             const auto previous = objects.find(handle);
+            // The app thread reserves one decal rank per decal instance of the replacement, so the replacement's decal
+            // prims do not share ranks with the next decals of the frame. Sent when the count changed.
+            const uint32_t previousDecalParts = previous != objects.end() ? previous->second.decalParts : 0;
+            if (object.decalParts != previousDecalParts) {
+              channel->push(handle, translator::Channel::Kind::DecalParts, object.decalParts);
+            }
             if (previous != objects.end()) {
               // An update: same object, and its age carries over. The scene carries the replacement's lights over.
               object.frameCreated = previous->second.frameCreated;
@@ -1644,6 +1652,7 @@ namespace dxvk {
           uint32_t rejects = 0;
           State state = State::Legacy;
           int32_t sortOrder = -1;         // The decal order last sent to the scene (-1 = none)
+          uint32_t decalParts = 0;        // The decal instances of its mesh replacement (Channel::Kind::DecalParts)
           bool rasterService = false;     // A sky-camera object: its draw is replayed every frame (RasterOnly)
           // Fixed-function skinned draws: the class skinnedByClass lists the object under (0 = not listed), and its last
           // draw's bone centroid, drawn counts, bone extent, used bone range, material and object key.
@@ -1825,16 +1834,20 @@ namespace dxvk {
           object.handle = 0;
           object.state = State::Legacy;
           object.sortOrder = -1;
+          object.decalParts = 0;
           object.rasterService = false;
         }
 
         // A Direct decal's rank among this frame's Direct decals, in draw order (8 bits on the GPU, so it wraps, as the
         // per-draw path's counter does). Sent when it changed, or after a (re)build, which assigns a creation order.
+        // An object whose mesh replacement has decal prims takes one rank per decal prim (the scene numbers them from
+        // the object's rank in prim order), whether or not its own draw is a decal.
         void noteSortOrder(Object& object, uint32_t categories, bool built) {
-          if (!CategoryFlags(categories).any(DECAL_CATEGORY_FLAGS)) {
+          const bool decalDraw = CategoryFlags(categories).any(DECAL_CATEGORY_FLAGS);
+          if (!decalDraw && object.decalParts == 0) {
             return;
           }
-          const uint8_t rank = decalRank.next();
+          const uint8_t rank = decalRank.next(object.decalParts);
           if (translator::DecalRank::needsSend(object.sortOrder, rank, built)) {
             batch->sortOrders.push_back({ object.handle, rank });
             totals.sortOrders++;
@@ -2721,6 +2734,12 @@ namespace dxvk {
               continue;
             }
             Object& o = object->second;
+            if (result.kind == translator::Channel::Kind::DecalParts) {
+              // Its rank is sent again at its next draw, with the new number of ranks reserved.
+              o.decalParts = result.count;
+              o.sortOrder = -1;
+              continue;
+            }
             if (o.skinClass != 0) {
               skinEvent(result.kind == translator::Channel::Kind::Rejected ? "rejected"
                         : result.kind == translator::Channel::Kind::Released ? "released" : "retry", o);
@@ -2741,6 +2760,8 @@ namespace dxvk {
               batch->destroys.push_back(result.handle);
               dropHandle(o);
               break;
+            case translator::Channel::Kind::DecalParts:
+              break;  // handled above
             }
           }
         }

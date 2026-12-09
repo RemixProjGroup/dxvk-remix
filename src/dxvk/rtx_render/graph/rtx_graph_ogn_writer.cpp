@@ -170,7 +170,7 @@ std::string getDefaultValueAsJson(const RtComponentPropertyValue& value, RtCompo
 }
 
 // Helper function to write a property to the OGN schema
-void writePropertyToOGN(std::ofstream& outputFile, const RtComponentSpec& spec, const ComponentSpecVariantMap& variants, const RtComponentPropertySpec& prop, bool isLast) {
+void writePropertyToOGN(std::ostream& outputFile, const RtComponentSpec& spec, const ComponentSpecVariantMap& variants, const RtComponentPropertySpec& prop, bool isLast) {
   // Check if this is a flexible type property (needed throughout the function)
   // If type != declaredType, it means a flexible type was resolved to a concrete type
   bool isFlexibleType = (prop.type != prop.declaredType);
@@ -370,9 +370,14 @@ bool writeOGNSchema(const RtComponentSpec* spec, RtComponentType componentType, 
     return false;
   }
 
-  std::ofstream& outputFile = *outputFileHolder;
-  
-  // Write the OGN schema header comment
+  writeOGNSchemaText(*outputFileHolder, spec, variants);
+  outputFileHolder->close();
+
+  Logger::info(str::format("Component Schema Write: Successfully wrote OGN schema to ", filePath));
+  return true;
+}
+
+void writeOGNSchemaText(std::ostream& outputFile, const RtComponentSpec* spec, const ComponentSpecVariantMap& variants) {
   outputFile << "{" << std::endl;
   
   // Start the node definition
@@ -443,12 +448,6 @@ bool writeOGNSchema(const RtComponentSpec* spec, RtComponentType componentType, 
   // Close the node definition and root object
   outputFile << "  }" << std::endl;
   outputFile << "}" << std::endl;
-  
-  // Close the file
-  outputFile.close();
-  
-  Logger::info(str::format("Component Schema Write: Successfully wrote OGN schema to ", filePath));
-  return true;
 }
 
 bool writePythonStub(const RtComponentSpec* spec, RtComponentType componentType, const ComponentSpecVariantMap& variants, const char* outputFolderPath) {

@@ -23,7 +23,7 @@ Gobos are added by mods today. Gobos that a game defines for its own lights are 
 2. **Find the light's replacement key.** Start the game, aim at the light and look it up as described in Finding a light's key below. The prim name is `light_` followed by the 16-digit key.
 3. **Add the override.** In `mod.usda`, write `over "light_<KEY>"` under `over "RootNode"` and `over "lights"`, and author the gobo attributes, as in the examples of the reference.
 4. **Add the texture.** Put the DDS next to `mod.usda`, or in a subfolder such as `textures\`, and point `inputs:shaping:gobo:file` at it with a relative path such as `@./textures/window_gobo.dds@`.
-5. **Restart the game.** Mods are loaded at startup.
+5. **Save the mod.** It reloads, or press Reload Enhancements. Restart the game if the gobo texture does not update.
 6. **Verify.** Open the light debug view (see Debugging) and hover the light. The tooltip shows "Gobo: Rendered" and a texture index once the texture has loaded, and a magenta frame shows where the texture lands.
 
 ### Finding a light's key

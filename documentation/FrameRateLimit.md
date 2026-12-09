@@ -1,6 +1,6 @@
 # Frame Rate Limit
 
-`rtx.frameRateLimit` caps the frame rate (0 is off). It is a user setting: the user menu shows it under Display Settings and saves it to `user.conf`. A change takes effect on the next frame.
+`rtx.frameRateLimit` caps the frame rate (0 is off). It is a user setting: the user menu shows it at the top of the Alt+X window and saves it to `user.conf`. A change takes effect on the next frame.
 
 ## Where the wait happens
 

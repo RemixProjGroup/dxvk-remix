@@ -135,6 +135,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT` | `0x4E56000A` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT` | `0x4E56000B` |  |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT` | `0x4E56000C` |  |
+| `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT` | `0x4E56000D` |  |
 
 ### `remixapi_ErrorCode`
 
@@ -495,6 +496,23 @@ renders the base material alone. See documentation/ClearCoatMaterial.md.
 | `remixapi_Float3D` | `pearlescentColor` | Gamma-encoded, 0..1. |
 | `float` | `pearlescentWeight` | 0..1 |
 | `float` | `pearlescentExponent` | 0.1..32. 0 is read as 3. |
+
+### `remixapi_MaterialInfoOpaqueSkyLitParticleEXT`
+
+Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. With skyLitParticle
+true, a particle drawn with the material also takes the sky provider's light (NUMOS, clouds included), scaled by
+rtx.particles.skyAmbientScale, on top of the froxel radiance cache, which holds the analytic lights but no sky.
+It acts only when the material is drawn as a particle. Set it only for particles that see open sky, such as rain,
+snow or outdoor dust: indoor smoke with it glows in the sky's colour. Without the struct, or with skyLitParticle
+false, the material is not sky-lit and its hash is unchanged.
+Check remixapi_GetSkyLitParticleMaterialVersion() before relying on it: a runtime that predates it ignores the
+struct and lights the particles without the sky.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT |
+| `void*` | `pNext` |  |
+| `remixapi_Bool` | `skyLitParticle` |  |
 
 ### `remixapi_MaterialInfoTextureTransformEXT`
 
@@ -1329,6 +1347,14 @@ Parameters:
 - *(none)*
 
 ### `PFN_remixapi_GetClearCoatMaterialVersion`
+
+Returns: `uint32_t`
+
+Parameters:
+
+- *(none)*
+
+### `PFN_remixapi_GetSkyLitParticleMaterialVersion`
 
 Returns: `uint32_t`
 

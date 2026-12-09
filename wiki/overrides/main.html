@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+
+{#- The dev docs (built with DOCS_DEV=true, see .github/workflows/pages.yml)
+    show a banner on every page. -#}
+{% block announce %}
+  {%- if config.extra.dev_docs -%}
+    <strong>Development docs:</strong> these describe the dev branch and may include features that are not in a
+    release yet.
+  {%- endif -%}
+{% endblock %}

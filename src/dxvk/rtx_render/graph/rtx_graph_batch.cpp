@@ -95,6 +95,22 @@ namespace {
   }
 }
 
+// These live here, not in rtx_graph_types.cpp, because this file already includes the component list.
+size_t getExpectedComponentCount() {
+  return components::kComponentCount;
+}
+
+bool checkComponentRegistry() {
+  const size_t registered = getRegisteredComponentCount();
+  const size_t expected = getExpectedComponentCount();
+  if (registered < expected) {
+    Logger::err(str::format("Remix Logic: only ", registered, " of ", expected, " components are registered, ",
+                            "so graphs that use the others fail to load. The build did not register them."));
+    return false;
+  }
+  return true;
+}
+
 void RtGraphBatch::Initialize(std::shared_ptr<const RtGraphTopology> pTopology) {
   // NOTE: need to do this separate from the constructor, because the address of `this` changes when it's moved.
   ScopedCpuProfileZone();
@@ -240,6 +256,15 @@ void RtGraphBatch::removeAllInstances() {
   // This removes all of the instances and clears out the per-instance data
   // It retains the graph structure (the list of components and their properties).
 
+  for (auto& batch : m_componentBatches) {
+    const auto* spec = batch->getSpec();
+    if (spec && spec->cleanup) {
+      for (size_t index = 0; index < m_graphInstances.size(); index++) {
+        spec->cleanup(*batch, index);
+      }
+    }
+  }
+
   m_graphInstances.clear();
 
   // clear out the contents of each of the property vectors, but keep the actual vectors around.
@@ -251,3 +276,13 @@ void RtGraphBatch::removeAllInstances() {
 }
 
 } // namespace dxvk
+
+// Export for unit testing
+void getComponentRegistryCounts(size_t* registered, size_t* expected) {
+  if (registered != nullptr) {
+    *registered = dxvk::getRegisteredComponentCount();
+  }
+  if (expected != nullptr) {
+    *expected = dxvk::getExpectedComponentCount();
+  }
+}

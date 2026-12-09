@@ -371,6 +371,12 @@ std::string RtxGraphGUI::extractGraphInstanceName(const GraphManager& graphManag
   
   // Extract the name from the prim path (between 3rd '/' and end)
   const std::string& primPath = initialGraphState.primPath;
+
+  // Global graphs (under /RootNode/logic) are listed as "Global: <path below the section>".
+  static const std::string kLogicSection = "/RootNode/logic/";
+  if (primPath.compare(0, kLogicSection.size(), kLogicSection) == 0) {
+    return "Global: " + primPath.substr(kLogicSection.size()) + " (" + std::to_string(graphInstance.getId()) + ")";
+  }
   
   // Find the 3rd '/'
   size_t thirdSlash = 0;

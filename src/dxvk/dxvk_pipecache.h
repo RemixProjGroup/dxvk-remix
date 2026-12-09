@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "dxvk_include.h"
+#include "dxvk_pipecache_save_policy.h"
 
 #include "../util/sha1/sha1_util.h"
 #include "../util/util_env.h"
@@ -104,7 +105,9 @@ namespace dxvk {
     CompileCounts compileCounts() const;
 
     // Once per frame (render thread): logs the hit / miss summary and saves in the background once the
-    // runtime's compiles have settled (`compilesInFlight` 0) after pipelines were added since the last save.
+    // runtime's compiles have settled (`compilesInFlight` 0) after the driver cache can have gained data since the
+    // last save (a pipeline missed it or reported no creation feedback), or to retry a save that failed
+    // (see PipelineCacheSavePolicy).
     void onFrame(uint32_t compilesInFlight);
 
     // Whether creation feedback (core in Vulkan 1.3) can be chained into pipeline create infos.
@@ -143,14 +146,19 @@ namespace dxvk {
     std::atomic<uint32_t>   m_hits { 0 };
     std::atomic<uint32_t>   m_misses { 0 };
     std::atomic<uint32_t>   m_unknown { 0 };
+    std::atomic<uint32_t>   m_untrustedHits { 0 };   // hits before the cache held a loaded or saved file
+    std::atomic<bool>       m_hitsTrusted { false }; // the cache was loaded from its file, or saved once this run
     std::atomic<uint64_t>   m_missMicroseconds { 0 };
-    uint32_t                m_createdAtLastSave = 0;
+    uint32_t                m_changesAtLastSave = 0;   // PipelineCacheSavePolicy::cacheChanges when the last save started
     uint32_t                m_createdAtLastSummary = 0;
     dxvk::high_resolution_clock::time_point m_lastSave;
     dxvk::high_resolution_clock::time_point m_settledSince;  // when compilesInFlight last became 0
     bool                    m_settled = false;
     dxvk::thread            m_saveThread;
     std::atomic<bool>       m_saving { false };
+    std::atomic<bool>       m_saveFailed { false };    // the last save did not reach the file
+    std::atomic<uint32_t>   m_failedSaves { 0 };       // failed saves in a row (retried up to kMaxSaveRetries)
+    std::atomic<bool>       m_restampPending { false }; // the file loaded was saved by another runtime build
     std::atomic<bool>       m_startupPrewarmDone { false };
     std::atomic<uint32_t>   m_lateCompiles { 0 };
     mutable dxvk::mutex     m_lateCompileMutex;
@@ -168,7 +176,9 @@ namespace dxvk {
     std::vector<uint8_t> load();
     void createLoadMarker();
     void clearLoadMarker();
-    void save();
+    // True when the cache reached the file, or was over maxSizeMB and the file was removed on purpose.
+    bool save();
+    PipelineCacheSavePolicy::State saveState() const;
     void logSummary();
 
   };

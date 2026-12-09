@@ -767,21 +767,51 @@ namespace dxvk {
 
   void RtxOptions::replaceUnsupportedUpscaler(DxvkDevice* device) {
     DxvkObjects* common = device->getCommon();
-    if (upscalerType() != UpscalerType::DLSS || common->metaDLSS().supportsDLSS()) {
-      return;
+    DxvkFSR& fsr = common->metaFSR();
+
+    UpscalerFallback::Selected selected = UpscalerFallback::Selected::Other;
+    if (upscalerType() == UpscalerType::DLSS) {
+      selected = UpscalerFallback::Selected::DLSS;
+    } else if (upscalerType() == UpscalerType::FSR) {
+      selected = UpscalerFallback::Selected::FSR;
     }
+
+    // Only the selected upscaler's support is queried, so a supported DLSS never loads the FSR DLLs.
+    UpscalerFallback::Device support {};
+    support.dlssSupported = selected == UpscalerFallback::Selected::DLSS && common->metaDLSS().supportsDLSS();
+    if (selected == UpscalerFallback::Selected::FSR || (selected == UpscalerFallback::Selected::DLSS && !support.dlssSupported)) {
+      support.fsrCanUpscale = fork_hooks::fsrUpscalerAvailable() && fsr.canUpscale();
+      support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
+    }
+
+    const bool fsrWasFallback = fsr.upscalerFallback().fsrChosenAsFallback();
+    const UpscalerFallback::Action action = fsr.upscalerFallback().update(selected, support);
 
     UpscalerType replacement = UpscalerType::TAAU;
     const char* replacementName = "TAA-U";
-    if (fork_hooks::fsrUpscalerAvailable() && common->metaFSR().canUpscale()) {
+    switch (action) {
+    case UpscalerFallback::Action::Keep:
+      return;
+    case UpscalerFallback::Action::KeepUserFsrThatCannotStart:
+      ONCE(Logger::warn("[RTX] FSR was selected but could not start on this device, so the image is not upscaled. Select another upscaler."));
+      return;
+    case UpscalerFallback::Action::UseFSR:
       replacement = UpscalerType::FSR;
       replacementName = "FSR";
-    } else if (common->metaXeSS().supportsXeSS()) {
+      break;
+    case UpscalerFallback::Action::UseXeSS:
       replacement = UpscalerType::XeSS;
       replacementName = "XeSS";
+      break;
+    case UpscalerFallback::Action::UseTAAU:
+      break;
     }
 
-    ONCE(Logger::info(str::format("[RTX] DLSS is not supported on this device, so the upscaler is ", replacementName, ".")));
+    if (fsrWasFallback) {
+      Logger::info(str::format("[RTX] FSR, picked because DLSS is not supported, could not start on this device, so the upscaler is ", replacementName, "."));
+    } else {
+      ONCE(Logger::info(str::format("[RTX] DLSS is not supported on this device, so the upscaler is ", replacementName, ".")));
+    }
     upscalerType.setDeferred(replacement);
   }
 

@@ -3061,6 +3061,7 @@ void ProcessDeviceCommandQueue() {
           serialize::MaterialInfoOpaqueSubsurface opaqueSubsurface;
           serialize::MaterialInfoTranslucent translucent;
           serialize::MaterialInfoPortal portal;
+          serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
         } exts;
         memset(&exts, 0, sizeof(MaterialExtensions));
 
@@ -3106,6 +3107,14 @@ void ProcessDeviceCommandQueue() {
               deserializeFromQueue(exts.portal);
               pInfoProto->pNext = &(exts.portal);
               pInfoProto = &getInfoProto(exts.portal);
+              break;
+            }
+            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
+            {
+              assert(!exts.skyLitParticle.pNext);
+              deserializeFromQueue(exts.skyLitParticle);
+              pInfoProto->pNext = &(exts.skyLitParticle);
+              pInfoProto = &getInfoProto(exts.skyLitParticle);
               break;
             }
             default:

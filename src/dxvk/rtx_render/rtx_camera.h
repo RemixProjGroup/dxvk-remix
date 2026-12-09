@@ -313,6 +313,8 @@ namespace dxvk
     void invalidateViewHistory(uint32_t frameIdx);
     bool isViewHistoryInvalidated(uint32_t frameIdx) const;
     bool isCameraCut() const;
+    // Returns whether the game camera jumped this frame, whatever the free camera does.
+    bool isGameCameraCut() const;
     static bool isFreeCameraEnabled();
     Vector3 getHorizontalForwardDirection() const;
 

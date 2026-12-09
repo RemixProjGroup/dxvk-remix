@@ -24,6 +24,7 @@
 #include "rtx_resources.h"
 #include "rtx_options.h"
 #include "rtx_common_object.h"
+#include "rtx_upscaler_fallback.h"
 
 #include "../dxvk_format.h"
 #include "../dxvk_include.h"
@@ -153,6 +154,9 @@ namespace dxvk {
     // Returns false when no version could run, and the frame then renders at the output resolution.
     bool canUpscale() const { return !m_unavailable; }
 
+    // Tracks whether FSR is the upscaler because RtxOptions::replaceUnsupportedUpscaler picked it in place of DLSS.
+    UpscalerFallback& upscalerFallback() { return m_upscalerFallback; }
+
   protected:
 
     // RtxPass interface
@@ -167,6 +171,7 @@ namespace dxvk {
     void destroyFSRContext();
     
     // Member variables
+    UpscalerFallback m_upscalerFallback;
     bool m_initialized;
     ffx::Context m_upscalingContext;
     VkExtent3D m_targetExtent;

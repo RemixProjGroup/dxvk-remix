@@ -75,7 +75,8 @@ constexpr void instantiateBinaryOpIfValid() {
     constexpr auto BType = CppTypeToPropertyType<BElemType>::value;
     using ResultType = OpCheck<AElemType, BElemType>;
     constexpr auto ResultPropertyType = CppTypeToPropertyType<ResultType>::value;
-    (void)sizeof(ComponentTemplate<AType, BType, ResultPropertyType>);
+    // Taking getSpec's address instantiates it, and with it the variant's registration (see RtRegisteredComponentBatch).
+    (void) &ComponentTemplate<AType, BType, ResultPropertyType>::getSpec;
   }
 }
 
@@ -91,7 +92,8 @@ constexpr void instantiateComparisonOpIfValid() {
   if constexpr (ValidCheck<AElemType, BElemType>::value) {
     constexpr auto AType = CppTypeToPropertyType<AElemType>::value;
     constexpr auto BType = CppTypeToPropertyType<BElemType>::value;
-    (void)sizeof(ComponentTemplate<AType, BType>);
+    // Taking getSpec's address instantiates it, and with it the variant's registration (see RtRegisteredComponentBatch).
+    (void) &ComponentTemplate<AType, BType>::getSpec;
   }
 }
 
