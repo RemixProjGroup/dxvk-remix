@@ -186,6 +186,30 @@ namespace dxvk {
       const TextureRef& colorOpacityTexture,
       const std::vector<TextureConversionInfo>& conversionInfos);
 
+    // The exact decode of interleaveGeometry (INTERLEAVE_DECODE_EXACT): Vulkan format rules,
+    // then decoded * scale + bias per component. It always runs on the GPU.
+    struct VertexDecode {
+      float positionScale[3] = { 1.f, 1.f, 1.f };
+      float positionBias[3] = { 0.f, 0.f, 0.f };
+      float normalScale[3] = { 1.f, 1.f, 1.f };
+      float normalBias[3] = { 0.f, 0.f, 0.f };
+      float texcoordScale[2] = { 1.f, 1.f };
+      float texcoordBias[2] = { 0.f, 0.f };
+      // INTERLEAVE_DECODE_SWIZZLE_* bits.
+      uint32_t swizzles = 0;
+    };
+
+    // Returns the bytes the exact decode reads for one element of format, a multiple of 4.
+    // Returns 0 for a format the exact decode does not read.
+    static uint32_t exactDecodeReadBytes(VkFormat format);
+    // Returns the components one element of format holds, or 0 for a format the exact decode does not read.
+    static uint32_t exactDecodeComponents(VkFormat format);
+    // Returns the bytes decodeSkin reads for one element of a blend index format, a multiple of 4.
+    // Returns 0 for a format it does not read.
+    static uint32_t skinIndexReadBytes(VkFormat format);
+    // Returns the blend indices one element of format holds, or 0 for a format decodeSkin does not read.
+    static uint32_t skinIndexComponents(VkFormat format);
+
     struct InterleavedGeometryDescriptor {
       Rc<DxvkBuffer> buffer = nullptr;
       uint32_t stride = 0;
@@ -225,7 +249,8 @@ namespace dxvk {
     /**
      * \brief Execute a compute shader to generate a triangle list from arbitrary topologies
      */
-    void dispatchGenTriList(const Rc<DxvkContext>& ctx, const GenTriListArgs& args, const DxvkBufferSlice& dst, const RasterBuffer* srcBuffer) const;
+    void dispatchGenTriList(const Rc<DxvkContext>& ctx, const GenTriListArgs& args, const DxvkBufferSlice& dst, const RasterBuffer* srcBuffer,
+                            bool forceGpu = false) const;
 
     /**
      * \brief rtx.alphaBake.census: counts the triangles of a baked opacity micromap array that are
@@ -266,12 +291,31 @@ namespace dxvk {
     
     /**
       * \brief Execute a compute shader to interleave vertex data into a single buffer
+      *
+      * With decode set, the inputs are read with the exact decode (VertexDecode) on the GPU.
       */
     void interleaveGeometry(
       const Rc<DxvkContext>& ctx,
       const RasterGeometry& input,
       InterleavedGeometryDescriptor& output,
-      bool forceNormals = false) const;
+      bool forceNormals = false,
+      const VertexDecode* decode = nullptr) const;
+
+    /**
+      * \brief Decodes blend weights and blend indices into the layout gpu_skinning reads
+      *
+      * Writes INTERLEAVE_SKIN_STRIDE bytes per vertex to output: the first three weights as floats, then the indices
+      * packed into bytes. The weights are read with the exact decode. indices may be null. swizzles takes
+      * INTERLEAVE_DECODE_SWIZZLE_POSITION for the weights and INTERLEAVE_DECODE_SWIZZLE_COLOR0 for the indices.
+      * It always runs on the GPU.
+      */
+    void decodeSkin(
+      const Rc<DxvkContext>& ctx,
+      const RasterBuffer& weights,
+      const RasterBuffer* indices,
+      uint32_t vertexCount,
+      uint32_t swizzles,
+      const Rc<DxvkBuffer>& output) const;
 
     /**
       * \brief Execute a compute shader to generate smooth normals on the GPU

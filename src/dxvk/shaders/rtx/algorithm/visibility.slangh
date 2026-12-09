@@ -167,7 +167,13 @@ vec3 handleVisibilityVertex<let VisibilityMode : uint>(Ray ray, RayHitInfo rayHi
     //   1. The surface doesn't have subsurface (do traditional alpha-blending)
     //   2. The surface has subsurface, but the surface point need to be discarded because it fails the alpha-test.
     //      This is necessary for subsurface material or the alpha-test will be ignored.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+    //   3. The surface has thin-walled transmission, which lets no straight-through light pass (cutout shadows).
+    if (!isThinOpaqueSubsurface || handleStochasticAlphaBlend || opaqueSurfaceMaterialInteraction.opacity <= cb.resolveTransparencyThreshold ||
+        opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
+#else
     if (!isThinOpaqueSubsurface || handleStochasticAlphaBlend || opaqueSurfaceMaterialInteraction.opacity <= cb.resolveTransparencyThreshold)
+#endif
     {
       return vec3(1.0f - opaqueSurfaceMaterialInteraction.opacity);
     }

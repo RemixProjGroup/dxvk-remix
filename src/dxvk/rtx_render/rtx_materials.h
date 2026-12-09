@@ -33,6 +33,7 @@
 #include "../../util/util_pack.h"
 #include "../../util/util_struct_hash.h"
 #include "rtx/utility/shared_constants.h"
+#include "rtx/utility/bsdf_thin_film.h"
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/instance_definitions.h"
@@ -1773,6 +1774,14 @@ struct RtSubsurfaceMaterial {
   void writeGPUData(unsigned char* data, std::size_t& offset) const {
     [[maybe_unused]] const std::size_t oldOffset = offset;
 
+    if (m_isBsdfEntry) {
+      for (uint16_t word : m_bsdfWords) {
+        writeGPUHelper(data, offset, word);
+      }
+      assert(offset - oldOffset == kSurfaceMaterialGPUSize);
+      return;
+    }
+
     // For decode process, see surface_material.h
     // this data is accessed from uint16_t data[32], so data[n] refers to a pair of bytes.
 
@@ -1788,6 +1797,9 @@ struct RtSubsurfaceMaterial {
     flags |= uint16_t(m_transmittanceFlags & (SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT |
                                               SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB));
     flags |= uint16_t(m_layers.flags);
+    if (hasBsdfEntry()) {
+      flags |= SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY;
+    }
 
     // data[0]
     writeGPUHelperExplicit<2>(data, offset, flags);
@@ -1857,6 +1869,167 @@ struct RtSubsurfaceMaterial {
     return m_layers;
   }
 
+  // The inputs below go to the entry's BSDF entry ("entry B", SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY), which the
+  // scene manager stores right after this entry (bsdfEntry, SparseUniqueCache::trackWithSuccessor).
+  // See documentation/SurfaceMaterialExtension.md.
+
+  // Sets the opaque material's dielectric F0 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR): B words 26 to 28,
+  // f16 linear RGB. directOnly limits it to highlights from light sources (..._FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY).
+  void setDielectricSpecular(const Vector3& f0, bool directOnly = false) {
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_DIELECTRIC_SPECULAR_WORD;
+    m_bsdfWords[w + 0] = glm::packHalf1x16(std::clamp(f0.x, 0.f, 1.f));
+    m_bsdfWords[w + 1] = glm::packHalf1x16(std::clamp(f0.y, 0.f, 1.f));
+    m_bsdfWords[w + 2] = glm::packHalf1x16(std::clamp(f0.z, 0.f, 1.f));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR;
+    if (directOnly) {
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY;
+    }
+    updateCachedHash();
+  }
+
+  // Sets the opaque material's specular occlusion (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION): B word 30,
+  // the occlusion constant (1 = open, 0 = fully occluded) in the low byte and its strength in the high byte.
+  void setSpecularOcclusion(float occlusion, float strength) {
+    const uint32_t occlusionByte = uint32_t(std::lround(std::clamp(occlusion, 0.f, 1.f) * 255.f));
+    const uint32_t strengthByte = uint32_t(std::lround(std::clamp(strength, 0.f, 1.f) * 255.f));
+    m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD] = uint16_t(occlusionByte | (strengthByte << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION;
+    updateCachedHash();
+  }
+
+  // Marks the opaque material as shaded by the energy-conserving BSDF with its OpenPBR inputs
+  // (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR): B word 31, the base diffuse roughness (unorm8) in the low byte.
+  // The OpenPBR specular inputs reach the entry as its dielectric F0 (setDielectricSpecular).
+  void setOpenPbr(float diffuseRoughness) {
+    m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_OPEN_PBR_WORD] =
+      uint16_t(std::lround(std::clamp(diffuseRoughness, 0.f, 1.f) * 255.f));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR;
+    updateCachedHash();
+  }
+
+  // The OpenPBR coat inputs of a coated material (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT), unorm8 each: B words 2-3, the
+  // coat weight and perceptual roughness (the extension entry's clearCoat bytes) and the coat colour R and G; words 4-5,
+  // the coat colour B, the coat IOR as (ior - 1) / 2 and the coat darkening. See documentation/SurfaceMaterialExtension.md.
+  void setCoat(float weight, float roughness, const Vector3& color, float ior, float darkening) {
+    const auto unorm = [](float value) { return uint16_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_COAT_WORD;
+    m_bsdfWords[w + 0] = uint16_t(unorm(weight) | (unorm(roughness) << 8));
+    m_bsdfWords[w + 1] = uint16_t(unorm(color.x) | (unorm(color.y) << 8));
+    m_bsdfWords[w + 2] = uint16_t(unorm(color.z) | (unorm((ior - 1.f) * 0.5f) << 8));
+    m_bsdfWords[w + 3] = uint16_t((m_bsdfWords[w + 3] & 0xFF00u) | unorm(darkening)); // The high byte is the fuzz roughness.
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT;
+    updateCachedHash();
+  }
+
+  // The OpenPBR fuzz of a material (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ), unorm8 each: B words 6-7, the fuzz weight and
+  // colour R, G, B; the top byte of word 5, the fuzz roughness. Independent of the coat (word 5's low byte is the coat
+  // darkening). A weight of 0 sets nothing (no fuzz). See documentation/SurfaceMaterialExtension.md.
+  void setFuzz(float weight, const Vector3& color, float roughness) {
+    if (!(weight > 0.f)) {
+      return;
+    }
+    const auto unorm = [](float value) { return uint32_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_FUZZ_WORD;
+    m_bsdfWords[w + 0] = uint16_t(unorm(weight) | (unorm(color.x) << 8));
+    m_bsdfWords[w + 1] = uint16_t(unorm(color.y) | (unorm(color.z) << 8));
+    constexpr size_t r = SURFACE_MATERIAL_BSDF_ENTRY_FUZZ_ROUGHNESS_WORD;
+    m_bsdfWords[r] = uint16_t((m_bsdfWords[r] & 0x00FFu) | (unorm(roughness) << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ;
+    updateCachedHash();
+  }
+
+  // The F82-tint metal Fresnel of a material that can have a metal texel (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT;
+  // documentation/EnergyConservingBsdf.md, "Metal tint (F82)"): the tint (OpenPBR specular_color) in B word 10 and the
+  // low byte of word 11, unorm8 each. A tint that quantises to white sets nothing, since white is Schlick's Fresnel
+  // exactly. The per-pixel metalness reaches the G-buffer through the layer images.
+  void setMetalTint(const Vector3& tint) {
+    const auto unorm = [](float value) { return uint16_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    const uint16_t r = unorm(tint.x);
+    const uint16_t g = unorm(tint.y);
+    const uint16_t b = unorm(tint.z);
+    if (r == 255 && g == 255 && b == 255) {
+      return;
+    }
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_METAL_TINT_WORD;
+    m_bsdfWords[w + 0] = uint16_t(r | (g << 8));
+    m_bsdfWords[w + 1] = uint16_t((m_bsdfWords[w + 1] & 0xFF00u) | b); // The high byte is the thin-film IOR.
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT;
+    updateCachedHash();
+  }
+
+  bool hasMetalTint() const {
+    return (m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT) != 0;
+  }
+
+  // An authored thin-film IOR (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR): the high byte of B word 11, (ior - 1) / 2
+  // as unorm8 with 0 raised to 1, since byte 0 is the default (bsdfThinFilmIorFromByte). The default, 1.5, sets nothing.
+  void setThinFilmIor(float ior) {
+    if (ior == BSDF_THIN_FILM_DEFAULT_IOR) {
+      return;
+    }
+    const uint16_t iorByte = std::max<uint16_t>(uint16_t(std::lround(std::clamp((ior - 1.f) * 0.5f, 0.f, 1.f) * 255.f)), 1);
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_METAL_TINT_WORD + 1;
+    m_bsdfWords[w] = uint16_t((m_bsdfWords[w] & 0x00FFu) | (iorByte << 8));
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR;
+    updateCachedHash();
+  }
+
+  bool hasThinFilmIor() const {
+    return (m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR) != 0;
+  }
+
+  // The coat weight sources of a coated material (documentation/EnergyConservingBsdf.md, "Coat weight sources"): a channel
+  // (0-3, R G B A) of a coat-weight texture (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE: B word 1, the texture
+  // index; word 9, the channel) and a ramp over the base perceptual roughness (..._FLAG_COAT_ROUGHNESS_RAMP: word 8, the
+  // lower and upper bound, unorm8). Each is set only when it does something: a valid texture, a lower bound below the
+  // upper one.
+  void setCoatWeightSources(uint32_t weightTextureIndex, uint32_t channel, float rampMin, float rampMax) {
+    const auto unorm = [](float value) { return uint16_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    if (weightTextureIndex != kSurfaceMaterialInvalidTextureIndex) {
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD] = uint16_t(weightTextureIndex);
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD] = uint16_t(std::min(channel, 3u));
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE;
+    }
+    const uint16_t lower = unorm(rampMin);
+    const uint16_t upper = unorm(rampMax);
+    if (lower < upper) {
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD] = uint16_t(lower | (upper << 8));
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP;
+    }
+    updateCachedHash();
+  }
+
+  // The coat weight varies per pixel (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL): the G-buffer keeps it in the
+  // layer images.
+  bool hasPerPixelCoatWeight() const {
+    return (m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0;
+  }
+
+  // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
+  bool hasBsdfEntry() const {
+    return !m_isBsdfEntry && m_bsdfWords[0] != 0;
+  }
+
+  bool isBsdfEntry() const {
+    return m_isBsdfEntry;
+  }
+
+  // The BSDF entry, written as it is. Only the entry before it names it.
+  RtSubsurfaceMaterial bsdfEntry() const {
+    RtSubsurfaceMaterial entry {
+      kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex,
+      Vector3(0.f), 0.f, Vector3(0.f), 0.f, 0.f, 0.f, false };
+    entry.m_isBsdfEntry = true;
+    entry.m_bsdfWords = m_bsdfWords;
+    entry.updateCachedHash();
+    return entry;
+  }
+
+  // B's words as the GPU reads them (unit tests).
+  const std::array<uint16_t, kSurfaceMaterialGPUSize / 2>& getBsdfWords() const {
+    return m_bsdfWords;
+  }
+
   bool operator==(const RtSubsurfaceMaterial& r) const {
     return m_cachedHash == r.m_cachedHash;
   }
@@ -1907,9 +2080,17 @@ struct RtSubsurfaceMaterial {
 
   template<typename Fn>
   void forEachTextureIndex(Fn&& fn) const {
+    if (m_isBsdfEntry) {
+      return;
+    }
     fn(m_subsurfaceTransmittanceTextureIndex);
     fn(m_subsurfaceThicknessTextureIndex);
     fn(m_subsurfaceSingleScatteringAlbedoTextureIndex);
+    // The coat-weight texture its BSDF entry names (B word 1). Reported here, by the entry that owns the BSDF entry,
+    // because the scene manager retains and releases the textures of that entry only.
+    if ((m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE) != 0) {
+      fn(uint32_t(m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD]));
+    }
     m_layers.forEachTextureIndex(fn);
   }
 
@@ -1917,7 +2098,7 @@ private:
 
   void updateCachedHash() {
     static_assert(
-      sizeof(*this) == 128,
+      sizeof(*this) == 192, // 192: the BSDF entry's words and kind, hashed below only when set
       "add new member for hashing if needed: add a MEMBER into the struct + add a VALUE into the list-init"
     );
     struct HashStruct {
@@ -1957,6 +2138,13 @@ private:
       m_layers,
     };
     m_cachedHash = XXH3_64bits(&hashData, sizeof(hashData));
+    // An entry without a BSDF entry keeps its hash. An entry with one folds B's words in, so two materials share the
+    // pair only when both entries match (trackWithSuccessor). A BSDF entry hashes apart from every other entry.
+    if (m_isBsdfEntry || hasBsdfEntry()) {
+      const uint32_t kind = m_isBsdfEntry ? 2u : 1u;
+      m_cachedHash = XXH64(&kind, sizeof(kind), m_cachedHash);
+      m_cachedHash = XXH64(m_bsdfWords.data(), sizeof(m_bsdfWords), m_cachedHash);
+    }
   }
 
   // Thin Opaque Textures Index (Shared with SSS)
@@ -1984,6 +2172,10 @@ private:
   bool m_hasAlbedoTint;
   uint8_t m_transmittanceFlags;
   RtSurfaceMaterialLayers m_layers;
+  // The BSDF entry's words 0 to 31 as the GPU reads them. Word 0 is its flags, 0 when there is none.
+  std::array<uint16_t, kSurfaceMaterialGPUSize / 2> m_bsdfWords {};
+  // The entry is a BSDF entry (bsdfEntry), m_bsdfWords as it is.
+  bool m_isBsdfEntry = false;
 
   XXH64_hash_t m_cachedHash;
 };
@@ -2511,6 +2703,20 @@ struct LegacyMaterialData {
   FixedFunctionMaterial fixedFunctionMaterial;
   bool isTextureFactorBlend = false;
   bool isVertexColorBakedLighting = true;
+  // Optional normal and roughness maps a frontend read from the game's own shaders. The roughness encoding is a
+  // HostTextureEncoding, such as a gloss map read as smoothness.
+  TextureRef normalTexture;
+  TextureRef roughnessTexture;
+  uint8_t roughnessEncoding = 0;
+  // With a SmoothnessInGreen roughness map whose red channel is a specular level, how strongly bright specular
+  // levels make the surface metallic, from 0 to 1. 0 leaves the surface dielectric.
+  float specularMetalStrength = 0.f;
+  // An optional self-illumination map, whose color times emissiveIntensity is the surface's emitted radiance.
+  TextureRef emissiveTexture;
+  float emissiveIntensity = 0.f;
+
+  Vector3 shaderEmissionColor = Vector3(1.f);
+  bool hasShaderEmission = false;
 
   void setHashOverride(XXH64_hash_t hash) {
     m_cachedHash = hash;

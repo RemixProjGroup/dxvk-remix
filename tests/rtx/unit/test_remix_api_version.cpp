@@ -77,6 +77,30 @@ namespace {
     testAccepted(REMIXAPI_VERSION_MAKE(1, 0, 7), kInterfaceSize1_0, "a 1.0 client with a newer patch");
     testAccepted(REMIXAPI_VERSION_MAKE(0, 1000, 0), kInterfaceSize1_0, "a 0.1000.0 client");
     testAccepted(REMIXAPI_VERSION_MAKE(0, 1000, 1), kInterfaceSize1_0, "a 0.1000.1 client");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 1, 0), offsetof(remixapi_Interface, TakeIgnoredStructs) + sizeof(void*),
+                 "a 1.1 client gets the discovery slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 2, 0), offsetof(remixapi_Interface, CreateMeshFromBuffers) + sizeof(void*),
+                 "a 1.2 client gets the buffer mesh slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 3, 0), offsetof(remixapi_Interface, UpdateMeshFromBuffers) + sizeof(void*),
+                 "a 1.3 client gets the deforming mesh slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 4, 0), offsetof(remixapi_Interface, DestroyInstances) + sizeof(void*),
+                 "a 1.4 client gets the instance slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 5, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "a 1.5 client gets the D3D9 import slots");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 6, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "1.6 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 7, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "1.7 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 8, 0), offsetof(remixapi_Interface, ImportD3D9TextureVNext) + sizeof(void*),
+                 "1.8 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 9, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "a 1.9 client gets the distortion volume slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 10, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.10 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 11, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.11 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 12, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.12 appends no slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");

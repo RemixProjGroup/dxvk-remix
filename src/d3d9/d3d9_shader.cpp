@@ -5,12 +5,101 @@
 #include "d3d9_util.h"
 #include "../dxvk/dxvk_scoped_annotation.h"
 #include "../util/xxHash/xxhash.h"
+#include "d3d9_rtx.h"
+
+#include <algorithm>
+#include <atomic>
 
 
 namespace dxvk {
 
   D3D9CommonShader::D3D9CommonShader()
     : m_bytecodeHash(XXH3_64bits(nullptr, 0)) {}
+
+
+  const D3D9ShaderCaptureInfo& D3D9CommonShader::GetCaptureInfo() const {
+    // A null shader has no bytecode to analyze.
+    static const D3D9ShaderCaptureInfo s_empty;
+    if (m_captureInfo == nullptr || m_bytecode.empty()) {
+      return s_empty;
+    }
+    std::call_once(m_captureInfo->once, [this] {
+      D3D9ShaderCaptureInfo& info = m_captureInfo->info;
+      DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+      DxsoModule module(reader);
+      // The constant table is read while the instructions are walked.
+      module.analyze();
+      info.analysis = module.analyzeCapture();
+      info.ctab = module.ctab().m_constantData;
+      if (!m_vertexShader) {
+        return;
+      }
+
+      // The table's matrix class does not say how the code multiplies by the registers (see below), so every named
+      // matrix the code reads only one way takes its layout from the code: registers read by dot products hold rows,
+      // registers scaled component-wise hold columns. This covers matrices off the position's path too, such as a
+      // world-to-view matrix a shader applies before a separate projection.
+      const std::vector<uint8_t> reads = module.constantReadKinds();
+      std::string readOriented;
+      for (DxsoCtab::Constant& constant : info.ctab) {
+        if (!constant.isMatrix() || constant.registerIndex + constant.registerCount > reads.size()) {
+          continue;
+        }
+        uint8_t kinds = 0;
+        bool allRead = true;
+        for (uint32_t row = 0; row < constant.registerCount; ++row) {
+          kinds |= reads[constant.registerIndex + row];
+          allRead &= reads[constant.registerIndex + row] != 0;
+        }
+        if (!allRead || (kinds != 1u && kinds != 2u)) {
+          continue;
+        }
+        const bool rows = kinds == 1u;
+        if (constant.transposed != rows) {
+          constant.transposed = rows;
+          readOriented += str::format(" ", constant.name, rows ? "(dp4)" : "(mad)");
+        }
+      }
+      info.tracedCtab = info.ctab;
+      // Matrices on the position's path that the constant table leaves unnamed, as in shaders whose table was
+      // stripped, are named by their first register.
+      std::string traced;
+      for (const DxsoCtab::Constant& matrix : module.tracePositionMatrices()) {
+        // A named matrix that starts at the traced block's first register names it, also when the block runs on into the
+        // next register, as a three-register affine matrix followed by another constant read the same way does.
+        const auto namedMatrix = std::find_if(info.tracedCtab.begin(), info.tracedCtab.end(), [&](const DxsoCtab::Constant& constant) {
+          return constant.isMatrix() && constant.registerSet == matrix.registerSet && constant.registerIndex == matrix.registerIndex &&
+                 constant.registerCount <= matrix.registerCount;
+        });
+        const bool named = namedMatrix != info.tracedCtab.end();
+        const bool reoriented = named && namedMatrix->transposed != matrix.transposed;
+        traced += str::format(" ", matrix.name, matrix.transposed ? "(dp4)" : "(mad)", named ? "" : "+",
+                              reoriented ? str::format("[", namedMatrix->name, " reoriented]") : std::string());
+        if (reoriented) {
+          // The table's matrix class does not say how the code multiplies by the registers: a row-major matrix used
+          // with mul(matrix, position) is read with a dp4 per register like a column-major one used the other way.
+          // The instructions on the position's path decide, as they do for an unnamed matrix.
+          namedMatrix->transposed = matrix.transposed;
+        }
+        if (!named) {
+          info.tracedCtab.push_back(matrix);
+        }
+      }
+      static std::atomic<uint32_t> s_traceLogs { 0 };
+      if (D3D9Rtx::WorldSpaceCapture::autoDetect() && s_traceLogs.fetch_add(1) < 64) {
+        Logger::info(str::format("[ShaderTrace] ", GetName(), ": position <-", traced.empty() ? std::string(" no matrix found") : traced,
+                                 " (+ = named by register)",
+                                 readOriented.empty() ? std::string() : str::format("; layout from the code's reads:", readOriented)));
+      }
+    });
+    return m_captureInfo->info;
+  }
+
+
+  const std::vector<DxsoCtab::Constant>& D3D9CommonShader::GetCtabConstants() const {
+    const D3D9ShaderCaptureInfo& info = GetCaptureInfo();
+    return m_vertexShader && D3D9Rtx::WorldSpaceCapture::autoDetect() ? info.tracedCtab : info.ctab;
+  }
 
   D3D9CommonShader::D3D9CommonShader(
             D3D9DeviceEx*         pDevice,
@@ -81,6 +170,9 @@ namespace dxvk {
     m_meta      = pModule->meta();
     m_constants = pModule->constants();
     m_maxDefinedConst = pModule->maxDefinedConstant();
+    m_capturesNormal = pModule->capturedNormalOutput(m_capturedNormalUsage, m_capturedNormalUsageIndex);
+    m_vertexShader = ShaderStage == VK_SHADER_STAGE_VERTEX_BIT;
+    m_captureInfo = std::make_shared<LazyCaptureInfo>();
 
     m_shaders[0]->setShaderKey(Key);
 

@@ -39,9 +39,23 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // maximum value for thin film thickness in nanometers
 #define OPAQUE_SURFACE_MATERIAL_THIN_FILM_MAX_THICKNESS (1500.0f)
 
+// 1 compiles the BSDF layer code (the clear coat) into a kernel. A kernel with a `layers` twin compiles it out
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0, its //!twin line) and its twin carries it. Every other kernel carries it.
+// See docs/ShaderVariants.md, "Twins".
+#ifndef OPAQUE_MATERIAL_BSDF_LAYERS
+#define OPAQUE_MATERIAL_BSDF_LAYERS 1
+#endif
+
 // The base reflectivity at and above which the grazing reflectance stays 1 when it follows the base reflectivity.
 // The standard dielectric F0 is 0.04; 0.039 absorbs the 16-bit float rounding of the stored base reflectivity.
 #define GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE 0.039f
+// Specular occlusion estimators (OpaqueMaterialArgs::specularOcclusionMode). 0 is off.
+#define SPECULAR_OCCLUSION_ESTIMATOR_CONE 1
+#define SPECULAR_OCCLUSION_ESTIMATOR_LAGARDE 2
+// Energy-conserving opaque BSDF modes (OpaqueMaterialArgs::energyConservingBsdfMode).
+#define ENERGY_CONSERVING_BSDF_MODE_LEGACY 0
+#define ENERGY_CONSERVING_BSDF_MODE_OPT_IN 1
+#define ENERGY_CONSERVING_BSDF_MODE_ALL 2
 // bits for flags field in OpaqueSurfaceMaterial
 #define OPAQUE_SURFACE_MATERIAL_FLAG_USE_THIN_FILM_LAYER (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(0))
 #define OPAQUE_SURFACE_MATERIAL_FLAG_ALPHA_IS_THIN_FILM_THICKNESS (1 << COMMON_MATERIAL_FLAG_TYPE_OFFSET(1))
@@ -78,11 +92,26 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_HEIGHT_TEXTURE (1 << 0)
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_THIN_FILM_LAYER (1 << 1)
-// The interaction has a clear coat (OpaqueSurfaceMaterialInteraction::clearCoatWeight). The G-buffer keeps only this bit,
-// and its decode reads the coat from the surface's material. See documentation/ClearCoatMaterial.md.
-#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT (1 << 3)
+// The base reflectivity holds a material F0 that applies to light-source highlights only. Sampled reflections use at
+// most the standard dielectric F0 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY).
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR (1 << 3)
+// The material is shaded by the energy-conserving BSDF with its OpenPBR inputs (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR):
+// it opts in under ENERGY_CONSERVING_BSDF_MODE_OPT_IN, and its base diffuse roughness replaces the derived one.
+// Set only in the layers kernels (OPAQUE_MATERIAL_BSDF_LAYERS).
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR (1 << 4)
+// The interaction has BSDF layers: a clear coat (OpaqueSurfaceMaterialInteraction::coatData0 and coatData1, weight in
+// the low byte), an OpenPBR fuzz (fuzzData, weight in the low byte), an F82 metal tint or a thin-film IOR (metalTintData),
+// or several. The legacy BSDF shades the coat as dev's
+// clear coat (documentation/ClearCoatMaterial.md) and ignores the fuzz; the energy-conserving BSDF shades the OpenPBR
+// coat and fuzz (documentation/EnergyConservingBsdf.md, "Coat", "Fuzz"). The G-buffer keeps only this bit, and its
+// decode reads the layer words from the surface's material. Set only in the layers kernels.
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS (1 << 5)
 // flags overlap with type field when in gbuffer, which occupies last 2 bits.
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK 0x3F
+// With HAS_LAYERS: the coat lobe is integrated by a split PSR ray (GeometryFlags::splitPSRCoat), so this surface keeps
+// the coat's attenuation of the base but not its lobe. Set on the interaction only, outside the G-buffer bits
+// (FLAG_MASK), by Integrate Direct's read of a split pixel's secondary surface.
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_COAT_LOBE_IN_PSR (1 << 6)
 
 
 // Bits for the flags word of a surface material extension entry (SubsurfaceMaterial layout,
@@ -91,8 +120,9 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_EXTENSION_FLAG_ALBEDO_TINT (1 << 0)
 // The entry exists only for the tint or the layers below, so subsurface reads treat it as absent.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_NO_SUBSURFACE (1 << 1)
-// rtx.subsurface.transmittanceFollowsAlbedo makes the diffusion-profile transmittance texture the albedo texture.
-// TINT multiplies it by albedoTint like the albedo. SRGB means its view is sRGB, so the shader skips gammaToLinear.
+// rtx.subsurface.transmittanceFollowsAlbedo: the diffusion-profile transmittance texture, or the thin-opaque
+// single-scattering albedo texture, is the albedo texture. TINT multiplies it by albedoTint like the albedo.
+// SRGB means its view is sRGB, so the shader skips gammaToLinear.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT (1 << 2)
 #define SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB (1 << 3)
 // The entry carries a detail normal map read with the second texture coordinate set (SubsurfaceMaterial::detailNormal*).
@@ -112,6 +142,61 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_EXTENSION_FLAG_LAYER_MASK_VERTEX_THRESHOLD (1 << 12)
 #define SURFACE_MATERIAL_EXTENSION_FLAGS_SECONDARY_TEXCOORD_LAYERS \
   (SURFACE_MATERIAL_EXTENSION_FLAG_DETAIL_NORMAL | SURFACE_MATERIAL_EXTENSION_FLAG_MASKED_LAYER)
+// The entry has a BSDF entry ("entry B") at its index + 1. Bits 14 and 15 are free.
+// See documentation/SurfaceMaterialExtension.md.
+#define SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY (1 << 13)
+
+// Bits for word 0 of a BSDF entry. Bits 6 and 7 are reserved for the energy-conserving BSDF's inputs.
+// The entry carries the OpenPBR coat inputs of a coated material (documentation/EnergyConservingBsdf.md, "Coat"):
+// words 2-3 (coatData0) are the coat weight and perceptual roughness (the same two bytes as the extension entry's
+// SubsurfaceMaterial::clearCoat) and the coat colour R and G, words 4-5 (coatData1) the coat colour B, the coat IOR
+// ((ior - 1) / 2) and the coat darkening, unorm8 each; the top byte is the fuzz roughness (FUZZ). Written only where the
+// energy-conserving BSDF shades the material and an input differs from its default (white, 1.5, 0); a coat without
+// it uses those defaults.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT (1 << 0)
+#define SURFACE_MATERIAL_BSDF_ENTRY_COAT_WORD 2
+// The entry carries the OpenPBR fuzz of a material (documentation/EnergyConservingBsdf.md, "Fuzz"): words 6-7 (fuzzData)
+// are the fuzz weight and the fuzz colour R, G, B, unorm8 each, and the top byte of word 5 is the fuzz roughness. Written
+// only where the energy-conserving BSDF shades the material and the fuzz weight is above 0. Independent of the coat.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ (1 << 1)
+#define SURFACE_MATERIAL_BSDF_ENTRY_FUZZ_WORD 6
+#define SURFACE_MATERIAL_BSDF_ENTRY_FUZZ_ROUGHNESS_WORD 5
+// The coat weight per pixel (documentation/EnergyConservingBsdf.md, "Coat weight sources"), for a coated material where the
+// energy-conserving BSDF shades it: with COAT_WEIGHT_TEXTURE the weight is multiplied by a channel of a texture (word 1,
+// the texture index; word 9, the channel 0-3 for R G B A), with COAT_ROUGHNESS_RAMP by a ramp over the base perceptual
+// roughness (word 8: lower bound in the low byte, upper in the high byte, unorm8; bsdf_coat_ramp.h). Either one makes
+// the G-buffer keep the pixel's coat weight in the layer images (PrimaryLayers / SecondaryLayers).
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE (1 << 2)
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP (1 << 3)
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL \
+  (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE | SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_ROUGHNESS_RAMP)
+// The F82-tint metal Fresnel (OpenPBR specular_color on the metal part, documentation/EnergyConservingBsdf.md, "Metal
+// tint"): the metal tint R, G, B in words 10 and 11 (metalTintData, unorm8 each, linear). The pixel's metalness is not
+// stored here: the G-buffer keeps it in the layer images' third channel.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT (1 << 4)
+// An authored thin-film IOR (OpenPBR thin_film_ior) in the high byte of word 11: (ior - 1) / 2, 0 = BSDF_THIN_FILM_DEFAULT_IOR.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_THIN_FILM_IOR (1 << 5)
+#define SURFACE_MATERIAL_BSDF_ENTRY_METAL_TINT_WORD 10
+#define SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD 1
+#define SURFACE_MATERIAL_BSDF_ENTRY_RAMP_WORD 8
+#define SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_CHANNEL_WORD 9
+// Bit 8 and words 16 to 25 are reserved for the layer list of the deferred layered materials.
+// The entry carries its opaque material's dielectric F0 in words 26 to 28, as f16 linear RGB
+// (remixapi_MaterialInfoDielectricSpecularEXT).
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR (1 << 9)
+// With DIELECTRIC_SPECULAR: the F0 lights highlights from light sources only, and reflections of the surroundings use
+// at most the standard dielectric F0 (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR).
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY (1 << 10)
+#define SURFACE_MATERIAL_BSDF_ENTRY_DIELECTRIC_SPECULAR_WORD 26
+// Word 30 holds the opaque material's specular occlusion constant (low byte) and its strength (high byte), 8 bits each
+// (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable). Word 29 is reserved for its texture.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION (1 << 11)
+#define SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD 30
+// The opaque material is shaded by the energy-conserving BSDF with its OpenPBR inputs: the low byte of word 31 is its
+// base diffuse roughness (unorm8), and its specular inputs arrive as the dielectric F0 (..._FLAG_DIELECTRIC_SPECULAR).
+// Written only while rtx.opaqueMaterial.energyConservingBsdf.mode lets that BSDF shade the material.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR (1 << 12)
+#define SURFACE_MATERIAL_BSDF_ENTRY_OPEN_PBR_WORD 31
 
 // Note: Bits for flags field in TranslucentSurfaceMaterial and TranslucentSurfaceMaterialInteraction
 // If set, then the texture bound to transmittanceOrDiffuseTextureIndex is an albedo map for the diffuse layer

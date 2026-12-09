@@ -151,8 +151,11 @@ nav:
       - Materials:
           - modders/materials.md
           - Clear coat: documentation/ClearCoatMaterial.md
+          - Energy-conserving BSDF (setup): documentation/EnergyConservingBsdfGuide.md
+          - Energy-conserving BSDF (how it works): documentation/EnergyConservingBsdf.md
           - Texture transforms: documentation/TextureTransforms.md
           - Secondary texture coordinates: documentation/SecondaryTexcoordLayers.md
+          - Material data layout (API): documentation/SurfaceMaterialExtension.md
       - Lights:
           - modders/lights.md
           - Light gobos (setup): docs/LightGobos.md
@@ -164,6 +167,9 @@ nav:
           - Texture categories: modders/texture-categories.md
           - Remix Config: documentation/RemixConfig.md
           - D3D9 performance for content: docs/D3D9-Performance.md
+      - Shader games (world-space capture):
+          - Setting up a game: documentation/WorldSpaceShaderCaptureGuide.md
+          - Shader lighting tools: documentation/ShaderLightingTools.md
       - Post-processing:
           - modders/post-processing.md
           - RemixFX shader guide: documentation/RemixFx-Shader-Guide.md
@@ -183,6 +189,8 @@ nav:
       - RemixFX effects: docs/RemixFx.md
       - Post-processing stack: docs/PostProcessingStack.md
       - NTSC/VHS effect: NTSC.md
+      - World-space capture for shader games: documentation/WorldSpaceShaderCapture.md
+      - Shader lighting capture: documentation/ShaderLightingCapture.md
   - Remix API:
       - api/index.md
       - Remix Plus extensions: api/extensions.md
@@ -218,6 +226,7 @@ nav:
           - GPU printing: documentation/GpuPrint.md
           - Crash reporting: documentation/SentryCrashReporting.md
           - Bridge input neutralization: documentation/BridgeInputNeutralization.md
+          - D3D9 shader lab: documentation/ShaderLab.md
       - Upstream:
           - Upstream review log: docs/upstream-sync.md
           - DXVK D3D9 triage: docs/dxvk-upstream-d3d9-triage.md

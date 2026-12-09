@@ -28,7 +28,245 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-09
+
+### World-space capture: camera detection for split view and projection engines
+Camera auto-detection found no camera in D3D9 shader games that send a three-register world-to-view matrix and a separate projection, and that draw much of the scene with object-to-view matrices or view-space bones: it took an inverse projection for a combined camera instead, and the scene was not ray traced. Inverse projections are now rejected as cameras, named matrices take their row or column layout from how the shader's code reads them, and shaders that project view-space positions have their projection replaced with the main camera's view-to-world matrix, so their geometry lands in world space.
+- Options: none.
+- Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### World-space capture: per-object combined matrices
+Engines that draw each object with one object-view-projection constant and no view constant had their objects captured in object space, each reporting its own object-times-view matrix as a camera, so the ray traced view tilted and skewed whenever such an object was drawn first (often while turning). Those constants are now divided by the frame's camera, like traced camera registers, so every draw writes world positions and shares one camera. Shaders without a combined or view constant have their projection replaced with view-to-world and keep their object-to-view or view constants, and projections are told apart by value. Instanced draws still stay raster: capturing each instance into its own range of one mesh was tried and drew stretched, misplaced geometry in the test game, so it was taken out again.
+- Options: none.
+- Commits: the commits of branch `fix/20261209-wsc-camera-detect`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### NUMOS haze v3 (opt-in)
+NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based height fog that stands on the ground level NUMOS measures from the scene, lit every frame by the sun, the sky and the scene's lamps (with their gobos), with rolling fog that breaks into drifting wisps and gaps. `rtx.atmosphere.hazeMode` picks it: 0 Legacy (the default, unchanged look apart from the NUMOS fixes below), 1 v3, 2 a slow reference to check v3 against. Under v3 the haze owns the air in front of every pixel, so Remix's volumetrics (except the consumer cache) and the depth fog are off; indirect and PSR rays that leave the scene add the fog between their last surface and the sky. Ground Level: Auto now counts only ground the camera sees, follows the low land, and stands on water surfaces (the ground probes count translucent instances, `FrameInputs::groundSurfaceMask`). Weather presets can carry `v3.rtx.atmosphere.<key>` lines that apply only under v3. The composite runs the haze check views once per pixel; without that, `composite_sky_provider` grew past the SPIR-V id limit with this NUMOS (6.7M ids against 4,194,303) and spirv-opt rejected it.
+- Options: added `rtx.atmosphere.hazeMode` (default 0, Legacy), the `rtx.atmosphere.haze*` v3 settings (among them `hazeGroundFromCamera` default off, `hazeRollFeatureMeters` default 0 = sized from the fog's visibility, `hazeRollWispGaps` default 1, `hazeFogDiffusion` default 0.95), `fogDropletSizeMicrons`, `fogTint`, `fogMultipleScattering` (default off), `sunGroundColor` (default 0, off), `aerialPerspectiveFarCarryVisibility` (default off); `aerialPerspectiveDebugView` reaches 11.
+- Seen in Legacy too: below the horizon the sky continues the horizon color instead of a dark ground, and Ground Level: Auto measures differently (see above).
+- Debug views: 930-937 (haze in-scatter, transmittance, reference error, haze only, sky gate, far envelope, far profile, far identity).
+- API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
+- Commits: the NUMOS bump and the haze v3 commits of this change.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+### Remix API 1.12: OpenPBR material parameters
+A host can now opt a material in to the energy-conserving BSDF and give it the OpenPBR inputs through the API, as USD materials can with the `AperturePBR_Opacity` inputs: `remixapi_MaterialInfoOpenPbrEXT` (flat struct, `0x4E56100A`, revision 1) carries the opt-in flag, the diffuse roughness, the specular weight, colour (which also tints metals at grazing angles, the F82 tint) and IOR, the coat's colour, IOR, darkening, weight texture and roughness ramp, the fuzz, and the thin-film IOR. The coat weight and roughness stay in `remixapi_MaterialInfoOpaqueClearCoatEXT`, which is unchanged. Field groups are read only with their flag, so a zero-initialised struct with the opt-in flag is a plain opt-in. Nothing existing changes: no struct, field, slot or sType is changed or removed, and a 1.11 caller gets the same behaviour. `0x4E561005` stays reserved for the deferred layered materials.
+- API: `remixapi_MaterialInfoOpenPbrEXT` (`0x4E56100A`, revision 1), version 1.12.0. No interface slot. The bridge forwards it as a flat struct.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md) ("OpenPBR material parameters (1.12)"), [RemixApi-Migration.md](RemixApi-Migration.md), [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Energy-conserving BSDF: split coat PSR
+Coated pixels where only one specular lobe is a mirror (a mirror coat over a rough or diffuse base, or a rough coat over a base mirror) can take reflection PSR: the mirror lobe leaves as a PSR ray whose surface is the primary surface, and the first hit with its other lobes stays as a secondary surface, one of the two integrated per frame. Wet surfaces, lacquer over wood and clear coat over rough paint get the mirror quality of PSR instead of none, and the energy matches PSR off. Pixels whose mirror lobe carries less than a quarter of the light are not split. The code is in the `layers` kernels only, so the default kernels are unchanged; the option costs one 8-byte-per-pixel image while it is on.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` (default off; preset-independent, since it changes what a material looks like rather than trading quality for speed).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md) ("Split coat PSR")
+
+### Energy-conserving BSDF: thin-walled diffuse transmission for leaves
+Thin-opaque materials (`remixapi_MaterialInfoOpaqueSubsurfaceEXT` with no diffusion profile) at a measurement distance of 0.05 or less now get OpenPBR's thin-walled diffuse transmission wherever the energy-conserving BSDF shades them: the base diffuse energy is split between reflection and transmission by a share, light sampling and indirect rays see the same lobe, the transmission is scaled by what the specular lobe leaves and passes the coat and the fuzz on both faces, and such surfaces cast cutout shadows. Before, the two estimators disagreed (indirect rays halved the reflection and transmitted the albedo, light sampling saw the full reflection and almost no transmission), so sun through a leaf was nearly absent. The single-scattering albedo is the transmission colour and is multiplied by its texture; when that texture is the albedo texture it is read like the albedo (`rtx.subsurface.transmittanceFollowsAlbedo`). Outside Legacy, the first thin-opaque material selects the `layers` kernels. Legacy shading and the Hanrahan model above 0.05 are unchanged. New furnace debug view 924 checks the energy; `scripts/verify_thin_transmission.py` checks the formulas on the CPU.
+- Options: none added; `rtx.subsurface.transmittanceFollowsAlbedo` also covers the thin-opaque single-scattering albedo texture under the energy-conserving BSDF.
+- Commits: the commit that adds this entry.
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md) ("Thin-walled transmission"), [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md) ("Furnace debug view")
+
+### Energy-conserving BSDF: F82-tint metal Fresnel and authored thin-film IOR
+Metals shaded by the energy-conserving BSDF now take OpenPBR's `specular_color` as the tint of their Fresnel (Hoffman's F82-tint model), so gold, copper and brass get their coloured grazing reflection, with the energy compensation, lobe probabilities, light weights, reflection PSR and the denoiser guide following the tinted Fresnel. It is opt-in per material, like the coat and the fuzz: a material with a non-white `specular_color` that can have a metal texel gets it; there is no global switch. A white tint is Schlick's Fresnel exactly. The new USD input `thin_film_ior` (default 1.5, hashed only when set) sets the OpenPBR thin film's IOR. The per-pixel metalness travels in the third channel of the layer images, which grow from RG8 to RGBA8 and are allocated once a metal-tinted material or a per-pixel coat weight exists. Kernels without the layer code are unchanged. Debug view 923 (BSDF Furnace, metal tint) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), "Metal tint (F82)", "Thin film"
+
+### Energy-conserving BSDF: OpenPBR thin film, and its energy fix
+Where the energy-conserving BSDF shades a thin-film material, the film is now an Airy sum integrated over the spectrum as Belcour and Barla do (the CIE matching functions' Gaussian fits in linear sRGB; IOR 1.5 or the authored `thin_film_ior`, base IOR per channel from F0, the coat as the medium above it, with the light refracted by the coat) instead of the legacy film, and the energy terms use the film's reflectance: before, they used the Schlick F0 while the lobe used the film, so a white dielectric with a film reflected more than 1. Legacy mode and non-OpenPBR materials in Opt-in keep the legacy film. The film is in the `layers` kernels only; a thin-film material selects them outside Legacy, so the default kernels stay identical. Debug view 922 (BSDF Furnace, thin film) checks the energy.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Energy-conserving BSDF: OpenPBR fuzz
+Where the energy-conserving BSDF shades a material, it can now have OpenPBR's fuzz: a sheen layer of fibres over the coat and the base, for cloth, velvet and dust (Zeltner, Burley and Chiang 2022, with MaterialX's fits). Everything under the fuzz gets what it lets through, so a white fuzz over a white base still reflects 1. It is opt-in per material, like the coat; there is no global switch. Materials without a fuzz keep their keys, and the default kernels do not change.
+- USD inputs `fuzz_weight`, `fuzz_color`, `fuzz_roughness` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. Under "All opaque materials" a fuzz alone makes a material OpenPBR.
+- The fuzz goes to the diffuse signal. The `layers` twin of demodulation writes a diffuse albedo guide that includes the fuzz back to the albedo image (composite and DLSS-RR read it), and the specular albedo guide includes the fuzz's transmission.
+- Debug views 919 and 920 (furnace with a fuzz, and with coat and fuzz) and 921 (the primary albedo guide after demodulation).
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#fuzz), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
+### Energy-conserving BSDF: OpenPBR coat
+Where the energy-conserving BSDF shades a material with a clear coat, the coat is now OpenPBR's coat: a lobe of its own layered by albedo scaling, which tints, roughens, darkens and rescales the base under it and takes part in light selection, NEE caching and reflection PSR. The legacy BSDF keeps the existing clear coat. Materials without a coat keep their keys, and the default kernels do not change.
+- USD inputs `clear_coat_color`, `clear_coat_ior`, `clear_coat_darkening` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. `clear_coat_weight` and `clear_coat_roughness` (from #62) drive both coats.
+- Debug view 918, the coat's furnace test.
+- The PSR prepare pass now has a `layers` twin.
+- More `layers` twins for kernels the default settings bind and that shade or weigh materials: the SHaRC miss kernels, the slim decal prepare kernels, ReSTIR GI temporal and spatial reuse, the light BVH selection, the NEE cache update and the RTXDI gradients. Without them these kernels carried the coat code in every scene; their bases are now 0 to 4 percent smaller than before the coat. See [ShaderVariants.md](ShaderVariants.md#twins-one-variant-axis-for-a-scene-feature).
+- Coat weight sources, under the energy-conserving BSDF only: USD inputs `clear_coat_weight_texture` with `clear_coat_weight_texture_channel` (a texture channel multiplies the coat weight) and `clear_coat_roughness_ramp_min` / `_max` (the coat fades out over a range of base roughness); hashed only when set, declared in the MDL. The G-buffer keeps the per-pixel coat weight in two RG8 layer images, allocated only once a material uses these inputs. See [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat-weight-sources).
+- The specular albedo guide of demodulation includes the OpenPBR coat (`base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat`), so a mirror coat is not divided by the base's small specular albedo. Demodulation gets a `layers` twin for it; the base kernel is unchanged.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat), [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
+
 ## 2026-12-08
+
+### Fix: crash in D3D9 games after switching away from the game
+A draw that sampled a texture used as a render target crashed the renderer when that texture had no image, as while the device is lost after the game loses focus. Such textures are now skipped when checking for ray traced render targets.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Path Tracing: Performance next to the upscaler settings
+In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
+- Options: none.
+- Commits: the commit that adds this entry.
+### Energy-conserving BSDF: per-material opt-in and OpenPBR base inputs
+A material can now opt in to the energy-conserving BSDF and carry OpenPBR inputs: with the new mode "Opt-in materials only" it is shaded by the new BSDF while its neighbours stay legacy. Its `specular_weight`, `specular_color` and `specular_ior` become its dielectric F0 and `base_diffuse_roughness` its EON diffuse roughness, only where the new BSDF shades it; the legacy BSDF ignores them, and materials without them keep their keys and look. The opt-in code is in the `layers` kernels, so scenes without such materials run the kernels they ran before.
+- USD inputs `bsdf_model`, `specular_weight`, `specular_color`, `specular_ior`, `base_diffuse_roughness` on `AperturePBR_Opacity` (also declared in its MDL); other runtimes ignore them. The Remix API struct follows in a later change.
+- Options: `rtx.opaqueMaterial.energyConservingBsdf.mode` 1 (Opt-in materials only). Changing the mode now rebuilds the materials and re-translates every draw, so instances the Remix API retains pick it up.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
+### Energy-conserving opaque BSDF
+The legacy opaque BSDF loses the light that scatters more than once between microfacets (a white rough metal keeps 31 to 64 percent) and its diffuse lobe ignores the material's real F0, so a white non-metal can reflect more light than it receives. A new mode compensates the specular lobe for multiple scattering (Turquin 2019) and couples an energy-preserving Oren-Nayar diffuse (EON, the base diffuse of OpenPBR 1.1) to the specular energy, from a 32 x 32 table baked into the shaders, so a white material reflects exactly 1. It uses the same material data and needs no new binding. Legacy, the default, renders as before.
+- Options: added `rtx.opaqueMaterial.energyConservingBsdf.mode` (0: Legacy, the default; 2: all opaque materials; 1 is kept for a per-material opt-in) and `rtx.opaqueMaterial.energyConservingBsdf.diffuseRoughnessScale` (0, Lambert).
+- Debug view 917 (BSDF furnace) measures the BSDF in the engine. It has a kernel of its own, `integrate_direct_furnace_rayquery`, so the other kernels carry no furnace code.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Shader twins; the clear coat moves behind the `layers` twins
+A `//!twin` line in a shader file builds each named variant twice: the variant itself with a feature compiled out, and `<name>_layers` with it in. `ShaderManager::setTwinSuffix` swaps every lookup of a base name to its twin, so no call site changes. The first user is the clear coat (`remixapi_MaterialInfoOpaqueClearCoatEXT`): its code now sits behind `OPAQUE_MATERIAL_BSDF_LAYERS` in the kernels the default settings bind, and the `layers` twins are bound from the first frame on which a material with a clear coat exists (sticky). Scenes without a clear coat run kernels without its code; scenes with one render as before.
+- Kernels: 582 to 673 (91 twins). Each twin's SPIR-V is byte-identical to the kernel of the same name before this change, and so is every kernel without a twin (491). The 91 base kernels lose the coat code (1.9 percent less SPIR-V).
+- Build: d3d9.dll 270.0 MB to 326.7 MB; cold shader compile (12 jobs, shader cache off) 218 s to 248 s (+14 percent).
+- The first frame with a coated material compiles the twins it binds, as for any variant seen for the first time.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md), "Twins"; [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
+
+### D3D9 shader lab
+`tools/shader_lab` is a standalone SM3 test program, a procedural fir tree with lights, ornaments and alpha-cutout or dense needles, drawn only with anonymous compiled shaders and no fixed-function transforms, so automatic shader capture can be tested without a game. It has live camera and material variants, shader reload, raster and ray traced switching, deterministic effect stepping and saved reproductions. The `test_shader_math` unit test compiles its shaders with the D3D compiler, so it runs on Windows.
+- Options: none. The tool is not part of the runtime.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLab.md](../documentation/ShaderLab.md)
+
+### World-space capture for D3D9 shader games
+D3D9 games that keep their transforms in vertex shader constants can be path traced without forcing fixed function. Each draw is replayed with its camera constants replaced, so the game's own vertex shader writes world-space positions and nothing is un-projected. With auto-detection the camera constants are found from the shaders' constant tables, traced position registers and cross-shader value consensus, including combined, object-to-view and packed affine matrices.
+- Draws whose inputs equal the last frame's skip their capture and keep their scene geometry, and only the replay writes the captured vertices.
+- Scene-sized offscreen targets receive the ray traced image when the game draws its scene there, light prepass buffers are skipped, and repeated, blended, albedo-less and screen passes can stay raster.
+- Shadow-map draws keep the ray traced objects they cast, so walls behind the camera keep blocking sunlight.
+- `rtx.worldSpaceCapture.enable` is read when the game starts, because the capture's code is compiled into the game's vertex shaders. Turned on in the menu, it logs once and takes effect at the next start. While it is off, no capture code is compiled into the shaders, no shader is analyzed, buffers refilled in place are not reclassified, and no draw is replayed.
+- Devices created with software or mixed vertex processing are not captured, with one log line, since their vertex constants live in buffers the replay cannot patch.
+- With `autoDetect` on, the camera constants it finds stay in memory for the session. With `saveDiscoveredBindings` also on, they and view-model handling (when a second coincident camera is found) are written to `rtx.conf`, which saves the whole `rtx.conf` layer.
+- Known limits: alpha-tested cards are not fully translated, engines that subtract the camera position before the vertex shader give camera-relative positions, pixel shader translation covers recognized products only, and instanced draws stay raster.
+- Options: added `rtx.worldSpaceCapture.enable`, `autoDetect`, `saveDiscoveredBindings`, `cameraConstants`, `substituteConstants`, `sharedCameraConstants`, `ignoredConstants`, `unprojectConstants`, `objectToViewConstants`, `objectToWorldConstant`, `boolGatedConstants`, `cameraResiduals`, `worldToViewConstant`, `viewToProjectionConstant`, `worldToProjectionConstant`, `singleCamera`, `offscreenScene`, `skipUnplannedDraws`, `skipRepeatPasses`, `skipAlbedoLessDraws`, `rasterizeBlendedEffects`, `shadowPassKeepsObjects` and `logChangingConstants`, all off or empty by default. Preset-independent: they decide which draws are ray traced and how they are placed, not quality.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCaptureGuide.md](../documentation/WorldSpaceShaderCaptureGuide.md) (how to use), [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md) (how it works)
+
+### Materials from D3D9 pixel shaders
+World-space captured draws take their base color, normal, gloss and emissive textures from the roles their pixel shader gives each sampler, found by data-flow analysis of the shader's instructions, and recognize simple texture, tint and vertex-color products, so shader games get textured materials instead of the fixed-function stage state they never set. Specular maps with gloss in alpha are repacked once per texture into the spec/gloss layout by a compute pass, and texture categories can be assigned automatically from the shader.
+- Options: added `rtx.worldSpaceCapture.albedoSamplers`, `materialColorConstants`, `normalSamplers`, `normalOutput`, `smoothNormals`, `normalMapLayout`, `emissiveSamplers`, `emissiveIntensity` (1), `glossSamplers`, `glossInAlpha`, `specularMetalStrength` (0), `captureVertexColor`, `recoverLitMaterials`, `autoCategories` and `autoTagTextures`, off or empty by default. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### Lights from D3D9 shaders and baked vertex colors
+Point lights that a vertex or pixel shader computes from uniform light positions, colors and falloff are recovered as Remix lights after their coordinates are checked against the captured world positions. Deferred light volumes can replace the game's lighting passes, a tagged pixel shader's output can become emission, and warm baked vertex lighting can place point lights where the game only baked its torches and lamps.
+- Options: added `rtx.shaderLights.enable`, `vertexShaderLights`, `pixelShaderLights`, `replacePasses`, `passSamplers`, `volumeTransformConstant`, `volumeTransformColumns`, `directionConstant`, `viewSpace`, `positionConstant`, `colorConstant`, `falloffConstant`, `intensityScale` (1); `rtx.shaderEmission.enable`, `shaders`, `intensityScale` (1); `rtx.vertexColorLights.enable`, `threshold`, `minWarmth`, `cellSize`, `minVertices`, `range`, `intensity`, `worldMatrixRegister`, `colorScaleConstant`. Every feature is off or empty by default, and its tuning values do nothing until it is on. Preset-independent.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderLightingCapture.md](../documentation/ShaderLightingCapture.md), [ShaderLightingTools.md](../documentation/ShaderLightingTools.md)
+
+### Glow textures for light sources without emissive maps
+D3D9 draws whose color texture is tagged as a glow texture emit that texture's color where its brightest channel is above a threshold, so torches, lava and lamps light the scene while their dark parts stay unlit. A compute pass bakes each tagged texture's masked copy once, optionally normalized by its brightest part, shaped by a curve and weighted toward warm colors.
+- Options: added `rtx.glowTextures` (empty, "Glow Texture" in the texture tagging menu), `rtx.glow.threshold` (0.6), `softness` (0.15), `intensity` (1), `normalize` (off), `exponent` (0, off) and `warmth` (0, off). They do nothing until a texture is tagged. Preset-independent.
+- Commits: the commit that adds this entry.
+
+### Fix: crashes at fullscreen start, window close, query polling and failed swap chain recreation
+- **Window hook.** The hook checked whether its swap chain was alive with an AddRef and Release pair, which destroyed a swap chain that held no reference yet, so a game starting fullscreen crashed when the display mode change in the swap chain's constructor sent its first messages. The hook now reads the reference count without changing it, and a swap chain that presented to more than one window unhooks all of them when it is destroyed.
+- **Query polling.** Polling a query with `D3DGETDATA_FLUSH` takes the device lock before it considers a flush, so a game that polls its queries from another thread no longer reads the command chunk while the render thread swaps it out. A query of a device without a command chunk, such as a shut-down device, reports that its data is not ready.
+- **Swap chain recreation.** A swap chain that could not be recreated, as when an overlay such as the Xbox Game Bar holds the game's window, no longer crashes the game with a division by zero at the next present. The presenter clears the failed handle and tries again at the next present.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: bridge DirectInput reads, window procedure lock and output folders
+Buffered DirectInput reads honor the element size the game passes (games using the smaller DirectX 3 structure were read past their buffer) and bounds-check keyboard offsets, and the window procedure no longer takes its map lock twice on one thread.
+- Behavior change: the default log, capture and mod folders resolve against the game executable's directory, not the working directory at the time the bridge loaded, and the client hands them to the renderer through `DXVK_LOG_PATH`, `DXVK_CAPTURE_PATH` and `DEFAULT_MODS_DIR`. A game that changes its working directory before creating its device no longer gets Remix folders inside its asset directory. A game whose `rtx-remix` folder sat in a working directory other than the executable's needs it moved, or one of these variables set. The variables are set in the game's process, so programs the game starts inherit them.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Specular occlusion (Remix API 1.11)
+A path tracer traces the mesh and cannot see the relief a normal map stands for, so rough ground such as wood chips or packed dirt kept reflecting the sky at shallow angles where that relief would block most of it. A host can now give an opaque material an occlusion value with `remixapi_MaterialInfoSpecularOcclusionEXT` (or the USD inputs `specular_occlusion_constant` and `specular_occlusion_strength`), and the runtime multiplies the material's F0 by a cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016) that grows toward grazing angles and on smoother surfaces; the grazing reflectance follows. Every path sees the same reflectance, so RTXDI, ReSTIR GI and the denoiser guides need no change. The occluded energy is lost. Lagarde and de Rousiers 2014 is selectable as a second estimator. Materials without an occlusion value, and the option off, render as before, and changing the option at runtime re-translates every draw, so retained API instances pick it up.
+- API: `remixapi_MaterialInfoSpecularOcclusionEXT` (`0x4E561009`, revision 1). No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.specularOcclusion.enable` (default off; while on it forces `rtx.opaqueMaterial.grazingFollowsBaseReflectivity` on, which the menu shows), `rtx.specularOcclusion.strength` (1) and `rtx.specularOcclusion.estimator` (0: cone-cone, 1: Lagarde), under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Specular occlusion (1.11)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Per-material dielectric specular (Remix API 1.10)
+Every non-metal reflected a fixed 4% at normal incidence, while spec/gloss content authors a specular strength and colour per material: strongly painted tiles came out matte, and hair cards with almost no specular took a grey sheen on every layer. A host can now give a material its own dielectric F0 with `remixapi_MaterialInfoDielectricSpecularEXT`, scaled per texel by the specular level of a spec/gloss map. With `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY` (revision 2) the F0 drives light-source highlights only, and sampled reflections use at most the standard 0.04, for content that draws highlights but no reflections on a material; sampled reflections that ReSTIR GI reuses are evaluated with the full F0. Materials without the struct are unchanged, and their material keys stay the same. The F0 lives in a second extension entry per material (the BSDF entry, `documentation/SurfaceMaterialExtension.md`), so a material with it uses 64 more bytes of GPU material data and one more 16-byte load at material creation; materials without it read nothing more. The clear coat's G-buffer flag moves from bit 3 to bit 5 of the material flags to make room for the highlights-only flag; coated materials render as before.
+- API: `remixapi_MaterialInfoDielectricSpecularEXT` (`0x4E561008`, revision 2), `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`. No interface slot. The bridge forwards it as a flat struct.
+- Options: added `rtx.hostImport.enableMaterialDielectricSpecular` and `rtx.hostImport.enableDielectricSpecularDirectOnly` (both default off), checkboxes under Host Integration (API). Preset-independent: they change the look, not the cost.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Dielectric specular (1.10)"; [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md); [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Distortion volumes for RemixFX (Remix API 1.9)
+A host can describe screen distortion (a game's refraction and heat-haze shells, which only bend the view behind them and are solid spheres when path traced) as spheres with the new `SetDistortionVolumes`. The runtime hands them to RemixFX effects at binding 17 with their count in the frame data, and each effect decides how they bend the view; nothing is traced.
+- API: `remixapi_DistortionVolume`, `REMIXAPI_MAX_DISTORTION_VOLUMES` (64), `SetDistortionVolumes` appended to `remixapi_Interface` (written for callers of 1.9 or later; not through the bridge).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Distortion volumes"; [RemixFx.md](RemixFx.md#distortion-volumes); [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### Light gobos on API lights (Remix API 1.8)
+A host can now give an API sphere light a gobo by chaining the new flat struct `remixapi_LightInfoGoboEXT` (`0x4E561007`), which names an API-uploaded texture by its hash, as USD lights do with their `inputs:shaping:gobo:*` attributes. Game lights that carry a gobo texture can project it without a USD mod. `QueryStructSupport` reports it on `CreateLight` and `UpdateLightDefinition`; the 32-bit bridge does not forward it yet. `rtx.apiRecord` records it.
+- API: `remixapi_LightInfoGoboEXT`, `REMIXAPI_LIGHT_GOBO_WRAP_*`. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light gobos (1.8)"; [LightGobos.md](../documentation/LightGobos.md), "Data flow"; [RemixApi-Migration.md](RemixApi-Migration.md).
+
+### Light replacements for API lights; asset keys fall back to the default key
+`light_<key>` prims in mods now replace, tune or turn off lights that a plugin creates through the Remix API, as they already did for D3D9 game lights; API lights never got a replacement lookup, so modders could not touch the lights of API hosts. The key is the light's hash, or the host's `remixapi_AssetKeyEXT` key and aliases when it chains one on `remixapi_LightInfo`; unauthored values come from the API light, every update is merged again, a hot reload updates live lights, and the gobo textures of replacement lights resolve. Keyed meshes and materials now also fall back to their default key (mesh hash, material content hash) after the key and aliases miss, the same order as lights, so existing `mesh_`/`mat_` replacements keep matching when a host starts sending `remixapi_AssetKeyEXT`. Part of API 1.7: `QueryStructSupport` reports `remixapi_AssetKeyEXT` on `CreateLight` and `UpdateLightDefinition`; the bridge does not forward it on lights.
+- Options: none. The existing "Enable Enhanced Lights" (`rtx.enableReplacementLights`) also covers API lights. It applies mod content and costs nothing without mods.
+- Logs: one `[LightReplacement]` line per matched light, and `apiLightsReplacedPerFrame` in `[PerfCpu]`.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), "Light replacements"; [RemixApiChangelog.md](../documentation/RemixApiChangelog.md).
+
+### Remix API 1.7: engine palette lookups, palette bands, brightest-channel alpha and named made albedos
+Plugins that still converted textures on the CPU because the 1.6 material description did not match the engine can now move them to the GPU. `remixapi_MaterialInfoMappingAlbedoEXT` describes a shader's palette lookup (u from one channel, linearized, raised to a gamma, looked up in linear space and shaded by the gray value), makes a palette albedo as up to 64 bands of palette rows stacked along V (so a host can give each particle its own row through its V coordinate), and registers the made albedo under the hash the plugin's converted texture had, so texture lists, replacements and captures keep matching. `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` takes the opacity from the brightest channel, for masks whose background is black in every channel. Materials that give the same made hash share one texture. 1.6 mappings make the same textures under the same keys. A made albedo is an RGBA8 copy, so these cases save the plugin's decode, not memory. Layered materials, planned for 1.7, are deferred to a later version; their sType `0x4E561005` is reserved for them and not read yet.
+- API: `remixapi_MaterialInfoMappingAlbedoEXT` (`0x4E561006`, revision 2 with `paletteBands`, `paletteRowEnd`), `REMIXAPI_MAX_PALETTE_BANDS`, `REMIXAPI_PALETTE_INPUT_*`, `REMIXAPI_PALETTE_FLAG_*`; mapping revision 2. No interface slot.
+- Options: none.
+- Commits: the commit that adds this entry, with the `--material-mapping` cubes 3 and 4.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.6, 7.7), [RemixApi.md](RemixApi.md), [RemixApi-Migration.md](RemixApi-Migration.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Remix API 1.6: material descriptions, instance tints and compressed textures as is
+Plugins can describe their materials instead of converting their textures: `remixapi_MaterialInfoMappingEXT` says which channel of which texture feeds each input of an opaque material, with a scale and bias, where the opacity comes from (albedo alpha or luminance, an alpha texture, or none), how the vertex color applies, an albedo tint, floor and palette. Slots the material reads as they are use the texture itself, BC included; the others are made once, when the material is created, by a GPU pass that samples the sources as they are, so nothing is decoded on the CPU and the shared material code of the path tracer is unchanged. `remixapi_InstanceTintEXT` and `REMIXAPI_INSTANCE_UPDATE_TINT` tint an instance through its texture factor, so one material serves every tint. BC1 to BC7 in every variant upload as they are through `TextureInfoHostImportEXT::vkFormat`, which `QueryFormatSupport` reports with `REMIXAPI_FORMAT_USE_TEXTURE`, and the bridge carries the new structs and the texture's `VkFormat` for 1.6 clients. The minor version moves to 1.6 without a new slot.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 7.1 to 7.3 and 7.5, Phase 5a), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Remix API 1.5: D3D9 buffers and textures
+Plugins on the D3D9 path can hand the runtime the buffers and textures they created on the game's device instead of copying their contents. `ImportD3D9Buffer` names a vertex or index buffer for the buffer meshes; the mesh calls copy its ranges in the device's command stream order, and MANAGED and SYSTEMMEM buffers upload their dirty range first, as a draw does. `ImportD3D9TextureVNext` copies a D3D9 texture on the GPU into an API texture, under the plugin's hash or, with `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH`, under the hash the D3D9 path gives the image, so replacements and `rtx.conf` texture lists made for the game's own draws name it. The texture import is written fresh, since the game-port line it was to be ported from is not on this branch. `UpdateLight` and runtime-derived D3D9 geometry keys, also planned for this phase, are not part of it (design section 4.11).
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4.11, Phase 4), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### The v-next calls through the bridge
+32-bit plugins get the v-next API: for clients that pass version 1.5 or later, the bridge carries `CreateBufferFromData`, `ReleaseBuffer`, `CreateMeshFromBuffers`, `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers`, `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances`, `ImportD3D9Buffer` and `ImportD3D9TextureVNext`. The game's own buffers and textures cross as bridge object ids, so their bytes never cross again; `CreateBufferFromData` sends its bytes once through the data channel, and `BufferWritten` copies a host buffer's range into the shared heap on the calling thread. All calls are asynchronous, apart from a texture import that asks for the runtime's hash. Flat extension structs are forwarded as bytes on the v-next calls, and bone palettes and material overrides on instances. `QueryFormatSupport` answers from a format table shared with the runtime, which now checks its decode against it. Clients before 1.5 keep their null slots and wire format.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 6.3 and 6.6, Phase 4), [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.4: scene conventions, instances by id and instance streams
+Plugins can name their instances with their own ids and the engine's object identity, change parts of them in place, declare their conventions once and place many copies from one buffer. `DescribeInstances` creates or replaces retained scene entries by id; with `remixapi_ObjectIdentityEXT`, a new generation of an engine object starts a new instance without history unless it sets `INHERIT_HISTORY`. `UpdateInstances` moves and hides instances in place and rebuilds them from a kept description for material, texture transform, category and stream changes, which keeps their history. `SetSceneConventions` declares the matrix layout, front face, texture origin and, optionally, the world's axes and units; it applies only to content made through the v-next calls, so old-path content, captures and mods keep their meaning. `remixapi_InstanceStreamEXT` reads per-copy placements (matrices or position, rotation and scale) from a host-readable buffer into the existing GPU instancing path. Buffer meshes also get an asset key from their asset name. The `[SceneRetained]` line now counts the instances made and rebuilt in place, which the new testhost cases compare. The slots stay null through the bridge, and the calls are not recorded yet.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.6, 4.7, 4.10 and 5, Phase 3), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [frontend-conformance.md](frontend-conformance.md)
+
+### Bridge: QueryFormatSupport and light struct discovery
+The bridge client fills the 1.2 `QueryFormatSupport` slot, which answers 0 for every format of a known use because the bridge carries no `CreateMeshFromBuffers`, and `QueryStructSupport` reports the light structs on `UpdateLightDefinition`, which the bridge forwards as it does `CreateLight`. The bridge round-trip test now always covers a skinned surface.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.3: deforming and skinned meshes from buffers
+Buffer meshes can now change and be skinned without leaving the engine's formats: `UpdateMeshFromBuffers` reads a vertex range again from the buffers a mesh was made from (`REMIXAPI_MESH_FLAG_UPDATABLE`), and `REMIXAPI_MESH_FLAG_DEFORMING` has the runtime read it once in each frame that draws it. Both decode on the GPU and refit through the RefreshGeometryEXT path, so instances keep their history and their previous positions. Sources are host memory the plugin keeps writing (`CreateHostBuffer` and `BufferWritten`, which copies the range on the calling thread) and DYNAMIC D3D11 buffers (`REMIXAPI_BUFFER_FLAG_HOST_WRITES`). Blend weights (float, half, UNORM, with the implied-last-weight flag) and blend indices (8-, 16- and 32-bit integers, D3DCOLOR order) are decoded by a new skin mode of the interleave pass into what GPU skinning already reads, and `remixapi_InstanceInfoBonePaletteEXT` takes the bones in the engine's matrix layout and stride. The slots stay null and the palette is dropped through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (sections 4.4, 4.5 and 4.9, Phase 2), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
+### Remix API 1.2: meshes from buffers
+Plugins can make a mesh from their own vertex and index buffers plus a layout description, instead of converting every vertex to `remixapi_HardcodedVertex` on the CPU. `CreateMeshFromBuffers` copies the ranges the submeshes read on the command stream and decodes them on the GPU (half-float, UNORM/SNORM and packed formats, scale and bias, BGRA swizzle, 16- and 32-bit indices, submesh ranges of shared buffers), and returns an ordinary mesh handle. Buffers come from host memory (`CreateBufferFromData`) or from a registered D3D11 device (`ImportD3D11Buffer`); `QueryFormatSupport` reports the decodable formats. The interleave pass gained an exact-decode branch for this; the D3D9 decode is unchanged. Three new `[SceneInput]` reasons: `bufferRange`, `unknownBuffer` and `format`. The slots stay null through the bridge.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [api-vnext-design.md](api-vnext-design.md) (section 4, Phase 1), [RemixApi.md](RemixApi.md), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md), [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
+### Remix API 1.1: struct discovery
+The first step of the v-next API ("describe, don't convert", `docs/api-vnext-design.md`). Two interface slots, handed only to callers that pass 1.1, tell a plugin which chained structs each function reads (`QueryStructSupport`) and which ones were skipped (`TakeIgnoredStructs`), in the runtime and through the bridge. A new inline loader retries with `REMIXAPI_VERSION_BASELINE` on 1.0 runtimes, so a 1.1 plugin still loads there with the new slots null. The 1.0 extensions (texture transform, sprite sheet, detail layers, clear coat, second texture coordinates, decal order) are listed as read.
+- Tests: `test_remix_api_discovery` (new), `test_remix_api_version` (1.1 interface size).
+- Docs: [RemixApi.md](RemixApi.md), [api-vnext-design.md](api-vnext-design.md)
 
 ### Docs: website and wiki
 A documentation website built from the repository with MkDocs Material: wiki pages for players, modders and developers, with the existing documents in `documentation/` and `docs/` under their repository paths. Features on `dev` that are not in a release are marked as such. The Pages workflow builds with `--strict`, deploys versioned docs with mike (dev docs from `dev`), and publishes only when the repository variable `PAGES_PUBLISH` is true.

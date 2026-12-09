@@ -41,6 +41,7 @@ namespace dxvk {
         camera.objectToWorld = transforms.objectToWorld;
         camera.objectToView = transforms.objectToView;
         camera.maxZ = state.maxZ;
+        camera.mainFovHint = state.shaderMainFov;
         camera.sky = state.testCategoryFlags(InstanceCategories::Sky);
         camera.drawingToRaytracedRenderTarget = state.isDrawingToRaytracedRenderTarget;
         camera.skinned = state.vertexBlend;

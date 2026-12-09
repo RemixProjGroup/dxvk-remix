@@ -126,6 +126,12 @@
 #define INTEGRATE_DIRECT_BINDING_SECONDARY_POSITION_ERROR_INPUT            (INTEGRATE_DIRECT_BINDING_ALIASED_DATA_2 + 0)
 #define INTEGRATE_DIRECT_BINDING_INDIRECT_FIRST_SAMPLED_LOBE_DATA_OUTPUT   (INTEGRATE_DIRECT_BINDING_ALIASED_DATA_2 + 1)
 
+// The layer images (RG8: the pixel's coat weight and perceptual roughness), read by the kernels with the BSDF layer code.
+#define INTEGRATE_DIRECT_BINDING_PRIMARY_LAYERS_INPUT                   160
+#define INTEGRATE_DIRECT_BINDING_SECONDARY_LAYERS_INPUT                 161
+// The secondary surface of a split coat PSR pixel: its material data 0 and surface index.
+#define INTEGRATE_DIRECT_BINDING_SECONDARY_LAYER_SURFACE_INPUT          162
+
 #define INTEGRATE_DIRECT_MIN_BINDING                           INTEGRATE_DIRECT_BINDING_SKYPROBE
 
 #if INTEGRATE_DIRECT_MIN_BINDING <= COMMON_MAX_BINDING

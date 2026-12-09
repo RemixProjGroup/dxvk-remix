@@ -91,7 +91,12 @@ namespace dxvk {
       std::unique_ptr<numos::Settings> values;  // only the keys in `set` mean anything
       std::vector<bool> set;             // indexed like numos::settingInfos()
       std::vector<bool> relative;        // indexed like `set`: the value multiplies the user's setting
-      bool dirty = false;                // edited since the last load or save
+      // Lines written `v3.<key> = <value>`: applied over the preset only while rtx.atmosphere.hazeMode is not
+      // Legacy, so a preset can move its fog to the v3 haze (cloud layer 2 off, height or rolling fog on)
+      // without changing the legacy look.
+      std::unique_ptr<numos::Settings> v3Values;  // only the keys in `v3Set` mean anything
+      std::vector<bool> v3Set;           // indexed like numos::settingInfos()
+      bool dirty = false;              // edited since the last load or save
       bool numosBuiltIn = false;         // the name of one of NUMOS's presets (it can be reset)
 
       Preset();

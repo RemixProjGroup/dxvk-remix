@@ -19,6 +19,12 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+//!variant demodulate.comp
+// A `layers` twin: the variant itself compiles out the coat in the specular albedo guide (OPAQUE_MATERIAL_BSDF_LAYERS=0)
+// and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
+//!end-variants
+
 #include "rtx/pass/demodulate/demodulate_bindings.slangh"
 
 #include "rtx/pass/raytrace_args.h"
@@ -27,6 +33,11 @@
 #include "rtx/utility/color.slangh"
 #include "rtx/utility/common.slangh"
 #include "rtx/utility/brdf.slangh"
+#include "rtx/utility/bsdf_energy.slangh"
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+#include "rtx/utility/bsdf_f82.h"
+#include "rtx/utility/bsdf_fuzz.slangh"
+#endif
 #include "rtx/utility/packing.slangh"
 #include "rtx/utility/demodulate_helpers.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
@@ -384,6 +395,11 @@ void outputToDebugViewAtTheEnd(
   case DEBUG_VIEW_PRIMARY_SPECULAR_ALBEDO:
     storeInDebugView(pixelCoordinate, aliasedData0.PrimarySpecularAlbedo[pixelCoordinate].xyz);
     break;
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  case DEBUG_VIEW_PRIMARY_DEMODULATION_ALBEDO:
+    storeInDebugView(pixelCoordinate, PrimaryAlbedoOutput[pixelCoordinate].xyz);
+    break;
+#endif
   case DEBUG_VIEW_SECONDARY_SPECULAR_ALBEDO:
     if (performedAnyPSR)
     {
@@ -591,6 +607,227 @@ void outputToDebugViewAtTheEnd(
 // albedo (re-read for the debug view), and runs the per-lobe demodulation. The helper internally
 // gates on isPixelActive — the direct/indirect integrator does not produce valid inputs for
 // sparse-inactive pixels, so it returns empty signals on those.
+// The specular albedo guide for demodulation and the denoisers. The energy-conserving BSDF uses its own energy table,
+// so the guide matches what the specular lobe reflects.
+vec3 calcSpecularAlbedoGuide(vec3 baseReflectivity, float perceptualRoughness, float normalDotViewDirection)
+{
+  if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL)
+  {
+    const float grazingReflectance = cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity ?
+      calcGrazingReflectanceFromBaseReflectivity(baseReflectivity, 1.0f) :
+      1.0f;
+
+    return bsdfCalcSpecularEnergy(
+      baseReflectivity, grazingReflectance, calcRoughness(perceptualRoughness), abs(normalDotViewDirection)).albedo;
+  }
+
+  return evalSpecularAlbedoGGXSchlick(
+    baseReflectivity, calcRoughness(perceptualRoughness), normalDotViewDirection,
+    calcSpecularAlbedoGrazingReflectance(baseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
+}
+
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+// The packed layer words (coatData0, coatData1, fuzzData; documentation/EnergyConservingBsdf.md, "Coat", "Fuzz") of the
+// integration surface's material (the Shared G-buffer textures), as opaqueSurfaceMaterialLoadLayerWords reads them, with
+// the pixel's coat weight from the layer image where the material has coat weight sources, and metalTintWord: the metal
+// tint (bytes 0 to 2) and the pixel's metalness from the layer image (byte 3), 0 without a metal tint. False where the
+// energy-conserving BSDF does not shade a coat, a fuzz or a metal tint there: none, the legacy BSDF, or a material that
+// does not opt in under "Opt-in materials only". The legacy coat keeps dev's guide.
+bool loadOpenPbrLayerWords(
+  uvec2 pixelCoordinate, Texture2D<float4> layerImage, out uint coatData0, out uint coatData1, out uint fuzzData,
+  out uint metalTintWord)
+{
+  coatData0 = 0u;
+  coatData1 = 0u;
+  fuzzData = 0u;
+  metalTintWord = 0u;
+
+  if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY)
+  {
+    return false;
+  }
+
+  // Bits 24 to 31 of the G-buffer's material data 0: the interaction flags, and the material type in the top 2 bits.
+  const uint flagsAndType = SharedMaterialData0[pixelCoordinate] >> 24;
+
+  if ((flagsAndType >> 6) != uint(surfaceMaterialTypeOpaque) ||
+      (flagsAndType & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) == 0)
+  {
+    return false;
+  }
+
+  if (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
+      (flagsAndType & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) == 0)
+  {
+    return false;
+  }
+
+  const uint surfaceIndex = SharedSurfaceIndex[pixelCoordinate];
+
+  if (surfaceIndex == SURFACE_INDEX_INVALID)
+  {
+    return false;
+  }
+
+  const uint subsurfaceMaterialIndex = reinterpret<OpaqueSurfaceMaterial>(surfaceMaterials[surfaceIndex]).subsurfaceMaterialIndex;
+
+  if (subsurfaceMaterialIndex == SURFACE_INDEX_INVALID)
+  {
+    return false;
+  }
+
+  const SubsurfaceMaterial extensionMaterial = reinterpret<SubsurfaceMaterial>(surfaceMaterialExtensions[subsurfaceMaterialIndex]);
+  const bool hasClearCoat = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0;
+  const uvec4 bsdfWords0To7 = (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 ?
+    surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0] : uvec4(0u);
+  const bool hasFuzz = (bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_FUZZ) != 0;
+  const bool hasMetalTint = (bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT) != 0;
+
+  if (!hasClearCoat && !hasFuzz && !hasMetalTint)
+  {
+    return false;
+  }
+
+  if (hasMetalTint)
+  {
+    // The tint of words 10-11 and the metalness byte the G-buffer wrote to the layer image's third channel.
+    const uint metalnessByte = uint(round(saturate(layerImage[pixelCoordinate].z) * 255.0f));
+    metalTintWord = (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[1].y & 0x00FFFFFFu) | (metalnessByte << 24);
+  }
+
+  if (hasClearCoat)
+  {
+    // White, IOR 1.5 ((1.5 - 1) / 2 as unorm8 is 64) and no darkening, unless the BSDF entry has the coat inputs.
+    coatData0 = (uint(extensionMaterial.clearCoat) & 0xFFFFu) | 0xFFFF0000u;
+    coatData1 = 0xFFu | (64u << 8);
+
+    if ((bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT) != 0)
+    {
+      coatData0 = (bsdfWords0To7.y & 0xFFFF0000u) | (coatData0 & 0xFFFFu);
+      coatData1 = bsdfWords0To7.z & 0x00FFFFFFu;
+    }
+
+    // The per-pixel coat weight (SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL), which the G-buffer wrote.
+    if ((bsdfWords0To7.x & SURFACE_MATERIAL_BSDF_ENTRY_FLAGS_COAT_PER_PIXEL) != 0)
+    {
+      const uvec2 bytes = uvec2(round(saturate(layerImage[pixelCoordinate].xy) * 255.0f));
+      coatData0 = (coatData0 & 0xFFFF0000u) | bytes.x | (bytes.y << 8);
+    }
+  }
+
+  if (hasFuzz)
+  {
+    // Words 6-7, and the fuzz roughness in the top byte of word 5.
+    fuzzData = bsdfWords0To7.w;
+    coatData1 = (coatData1 & 0x00FFFFFFu) | (bsdfWords0To7.z & 0xFF000000u);
+  }
+
+  return true;
+}
+
+// The fuzz's directional albedo times its weight for a view (0 without a fuzz), from the layer words, decoded as
+// opaqueFuzzCreate does.
+float calcFuzzReflectance(uint coatData1, uint fuzzData, float normalDotViewDirection)
+{
+  const float fuzzWeight = float(fuzzData & 0xFFu) / 255.0f;
+
+  if (fuzzWeight == 0.0f)
+  {
+    return 0.0f;
+  }
+
+  const float fuzzRoughness = float(coatData1 >> 24) / 255.0f;
+
+  return fuzzWeight * bsdfFuzzCalcAlbedo(abs(normalDotViewDirection), fuzzRoughness);
+}
+
+// True for a split coat PSR pixel (documentation/EnergyConservingBsdf.md, "Split coat PSR"). The flag bits are only
+// written while the option is on.
+bool isSplitCoatPsrPixel(GeometryFlags geometryFlags)
+{
+  return cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR;
+}
+
+// The diffuse albedo guide for demodulation and the denoisers. The diffuse signal of a material with an OpenPBR fuzz
+// also holds the fuzz lobe, so its guide is the albedo under the fuzz plus the fuzz's own albedo,
+// w c E + (1 - w E) albedo, and demodulation does not divide the fuzz by a base albedo that may be black. Every other
+// pixel keeps its albedo (hasFuzz false).
+vec3 calcDiffuseAlbedoGuide(uvec2 pixelCoordinate, Texture2D<float4> layerImage, vec3 albedo, float normalDotViewDirection, out bool hasFuzz)
+{
+  hasFuzz = false;
+
+  uint coatData0, coatData1, fuzzData, metalTintWord;
+
+  if (!loadOpenPbrLayerWords(pixelCoordinate, layerImage, coatData0, coatData1, fuzzData, metalTintWord) || (fuzzData & 0xFFu) == 0u)
+  {
+    return albedo;
+  }
+
+  const vec3 fuzzColor = vec3(float((fuzzData >> 8) & 0xFFu), float((fuzzData >> 16) & 0xFFu), float(fuzzData >> 24)) / 255.0f;
+  const float fuzzReflectance = calcFuzzReflectance(coatData1, fuzzData, normalDotViewDirection);
+
+  hasFuzz = true;
+
+  return albedo * (1.0f - fuzzReflectance) + fuzzColor * fuzzReflectance;
+}
+
+// The specular albedo guide of a pixel with OpenPBR layers. Its specular signal holds the coat lobe as well as the base
+// specular lobe, which the coat attenuates and tints (opaqueCoatCalcEnergy), and both sit under the fuzz, so the guide is
+// (base x (1 - w E_coat) x mix(1, coat colour, w) + w E_coat) x (1 - w E_fuzz). Without the coat in the guide,
+// demodulation divides a mirror coat's reflection by the base's small specular albedo, and the denoisers show bright
+// blotches along the normal detail. The base part keeps the guide computed from the denoiser roughness, with the F82-tint
+// Fresnel of a metal-tinted pixel. Other pixels keep their guide.
+vec3 calcLayeredSpecularAlbedoGuide(
+  uvec2 pixelCoordinate, Texture2D<float4> layerImage, vec3 specularAlbedo, vec3 baseReflectivity, float perceptualRoughness,
+  float normalDotViewDirection)
+{
+  uint coatData0, coatData1, fuzzData, metalTintWord;
+
+  if (!loadOpenPbrLayerWords(pixelCoordinate, layerImage, coatData0, coatData1, fuzzData, metalTintWord))
+  {
+    return specularAlbedo;
+  }
+
+  // The metal tint (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_METAL_TINT), as opaqueSurfaceMaterialInteractionCalcSpecularEnergy
+  // computes it for the base lobe. A filmed tinted pixel's guide uses F82, not the film (the guide has no film term).
+  const float metalness = float(metalTintWord >> 24) / 255.0f;
+
+  if (metalness > 0.0f)
+  {
+    const vec3 tint = vec3(float(metalTintWord & 0xFFu), float((metalTintWord >> 8) & 0xFFu), float((metalTintWord >> 16) & 0xFFu)) / 255.0f;
+    const float grazingReflectance =
+      calcSpecularAlbedoGrazingReflectance(baseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity));
+    const vec3 f82Coefficient = vec3(
+      bsdfF82TexelCoefficient(baseReflectivity.r, grazingReflectance, tint.r, metalness),
+      bsdfF82TexelCoefficient(baseReflectivity.g, grazingReflectance, tint.g, metalness),
+      bsdfF82TexelCoefficient(baseReflectivity.b, grazingReflectance, tint.b, metalness));
+
+    specularAlbedo = bsdfCalcSpecularEnergyF82(
+      baseReflectivity, grazingReflectance, f82Coefficient, calcRoughness(perceptualRoughness), saturate(normalDotViewDirection)).albedo;
+  }
+
+  const float fuzzTransmission = 1.0f - calcFuzzReflectance(coatData1, fuzzData, normalDotViewDirection);
+
+  // Decoded as opaqueCoatCreate does.
+  const float coatWeight = float(coatData0 & 0xFFu) / 255.0f;
+
+  if (coatWeight == 0.0f)
+  {
+    return specularAlbedo * fuzzTransmission;
+  }
+
+  const float coatPerceptualRoughness = float((coatData0 >> 8) & 0xFFu) / 255.0f;
+  const vec3 coatColor = vec3(float((coatData0 >> 16) & 0xFFu), float(coatData0 >> 24), float(coatData1 & 0xFFu)) / 255.0f;
+  const float coatIor = 1.0f + 2.0f * float((coatData1 >> 8) & 0xFFu) / 255.0f;
+  const float coatBaseReflectivity = square((coatIor - 1.0f) / (coatIor + 1.0f));
+  const float coatReflectance = coatWeight * bsdfCalcSpecularEnergy(
+    vec3(coatBaseReflectivity), 1.0f, calcRoughness(coatPerceptualRoughness), saturate(normalDotViewDirection)).albedo.x;
+
+  return (specularAlbedo * (1.0f - coatReflectance) * mix(vec3(1.0f), coatColor, coatWeight) + vec3(coatReflectance)) *
+    fuzzTransmission;
+}
+#endif
+
 PrimaryDemodulationSignals demodulatePrimaryPath(
   uvec2 pixelCoordinate,
   uvec2 localIndex,
@@ -616,20 +853,47 @@ PrimaryDemodulationSignals demodulatePrimaryPath(
     // Note: Virtual world normal used so direction does not need to be read from the GBuffer; the camera direction
     // can be re-derived since virtual normals are oriented with respect to the camera.
     const float primaryNormalDotViewDirection = dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
-    primarySpecularAlbedo = evalSpecularAlbedoGGXSchlick(
-      primaryBaseReflectivity, calcRoughness(primaryPerceptualRoughness), primaryNormalDotViewDirection,
-      calcSpecularAlbedoGrazingReflectance(primaryBaseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
+    primarySpecularAlbedo = calcSpecularAlbedoGuide(primaryBaseReflectivity, primaryPerceptualRoughness, primaryNormalDotViewDirection);
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+    // With an OpenPBR coat the guide covers it too, where the primary surface is the one integrated, or on a split coat
+    // PSR pixel, whose PSR surface keeps the Shared images every frame.
+    if (geometryFlags.primarySelectedIntegrationSurface || isSplitCoatPsrPixel(geometryFlags))
+    {
+      primarySpecularAlbedo = calcLayeredSpecularAlbedoGuide(
+        pixelCoordinate, PrimaryLayers, primarySpecularAlbedo, primaryBaseReflectivity, primaryPerceptualRoughness,
+        primaryNormalDotViewDirection);
+    }
+#endif
   }
 
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData0.PrimarySpecularAlbedo[pixelCoordinate].xyz = primarySpecularAlbedo;
+
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  // With an OpenPBR fuzz the diffuse albedo guide replaces the albedo, written back for composite and DLSS-RR, where the
+  // primary surface is the one integrated. Done for inactive sparse pixels too, since composite remodulates them as well.
+  vec3 primaryDiffuseAlbedo = PrimaryAlbedo[pixelCoordinate].xyz;
+  if ((geometryFlags.primarySelectedIntegrationSurface || isSplitCoatPsrPixel(geometryFlags)) && !isPrimaryMiss)
+  {
+    bool hasFuzz;
+    primaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
+      pixelCoordinate, PrimaryLayers, primaryDiffuseAlbedo, dot(primaryVirtualWorldNormal, -primaryRayDirections.worldDirection), hasFuzz);
+
+    if (hasFuzz)
+    {
+      PrimaryAlbedoOutput[pixelCoordinate].xyz = primaryDiffuseAlbedo;
+    }
+  }
+#endif
 
   if (!isPixelActive)
   {
     return primarySignals;
   }
 
+#if !(!defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS)
   const vec3 primaryDiffuseAlbedo = PrimaryAlbedo[pixelCoordinate].xyz;
+#endif
 
   DemodulationData primaryDemodulationData;
   primaryDemodulationData.diffuseAlbedo = primaryDiffuseAlbedo;
@@ -757,14 +1021,51 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
   // Note: Virtual world normal used so direction does not need to be read from the GBuffer; the camera direction
   // can be re-derived since virtual normals are oriented with respect to the camera.
   const float secondaryNormalDotViewDirection = dot(secondaryVirtualWorldNormal, -primaryRayDirections.worldDirection);
-  const vec3 secondarySpecularAlbedo = evalSpecularAlbedoGGXSchlick(
-    secondaryBaseReflectivity, calcRoughness(secondaryPerceptualRoughness), secondaryNormalDotViewDirection,
-    calcSpecularAlbedoGrazingReflectance(secondaryBaseReflectivity, bool(cb.opaqueMaterialArgs.grazingFollowsBaseReflectivity)));
+  vec3 secondarySpecularAlbedo =
+    calcSpecularAlbedoGuide(secondaryBaseReflectivity, secondaryPerceptualRoughness, secondaryNormalDotViewDirection);
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+  // The kept surface of a split coat PSR pixel is not in the Shared images, so its guide comes from the secondary
+  // images every frame (documentation/EnergyConservingBsdf.md, "Split coat PSR"). Below a mirror coat it is the
+  // base's guide. Above a base mirror it is the coat's reflectance, which the PSR prepare pass stored in the albedo's W.
+  if (isSplitCoatPsrPixel(geometryFlags))
+  {
+    if (!geometryFlags.splitPSRCoat)
+    {
+      secondarySpecularAlbedo = vec3(SecondaryAlbedo[pixelCoordinate].w);
+    }
+  }
+  // With an OpenPBR coat the guide covers it too, where the secondary surface is the one integrated.
+  else if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
+  {
+    secondarySpecularAlbedo =
+      calcLayeredSpecularAlbedoGuide(
+        pixelCoordinate, SecondaryLayers, secondarySpecularAlbedo, secondaryBaseReflectivity, secondaryPerceptualRoughness,
+        secondaryNormalDotViewDirection);
+  }
+#endif
   // Note: Overwrites the base reflectivity in this buffer; composite remodulates with this value.
   aliasedData1.SecondarySpecularAlbedo[pixelCoordinate].xyz = secondarySpecularAlbedo;
 
   if (geometryFlags.secondarySurfaceMask && !geometryFlags.primarySelectedIntegrationSurface)
   {
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+    // With an OpenPBR fuzz the guide replaces the albedo (calcDiffuseAlbedoGuide), written back for composite.
+    // A split coat PSR pixel has no fuzz lobe, and its kept surface is not in the Shared images the guide reads.
+    bool hasFuzz = false;
+    vec3 secondaryDiffuseAlbedo = SecondaryAlbedo[pixelCoordinate].xyz;
+
+    if (!isSplitCoatPsrPixel(geometryFlags))
+    {
+      secondaryDiffuseAlbedo = calcDiffuseAlbedoGuide(
+        pixelCoordinate, SecondaryLayers, secondaryDiffuseAlbedo, secondaryNormalDotViewDirection, hasFuzz);
+    }
+
+    if (hasFuzz)
+    {
+      SecondaryAlbedoOutput[pixelCoordinate].xyz = secondaryDiffuseAlbedo;
+    }
+#endif
+
     secondarySignals.indirectRadianceHitDistanceInput = IndirectRadianceHitDistance[pixelCoordinate];
     secondarySignals.combinedDiffuseInput = SecondaryCombinedDiffuseRadiance[pixelCoordinate];
     secondarySignals.combinedSpecularInput = SecondaryCombinedSpecularRadiance[pixelCoordinate];
@@ -792,7 +1093,11 @@ SecondaryDemodulationSignals demodulateSecondaryPath(
     else
     {
       DemodulationData secondaryDemodulationData;
+#if !defined(OPAQUE_MATERIAL_BSDF_LAYERS) || OPAQUE_MATERIAL_BSDF_LAYERS
+      secondaryDemodulationData.diffuseAlbedo = secondaryDiffuseAlbedo;
+#else
       secondaryDemodulationData.diffuseAlbedo = SecondaryAlbedo[pixelCoordinate].xyz;
+#endif
       secondaryDemodulationData.specularAlbedo = secondarySpecularAlbedo;
       secondaryDemodulationData.perceptualRoughness = secondaryPerceptualRoughness;
       secondaryDemodulationData.linearViewZ = SecondaryLinearViewZ[pixelCoordinate].x;

@@ -157,7 +157,17 @@ SubsurfaceMaterialInteraction subSurfaceMaterialReadHelper(
 
   const MemoryPolymorphicSurfaceMaterial memorySubsurfaceMaterial = surfaceMaterialExtensions[subsurfaceMaterialIndex];
   SubsurfaceMaterial subsurfaceMaterial = subsurfaceMaterialCreate(memorySubsurfaceMaterial);
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // As opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf decides from the BSDF entry's OpenPBR flag.
+  const bool energyConservingBsdf =
+    cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL ||
+    (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
+     (subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
+     (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR) != 0);
+  return subsurfaceMaterialInteractionCreate(subsurfaceMaterial, surfaceInteraction, samplerIndex, energyConservingBsdf);
+#else
   return subsurfaceMaterialInteractionCreate(subsurfaceMaterial, surfaceInteraction, samplerIndex);
+#endif
 }
 
 SubsurfaceMaterialInteraction subSurfaceMaterialReadHelper(

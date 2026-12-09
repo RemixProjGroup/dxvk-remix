@@ -19,6 +19,12 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+//!variant update_nee_cache.comp
+// The kernels the default settings bind get a `layers` twin: the variant itself compiles out the BSDF layer code
+// (OPAQUE_MATERIAL_BSDF_LAYERS=0) and is bound until a material with layers exists (RtFrameFeatures::bsdfLayers).
+//!twin layers OPAQUE_MATERIAL_BSDF_LAYERS=0 *
+//!end-variants
+
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/pass/nee_cache/update_nee_cache_bindings.slangh"
 #include "rtx/pass/raytrace_args.h"

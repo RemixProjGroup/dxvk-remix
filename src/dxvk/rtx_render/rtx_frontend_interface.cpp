@@ -21,6 +21,7 @@
 */
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -152,6 +153,25 @@ namespace dxvk {
         material.blendMode.alphaDstFactor = static_cast<VkBlendFactor>(blend.dstAlphaBlendFactor);
         material.blendMode.alphaBlendOp = static_cast<VkBlendOp>(blend.alphaBlendOp);
         material.blendMode.writeMask = static_cast<VkColorComponentFlags>(blend.writeMask);
+      }
+
+      // The tint multiplies the color by the texture factor. The alpha stage multiplies the opacity by it while the
+      // stage reads only the texture.
+      if (desc.tint.has_value()) {
+        LegacyMaterialData& material = drawCall.materialData;
+        const auto toByte = [](float value) {
+          return uint32_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f));
+        };
+        const Vector4& tint = *desc.tint;
+        material.tFactor = (toByte(tint.w) << 24) | (toByte(tint.x) << 16) | (toByte(tint.y) << 8) | toByte(tint.z);
+        material.isTextureFactorBlend = true;
+        if (tint.w != 1.f &&
+            material.textureAlphaArg1Source == RtTextureArgSource::Texture &&
+            material.textureAlphaArg2Source == RtTextureArgSource::None &&
+            material.textureAlphaOperation == DxvkRtTextureOperation::SelectArg1) {
+          material.textureAlphaArg2Source = RtTextureArgSource::TFactor;
+          material.textureAlphaOperation = DxvkRtTextureOperation::Modulate;
+        }
       }
     }
 

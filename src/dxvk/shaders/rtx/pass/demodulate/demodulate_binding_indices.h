@@ -45,6 +45,19 @@
 #define DEMODULATE_BINDING_ACTIVE_PIXEL_MASK_INPUT                      9
 #define DEMODULATE_BINDING_PIXEL_SAMPLING_RATE_INPUT                    11
 
+// The integration surface's material and coat weight, for the coat in the specular albedo guide. Bound for both
+// kernels, declared only in the layers twin (demodulate_layers).
+#define DEMODULATE_BINDING_SHARED_MATERIAL_DATA0_INPUT                  12
+#define DEMODULATE_BINDING_SHARED_SURFACE_INDEX_INPUT                   13
+#define DEMODULATE_BINDING_SURFACE_MATERIAL_DATA_INPUT                  14
+#define DEMODULATE_BINDING_SURFACE_MATERIAL_EXT_DATA_INPUT              15
+#define DEMODULATE_BINDING_PRIMARY_LAYERS_INPUT                         90
+#define DEMODULATE_BINDING_SECONDARY_LAYERS_INPUT                       91
+// The primary and secondary albedo again, written: the diffuse albedo guide of pixels with an OpenPBR fuzz replaces the
+// albedo (calcDiffuseAlbedoGuide). Bound for both kernels, declared only in the layers twin.
+#define DEMODULATE_BINDING_PRIMARY_ALBEDO_OUTPUT                        92
+#define DEMODULATE_BINDING_SECONDARY_ALBEDO_OUTPUT                      93
+
 // Input/Outputs
 
 #define DEMODULATE_BINDING_PRIMARY_DIRECT_DIFFUSE_RADIANCE_INPUT_OUTPUT           32

@@ -134,6 +134,10 @@ namespace dxvk {
         // takes them.
         void lights(RtxContext* ctx, const _D3DLIGHT9* lights, uint32_t count);
 
+        // Draws whose skipped capture turned out not to match the scene's copy, which were dropped. Read from the D3D9
+        // thread, which then captures every draw again.
+        uint32_t skippedCaptureMismatches() const;
+
       private:
         friend class D3D9FrontendApp;
         struct Impl;
@@ -172,6 +176,10 @@ namespace dxvk {
         // order, and its camera is not classified here. The decision queues the draw for the CS thread, which describes
         // it on the scene's transient lane.
         Decision perDraw(const translator::FogRecord& fog);
+
+        // Counts a scene-owned object as drawn this frame although the game drew it in another pass only, such as its
+        // sun shadow pass, so it does not age out. An unknown or released handle is ignored.
+        void keepAlive(uint64_t handle);
 
         // The frame's commands for the CS thread: the first call in a D3D9 frame returns them, later calls null.
         std::shared_ptr<translator::FrameBatch> takeFrameBatch();

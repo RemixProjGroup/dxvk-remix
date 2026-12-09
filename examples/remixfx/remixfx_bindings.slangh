@@ -14,6 +14,7 @@ static const uint REMIXFX_INPUT_BLUE_NOISE = 1u << 8;
 static const uint REMIXFX_INPUT_EXPOSURE = 1u << 9;
 static const uint REMIXFX_INPUT_FOCUS_STATE = 1u << 10;
 static const uint REMIXFX_INPUT_PROJECTED_DEPTH = 1u << 11;
+static const uint REMIXFX_INPUT_DISTORTION_VOLUMES = 1u << 12;
 
 static const uint REMIXFX_SURFACE_VIEW_MODEL = 1u << 0;
 static const uint REMIXFX_SURFACE_STATIC = 1u << 1;
@@ -86,7 +87,8 @@ struct RemixFxFrameData {
   // preExposure over last frame's: multiply a radiance history by it (1 except on the rare step frames).
   float preExposure;
   float preExposureHistoryRatio;
-  uint padding[1];
+  // The number of entries in RemixFxDistortionVolumes (remixapi_SetDistortionVolumes).
+  uint distortionVolumeCount;
 };
 
 layout(binding = 0)
@@ -139,6 +141,19 @@ RWTexture1D<float> RemixFxFocusState;
 
 [[vk::binding(16)]]
 Texture2D<float> RemixFxProjectedDepth;
+
+// A sphere that bends the view behind it (remixapi_SetDistortionVolumes): its center relative to the camera in world
+// axes and units, its radius and its strength. mul(remixFxFrame.worldToView, float4(position, 0.0f)) gives the center
+// in view space.
+struct RemixFxDistortionVolume {
+  float3 position;
+  float radius;
+  float strength;
+  float3 padding;
+};
+
+[[vk::binding(17)]]
+StructuredBuffer<RemixFxDistortionVolume> RemixFxDistortionVolumes;
 
 [[vk::binding(18)]]
 ConstantBuffer<RemixFxParameters> remixFxParams;

@@ -1,10 +1,19 @@
 #include "test_remix_api_common.h"
 
+#include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <iostream>
+#include <type_traits>
 #include <assert.h>
 
 using namespace remixapi::util::serialize;
+
+// remixapi_InstanceUpdate has no sType or pNext.
+template<typename T, typename = void>
+struct HasPNext : std::false_type {};
+template<typename T>
+struct HasPNext<T, std::void_t<decltype(std::declval<T&>().pNext)>> : std::true_type {};
 
 template <typename SerializableT, typename BaseT = SerializableT::BaseT>
 bool read_deserialize_compare(char*& pDeserialize,
@@ -12,9 +21,37 @@ bool read_deserialize_compare(char*& pDeserialize,
                               const expected::Expected<BaseT>& expected,
                               const char* const typeName) {
   serializable.deserialize();
-  serializable.pNext = nullptr;
+  if constexpr (HasPNext<BaseT>::value) {
+    serializable.pNext = nullptr;
+  }
   pDeserialize += serializable.size();
   if(expected != serializable) {
+    std::cout << typeName << " failed deserialization!" << std::endl;
+    return false;
+  }
+  return true;
+}
+
+// Rebuilds a flat struct from its body, as the bridge server does, and compares it with this side's expected values.
+template <typename T>
+bool readFlatCompare(char*& pDeserialize, const char* pEnd, const expected::Expected<T>& expected, const char* typeName) {
+  uint32_t bodySize = 0;
+  if (pEnd - pDeserialize < ptrdiff_t(sizeof(bodySize))) {
+    std::cout << typeName << " is missing" << std::endl;
+    return false;
+  }
+  memcpy(&bodySize, pDeserialize, sizeof(bodySize));
+  pDeserialize += sizeof(bodySize);
+  T flat = {};
+  constexpr size_t kBodyOffset = offsetof(T, bodySize);
+  if (bodySize != sizeof(T) - kBodyOffset || pEnd - pDeserialize < ptrdiff_t(bodySize)) {
+    std::cout << typeName << " has a body of " << bodySize << " bytes, not " << (sizeof(T) - kBodyOffset) << std::endl;
+    return false;
+  }
+  memcpy(reinterpret_cast<char*>(&flat) + kBodyOffset, pDeserialize, bodySize);
+  pDeserialize += bodySize;
+  flat.sType = expected.sType;
+  if (expected != flat) {
     std::cout << typeName << " failed deserialization!" << std::endl;
     return false;
   }
@@ -66,6 +103,16 @@ int main(int argc, char * argv[]) {
   READ_DESERIALIZE_COMPARE(pDeserialize, LightInfoDome, lightDome);
   READ_DESERIALIZE_COMPARE(pDeserialize, LightInfoUSD, lightUSD);
   READ_DESERIALIZE_COMPARE(pDeserialize, InstanceInfoParticleSystem, instParticle);
+  READ_DESERIALIZE_COMPARE(pDeserialize, MeshDescInfo, meshDesc);
+  READ_DESERIALIZE_COMPARE(pDeserialize, MeshUpdateInfo, meshUpdate);
+  READ_DESERIALIZE_COMPARE(pDeserialize, SceneConventionsInfo, conventions);
+  READ_DESERIALIZE_COMPARE(pDeserialize, InstanceDescInfo, instDesc);
+  READ_DESERIALIZE_COMPARE(pDeserialize, InstanceUpdate, instUpdate);
+  if (!readFlatCompare(pDeserialize, pDataBegin + fileSize, expected::matMapping, "remixapi_MaterialInfoMappingEXT") ||
+      !readFlatCompare(pDeserialize, pDataBegin + fileSize, expected::instTint, "remixapi_InstanceTintEXT")) {
+    delete pDataBegin;
+    return 1;
+  }
 
   delete pDataBegin;
 

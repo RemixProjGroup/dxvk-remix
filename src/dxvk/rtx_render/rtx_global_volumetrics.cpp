@@ -24,6 +24,7 @@
 #include "dxvk_device.h"
 #include "rtx_render/rtx_shader_manager.h"
 #include "rtx_composite.h"
+#include "rtx_numos.h"
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/volumetrics/volume_integrate_binding_indices.h"
@@ -547,6 +548,10 @@ namespace dxvk {
     return approximateDensity < fogDensityThrehold;
   }
 
+  bool RtxGlobalVolumetrics::enabledThisFrame() {
+    return enable() && !RtxNumos::hazeReplacesVolumetrics();
+  }
+
   VolumeArgs RtxGlobalVolumetrics::getVolumeArgs(CameraManager const& cameraManager, FogState const& fogState, bool enablePortalVolumes) const {
     // Calculate the volumetric parameters from options and the fixed function fog state.
 
@@ -665,7 +670,7 @@ namespace dxvk {
     volumeArgs.froxelMaxDistance = froxelMaxDistanceMeters() * RtxOptions::getMeterToWorldUnitScale();
     volumeArgs.froxelFireflyFilteringLuminanceThreshold = froxelFireflyFilteringLuminanceThreshold();
     volumeArgs.attenuationCoefficient = volumetricAttenuationCoefficient;
-    volumeArgs.enable = enable() && canUsePhysicalFog;
+    volumeArgs.enable = enabledThisFrame() && canUsePhysicalFog;
     volumeArgs.enableTranslucentShadows = volumeArgs.enable && enableTranslucentShadows();
     volumeArgs.attenuateSurfaceEmission = !emissionIgnoresFog();
     // The fog integral (RTXDI's integrateVolumetricNEE) adds multiScatteringEstimate to the cached radiance and scales the sum
@@ -905,7 +910,7 @@ namespace dxvk {
     // They are latched before RtxPass::onFrameBegin, which creates the textures on the first frame, so that the first allocation already has the right size.
     // A change of size drops history, as a restart of the cache does.
     const FroxelConsumerCacheQuality quality = consumerCacheQuality();
-    const bool fullCache = enable() || quality == FroxelConsumerCacheQuality::Full;
+    const bool fullCache = enabledThisFrame() || quality == FroxelConsumerCacheQuality::Full;
     const FroxelConsumerCacheQuality reduction = fullCache ? FroxelConsumerCacheQuality::Off : quality;
     const bool cacheActive = fullCache || reduction != FroxelConsumerCacheQuality::Off;
     const bool volumetricsReduced = PtPerformance::active() && PtPerformance::reducedVolumetrics();

@@ -234,6 +234,8 @@ The light projects along its shaping direction, which is the light's -Z axis in 
 4. `LightManager::trackGoboTextures` runs every frame after the lights are added and before the bindless tables are built. It tracks every gobo texture, and stores its bindless index, size and format on the light. A texture without an image gets no index, so the light is packed without its gobo rather than sampling the black dummy texture. It also resolves one anisotropic sampler per wrap mode: clamp to edge for `clamp` and `extend`, repeat and mirrored repeat.
 5. `RtLight::writeGPUData` builds the projection frame, resolves the animation and packs the gobo into the sphere light.
 
+API lights take the same path from step 3 on. `attachLightGobo` in `rtx_remix_api.cpp` turns a `remixapi_LightInfoGoboEXT` (docs/RemixApi.md, "Light gobos (1.8)") into an `RtLightGobo` that holds the texture's hash in `textureHash` and no `TextureRef`, because an API texture can arrive after its light. `trackGoboTextures` looks the hash up by unique key each frame, as material `0x<hash>` paths are looked up.
+
 ### Time
 
 The shaders get no time. `LightManager::prepareSceneData` packs and uploads every light each frame, so static, sleeping and externally tracked lights animate without being updated, and their hashes and identities do not change.

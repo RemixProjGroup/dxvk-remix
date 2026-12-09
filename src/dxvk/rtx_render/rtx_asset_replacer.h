@@ -687,6 +687,10 @@ namespace dxvk {
     void replaceExternalMaterialInPlace(remixapi_MaterialHandle handle, MaterialData&& data);
     [[nodiscard]] const MaterialData* accessExternalMaterial(remixapi_MaterialHandle handle) const;
     void destroyExternalMaterial(remixapi_MaterialHandle handle);
+    // The vertex color use (REMIXAPI_VERTEX_COLOR_*) of an external material's description
+    // (remixapi_MaterialInfoMappingEXT). It goes with the material.
+    void setExternalMaterialVertexColor(remixapi_MaterialHandle handle, uint32_t use);
+    [[nodiscard]] uint32_t externalMaterialVertexColor(remixapi_MaterialHandle handle) const;
 
     // A texture replaced under the same unique key (an in-place host import replace or a
     // copy-on-write copy). Host materials hold their own TextureRef, which would keep the
@@ -730,6 +734,7 @@ namespace dxvk {
     ModManager m_modManager;
 
     std::unordered_map<remixapi_MaterialHandle, std::optional<MaterialData>> m_extMaterials {};
+    std::unordered_map<remixapi_MaterialHandle, uint32_t> m_extMaterialVertexColors {};
     std::unordered_map<size_t, TextureRef> m_pendingTextureRefreshes {};
     std::unordered_map<remixapi_MeshHandle, std::shared_ptr<std::vector<RasterGeometry>>> m_extMeshes {};
   };

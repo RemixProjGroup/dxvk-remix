@@ -28,6 +28,7 @@
 
 #include <remix/remix_c.h>
 
+#include <algorithm>
 #include <regex>
 #include <cassert>
 
@@ -172,6 +173,109 @@ namespace dxvk {
         break;
       }
     }
+  }
+
+  void LightData::merge(const RtLight& light) {
+    const LightData input = createFromRtLight(light);
+    if (m_dirty != m_allDirty) {
+      merge(input);
+    }
+
+    // A replacement that does not state a light type takes the API light's type.
+    if (m_lightType == LightType::Unknown) {
+      m_lightType = input.m_lightType;
+    }
+  }
+
+  LightData LightData::createFromRtLight(const RtLight& light) {
+    LightType lightType = Sphere;
+    switch (light.getType()) {
+    case RtLightType::Sphere: lightType = Sphere; break;
+    case RtLightType::Rect: lightType = Rect; break;
+    case RtLightType::Disk: lightType = Disk; break;
+    case RtLightType::Cylinder: lightType = Cylinder; break;
+    case RtLightType::Distant: lightType = Distant; break;
+    }
+    auto output = LightData { lightType };
+
+    // The radiance splits into a color no brighter than 1 and an intensity, as USD lights state them.
+    const Vector3 radiance = light.getRadiance();
+    const float brightness = std::max(radiance.x, std::max(radiance.y, radiance.z));
+    if (brightness > 0.0f) {
+      output.m_Color = radiance / brightness;
+      output.m_Intensity = brightness;
+    } else {
+      output.m_Color = Vector3(1.0f);
+      output.m_Intensity = 0.0f;
+    }
+    output.m_VolumetricRadianceScale = light.getVolumetricRadianceScale();
+
+    const auto readShaping = [&output](const RtLightShaping& shaping) {
+      if (!shaping.getEnabled()) {
+        return;
+      }
+      output.m_zAxis = shaping.getDirection();
+      output.m_ConeAngleRadians = std::acos(std::clamp(shaping.getCosConeAngle(), -1.0f, 1.0f));
+      output.m_ConeSoftness = shaping.getConeSoftness();
+      output.m_Focus = shaping.getFocusExponent();
+    };
+
+    switch (light.getType()) {
+    case RtLightType::Sphere:
+    {
+      const RtSphereLight& sphere = light.getSphereLight();
+      output.m_position = sphere.getPosition();
+      output.m_Radius = sphere.getRadius();
+      readShaping(sphere.getShaping());
+      break;
+    }
+    case RtLightType::Rect:
+    {
+      const RtRectLight& rect = light.getRectLight();
+      output.m_position = rect.getPosition();
+      output.m_Width = rect.getDimensions().x;
+      output.m_Height = rect.getDimensions().y;
+      output.m_xAxis = rect.getXAxis();
+      output.m_yAxis = rect.getYAxis();
+      readShaping(rect.getShaping());
+      // A rect light emits along its own direction, which LightData keeps in the Z axis.
+      output.m_zAxis = rect.getDirection();
+      break;
+    }
+    case RtLightType::Disk:
+    {
+      const RtDiskLight& disk = light.getDiskLight();
+      output.m_position = disk.getPosition();
+      output.m_xAxis = disk.getXAxis();
+      output.m_yAxis = disk.getYAxis();
+      readShaping(disk.getShaping());
+      output.m_zAxis = disk.getDirection();
+      // LightData has one disk radius, so the Y scale carries the ratio of the two half dimensions.
+      const Vector2 halfDimensions = disk.getHalfDimensions();
+      output.m_Radius = halfDimensions.x;
+      if (halfDimensions.x > 0.0f) {
+        output.m_yScale = halfDimensions.y / halfDimensions.x;
+      }
+      break;
+    }
+    case RtLightType::Cylinder:
+    {
+      const RtCylinderLight& cylinder = light.getCylinderLight();
+      output.m_position = cylinder.getPosition();
+      output.m_Radius = cylinder.getRadius();
+      output.m_xAxis = cylinder.getAxis();
+      output.m_Length = cylinder.getAxisLength();
+      break;
+    }
+    case RtLightType::Distant:
+    {
+      const RtDistantLight& distant = light.getDistantLight();
+      output.m_zAxis = distant.getDirection();
+      output.m_AngleRadians = distant.getHalfAngle() * 2.0f;
+      break;
+    }
+    }
+    return output;
   }
 
   // Note: This can only be called after LightData::deserialize has been called due to relying on deserialized values.

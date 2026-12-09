@@ -34,8 +34,16 @@ namespace dxvk {
   template<size_t Size, size_t Expected> struct CheckMaterialKeyFields {
     static_assert(Size == Expected, "a material struct changed: check whether its hashed fields (material keys) changed");
   };
-  [[maybe_unused]] CheckMaterialKeyFields<sizeof(OpaqueMaterialData), 904> kOpaqueKeyFields;
-  [[maybe_unused]] CheckMaterialKeyFields<sizeof(TranslucentMaterialData), 240> kTranslucentKeyFields;
-  [[maybe_unused]] CheckMaterialKeyFields<sizeof(RayPortalMaterialData), 144> kPortalKeyFields;
+  // DielectricSpecular, DielectricSpecularDirectOnly, SpecularOcclusionConstant and SpecularOcclusionStrength are
+  // hashed only when set (isHashedOnlyWhenSet), so existing keys are unchanged.
+  // The dirty set (m_dirty, 16 bytes) is not hashed.
+  // 968: the OpenPBR inputs BsdfModel, SpecularWeight, SpecularColor, SpecularIor and DiffuseRoughness, also hashed only
+  // when set. 984: the OpenPBR coat inputs CoatColor, CoatIor and CoatDarkening, the same. 1040: the coat weight sources
+  // CoatWeightTexture, CoatWeightTextureChannel, CoatRoughnessRampMin and CoatRoughnessRampMax, the same (an empty
+  // texture adds nothing to the hash). 1056: the OpenPBR fuzz inputs FuzzWeight, FuzzColor and FuzzRoughness, the same.
+  // 1064: the OpenPBR thin-film IOR ThinFilmIor, the same.
+  [[maybe_unused]] CheckMaterialKeyFields<sizeof(OpaqueMaterialData), 1064> kOpaqueKeyFields;
+  [[maybe_unused]] CheckMaterialKeyFields<sizeof(TranslucentMaterialData), 248> kTranslucentKeyFields;
+  [[maybe_unused]] CheckMaterialKeyFields<sizeof(RayPortalMaterialData), 152> kPortalKeyFields;
 
 } // namespace dxvk
