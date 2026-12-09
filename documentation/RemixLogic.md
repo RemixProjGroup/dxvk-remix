@@ -14,6 +14,16 @@ By connecting Components in different ways, you can create sophisticated behavio
 
 This page is primarily intended for people who wish to create their own custom components in c++. If this is your first introduction to Remix Logic, you should probably see the [Remix Toolkit documentation](https://docs.omniverse.nvidia.com/kit/docs/rtx_remix/latest/docs/howto/learning-logic.html) for a high level overview and graph creation tutorials.
 
+## Global Graphs
+
+A graph normally sits under a mesh or light replacement in `/RootNode/meshes` or `/RootNode/lights`, and gets one instance per drawn copy of that mesh or light. A **global graph** is an `OmniGraph` prim under `/RootNode/logic` (directly, or inside folder prims such as `Scope` or `Xform`). It gets exactly one instance while its mod is loaded, whether or not anything is drawn, which suits logic about the game as a whole: a day and night cycle that drives options or game values, or a value one graph computes for others.
+
+- Global graphs run only while `rtx.graph.enableGlobalGraphs` is on (default off; the **Run Global Graphs** checkbox in the developer menu's Option Layers section). Turning it off destroys their instances, which runs their components' cleanup.
+- A global graph has no mesh or light, so it cannot target prims. A graph with a Prim property that has a relationship target is not loaded as a global graph, and the log names the property.
+- Hot reload treats `/RootNode/logic` as a section of its own. Adding, editing or removing anything in it reloads all of the mod's global graphs; a reloaded graph starts again with fresh state. Edits elsewhere in the mod do not touch the global graphs.
+- The graph instance list in the developer menu shows them as `Global: <path below /RootNode/logic>`. Reset Instance recreates one.
+- A scene clear or a graph reset recreates the global graphs' instances, with fresh state.
+
 # Component List
 
 Documentation for each component is available here: [Component List](components/index.md)

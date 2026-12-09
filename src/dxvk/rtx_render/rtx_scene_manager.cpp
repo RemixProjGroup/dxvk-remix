@@ -844,6 +844,7 @@ namespace dxvk {
     // ensures it always operates on fully valid instances with live backing data.
     // RtxOptions will still be pending, so any changes to them will apply next frame.
     if (raytracedThisFrame) {
+      syncGlobalGraphs(ctx);
       m_graphManager.update(ctx);
     }
 
@@ -1752,6 +1753,67 @@ namespace dxvk {
         }
       }
     }
+  }
+
+  void SceneManager::syncGlobalGraphs(Rc<DxvkContext> ctx) {
+    const auto& liveInstances = m_graphManager.getGraphInstances();
+    // An instance can vanish without this function: a graph manager clear, a scene clear, or Reset Instance.
+    bool lostInstance = false;
+    for (const GlobalGraphInstance& global : m_globalGraphInstances) {
+      if (liveInstances.find(global.instanceId) == liveInstances.end()) {
+        lostInstance = true;
+        break;
+      }
+    }
+    const bool enabled = GraphManager::enable() && GraphManager::enableGlobalGraphs();
+    const uint64_t generation = AssetReplacements::globalGraphGeneration();
+    if (!lostInstance && enabled == m_globalGraphsEnabled && generation == m_globalGraphGeneration) {
+      return;
+    }
+    ScopedCpuProfileZone();
+    m_globalGraphsEnabled = enabled;
+    m_globalGraphGeneration = generation;
+
+    std::vector<AssetReplacements::GlobalGraph> wanted;
+    if (enabled) {
+      m_pReplacer->getGlobalGraphs(wanted);
+    }
+    const auto isWanted = [&wanted](const std::shared_ptr<RtGraphState>& graphState) {
+      for (const AssetReplacements::GlobalGraph& graph : wanted) {
+        if (graph.graphState == graphState) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    std::vector<GlobalGraphInstance> kept;
+    for (GlobalGraphInstance& global : m_globalGraphInstances) {
+      if (liveInstances.find(global.instanceId) == liveInstances.end()) {
+        continue;
+      }
+      if (isWanted(global.graphState)) {
+        kept.push_back(std::move(global));
+      } else {
+        m_graphManager.removeInstance(global.instanceId);
+      }
+    }
+    for (const AssetReplacements::GlobalGraph& graph : wanted) {
+      bool running = false;
+      for (const GlobalGraphInstance& global : kept) {
+        if (global.graphState == graph.graphState) {
+          running = true;
+          break;
+        }
+      }
+      if (running) {
+        continue;
+      }
+      if (GraphInstance* instance = m_graphManager.addInstance(ctx, graph.graphState)) {
+        kept.push_back({ graph.graphState, instance->getId() });
+      }
+    }
+    m_globalGraphInstances = std::move(kept);
   }
 
   void SceneManager::updateBufferCache(BlasEntry* pBlas) {

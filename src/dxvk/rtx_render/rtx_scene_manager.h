@@ -684,6 +684,9 @@ private:
   // Returns at once when the placements, the base transform and the cap are unchanged.
   void processPlacementLights(const SceneDraw& input, const ReplacementBucket& replacements, ReplacementInstance& replacementInstance);
   void processReplacementGraphs(Rc<DxvkContext> ctx, const SceneDraw* input, const ReplacementBucket* pReplacements, ReplacementInstance* replacementInstance);
+  // Keeps one graph instance per global graph (OmniGraph prims under /RootNode/logic of the loaded mods) while
+  // rtx.graph.enableGlobalGraphs is on, and removes the instances of graphs that are gone.
+  void syncGlobalGraphs(Rc<DxvkContext> ctx);
 
   // Preserve path: minimal work to keep replacement meshes, lights, and graphs alive (buffer cache, textures, light touch, bbox).
   // Returns `input` (the draw state to keep reading from).
@@ -727,6 +730,14 @@ private:
   std::atomic<bool> m_rayPortalMaterialCreated { false };  // See hasCreatedRayPortalMaterial()
   LightManager m_lightManager;
   GraphManager m_graphManager;
+  // The instances syncGlobalGraphs keeps, and what it last synced against.
+  struct GlobalGraphInstance {
+    std::shared_ptr<RtGraphState> graphState;
+    uint64_t instanceId;
+  };
+  std::vector<GlobalGraphInstance> m_globalGraphInstances;
+  uint64_t m_globalGraphGeneration = ~0ull;
+  bool m_globalGraphsEnabled = false;
   RayPortalManager m_rayPortalManager;
   BindlessResourceManager m_bindlessResourceManager;
   std::unique_ptr<OpacityMicromapManager> m_opacityMicromapManager;

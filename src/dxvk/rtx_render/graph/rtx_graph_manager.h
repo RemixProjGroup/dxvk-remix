@@ -42,6 +42,8 @@ class GraphManager {
 public:
   RTX_OPTION("rtx.graph", bool, enable, true, "Enable graph loading.  If disabled, all graphs will be unloaded, losing any state.");
   RTX_OPTION("rtx.graph", bool, pauseGraphUpdates, false, "Pause graph updating.  If enabled, graphs logic will not be updated, but graph state will be retained.");
+  RTX_OPTION("rtx.graph", bool, enableGlobalGraphs, false, "Run the global graphs of the loaded mods: OmniGraph prims under /RootNode/logic, which run once while their mod is loaded instead of once per replaced mesh or light.\n"
+             "A global graph cannot target prims.  Turning this off destroys their instances, which runs their components' cleanup.");
   RTX_OPTION("rtx.graph", bool, enableOptionWrites, false, "Let Remix Logic graphs write RTX options.  If disabled, the Rtx Option Write components write nothing and remove the values they wrote.\n"
              "Their values go into in-memory option layers named 'Remix Logic/Option Writes', which are never saved.  Options a graph cannot write are listed in the Remix Logic catalogue.");
 

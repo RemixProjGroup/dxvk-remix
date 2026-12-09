@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Remix Logic: global graphs
+`OmniGraph` prims under a mod's `/RootNode/logic` run as global graphs: one instance each while the mod is loaded, instead of one per replaced mesh or light. Hot reload treats `/RootNode/logic` as its own section, so adding, editing and removing a global graph takes effect without touching the rest of the mod. A global graph that targets a prim is refused, and the developer menu lists the instances as `Global: ...`.
+- Options: added `rtx.graph.enableGlobalGraphs` (default off), with the checkbox Run Global Graphs in the Option Layers section.
+- Docs: [RemixLogic.md](../documentation/RemixLogic.md#global-graphs)
+
 ### Remix Logic: graphs write RTX options
 New components Rtx Option Write Bool, Number, Vector2, Vector3, Color3 and Color4 set one RTX option each while their graph runs, with a per-node strength and priority. The values go into in-memory layers named `Remix Logic/Option Writes` that are never saved, and are removed when the node is disabled or its graph is destroyed. Options the catalogue marks `refused` (user settings, `NoSave` options, the deny list) are refused. Graph instances now also run their components' cleanup when all graphs are cleared, which before left option layers referenced and game values set.
 - Options: added `rtx.graph.enableOptionWrites` (default off), with the checkbox Allow Graph Option Writes in the Option Layers section.

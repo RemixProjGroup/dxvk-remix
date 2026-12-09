@@ -5,4 +5,4 @@
 
 X("optionWrites", true)
 X("gameValueWrites", true)
-X("globalGraphs", false)
+X("globalGraphs", true)

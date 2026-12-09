@@ -2262,6 +2262,13 @@ namespace dxvk {
           "Pausing the graph execution will allow controlling these values without interference.");
       }
 
+      RemixGui::Checkbox("Run Global Graphs", &GraphManager::enableGlobalGraphsObject());
+      if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip(
+          "Runs the global graphs of the loaded mods (OmniGraph prims under /RootNode/logic) once each,\n"
+          "instead of once per replaced mesh or light. The graph instance list shows them as 'Global: ...'.");
+      }
+
       RemixGui::Checkbox("Allow Graph Option Writes", &GraphManager::enableOptionWritesObject());
       if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip(

@@ -147,7 +147,10 @@ private:
   bool processUSD(const Rc<DxvkContext>& context, AssetReplacements& target, std::string& outStatus,
                   const std::unordered_set<XXH64_hash_t>* pDirtyMeshHashes = nullptr,
                   const std::unordered_set<XXH64_hash_t>* pDirtyMatHashes  = nullptr,
-                  const std::unordered_set<XXH64_hash_t>* pDirtyLightHashes = nullptr);
+                  const std::unordered_set<XXH64_hash_t>* pDirtyLightHashes = nullptr,
+                  bool walkLogic = true);
+  // Parses the global graphs under /RootNode/logic into target (AssetReplacements::GlobalGraph).
+  void processGlobalGraphs(const pxr::UsdStageRefPtr& stage, AssetReplacements& target);
 
   void TEMP_parseSecretReplacementVariants(AssetReplacements& target, const fast_unordered_cache<uint32_t>& variants);
   Rc<ManagedTexture> getTexture(const Args& args, const pxr::UsdPrim& shader, const pxr::TfToken& textureToken, bool forcePreload = false) const;
@@ -282,6 +285,8 @@ private:
   bool m_rebuildAllMeshes = false;
   bool m_rebuildAllMats   = false;
   bool m_rebuildAllLights = false;
+  // Set when anything under /RootNode/logic changed: the global graphs are walked again.
+  bool m_rebuildLogic = false;
 
   // Open the long-lived stage for the first time. Subsequent rebuilds use
   // m_stage->Reload() instead. Returns false on parse failure.
@@ -297,7 +302,8 @@ private:
                                std::unordered_set<XXH64_hash_t>& outLight,
                                bool& outRebuildAllMeshes,
                                bool& outRebuildAllMats,
-                               bool& outRebuildAllLights);
+                               bool& outRebuildAllLights,
+                               bool& outRebuildLogic);
 };
 
 // context and member variable arguments to pass down to anonymous functions (to avoid having USD in the header)
@@ -561,6 +567,20 @@ void classifyChangedPath(const pxr::SdfPath& path, bool isResync, const pxr::Usd
   }
 }
 
+// Returns true when a changed path touches the global graphs under /RootNode/logic: the section itself, anything
+// under it, or (for a resync) the whole tree. classifyChangedPath ignores the logic section.
+bool classifyLogicPath(const pxr::SdfPath& path, bool isResync) {
+  static const pxr::SdfPath kRootNode("/RootNode");
+  static const pxr::SdfPath kLogicSection("/RootNode/logic");
+  const pxr::SdfPath primPath = path.GetPrimPath();
+
+  // The absolute root's prim path is empty, so "/" is tested on the path itself.
+  if (isResync && (path.IsAbsoluteRootPath() || primPath == kRootNode)) {
+    return true;
+  }
+  return primPath.HasPrefix(kLogicSection);
+}
+
 // Impl via shared_ptr. Subscribed once at stage open; unsubscribed at
 // unload(). Notice handler buffers changed paths under the Impl mutex.
 class UsdMod::Impl::StageChangeListener : public pxr::TfWeakBase {
@@ -581,6 +601,7 @@ public:
       classifyChangedPath(path, /*isResync=*/true, sender, *m_impl.m_owner.m_replacements,
                           m_impl.m_dirtyMeshHashes, m_impl.m_dirtyMatHashes, m_impl.m_dirtyLightHashes,
                           m_impl.m_rebuildAllMeshes, m_impl.m_rebuildAllMats, m_impl.m_rebuildAllLights);
+      m_impl.m_rebuildLogic = m_impl.m_rebuildLogic || classifyLogicPath(path, /*isResync=*/true);
     }
     // Attribute-only edits. A shallow path means an attribute on that specific
     // prim changed; section-level paths here must not trigger full rebuilds.
@@ -588,6 +609,7 @@ public:
       classifyChangedPath(path, /*isResync=*/false, sender, *m_impl.m_owner.m_replacements,
                           m_impl.m_dirtyMeshHashes, m_impl.m_dirtyMatHashes, m_impl.m_dirtyLightHashes,
                           m_impl.m_rebuildAllMeshes, m_impl.m_rebuildAllMats, m_impl.m_rebuildAllLights);
+      m_impl.m_rebuildLogic = m_impl.m_rebuildLogic || classifyLogicPath(path, /*isResync=*/false);
     }
   }
 
@@ -1469,7 +1491,7 @@ void UsdMod::Impl::unload() {
       m_dirtyMeshHashes.clear();
       m_dirtyMatHashes.clear();
       m_dirtyLightHashes.clear();
-      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = false;
+      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = false;
     }
 
     m_owner.m_replacements->clear();
@@ -1529,7 +1551,8 @@ void UsdMod::Impl::takeAndResetDirtyHashes(std::unordered_set<XXH64_hash_t>& out
                                             std::unordered_set<XXH64_hash_t>& outLight,
                                             bool& outRebuildAllMeshes,
                                             bool& outRebuildAllMats,
-                                            bool& outRebuildAllLights) {
+                                            bool& outRebuildAllLights,
+                                            bool& outRebuildLogic) {
   std::lock_guard<std::mutex> lock(m_changedPathsMutex);
   outMesh            = std::move(m_dirtyMeshHashes);
   outMat             = std::move(m_dirtyMatHashes);
@@ -1537,10 +1560,11 @@ void UsdMod::Impl::takeAndResetDirtyHashes(std::unordered_set<XXH64_hash_t>& out
   outRebuildAllMeshes = m_rebuildAllMeshes;
   outRebuildAllMats   = m_rebuildAllMats;
   outRebuildAllLights = m_rebuildAllLights;
+  outRebuildLogic     = m_rebuildLogic;
   m_dirtyMeshHashes.clear();
   m_dirtyMatHashes.clear();
   m_dirtyLightHashes.clear();
-  m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = false;
+  m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = false;
 }
 
 bool UsdMod::Impl::checkForChanges(const Rc<DxvkContext>& context) {
@@ -1666,17 +1690,17 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
       reloadStage();
 
       std::unordered_set<XXH64_hash_t> dirtyMeshHashes, dirtyMatHashes, dirtyLightHashes;
-      bool rebuildAllMeshes = false, rebuildAllMats = false, rebuildAllLights = false;
+      bool rebuildAllMeshes = false, rebuildAllMats = false, rebuildAllLights = false, rebuildLogic = false;
       takeAndResetDirtyHashes(dirtyMeshHashes, dirtyMatHashes, dirtyLightHashes,
-                              rebuildAllMeshes, rebuildAllMats, rebuildAllLights);
+                              rebuildAllMeshes, rebuildAllMats, rebuildAllLights, rebuildLogic);
 
       // A manually requested reload that found nothing dirty (e.g. clicked without
       // saving, or the change was in a dependency FileWatch wasn't watching) would
       // otherwise walk zero prims; force a full rebuild so the button still does something.
       const bool nothingDirty = dirtyMeshHashes.empty() && dirtyMatHashes.empty() && dirtyLightHashes.empty()
-                              && !rebuildAllMeshes && !rebuildAllMats && !rebuildAllLights;
+                              && !rebuildAllMeshes && !rebuildAllMats && !rebuildAllLights && !rebuildLogic;
       if (isManualReload && nothingDirty) {
-        rebuildAllMeshes = rebuildAllMats = rebuildAllLights = true;
+        rebuildAllMeshes = rebuildAllMats = rebuildAllLights = rebuildLogic = true;
       }
 
       // Captured before the material sweep below adds mesh hashes that are dirty only by
@@ -1709,7 +1733,7 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
       const std::unordered_set<XXH64_hash_t>* pLightFilter = rebuildAllLights     ? nullptr : &dirtyLightHashes;
 
       if (!processUSD(ctx, *scratch, pendingStatus,
-                      pMeshFilter, pMatFilter, pLightFilter)) {
+                      pMeshFilter, pMatFilter, pLightFilter, rebuildLogic)) {
         m_pending.clear();
         m_rebuildAborted.store(true, std::memory_order_release);
         return;
@@ -1848,7 +1872,7 @@ bool UsdMod::Impl::applyPendingRebuild(const Rc<DxvkContext>& context, AssetChan
       m_dirtyMeshHashes.clear();
       m_dirtyMatHashes.clear();
       m_dirtyLightHashes.clear();
-      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = false;
+      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = false;
     }
 
     m_owner.setProgress(ProgressState::Loaded);
@@ -1904,7 +1928,8 @@ bool UsdMod::Impl::isShuttingDown() const {
 bool UsdMod::Impl::processUSD(const Rc<DxvkContext>& context, AssetReplacements& target, std::string& outStatus,
                               const std::unordered_set<XXH64_hash_t>* pDirtyMeshHashes,
                               const std::unordered_set<XXH64_hash_t>* pDirtyMatHashes,
-                              const std::unordered_set<XXH64_hash_t>* pDirtyLightHashes) {
+                              const std::unordered_set<XXH64_hash_t>* pDirtyLightHashes,
+                              bool walkLogic) {
   ScopedCpuProfileZone();
   std::string replacementsUsdPath(m_owner.m_filePath.string());
 
@@ -2122,6 +2147,15 @@ bool UsdMod::Impl::processUSD(const Rc<DxvkContext>& context, AssetReplacements&
     }
   }
 
+  // Process global graphs. Walked on the initial load and whenever anything under /RootNode/logic changed; the
+  // result replaces all of the mod's global graphs, so a removed graph disappears.
+  if (walkLogic) {
+    if (isShuttingDown()) {
+      return false;
+    }
+    processGlobalGraphs(stage, target);
+  }
+
   // flush entire cache, kinda a sledgehammer
   context->emitMemoryBarrier(0,
     VK_PIPELINE_STAGE_TRANSFER_BIT,
@@ -2130,6 +2164,47 @@ bool UsdMod::Impl::processUSD(const Rc<DxvkContext>& context, AssetReplacements&
     VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR);
 
   return true;
+}
+
+void UsdMod::Impl::processGlobalGraphs(const pxr::UsdStageRefPtr& stage, AssetReplacements& target) {
+  static const pxr::TfToken kGraphPrimType("OmniGraph");
+  std::vector<AssetReplacements::GlobalGraph> graphs;
+  const pxr::UsdPrim logicRoot = stage->GetPrimAtPath(pxr::SdfPath("/RootNode/logic"));
+  if (logicRoot.IsValid()) {
+    // Graphs may be grouped in folders (Scope or Xform prims) below the section; a graph's own children are its
+    // nodes, so the walk does not descend into a graph.
+    std::vector<pxr::UsdPrim> pending;
+    for (const pxr::UsdPrim& child : logicRoot.GetFilteredChildren(pxr::UsdPrimIsActive)) {
+      pending.push_back(child);
+    }
+    for (size_t i = 0; i < pending.size(); ++i) {
+      const pxr::UsdPrim prim = pending[i];
+      if (prim.GetTypeName() != kGraphPrimType) {
+        for (const pxr::UsdPrim& child : prim.GetFilteredChildren(pxr::UsdPrimIsActive)) {
+          pending.push_back(child);
+        }
+        continue;
+      }
+      const std::string primPath = prim.GetPath().GetString();
+      std::string targetPath;
+      if (GraphUsdParser::findPrimTarget(prim, targetPath)) {
+        Logger::err(str::format("Remix Logic: global graph ", primPath, " was not loaded: ", targetPath,
+                                " targets a prim. A global graph under /RootNode/logic has no mesh or light to target."));
+        continue;
+      }
+      GraphUsdParser::PathToOffsetMap noTargets;
+      auto graphState = std::make_shared<RtGraphState>(GraphUsdParser::parseGraph(target, prim, noTargets));
+      if (graphState->topology == nullptr || graphState->topology->componentSpecs.empty()) {
+        Logger::warn(str::format("Remix Logic: global graph ", primPath, " has no components and was not loaded."));
+        continue;
+      }
+      graphs.push_back({ primPath, std::move(graphState) });
+    }
+  }
+  if (!graphs.empty()) {
+    Logger::info(str::format("Remix Logic: ", graphs.size(), " global graph(s) under /RootNode/logic."));
+  }
+  target.setGlobalGraphs(std::move(graphs));
 }
 
 void UsdMod::Impl::publishMeshReplacement(Args& args, XXH64_hash_t hash, std::vector<AssetReplacement>& replacementVec) {

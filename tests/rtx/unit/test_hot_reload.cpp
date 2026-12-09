@@ -58,6 +58,7 @@ bool usdShouldTriggerReload(const std::filesystem::path& changedPath,
                              bool watchDependencies,
                              const std::unordered_set<std::wstring>* usedLayerPaths = nullptr);
 std::wstring normalizedPathKey(const std::filesystem::path& rawPath);
+bool classifyLogicPath(const pxr::SdfPath& path, bool isResync);
 } // namespace dxvk
 
 namespace dxvk {
@@ -75,12 +76,13 @@ struct ChangeCapture : pxr::TfWeakBase {
   bool rebuildAllMeshes = false;
   bool rebuildAllMats   = false;
   bool rebuildAllLights = false;
+  bool rebuildLogic     = false;
 
   void reset() {
     dirtyMeshHashes.clear();
     dirtyMatHashes.clear();
     dirtyLightHashes.clear();
-    rebuildAllMeshes = rebuildAllMats = rebuildAllLights = false;
+    rebuildAllMeshes = rebuildAllMats = rebuildAllLights = rebuildLogic = false;
   }
 
   void OnObjectsChanged(const pxr::UsdNotice::ObjectsChanged& notice,
@@ -89,11 +91,13 @@ struct ChangeCapture : pxr::TfWeakBase {
       classifyChangedPath(p, /*isResync=*/true, sender, replacements,
                           dirtyMeshHashes, dirtyMatHashes, dirtyLightHashes,
                           rebuildAllMeshes, rebuildAllMats, rebuildAllLights);
+      rebuildLogic = rebuildLogic || classifyLogicPath(p, /*isResync=*/true);
     }
     for (const auto& p : notice.GetChangedInfoOnlyPaths()) {
       classifyChangedPath(p, /*isResync=*/false, sender, replacements,
                           dirtyMeshHashes, dirtyMatHashes, dirtyLightHashes,
                           rebuildAllMeshes, rebuildAllMats, rebuildAllLights);
+      rebuildLogic = rebuildLogic || classifyLogicPath(p, /*isResync=*/false);
     }
   }
 };
@@ -983,6 +987,167 @@ static void testPathOutsideKnownSectionsIsIgnored() {
   Logger::info("testPathOutsideKnownSectionsIsIgnored passed");
 }
 
+// ─── Global graphs (/RootNode/logic) ─────────────────────────────────────────
+static std::shared_ptr<RtGraphState> makeGraphState(const std::string& primPath) {
+  auto state = std::make_shared<RtGraphState>();
+  state->primPath = primPath;
+  return state;
+}
+
+static std::vector<AssetReplacements::GlobalGraph> globalGraphsOf(const AssetReplacements& table) {
+  std::vector<AssetReplacements::GlobalGraph> out;
+  table.appendGlobalGraphs(out);
+  return out;
+}
+
+// Adding, changing and removing a global graph through mergeFrom, and keeping it through a reload that did not walk
+// the logic section.
+static void testGlobalGraphMergeAddChangeRemove() {
+  AssetReplacements live;
+  const std::string kPath = "/RootNode/logic/dayNight";
+
+  // Add.
+  uint64_t generation = AssetReplacements::globalGraphGeneration();
+  {
+    AssetReplacements scratch;
+    scratch.setGlobalGraphs({ { kPath, makeGraphState(kPath) } });
+    AssetChanges info;
+    live.mergeFrom(std::move(scratch), info);
+  }
+  auto graphs = globalGraphsOf(live);
+  if (graphs.size() != 1 || graphs[0].primPath != kPath || graphs[0].graphState == nullptr) {
+    throw DxvkError("an added global graph must be in the live table");
+  }
+  if (AssetReplacements::globalGraphGeneration() == generation) {
+    throw DxvkError("adding a global graph must change the generation");
+  }
+  const std::shared_ptr<RtGraphState> first = graphs[0].graphState;
+
+  // A reload of a mesh only does not walk /RootNode/logic and keeps the graph.
+  {
+    AssetReplacements scratch;
+    setMeshBucket(scratch, 0x1234);
+    AssetChanges info;
+    info.dirtyMeshHashes = { 0x1234 };
+    live.mergeFrom(std::move(scratch), info);
+  }
+  graphs = globalGraphsOf(live);
+  if (graphs.size() != 1 || graphs[0].graphState != first) {
+    throw DxvkError("a reload that did not walk the logic section must keep the live global graph");
+  }
+
+  // Change: the walk produces a new graph state for the same prim.
+  generation = AssetReplacements::globalGraphGeneration();
+  {
+    AssetReplacements scratch;
+    scratch.setGlobalGraphs({ { kPath, makeGraphState(kPath) } });
+    AssetChanges info;
+    live.mergeFrom(std::move(scratch), info);
+  }
+  graphs = globalGraphsOf(live);
+  if (graphs.size() != 1 || graphs[0].graphState == first) {
+    throw DxvkError("a changed global graph must replace the old graph state");
+  }
+  if (AssetReplacements::globalGraphGeneration() == generation) {
+    throw DxvkError("changing a global graph must change the generation");
+  }
+
+  // Remove: the walk finds no graph.
+  {
+    AssetReplacements scratch;
+    scratch.setGlobalGraphs({});
+    AssetChanges info;
+    live.mergeFrom(std::move(scratch), info);
+  }
+  if (!globalGraphsOf(live).empty()) {
+    throw DxvkError("a removed global graph must leave the live table");
+  }
+
+  // clear() (mod unload) removes them too.
+  {
+    AssetReplacements scratch;
+    scratch.setGlobalGraphs({ { kPath, makeGraphState(kPath) } });
+    AssetChanges info;
+    live.mergeFrom(std::move(scratch), info);
+  }
+  generation = AssetReplacements::globalGraphGeneration();
+  live.clear();
+  if (!globalGraphsOf(live).empty() || AssetReplacements::globalGraphGeneration() == generation) {
+    throw DxvkError("clear must remove the global graphs and change the generation");
+  }
+
+  Logger::info("testGlobalGraphMergeAddChangeRemove passed");
+}
+
+static void testClassifyLogicPath() {
+  struct Case { const char* path; bool isResync; bool expected; };
+  const Case cases[] = {
+    { "/RootNode/logic", true, true },
+    { "/RootNode/logic", false, true },
+    { "/RootNode/logic/dayNight", true, true },
+    { "/RootNode/logic/folder/dayNight/node.inputs:value", false, true },
+    { "/RootNode/logicOther/graph", true, false },
+    { "/RootNode/meshes/mesh_0123456789ABCDEF", true, false },
+    { "/RootNode", true, true },
+    { "/RootNode", false, false },
+    { "/", true, true },
+    { "/World/logic", true, false },
+  };
+  for (const Case& c : cases) {
+    if (classifyLogicPath(pxr::SdfPath(c.path), c.isResync) != c.expected) {
+      throw DxvkError(str::format("classifyLogicPath(", c.path, ", resync ", c.isResync, ") must be ", c.expected));
+    }
+  }
+  Logger::info("testClassifyLogicPath passed");
+}
+
+// Adding, editing and removing a graph under /RootNode/logic on a stage marks the logic section for a rebuild and
+// nothing else.
+static void testLogicSectionChangesOnStage() {
+  auto stage = pxr::UsdStage::CreateInMemory("test.usda");
+  stage->DefinePrim(pxr::SdfPath("/RootNode/meshes"));
+  stage->DefinePrim(pxr::SdfPath("/RootNode/logic"));
+
+  ChangeCapture cap;
+  pxr::TfNotice::Register(pxr::TfWeakPtr<ChangeCapture>(&cap),
+                           &ChangeCapture::OnObjectsChanged, stage);
+
+  // Add.
+  cap.reset();
+  pxr::UsdPrim graph = stage->DefinePrim(pxr::SdfPath("/RootNode/logic/dayNight"), pxr::TfToken("OmniGraph"));
+  pxr::UsdPrim node = stage->DefinePrim(pxr::SdfPath("/RootNode/logic/dayNight/time"), pxr::TfToken("OmniGraphNode"));
+  if (!cap.rebuildLogic) {
+    throw DxvkError("adding a global graph must rebuild the logic section");
+  }
+  if (!cap.dirtyMeshHashes.empty() || !cap.dirtyMatHashes.empty() || !cap.dirtyLightHashes.empty() ||
+      cap.rebuildAllMeshes || cap.rebuildAllMats || cap.rebuildAllLights) {
+    throw DxvkError("a logic section change must not dirty meshes, materials or lights");
+  }
+
+  // Change.
+  cap.reset();
+  node.CreateAttribute(pxr::TfToken("inputs:speed"), pxr::SdfValueTypeNames->Float).Set(2.0f);
+  if (!cap.rebuildLogic) {
+    throw DxvkError("editing a global graph's node must rebuild the logic section");
+  }
+
+  // Remove.
+  cap.reset();
+  stage->RemovePrim(pxr::SdfPath("/RootNode/logic/dayNight"));
+  if (!cap.rebuildLogic) {
+    throw DxvkError("removing a global graph must rebuild the logic section");
+  }
+
+  // A mesh change leaves the logic section alone.
+  cap.reset();
+  stage->DefinePrim(pxr::SdfPath("/RootNode/meshes/mesh_0123456789ABCDEF"));
+  if (cap.rebuildLogic) {
+    throw DxvkError("a mesh change must not rebuild the logic section");
+  }
+
+  Logger::info("testLogicSectionChangesOnStage passed");
+}
+
 // ─── Test: a mesh_-section prim with an unrecognized name is safely ignored ───
 // A prim under /RootNode/meshes that doesn't match mesh_<HEX> naming and isn't a
 // Material must not dirty anything (only log a warning).
@@ -1287,6 +1452,9 @@ int main() {
     dxvk::testWatchDependenciesOn();
     dxvk::testWatchDependenciesScopedToUsedLayers();
     dxvk::testFileReloadDirtiesChangedPrims();
+    dxvk::testGlobalGraphMergeAddChangeRemove();
+    dxvk::testClassifyLogicPath();
+    dxvk::testLogicSectionChangesOnStage();
 
     dxvk::Logger::info("All hot-reload tests passed.");
     return 0;
