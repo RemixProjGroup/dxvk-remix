@@ -169,6 +169,29 @@ export material AperturePBR_Opacity(
     anno::in_group("OpenPBR (Remix Plus)"),
     anno::unused()
   ]],
+  uniform color clear_coat_color = color(1.0f)
+  [[
+    anno::display_name("Clear Coat Color"),
+    anno::description("Tints the light that crosses the clear coat (clear_coat_weight). Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_ior = 1.5f
+  [[
+    anno::display_name("Clear Coat IOR"),
+    anno::hard_range(1.0, 3.0),
+    anno::description("Index of refraction of the clear coat; 1.5 is the legacy coat's. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
+  uniform float clear_coat_darkening = 0.0f
+  [[
+    anno::display_name("Clear Coat Darkening"),
+    anno::hard_range(0.0, 1.0),
+    anno::description("How much light the inside of the clear coat reflects back into the base darkens its diffuse colour. Energy-conserving BSDF only."),
+    anno::in_group("OpenPBR (Remix Plus)"),
+    anno::unused()
+  ]],
 
   // -------------------- EMISSIVE ----------------------
   uniform bool enable_emission = false

@@ -99,9 +99,11 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // it opts in under ENERGY_CONSERVING_BSDF_MODE_OPT_IN, and its base diffuse roughness replaces the derived one.
 // Set only in the layers kernels (OPAQUE_MATERIAL_BSDF_LAYERS).
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR (1 << 4)
-// The interaction has a clear coat (OpaqueSurfaceMaterialInteraction::clearCoatWeight). The G-buffer keeps only this bit,
-// and its decode reads the coat from the surface's material. See documentation/ClearCoatMaterial.md.
-#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT (1 << 5)
+// The interaction has BSDF layers: a clear coat (OpaqueSurfaceMaterialInteraction::coatData0 and coatData1, weight in
+// the low byte). The legacy BSDF shades it as dev's clear coat (documentation/ClearCoatMaterial.md), the
+// energy-conserving BSDF as the OpenPBR coat (documentation/EnergyConservingBsdf.md, "Coat"). The G-buffer keeps only
+// this bit, and its decode reads the layer words from the surface's material. Set only in the layers kernels.
+#define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS (1 << 5)
 // flags overlap with type field when in gbuffer, which occupies last 2 bits.
 #define OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_MASK 0x3F
 
@@ -137,7 +139,15 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 // See documentation/SurfaceMaterialExtension.md.
 #define SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY (1 << 13)
 
-// Bits for word 0 of a BSDF entry. Bits 0 to 7 are reserved for the energy-conserving BSDF's inputs.
+// Bits for word 0 of a BSDF entry. Bits 1 to 7 are reserved for the energy-conserving BSDF's inputs.
+// The entry carries the OpenPBR coat inputs of a coated material (documentation/EnergyConservingBsdf.md, "Coat"):
+// words 2-3 (coatData0) are the coat weight and perceptual roughness (the same two bytes as the extension entry's
+// SubsurfaceMaterial::clearCoat) and the coat colour R and G, words 4-5 (coatData1) the coat colour B, the coat IOR
+// ((ior - 1) / 2) and the coat darkening, unorm8 each; the top byte is reserved. Written only where the
+// energy-conserving BSDF shades the material and an input differs from its default (white, 1.5, 0); a coat without
+// it uses those defaults.
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT (1 << 0)
+#define SURFACE_MATERIAL_BSDF_ENTRY_COAT_WORD 2
 // Bit 8 and words 16 to 25 are reserved for the layer list of the deferred layered materials.
 // The entry carries its opaque material's dielectric F0 in words 26 to 28, as f16 linear RGB
 // (remixapi_MaterialInfoDielectricSpecularEXT).

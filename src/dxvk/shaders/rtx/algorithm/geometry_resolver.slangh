@@ -4049,6 +4049,12 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
     polymorphicSurfaceMaterialInteraction.bdata2 = 0;
   }
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The PSR test of a coated pixel needs its coat words under the energy-conserving BSDF (documentation/
+  // EnergyConservingBsdf.md, "Coat and PSR"); the G-buffer keeps only the layers flag.
+  polymorphicSurfaceMaterialInteractionLoadLayers(polymorphicSurfaceMaterialInteraction, SharedSurfaceIndex[pixelCoordinate]);
+#endif
+
   RNG randomState = createRNG(pixelCoordinate, cb.frameIdx);
   SurfaceMaterialInteractionPSRSample reflectionPSRSample;
   SurfaceMaterialInteractionPSRSample transmissionPSRSample;

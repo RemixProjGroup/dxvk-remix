@@ -160,7 +160,7 @@ namespace dxvk {
                       OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_THIN_FILM_LAYER |
                       OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_LEGACY_DEFAULTS |
                       OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_DIRECT_ONLY_SPECULAR |
-                      OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT)) == 0,
+                      OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS)) == 0,
                     "The opt-in bit must be free.");
     }
 

@@ -87,8 +87,13 @@ G-buffer and the denoisers.
 
 ### Clear coat lobe
 
-`OpaqueSurfaceMaterialInteraction` carries the coat as `clearCoatWeight` and `clearCoatRoughness` (the GGX roughness,
-not the perceptual one), and `OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR_COAT` in its flags. With
+`OpaqueSurfaceMaterialInteraction` carries the coat in two packed words, `coatData0` (weight byte, perceptual
+roughness byte, coat colour red and green) and `coatData1` (colour blue, IOR byte, darkening byte), and
+`OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS` in its flags. This coat reads only the weight and the roughness,
+both rounded through float16 as the polymorphic interaction always stored them; the GGX roughness is the square of the
+perceptual one. Under the energy-conserving BSDF (`rtx.opaqueMaterial.energyConservingBsdf.mode` 2, or 1 for a material that opts in)
+the same words feed the OpenPBR coat instead, which also uses the colour, IOR and darkening; see
+[EnergyConservingBsdf.md](EnergyConservingBsdf.md#coat). With
 `Fc(x) = 0.04 + 0.96 (1 - x)^5`:
 
 - Evaluation adds the coat's GGX lobe, `weight * Fc(v.h) * D * V * n.l`, to the specular weight, and multiplies the base
@@ -100,7 +105,8 @@ not the perceptual one), and `OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_CLEAR
   estimate stays unbiased. The returned solid angle PDF is that of the chosen GGX lobe, as for the other lobes.
 - `opaqueSurfaceMaterialInteractionCalcSolidAnglePdf`, used for MIS against light samples, mixes the two GGX PDFs by `q`.
 - The approximate weight used for light selection adds the coat with the same approximations as the base specular.
-- Reflection PSR is skipped for coated materials, because it follows only one specular lobe.
+- Reflection PSR is skipped for coated materials, because it follows only one specular lobe. The OpenPBR coat has its
+  own PSR rules ([EnergyConservingBsdf.md](EnergyConservingBsdf.md#coat-and-psr)).
 
 All lighting paths go through these functions: direct lighting and its RTXDI resampling, indirect sampling, ReSTIR GI,
 NEE caching and NRC.
@@ -114,12 +120,13 @@ twin with the code, and the runtime binds the twins from the first frame after a
 The G-buffer has no room for the coat, so it stores only the flag (bit 5 of the material flags in data0). Passes that
 decode a pixel from the G-buffer (`polymorphicSurfaceMaterialInteractionReadFromGBuffer`, `RAB_GetGBufferSurface`)
 read the coat from the pixel's surface material through `SharedSurfaceIndex` when the flag is set. The polymorphic
-interaction carries the coat in `idata0` as two halves.
+interaction carries `coatData0` in `idata0` and `coatData1` in `i32data2` (the latter exists only in kernels with
+`OPAQUE_MATERIAL_BSDF_LAYERS`).
 
 ### Denoising
 
 The coat's reflection is specular, so it is integrated into the specular signals and demodulated by the specular albedo.
 The roughness written for the denoisers and DLSS-RR (the virtual normal and roughness textures) blends from the base
-roughness to the coat roughness by the coat weight, so a glossy coat over a rough base keeps sharp reflections. The
+roughness to the coat roughness by the coat weight (by the coat's energy share for the OpenPBR coat), so a glossy coat over a rough base keeps sharp reflections. The
 specular albedo the demodulation divides by is derived from that roughness, and the composite remodulates with the same
 value, so the result is consistent.

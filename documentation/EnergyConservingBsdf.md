@@ -26,7 +26,7 @@ Unchanged: the opacity and thin-surface transmission lobes, PSR (a mirror has a 
 
 The modes are 0, Legacy (off, the default), 1, Opt-in materials only, and 2, All opaque materials. Changing the mode rebuilds the materials and re-translates every draw, because it decides which materials carry their OpenPBR inputs (below).
 
-The clear coat (`documentation/ClearCoatMaterial.md`) is layered over either BSDF unchanged: its lobe and its attenuation of the base are the same in both modes.
+A clear coat (`documentation/ClearCoatMaterial.md`) is dev's clear coat where the legacy BSDF shades the material, and the OpenPBR coat (below) where the energy-conserving BSDF shades it.
 
 ## Per-material opt-in and OpenPBR inputs
 
@@ -44,6 +44,34 @@ The BSDF entry carries the opt-in (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR`) 
 The opt-in code is in the `layers` kernels only (`docs/ShaderVariants.md`): the first material with OpenPBR inputs that the mode lets the new BSDF shade selects them, as a clear coat does, so scenes without such materials run the same kernels as before.
 
 Limits: in mode 1 the denoiser's specular albedo guide stays the legacy fit for opted-in pixels (demodulation has no per-pixel flag; the image's energy is unaffected), and the RTXDI target function uses Lambert for them.
+
+## Coat
+
+Where the energy-conserving BSDF shades a material with a clear coat (`clear_coat_weight` in USD, or `remixapi_MaterialInfoOpaqueClearCoatEXT`), the coat is OpenPBR's coat, layered by albedo scaling:
+
+- **Coat lobe.** A dielectric GGX lobe with the coat's perceptual roughness, Schlick Fresnel with f90 = 1 and the F0 of its IOR, the multiple-scattering factor of the energy table, and the coat weight. It is a lobe of its own (`opaqueLobeTypeCoatReflection`), sampled with bounded visible-normal sampling and picked by its directional albedo; it goes to the specular signal.
+- **Base under the coat.** Every base lobe (diffuse, specular, diffuse transmission) and the emission are multiplied by `(1 - w E_coat(v)) * mix(1, coat_color, w)`: what the coat does not reflect toward the view, tinted by the coat colour. This replaces the legacy coat's two-sided `(1 - w Fc(n.v)) (1 - w Fc(n.l))`.
+- **The coat changes the base.** The base's dielectric F0 is scaled for OpenPBR's blended IOR ratio `mix(n_b, max(n_b / n_c, n_c / n_b), w)` (a coat with the base's IOR removes the base's dielectric reflection), and its f90 follows it. The base's perceptual roughness becomes `mix(r, min(1, (r^4 + 2 r_c^4)^(1/4)), w)`. Coat darkening multiplies the diffuse albedo by `mix(1, (1 - K) / (1 - a K), w * darkening)`, with `K` the coat's internal reflectance. All three are applied when the material is created, so the G-buffer holds the coated base.
+- **Light selection and PSR.** The approximate weight of light selection and the RTXDI target function include the coat. Reflection PSR merges a mirror coat with a mirror base into one dirac whose throughput is the sum of both lobes ("Coat and PSR" below). The denoiser roughness guide blends from the base's roughness to the coat's by the coat's share of the specular energy.
+
+Inputs, on `AperturePBR_Opacity` (MDL `anno::unused`, hashed only when set):
+
+| USD input | Default | |
+|---|---|---|
+| `clear_coat_weight`, `clear_coat_roughness` | 0, 0.05 | The coat itself (also `remixapi_MaterialInfoOpaqueClearCoatEXT`), used by both BSDFs |
+| `clear_coat_color` | white | Tints the light that crosses the coat |
+| `clear_coat_ior` | 1.5 | The coat's IOR (stored as `(ior - 1) / 2` in 8 bits) |
+| `clear_coat_darkening` | 0 | OpenPBR `coat_darkening` |
+
+The defaults are the legacy coat's IOR and no darkening, not OpenPBR's 1.6 and 1, so a coat from dev's struct alone and one from `clear_coat_weight` alone look the same. The colour, IOR and darkening reach the shader only where the energy-conserving BSDF shades the material and one of them differs from its default: the BSDF entry then carries them (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT`, B words 2-5; `documentation/SurfaceMaterialExtension.md`). Otherwise the shader uses the defaults, and the coat needs no BSDF entry. The legacy coat ignores them.
+
+The coat's weight and roughness stay in entry A's word 26, as dev's coat stores them. The interaction carries the coat in `coatData0` and `coatData1` (the B word layout), and the legacy coat reads its weight and GGX roughness from the same bytes, rounded through 16-bit floats as dev's interaction carried them. Interaction flag bit 5 (`OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS`) marks a coated pixel in the G-buffer, whose reads fetch the coat words from the material.
+
+Not ported yet from the int line: the coat-weight texture and the roughness ramp (they need a per-pixel layer image), and the coat in the denoisers' specular albedo guide (demodulation would need the material buffers).
+
+### Coat and PSR
+
+Reflection PSR follows one mirror direction, so every lobe present must be a dirac along the shading normal. Under the energy-conserving BSDF a coated pixel takes reflection PSR when it has no diffuse lobe, no emission, and each present specular lobe (the base where its F0 reaches the threshold, the coat where its average reflectance `w * F_avg(ior)` does or it is a mirror) is a mirror. The attenuation is then `F_base * baseWeight + w * F_coat * ms_coat`, the sum of the two lobes' sampled throughputs for the mirror direction. The PSR prepare pass loads the coat words for flagged pixels; a flagged pixel without coat words takes no PSR. With the legacy BSDF a coated pixel takes no PSR, as on dev.
 
 ## Energy table
 
@@ -67,5 +95,7 @@ The screen is a grid of 4 columns and 24 rows. The columns are n.v 1.0, 0.7, 0.4
 | 0, 1 | Calibration: constants 0, 0.5, 1, 1.5 and 0.25, 0.75, 1.25, 2 in R and G |
 | 2 to 7 | White metal (albedo 0, F0 1) at perceptual roughness 0.1, 0.3, 0.5, 0.7, 0.85, 1 |
 | 8 to 23 | White non-metal (albedo 1) at F0 0.04, 0.2, 0.5, 0.86, each at perceptual roughness 0.2, 0.5, 0.8, 1 |
+
+Debug view 918, `DEBUG_VIEW_BSDF_FURNACE_COAT`, puts a white coat (weight 1, IOR 1.6, darkening 1) over the same materials, with the coat's perceptual roughness 0.5, 0.25, 1 and 0 by row (row mod 4), so the dielectric rows pair a sharp coat with the roughest base and a rough coat with the sharpest one. With the energy-conserving BSDF on (mode 1 or 2) it is the OpenPBR coat and every cell should read 1; in Legacy it is dev's clear coat.
 
 To read it, set `rtx.debugView.minValue = 0` and `rtx.debugView.maxValue = 4`, turn on debug view accumulation (`rtx.debugView.accumulation.enable`, with `resetOnCameraTransformChange` off and a few thousand frames), wait until it converges, capture the screen and average each cell. Without accumulation, single pixels of the noisy estimates clip at the display maximum and the 8-bit rounding of noisy pixels biases the cell means. Restart the accumulation after changing an option. The calibration rows map pixel values back to furnace values.

@@ -50,6 +50,13 @@ NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based heig
 - API: `__sky.interior` game value (cloud layer 2 off indoors); `v3.` lines in weather presets. No interface change.
 - Commits: the NUMOS bump and the haze v3 commits of this change.
 - Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+### Energy-conserving BSDF: OpenPBR coat
+Where the energy-conserving BSDF shades a material with a clear coat, the coat is now OpenPBR's coat: a lobe of its own layered by albedo scaling, which tints, roughens, darkens and rescales the base under it and takes part in light selection, NEE caching and reflection PSR. The legacy BSDF keeps the existing clear coat. Materials without a coat keep their keys, and the default kernels do not change.
+- USD inputs `clear_coat_color`, `clear_coat_ior`, `clear_coat_darkening` on `AperturePBR_Opacity` (also declared in its MDL); hashed only when set. `clear_coat_weight` and `clear_coat_roughness` (from #62) drive both coats.
+- Debug view 918, the coat's furnace test.
+- The PSR prepare pass now has a `layers` twin.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md#coat), [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md)
 
 ## 2026-12-08
 

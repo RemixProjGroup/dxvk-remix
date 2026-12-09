@@ -135,7 +135,13 @@
   X(SpecularWeight,                   specular_weight,                        float,          0.f,                        1.f,                        1.f) \
   X(SpecularColor,                    specular_color,                         Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
   X(SpecularIor,                      specular_ior,                           float,          1.f,                        3.f,                        1.5f) \
-  X(DiffuseRoughness,                 base_diffuse_roughness,                 float,          0.f,                        1.f,                        0.f)
+  X(DiffuseRoughness,                 base_diffuse_roughness,                 float,          0.f,                        1.f,                        0.f) \
+  /* OpenPBR coat inputs, for a material with a clear coat (clear_coat_weight, remixapi_MaterialInfoOpaqueClearCoatEXT) */ \
+  /* where the energy-conserving BSDF shades it: the coat's colour, IOR and darkening. The defaults (white, 1.5, 0)     */ \
+  /* give the same coat as dev's clear coat struct alone, not OpenPBR's (1.6, 1). The legacy coat ignores them.          */ \
+  X(CoatColor,                        clear_coat_color,                       Vector3,        Vector3(0.f),               Vector3(1.f),               Vector3(1.f)) \
+  X(CoatIor,                          clear_coat_ior,                         float,          1.f,                        3.f,                        1.5f) \
+  X(CoatDarkening,                    clear_coat_darkening,                   float,          0.f,                        1.f,                        0.f)
 
 #define LIST_OPAQUE_MATERIAL_PARAMS(X)\
   LIST_OPAQUE_MATERIAL_TEXTURES(X) \
@@ -214,7 +220,7 @@ constexpr bool isHashedOnlyWhenSet(std::string_view name) {
          name == "DielectricSpecular" || name == "DielectricSpecularDirectOnly" ||
          name == "SpecularOcclusionConstant" || name == "SpecularOcclusionStrength" ||
          name == "BsdfModel" || name == "SpecularWeight" || name == "SpecularColor" || name == "SpecularIor" ||
-         name == "DiffuseRoughness";
+         name == "DiffuseRoughness" || name == "CoatColor" || name == "CoatIor" || name == "CoatDarkening";
 }
 
 #define WRITE_CTOR_ARGS(name, usd_attr, type, minVal, maxVal, defaultVal) \

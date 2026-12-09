@@ -50,7 +50,8 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionCreat
   polymorphicSurfaceMaterialInteraction.dlssControlMask = opaqueSurfaceMaterialInteraction.dlssControlMask;
   polymorphicSurfaceMaterialInteraction.bdata0 = opaqueSurfaceMaterialInteraction.flags;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  polymorphicSurfaceMaterialInteraction.idata0 = opaqueSurfaceMaterialInteractionPackClearCoat(opaqueSurfaceMaterialInteraction);
+  polymorphicSurfaceMaterialInteraction.idata0 = opaqueSurfaceMaterialInteraction.coatData0;
+  polymorphicSurfaceMaterialInteraction.i32data2 = opaqueSurfaceMaterialInteraction.coatData1;
   polymorphicSurfaceMaterialInteraction.idata1 = uint16_t(round(saturate(opaqueSurfaceMaterialInteraction.diffuseRoughness) * 255.0f));
 #endif
   polymorphicSurfaceMaterialInteraction.bdata1 = opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction.volumetricAnisotropy;

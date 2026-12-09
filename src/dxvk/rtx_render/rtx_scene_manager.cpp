@@ -2883,6 +2883,17 @@ namespace dxvk {
         }
       }
 
+      // The OpenPBR coat inputs (clear_coat_color, clear_coat_ior, clear_coat_darkening) of a coated material, carried by
+      // the BSDF entry only where the energy-conserving BSDF shades it (the same modes as the OpenPBR inputs above) and
+      // only when one differs from its default: a coat without them gets the defaults in the shader (white, IOR 1.5, no
+      // darkening), so it needs no BSDF entry. See documentation/EnergyConservingBsdf.md, "Coat".
+      const Vector3 coatColor = opaqueMaterialData.getCoatColor();
+      const float coatIor = opaqueMaterialData.getCoatIor();
+      const float coatDarkening = opaqueMaterialData.getCoatDarkening();
+      const bool hasOpenPbrCoat = (materialLayers.flags & SURFACE_MATERIAL_EXTENSION_FLAG_CLEAR_COAT) != 0 &&
+        (bsdfMode == EnergyConservingBsdfMode::All || (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn)) &&
+        (coatColor.x != 1.f || coatColor.y != 1.f || coatColor.z != 1.f || coatIor != 1.5f || coatDarkening != 0.f);
+
       subsurfaceMeasurementDistance = opaqueMaterialData.getSubsurfaceMeasurementDistance() * RtxOptions::SubsurfaceScattering::surfaceThicknessScale();
 
       const bool isSubsurfaceScatteringDiffusionProfile = opaqueMaterialData.getSubsurfaceDiffusionProfile();
@@ -2968,6 +2979,9 @@ namespace dxvk {
         if (hasOpenPbr) {
           subsurfaceMaterial.setOpenPbr(diffuseRoughness);
         }
+        if (hasOpenPbrCoat) {
+          subsurfaceMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
       } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
@@ -2992,6 +3006,9 @@ namespace dxvk {
         }
         if (hasOpenPbr) {
           tintOnlyMaterial.setOpenPbr(diffuseRoughness);
+        }
+        if (hasOpenPbrCoat) {
+          tintOnlyMaterial.setCoat(layers.clearCoatWeight, layers.clearCoatRoughness, coatColor, coatIor, coatDarkening);
         }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }

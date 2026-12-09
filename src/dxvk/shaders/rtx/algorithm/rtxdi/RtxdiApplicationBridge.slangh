@@ -392,8 +392,16 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
   const uint subsurfaceMaterialIndex = getSubsurfaceMaterialIndex(surfaceMaterials[primarySurfaceIndex], samplerIndex);
   surface.opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction = subSurfaceMaterialReadHelper(SharedSubsurfaceData[pixel], SharedSubsurfaceDiffusionProfileData[pixel]);
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  // The G-buffer has no clear coat values, so they come from the material.
+  // The G-buffer has no clear coat values, so they come from the material. The target function includes the coat: the
+  // OpenPBR coat where the energy-conserving BSDF shades the material, which needs its opt-in flag here too.
   opaqueSurfaceMaterialInteractionLoadClearCoat(surface.opaqueSurfaceMaterialInteraction, primarySurfaceIndex);
+  if (subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
+      (surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+      (surfaceMaterialExtensions[subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
+      (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR) != 0)
+  {
+    surface.opaqueSurfaceMaterialInteraction.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR);
+  }
   // The target function may be approximate: Lambert for OpenPBR materials.
   surface.opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0;
 #endif

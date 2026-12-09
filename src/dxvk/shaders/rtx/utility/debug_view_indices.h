@@ -335,6 +335,8 @@
 // BSDF furnace (bsdf_furnace.slangh): test opaque materials under a uniform white environment, integrated with the
 // material functions. R = sampled lobes, G = evaluated BSDF over its PDF. Layout in documentation/EnergyConservingBsdf.md.
 #define DEBUG_VIEW_BSDF_FURNACE 917
+// The same materials under a white OpenPBR coat (weight 1, IOR 1.6, darkening 1, roughness by row).
+#define DEBUG_VIEW_BSDF_FURNACE_COAT 918
 
 enum class CompositeDebugView : uint32_t {
   Disabled = 0,

@@ -37,6 +37,13 @@ static const float bsdfFurnaceCalibration[2 * BSDF_FURNACE_COLUMNS] = { 0.0f, 0.
 static const float bsdfFurnaceMetalRoughness[6] = { 0.1f, 0.3f, 0.5f, 0.7f, 0.85f, 1.0f };
 static const float bsdfFurnaceDielectricBaseReflectivity[4] = { 0.04f, 0.2f, 0.5f, 0.86f };
 static const float bsdfFurnaceDielectricRoughness[4] = { 0.2f, 0.5f, 0.8f, 1.0f };
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// DEBUG_VIEW_BSDF_FURNACE_COAT: the coat's perceptual roughness by row (row % 4), so the dielectric rows pair a sharp
+// coat with the roughest base and a rough coat with the sharpest one.
+static const float bsdfFurnaceCoatRoughness[4] = { 0.5f, 0.25f, 1.0f, 0.0f };
+// The coat's IOR, 1.6 (the OpenPBR default), as its byte: (ior - 1) / 2 * 255.
+#define BSDF_FURNACE_COAT_IOR_BYTE 77u
+#endif
 
 OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float baseReflectivity, float perceptualRoughness)
 {
@@ -56,8 +63,8 @@ OpaqueSurfaceMaterialInteraction bsdfFurnaceCreateMaterial(vec3 albedo, float ba
   material.subsurfaceMaterialInteraction.maxSampleRadius = uint8_t(0);
   material.thinFilmThickness = 0.0f;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  material.clearCoatWeight = 0.0f;
-  material.clearCoatRoughness = 0.0f;
+  material.coatData0 = 0u;
+  material.coatData1 = 0u;
   material.diffuseRoughness = 0.0f;
 #endif
   material.dlssControlMask = 0;
@@ -94,6 +101,19 @@ void bsdfFurnaceOutputDebugView(uvec2 pixelCoordinate)
     material = bsdfFurnaceCreateMaterial(
       vec3(1.0f), bsdfFurnaceDielectricBaseReflectivity[dielectricIndex / 4], bsdfFurnaceDielectricRoughness[dielectricIndex % 4]);
   }
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // DEBUG_VIEW_BSDF_FURNACE_COAT puts a white coat over the same materials: the OpenPBR coat with the energy-conserving
+  // BSDF on (mode 1 or 2), where every cell reflects 1; dev's clear coat in Legacy.
+  if (cb.debugView == DEBUG_VIEW_BSDF_FURNACE_COAT)
+  {
+    const uint coatRoughnessByte = uint(round(bsdfFurnaceCoatRoughness[row % 4] * 255.0f));
+    material.flags |= uint8_t(OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR | OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS);
+    // Weight 1 and the roughness, colour white, IOR 1.6, darkening 1 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT layout).
+    material.coatData0 = 0xFFu | (coatRoughnessByte << 8) | (0xFFu << 16) | (0xFFu << 24);
+    material.coatData1 = 0xFFu | (BSDF_FURNACE_COAT_IOR_BYTE << 8) | (0xFFu << 16);
+  }
+#endif
 
   const float normalDotView = bsdfFurnaceNormalDotView[column];
   MinimalRayInteraction minimalRayInteraction;

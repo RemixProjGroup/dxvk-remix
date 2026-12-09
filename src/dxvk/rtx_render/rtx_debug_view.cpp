@@ -251,6 +251,7 @@ namespace dxvk {
         {DEBUG_VIEW_RASTER_FIRST_HIT_COVERAGE, "Raster First Hit Coverage (green raster, red rejected, blue traced)"},
         {DEBUG_VIEW_RASTER_FIRST_HIT_VALIDATION, "Raster First Hit vs Camera Ray (gray same, yellow other surface, red nearer ray hit, blue raster only)"},
         {DEBUG_VIEW_BSDF_FURNACE, "BSDF Furnace (test materials under a white environment, R sampled, G evaluated)"},
+        {DEBUG_VIEW_BSDF_FURNACE_COAT, "BSDF Furnace, Coat (the test materials under a white OpenPBR coat)"},
 
         {DEBUG_VIEW_RTXDI_GRADIENTS, "RTXDI Gradients"},
         {DEBUG_VIEW_RTXDI_CONFIDENCE, "RTXDI Confidence"},

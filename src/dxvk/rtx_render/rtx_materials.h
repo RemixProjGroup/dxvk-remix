@@ -1906,6 +1906,20 @@ struct RtSubsurfaceMaterial {
     updateCachedHash();
   }
 
+  // The OpenPBR coat inputs of a coated material (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT), unorm8 each: B words 2-3, the
+  // coat weight and perceptual roughness (the extension entry's clearCoat bytes) and the coat colour R and G; words 4-5,
+  // the coat colour B, the coat IOR as (ior - 1) / 2 and the coat darkening. See documentation/SurfaceMaterialExtension.md.
+  void setCoat(float weight, float roughness, const Vector3& color, float ior, float darkening) {
+    const auto unorm = [](float value) { return uint16_t(std::lround(std::clamp(value, 0.f, 1.f) * 255.f)); };
+    constexpr size_t w = SURFACE_MATERIAL_BSDF_ENTRY_COAT_WORD;
+    m_bsdfWords[w + 0] = uint16_t(unorm(weight) | (unorm(roughness) << 8));
+    m_bsdfWords[w + 1] = uint16_t(unorm(color.x) | (unorm(color.y) << 8));
+    m_bsdfWords[w + 2] = uint16_t(unorm(color.z) | (unorm((ior - 1.f) * 0.5f) << 8));
+    m_bsdfWords[w + 3] = unorm(darkening);
+    m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT;
+    updateCachedHash();
+  }
+
   // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
   bool hasBsdfEntry() const {
     return !m_isBsdfEntry && m_bsdfWords[0] != 0;

@@ -28,6 +28,9 @@ static const uint8_t opaqueLobeTypeDiffuseReflection = uint8_t(0u);
 static const uint8_t opaqueLobeTypeSpecularReflection = uint8_t(1u);
 static const uint8_t opaqueLobeTypeOpacityTransmission = uint8_t(2u);
 static const uint8_t opaqueLobeTypeDiffuseTransmission = uint8_t(3u);
+// The OpenPBR coat (opaqueSurfaceMaterialInteractionHasCoat): a glossy lobe, so it counts as specular. Only the layers
+// kernels sample it.
+static const uint8_t opaqueLobeTypeCoatReflection = uint8_t(4u);
 
 static const uint8_t translucentLobeTypeSpecularReflection = uint8_t(0u);
 static const uint8_t translucentLobeTypeSpecularTransmission = uint8_t(1u);
@@ -248,11 +251,13 @@ struct OpaqueSurfaceMaterialInteraction
   SubsurfaceMaterialInteraction subsurfaceMaterialInteraction;
   // Note: A value of 0 in the thin film thickness indicates the thin film is disabled.
   float thinFilmThickness;
-  // The clear coat's weight and GGX (not perceptual) roughness. A weight of 0 means the material has no coat, and every
-  // coat path is skipped. See documentation/ClearCoatMaterial.md.
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  float clearCoatWeight;
-  float clearCoatRoughness;
+  // The clear coat (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS), 0 otherwise. coatData0: weight, perceptual
+  // roughness, colour R, G; coatData1: colour B, IOR ((ior - 1) / 2), darkening; unorm8 each (BSDF entry words 2-5,
+  // SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT). A weight of 0 means no coat, and every coat path is skipped. The legacy BSDF
+  // reads only the weight and roughness (documentation/ClearCoatMaterial.md); opaqueCoatCreate decodes all of it.
+  uint32_t coatData0;
+  uint32_t coatData1;
   // The OpenPBR base diffuse roughness (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR), 0 otherwise. 8-bit precision.
   float diffuseRoughness;
 #endif
@@ -353,6 +358,10 @@ struct PolymorphicSurfaceMaterialInteraction
 
   uint32_t i32data0;
   uint32_t i32data1;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Opaque: the second coat word (coatData1; coatData0 is in idata0).
+  uint32_t i32data2;
+#endif
   uint32_t dlssControlMask;
 
   uint8_t bdata0;

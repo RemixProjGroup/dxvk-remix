@@ -451,6 +451,14 @@ struct NEECacheUtils
 
     MinimalRayInteraction minimalRayInteraction;
     minimalRayInteraction.viewDirection = viewDirection;
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+    // With an OpenPBR coat a specular first lobe may be the coat or the base specular lobe, so the PDF of every lobe is
+    // evaluated instead of reusing the sampled one.
+    if (opaqueSurfaceMaterialInteractionHasCoat(opaqueSurfaceMaterialInteraction))
+    {
+      return opaqueSurfaceMaterialInteractionCalcSolidAnglePdf(opaqueSurfaceMaterialInteraction, minimalRayInteraction, sampleDirection);
+    }
+#endif
     float totalPdf = 0;
     if (firstSampledLobeIsSpecular)
     {

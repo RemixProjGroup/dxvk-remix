@@ -574,7 +574,10 @@ namespace dxvk {
       1.f, // SpecularWeight
       Vector3(1.f), // SpecularColor
       1.5f, // SpecularIor: F0 0.04
-      0.f // DiffuseRoughness: Lambert
+      0.f, // DiffuseRoughness: Lambert
+      Vector3(1.f), // CoatColor
+      1.5f, // CoatIor
+      0.f // CoatDarkening
     ));
 
     m_hasInitializedMaterialDataThisFrame = true;

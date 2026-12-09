@@ -821,7 +821,10 @@ namespace {
           src.getSpecularWeight(),
           src.getSpecularColor(),
           src.getSpecularIor(),
-          src.getDiffuseRoughness()
+          src.getDiffuseRoughness(),
+          src.getCoatColor(),
+          src.getCoatIor(),
+          src.getCoatDarkening()
         };
         if (src.getLayers().isSet()) {
           OpaqueMaterialLayers layers = src.getLayers();
@@ -1035,6 +1038,9 @@ namespace {
           Vector3{ 1.f, 1.f, 1.f }, // SpecularColor
           1.5f, // SpecularIor
           0.f, // DiffuseRoughness
+          Vector3{ 1.f, 1.f, 1.f }, // CoatColor
+          1.5f, // CoatIor
+          0.f, // CoatDarkening
         };
         const OpaqueMaterialLayers layers = toOpaqueMaterialLayers(
           pnext::find<remixapi_MaterialInfoOpaqueDetailLayersEXT>(&info), pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info),
