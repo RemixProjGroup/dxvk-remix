@@ -181,6 +181,7 @@ dxvk_src = files([
   'rtx_render/rtx_accel_size_cache.h',
   'rtx_render/rtx_accumulation.cpp',
   'rtx_render/rtx_accumulation.h',
+  'rtx_render/rtx_anti_culling_view.h',
   'rtx_render/rtx_sparse_rendering.cpp',
   'rtx_render/rtx_sparse_rendering.h',
   'rtx_render/rtx_asset_data.h',

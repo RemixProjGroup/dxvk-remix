@@ -24,6 +24,14 @@ Future plans:
 - GPU-based anti-culling: Since each instance is independent, optimizing with GPU is a viable option. However, the lack of indirect BVH generation commands necessitates additional synchronizations and copies, potentially impacting performance compared to the current CPU version.
 - Initial frame geometries prediction: Addressing the issue of missing geometries at the beginning of the game remains a challenge. Options include fetching shadow passes or moving the camera around to pre-warm the BVH.
 
+## Free camera
+
+Anti-culling always follows the game camera, never the free camera. The game culls against its own camera, so an object is kept while it is outside the game camera's frustum and dropped when the game stops drawing it inside that frustum, wherever the free camera looks. With the free camera you can fly around and see the world behind and beside the game camera, as the path tracer sees it.
+
+- [rtx.antiCulling.enableWithFreeCamera](../RtxOptions.md) (on by default) keeps object and light anti-culling running while the free camera is on. Turn it off to stop anti-culling while the free camera is on; the objects it kept are then dropped.
+- A jump of the game camera (a level change, a loading screen) still frees the old scene while the free camera is on.
+- Objects the game never drew cannot be shown. Fly the game camera around first to fill the scene.
+
 ## Anti-Culling Lights
 
 Similar to the Anti-Culling objects, some games also do culling on analytical lights. Current anti-culling system only support spherical lights and rectangle lights, but it's easy to extend to other shapes. Enable this feature by simply setup [rtx.antiCulling.light.enable](../RtxOptions.md)

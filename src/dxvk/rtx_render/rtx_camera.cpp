@@ -117,6 +117,10 @@ namespace dxvk
     return lengthSqr(getViewToWorld()[3] - getPreviousViewToWorld()[3]) > RtxOptions::getUniqueObjectDistanceSqr();
   }
 
+  bool RtCamera::isGameCameraCut() const {
+    return lengthSqr(getViewToWorld(false)[3] - getPreviousViewToWorld(false)[3]) > RtxOptions::getUniqueObjectDistanceSqr();
+  }
+
   bool RtCamera::m_isFreeCameraEnabled;
 
   bool RtCamera::isFreeCameraEnabled() {

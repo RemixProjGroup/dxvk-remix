@@ -3692,7 +3692,9 @@ namespace dxvk {
         }
         m_pendingCutFrame = kNoKeptCut;
       }
-      if (m_cameraManager.isCameraCutThisFrame() && !didTeleport && !cameraReturned) {
+      if (anti_culling::armKeptCut(m_cameraManager.isCameraCutThisFrame(), RtCamera::enableFreeCamera(),
+                                   RtxOptions::AntiCulling::enableWithFreeCamera(), getCamera().isGameCameraCut(),
+                                   didTeleport, cameraReturned)) {
         m_pendingCutFrame = frameId;
         m_pendingCutFrom = getCamera().getPreviousPosition(false);
       }
@@ -4013,7 +4015,8 @@ namespace dxvk {
 
     // Check Anti-Culling Support:
     // When the game doesn't set up the View Matrix, we must disable Anti-Culling to prevent visual corruption.
-    m_isAntiCullingSupported = (getCamera().getViewToWorld() != Matrix4d());
+    // The game camera decides, because anti-culling tests against its frustum.
+    m_isAntiCullingSupported = (getCamera().getViewToWorld(false) != Matrix4d());
     prepPhase(8);
   }
 

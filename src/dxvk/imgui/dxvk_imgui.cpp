@@ -5490,7 +5490,8 @@ namespace dxvk {
 
       ImGui::Indent();
 
-      if (RtCamera::enableFreeCamera()) {
+      RemixGui::Checkbox("Keep Anti-Culling With Free Camera", &RtxOptions::AntiCulling::enableWithFreeCameraObject());
+      if (RtCamera::enableFreeCamera() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
         ImGui::TextUnformatted("Off while the free camera is on.");
       } else if (ctx->getCommonObjects()->getSceneManager().isAntiCullingSupported()) {
         RemixGui::Checkbox("Anti-Culling Objects", &RtxOptions::AntiCulling::Object::enableObject());

@@ -43,6 +43,7 @@
 #include "rtx_dlss.h"
 #include "rtx_materials.h"
 #include "rtx/pass/material_args.h"
+#include "rtx_anti_culling_view.h"
 #include "rtx_option.h"
 #include "rtx_option_manager.h"
 #include "rtx_hashing.h"
@@ -870,12 +871,17 @@ namespace dxvk {
         RTX_OPTION("rtx.antiCulling.light", float, fovScale, 1.0f, "Scalar of the FOV of lights Anti-Culling Frustum.");
       };
 
+      RTX_OPTION("rtx.antiCulling", bool, enableWithFreeCamera, true,
+                 "Keeps object and light anti-culling running while the free camera is on.\n"
+                 "Objects are always judged against the game camera's frustum, so the free camera can look at what the game culled.\n"
+                 "When off, anti-culling stops while the free camera is on and the objects it kept are dropped.");
+
       inline static bool isObjectAntiCullingEnabled() {
-        return RtxOptions::AntiCulling::Object::enable() && !RtCamera::enableFreeCamera();
+        return anti_culling::active(Object::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
       }
 
       inline static bool isLightAntiCullingEnabled() {
-        return RtxOptions::AntiCulling::Light::enable() && !RtCamera::enableFreeCamera();
+        return anti_culling::active(Light::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
       }
     };
 

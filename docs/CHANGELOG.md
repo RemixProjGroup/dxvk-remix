@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Anti-culling keeps running with the free camera
+Anti-culling stopped whenever the free camera was on, so everything it kept was dropped and the free camera showed only what the game drew that frame. It now stays on and still judges objects and lights against the game camera's frustum, so the free camera can look at what the game culled. With the free camera off nothing changes.
+- Options: added `rtx.antiCulling.enableWithFreeCamera` (default on, a strict fix: it only acts while the free camera is on).
+- Docs: [anticulling-rewrite.md](anticulling-rewrite.md), [AntiCullingSystem.md](../documentation/AntiCullingSystem.md#free-camera)
+
 ### Software OMM: one switch for GPUs without VK_EXT_opacity_micromap
 `rtx.alphaBake.softwareOmmAuto` turns on software opacity micromaps on GPUs without the extension (AMD, Intel) together with the two consumers that reproduce the hardware micromap image and measured neutral on NVIDIA: visibility rays and the primary/PSR resolve skip. It does nothing on GPUs with the extension, so NVIDIA renders as before. The Opacity Micromap menu section is now shown without the extension too, with the switch in it. The gating rules moved into `rtx_software_omm.h` with a unit test (`test_software_omm`). No shader changes.
 - Options: added `rtx.alphaBake.softwareOmmAuto` (default off; preset-independent, since it only acts without the extension and trades no quality).
