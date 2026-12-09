@@ -523,6 +523,9 @@ private:
   static inline bool registered = registerType();
 public:
   const RtComponentSpec* getSpec() const final {
+    // A class template's static data member is only initialized when something uses it, and clang does not
+    // instantiate unused ones as MSVC does. Using `registered` here registers every component whose vtable is emitted.
+    (void) registered;
     return Derived::getStaticSpec();
   }
 };

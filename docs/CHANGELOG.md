@@ -28,6 +28,11 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-08
+
+### Remix Logic components register in clang-cl builds
+Builds made with clang-cl (the Linux cross-build) registered no Remix Logic components, so every graph failed to load with unknown node types. Each component's registration is now instantiated explicitly instead of relying on MSVC instantiating unused template members.
+
 ## 2026-12-05
 
 ### Linux build: job count from available RAM
