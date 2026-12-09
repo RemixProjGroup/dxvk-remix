@@ -62,6 +62,13 @@ A draw that sampled a texture used as a render target crashed the renderer when 
 In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
 - Options: none.
 - Commits: the commit that adds this entry.
+### Energy-conserving BSDF: per-material opt-in and OpenPBR base inputs
+A material can now opt in to the energy-conserving BSDF and carry OpenPBR inputs: with the new mode "Opt-in materials only" it is shaded by the new BSDF while its neighbours stay legacy. Its `specular_weight`, `specular_color` and `specular_ior` become its dielectric F0 and `base_diffuse_roughness` its EON diffuse roughness, only where the new BSDF shades it; the legacy BSDF ignores them, and materials without them keep their keys and look. The opt-in code is in the `layers` kernels, so scenes without such materials run the kernels they ran before.
+- USD inputs `bsdf_model`, `specular_weight`, `specular_color`, `specular_ior`, `base_diffuse_roughness` on `AperturePBR_Opacity` (also declared in its MDL); other runtimes ignore them. The Remix API struct follows in a later change.
+- Options: `rtx.opaqueMaterial.energyConservingBsdf.mode` 1 (Opt-in materials only). Changing the mode now rebuilds the materials and re-translates every draw, so instances the Remix API retains pick it up.
+- Commits: the commit that adds this entry.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md)
+
 ### Energy-conserving opaque BSDF
 The legacy opaque BSDF loses the light that scatters more than once between microfacets (a white rough metal keeps 31 to 64 percent) and its diffuse lobe ignores the material's real F0, so a white non-metal can reflect more light than it receives. A new mode compensates the specular lobe for multiple scattering (Turquin 2019) and couples an energy-preserving Oren-Nayar diffuse (EON, the base diffuse of OpenPBR 1.1) to the specular energy, from a 32 x 32 table baked into the shaders, so a white material reflects exactly 1. It uses the same material data and needs no new binding. Legacy, the default, renders as before.
 - Options: added `rtx.opaqueMaterial.energyConservingBsdf.mode` (0: Legacy, the default; 2: all opaque materials; 1 is kept for a per-material opt-in) and `rtx.opaqueMaterial.energyConservingBsdf.diffuseRoughnessScale` (0, Lambert).

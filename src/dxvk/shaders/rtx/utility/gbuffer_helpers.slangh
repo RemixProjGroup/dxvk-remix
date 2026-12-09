@@ -160,6 +160,16 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
     opaqueSurfaceMaterialInteractionLoadClearCoat(coat, surfaceIndexTexture[position]);
     polymorphicSurfaceMaterialInteraction.idata0 = opaqueSurfaceMaterialInteractionPackClearCoat(coat);
   }
+
+  // The OpenPBR base diffuse roughness has no room in the G-buffer either, so it comes from the material's BSDF entry
+  // (B word 31), only for pixels whose material carries it.
+  if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque)
+  {
+    polymorphicSurfaceMaterialInteraction.idata1 =
+      (polymorphicSurfaceMaterialInteraction.bdata0 & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) != 0 ?
+      uint16_t(opaqueSurfaceMaterialInteractionLoadOpenPbrDiffuseRoughnessByte(surfaceIndexTexture[position])) :
+      uint16_t(0);
+  }
 #endif
 
   return polymorphicSurfaceMaterialInteraction;

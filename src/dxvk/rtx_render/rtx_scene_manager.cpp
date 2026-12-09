@@ -2611,6 +2611,9 @@ namespace dxvk {
       // And the specular occlusion toggle (rtx.specularOcclusion.enable), which decides whether the entry carries it.
       const uint32_t specularOcclusionToggle = SpecularOcclusionOptions::enable() ? 1u : 0u;
       preCreationHash = XXH64(&specularOcclusionToggle, sizeof(specularOcclusionToggle), preCreationHash);
+      // And the energy-conserving BSDF mode, which decides whether the entry carries the OpenPBR inputs.
+      const uint32_t energyConservingBsdfMode = uint32_t(EnergyConservingBsdfOptions::mode());
+      preCreationHash = XXH64(&energyConservingBsdfMode, sizeof(energyConservingBsdfMode), preCreationHash);
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
@@ -2767,8 +2770,8 @@ namespace dxvk {
         && (albedoTint.x != 1.f || albedoTint.y != 1.f || albedoTint.z != 1.f);
 
       // Per-material dielectric F0 (remixapi_MaterialInfoDielectricSpecularEXT), carried by the extension's BSDF entry.
-      const Vector3 dielectricSpecular = opaqueMaterialData.getDielectricSpecular();
-      const bool hasDielectricSpecular = RtxOptions::HostImport::enableMaterialDielectricSpecular()
+      Vector3 dielectricSpecular = opaqueMaterialData.getDielectricSpecular();
+      bool hasDielectricSpecular = RtxOptions::HostImport::enableMaterialDielectricSpecular()
         && (dielectricSpecular.x > 0.f || dielectricSpecular.y > 0.f || dielectricSpecular.z > 0.f);
       const bool dielectricSpecularDirectOnly = hasDielectricSpecular
         && RtxOptions::HostImport::enableDielectricSpecularDirectOnly()
@@ -2780,6 +2783,37 @@ namespace dxvk {
       const float specularOcclusionStrength = opaqueMaterialData.getSpecularOcclusionStrength();
       const bool hasSpecularOcclusion = SpecularOcclusionOptions::enable()
         && specularOcclusionConstant < 1.f && specularOcclusionStrength > 0.f;
+
+      // OpenPBR inputs (the USD inputs on AperturePBR_Opacity), carried by the BSDF entry only where the
+      // energy-conserving BSDF shades the material: an opted-in material (bsdf_model 1) with the mode "Opt-in materials
+      // only", or a material with any OpenPBR input with the mode "All opaque materials". In Legacy mode nothing is
+      // written, so the legacy BSDF never sees them. See documentation/EnergyConservingBsdf.md.
+      const EnergyConservingBsdfMode bsdfMode = EnergyConservingBsdfOptions::mode();
+      const float specularWeight = opaqueMaterialData.getSpecularWeight();
+      const Vector3 specularColor = opaqueMaterialData.getSpecularColor();
+      const float specularIor = opaqueMaterialData.getSpecularIor();
+      const float diffuseRoughness = opaqueMaterialData.getDiffuseRoughness();
+      const bool openPbrSpecular = specularWeight != 1.f || specularIor != 1.5f ||
+        specularColor.x != 1.f || specularColor.y != 1.f || specularColor.z != 1.f;
+      const bool optsIn = opaqueMaterialData.getBsdfModel() == 1;
+      const bool hasOpenPbr =
+        (bsdfMode == EnergyConservingBsdfMode::OptIn && optsIn) ||
+        (bsdfMode == EnergyConservingBsdfMode::All && (optsIn || openPbrSpecular || diffuseRoughness > 0.f));
+      if (hasOpenPbr) {
+        m_bsdfLayersMaterialCreated.store(true, std::memory_order_relaxed); // See hasCreatedBsdfLayersMaterial().
+      }
+      if (hasOpenPbr && openPbrSpecular) {
+        // F0 = specular_weight * specular_color * F0(specular_ior). A per-material dielectric F0
+        // (remixapi_MaterialInfoDielectricSpecularEXT) stands in for F0(specular_ior), so weight and colour scale it and
+        // the IOR applies only to materials without one.
+        const float iorRatio = (specularIor - 1.f) / (specularIor + 1.f);
+        const Vector3 baseF0 = hasDielectricSpecular ? dielectricSpecular : Vector3(iorRatio * iorRatio);
+        dielectricSpecular = Vector3(
+          std::clamp(specularWeight * specularColor.x * baseF0.x, 0.f, 1.f),
+          std::clamp(specularWeight * specularColor.y * baseF0.y, 0.f, 1.f),
+          std::clamp(specularWeight * specularColor.z * baseF0.z, 0.f, 1.f));
+        hasDielectricSpecular = true;
+      }
 
       // The layers (remixapi_MaterialInfoOpaqueDetailLayersEXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT,
       // remixapi_MaterialInfoOpaqueClearCoatEXT), carried by the surface material extension entry.
@@ -2931,8 +2965,11 @@ namespace dxvk {
         if (hasSpecularOcclusion) {
           subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
         }
+        if (hasOpenPbr) {
+          subsurfaceMaterial.setOpenPbr(diffuseRoughness);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion) {
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
         // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
         auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
@@ -2952,6 +2989,9 @@ namespace dxvk {
         }
         if (hasSpecularOcclusion) {
           tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+        }
+        if (hasOpenPbr) {
+          tintOnlyMaterial.setOpenPbr(diffuseRoughness);
         }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }

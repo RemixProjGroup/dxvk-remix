@@ -357,8 +357,8 @@ public:
   // is created. Until then no surface can carry a material thin film / be a portal (the G-buffer slim levels read it).
   bool hasCreatedThinFilmMaterial() const { return m_thinFilmMaterialCreated.load(std::memory_order_relaxed); }
   bool hasCreatedRayPortalMaterial() const { return m_rayPortalMaterialCreated.load(std::memory_order_relaxed); }
-  // Sticky, set once any material with BSDF layers (a clear coat) is created. Until then no surface has them, so the
-  // kernels without the layer code serve (RtFrameFeatures::bsdfLayers).
+  // Sticky, set once any material with BSDF layers (a clear coat, or OpenPBR inputs the energy-conserving BSDF shades) is
+  // created. Until then no surface has them, so the kernels without the layer code serve (RtFrameFeatures::bsdfLayers).
   bool hasCreatedBsdfLayersMaterial() const { return m_bsdfLayersMaterialCreated.load(std::memory_order_relaxed); }
   const LightManager& getLightManager() const { return m_lightManager; }
   const GraphManager& getGraphManager() const { return m_graphManager; }

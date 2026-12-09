@@ -151,6 +151,26 @@ void opaqueSurfaceMaterialInteractionLoadClearCoat(inout OpaqueSurfaceMaterialIn
   }
 }
 
+// Returns the OpenPBR base diffuse roughness byte (low byte of B word 31) of a surface's opaque material, for an
+// interaction decoded from the G-buffer, which keeps only OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR. 0 when the
+// material has no BSDF entry.
+uint opaqueSurfaceMaterialInteractionLoadOpenPbrDiffuseRoughnessByte(uint surfaceIndex)
+{
+  if (surfaceIndex == SURFACE_INDEX_INVALID || !surfaceMaterials[surfaceIndex].isOpaque())
+  {
+    return 0u;
+  }
+
+  const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(surfaceMaterials[surfaceIndex]);
+  if (opaqueSurfaceMaterial.subsurfaceMaterialIndex == SURFACE_INDEX_INVALID ||
+      (surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) == 0)
+  {
+    return 0u;
+  }
+
+  return (surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex + 1].data[3].w >> 16) & 0xFFu;
+}
+
 // Unpacks the clear coat the polymorphic interaction carries in idata0 (two halves: weight, GGX roughness).
 void opaqueSurfaceMaterialInteractionUnpackClearCoat(inout OpaqueSurfaceMaterialInteraction material, uint packedClearCoat)
 {
@@ -166,9 +186,17 @@ uint opaqueSurfaceMaterialInteractionPackClearCoat(OpaqueSurfaceMaterialInteract
 #endif
 
 // Returns true when the energy-conserving BSDF shades the material (documentation/EnergyConservingBsdf.md).
+// "Opt-in materials only" shades the materials with OpenPBR inputs (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR),
+// which exist only in the layers kernels.
 bool opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(OpaqueSurfaceMaterialInteraction material)
 {
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  return cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL ||
+    (cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_OPT_IN &&
+     (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) != 0);
+#else
   return cb.opaqueMaterialArgs.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL;
+#endif
 }
 
 // The specular energy of the energy-conserving BSDF for a view angle. baseReflectivity is the F0 of the path:
@@ -188,7 +216,14 @@ vec3 opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
   float /* n.l */ normalDotInputDirection,
   float /* n.v */ normalDotOutputDirection)
 {
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // A material with OpenPBR inputs has its own base diffuse roughness; others derive it from the specular roughness.
+  const float diffuseRoughness = (material.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR) != 0 ?
+    material.diffuseRoughness :
+    cb.opaqueMaterialArgs.energyConservingBsdfDiffuseRoughnessScale * sqrt(material.isotropicRoughness);
+#else
   const float diffuseRoughness = cb.opaqueMaterialArgs.energyConservingBsdfDiffuseRoughnessScale * sqrt(material.isotropicRoughness);
+#endif
 
   return evalEnergyPreservingOrenNayarDiffuse(
     material.albedo, diffuseRoughness, inputDirectionDotOutputDirection, normalDotInputDirection, normalDotOutputDirection) *
@@ -1412,6 +1447,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   opaqueSurfaceMaterialInteraction.clearCoatWeight = 0.0f;
   opaqueSurfaceMaterialInteraction.clearCoatRoughness = 0.0f;
+  opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0f;
 #endif
   if (!surface.isMatte && opaqueSurfaceMaterial.subsurfaceMaterialIndex != SURFACE_INDEX_INVALID)
   {
@@ -1493,6 +1529,17 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       opaqueSurfaceMaterialInteraction.baseReflectivity *=
         calcSpecularOcclusion(cb.opaqueMaterialArgs.specularOcclusionMode, occlusion, strength, roughness, nDotV);
     }
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+    // OpenPBR inputs (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR): the material opts in to the energy-conserving BSDF and
+    // carries its base diffuse roughness in the low byte of B word 31. Its specular inputs are already in the F0 above.
+    if (cb.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_LEGACY &&
+        (bsdfFlags & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR) != 0)
+    {
+      opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR;
+      opaqueSurfaceMaterialInteraction.diffuseRoughness = float((bsdfWords24To31.w >> 16) & 0xFFu) / 255.0f;
+    }
+#endif
   }
    
   // Note: Roughness loaded from texture is a perceptual roughness value (for optimal encoding), so this works as intended.
@@ -1608,6 +1655,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(Polymorp
   opaqueSurfaceMaterialInteraction.flags = polymorphicSurfaceMaterialInteraction.bdata0;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   opaqueSurfaceMaterialInteractionUnpackClearCoat(opaqueSurfaceMaterialInteraction, polymorphicSurfaceMaterialInteraction.idata0);
+  opaqueSurfaceMaterialInteraction.diffuseRoughness = float(polymorphicSurfaceMaterialInteraction.idata1) / 255.0f;
 #endif
 
   return opaqueSurfaceMaterialInteraction;
@@ -1659,9 +1707,11 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   // We don't store this in the G-buffer
   opaqueSurfaceMaterialInteraction.normalDetail = float(0.0f);
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  // Nor this. polymorphicSurfaceMaterialInteractionReadFromGBuffer loads it for HAS_CLEAR_COAT.
+  // Nor these. polymorphicSurfaceMaterialInteractionReadFromGBuffer loads the coat for HAS_CLEAR_COAT and the diffuse
+  // roughness for OPEN_PBR.
   opaqueSurfaceMaterialInteraction.clearCoatWeight = 0.0f;
   opaqueSurfaceMaterialInteraction.clearCoatRoughness = 0.0f;
+  opaqueSurfaceMaterialInteraction.diffuseRoughness = 0.0f;
 #endif
   opaqueSurfaceMaterialInteraction.dlssControlMask = float4x32ToUnorm4x8(1.0f.rrrr);
 

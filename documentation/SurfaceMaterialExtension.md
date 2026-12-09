@@ -42,16 +42,17 @@ Entry B holds inputs that do not fit in entry A. Word 0 is its own flags word (`
 | 26-28 | dielectric F0, f16 linear RGB (`remixapi_MaterialInfoDielectricSpecularEXT`) | `DIELECTRIC_SPECULAR` (9), `DIELECTRIC_SPECULAR_DIRECT_ONLY` (10) |
 | 29 | reserved for a specular occlusion texture | |
 | 30 | specular occlusion: constant (low byte) and strength (high byte), unorm8 (`remixapi_MaterialInfoSpecularOcclusionEXT`) | `SPECULAR_OCCLUSION` (11) |
-| 31 | reserved | |
+| 31 | OpenPBR base diffuse roughness, unorm8 in the low byte; the high byte is reserved ([EnergyConservingBsdf.md](EnergyConservingBsdf.md)) | `OPEN_PBR` (12) |
 
-Bits 12-15 are free.
+Bits 13-15 are free. `OPEN_PBR` is written only while `rtx.opaqueMaterial.energyConservingBsdf.mode` lets the
+energy-conserving BSDF shade the material, and is read only by the `layers` kernels (`docs/ShaderVariants.md`).
 
 The shader reads entry B only when entry A has the `BSDF_ENTRY` flag. It then loads B's word 0 and words 24-31, one
 16-byte load each. A material without entry B reads nothing more than before.
 
 ## How the CPU keeps the pair together
 
-- `RtSubsurfaceMaterial` keeps B's words with entry A (`setDielectricSpecular`) and makes the
+- `RtSubsurfaceMaterial` keeps B's words with entry A (`setDielectricSpecular`, `setSpecularOcclusion`, `setOpenPbr`) and makes the
   B entry with `bsdfEntry()`. Entry A has a B entry when any B flag is set.
 - `SceneManager::trackSurfaceExtension` stores the pair with `SparseUniqueCache::trackWithSuccessor`: entry A goes in
   the cache's map, and entry B is appended right after it without a map entry. Entry A's hash folds in B's words, so two

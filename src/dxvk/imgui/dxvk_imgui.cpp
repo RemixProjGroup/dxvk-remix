@@ -238,6 +238,7 @@ namespace dxvk {
     "Energy-Conserving BSDF",
     RemixGui::ComboWithKey<EnergyConservingBsdfMode>::ComboEntries { {
         {EnergyConservingBsdfMode::Legacy, "Legacy"},
+        {EnergyConservingBsdfMode::OptIn, "Opt-in Materials Only"},
         {EnergyConservingBsdfMode::All, "All Opaque Materials"}
     } }
   };

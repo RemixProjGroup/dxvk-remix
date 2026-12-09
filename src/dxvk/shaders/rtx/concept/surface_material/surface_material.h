@@ -253,6 +253,8 @@ struct OpaqueSurfaceMaterialInteraction
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   float clearCoatWeight;
   float clearCoatRoughness;
+  // The OpenPBR base diffuse roughness (OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_OPEN_PBR), 0 otherwise. 8-bit precision.
+  float diffuseRoughness;
 #endif
   uint32_t dlssControlMask;
   uint8_t flags;
