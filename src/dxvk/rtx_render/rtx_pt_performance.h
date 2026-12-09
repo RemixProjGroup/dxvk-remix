@@ -211,6 +211,33 @@ namespace dxvk {
                "get noisier for a few frames, the output flickers a little more, and rough reflections follow camera "
                "moves less well. Without the pre-pass, rare bright bounces in dark areas stay as blotches. It has no "
                "effect with DLSS Ray Reconstruction, which replaces NRD.");
+    RTX_OPTION_ARGS("rtx.ptPerformance", float, denoiserHistoryMs, 0.0f,
+                    "The longest history, in milliseconds, the primary NRD instances keep in performance mode, 0 to 1000. "
+                    "0 keeps their own lengths: 500 ms for the combined instance (rtx.ptPerformance.combinedDenoiser), "
+                    "250 ms for direct and 450 ms for indirect light. Above 0 each instance keeps the shorter of its own "
+                    "length and this, and its frame count may drop below the usual 15-frame minimum down to "
+                    "rtx.ptPerformance.denoiserMinHistoryFrames, so at low frame rates the history stays this long in "
+                    "time. Lighting changes and moving shadows then trail for less time, and the image gets noisier. "
+                    "Applies with NRD while rtx.adaptiveAccumulation is on, not with DLSS Ray Reconstruction.",
+                    args.minValue = 0.0f, args.maxValue = 1000.0f);
+    RTX_OPTION_ARGS("rtx.ptPerformance", int, denoiserMinHistoryFrames, 8,
+                    "The fewest frames of history the primary NRD instances keep in performance mode while "
+                    "rtx.ptPerformance.denoiserHistoryMs is above 0, 2 to 32, in place of the usual 15. It never drops "
+                    "to or below an instance's fast history length, which would turn NRD's history clamping off.",
+                    args.minValue = 2, args.maxValue = 32);
+    RTX_OPTION("rtx.ptPerformance", bool, denoiserSkipAntiFirefly, false,
+               "Turns NRD's anti-firefly filter off for the primary instances in performance mode. In ReLAX that filter "
+               "replaces a pixel brighter than all its neighbours with the brightest neighbour and writes the result "
+               "into the history, so isolated bright samples, such as the rare bounces of dark rooms lit through a "
+               "gap, lose their energy every frame and those areas settle darker than path tracing. On keeps that "
+               "light and lets more fireflies through. Has no effect with DLSS Ray Reconstruction.");
+    RTX_OPTION_ARGS("rtx.ptPerformance", float, denoiserFastHistoryClampSigma, 0.0f,
+                    "The width of the box, in standard deviations of the fast history, into which NRD clamps the "
+                    "long history in performance mode, 0 to 4. 0 keeps the instance's own value: 3 for the combined "
+                    "and indirect ReLAX instances, 2 in ReBLUR. Smaller values cut trailing behind moving objects and "
+                    "lighting changes sooner, and darken rare bright bounces more. Has no effect with DLSS Ray "
+                    "Reconstruction.",
+                    args.minValue = 0.0f, args.maxValue = 4.0f);
 
     // True while performance mode is on.
     static bool active() {
@@ -220,6 +247,11 @@ namespace dxvk {
     // True while performance mode runs NRD with fewer passes.
     static bool reducesDenoiser() {
       return active() && reducedDenoiser();
+    }
+
+    // True while performance mode changes the history, clamping or anti-firefly settings of the primary NRD instances.
+    static bool tunesDenoiserHistory() {
+      return active() && (denoiserHistoryMs() > 0.0f || denoiserSkipAntiFirefly() || denoiserFastHistoryClampSigma() > 0.0f);
     }
 
     // True while performance mode takes indirect light from the SHARC radiance cache, which needs device features

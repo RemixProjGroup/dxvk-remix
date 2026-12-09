@@ -687,6 +687,7 @@ namespace dxvk {
       " sparseRate=", f3(sparseRate),
       " separateDenoisers=", RtxOptions::resolvedDenoiseDirectAndIndirectLightingSeparately() ? 1 : 0,
       " reducedDenoiser=", PtPerformance::reducesDenoiser() ? 1 : 0,
+      " denoiserHistoryTuned=", PtPerformance::tunesDenoiserHistory() ? 1 : 0,
       " indirectAlphaOpaqueFrom=", alphaOpaqueDistance < 0.0f ? std::string("-") : f2(alphaOpaqueDistance),
       " cacheHit=", pctOrDash(rc[PT_PERFORMANCE_COUNTER_CACHE_HITS], rc[PT_PERFORMANCE_COUNTER_CACHE_QUERIES]),
       " cacheHitResolvable=", pctOrDash(rc[PT_PERFORMANCE_COUNTER_CACHE_HITS], resolvableQueries),

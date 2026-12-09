@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-08
 
+### Path Tracing: Performance: denoiser history options and the SHARC deposit limit bias
+Performance mode on the NRD path trails moving shadows and lighting changes, settles too dark where bounce light is rare, and accumulates slowly after disocclusions. Three opt-in options tune the primary NRD instances in performance mode for an in-game A/B, and the SHARC option descriptions now state that the deposit limit pins cells whose bright samples are rarer than one in `maxDepositRatio` deposits near that share of the ceiling, which darkens rooms lit only through a gap. Defaults are unchanged and no shader changed.
+- Options: added `rtx.ptPerformance.denoiserHistoryMs` (0, off), `rtx.ptPerformance.denoiserMinHistoryFrames` (8, applies only with the history cap), `rtx.ptPerformance.denoiserFastHistoryClampSigma` (0, off), `rtx.ptPerformance.denoiserSkipAntiFirefly` (off). Preset-independent until the A/B picks values. Descriptions of `rtx.sharc.maxDepositRatio` and `rtx.sharc.minSampleCount` corrected.
+- Docs: [pt-performance-ghosting.md](pt-performance-ghosting.md), [PtPerformance.md](../documentation/PtPerformance.md)
+
 ### SCCR displacement depth matches the other modes
 The same material depth and displacement factors now give the same relief depth in SCCR as in RaymarchPOM and QuadtreePOM: material depth times the world size of one texture repeat. SCCR's world-unit depth rescaled every surface to the depth it would have at `rtx.displacement.referenceWorldUnitsPerUv` (256), so a surface tiled 4 times as densely got relief 4 times as deep as in the other modes, and a stretched one shallower relief. The derivation is in [SccrDisplacement.md](../documentation/SccrDisplacement.md#depth-across-modes), and `scripts/check_pom_depth_mapping.py` checks it.
 - Options: default flipped `rtx.displacement.enableWorldUnitDepth` → false. Preset-independent: it changes what a depth means, not quality.

@@ -1037,6 +1037,11 @@ namespace dxvk {
         relaxSettings.atrousIterationNum = std::min(relaxSettings.atrousIterationNum, 3u);
       }
 
+      const bool primaryInstance = m_settings.m_type != DenoiserType::Secondaries && m_settings.m_type != DenoiserType::Reference;
+      if (primaryInstance && PtPerformance::tunesDenoiserHistory()) {
+        applyPtPerformanceHistorySettings(reblurSettings, relaxSettings);
+      }
+
       switch (m_settings.m_denoiserDesc.denoiser) {
       case nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR:
         denoiserSettings = static_cast<const void*>(&reblurSettings);
@@ -1052,6 +1057,38 @@ namespace dxvk {
       };
 
       THROW_IF_FALSE(nrd::dispatch.SetDenoiserSettings(*m_denoiserInstance, m_settings.m_denoiserDesc.identifier, denoiserSettings) == nrd::Result::SUCCESS);
+    }
+  }
+
+  void NRDContext::applyPtPerformanceHistorySettings(nrd::ReblurSettings& reblurSettings, nrd::RelaxSettings& relaxSettings) const {
+    // The history length follows the frame time the adaptive accumulation smooths, so it needs that to run.
+    const float historyMs = PtPerformance::denoiserHistoryMs();
+    const float frameTimeMs = m_settings.m_smoothedFrameTimeMs;
+    if (historyMs > 0.0f && RtxOptions::adaptiveAccumulation() && frameTimeMs > 0.0f) {
+      const float lengthMs = std::min(historyMs, m_settings.m_adaptiveAccumulationLengthMs);
+      const uint32_t frames = static_cast<uint32_t>(std::ceil(lengthMs / frameTimeMs));
+      const uint32_t minFrames = static_cast<uint32_t>(std::clamp(PtPerformance::denoiserMinHistoryFrames(), 2, 32));
+
+      // A history at or below the fast history length turns NRD's history clamping off, so it stays above it.
+      auto historyFrames = [&](const uint32_t fastFrames, const uint32_t maxFrames) {
+        // std::clamp needs its lower bound at or below the upper one, also when the fast history is at the maximum.
+        const uint32_t lowest = std::min(std::max(minFrames, fastFrames + 1u), maxFrames);
+        return std::clamp(frames, lowest, maxFrames);
+      };
+      reblurSettings.maxAccumulatedFrameNum = historyFrames(reblurSettings.maxFastAccumulatedFrameNum, nrd::REBLUR_MAX_HISTORY_FRAME_NUM);
+      relaxSettings.diffuseMaxAccumulatedFrameNum = historyFrames(relaxSettings.diffuseMaxFastAccumulatedFrameNum, nrd::RELAX_MAX_HISTORY_FRAME_NUM);
+      relaxSettings.specularMaxAccumulatedFrameNum = historyFrames(relaxSettings.specularMaxFastAccumulatedFrameNum, nrd::RELAX_MAX_HISTORY_FRAME_NUM);
+    }
+
+    const float clampSigma = PtPerformance::denoiserFastHistoryClampSigma();
+    if (clampSigma > 0.0f) {
+      reblurSettings.fastHistoryClampingSigmaScale = std::min(clampSigma, 4.0f);
+      relaxSettings.fastHistoryClampingSigmaScale = std::min(clampSigma, 4.0f);
+    }
+
+    if (PtPerformance::denoiserSkipAntiFirefly()) {
+      reblurSettings.enableAntiFirefly = false;
+      relaxSettings.enableAntiFirefly = false;
     }
   }
 

@@ -4576,6 +4576,12 @@ namespace dxvk {
       RemixGui::Checkbox("Reduced Volumetrics", &PtPerformance::reducedVolumetricsObject());
       RemixGui::Checkbox("Combined Denoiser", &PtPerformance::combinedDenoiserObject());
       RemixGui::Checkbox("Reduced Denoiser", &PtPerformance::reducedDenoiserObject());
+      RemixGui::DragFloat("Denoiser History (ms, 0 = default)##ptPerformance", &PtPerformance::denoiserHistoryMsObject(), 5.0f, 0.0f, 1000.0f, "%.0f");
+      ImGui::BeginDisabled(PtPerformance::denoiserHistoryMs() <= 0.0f);
+      RemixGui::DragInt("Denoiser Min History Frames##ptPerformance", &PtPerformance::denoiserMinHistoryFramesObject(), 0.1f, 2, 32);
+      ImGui::EndDisabled();
+      RemixGui::DragFloat("Denoiser Fast History Clamp (sigma, 0 = default)##ptPerformance", &PtPerformance::denoiserFastHistoryClampSigmaObject(), 0.05f, 0.0f, 4.0f, "%.2f");
+      RemixGui::Checkbox("Denoiser Skips Anti-Firefly##ptPerformance", &PtPerformance::denoiserSkipAntiFireflyObject());
 
       ImGui::TextSeparator("Cache");
       RemixGui::Checkbox("Adaptive Cache Update Interval", &PtPerformance::cacheUpdateAdaptiveObject());

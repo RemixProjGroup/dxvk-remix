@@ -69,8 +69,21 @@ Each of these bounds the preset's option it applies to, so it never costs more t
   iterations. The settings in the denoiser menu stay as they are. Disocclusions and newly lit areas get noisier for
   a few frames, and without the pre-pass the rare bright bounces of dark areas stay as blotches.
 
-The two denoiser options do not apply with Ray Reconstruction, which replaces NRD. The [SceneStats] line shows
-`separateDenoisers=` and `reducedDenoiser=`.
+Three more options tune the history of the primary NRD instances, on copies of their settings in
+`NRDContext::applyPtPerformanceHistorySettings`. All are off by default.
+
+- `rtx.ptPerformance.denoiserHistoryMs` (0 = off) caps each primary instance's history at the shorter of its own
+  length and this many milliseconds, and lowers the 15-frame minimum of the adaptive accumulation to
+  `rtx.ptPerformance.denoiserMinHistoryFrames` (8), never to or below the fast history length, which would turn
+  history clamping off. It follows the smoothed frame time of `rtx.adaptiveAccumulation`, so it needs that on.
+- `rtx.ptPerformance.denoiserFastHistoryClampSigma` (0 = off) sets the fast history clamp of ReLAX and ReBLUR.
+- `rtx.ptPerformance.denoiserSkipAntiFirefly` turns NRD's anti-firefly filter off. ReLAX's filter writes its
+  result into the history, so it removes the energy of isolated bright samples every frame.
+
+[pt-performance-ghosting.md](../docs/pt-performance-ghosting.md) explains what each addresses.
+
+The denoiser options do not apply with Ray Reconstruction, which replaces NRD. The [SceneStats] line shows
+`separateDenoisers=`, `reducedDenoiser=` and `denoiserHistoryTuned=`.
 
 ### Graphics presets
 
