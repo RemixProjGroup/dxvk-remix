@@ -85,15 +85,28 @@ gets a grey sky sheen even when the material has almost no specular. With
 not a material input, so it belongs in a game's `rtx.conf`. Keep `rtx.legacyMaterial.fresnelGrazing` at 1 with it
 on, since both multiply.
 
-A per-material dielectric F0 (a specular level other than 0.04) is not available.
+A per-material dielectric F0 (a specular level other than 0.04) is available only through the energy-conserving
+BSDF's `specular_ior`, `specular_weight` and `specular_color` (below).
 
-### Clear coat, pearlescent and detail layers (Remix API only)
+### Clear coat and pearlescent tint
 
-The [clear coat and pearlescent tint](../../documentation/ClearCoatMaterial.md) and the
-[detail normal and masked layers on a second texture coordinate set](../../documentation/SecondaryTexcoordLayers.md)
-are Remix API material structs. A USD mod cannot author them: the runtime does not read `clear_coat_*` or
-`pearlescent_*` inputs from a mod's material. Some editors show such inputs in their viewport (see
-[Toolkits](toolkits.md)); they have no effect in game.
+An opaque material can have a [clear coat and a pearlescent tint](../../documentation/ClearCoatMaterial.md#from-usd):
+`clear_coat_weight`, `clear_coat_roughness`, `pearlescent_color`, `pearlescent_weight` and `pearlescent_exponent`.
+They work with the legacy BSDF and with the energy-conserving BSDF.
+
+### Energy-conserving BSDF and OpenPBR inputs
+
+`inputs:bsdf_model = 1` opts a material in to the energy-conserving opaque BSDF, which follows OpenPBR Surface: rough
+metals keep their brightness, and the diffuse gets only the light the specular does not reflect. It takes effect while
+`rtx.opaqueMaterial.energyConservingBsdf.mode` is 1 (opt-in materials only) or 2 (all opaque materials); the default,
+0, keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
+coat's colour, IOR, darkening and per-pixel weight, a fuzz (sheen) layer for cloth and dust, and a thin-film IOR. Every
+input, with types, ranges, defaults and costs: [Using the energy-conserving BSDF](../../documentation/EnergyConservingBsdfGuide.md).
+
+### Detail layers (Remix API only)
+
+The [detail normal and masked layers on a second texture coordinate set](../../documentation/SecondaryTexcoordLayers.md)
+are a Remix API material struct. A USD mod cannot author them.
 
 ### SCCR displacement
 

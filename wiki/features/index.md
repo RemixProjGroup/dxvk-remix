@@ -21,6 +21,7 @@ where you set it. The full list of changes is in the [changelog](../../docs/CHAN
 | **Opacity micromaps** | Precomputed cut-out masks that let rays skip the transparent parts of foliage and fences in hardware. Their detail follows each texture's resolution. | [OpacityMicromap.md](../../documentation/OpacityMicromap.md) | On by default |
 | **Anti-culling** | Keeps objects the game culled outside the view in the ray traced scene, so shadows and bounced light do not flicker. From RTX Remix. | [AntiCullingSystem.md](../../documentation/AntiCullingSystem.md) | A game's `rtx.conf` |
 | **Terrain** | Bakes the game's layered terrain into one material for ray tracing. From RTX Remix. | [TerrainSystem.md](../../documentation/TerrainSystem.md) | A game's `rtx.conf` |
+| **Energy-conserving BSDF** | An optional opaque material model after OpenPBR Surface: rough metals keep their brightness, no material reflects more light than it receives, and materials can opt in to a coat with colour and per-pixel weight, a fuzz (sheen) layer, a thin-film IOR and a metal tint. Off by default (Legacy). | [EnergyConservingBsdf.md](../../documentation/EnergyConservingBsdf.md) | [Using the energy-conserving BSDF](../../documentation/EnergyConservingBsdfGuide.md); materials in mods or the Remix API |
 
 ## D3D9 shader games
 

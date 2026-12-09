@@ -759,6 +759,8 @@ typedef struct remixapi_MaterialInfoOpenPbrEXT {
 - The values fold into the material's content hash only when they differ from
   the defaults, so the keys of materials without it are unchanged.
 - `rtx.apiRecord` does not record it.
+- Setup, every input with its USD name, and a C example:
+  [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
 
 ## Meshes
 
