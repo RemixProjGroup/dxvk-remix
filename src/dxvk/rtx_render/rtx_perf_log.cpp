@@ -328,6 +328,7 @@ namespace dxvk {
     w.transientBuiltBlocked += cpu.transientBuiltBlocked;
     w.sceneServiced += cpu.sceneServiced;
     w.lightSlotsUploaded += cpu.lightSlotsUploaded;
+    w.apiLightsReplaced += cpu.apiLightsReplaced;
     for (uint32_t i = 0; i < cpu.prepPhases && i < kMaxPrepPhases; ++i) {
       w.prepMs[i].push_back(float(cpu.prepMs[i]));
     }
@@ -502,6 +503,7 @@ namespace dxvk {
                        ",builtDesc:", f2(double(w.transientBuiltDescription) / n), ",builtAssets:", f2(double(w.transientBuiltAssets) / n),
                        ",builtBlocked:", f2(double(w.transientBuiltBlocked) / n)) +
            str::format(" lightSlotsUploadedPerFrame=", f2(double(w.lightSlotsUploaded) / n)) +
+           str::format(" apiLightsReplacedPerFrame=", f2(double(w.apiLightsReplaced) / n)) +
            triple("csExecAll", w.csExecMs) + triple("csIdleAll", w.csIdleMs) + triple("appWaitOnCs", w.appOnCsMs) +
            triple("cpuWaitOnGpu", w.cpuOnGpuMs) + triple("latencyWait", w.latencyWaitMs);
     Logger::info(cpu);

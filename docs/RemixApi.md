@@ -643,8 +643,11 @@ Chain it on `remixapi_MeshInfo` or `remixapi_MaterialInfo` to give the
 asset a stable key. Mods, captures and caches then use `key` instead of
 the mesh hash or the material's content hash. `aliases` lists the keys
 older host versions produced, so mods made against them keep matching.
-Replacements are looked up by key, then by each alias in order. A
-runtime that predates the struct ignores it.
+Replacements are looked up by key, then by each alias in order, then by
+the default (the mesh hash or the material's content hash), so mods made
+against the default keep matching. A runtime that predates the struct
+ignores it. Chained on `remixapi_LightInfo`,
+it keys the light's replacement (see "Light replacements").
 
 **Asset names (1.4).** On `CreateMeshFromBuffers`, `assetName` is also a key:
 the runtime derives one from it and looks it up after `key` and the aliases.
@@ -1351,6 +1354,71 @@ Queues a definition update for an existing handle, applied at the end of the
 frame on the render thread, in place. It keeps the light's identity for temporal
 reuse, which destroy + recreate loses. Through the bridge it is forwarded and
 returns without waiting for the server.
+
+### Light replacements
+
+A mod replaces or tunes an API light the way it does a D3D9 game light: with a
+prim under `/RootNode/lights` named `light_<key>`, the key written as 16
+hexadecimal digits. The key is `remixapi_LightInfo::hash`, the hash the light
+was created with. A host that chains `remixapi_AssetKeyEXT` on
+`remixapi_LightInfo` (`CreateLight`, `CreateLightBatched`,
+`UpdateLightDefinition`) gives the light a stable key: the runtime looks the
+replacement up by `key`, then by each alias in order, then by the hash. The key
+stays with the light until `DestroyLight`, so an update without the struct
+keeps it. `assetName` is not a key on lights. The bridge does not forward the
+struct on lights, so 32-bit hosts are matched by the hash.
+
+The replacement works as it does for game lights:
+
+- Attributes the prim does not author come from the API light. The light's
+  radiance splits into `color` (brightest channel 1) and `intensity` (the
+  brightest channel). A prim without a light type takes the API light's type.
+- A prim without a transform stays at the API light's position and
+  orientation. Child lights without a transform of their own are placed
+  relative to the API light.
+- `inputs:intensity = 0` turns the light off.
+- Each update of the light (`UpdateLightDefinition`, or a create that re-sends
+  the hash) is merged again, so tuned lights still follow the host. A hot
+  reload of the mod updates every live API light.
+- Dome lights are not replaced. "Enable Enhanced Lights"
+  (`rtx.enableReplacementLights`) turns light replacements off for API lights
+  too.
+
+The light debug view ("Light Statistics", "Draw Light Hashes") shows an API
+light's key, so a hash can be copied from there. The log names each API light
+the first time a replacement matches it (`[LightReplacement]`), and
+`[PerfCpu]` counts them as `apiLightsReplacedPerFrame`.
+
+```usda
+#usda 1.0
+
+over "RootNode"
+{
+    over "lights"
+    {
+        # Tunes an API light: its shape and position stay, its color and brightness change.
+        over "light_0123456789ABCDEF"
+        {
+            float inputs:intensity = 50
+            color3f inputs:color = (1, 0.8, 0.6)
+        }
+
+        # Turns an API light off.
+        over "light_00000000DEADBEEF"
+        {
+            float inputs:intensity = 0
+        }
+
+        # Renders an API light as a rect light at the same place.
+        def RectLight "light_FEDCBA9876543210"
+        {
+            float inputs:width = 40
+            float inputs:height = 10
+            float inputs:intensity = 200
+        }
+    }
+}
+```
 
 ---
 

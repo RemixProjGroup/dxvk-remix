@@ -28,6 +28,7 @@ namespace dxvk {
   namespace frontend {
     struct FixedFunctionLight;
   }
+  struct RtLight;
 
   struct LightUtils {
     // Function to calculate a radiance value from a light.
@@ -47,5 +48,7 @@ namespace dxvk {
     // Returns -1 for a right-handed world, where Z points toward the viewer.
     // Returns 0 when the matrices are degenerate or not finite.
     static int getWorldHandedness(const Matrix4d& worldToView, const Matrix4d& viewToProjection);
+    // Best fit light transform for a light the Remix API created, built as for a legacy light of the same shape.
+    static Matrix4 getLightTransform(const RtLight& light);
   };
 } // namespace dxvk

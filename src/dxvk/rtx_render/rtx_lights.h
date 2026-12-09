@@ -619,6 +619,11 @@ struct RtLight {
     return m_cachedInitialHash;
   }
 
+  // An API light reports the key its light replacement is looked up by, so the light debug view shows it.
+  void setInitialHash(XXH64_hash_t hash) {
+    m_cachedInitialHash = hash;
+  }
+
   uint32_t getStableIdentity() const {
     return m_stableIdentity;
   }

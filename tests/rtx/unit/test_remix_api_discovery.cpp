@@ -132,6 +132,9 @@ namespace {
           "meshes read the second texture coordinate set");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT) == 1,
           "instances read the decal order");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 1,
+          "lights read asset keys");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_TEXTURE, REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT) == 1,
           "textures read host imports");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT) == 1,
@@ -194,6 +197,8 @@ namespace {
           "the bridge drops spec-gloss materials");
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT) == 1,
           "the bridge forwards sphere lights");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT) == 0,
+          "the bridge drops the asset keys of lights");
     for (uint32_t s = 0; s <= 64; ++s) {
       const auto sType = static_cast<remixapi_StructType>(s);
       check(bridgeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, sType) ==

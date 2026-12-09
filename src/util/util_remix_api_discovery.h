@@ -206,6 +206,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT:
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT:
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_USD_EXT:
+    case REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT:
       return 1;
     default:
       return 0;

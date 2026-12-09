@@ -1521,6 +1521,18 @@ namespace {
     });
   }
 
+  // Sends the asset key of a light (remixapi_AssetKeyEXT on remixapi_LightInfo) to the render thread, where its light
+  // replacement is looked up by it. The caller holds s_mutex.
+  void emitLightAssetKey(dxvk::RemixApiDevice* remixDevice, const void* pNext, remixapi_LightHandle handle) {
+    const remixapi_AssetKeyEXT* ext = findAssetKey(pNext);
+    if (ext == nullptr) {
+      return;
+    }
+    remixDevice->EmitCs([cKey = toAssetKey(*ext, false), handle](dxvk::DxvkContext* ctx) mutable {
+      ctx->getCommonObjects()->getSceneManager().getLightManager().setExternalLightKey(handle, std::move(cKey));
+    });
+  }
+
   // Returns a hash of everything a material's conversion and asset key read from its description.
   // A field that the conversion reads must be added here, or a change of only that field is dropped as a repeat.
   uint64_t materialDigest(const remixapi_MaterialInfo& info) {
@@ -2545,6 +2557,7 @@ namespace {
       rtLight->ignoreViewModel = info->ignoreViewModel;
 
       auto devLock = remixDevice->LockDevice();
+      emitLightAssetKey(remixDevice, info->pNext, handle);
       remixDevice->EmitCs([cHandle = handle, cRtLight = *rtLight](dxvk::DxvkContext* ctx) {
         auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
         lightMgr.addExternalLight(cHandle, cRtLight);
@@ -2607,6 +2620,10 @@ namespace {
       rtLight->ignoreViewModel = info->ignoreViewModel;
 
       pending.rtLight = std::move(rtLight);
+
+      if (dxvk::RemixApiDevice* remixDevice = tryAsDxvk()) {
+        emitLightAssetKey(remixDevice, info->pNext, handle);
+      }
     }
 
     s_pendingLightCreates.push_back(std::move(pending));
@@ -4664,6 +4681,7 @@ extern "C"
 
     {
       std::lock_guard lock { s_mutex };
+      emitLightAssetKey(remixDevice, info->pNext, handle);
       s_pendingLightUpdates.push_back(PendingLightUpdate{ handle, std::move(rt) });
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;

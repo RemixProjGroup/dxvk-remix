@@ -825,8 +825,10 @@ See documentation/SecondaryTexcoordLayers.md.
 Remix Plus scene interface. Chain on remixapi_MeshInfo or remixapi_MaterialInfo: the asset
 key mods, captures and caches use for this asset instead of the default (the mesh hash / the material's runtime
 content hash), and aliases, the keys older host versions produced, so mods made against them keep matching.
-Replacements are looked up by key, then by each alias in order. 0 is never a key. assetName is optional (logs,
-captures). A runtime that predates the struct ignores it.
+Replacements are looked up by key, then by each alias in order, then by the default. 0 is never a key.
+assetName is optional (logs, captures). A runtime that predates the struct ignores it.
+Chained on remixapi_LightInfo (CreateLight, CreateLightBatched, UpdateLightDefinition), it is the key of the
+light's light_<key> replacement, looked up before the light's hash. The bridge does not forward it on lights.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |

@@ -17,10 +17,10 @@ namespace fork_hooks {
   // Returns null when there is no replacement.
   std::shared_ptr<const ReplacementBucket> externalDrawMeshReplacement(
       AssetReplacer& replacer, XXH64_hash_t meshHash) {
-    // A host key (then its aliases) replaces the handle as the lookup key.
+    // A host key, then its aliases, are looked up before the handle.
     if (!replacer.assetResolver().empty()) {
       if (const AssetResolver::AssetKey* key = replacer.assetResolver().meshKey(meshHash)) {
-        return AssetResolver::resolve(*key, [&](uint64_t k) { return replacer.getReplacementsForMesh(k); });
+        return AssetResolver::resolve(key, meshHash, [&](uint64_t k) { return replacer.getReplacementsForMesh(k); });
       }
     }
     return replacer.getReplacementsForMesh(meshHash);
@@ -31,16 +31,14 @@ namespace fork_hooks {
       AssetReplacer& replacer, const MaterialData*& material) {
     // Replacement materials are handed out by shared_ptr, so a hot reload cannot free one under a live draw.
     // The owner goes back to the caller, so `material` stays valid for the rest of the submesh iteration.
+    // A host key, then its aliases, are looked up before the material's content hash.
     std::shared_ptr<MaterialData> pReplacementMaterial;
     const AssetResolver::AssetKey* key = nullptr;
     if (!replacer.assetResolver().empty()) {
       key = replacer.assetResolver().materialKey(material->getHash());
     }
-    if (key != nullptr) {
-      pReplacementMaterial = AssetResolver::resolve(*key, [&](uint64_t k) { return replacer.getReplacementMaterial(k); });
-    } else {
-      pReplacementMaterial = replacer.getReplacementMaterial(material->getHash());
-    }
+    pReplacementMaterial = AssetResolver::resolve(key, material->getHash(),
+                                                  [&](uint64_t k) { return replacer.getReplacementMaterial(k); });
     if (pReplacementMaterial != nullptr) {
       material = pReplacementMaterial.get();
     }

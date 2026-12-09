@@ -1535,7 +1535,7 @@ namespace dxvk {
     const AssetResolver& resolver = m_scene.m_pReplacer->assetResolver();
     const uint64_t mesh = reinterpret_cast<uint64_t>(entry.desc.mesh);
     const AssetResolver::AssetKey* meshKey = resolver.meshKey(mesh);
-    if (meshKey != nullptr ? AssetResolver::touches(*meshKey, changes.dirtyMeshHashes) : changes.dirtyMeshHashes.count(mesh) != 0) {
+    if (AssetResolver::touches(meshKey, mesh, changes.dirtyMeshHashes)) {
       return true;
     }
     if (changes.dirtyMatHashes.empty()) {
@@ -1551,7 +1551,7 @@ namespace dxvk {
         continue;
       }
       const AssetResolver::AssetKey* key = resolver.materialKey(material->getHash());
-      if (key != nullptr ? AssetResolver::touches(*key, changes.dirtyMatHashes) : changes.dirtyMatHashes.count(material->getHash()) != 0) {
+      if (AssetResolver::touches(key, material->getHash(), changes.dirtyMatHashes)) {
         return true;
       }
     }

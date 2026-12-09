@@ -202,6 +202,7 @@ namespace dxvk {
       uint32_t transientBuiltNew = 0, transientBuiltMovedFull = 0, transientBuiltDescription = 0, transientBuiltAssets = 0, transientBuiltBlocked = 0;
       uint32_t sceneServiced = 0;
       uint32_t lightSlotsUploaded = 0;  // light buffer slots written (changed only while the layout is stable)
+      uint32_t apiLightsReplaced = 0;  // API lights rendered as their light replacement
       uint32_t renderW = 0, renderH = 0, outputW = 0, outputH = 0;
       bool dlssNr = false;
     };
@@ -255,6 +256,7 @@ namespace dxvk {
       uint64_t transientBuiltNew = 0, transientBuiltMovedFull = 0, transientBuiltDescription = 0, transientBuiltAssets = 0, transientBuiltBlocked = 0;
       uint64_t sceneServiced = 0;
       uint64_t lightSlotsUploaded = 0;
+      uint64_t apiLightsReplaced = 0;
       std::vector<float> prepMs[kMaxPrepPhases];
       uint64_t apiDraws = 0, flushes = 0;
       std::vector<float> gpuMeasuredMs;

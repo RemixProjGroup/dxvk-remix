@@ -72,7 +72,7 @@ What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/
 | 1.4 | `SetSceneConventions` to `DestroyInstances` | scene conventions, instances by id, instance streams |
 | 1.5 | `ImportD3D9Buffer`, `ImportD3D9TextureVNext` | D3D9 buffers and textures |
 | 1.6 | none | `remixapi_MaterialInfoMappingEXT`, `remixapi_InstanceTintEXT`, compressed texture formats |
-| 1.7 | none | `remixapi_MaterialInfoMappingAlbedoEXT` (palette lookups, palette bands, named made albedos), `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB` |
+| 1.7 | none | `remixapi_MaterialInfoMappingAlbedoEXT` (palette lookups, palette bands, named made albedos), `REMIXAPI_ALPHA_SOURCE_ALBEDO_MAX_RGB`; `remixapi_AssetKeyEXT` on lights (light replacements) |
 
 **Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
 albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is

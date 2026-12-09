@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   own palette row through its V coordinate. `REMIXAPI_MAX_PALETTE_BANDS` (64).
   `QueryStructSupport` reports revision 2. Revision 1 bodies read as before.
   See `docs/RemixApi.md`, "The made albedo".
+- 2026-11-17: version 1.7.0. Light replacements apply to API lights: a
+  `light_<key>` prim in a mod replaces, tunes or turns off the light created
+  with that `remixapi_LightInfo::hash`. `remixapi_AssetKeyEXT` can be chained
+  on `remixapi_LightInfo` (`CreateLight`, `CreateLightBatched`,
+  `UpdateLightDefinition`); the replacement is looked up by its key, then each
+  alias, then the hash. `QueryStructSupport` reports it on both light
+  functions. The bridge does not forward it on lights. No struct or slot
+  changes. See `docs/RemixApi.md`, "Light replacements".
 - 2026-11-08: version 1.7.0, material descriptions. No slot is appended to
   `remixapi_Interface`. New flat struct
   `remixapi_MaterialInfoMappingAlbedoEXT`
@@ -108,6 +116,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other functions do.
 
 ### Changed
+- 2026-11-17: an asset with a `remixapi_AssetKeyEXT` key falls back to its
+  default key (the mesh hash or the material's content hash) after the key
+  and the aliases miss, so replacements made against the default keep
+  matching once a host sends keys.
 - 2026-11-07: the comments of `remixapi_Format` say that its BC3 and BC5 values
   are not their `VkFormat` values (135, 136 and 139 are BC2 and BC4 in Vulkan).
   The values are unchanged.
