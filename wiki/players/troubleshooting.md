@@ -59,6 +59,15 @@ If the problem stays, report it with the log and a screenshot.
 
 Press **Alt+Delete** to show or hide it.
 
+## A 64-bit game reacts to the mouse and keys while the menu is open
+
+!!! info "On `dev`, not in a release yet"
+
+32-bit games run through the bridge, which keeps the menu's input from the game. A 64-bit game loads Remix in its
+own process, and some of them still read the mouse and keys. Turn on **Hold Game Input in Native Hosts (restart)** in
+the developer menu's **Developer Options** (`rtx.holdGameInputInNativeHosts = True` in `rtx.conf`) and restart the game. It needs
+`rtx.blockInputToGameInUI` on, which is the default (Alt+Backspace toggles it).
+
 ## Alt-tab
 
 Alt-tab back into a fullscreen 32-bit game no longer shows a garbage frame, and a second game window no longer breaks
