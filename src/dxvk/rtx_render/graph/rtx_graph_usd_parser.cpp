@@ -444,7 +444,6 @@ std::vector<GraphUsdParser::DAGNode> GraphUsdParser::getDAGSortedNodes(const pxr
         Logger::err(str::format("  ", nodes[nodeIndex].path.GetString()));
       }
     }
-    assert(false && "Graph has a cycle.");
   }
 
   // Sorting was done on indices to avoid repeated copies.  Now that the sorting is done, copy the nodes into a new vector.
