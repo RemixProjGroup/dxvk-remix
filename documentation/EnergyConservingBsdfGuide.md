@@ -16,7 +16,8 @@ it follows the OpenPBR Surface model:
   darkening and a per-pixel weight, a fuzz (sheen) layer for cloth and dust, a thin-film IOR, and a metal tint toward
   grazing angles.
 
-Standard materials change little. The legacy BSDF stays the default.
+Standard materials change little. The energy-conserving BSDF is the default for every opaque material (mode 2); mode 0
+restores the legacy BSDF.
 
 ## The modes
 

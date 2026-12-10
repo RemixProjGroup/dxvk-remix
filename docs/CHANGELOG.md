@@ -32,6 +32,13 @@ Entry format:
 
 ### The energy-conserving BSDF is on by default
 `rtx.opaqueMaterial.energyConservingBsdf.mode` now defaults to 2 (All opaque materials) instead of 0 (Legacy). The BSDF is a clear improvement overall: rough metals keep their brightness and no material reflects more light than it receives. A project that wants the earlier look sets mode 0 in its `rtx.conf`.
+
+**Look change for projects that set no mode.** Every project that does not set `rtx.opaqueMaterial.energyConservingBsdf.mode` gets the new shading without opting in:
+- every opaque material is shaded by the energy-conserving BSDF: Lambert diffuse instead of the legacy rough diffuse, multiple-scattering compensation, and diffuse reduced by the specular albedo; the denoisers' specular albedo guide comes from the new table;
+- OpenPBR inputs that materials already carry and that were ignored until now apply: any `specular_*` input, `base_diffuse_roughness` above 0, fuzz, or an authored `thin_film_ior` makes a material OpenPBR;
+- thin-film materials switch to the new Airy thin film, and thin-opaque subsurface materials with a Lambert distance of 0.05 or less switch to thin-walled transmission. Both select the `layers` shader kernels, so a scene that never ran them before runs them from its first such material on: a GPU cost change, not only a look change.
+
+To keep the earlier look, set `rtx.opaqueMaterial.energyConservingBsdf.mode = 0` in the project's `rtx.conf`.
 - Options: flipped `rtx.opaqueMaterial.energyConservingBsdf.mode` from 0 to 2. Preset-independent: it changes how materials look, not quality for speed.
 - Commits: the commits of branch `feat/20261210-bsdf-default-on`.
 - Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
