@@ -26,6 +26,7 @@
 #include "../../util/rc/util_rc.h"
 #include "../../util/rc/util_rc_ptr.h"
 #include "rtx_common_object.h"
+#include "rtx_option.h"
 
 namespace dxvk {
 
@@ -40,6 +41,15 @@ namespace fork_hooks {
     friend void fork_hooks::overlayInputForward(
       GameOverlay&, HWND, UINT, WPARAM, LPARAM);
   public:
+    RTX_OPTION("rtx", bool, holdGameInputInNativeHosts, false,
+               "Holds the game's mouse and keyboard input while the Remix menu is open, in games that load Remix in their own process "
+               "(64-bit games and Remix API hosts). "
+               "The game sees a still cursor and no pressed keys, and its window gets no key presses, mouse moves, clicks or raw input. "
+               "Key and button releases still reach it, so no key stays stuck. "
+               "Games that read input through DirectInput or buffered raw input are not held. "
+               "On, the game also gets its own keyboard messages while the menu is closed, which the menu's raw input otherwise suppresses. "
+               "Needs rtx.blockInputToGameInUI. Has no effect with the bridge. Read when the game starts.");
+
     GameOverlay() = delete;
 
     GameOverlay(const char* className, class ImGUI* pImgui);

@@ -1063,6 +1063,49 @@ namespace dxvk {
     }
   }
 
+  void ImGUI::hideSystemCursor() {
+    for (; m_uiCursorShows > 0; --m_uiCursorShows) {
+      ShowCursor(FALSE);
+    }
+    // ShowCursor reports the display count only by changing it. The UI hides until the count is below zero, then gives
+    // back the extra hides, so the count settles at -1 while it stays hidden, or at the game's own lower value.
+    int count = 0;
+    do {
+      count = ShowCursor(FALSE);
+      ++m_uiCursorHides;
+    } while (count >= 0);
+    while (count < -1 && m_uiCursorHides > 0) {
+      count = ShowCursor(TRUE);
+      --m_uiCursorHides;
+    }
+  }
+
+  void ImGUI::showSystemCursor() {
+    for (; m_uiCursorHides > 0; --m_uiCursorHides) {
+      ShowCursor(TRUE);
+    }
+    // The same settling as in hideSystemCursor, with the count held at 0 or the game's own higher value.
+    int count = 0;
+    do {
+      count = ShowCursor(TRUE);
+      ++m_uiCursorShows;
+    } while (count < 0);
+    while (count > 0 && m_uiCursorShows > 0) {
+      count = ShowCursor(FALSE);
+      --m_uiCursorShows;
+    }
+  }
+
+  void ImGUI::restoreSystemCursor() {
+    // Only the UI's own ShowCursor calls are undone, so a game that hides its cursor keeps it hidden.
+    for (; m_uiCursorHides > 0; --m_uiCursorHides) {
+      ShowCursor(TRUE);
+    }
+    for (; m_uiCursorShows > 0; --m_uiCursorShows) {
+      ShowCursor(FALSE);
+    }
+  }
+
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
     updateQuickActions(ctx);
@@ -1117,14 +1160,22 @@ namespace dxvk {
     if (showUI == UIType::None) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
+      restoreSystemCursor();
     } else {
-      if (RtxOptions::showUICursor()) {
+      // The software cursor replaces the system cursor only over the game window, so the process's other windows, such
+      // as a tool's control panel, keep their cursor.
+      POINT position {};
+      const HWND hovered = GetCursorPos(&position) ? WindowFromPoint(position) : nullptr;
+      const bool overGame = hovered != nullptr && (hovered == m_gameHwnd || GetAncestor(hovered, GA_ROOT) == m_gameHwnd);
+      if (RtxOptions::showUICursor() && overGame) {
         ImGui::GetIO().MouseDrawCursor = true;
-        // Force display counter into invisible state
-        while (ShowCursor(FALSE) >= 0) { }
+        hideSystemCursor();
+      } else if (RtxOptions::showUICursor()) {
+        ImGui::GetIO().MouseDrawCursor = false;
+        restoreSystemCursor();
       } else {
-        // Force display counter into visible state
-        while (ShowCursor(TRUE) < 0) {  }
+        ImGui::GetIO().MouseDrawCursor = false;
+        showSystemCursor();
       }
     }
 
@@ -2165,6 +2216,7 @@ namespace dxvk {
       RemixGui::Checkbox("GPU Screen Overlay (D3D11 Hosts)", &RtxOptions::enableGpuScreenOverlayObject());
       RemixGui::Checkbox("Break into Debugger On Press of Key 'B'", &RtxOptions::enableBreakIntoDebuggerOnPressingBObject());
       RemixGui::Checkbox("Block Input to Game in UI", &RtxOptions::blockInputToGameInUIObject());
+      RemixGui::Checkbox("Hold Game Input in Native Hosts (restart)", &GameOverlay::holdGameInputInNativeHostsObject());
       RemixGui::Checkbox("Wait for Shader Compilation at Startup", &RtxOptions::Shader::blockUntilPrewarmedObject());
       RemixGui::Checkbox("Force Camera Jitter", &RtxOptions::forceCameraJitterObject());
       RemixGui::Checkbox("Force Static Scene Motion Vectors", &RtxOptions::forceStaticSceneMotionVectorsObject());
@@ -5765,7 +5817,6 @@ namespace dxvk {
     //  inflation.
     freeUnusedMemory();
 
-    ::ShowCursor(m_prevCursorVisible);
     if (RtxOptions::restoreCursorPosition()) {
       ::SetPhysicalCursorPos(m_cachedGameCursorX, m_cachedGameCursorY);
     }
@@ -5776,10 +5827,6 @@ namespace dxvk {
     //  user may want to make some changes to various settings and so they
     //  should have all available memory to do so.
     freeUnusedMemory();
-
-    CURSORINFO info;
-    GetCursorInfo(&info);
-    m_prevCursorVisible = info.flags == CURSOR_SHOWING;
 
     // Use physical cursor position to avoid DPI scaling issues
     POINT pt;

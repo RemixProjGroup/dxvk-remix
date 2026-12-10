@@ -169,8 +169,14 @@ namespace dxvk {
     ImPlotContext*        m_plotContext;
 
     HWND                  m_gameHwnd;
+    // The ShowCursor calls the UI made and has not undone yet. Hides are counted while the software cursor replaces the
+    // system cursor, and shows while rtx.showUICursor is off and the system cursor is forced visible.
+    int                   m_uiCursorHides = 0;
+    int                   m_uiCursorShows = 0;
+    void hideSystemCursor();
+    void showSystemCursor();
+    void restoreSystemCursor();
     bool                  m_init = false;
-    bool                  m_prevCursorVisible = false;
 
     int                   m_cachedGameCursorX = 0;
     int                   m_cachedGameCursorY = 0;
