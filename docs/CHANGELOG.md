@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-10
+
+### Docs: precision in large worlds
+A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
+- Options: none.
+- Commits: the commits of branch `feat/20261123-precision-guide-dev`.
+- Docs: [LargeWorldPrecision.md](LargeWorldPrecision.md)
+
 ## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive
