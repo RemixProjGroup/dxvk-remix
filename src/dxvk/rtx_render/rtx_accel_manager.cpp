@@ -163,6 +163,16 @@ namespace dxvk {
     m_clearedAccelStructures.clear();
   }
 
+  void AccelManager::releaseBucketCache() {
+    if (m_cachedBuckets.empty() && m_instanceBucketIndex.empty()) {
+      return;
+    }
+    m_cachedBuckets.clear();
+    syncCachedBucketUids();
+    m_instanceBucketIndex.clear();
+    m_lastProcessedGeneration = UINT64_MAX;
+  }
+
   void AccelManager::resetUniqueDynamicBlasGroups() {
     for (uint32_t i = 0; i < m_uniqueDynamicBlasCount; ++i) {
       m_uniqueDynamicBlas[i].blasEntry = nullptr;
@@ -1194,6 +1204,10 @@ namespace dxvk {
                 noteGuardedBucketInstance(*inst);
                 return kIdentity;
               }
+              // See the matching check in the serial loop below.
+              if (inst->isHidden()) {
+                return kHide;
+              }
               const uint32_t customIndexFlags = inst->getVkInstance().instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK);
               const bool bucketKeyChanged =
                 inst->getVkInstance().mask != cachedBucket.tlasInstance.mask ||
@@ -1305,6 +1319,22 @@ namespace dxvk {
               bucketDirty[bi] = true;
               anyBucketDirty = true;
               break;
+            }
+
+            // A hidden member has to leave the merged BLAS. The routing scan skips hidden instances,
+            // and not every hide changes the mask or marks the BLAS dirty (setHidden() does neither),
+            // so without this a clean bucket would keep tracing it.
+            if (inst->isHidden()) {
+              if (!bucketDirty[bi]) {
+                m_buildStats.dirtyByHide++;
+              }
+              bucketDirty[bi] = true;
+              anyBucketDirty = true;
+              if (!dirtyDiagnostics) {
+                break;
+              }
+              noteDirtyInstance(*inst, DirtyReason::Hide);
+              continue;
             }
 
             const uint32_t customIndexFlags = inst->getVkInstance().instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK);
