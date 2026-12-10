@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: two use-after-free cases in the scene and BLAS lifetimes
+Turning the view model on or off cleared the scene at once, while the GPU could still be rendering the earlier frames with resources no command list keeps alive, such as the bindless textures. The option now only requests the clear, which runs right after the option update with a flush and a wait for the GPU, before the next frame. A geometry entry that ages out of the cache now hands its dynamic BLAS and its micromaps to the current command list: with `rtx.trackDynamicBlasOnChange` off, no command list after the entry's last frame held them, while the next frame could still trace that frame's TLAS. Port of upstream `715255f3170`; its pooled-BLAS tracking on frames without instances is not needed here, because our frames without instances do not clear the BLAS pool.
+- Options: none.
+- Commits: the commits of branch `port/20261210-vram-use-after-free`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

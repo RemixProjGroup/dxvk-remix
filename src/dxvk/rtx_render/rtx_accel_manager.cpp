@@ -267,6 +267,13 @@ namespace dxvk {
     }
   }
 
+  void AccelManager::retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry) {
+    if (blasEntry.dynamicBlas != nullptr) {
+      retireActiveDynamicBlas(ctx, blasEntry.dynamicBlas);
+      blasEntry.dynamicBlas = nullptr;
+    }
+  }
+
   VkDeviceSize AccelManager::releaseIdlePooledBlas() {
     // Touched this frame = current TLAS; last frame = previous TLAS. One extra frame of
     // margin, as garbageCollection() keeps at least two.

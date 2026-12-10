@@ -1004,6 +1004,8 @@ namespace dxvk {
 
     // apply changes to RtxOptions after the frame has ended
     RtxOptionManager::applyPendingValues(m_device.ptr(), /* forceOnChange */ false);
+    // Clears before the next frame, so that it does not render the old scene with the new options.
+    getSceneManager().clearIfRequested(this);
 
     // Update stats
     updateMetrics(gpuIdleTimeMilliseconds);

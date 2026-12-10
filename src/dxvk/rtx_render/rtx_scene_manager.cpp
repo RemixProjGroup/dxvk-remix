@@ -440,7 +440,7 @@ namespace dxvk {
     }
   }
 
-  void SceneManager::garbageCollection() {
+  void SceneManager::garbageCollection(const Rc<DxvkContext>& ctx) {
     ScopedCpuProfileZone();
     // rtx.parallelScenePrepScans: each collection below first finds what it acts on with a scan of
     // every entry on worker threads, then acts on those alone, in its original order.
@@ -484,6 +484,7 @@ namespace dxvk {
             for (auto it = range.first; it != range.second; ++it) {
               if (&it->second == candidate.second) {
                 unregisterGeometryBuffers(it->second.modifiedGeometryData);
+                m_accelManager.retireDynamicBlas(ctx, it->second);
                 entries.erase(it);
                 break;
               }
@@ -495,6 +496,7 @@ namespace dxvk {
           if (iter->second.frameLastTouched < oldestFrame &&
               iter->second.getLinkedInstances().empty()) {
             unregisterGeometryBuffers(iter->second.modifiedGeometryData);
+            m_accelManager.retireDynamicBlas(ctx, iter->second);
             iter = entries.erase(iter);
           } else {
             ++iter;
@@ -3707,7 +3709,7 @@ namespace dxvk {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lightMatchStart).count());
     }
 
-    garbageCollection();
+    garbageCollection(ctx);
     prepPhase(0);
 
     // Re-register buffers, textures, and materials for anti-culled instances.
@@ -5334,6 +5336,16 @@ namespace dxvk {
 
   void SceneManager::requestVramCompaction() {
     m_forceFreeUnusedDxvkAllocatorChunks.store(true);
+  }
+
+  void SceneManager::requestClear() {
+    m_clearRequested.store(true);
+  }
+
+  void SceneManager::clearIfRequested(const Rc<DxvkContext>& ctx) {
+    if (ifTrue_andThenSetFalse(m_clearRequested)) {
+      clear(ctx, /* needWfi = */ ctx != nullptr);
+    }
   }
 
   void SceneManager::manageTextureVram() {
