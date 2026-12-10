@@ -249,7 +249,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `6e161d22b2a` | 11-23 | Particle picking: push constant bank, clear buffer | maybe | With particle picking (`a0be2f7c3`). |
 | `34e5d79c7b8` | 11-23 | Particle id buffer initial population | maybe | With `a0be2f7c3`. |
 | `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | take | 42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days. |
-| `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | taken → `01b582b5850` | First-person hands. Taken; the view-model surface flag uses texture-flags bit 19 here (upstream's bit 22 sits after its dissolve bits). |
+| `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | taken → `01b582b5850` | First-person hands. Taken; the view-model surface flag uses texture-flags bit 22 like upstream, so bits 19-21 stay free for upstream's `alphaBlendDissolve` field (`953eaf13608`) if it is ported later. |
 | `01327cae7df` | 11-20 | Particle picking IDs snapshotted with geometry | maybe | With `a0be2f7c3`. |
 | `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
 | `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |

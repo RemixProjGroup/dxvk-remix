@@ -483,8 +483,8 @@ struct Surface
   // (see cb.viewModelDistanceScale).
   property bool isViewModel
   {
-    get { return packedFlagGet(data13.z, 1 << 19); }
-    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 19) : packedFlagUnset(data13.z, 1 << 19); }
+    get { return packedFlagGet(data13.z, 1 << 22); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 22) : packedFlagUnset(data13.z, 1 << 22); }
   }
 
   property uint tFactor

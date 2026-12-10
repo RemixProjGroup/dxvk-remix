@@ -396,8 +396,9 @@ struct RtSurface {
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
-    textureFlags |= isViewModel ? (1 << 19) : 0;
-    // textureFlags bits 20-30 unused
+    // textureFlags bits 19-21 reserved for upstream's alphaBlendDissolve field (not ported yet)
+    textureFlags |= isViewModel ? (1 << 22) : 0;  // Same bit as upstream
+    // textureFlags bits 23-30 unused
 
     writeGPUHelper(data, offset, textureFlags);
 
