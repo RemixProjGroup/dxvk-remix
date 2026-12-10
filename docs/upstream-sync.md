@@ -185,7 +185,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `583c6e246c5` | 12-09 | Declined crash report keeps session data | maybe | With `b78718f9c26`. |
 | `c0302866b6b` | 12-09 | Frame generation artifacts (DLFG) | take | DLFG ships here. Touches the G-buffer bindings and motion output, about 1 day. |
 | `59b29bd4763` | 12-09 | USDG: copy graph input dependencies | maybe | With the USDG ports (`62c1a5452`). |
-| `5367af62e4c` | 12-09 | Map-load crash: graph slots allocated up front | take | Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day. |
+| `5367af62e4c` | 12-09 | Map-load crash: graph slots allocated up front | taken → `3bf6ca1f3ad` | Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day. |
 | `c7f4035f5ea` | 12-09 | Volumetric environment light over the upper hemisphere | maybe | Changes froxel lighting; compare with the NUMOS sky feeding volumetrics first. |
 | `96fccda79f1` | 12-08 | USDG converter drops empty packages | maybe | With the USDG ports. |
 | `5d6e1408687` | 12-08 | GPU camera test on main, goldens | take | With `4046a839b60` (its test). |
@@ -197,7 +197,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `4046a839b60` | 12-02 | Motion vectors in translated world space | take | False motion near the eye far from the world origin. Check against our `rtx.worldOrigin` rebase. Group of 6 commits, 1-2 days. |
 | `6a14cd21bb1` | 12-08 | Per-emitter subframe particle spawning | maybe | Particle quality; decide with the particle work. |
 | `715255f3170` | 12-08 | Two use-after-free VRAM bugs | take | Crash fixes in accel and scene managers. Small. |
-| `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | take | Avoids an assert on USD layers in packages. Small. |
+| `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | taken → `6ab73772b48` | Avoids an assert on USD layers in packages. Small. |
 | `723d90d6c4c` | 12-08 | AGENTS.md personal-information rule | skip | Upstream's agent docs. |
 | `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | take | Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day. |
 | `3cecc1c672c` | 12-07 | Docs for targeting invisible meshes | take | Docs and .ogn text for four components we have. Trivial. |
@@ -239,8 +239,8 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `45913fcab19` | 12-01 | (duplicate of `65c7ce3ed14`) | maybe | Same change on another merge path. |
 | `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | take | RTXCR shading fix, one file. Small. |
 | `763e04c9b33` | 11-30 | Motion vectors for displaced POM surfaces | take | Small, two shaders. |
-| `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | take | We rebuild the TLAS every frame anyway. Trivial; check VRAM. |
-| `4d26122a04a` | 11-29 | Less allocated unused VRAM | take | DXVK allocator chunk sizing. Small; measure VRAM. |
+| `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | covered | Already so: our TLAS sets ALLOW_UPDATE only with `rtx.accel.tlasRefit` (default on), which refits the TLAS and needs it. With the option off the flag is not set. Recorded on `port/20261210-host-visible-chunk-size`. |
+| `4d26122a04a` | 11-29 | Less allocated unused VRAM | taken → `a228cdb0e98` | DXVK allocator chunk sizing. Small; measure VRAM. |
 | `2341b1cc0b4` | 11-26 | Eye reflectivity option | take | Replaces a magic number with the same default. Small. |
 | `ff593712569` | 11-26 | Skinned mesh templates in host memory | maybe | VRAM for replacement skinned meshes; measure. |
 | `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | take | Self-intersection far from the origin. Our resolver differs; 1 day. |
@@ -254,7 +254,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
 | `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |
 | `f7ab4643922` | 11-19 | Lock-free RtxOption reads on the draw path | maybe | Our option system differs. Profile our per-draw option reads first. |
-| `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | take | Merged BLAS wrote its transform into shared geometry. Small. |
+| `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | have equivalent | `268fb5b240e` (2026-10-28) already writes the transform address into the merged bucket's copies of the geometry (`BlasBucket::tryAddInstance`), never into the shared `BlasEntry::buildGeometries`, and the per-geometry BLAS build clears a stale address. |
 | `1554d27b993` | 11-18 | MathLib compile fix | skip | Ours compiles. |
 | `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | take | Bridge games' CPU cost. Half a day to 1 day. |
 

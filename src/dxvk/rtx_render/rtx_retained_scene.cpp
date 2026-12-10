@@ -1159,8 +1159,10 @@ namespace dxvk {
       key.transform = replacementDrawCall.getTransformData().objectToWorld;
       key.worldPos = key.transform[3].xyz();
       entry.replacement = std::make_unique<ReplacementInstance>(key, m_nextReplacementId++, m_scene.device()->getCurrentFrameId());
-    } else if (entry.bucket != bucket) {
-      entry.replacement->clear();  // the mod changed: its old prims go
+    }
+    if (entry.replacement->activeReplacements != bucket) {
+      // The first build, or the mod changed: the old prims go, and every slot exists before a prim attaches.
+      entry.replacement->setup({}, bucket->replacements.size(), bucket);
     }
     m_scene.drawReplacements(ctx, &replacementDrawCall, bucket, renderMaterialData, entry.replacement.get());
     entry.bucket = bucket;

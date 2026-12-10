@@ -1058,7 +1058,14 @@ DxvkMemory::DxvkMemory() { }
     // NV-DXVK start: configurable memory allocation chunk sizes
     const DxvkOptions& options = m_device->instance()->options();
     const bool isDeviceLocal = (type.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-    VkDeviceSize chunkSize = (isDeviceLocal ? options.deviceLocalMemoryChunkSizeMB : options.otherMemoryChunkSizeMB) << 20;
+    VkDeviceSize chunkSize = VkDeviceSize(isDeviceLocal ? options.deviceLocalMemoryChunkSizeMB : options.otherMemoryChunkSizeMB) << 20;
+
+    // Host-visible device-local memory (resizable BAR) can have its own chunk size.
+    const bool hasHostVisibleOverride = isDeviceLocal && (type.propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) &&
+                                        options.hostVisibleDeviceLocalMemoryChunkSizeMB != 0;
+    if (hasHostVisibleOverride) {
+      chunkSize = VkDeviceSize(options.hostVisibleDeviceLocalMemoryChunkSizeMB) << 20;
+    }
     // NV-DXVK end
 
     // Streamed scene content, scene geometry copies and micromaps come and go with the scene.
@@ -1066,8 +1073,11 @@ DxvkMemory::DxvkMemory() { }
     if (isDeviceLocal && hints.any(DxvkMemoryFlag::Application, DxvkMemoryFlag::Geometry, DxvkMemoryFlag::Micromap))
       chunkSize = std::min<VkDeviceSize>(chunkSize, 32 << 20);
 
-    if (hints.test(DxvkMemoryFlag::Small))
-      chunkSize = 16 << 20;
+    // Small allocations get 16 MiB chunks, or the host-visible override if it is smaller.
+    if (hints.test(DxvkMemoryFlag::Small)) {
+      const VkDeviceSize smallChunkSize = VkDeviceSize(16) << 20;
+      chunkSize = hasHostVisibleOverride ? std::min(chunkSize, smallChunkSize) : smallChunkSize;
+    }
 
     // Try to waste a bit less system memory especially in
     // 32-bit applications due to address space constraints
