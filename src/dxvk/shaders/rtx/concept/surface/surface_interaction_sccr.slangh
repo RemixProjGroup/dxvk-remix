@@ -46,6 +46,7 @@ void sccrSurfaceInteractionClear(inout SurfaceInteraction surfaceInteraction)
   surfaceInteraction.pomDepthOffset = 0.0f;
   surfaceInteraction.pomShellDone = false;
   surfaceInteraction.pomShellMarker = 0.0f;
+  surfaceInteraction.pomFlatShellNormal = vec3(0.0f);
 }
 
 // (c01, c02, c12, bound) of the half-strength Phong patch above, from world positions and world vertex normals (on
@@ -203,15 +204,17 @@ bool sccrHasPackedNormal(float w)
 // What the G-buffer stores in SharedTextureCoord (RGBA32F) for a displaced hit. xy holds the displaced texture
 // coordinates, which every mode reads. In SCCR mode z = pomUvToWorld and w = the packed triangle normal (0 when unknown),
 // so the self-shadow march (opaqueSurfaceMaterialInteractionCalcHeightThroughput) gets the depth scale and frame of the
-// primary march. For a shell pixel w is the shell marker (above). Indirect hits pass the same for their own NEE, and are
-// never shell pixels, because the shell march runs in the G-buffer passes only.
+// primary march. For a shell pixel w is the shell marker (above), and with rtx.displacement.shell.followWorldUnitDepth
+// z is the UV density that set the march's depth, its entry triangle's. Indirect hits pass the same for their own NEE,
+// and are never shell pixels, because the shell march runs in the G-buffer passes only.
 vec4 sccrSharedTextureCoord(SurfaceInteraction surfaceInteraction)
 {
   if (cb.pomMode != DisplacementMode::SCCR)
   {
     return vec4(surfaceInteraction.textureCoordinates, 0.0f, 0.0f);
   }
-  if (surfaceInteraction.pomShellDone && surfaceInteraction.pomShellMarker != 0.0f)
+  // Shell pixels, and flat-skipped pixels that keep the shell's self-shadows (sccrShellResolve).
+  if (surfaceInteraction.pomShellMarker != 0.0f)
   {
     return vec4(surfaceInteraction.textureCoordinates, surfaceInteraction.pomUvToWorld, surfaceInteraction.pomShellMarker);
   }
@@ -232,4 +235,19 @@ float sccrDepthScale(float uvToWorld)
   }
   const float maxScale = max(cb.pomSccrMaxDepthScale, 1.0f);
   return clamp(cb.pomSccrReferenceUvToWorld / uvToWorld, 1.0f / maxScale, maxScale);
+}
+
+// The world depth of a relief of totalHeight UV units (displaceIn + displaceOut) on a triangle with uvToWorld world
+// units per UV: plain SCCR marches totalHeight x sccrDepthScale in UV, which is this many world units on the triangle.
+// With world-unit depth, where the maxWorldUnitDepthScale clamp does not engage, it is totalHeight x
+// referenceWorldUnitsPerUv on every triangle. Without it, it is totalHeight x uvToWorld, the triangle's own density.
+// An unknown density takes the reference. Shell tracing takes it too with rtx.displacement.shell.followWorldUnitDepth
+// (sccrShellWorldDepth), so neighbouring prisms agree under world-unit depth.
+float sccrWorldDepth(float totalHeight, float uvToWorld)
+{
+  if (!(uvToWorld > 0.0f))
+  {
+    return totalHeight * cb.pomSccrReferenceUvToWorld;
+  }
+  return totalHeight * sccrDepthScale(uvToWorld) * uvToWorld;
 }

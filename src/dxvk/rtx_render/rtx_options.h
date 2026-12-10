@@ -549,7 +549,8 @@ namespace dxvk {
                  "rtx.displacement.referenceWorldUnitsPerUv divided by the triangle's world units per UV, limited by "
                  "rtx.displacement.maxWorldUnitDepthScale, so the same material depth only gives the same relief as "
                  "the other modes at the reference density. Self-shadows use the same depth. Shell tracing "
-                 "(rtx.displacement.shell.enable) always uses world-unit depth.");
+                 "(rtx.displacement.shell.enable) always uses world-unit depth, unless "
+                 "rtx.displacement.shell.followWorldUnitDepth is on.");
       RTX_OPTION("rtx.displacement", float, referenceWorldUnitsPerUv, 256.0f,
                  "SCCR: the texture density, in world units per UV unit (the world size of one texture repeat), at "
                  "which rtx.displacement.enableWorldUnitDepth leaves material depths unchanged. This depends on the "
@@ -579,6 +580,29 @@ namespace dxvk {
                  "relief point the march found instead of at the mesh. Upscalers such as DLSS then reproject the carved "
                  "texels with their own depth, which stops deep relief from smearing or swimming when the camera moves. "
                  "Shading positions, lighting distances and self-shadows still use the mesh.");
+      // Opt-in SCCR additions: each one's off value leaves the picture as it was.
+      RTX_OPTION("rtx.displacement", float, shadowSoftness, 0.0f,
+                 "SCCR: soft self-shadows. The angular radius in degrees of a penumbra added on top of the light's own "
+                 "size (which the path tracer already samples): the shadow fades out where the light ray passes the "
+                 "relief by less than this cone, so it widens with the occluder's distance and stays sharp at contact. "
+                 "0 = hard self-shadows (the default). The Creo Balanced SCCR quality level sets 3. At most 45.");
+      RTX_OPTION("rtx.displacement", int, wallProjection, 0,
+                 "SCCR: wall projection of the normal map. Steep walls in the relief (stone sides, brick edges, roots) "
+                 "stretch the top-down normal map, so they are lit like flat ground; this blends the normal map's two "
+                 "side projections in there (triplanar), each view weighed by the relief normal's component along it. "
+                 "0 = off (the default), 3 = on (the Creo Balanced SCCR quality level sets it). The colour, roughness "
+                 "and metallic maps keep the top-down read. Two more height reads and up to two more normal map reads "
+                 "per camera hit (plain SCCR and shell); other rays are not affected.");
+      RTX_OPTION("rtx.displacement", float, distanceFadeStartPixels, 0.0f,
+                 "SCCR: the relief fades out once it is too small to see. Its size on screen is the parallax it can "
+                 "show, in camera pixels: the world depth, times the view's slope over the surface, over a pixel's "
+                 "world size there. At this many pixels the relief has its full depth; it fades to flat at "
+                 "rtx.displacement.distanceFadeEndPixels. From the camera position only, so self-shadows fade alike. "
+                 "Saves GPU time and shimmer far away without a visible line. 0 = off (the default); it runs only when the "
+                 "start is above the end, for example 16 and 7.");
+      RTX_OPTION("rtx.displacement", float, distanceFadeEndPixels, 7.0f,
+                 "SCCR: the relief's on-screen size, in camera pixels, at which the distance fade reaches flat "
+                 "(see rtx.displacement.distanceFadeStartPixels). 7 by default; it acts only while the start is above it.");
     } displacement;
 
     // Underwater look (sun absorption, procedural caustics, depth murk) on primary

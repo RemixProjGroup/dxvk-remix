@@ -289,6 +289,13 @@ namespace dxvk {
     XXH64_hash_t sourceHash = 0;
     // The source view's format: an sRGB and a UNORM view of one image read different heights.
     VkFormat sourceFormat = VK_FORMAT_UNDEFINED;
+    // Soften steep edges (softenSteepEdges): the settings the map is made with (softenKey, 0 = none), the relief depth in
+    // UV of the material that queued it, and the softened height (every mip), alive from the copy to finish. Every pass
+    // reads it in place of the source (passSource).
+    uint64_t softenKey = 0;
+    float totalHeight = 0.0f;
+    Rc<DxvkImage> softened;
+    Rc<DxvkImageView> softenedView;
     VkExtent3D extent = { 0, 0, 0 };
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t mipLevels = 0;
@@ -337,20 +344,83 @@ namespace dxvk {
 
   PomConeMapManager::~PomConeMapManager() = default;
 
-  TextureRef PomConeMapManager::resolveHeight(const TextureRef& height, bool displaced, bool& coneAvailable) {
+  void PomConeMapManager::noteHeight(size_t sourceKey, uint32_t outcome, const std::string& text) {
+    std::lock_guard<dxvk::mutex> lock(m_heightLogMutex);
+    uint32_t& last = m_heightLog[sourceKey];
+    if (last != outcome) {
+      last = outcome;
+      Logger::info(str::format("[SCCR] Height ", std::hex, sourceKey, std::dec, ": ", text, "."));
+    }
+  }
+
+  TextureRef PomConeMapManager::resolveHeight(const TextureRef& height, bool displaced, bool& coneAvailable,
+                                              float totalHeight) {
     coneAvailable = false;
-    // Only SCCR reads the cones. A material created in another mode keeps its source height texture, which SCCR
-    // marches linearly if the mode changes while the material lives on (preserved instances).
+    // Only SCCR reads the cones. A material built in another mode keeps its source height texture, which SCCR marches
+    // linearly if the mode changes while the material lives on (preserved instances); with one of the opt-in cone
+    // settings on, update() asks for the live materials to be built again when the mode changes.
     if (!displaced || !enable() || RtxOptions::Displacement::mode() != DisplacementMode::SCCR) {
       return height;
     }
-    // Streamed replacement textures change their top mip while they stream, so they are not handled.
-    if (!height.isValid() || height.getManagedTexture() != nullptr) {
+    // Streamed replacement textures change their top mip while they stream, so they are not handled, unless
+    // rtx.displacement.coneMap.replacementTextures is on.
+    if (!height.isValid() || (height.getManagedTexture() != nullptr && !replacementTextures())) {
       return height;
+    }
+    const size_t sourceKey = height.getUniqueKey();
+    // Replacement (managed) textures with replacementTextures on: the map is made from the whole texture only, and
+    // kept while the source streams lower again. Until the texture has loaded the material marches its source height
+    // texture.
+    if (const Rc<ManagedTexture>& managed = height.getManagedTexture(); managed != nullptr) {
+      // Kept fully resident from now on: once the material samples the derived map, nothing samples the
+      // source, so sampler feedback streamed it down to its smallest mip, and a map made again from that (other settings)
+      // was 16x16, a flat relief. addTexture without async pins the texture at all its mips and loads it.
+      // Asked again while it is not fully resident: a pin made while a smaller load was in flight
+      // stayed at that load (16x16, a flat relief), since a pinned texture leaves the streaming lists. Only on a material
+      // build, so not every frame.
+      const bool fullyResident = managed->m_state == ManagedTexture::State::kVidMem && managed->m_currentMipView != nullptr &&
+                                 managed->m_assetData != nullptr &&
+                                 managed->m_currentMipView->mipLevelExtent(0).width >= managed->m_assetData->info().extent.width;
+      if (managed->m_canDemote || !fullyResident) {
+        uint32_t pinnedIndex = 0;
+        constexpr uint16_t kNoFeedback = 0xFFFF; // SAMPLER_FEEDBACK_INVALID
+        m_device->getCommon()->getTextureManager().addTexture(height, kNoFeedback, false, pinnedIndex);
+      }
+      const bool resident = managed->m_state == ManagedTexture::State::kVidMem && managed->m_currentMipView != nullptr;
+      VkExtent3D residentExtent = { 0, 0, 0 };
+      if (resident) {
+        residentExtent = managed->m_currentMipView->mipLevelExtent(0);
+      }
+      const uint32_t fullWidth = managed->m_assetData != nullptr ? managed->m_assetData->info().extent.width : 0u;
+      const bool complete = resident && residentExtent.width >= fullWidth;
+      std::unique_lock<dxvk::mutex> lock(m_mutex);
+      const size_t derivedKey = XXH64(&sourceKey, sizeof(sourceKey), kDerivedKeySeed);
+      const auto found = m_entries.find(derivedKey);
+      const bool kept = found != m_entries.end() && found->second != nullptr && found->second->softenKey == softenKey();
+      if (kept && (!complete || residentExtent.width < found->second->extent.width)) {
+        coneAvailable = true;
+        return TextureRef(found->second->view, derivedKey);
+      }
+      if (!complete) {
+        // Only a map from the whole texture: until it has loaded the material marches its source height, and update()
+        // asks for it to be built again when more has loaded.
+        const uint32_t width = resident ? residentExtent.width : 0u;
+        const auto same = [&managed](const WaitingSource& waiting) { return waiting.texture.ptr() == managed.ptr(); };
+        if (const auto it = std::find_if(m_waitingSources.begin(), m_waitingSources.end(), same); it != m_waitingSources.end()) {
+          it->width = width;
+        } else {
+          m_waitingSources.push_back({ managed, width });
+        }
+        lock.unlock();
+        noteHeight(sourceKey, 2, str::format("replacement texture not fully loaded yet (state ", uint32_t(managed->m_state.load()),
+                                             ", ", width, " of ", fullWidth, " wide); marched without cones until it is"));
+        return height;
+      }
     }
     DxvkImageView* sourceView = height.getImageView();
     // A zero image hash marks a render target (e.g. terrain baker output), whose contents change after creation.
     if (sourceView == nullptr || height.getImageHash() == 0) {
+      noteHeight(sourceKey, 3, "no image or a render target");
       return height;
     }
     const DxvkImageViewCreateInfo& viewInfo = sourceView->info();
@@ -358,22 +428,28 @@ namespace dxvk {
     const VkFormat format = derivedFormat(viewInfo.format);
     if (viewInfo.type != VK_IMAGE_VIEW_TYPE_2D || viewInfo.numLayers != 1 || format == VK_FORMAT_UNDEFINED ||
         extent.width == 0 || extent.height == 0 || std::max(extent.width, extent.height) > maxResolution()) {
+      noteHeight(sourceKey, 4, str::format("unsupported (", extent.width, "x", extent.height, ", format ",
+                                           uint32_t(viewInfo.format), ", ", viewInfo.numLayers, " layers)"));
       return height;
     }
+    noteHeight(sourceKey, 5, str::format("cone map from ", extent.width, "x", extent.height, ", ", viewInfo.numLevels,
+                                         " mips", height.getManagedTexture() != nullptr ? " (replacement texture)" : ""));
 
     std::lock_guard<dxvk::mutex> lock(m_mutex);
 
-    const size_t sourceKey = height.getUniqueKey();
     const size_t derivedKey = XXH64(&sourceKey, sizeof(sourceKey), kDerivedKeySeed);
     std::unique_ptr<Entry>& entry = m_entries[derivedKey];
-    if (entry == nullptr || entry->sourceImage != sourceView->image().ptr()) {
+    // A map made with other soften settings is made again from its source, like a changed image.
+    const uint64_t soften = softenKey();
+    if (entry == nullptr || entry->sourceImage != sourceView->image().ptr() || entry->softenKey != soften) {
       const XXH64_hash_t sourceHash = height.getImageHash();
       const bool sameShape = entry != nullptr && entry->format == format && entry->mipLevels == viewInfo.numLevels &&
                              entry->extent.width == extent.width && entry->extent.height == extent.height;
       // The same contents under another image (a copy-on-write import, a texture created again with the same data):
       // the derived texture is already right, or being made from identical data. Redoing it would restart the copy,
       // the cache read or the generation every time the key's image changes. The disk cache trusts the same hash.
-      if (sameShape && entry->sourceHash == sourceHash && entry->sourceFormat == viewInfo.format) {
+      if (sameShape && entry->sourceHash == sourceHash && entry->sourceFormat == viewInfo.format &&
+          entry->softenKey == soften) {
         entry->sourceImage = sourceView->image().ptr();
         if (entry->pending) {
           entry->sourceView = Rc<DxvkImageView>(sourceView);
@@ -405,6 +481,10 @@ namespace dxvk {
       entry->sourceView = Rc<DxvkImageView>(sourceView);
       entry->sourceHash = sourceHash;
       entry->sourceFormat = viewInfo.format;
+      entry->softenKey = soften;
+      entry->totalHeight = totalHeight;
+      entry->softened = nullptr;
+      entry->softenedView = nullptr;
       entry->state = Entry::State::Copy;
       entry->hasCones = false;
       entry->coarse = false;
@@ -503,19 +583,194 @@ namespace dxvk {
   }
 
   bool PomConeMapManager::hasHeight(const Entry& entry) {
-    return entry.sourceView != nullptr || entry.heightFromDerived;
+    return passSource(entry) != nullptr || entry.heightFromDerived;
+  }
+
+  Rc<DxvkImageView> PomConeMapManager::passSource(const Entry& entry) {
+    return entry.softenedView != nullptr ? entry.softenedView : entry.sourceView;
+  }
+
+  uint64_t PomConeMapManager::softenKey() {
+    // Covers both load-time height edits: soften steep edges and smooth wall faces (0 = neither).
+    const bool soften = softenSteepEdges();
+    const bool smooth = smoothWallFaces();
+    if (!soften && !smooth) {
+      return 0;
+    }
+    struct Key {
+      float maxAngle;
+      float minHeight;
+      float smoothAngle;
+      float smoothRadius;
+      float depthScale;
+      float curve;
+      float cut;
+    };
+    Key key { -1.0f, -1.0f, -1.0f, -1.0f, softenDepthScale(), -1.0f, -1.0f };
+    if (soften) {
+      key.maxAngle = std::clamp(softenMaxAngle(), 1.0f, 89.0f);
+      key.minHeight = std::clamp(softenMinHeight(), 0.0f, 1.0f);
+      key.curve = std::clamp(softenCurve(), 0.25f, 4.0f);
+      key.cut = std::clamp(softenCut(), 0.0f, 1.0f);
+    }
+    if (smooth) {
+      key.smoothAngle = std::clamp(smoothWallAngle(), 1.0f, 89.0f);
+      key.smoothRadius = float(std::clamp(smoothWallRadius(), 1, 32));
+    }
+    return XXH64(&key, sizeof(key), 0x534f4654454447ull) | 1ull; // "SOFTEDG"; never 0
+  }
+
+  float PomConeMapManager::softenDepthScale() {
+    // The march's depth is the material's x displacementFactor; with world-unit depth
+    // also x referenceWorldUnitsPerUv / the surface's world size per UV, within maxWorldUnitDepthScale
+    // (sccrDepthScale in surface_interaction_sccr.slangh). The surface's size per UV is worldUnitsPerUv (0 = the reference).
+    float scale = std::max(RtxOptions::Displacement::displacementFactor(), 0.0f);
+    const float reference = std::max(RtxOptions::Displacement::referenceWorldUnitsPerUv(), 0.0f);
+    const bool worldUnitDepth = RtxOptions::Displacement::enableWorldUnitDepth();
+    if (reference > 0.0f && worldUnitDepth) {
+      const float surface = worldUnitsPerUv() > 0.0f ? worldUnitsPerUv() : reference;
+      const float maxScale = std::max(RtxOptions::Displacement::maxWorldUnitDepthScale(), 1.0f);
+      scale *= std::clamp(reference / surface, 1.0f / maxScale, maxScale);
+    }
+    return scale > 0.0f ? scale : 1.0f;
+  }
+
+  uint64_t PomConeMapManager::cacheHash(const Entry& entry) {
+    return entry.softenKey == 0 ? entry.sourceHash : XXH64(&entry.softenKey, sizeof(entry.softenKey), entry.sourceHash);
+  }
+
+  bool PomConeMapManager::recordSoften(RtxContext& ctx, Entry& entry) const {
+    // The largest height change per texel: tan(angle) of the relief depth over one UV tile, in texels of mip 0.
+    const uint32_t widest = std::max(entry.extent.width, entry.extent.height);
+    if (entry.softenKey == 0 || entry.sourceView == nullptr || !(entry.totalHeight > 0.0f) || widest == 0) {
+      return false;
+    }
+    const bool soften = softenSteepEdges();
+    const bool smooth = smoothWallFaces();
+    // The relief as rendered (softenDepthScale), so the angles are the slopes on screen.
+    const float renderedHeight = entry.totalHeight * softenDepthScale();
+    const float angle = std::clamp(softenMaxAngle(), 1.0f, 89.0f) * 0.01745329252f;
+    const float step = std::tan(angle) / (renderedHeight * float(widest));
+    // The envelope reaches a full-height drop's ramp, at most 128 texels either way (a 2048 map's 1/16).
+    const uint32_t radius = std::min(uint32_t(std::ceil(1.0f / std::max(step, 1e-6f))), 128u);
+    // Smooth wall faces: texels steeper than smoothWallAngle (height per texel, as the soften step) are averaged along the
+    // wall, smoothWallRadius texels either way.
+    const float smoothAngle = std::clamp(smoothWallAngle(), 1.0f, 89.0f) * 0.01745329252f;
+    const float smoothSlope = std::tan(smoothAngle) / (renderedHeight * float(widest));
+    const uint32_t smoothRadius = uint32_t(std::clamp(smoothWallRadius(), 1, 32));
+
+    // rows: the soften row pass (R fill, G cut envelope), then (with both edits) the smoothed height on its way back into
+    // mip 0.
+    const Rc<DxvkImage> rows = createScratchImage(m_device, VK_FORMAT_R16G16_UNORM, entry.extent, 1, "SCCR soften rows");
+    entry.softened = createScratchImage(m_device, VK_FORMAT_R16_UNORM, entry.extent, entry.mipLevels, "SCCR softened height");
+    if (rows == nullptr || entry.softened == nullptr) {
+      Logger::err("[SCCR] Failed to create the soften images; the map keeps its edges.");
+      entry.softened = nullptr;
+      return false;
+    }
+    const Rc<DxvkImageView> rowsSampled = createView(m_device, rows, VK_IMAGE_USAGE_SAMPLED_BIT, 0, 1);
+    const Rc<DxvkImageView> rowsStorage = createView(m_device, rows, VK_IMAGE_USAGE_STORAGE_BIT, 0, 1);
+    std::vector<Rc<DxvkImageView>> levelSampled;
+    std::vector<Rc<DxvkImageView>> levelStorage;
+    for (uint32_t mip = 0; mip < entry.mipLevels; ++mip) {
+      levelSampled.push_back(createView(m_device, entry.softened, VK_IMAGE_USAGE_SAMPLED_BIT, mip, 1));
+      levelStorage.push_back(createView(m_device, entry.softened, VK_IMAGE_USAGE_STORAGE_BIT, mip, 1));
+    }
+
+    ctx.setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, PomConeCopyShader::getShader());
+    PomConeCopyArgs args = {};
+    args.extent = { entry.extent.width, entry.extent.height };
+    args.sourceExtent = args.extent;
+    args.softenRadius = radius;
+    args.softenStep = step;
+    args.softenMinHeight = std::clamp(softenMinHeight(), 0.0f, 1.0f);
+    args.softenCurve = std::clamp(softenCurve(), 0.25f, 4.0f);
+    args.softenCut = std::clamp(softenCut(), 0.0f, 1.0f);
+    const VkExtent3D workgroups = util::computeBlockCount(entry.extent, VkExtent3D { 16, 16, 1 });
+
+    ctx.changeImageLayout(entry.softened, VK_IMAGE_LAYOUT_GENERAL);
+    if (soften) {
+      // Rows: the source's mip 0 into the row pass.
+      ctx.changeImageLayout(rows, VK_IMAGE_LAYOUT_GENERAL);
+      args.mode = POM_CONE_SOFTEN_X;
+      ctx.pushConstants(0, sizeof(args), &args);
+      ctx.bindResourceView(POM_CONE_BINDING_SOURCE, entry.sourceView, nullptr);
+      ctx.bindResourceView(POM_CONE_BINDING_CONE, entry.sourceView, nullptr);
+      ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, rowsStorage, nullptr);
+      ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      ctx.changeImageLayout(rows, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+      // Columns, kept only where the raise exceeds the detail height: mip 0 of the softened height.
+      args.mode = POM_CONE_SOFTEN_Y;
+      ctx.pushConstants(0, sizeof(args), &args);
+      ctx.bindResourceView(POM_CONE_BINDING_SOURCE, rowsSampled, nullptr);
+      ctx.bindResourceView(POM_CONE_BINDING_CONE, entry.sourceView, nullptr);
+      ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, levelStorage[0], nullptr);
+      ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    }
+    if (smooth) {
+      args.mode = POM_CONE_SMOOTH_WALLS;
+      args.softenRadius = smoothRadius;
+      args.softenStep = smoothSlope;
+      if (!soften) {
+        // The source into mip 0.
+        ctx.pushConstants(0, sizeof(args), &args);
+        ctx.bindResourceView(POM_CONE_BINDING_SOURCE, entry.sourceView, nullptr);
+        ctx.bindResourceView(POM_CONE_BINDING_CONE, entry.sourceView, nullptr);
+        ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, levelStorage[0], nullptr);
+        ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      } else {
+        // Both: the softened mip 0 into rows, which the row pass is done with, then rows copied back into mip 0 (a
+        // separate stage image left the height flat). Only the images and views the single edits use.
+        ctx.changeImageLayout(rows, VK_IMAGE_LAYOUT_GENERAL);
+        ctx.pushConstants(0, sizeof(args), &args);
+        ctx.bindResourceView(POM_CONE_BINDING_SOURCE, levelSampled[0], nullptr);
+        ctx.bindResourceView(POM_CONE_BINDING_CONE, levelSampled[0], nullptr);
+        ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, rowsStorage, nullptr);
+        ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
+        ctx.changeImageLayout(rows, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        args.mode = POM_CONE_COPY_HEIGHT;
+        args.sourceMip = 0;
+        ctx.pushConstants(0, sizeof(args), &args);
+        ctx.bindResourceView(POM_CONE_BINDING_SOURCE, rowsSampled, nullptr);
+        ctx.bindResourceView(POM_CONE_BINDING_CONE, rowsSampled, nullptr);
+        ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, levelStorage[0], nullptr);
+        ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      }
+    }
+
+    // Every further mip the mean of the one below. Each dispatch reads the level the previous one wrote; the barrier
+    // between them is the one the bindings of the next dispatch add for the general layout, as recordMaxPyramid relies on.
+    for (uint32_t mip = 1; mip < entry.mipLevels; ++mip) {
+      const VkExtent3D mipExtent = entry.softened->mipLevelExtent(mip);
+      const VkExtent3D belowExtent = entry.softened->mipLevelExtent(mip - 1);
+      args.mode = POM_CONE_SOFTEN_DOWN;
+      args.extent = { mipExtent.width, mipExtent.height };
+      args.sourceExtent = { belowExtent.width, belowExtent.height };
+      ctx.pushConstants(0, sizeof(args), &args);
+      ctx.bindResourceView(POM_CONE_BINDING_SOURCE, levelSampled[mip - 1], nullptr);
+      ctx.bindResourceView(POM_CONE_BINDING_CONE, levelSampled[mip - 1], nullptr);
+      ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, levelStorage[mip], nullptr);
+      const VkExtent3D mipGroups = util::computeBlockCount(mipExtent, VkExtent3D { 16, 16, 1 });
+      ctx.dispatch(mipGroups.width, mipGroups.height, mipGroups.depth);
+    }
+    ctx.changeImageLayout(entry.softened, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    entry.softenedView = createView(m_device, entry.softened, VK_IMAGE_USAGE_SAMPLED_BIT, 0, entry.mipLevels);
+    return entry.softenedView != nullptr;
   }
 
   Rc<DxvkImageView> PomConeMapManager::heightSource(const Entry& entry) {
-    // Mip 0 of the derived R is the source's mip 0 in the precision every pass works in (scratchFormat), so pyramids
-    // and cones made from it are the same as from the source.
-    return entry.sourceView != nullptr ? entry.sourceView : entry.view;
+    // Mip 0 of the derived R is the source's mip 0 (softened, with softenSteepEdges) in the precision every pass works
+    // in (scratchFormat), so pyramids and cones made from it are the same as from the source.
+    const Rc<DxvkImageView> source = passSource(entry);
+    return source != nullptr ? source : entry.view;
   }
 
   Rc<DxvkImageView> PomConeMapManager::mergeHeight(RtxContext& ctx, const Entry& entry) const {
     // What a pass writing mip 0 of the derived texture reads R from: never the derived texture itself.
-    if (entry.sourceView != nullptr) {
-      return entry.sourceView;
+    if (const Rc<DxvkImageView> source = passSource(entry); source != nullptr) {
+      return source;
     }
     if (!entry.pyramidSampledViews.empty()) {
       return entry.pyramidSampledViews[0];
@@ -536,7 +791,7 @@ namespace dxvk {
     // A height copy writes every mip from the source; the merge rewrites mip 0 with the cones.
     const bool withCones = mode == POM_CONE_COPY_HEIGHT_CONE;
     const uint32_t mipCount = withCones ? 1 : entry.mipLevels;
-    const Rc<DxvkImageView> height = withCones ? mergeHeight(ctx, entry) : entry.sourceView;
+    const Rc<DxvkImageView> height = withCones ? mergeHeight(ctx, entry) : passSource(entry);
     if (height == nullptr) {
       return;
     }
@@ -555,6 +810,7 @@ namespace dxvk {
       args.sourceExtent = args.extent;
       args.sourceMip = mip;
       args.mode = mode;
+      // Mips >= 1 hold the height only (G 0).
       ctx.pushConstants(0, sizeof(args), &args);
       ctx.bindResourceView(POM_CONE_BINDING_OUTPUT, entry.mipViews[mip], nullptr);
       const VkExtent3D workgroups = util::computeBlockCount(mipExtent, VkExtent3D { 16, 16, 1 });
@@ -684,7 +940,8 @@ namespace dxvk {
 
     // Into G of mip 0, every texel. Without a source, R comes from the pyramid's level 0 (the same data).
     const VkRect2D all = { { 0, 0 }, { entry.extent.width, entry.extent.height } };
-    const Rc<DxvkImageView> height = entry.sourceView != nullptr ? entry.sourceView : pyramidSampledViews[0];
+    const Rc<DxvkImageView> source = passSource(entry);
+    const Rc<DxvkImageView> height = source != nullptr ? source : pyramidSampledViews[0];
     recordMerge(ctx, entry, height, conesSampledView, POM_CONE_COPY_HEIGHT_COARSE, all, shift);
     return true;
   }
@@ -738,6 +995,7 @@ namespace dxvk {
     for (const auto& item : m_entries) {
       const Entry* other = item.second.get();
       if (other == nullptr || other == &entry || other->sourceHash != entry.sourceHash ||
+          other->softenKey != entry.softenKey ||
           other->sourceFormat != entry.sourceFormat ||
           other->format != entry.format || other->mipLevels != entry.mipLevels ||
           other->extent.width != entry.extent.width || other->extent.height != entry.extent.height) {
@@ -773,6 +1031,8 @@ namespace dxvk {
     entry.coneSampledView = nullptr;
     entry.coneStorageView = nullptr;
     entry.sourceView = nullptr;
+    entry.softened = nullptr;
+    entry.softenedView = nullptr;
     entry.heightFromDerived = false;
     entry.pending = false;
     entry.state = Entry::State::Done;
@@ -817,7 +1077,7 @@ namespace dxvk {
     const GenerationParams params = generationParams(entry.extent, nearRadius(), rayStepsPerCandidate());
     entry.cacheRaySteps = params.raySteps;
     const std::filesystem::path file = std::filesystem::path(cacheDirectory()) /
-      coneCacheFile(entry.sourceHash, entry.extent, scratchFormat(entry.format), params.nearRadius, params.raySteps);
+      coneCacheFile(cacheHash(entry), entry.extent, scratchFormat(entry.format), params.nearRadius, params.raySteps);
     entry.cacheLoad = std::async(std::launch::async, [file]() {
       std::error_code error;
       if (!std::filesystem::exists(file, error)) {
@@ -874,7 +1134,7 @@ namespace dxvk {
     if (!util::createDirectories(directory)) {
       return;
     }
-    const std::string file = coneCacheFile(entry.sourceHash, entry.extent, scratchFormat(entry.format),
+    const std::string file = coneCacheFile(cacheHash(entry), entry.extent, scratchFormat(entry.format),
                                            entry.nearRadius, entry.rayStepsPerCandidate);
     m_device->getCommon()->metaExporter().dumpImageToFile(&ctx, str::format(directory, "/"), file, entry.cone);
   }
@@ -919,6 +1179,50 @@ namespace dxvk {
 
   void PomConeMapManager::update(RtxContext& ctx) {
     std::lock_guard<dxvk::mutex> lock(m_mutex);
+    // Live materials resolve their height textures only when built. With one of the opt-in cone settings on
+    // (softenSteepEdges, smoothWallFaces, replacementTextures), ask for a rebuild when they change, when SCCR is
+    // switched on or off (a material built in another mode keeps its source height: no cones, no softening), or when a
+    // waited-for replacement height has loaded (heightGeneration, SceneManager::prepareSceneData). With all of them
+    // off the key stays 0 and nothing is ever rebuilt.
+    {
+      const bool sccr = RtxOptions::Displacement::mode() == DisplacementMode::SCCR;
+      const uint64_t soften = softenKey();
+      const bool replacement = replacementTextures();
+      const uint64_t optionKey = soften == 0 && !replacement
+        ? 0x0ull
+        : (soften ^ (enable() ? 0x4ull : 0x0ull) ^ (sccr ? 0x8ull : 0x0ull) ^ (replacement ? 0x10ull : 0x0ull)) | 0x2ull;
+      bool rebuild = optionKey != m_resolvedOptionKey;
+      m_resolvedOptionKey = optionKey;
+      if (!replacement) {
+        // Nothing waits for a replacement texture any more.
+        m_waitingSources.clear();
+      }
+      for (auto it = m_waitingSources.begin(); it != m_waitingSources.end();) {
+        const ManagedTexture& texture = *it->texture;
+        if (texture.m_state == ManagedTexture::State::kVidMem && texture.m_currentMipView != nullptr &&
+            texture.m_currentMipView->mipLevelExtent(0).width > it->width) {
+          // More has loaded: resolveHeight makes the map once the whole texture is in, else waits again.
+          rebuild = true;
+          it = m_waitingSources.erase(it);
+        } else if (texture.m_state == ManagedTexture::State::kFailed) {
+          it = m_waitingSources.erase(it);
+        } else {
+          ++it;
+        }
+      }
+      // A source that stopped growing short of its full size (a pin during an in-flight load): build the materials again
+      // now and then, which asks for its load again.
+      constexpr uint32_t kWaitingRetryFrames = 120;
+      if (rebuild || m_waitingSources.empty()) {
+        m_waitingRetryFrames = 0;
+      } else if (++m_waitingRetryFrames >= kWaitingRetryFrames) {
+        m_waitingRetryFrames = 0;
+        rebuild = true;
+      }
+      if (rebuild) {
+        ++m_heightGeneration;
+      }
+    }
     // Bake now: the button's request, or the option going from false to true (a host). The option is only read: see
     // its declaration.
     const bool bakeOption = bakeNow();
@@ -962,6 +1266,10 @@ namespace dxvk {
       }
       Entry& entry = *it->second;
       if (entry.state == Entry::State::Copy) {
+        // Soften steep edges first, once: every pass after it reads the softened height (passSource).
+        if (entry.softenKey != 0 && entry.softenedView == nullptr) {
+          recordSoften(ctx, entry);
+        }
         recordCopy(ctx, entry, POM_CONE_COPY_HEIGHT);
         entry.state = useCache ? Entry::State::CacheLookup : Entry::State::Pyramid;
       } else if (entry.state == Entry::State::CacheLoad) {

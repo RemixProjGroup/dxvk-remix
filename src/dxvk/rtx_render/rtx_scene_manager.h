@@ -586,6 +586,11 @@ private:
   // Set when a live slot is written in place. The material tables are then uploaded even in a frame whose scene is
   // unchanged. They are device-local buffers written on the command stream, so one upload reaches every later frame.
   bool m_liveMaterialUploadPending = false;
+  // PomConeMapManager::heightGeneration as the live materials were last built with (prepareSceneData).
+  uint32_t m_coneHeightGeneration = 0;
+  // rtx.displacement.displacementFactor / InFactor / OutFactor as the material records last written them: the records
+  // bake them in (RtOpaqueSurfaceMaterial::writeGPUData), so a change re-uploads the tables in an unchanged scene too.
+  float m_uploadedDisplacementFactors[3] = { -1.0f, -1.0f, -1.0f };
   // Logged as [MaterialUpdate].
   struct MaterialUpdateStats {
     uint64_t inPlace = 0;

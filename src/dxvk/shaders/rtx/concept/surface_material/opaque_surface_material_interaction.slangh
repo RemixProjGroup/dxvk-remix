@@ -1111,15 +1111,22 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughputShell(
     // Shell pixels march from the relief point (direct light) or take the carved triangle's frame and shell depth
     // (indirect light).
     float shellVisibility;
-    if (sccrShellShadowVisibility(minimalSurfaceInteraction, rayDirection, opaqueSurfaceMaterial, pomCoords,
-                                  shadowFootprintUv, surfaceIndex, lightDirTangentSpace, shellVisibility,
-                                  hasShellExit, shellExitPosition, shellExitNormal)) {
+    const bool shellShadow = sccrShellShadowVisibility(minimalSurfaceInteraction, rayDirection, opaqueSurfaceMaterial, pomCoords,
+                                                       shadowFootprintUv, surfaceIndex, lightDirTangentSpace, shellVisibility,
+                                                       hasShellExit, shellExitPosition, shellExitNormal);
+    if (shellShadow) {
       return shellVisibility;
     }
-    return pomSampleVisibility(
+    // The primary march's depth with its distance and grazing fades, so shadows fade with the relief; full-detail queries
+    // also take the camera pixel's footprint (the soft shadows' floor).
+    const float depthScale = sccrFadedDepthScale(opaqueSurfaceMaterial, minimalSurfaceInteraction.position, pomCoords.z,
+                                                 minimalSurfaceInteraction.geometryNormal);
+    const float directFootprintUv =
+      shadowFootprintUv < 0.0f ? sccrCameraFootprintUv(minimalSurfaceInteraction.position, pomCoords.z) : 0.0f;
+    return sccrSampleVisibility(
       opaqueSurfaceMaterial, pomCoords.xy,
       sccrShadowLightDir(minimalSurfaceInteraction, rayDirection, pomCoords, lightDirTangentSpace),
-      sccrDepthScale(pomCoords.z), shadowFootprintUv);
+      depthScale, shadowFootprintUv, directFootprintUv);
   }
   return pomSampleVisibility(opaqueSurfaceMaterial, pomCoords.xy, lightDirTangentSpace);
 }
@@ -1140,6 +1147,10 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughput(
     hasShellExit, shellExitPosition, shellExitNormal);
 }
 #endif // OPAQUE_MATERIAL_USE_POM
+
+// Wall stretch fix: relief wall projection of the material's maps at SCCR camera hits. Outside the POM block,
+// since the texture reads below call it in every variant (without POM it is the plain read).
+#include "rtx/concept/surface_material/sccr_wall_projection.slangh"
 
 SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
   SubsurfaceMaterial subsurfaceMaterial,
@@ -1755,6 +1766,20 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   }
 #endif
 
+  // The wall projection of this hit (rtx.displacement.wallProjection), from the texture coordinates the SCCR
+  // march (plain or shell) placed, for the normal map below. Not on baked terrain, whose maps are already blended in
+  // its own space.
+  bool wallProjectionNormalMap = false;
+#if SCCR_WALL_PROJECTION_ENABLED && defined(OPAQUE_MATERIAL_USE_POM)
+  g_sccrWallProjection.mode = SCCR_WALL_PROJECTION_MODE_OFF;
+  if ((surfaceInteraction.pomShellDone || (cb.pomMode == DisplacementMode::SCCR && opaqueSurfaceMaterial.hasValidDisplacement())) &&
+      surface.texcoordGenerationMode != uint(TexGenMode::CascadedViewPositions))
+  {
+    sccrWallProjectionAtHit(opaqueSurfaceMaterial, surfaceInteraction, surfaceInteraction.pomShellDone);
+    wallProjectionNormalMap = true;
+  }
+#endif
+
   // Sample from each Opaque Surface Material texture
 
   vec4 albedoOpacitySample;
@@ -1866,6 +1891,12 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       tangentNormal = normalIsTangentXY
         ? unsignedTangentXYToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity)
         : unsignedOctahedralToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity);
+      // The wall projection of the normal map (blends the side planes' decoded normals in).
+      if (wallProjectionNormalMap)
+      {
+        tangentNormal = sccrWallProjectionBlendNormal(tangentNormal, opaqueSurfaceMaterial.normalTextureIndex,
+                                              opaqueSurfaceMaterial.samplerIndex, materialLodBias, normalIsTangentXY);
+      }
     }
     
     const f16mat3 tangentToWorld = transpose(worldToTangent);

@@ -116,8 +116,15 @@
 // A triangle that shrinks evenly keeps a quarter of its area there, and one that tips over is stopped well before.
 #define SCCR_SHELL_FOLD_MARGIN 0.75f
 
-// The march's switches (RaytraceArgs::pomSccrShellFlags, from SccrShellManager::marchFlags). Bits 0, 1, 5-7 and
-// 16-31 are unused.
+// The march's switches (RaytraceArgs::pomSccrShellFlags, from SccrShellManager::marchFlags). Bits 7 and 16 to 31 are
+// unused.
+// With SCCR_SHELL_MARCH_FLAG_SHADOWS: pixels the flat skip hands to plain SCCR still mark their entry triangle, so their
+// direct-light self-shadows march through the prisms like shell pixels (rtx.displacement.shell.flatSkipShadows). Without
+// it the flat skip shows mainly as a change of self-shadows.
+#define SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHADOWS (1u << 0)
+// Plain SCCR on a flat-skipped pixel takes the entry prism's shell direction at the hit as its parallax normal
+// (rtx.displacement.shell.flatSkipShellFrame).
+#define SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHELL_FRAME (1u << 1)
 // Each vertex's shell depth is capped at its fold limit (SCCR_SHELL_VERTEX_*LIMIT*).
 #define SCCR_SHELL_MARCH_FLAG_FOLD_GUARD (1u << 2)
 // Direct-light self-shadows of shell pixels march outward from the carved point through the same prisms
@@ -128,6 +135,14 @@
 // PomConeMapManager::conesConservative), so the outward shadow march may take cone steps. Relaxed cones only bound rays
 // that enter the field from above.
 #define SCCR_SHELL_MARCH_FLAG_CONSERVATIVE_CONES (1u << 4)
+// A primary or PSR view ray that leaves the shell through the mesh (an OUTER exit, at outlines and ridges seen at low
+// angles) carries on into the scene from the exit point (rtx.displacement.shell.continueAtExits), so the outline is
+// carved and what lies behind shows, instead of plain SCCR shading a flat layer at the hit (sccrShellResolve).
+#define SCCR_SHELL_MARCH_FLAG_CONTINUE_EXITS (1u << 5)
+// The relief depth follows rtx.displacement.enableWorldUnitDepth (rtx.displacement.shell.followWorldUnitDepth): D is
+// sccrWorldDepth on the triangle the ray enters. Without it D is the material depth times referenceWorldUnitsPerUv on
+// every triangle, and the host gives plain SCCR world-unit depth while the shell runs (sccrShellWorldDepth).
+#define SCCR_SHELL_MARCH_FLAG_FOLLOW_DEPTH (1u << 6)
 // Bits 8-15: rtx.displacement.shell.maxShadowPrisms, the most prisms one shadow march crosses into.
 #define SCCR_SHELL_MARCH_SHADOW_PRISMS_SHIFT 8u
 #define SCCR_SHELL_MARCH_SHADOW_PRISMS_MASK 0xFFu

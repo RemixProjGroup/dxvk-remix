@@ -561,7 +561,8 @@ struct SurfaceInteraction : MinimalSurfaceInteraction
   vec4 vertexColor = 0.0f;
   float triangleArea = 0.f;
   // SCCR displacement fields (surface_interaction_sccr.slangh). surfaceInteractionCreate fills them in SCCR mode only.
-  // World units per UV unit along the triangle's larger UV axis. 0 means unknown.
+  // World units per UV unit along the triangle's larger UV axis. 0 means unknown. After a shell march it stays the
+  // entry triangle's, also where the relief point lies in another triangle (sccrShellReframe).
   float pomUvToWorld = 0.f;
   // The smooth base surface at the hit, over the triangle: height, d/du, d/dv (world units) and its bound.
   vec4 pomBaseLinear = 0.f;
@@ -577,6 +578,9 @@ struct SurfaceInteraction : MinimalSurfaceInteraction
   // With pomShellDone, the shell marker the G-buffer stores in SharedTextureCoord.w (sccrShellMarkerEncode), so the
   // self-shadows find the relief point's prism again.
   float pomShellMarker = 0.f;
+  // A flat-skipped pixel's parallax normal (rtx.displacement.shell.flatSkipShellFrame): the entry prism's interpolated
+  // shell direction at the hit, unit world, on the side of the parallax frame's normal. 0 otherwise.
+  vec3 pomFlatShellNormal = 0.f;
 };
 
 struct GBufferMemoryMinimalSurfaceInteraction

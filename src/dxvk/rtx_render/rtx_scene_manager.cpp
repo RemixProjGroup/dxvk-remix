@@ -2742,7 +2742,9 @@ namespace dxvk {
       // In SCCR mode the height map is replaced by its derived height+cone texture, where it has one.
       bool pomConeAvailable = false;
       const bool displaced = opaqueMaterialData.getDisplaceIn() > 0.0f || opaqueMaterialData.getDisplaceOut() > 0.0f;
-      trackTexture(m_device->getCommon()->metaPomConeMaps().resolveHeight(opaqueMaterialData.getHeightTexture(), displaced, pomConeAvailable),
+      // The relief depth in UV sets the slope of softened edges (rtx.displacement.coneMap.softenSteepEdges).
+      const float reliefDepth = std::abs(opaqueMaterialData.getDisplaceIn()) + opaqueMaterialData.getDisplaceOut();
+      trackTexture(m_device->getCommon()->metaPomConeMaps().resolveHeight(opaqueMaterialData.getHeightTexture(), displaced, pomConeAvailable, reliefDepth),
                    heightTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
       trackTexture(opaqueMaterialData.getEmissiveColorTexture(), emissiveColorTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
 
@@ -3976,14 +3978,50 @@ namespace dxvk {
     // the surface order and material data are normally identical to last frame.
     // Baked terrain materials are updated independently of acceleration-structure
     // scene generation, so keep their surface-material upload live.
+    // SCCR cone maps: an API material resolves its height texture's cone map only when it is built, and a
+    // preserved instance keeps that build. When the cone settings change (soften, replacement textures) or a height
+    // texture that had no mip resident at the build has loaded, the live materials with a height texture are built
+    // again in place, so they pick up the new map.
+    {
+      const uint32_t coneGeneration = m_device->getCommon()->metaPomConeMaps().heightGeneration();
+      if (coneGeneration != m_coneHeightGeneration) {
+        m_coneHeightGeneration = coneGeneration;
+        std::vector<uint64_t> handles;
+        handles.reserve(m_liveMaterialSlots.size());
+        for (const auto& item : m_liveMaterialSlots) {
+          handles.push_back(item.first);
+        }
+        uint32_t rebuilt = 0;
+        for (const uint64_t handle : handles) {
+          const MaterialData* material = m_pReplacer->accessExternalMaterial(reinterpret_cast<remixapi_MaterialHandle>(handle));
+          if (material != nullptr && material->getType() == MaterialDataType::Opaque &&
+              material->getOpaqueMaterialData().getHeightTexture().isValid()) {
+            patchLiveMaterialSlots(handle, *material);
+            ++rebuilt;
+          }
+        }
+        if (rebuilt > 0) {
+          Logger::info(str::format("[SCCR] Cone settings or a height texture changed: ", rebuilt,
+                                   " live materials with a height texture built again."));
+        }
+      }
+    }
     const bool startInMediumStateChanged = m_startInMediumMaterialIndex_inCache != m_lastUploadedStartInMediumMaterialIndexInCache;
     bool materialSlotFlagsThisFrame = false; // [PointInstancerCheck]
     // A live material written in place changes the tables without a scene change (patchLiveMaterialSlots).
+    // So does a displacement scale option, which every displaced record bakes in.
+    const float displacementFactors[3] = {
+      RtxOptions::Displacement::displacementFactor(),
+      RtxOptions::Displacement::displacementInFactor(),
+      RtxOptions::Displacement::displacementOutFactor() };
+    const bool displacementFactorsChanged =
+      std::memcmp(displacementFactors, m_uploadedDisplacementFactors, sizeof(displacementFactors)) != 0;
     const bool updateSurfaceMaterials =
       !m_accelManager.wasSceneUnchangedThisFrame() ||
       TerrainBaker::needsTerrainBaking() ||
       startInMediumStateChanged ||
-      m_liveMaterialUploadPending;
+      m_liveMaterialUploadPending ||
+      displacementFactorsChanged;
     if (m_liveMaterialUploadPending && m_accelManager.wasSceneUnchangedThisFrame()) {
       ++m_materialUpdateStats.staticUploads;
       m_materialUpdateStats.dirty = true;
@@ -4064,6 +4102,7 @@ namespace dxvk {
           m_coreMaterials->writeAndUpload(ctx, *this);
         }
         endMaterialGpuWriteBatch();
+        std::memcpy(m_uploadedDisplacementFactors, displacementFactors, sizeof(displacementFactors));
       }
     } else {
       m_startInMediumMaterialIndex = m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex
