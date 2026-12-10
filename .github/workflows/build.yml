@@ -167,6 +167,9 @@ jobs:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       ICD: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+      # The 30 s budget for one pipeline is for an NVIDIA GPU. Lavapipe keeps only the checks against the base:
+      # +20 % or +2 s per pipeline, whichever is larger, and +10 % in total (see the shader-compile-time skill).
+      MEASURE_ARGS: --budget-seconds 0
     steps:
     - uses: actions/checkout@v7
       with:

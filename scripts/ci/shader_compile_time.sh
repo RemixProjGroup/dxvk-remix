@@ -4,6 +4,7 @@
 # Usage: shader_compile_time.sh <base .spv dir> <new .spv dir>
 # ICD names the Vulkan driver manifest to use (Mesa lavapipe in CI). Unset, the system's driver is used.
 # DRIVER names the driver in the summary (default "Mesa lavapipe").
+# MEASURE_ARGS holds extra options for the script, split on spaces, such as "--budget-seconds 0".
 # By default only the changed and added pipelines are measured, as a full lavapipe run over every shader takes
 # hours, so the script's total check covers the changed pipelines only. MEASURE_ALL=1 measures every pipeline
 # of the base build and the changed ones of the new build, which take the base's time when unchanged.
@@ -49,8 +50,10 @@ if [ -n "${ICD:-}" ]; then
   icd_args=(--icd "$ICD")
 fi
 
+read -r -a extra_args <<< "${MEASURE_ARGS:-}"
+
 status=0
-python3 scripts/measure_shader_compile.py --base "$base_dir" --new "$new_dir" "${icd_args[@]}" "${filters[@]}" \
+python3 scripts/measure_shader_compile.py --base "$base_dir" --new "$new_dir" "${icd_args[@]}" "${filters[@]}" "${extra_args[@]}" \
   --json "$work/shader_compile_times.json" > "$work/shader_compile_times.txt" 2> "$work/shader_compile_log.txt" || status=$?
 cat "$work/shader_compile_log.txt" "$work/shader_compile_times.txt"
 
