@@ -2,9 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [ main, 'release/**' ]
+    branches: [ dev, main, 'release/**' ]
   pull_request:
-    branches: [ main, 'release/**' ]
+    branches: [ dev, main, 'release/**' ]
   # Manual build trigger: publishing a GitHub Release (typically from
   # modern-games-sdk-api) fires the workflow. Also enables
   # workflow_dispatch so the Actions UI "Run workflow" button works.
@@ -49,6 +49,17 @@ jobs:
         . .\build_common.ps1
         PerformBuild -BuildFlavour ${{matrix.build-flavour}} -BuildSubDir ${{matrix.output-subdir}} -Backend ninja -EnableTracy false copy_output -ExtraMesonArgs '-Denable_d3d11=true','-Denable_dxgi=true'
 
+    # The build compiles the unit tests and its install copies the DLLs they load next to them
+    # (the unit install tag), so meson test only runs them.
+    - name: Run unit tests
+      shell: pwsh
+      run: |
+        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
+        . .\build_common.ps1
+        SetupBuild -BuildArch x64
+        meson test -C ${{matrix.output-subdir}} --no-rebuild --print-errorlogs --timeout-multiplier 3
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     - name: Upload build logs
       if: ${{ always() }}
       continue-on-error: true
@@ -57,6 +68,7 @@ jobs:
         name: build-logs-${{github.run_number}}-${{env.GITHUB_SHA_SHORT}}-${{matrix.build-flavour}}
         path: |
           ${{matrix.output-subdir}}\meson-logs\meson-log.txt
+          ${{matrix.output-subdir}}\meson-logs\testlog.txt
           ${{matrix.output-subdir}}\update-deps.log
           update-deps.log
         if-no-files-found: ignore
