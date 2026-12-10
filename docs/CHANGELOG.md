@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: asset packages with USD layers or unknown entry types
+Upstream's newer packager stores USD layers in asset packages as raw files, an entry type the runtime did not know. Looking such an entry up as a texture or buffer hit the "Unknown asset type" assert, and a release build handed out an asset without a type. The lookup now skips entries that are not stored as an image or buffer (raw files and any type this runtime does not know) and logs an error, or a warning with `rtx.automation.suppressAssetLoadingErrors`, so a loose file or an older package can still provide the asset. Port of upstream `7ee7768344d`; its USD resolver side (USDG) is not in Remix Plus.
+- Options: none.
+- Commits: the commits of branch `port/20261210-package-raw-file-entries`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

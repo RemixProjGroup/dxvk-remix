@@ -63,6 +63,9 @@ namespace dxvk {
         IMAGE_3D,
         IMAGE_CUBE,
         BUFFER,
+        // A file stored as is, such as a USD layer, which upstream's packager (USDG) writes. Only a USD resolver reads
+        // it; the runtime has no asset type for it.
+        RAW_FILE,
       };
 
       uint16_t nameIdx;
