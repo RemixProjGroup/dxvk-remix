@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: hidden geometry leaves its merged BLAS, and an empty scene frees cached merged BLASes
+A merged BLAS whose members were all unchanged was kept, even when one of them had been hidden without a mask change (a duplicate ray portal, a particle emitter that hides itself), so the hidden geometry stayed in the traced scene. The merged-bucket dirty check now treats a hidden member as a change. Frames without any instances returned before the merge, so the merged-bucket cache kept its BLASes in video memory, for example during a load screen; those frames now drop the cache and garbage collection frees the BLASes. Ported from upstream `3526ce7e4cd`. Upstream's other half, invalidating only the bucket that held a removed instance instead of every bucket, was already in our trunk.
+- Options: none.
+- Commits: the commits of branch `port/20261210-bucket-cache`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

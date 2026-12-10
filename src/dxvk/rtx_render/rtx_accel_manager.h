@@ -190,6 +190,10 @@ public:
 
   // Clear all instances currently tracked by manager
   void clear();
+  // Drops the merged-bucket cache, which holds its buckets' BLASes. Garbage collection then frees
+  // them once they are unused. For frames without instances, which never reach the merge that
+  // would otherwise release them.
+  void releaseBucketCache();
 
   // Clean up instances which are deemed as no longer required
   void garbageCollection();

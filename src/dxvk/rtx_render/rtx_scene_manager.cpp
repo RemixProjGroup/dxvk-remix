@@ -3789,6 +3789,9 @@ namespace dxvk {
     if (m_instanceManager.getActiveCount() == 0) {
       // Clear the ray portal data before the next frame
       m_rayPortalManager.clear();
+
+      // The merge releases cached merged BLASes, but it does not run without instances.
+      m_accelManager.releaseBucketCache();
       return;
     }
 
