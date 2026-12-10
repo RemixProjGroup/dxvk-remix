@@ -361,7 +361,7 @@ namespace {
         return;
       }
     }
-    Logger::warn(str::format("[RemixApi] Mesh 0x", std::hex, reinterpret_cast<uintptr_t>(handle), std::dec, " surface ",
+    dxvk::Logger::warn(dxvk::str::format("[RemixApi] Mesh 0x", std::hex, reinterpret_cast<uintptr_t>(handle), std::dec, " surface ",
                              surfaceIndex, " has no indices and ", surface.vertices_count,
                              " vertices, which is not a multiple of 3. Its last ", surface.vertices_count % 3,
                              " vertices are part of no triangle and are ignored."));
