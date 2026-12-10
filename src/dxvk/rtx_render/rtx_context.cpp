@@ -1797,10 +1797,12 @@ namespace dxvk {
     constants.pomSccrReferenceUvToWorld = std::max(RtxOptions::Displacement::referenceWorldUnitsPerUv(), 0.0f);
     // The shell's world depth is the material depth times referenceWorldUnitsPerUv, so it needs a reference density.
     // While it runs, plain SCCR ignores the zero plane and always uses world-unit depth, so the two agree at the
-    // hand-off.
+    // hand-off. With rtx.displacement.shell.followWorldUnitDepth both follow enableWorldUnitDepth instead, and take
+    // their depth from sccrWorldDepth.
     const bool sccrShellActive = SccrShellManager::active() && constants.pomSccrReferenceUvToWorld > 0.0f;
+    const bool sccrShellForcesWorldUnitDepth = sccrShellActive && !SccrShellManager::followWorldUnitDepth();
     constants.pomSccrZeroPlane = sccrShellActive ? 1.0f : std::min(RtxOptions::Displacement::zeroPlane(), 1.0f);
-    constants.pomSccrMaxDepthScale = RtxOptions::Displacement::enableWorldUnitDepth() || sccrShellActive
+    constants.pomSccrMaxDepthScale = RtxOptions::Displacement::enableWorldUnitDepth() || sccrShellForcesWorldUnitDepth
       ? std::max(RtxOptions::Displacement::maxWorldUnitDepthScale(), 1.0f)
       : 1.0f;
     constants.pomSccrIndirectShadowSteps = RtxOptions::Displacement::indirectShadowSteps();
@@ -1810,6 +1812,27 @@ namespace dxvk {
     constants.pomSccrShellMaxPrisms = SccrShellManager::maxPrisms();
     constants.pomSccrShellMaxSteps = std::max(SccrShellManager::maxSteps(), 1u);
     constants.pomSccrShellFlags = SccrShellManager::marchFlags(m_common->metaPomConeMaps().conesConservative());
+    {
+      // Opt-in SCCR additions; each off value leaves the picture as it was.
+      constexpr float kDegreesToRadians = 0.01745329252f;
+      const float softness = std::clamp(RtxOptions::Displacement::shadowSoftness(), 0.0f, 45.0f);
+      constants.pomSccrShadowSoftTan = softness > 0.0f ? std::tan(softness * kDegreesToRadians) : 0.0f;
+      constants.pomSccrFadeStart = std::max(RtxOptions::Displacement::distanceFadeStartPixels(), 0.0f);
+      constants.pomSccrFadeEnd = std::max(RtxOptions::Displacement::distanceFadeEndPixels(), 0.0f);
+      // The shell march's grazing step budget (rtx.displacement.shell.grazingMaxSteps / grazingAngle).
+      constants.pomSccrShellGrazingMaxSteps = SccrShellManager::grazingMaxSteps();
+      const float grazingAngle = std::clamp(SccrShellManager::grazingAngle(), 0.0f, 89.0f);
+      constants.pomSccrShellGrazingSin = std::sin(grazingAngle * kDegreesToRadians);
+      constants.pomSccrShellMinDepthPixels = std::max(SccrShellManager::minDepthPixels(), 0.0f);
+      {
+        const float flatSkipError = SccrShellManager::flatSkipMaxErrorPixels();
+        constants.pomSccrShellFlatSkipErrorPixels = std::isfinite(flatSkipError) ? std::clamp(flatSkipError, 0.0f, 64.0f) : 0.0f;
+        const float distortion = SccrShellManager::distortionLimit();
+        constants.pomSccrShellDistortionLimit = std::isfinite(distortion) && distortion > 1.0f ? std::min(distortion, 100.0f) : 0.0f;
+        const float keep = std::clamp(SccrShellManager::distortionKeepAngle(), 0.0f, 89.0f);
+        constants.pomSccrShellDistortionKeepSin = std::sin(keep * kDegreesToRadians);
+      }
+    }
 
     constants.totalMipBias = getSceneManager().getTotalMipBias(); 
     constants.hairCardMipBias = RtxOptions::hairCardMipBias();

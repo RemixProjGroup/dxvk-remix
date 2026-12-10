@@ -4438,24 +4438,36 @@ namespace dxvk {
     ImGui::Separator();
     ImGui::TextWrapped("SCCR: cone-stepped relief from the height maps. Shell tracing keeps deep relief on the mesh instead of sliding.");
 
-    // The quality levels write the march budgets under Advanced. Editing one there shows Custom.
-    static const char* const kSccrQualityNames[] = { "High", "Medium", "Low" };
+    // The quality levels write the march budgets under Advanced. Picked here, a level also writes the opt-in options of
+    // the sections below: Creo Balanced turns them all on (and shell tracing with them), the other levels put their
+    // defaults back. Editing one shows Custom.
+    static const char* const kSccrQualityNames[] = { "High", "Medium", "Low", "Creo Balanced" };
     const SccrShellManager::Quality currentQuality = SccrShellManager::qualityLevel();
     const int currentLevel = static_cast<int>(currentQuality);
     if (ImGui::BeginCombo("SCCR Quality", currentQuality == SccrShellManager::Quality::Custom ? "Custom" : kSccrQualityNames[currentLevel])) {
       for (int level = 0; level < int(std::size(kSccrQualityNames)); ++level) {
         if (ImGui::Selectable(kSccrQualityNames[level], level == currentLevel)) {
-          SccrShellManager::setQualityLevel(static_cast<SccrShellManager::Quality>(level));
+          // From the menu: also over values set in stronger layers (a host's API values), and with the opt-in options.
+          SccrShellManager::setQualityLevel(static_cast<SccrShellManager::Quality>(level), true);
         }
       }
       ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("High is the default. Medium and Low take fewer march steps and hand off to plain SCCR sooner,\n"
-                        "for slower GPUs. The graphics presets set this too. Changing a march setting under Advanced shows Custom.");
+                        "for slower GPUs. These three leave the opt-in options at their defaults.\n"
+                        "Creo Balanced: the whole Creo look in one switch. Shell tracing on at 32 steps with Medium's\n"
+                        "march budgets, every opt-in shell and cone map option on, soft self-shadows,\n"
+                        "soften steep edges, smooth wall faces and the stable frame on, world-unit depth off.\n"
+                        "Picking High, Medium or Low switches all of that off again, shell tracing included\n"
+                        "(tick SCCR Shell Tracing by hand for shell tracing without the Creo options).\n"
+                        "The graphics presets set the budgets of High, Medium or Low, except while Creo Balanced is\n"
+                        "active: it holds until another level is picked here.\n"
+                        "Changing a march setting or an opt-in option shows Custom.");
     }
-
-    RemixGui::Checkbox("SCCR Shell Tracing", &SccrShellManager::enableObject());
+    ImGui::TextWrapped("Creo Balanced applies the whole Creo look: shell tracing on, its step budgets, every option marked "
+                       "(opt-in) below, and the cone map edits and Relief Look additions. High, Medium and Low switch all "
+                       "of that off again, shell tracing included, which is SCCR as it was.");
 
     const PomConeMapManager::Progress coneProgress = common->metaPomConeMaps().progress();
     ImGui::Text("Cone maps ready: %u of %u", coneProgress.fullMaps, coneProgress.liveMaps);
@@ -4463,8 +4475,115 @@ namespace dxvk {
       const SccrShellManager::Stats shellStats = common->metaSccrShell().stats();
       ImGui::Text("Shell tracing on %u of %u displaced surfaces", shellStats.boundSurfaces, shellStats.eligibleSurfaces);
       if (RtxOptions::Displacement::referenceWorldUnitsPerUv() <= 0.0f) {
-        ImGui::TextWrapped("Shell tracing needs Reference World Units per UV above 0 (Advanced, Depth).");
+        ImGui::TextWrapped("Shell tracing needs Reference World Units per UV above 0 (SCCR Depth).");
       }
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Shell Tracing", collapsingHeaderFlags)) {
+      ImGui::Indent();
+      RemixGui::Checkbox("SCCR Shell Tracing", &SccrShellManager::enableObject());
+      ImGui::BeginDisabled(!sccrShellOn);
+      RemixGui::DragInt("Shell Max Steps", &SccrShellManager::maxStepsObject(), 1.f, 1, 1024, "%d", sliderFlags);
+      RemixGui::DragInt("Shell Grazing Steps (opt-in, 0 = off)", &SccrShellManager::grazingMaxStepsObject(), 1.f, 0, 1024, "%d", sliderFlags);
+      ImGui::BeginDisabled(SccrShellManager::grazingMaxSteps() <= SccrShellManager::maxSteps());
+      RemixGui::DragFloat("Shell Grazing Below (degrees)", &SccrShellManager::grazingAngleObject(), 0.5f, 0.0f, 89.0f, "%.1f", sliderFlags);
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Carve Outlines: Continue at Shell Exits (opt-in)", &SccrShellManager::continueAtExitsObject());
+      RemixGui::DragFloat("Shell Hand-off Below Depth (pixels, opt-in above 1)", &SccrShellManager::minDepthPixelsObject(), 0.1f, 0.0f, 64.0f, "%.1f", sliderFlags);
+      RemixGui::Checkbox("Shell Depth Follows World-Unit Depth (opt-in)", &SccrShellManager::followWorldUnitDepthObject());
+      ImGui::EndDisabled();
+      ImGui::Unindent();
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Shell Flat Skip and Distortion", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      ImGui::BeginDisabled(!sccrShellOn);
+      RemixGui::DragFloat("Flat Skip Max Error (pixels, opt-in, 0 = off)", &SccrShellManager::flatSkipMaxErrorPixelsObject(), 0.05f, 0.0f, 64.0f, "%.2f", sliderFlags);
+      ImGui::BeginDisabled(!(SccrShellManager::flatSkipMaxErrorPixels() > 0.0f));
+      RemixGui::Checkbox("Flat Skip Follows Shell Direction", &SccrShellManager::flatSkipShellFrameObject());
+      RemixGui::Checkbox("Flat Skip Keeps Shell Self-Shadows", &SccrShellManager::flatSkipShadowsObject());
+      ImGui::EndDisabled();
+      RemixGui::DragFloat("Distortion Limit (opt-in, 0 = off)", &SccrShellManager::distortionLimitObject(), 0.05f, 0.0f, 100.0f, "%.2f", sliderFlags);
+      ImGui::BeginDisabled(!(SccrShellManager::distortionLimit() > 1.0f));
+      RemixGui::DragFloat("Distortion Limit Off Below (degrees)", &SccrShellManager::distortionKeepAngleObject(), 0.5f, 0.0f, 89.0f, "%.1f", sliderFlags);
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+      ImGui::Unindent();
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Cone Maps", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      ImGui::TextWrapped("Until a map's cones are ready, SCCR marches in linear steps of 1/N like Raymarched POM (N set by Max Iterations).");
+      RemixGui::Combo("Cone Quality", &PomConeMapManager::qualityObject(), "Full (generated cones)\0Coarse only (comparison)\0");
+      const bool coarseOnlyCones = PomConeMapManager::quality() == PomConeMapManager::ConeQuality::CoarseOnly;
+      ImGui::Text("Cone maps: %u full, %u coarse, %u linear (of %u)", coneProgress.fullMaps, coneProgress.coarseMaps,
+                  coneProgress.liveMaps - coneProgress.fullMaps - coneProgress.coarseMaps, coneProgress.liveMaps);
+      ImGui::Text("Queue: %u maps, %llu tiles to generate, %zu MB", coneProgress.pendingMaps,
+                  static_cast<unsigned long long>(coneProgress.tilesRemaining),
+                  (coneProgress.derivedBytes + (size_t(1) << 19)) >> 20);
+      // Cone maps for replacement (streamed) height textures; the two edits below reach those only with it.
+      RemixGui::Checkbox("Cone Maps for Replacement Textures (opt-in)", &PomConeMapManager::replacementTexturesObject());
+      // Soften the big steep edges of the height maps once, when their cone maps are made.
+      RemixGui::Checkbox("Soften Steep Edges (remakes cone maps)", &PomConeMapManager::softenSteepEdgesObject());
+      ImGui::BeginDisabled(!PomConeMapManager::softenSteepEdges());
+      RemixGui::DragFloat("Soften Max Edge Angle (degrees)", &PomConeMapManager::softenMaxAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
+      RemixGui::DragFloat("Soften Keep Detail Below (share of depth)", &PomConeMapManager::softenMinHeightObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
+      RemixGui::DragFloat("Soften Ramp Curve (1 = straight)", &PomConeMapManager::softenCurveObject(), 0.01f, 0.25f, 4.0f, "%.2f", sliderFlags);
+      RemixGui::DragFloat("Soften Cut Into Top (0 = fill foot, 1 = inward)", &PomConeMapManager::softenCutObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Smooth Wall Faces (remakes cone maps)", &PomConeMapManager::smoothWallFacesObject());
+      ImGui::BeginDisabled(!PomConeMapManager::smoothWallFaces());
+      RemixGui::DragFloat("Smooth Wall From (degrees)", &PomConeMapManager::smoothWallAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
+      RemixGui::DragInt("Smooth Wall Reach (texels)", &PomConeMapManager::smoothWallRadiusObject(), 0.1f, 1, 32, "%d", sliderFlags);
+      ImGui::EndDisabled();
+      // A request to the manager, not an option write (see PomConeMapManager::bakeNow). Nothing generates in coarse-only
+      // quality.
+      ImGui::BeginDisabled(coarseOnlyCones);
+      if (ImGui::Button("Bake now")) {
+        common->metaPomConeMaps().requestBake();
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::TextUnformatted(coarseOnlyCones ? "Generation paused: coarse-only cone quality." :
+                             common->metaPomConeMaps().baking() ? "Baking: generation budget lifted until the queue is empty." :
+                             "Generates every queued cone map at a higher budget.");
+      ImGui::Unindent();
+    }
+
+    // Additions to the look, each off by default.
+    if (RemixGui::CollapsingHeader("SCCR Relief Look", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      RemixGui::DragFloat("Soft Self-Shadows (extra degrees, 0 = hard)", &RtxOptions::Displacement::shadowSoftnessObject(), 0.05f, 0.0f, 45.0f, "%.2f", sliderFlags);
+      RemixGui::DragFloat("Distance Fade Start (relief pixels, 0 = off)", &RtxOptions::Displacement::distanceFadeStartPixelsObject(), 0.01f, 0.0f, 16.0f, "%.2f", sliderFlags);
+      ImGui::BeginDisabled(!(RtxOptions::Displacement::distanceFadeStartPixels() > 0.0f));
+      RemixGui::DragFloat("Distance Fade End (relief pixels)", &RtxOptions::Displacement::distanceFadeEndPixelsObject(), 0.01f, 0.0f, 16.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Stable Triangle Frame", &RtxOptions::Displacement::enableStableFrameObject());
+      ImGui::Unindent();
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Depth", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      // Shell tracing forces world-unit depth on, unless its depth follows the option (rtx_context.cpp).
+      const bool shellForcesWorldUnitDepth = sccrShellOn && !SccrShellManager::followWorldUnitDepth();
+      ImGui::BeginDisabled(shellForcesWorldUnitDepth);
+      RemixGui::Checkbox("World-Unit Depth", &RtxOptions::Displacement::enableWorldUnitDepthObject());
+      ImGui::EndDisabled();
+      // Only world-unit depth and shell tracing read these two.
+      ImGui::BeginDisabled(!RtxOptions::Displacement::enableWorldUnitDepth() && !sccrShellOn);
+      RemixGui::DragFloat("Reference World Units per UV", &RtxOptions::Displacement::referenceWorldUnitsPerUvObject(), 1.0f, 1.0f, 100000.0f, "%.1f", sliderFlags);
+      RemixGui::DragFloat("Max World Depth Scale", &RtxOptions::Displacement::maxWorldUnitDepthScaleObject(), 0.05f, 1.0f, 16.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      // Shell tracing turns the zero plane off (rtx_context.cpp).
+      ImGui::BeginDisabled(sccrShellOn);
+      RemixGui::DragFloat("Zero Plane (-1 = as authored)", &RtxOptions::Displacement::zeroPlaneObject(), 0.01f, -1.0f, 1.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      if (shellForcesWorldUnitDepth) {
+        ImGui::TextWrapped("Shell tracing is on: world-unit depth is always on and the zero plane is ignored (the mesh is the top of the relief, which only goes inwards).");
+      } else if (sccrShellOn) {
+        ImGui::TextWrapped("Shell tracing is on: the zero plane is ignored (the mesh is the top of the relief, which only goes inwards).");
+      }
+      ImGui::Unindent();
     }
 
     if (!RemixGui::CollapsingHeader("SCCR Advanced", collapsingHeaderClosedFlags)) {
@@ -4483,70 +4602,13 @@ namespace dxvk {
     RemixGui::DragFloat("Step LOD Scale", &RtxOptions::Displacement::stepLodScaleObject(), 0.05f, 0.25f, 8.0f, "%.2f", sliderFlags);
     RemixGui::Checkbox("Curvature Correction", &RtxOptions::Displacement::enableCurvatureCorrectionObject());
     RemixGui::DragFloat("Curvature Scale", &RtxOptions::Displacement::curvatureScaleObject(), 0.01f, 0.0f, 2.0f, "%.2f", sliderFlags);
-    RemixGui::Checkbox("Stable Triangle Frame", &RtxOptions::Displacement::enableStableFrameObject());
     RemixGui::Checkbox("Depth Offset (depth and motion at the relief)", &RtxOptions::Displacement::enableDepthOffsetObject());
-
-    ImGui::Separator();
-    ImGui::TextUnformatted("Depth");
-    // Shell tracing forces world-unit depth on and the zero plane off (rtx_context.cpp).
-    ImGui::BeginDisabled(sccrShellOn);
-    RemixGui::Checkbox("World-Unit Depth", &RtxOptions::Displacement::enableWorldUnitDepthObject());
-    ImGui::EndDisabled();
-    // Only world-unit depth and shell tracing read these two.
-    ImGui::BeginDisabled(!RtxOptions::Displacement::enableWorldUnitDepth() && !sccrShellOn);
-    RemixGui::DragFloat("Reference World Units per UV", &RtxOptions::Displacement::referenceWorldUnitsPerUvObject(), 1.0f, 1.0f, 100000.0f, "%.1f", sliderFlags);
-    RemixGui::DragFloat("Max World Depth Scale", &RtxOptions::Displacement::maxWorldUnitDepthScaleObject(), 0.05f, 1.0f, 16.0f, "%.2f", sliderFlags);
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(sccrShellOn);
-    RemixGui::DragFloat("Zero Plane (-1 = as authored)", &RtxOptions::Displacement::zeroPlaneObject(), 0.01f, -1.0f, 1.0f, "%.2f", sliderFlags);
-    ImGui::EndDisabled();
-    if (sccrShellOn) {
-      ImGui::TextWrapped("Shell tracing is on: world-unit depth is always on and the zero plane is ignored (the mesh is the top of the relief, which only goes inwards).");
-    }
-
-    ImGui::Separator();
-    ImGui::TextUnformatted("Cone maps");
-    ImGui::TextWrapped("Until a map's cones are ready, SCCR marches in linear steps of 1/N like Raymarched POM (N set by Max Iterations).");
-    RemixGui::Combo("Cone Quality", &PomConeMapManager::qualityObject(), "Full (generated cones)\0Coarse only (comparison)\0");
-    const bool coarseOnlyCones = PomConeMapManager::quality() == PomConeMapManager::ConeQuality::CoarseOnly;
-    ImGui::Text("Cone maps: %u full, %u coarse, %u linear (of %u)", coneProgress.fullMaps, coneProgress.coarseMaps,
-                coneProgress.liveMaps - coneProgress.fullMaps - coneProgress.coarseMaps, coneProgress.liveMaps);
-    ImGui::Text("Queue: %u maps, %llu tiles to generate, %zu MB", coneProgress.pendingMaps,
-                static_cast<unsigned long long>(coneProgress.tilesRemaining),
-                (coneProgress.derivedBytes + (size_t(1) << 19)) >> 20);
-    // Cone maps for replacement (streamed) height textures; the two edits below reach those only with it.
-    RemixGui::Checkbox("Cone Maps for Replacement Textures (opt-in)", &PomConeMapManager::replacementTexturesObject());
-    // Soften the big steep edges of the height maps once, when their cone maps are made.
-    RemixGui::Checkbox("Soften Steep Edges (remakes cone maps)", &PomConeMapManager::softenSteepEdgesObject());
-    ImGui::BeginDisabled(!PomConeMapManager::softenSteepEdges());
-    RemixGui::DragFloat("Soften Max Edge Angle (degrees)", &PomConeMapManager::softenMaxAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
-    RemixGui::DragFloat("Soften Keep Detail Below (share of depth)", &PomConeMapManager::softenMinHeightObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
-    RemixGui::DragFloat("Soften Ramp Curve (1 = straight)", &PomConeMapManager::softenCurveObject(), 0.01f, 0.25f, 4.0f, "%.2f", sliderFlags);
-    RemixGui::DragFloat("Soften Cut Into Top (0 = fill foot, 1 = inward)", &PomConeMapManager::softenCutObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
-    ImGui::EndDisabled();
-    RemixGui::Checkbox("Smooth Wall Faces (remakes cone maps)", &PomConeMapManager::smoothWallFacesObject());
-    ImGui::BeginDisabled(!PomConeMapManager::smoothWallFaces());
-    RemixGui::DragFloat("Smooth Wall From (degrees)", &PomConeMapManager::smoothWallAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
-    RemixGui::DragInt("Smooth Wall Reach (texels)", &PomConeMapManager::smoothWallRadiusObject(), 0.1f, 1, 32, "%d", sliderFlags);
-    ImGui::EndDisabled();
-    // A request to the manager, not an option write (see PomConeMapManager::bakeNow). Nothing generates in coarse-only
-    // quality.
-    ImGui::BeginDisabled(coarseOnlyCones);
-    if (ImGui::Button("Bake now")) {
-      common->metaPomConeMaps().requestBake();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextUnformatted(coarseOnlyCones ? "Generation paused: coarse-only cone quality." :
-                           common->metaPomConeMaps().baking() ? "Baking: generation budget lifted until the queue is empty." :
-                           "Generates every queued cone map at a higher budget.");
 
     ImGui::Separator();
     ImGui::TextUnformatted("Shell tracing");
     ImGui::BeginDisabled(!sccrShellOn);
     RemixGui::DragFloat("Shell Hand-off Distance", &SccrShellManager::maxDistanceObject(), 10.0f, 0.0f, 100000.0f, "%.0f", sliderFlags);
     RemixGui::DragInt("Shell Max Prisms Crossed", &SccrShellManager::maxPrismsObject(), 1.f, 0, 64, "%d", sliderFlags);
-    RemixGui::DragInt("Shell Max Steps", &SccrShellManager::maxStepsObject(), 1.f, 1, 1024, "%d", sliderFlags);
     RemixGui::Checkbox("Shell Fold Guard", &SccrShellManager::foldGuardObject());
     RemixGui::Checkbox("Shell Self-Shadows (march through the prisms)", &SccrShellManager::shadowsObject());
     ImGui::BeginDisabled(!SccrShellManager::shadows());

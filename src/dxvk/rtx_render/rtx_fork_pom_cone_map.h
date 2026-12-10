@@ -159,13 +159,15 @@ namespace dxvk {
                "without cones, and streamed like any other texture. On: each one is loaded at its full size and kept "
                "there (its video memory is no longer streamed), its cone map is made once the whole texture has "
                "loaded, and materials built before that are built again to pick it up. The cone map edits "
-               "(softenSteepEdges, smoothWallFaces) reach replacement height textures only with this on.");
+               "(softenSteepEdges, smoothWallFaces) reach replacement height textures only with this on. The Creo "
+               "Balanced quality level turns it on.");
     RTX_OPTION("rtx.displacement.coneMap", bool, softenSteepEdges, false,
                "SCCR: softens the tall, steep edges of every height map once, when its cone map is made, so walls in the "
                "relief stop stretching the texture into streaks. The ground next to an edge taller than "
                "rtx.displacement.coneMap.softenMinHeight is raised into a ramp no steeper than softenMaxAngle; smaller "
                "bumps keep their shape. The march, cones, shadows and shading all see the softened relief, at no cost "
-               "per frame. Changing these settings makes every cone map again (a short hitch per map). Off by default.");
+               "per frame. Changing these settings makes every cone map again (a short hitch per map). Off by default. "
+               "The Creo Balanced quality level turns it on (35 degrees, curve 0.6).");
     RTX_OPTION("rtx.displacement.coneMap", float, softenMaxAngle, 35.0f,
                "SCCR soften steep edges: the steepest ramp, in degrees, as rendered: at the material's relief depth "
                "(displaceIn + displaceOut) x rtx.displacement.displacementFactor, deepened like the march with world-unit "
@@ -189,7 +191,8 @@ namespace dxvk {
                "SCCR: smooths the faces of steep walls in every height map once, when its cone map is made (after "
                "softenSteepEdges when both are on). Where the height map is steeper than smoothWallAngle it is averaged "
                "along the wall, smoothWallRadius texels either way, so the per-texel grooves the relief extrudes down a "
-               "wall merge into one face. The wall keeps its height; flatter ground keeps its detail. Off by default.");
+               "wall merge into one face. The wall keeps its height; flatter ground keeps its detail. Off by default. "
+               "The Creo Balanced quality level turns it on (12 degrees, 4 texels).");
     RTX_OPTION("rtx.displacement.coneMap", float, smoothWallAngle, 12.0f,
                "SCCR smooth wall faces: the steepness, in degrees as rendered (as softenMaxAngle), from which a texel "
                "counts as wall (fully from this angle, blending in from about half its slope). 1 to 89.");

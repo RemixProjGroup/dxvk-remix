@@ -1111,15 +1111,22 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughputShell(
     // Shell pixels march from the relief point (direct light) or take the carved triangle's frame and shell depth
     // (indirect light).
     float shellVisibility;
-    if (sccrShellShadowVisibility(minimalSurfaceInteraction, rayDirection, opaqueSurfaceMaterial, pomCoords,
-                                  shadowFootprintUv, surfaceIndex, lightDirTangentSpace, shellVisibility,
-                                  hasShellExit, shellExitPosition, shellExitNormal)) {
+    const bool shellShadow = sccrShellShadowVisibility(minimalSurfaceInteraction, rayDirection, opaqueSurfaceMaterial, pomCoords,
+                                                       shadowFootprintUv, surfaceIndex, lightDirTangentSpace, shellVisibility,
+                                                       hasShellExit, shellExitPosition, shellExitNormal);
+    if (shellShadow) {
       return shellVisibility;
     }
-    return pomSampleVisibility(
+    // The primary march's depth with its distance and grazing fades, so shadows fade with the relief; full-detail queries
+    // also take the camera pixel's footprint (the soft shadows' floor).
+    const float depthScale = sccrFadedDepthScale(opaqueSurfaceMaterial, minimalSurfaceInteraction.position, pomCoords.z,
+                                                 minimalSurfaceInteraction.geometryNormal);
+    const float directFootprintUv =
+      shadowFootprintUv < 0.0f ? sccrCameraFootprintUv(minimalSurfaceInteraction.position, pomCoords.z) : 0.0f;
+    return sccrSampleVisibility(
       opaqueSurfaceMaterial, pomCoords.xy,
       sccrShadowLightDir(minimalSurfaceInteraction, rayDirection, pomCoords, lightDirTangentSpace),
-      sccrDepthScale(pomCoords.z), shadowFootprintUv);
+      depthScale, shadowFootprintUv, directFootprintUv);
   }
   return pomSampleVisibility(opaqueSurfaceMaterial, pomCoords.xy, lightDirTangentSpace);
 }
