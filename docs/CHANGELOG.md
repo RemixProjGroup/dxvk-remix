@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Eye reflectivity option
+The eye surface's reflectivity at normal incidence was a fixed 0.04, the value of other non-metal materials. It is now the option `rtx.eye.baseReflectivity` with the same default, so eyes look the same unless it is changed; larger values make the eye's reflections brighter. The material's specular level still scales it. The control is in the developer menu under Eyes. Ported from upstream `2341b1cc0b4`.
+- Options: added `rtx.eye.baseReflectivity` (default 0.04, today's value).
+- Commits: the commits of branch `port/20261210-eye-reflectivity`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

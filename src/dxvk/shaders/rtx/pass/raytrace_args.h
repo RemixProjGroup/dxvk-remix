@@ -131,8 +131,8 @@ struct EyeArgs {
 
   float irisRadius;
   float irisDepth;
+  float baseReflectivity;
   uint  pad0;
-  uint  pad1;
 };
 
 struct ShadowTerminatorArgs

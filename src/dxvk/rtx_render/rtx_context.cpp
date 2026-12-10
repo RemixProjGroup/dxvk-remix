@@ -2135,6 +2135,7 @@ namespace dxvk {
     constants.eyeArgs.whitesAlbedoScale = RtxOptions::Eye::eyeWhitesAlbedoScale();
     constants.eyeArgs.irisRadius = RtxOptions::Eye::irisRadius();
     constants.eyeArgs.irisDepth = RtxOptions::Eye::irisDepth();
+    constants.eyeArgs.baseReflectivity = RtxOptions::Eye::baseReflectivity();
 
     constants.shadowTerminatorArgs.soften = RtxOptions::ShadowTerminator::soften();
 
