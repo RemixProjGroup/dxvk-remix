@@ -127,6 +127,8 @@ namespace dxvk {
 
     // Need to promote all of the hardware support Options before prewarming shaders.
     RtxOptionManager::applyPendingValues(m_device, /* forceOnChange */ true);
+    // Nothing has been rendered yet, so a clear that the option callbacks requested needs no context.
+    pCommon->getSceneManager().clearIfRequested(nullptr);
     RtxStress::apply();
 
     // The prewarm reads SER support through RtxOptions before RtxContext records it.

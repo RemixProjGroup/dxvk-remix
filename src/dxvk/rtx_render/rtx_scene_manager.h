@@ -414,11 +414,17 @@ public:
 
   // ISceneManager but not really
   void clear(Rc<DxvkContext> ctx, bool needWfi);
+  // Requests a clear from an option callback. The GPU may still be rendering the ending frame and the ones before it
+  // with resources that no command list tracks, such as the bindless textures, so the clear has to wait for it.
+  void requestClear();
+  // Clears the scene after flushing the context and waiting for the GPU, if a clear was requested.
+  // The context may be null only before anything has been rendered, and then the clear does not wait.
+  void clearIfRequested(const Rc<DxvkContext>& ctx);
   // Clears only the ReplacementInstances whose buckets changed; unchanged RIs keep their
   // RtInstances, RtLights and graphs. Every consumer owns what it points at, so nothing
   // global needs clearing.
   void invalidateChangedReplacements(const AssetChanges& changes);
-  void garbageCollection();
+  void garbageCollection(const Rc<DxvkContext>& ctx);
   void prepareSceneData(Rc<RtxContext> ctx, class DxvkBarrierSet& execBarriers);
 
   // CPU time of prepareSceneData by phase, summed since the last call, for [Perf].
@@ -813,6 +819,7 @@ private:
 
   std::atomic_bool m_forceFreeTextureMemory = false;
   std::atomic_bool m_forceFreeUnusedDxvkAllocatorChunks = false;
+  std::atomic_bool m_clearRequested = false;
 
   uint32_t m_thinOpaqueCount = 0;
   uint32_t m_sssCount = 0;

@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: two use-after-free cases in the scene and BLAS lifetimes
+Turning the view model on or off cleared the scene at once, while the GPU could still be rendering the earlier frames with resources no command list keeps alive, such as the bindless textures. The option now only requests the clear, which runs right after the option update with a flush and a wait for the GPU, before the next frame. A geometry entry that ages out of the cache now hands its dynamic BLAS and its micromaps to the current command list: with `rtx.trackDynamicBlasOnChange` off, no command list after the entry's last frame held them, while the next frame could still trace that frame's TLAS. Port of upstream `715255f3170`; its pooled-BLAS tracking on frames without instances is not needed here, because our frames without instances do not clear the BLAS pool.
+- Options: none.
+- Commits: the commits of branch `port/20261210-vram-use-after-free`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.
