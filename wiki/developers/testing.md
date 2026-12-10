@@ -114,7 +114,9 @@ Unit tests and replays do not replace a game run for rendering changes. The
 
 | Workflow | Runs on | Does |
 | :-- | :-- | :-- |
-| [`build.yml`](../../.github/workflows/build.yml) | Pushes and pull requests to `main` and `release/**`, published releases, by hand | Builds the runtime in three flavors with D3D11 and DXGI, builds the bridge, and uploads the packages. |
+| [`build.yml`](../../.github/workflows/build.yml) | Pushes and pull requests to `dev`, `main` and `release/**`, published releases, by hand | Builds the runtime in three flavors with D3D11 and DXGI, runs the unit tests of each, builds the bridge, and uploads the packages. |
+| [`pr-checks.yml`](../../.github/workflows/pr-checks.yml) | Pull requests to `dev`, `main` and `release/**`, pushes to `dev` and `main`, by hand | Checks that the generated docs are current, the changelogs are updated, line endings are kept, and commits carry no AI attribution and use GitHub noreply emails. |
 | [`pages.yml`](../../.github/workflows/pages.yml) | Pull requests to `dev` and `main`, pushes to `main`, by hand | Builds this website with `mkdocs build --strict`, and publishes it from `main` when the `PAGES_PUBLISH` variable is `true`. |
 
-CI runs no unit tests, conformance cases or game runs. Run them yourself before a change goes to `dev`.
+[Pull request checks](../../docs/CONTRIBUTING.md#pull-request-checks) says what each check does and how to fix a failure.
+CI runs no conformance cases or game runs. Run them yourself before a change goes to `dev`.
