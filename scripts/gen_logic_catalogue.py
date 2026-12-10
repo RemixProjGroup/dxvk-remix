@@ -11,7 +11,7 @@ from the same source parse as scripts/gen_rtx_options_md.py, the components from
 src/ogn/lightspeed.trex.logic/, so regenerate those first when a component changes. The write classes mirror
 classifyOptionWrite in src/dxvk/rtx_render/graph/rtx_graph_option_write_policy.h.
 
-It needs what gen_rtx_options_md.py needs: the submodules and the packman external/ folder.
+It needs what gen_rtx_options_md.py needs: the include/vulkan, nrc, nrd and numos submodules.
 """
 
 import argparse
