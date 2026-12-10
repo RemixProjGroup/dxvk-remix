@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-10
 
+### Tone curve toe
+Grade presets take a toe, `grade.toe` (0 to 0.9, default 0), that darkens the shadows below the curve's anchor and leaves the anchor and the shoulder unchanged, for games whose path-traced shadows look lifted against the original. A toe of 0 is the old curve bit for bit. The preset editor has a Curve Toe field, the tone curve chart a toe handle left of the contrast handle, and the chart's CPU mirror follows the toe. The Remix API's grade struct has no toe field yet, so `SetColorGrade` sets a toe of 0.
+- Options: none (a preset key, `grade.toe`).
+- Commits: the commits of branch `feat/20261210-tonemap-toe`.
+- Docs: [RemixApi.md, Color grading](RemixApi.md)
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

@@ -21,7 +21,7 @@ namespace color_grade {
   //   color = lerp(luminance(color), color, saturation)
   //   color = 0.18 * (max(color, 0) / 0.18) ^ contrast (per channel, around mid gray)
   // The default values are the neutral grade, which leaves the color unchanged.
-  // The anchor and the shoulder shape the tone curve after the grade (toneCurve below).
+  // The anchor, the shoulder and the toe shape the tone curve after the grade (toneCurve below).
   struct Params {
     Mat3  matrix     { { { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f }, { 0.0f, 0.0f, 1.0f } } };
     Vec3  balance    { 1.0f, 1.0f, 1.0f };
@@ -29,10 +29,11 @@ namespace color_grade {
     float contrast   = 1.0f;
     float anchor     = 0.18f;
     float shoulder   = 0.01f;
+    float toe        = 0.0f;
 
     bool operator==(const Params& o) const {
       return matrix == o.matrix && balance == o.balance && saturation == o.saturation && contrast == o.contrast &&
-             anchor == o.anchor && shoulder == o.shoulder;
+             anchor == o.anchor && shoulder == o.shoulder && toe == o.toe;
     }
     bool operator!=(const Params& o) const { return !(*this == o); }
   };
@@ -57,6 +58,8 @@ namespace color_grade {
   // shoulder term cannot divide 0 by 0 when t * t underflows.
   constexpr float kShoulderMin = 0.001f;
   constexpr float kShoulderMax = 1.0f;
+  // The toe's slope at black is 1 - toe, so a toe below 1 keeps the curve rising. 0.9 keeps a margin.
+  constexpr float kToeMax = 0.9f;
 
   inline Params clamped(Params p) {
     for (auto& row : p.matrix) {
@@ -71,6 +74,7 @@ namespace color_grade {
     p.contrast = std::isfinite(p.contrast) ? std::clamp(p.contrast, kContrastMin, kContrastMax) : 1.0f;
     p.anchor = std::isfinite(p.anchor) ? std::clamp(p.anchor, kAnchorMin, kAnchorMax) : Params {}.anchor;
     p.shoulder = std::isfinite(p.shoulder) ? std::clamp(p.shoulder, kShoulderMin, kShoulderMax) : Params {}.shoulder;
+    p.toe = std::isfinite(p.toe) ? std::clamp(p.toe, 0.0f, kToeMax) : Params {}.toe;
     return p;
   }
 
@@ -126,6 +130,7 @@ namespace color_grade {
     r.contrast = lerp(a.contrast, b.contrast);
     r.anchor = lerp(a.anchor, b.anchor);
     r.shoulder = lerp(a.shoulder, b.shoulder);
+    r.toe = lerp(a.toe, b.toe);
     return r;
   }
 
@@ -216,13 +221,14 @@ namespace color_grade {
   }
 
   // The constants the tone map shaders read: the matrix, balance and saturation folded into one matrix (rows),
-  // the contrast, and the tone curve's anchor and shoulder. With balance 1 and saturation 1 the folded matrix is
-  // exactly `matrix`.
+  // the contrast, and the tone curve's anchor, shoulder and toe. With balance 1 and saturation 1 the folded matrix
+  // is exactly `matrix`.
   struct Gpu {
     Mat3 rows;
     float contrast;
     float anchor;
     float shoulder;
+    float toe;
   };
 
   inline Mat3 multiply(const Mat3& a, const Mat3& b) {
@@ -252,6 +258,7 @@ namespace color_grade {
     g.contrast = p.contrast;
     g.anchor = p.anchor;
     g.shoulder = p.shoulder;
+    g.toe = p.toe;
     return g;
   }
 
@@ -270,11 +277,21 @@ namespace color_grade {
   }
 
   // The tone curve for one channel, as the shader computes it (tonemap_operator.slangh, reinhardPiecewiseSmooth).
-  // Values up to the anchor pass through. Above it a smooth Reinhard shoulder rolls off towards `peak`.
+  // Above the anchor a smooth Reinhard shoulder rolls off towards `peak`.
   // A larger shoulder keeps the curve straight further above the anchor and bends it later and harder.
-  inline float toneCurve(float x, float peak, float anchor, float shoulder) {
+  // Below the anchor the toe darkens the shadows: with u = x / anchor the curve is anchor * u * (1 - toe * (1 - u)^2),
+  // which meets the anchor with slope 1 and leaves black at slope 1 - toe. Negative values keep that slope.
+  // A toe of 0 passes the values below the anchor through unchanged.
+  inline float toneCurve(float x, float peak, float anchor, float shoulder, float toe) {
     if (x <= anchor) {
-      return x;
+      if (toe <= 0.0f) {
+        return x;
+      }
+      if (x <= 0.0f) {
+        return x * (1.0f - toe);
+      }
+      const float u = x / anchor;
+      return x * (1.0f - toe * (1.0f - u) * (1.0f - u));
     }
     const float range = peak - anchor;
     const float t = (x - anchor) / range;

@@ -2000,6 +2000,16 @@ the curve rises monotonically and stays below the peak: it is monotonic
 for any shoulder up to e / 2, and the anchor stays below the lowest peak.
 Contrast pivots on mid gray (0.18) whatever the anchor.
 
+Preset files also take a toe, `grade.toe` (default 0, range 0..0.9). It
+darkens the values below the anchor and leaves the anchor and the shoulder
+as they are: with `u = color / anchor` the curve below the anchor is
+`color * (1 - toe * (1 - u)^2)`, which meets the anchor with slope 1 and
+leaves black with slope `1 - toe`. A toe of 0 is the standard curve.
+`remixapi_ColorGradeEXT` has no toe field: `SetColorGrade` and
+`SaveColorGradePreset` set a toe of 0, and `GetColorGrade` leaves it out.
+Presets with a toe keep it through `SetColorGradePreset` and
+`MixColorGradePresets`.
+
 Presets are the built-in "None", "Warm Amber" and "Olive Green", and the
 preset files in `rtx.tonemap.gradePresetDirectory` (default
 `rtx-remix/colorgrade` in the game folder). A preset file is
@@ -2012,6 +2022,7 @@ grade.saturation = 1
 grade.contrast = 1
 grade.anchor = 0.18
 grade.shoulder = 0.01
+grade.toe = 0
 ```
 
 A missing key takes its neutral or default value. The developer menu's tone mapping
