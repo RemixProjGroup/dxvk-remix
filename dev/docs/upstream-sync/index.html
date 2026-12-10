@@ -2670,6 +2670,8 @@
       
         
       
+        
+      
     
     
     
@@ -2907,6 +2909,34 @@
     
   
     API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LargeWorldPrecision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precision in large worlds
   
 
     
@@ -4045,6 +4075,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#pass-4-2026-12-10-3ec3592ebac8b95871-78-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pass 4: 2026-12-10, 3ec3592eb..ac8b95871 (78 commits)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -4394,6 +4435,17 @@
     <span class="md-ellipsis">
       
         Pass 3: 2026-11-18, 0ba9973fd..3ec3592eb (52 commits)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pass-4-2026-12-10-3ec3592ebac8b95871-78-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pass 4: 2026-12-10, 3ec3592eb..ac8b95871 (78 commits)
       
     </span>
   </a>
@@ -5318,7 +5370,577 @@
 </tr>
 </tbody>
 </table>
-<p>Last reviewed: <code>3ec3592eb</code>.</p>
+<h2 id="pass-4-2026-12-10-3ec3592ebac8b95871-78-commits">Pass 4: 2026-12-10, <code>3ec3592eb..ac8b95871</code> (78 commits)<a class="headerlink" href="#pass-4-2026-12-10-3ec3592ebac8b95871-78-commits" title="Permanent link">&para;</a></h2>
+<p>Review only; nothing is ported yet. Six commits appear twice or three times on different merge paths (the sparse rendering blue-noise change); the duplicates share their original's verdict.</p>
+<table>
+<thead>
+<tr>
+<th>Upstream</th>
+<th>Date</th>
+<th>Subject</th>
+<th>Decision</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bb049623461</code></td>
+<td>12-09</td>
+<td>Opaque geometry flags kept on dissolving instances</td>
+<td>maybe</td>
+<td>With the dissolve ports (<code>a7ae74674</code>, <code>953eaf13608</code>); fixes their code.</td>
+</tr>
+<tr>
+<td><code>b78718f9c26</code></td>
+<td>12-09</td>
+<td>Crash reporting consent without the handler</td>
+<td>maybe</td>
+<td>Only if our builds turn Sentry reporting on (<code>enable_sentry</code>).</td>
+</tr>
+<tr>
+<td><code>25d06ac671c</code></td>
+<td>12-09</td>
+<td>Remix API 0.7: texture handles, generated mesh handles, UV bounds, API sky layers</td>
+<td>skip</td>
+<td>Upstream's 0.x API line; we are on 1.x. Design input for texture handles and sky layers.</td>
+</tr>
+<tr>
+<td><code>583c6e246c5</code></td>
+<td>12-09</td>
+<td>Declined crash report keeps session data</td>
+<td>maybe</td>
+<td>With <code>b78718f9c26</code>.</td>
+</tr>
+<tr>
+<td><code>c0302866b6b</code></td>
+<td>12-09</td>
+<td>Frame generation artifacts (DLFG)</td>
+<td>take</td>
+<td>DLFG ships here. Touches the G-buffer bindings and motion output, about 1 day.</td>
+</tr>
+<tr>
+<td><code>59b29bd4763</code></td>
+<td>12-09</td>
+<td>USDG: copy graph input dependencies</td>
+<td>maybe</td>
+<td>With the USDG ports (<code>62c1a5452</code>).</td>
+</tr>
+<tr>
+<td><code>5367af62e4c</code></td>
+<td>12-09</td>
+<td>Map-load crash: graph slots allocated up front</td>
+<td>take</td>
+<td>Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day.</td>
+</tr>
+<tr>
+<td><code>c7f4035f5ea</code></td>
+<td>12-09</td>
+<td>Volumetric environment light over the upper hemisphere</td>
+<td>maybe</td>
+<td>Changes froxel lighting; compare with the NUMOS sky feeding volumetrics first.</td>
+</tr>
+<tr>
+<td><code>96fccda79f1</code></td>
+<td>12-08</td>
+<td>USDG converter drops empty packages</td>
+<td>maybe</td>
+<td>With the USDG ports.</td>
+</tr>
+<tr>
+<td><code>5d6e1408687</code></td>
+<td>12-08</td>
+<td>GPU camera test on main, goldens</td>
+<td>take</td>
+<td>With <code>4046a839b60</code> (its test).</td>
+</tr>
+<tr>
+<td><code>8533ecde818</code></td>
+<td>12-04</td>
+<td>GPU test for primary hit reprojection and linear view Z</td>
+<td>take</td>
+<td>With <code>4046a839b60</code> (its test).</td>
+</tr>
+<tr>
+<td><code>effdcd19ef8</code></td>
+<td>12-08</td>
+<td>Auto preset uses the GPU Vulkan renders on</td>
+<td>take</td>
+<td>Hybrid laptops get the iGPU's preset. Upstream moved the logic to <code>rtx_gpu_profile.*</code>, which we lack; port the selection only. Half a day.</td>
+</tr>
+<tr>
+<td><code>78c26b74505</code></td>
+<td>12-03</td>
+<td>NRD linear view Z in translated world space, reset after skipped frames</td>
+<td>take</td>
+<td>Large open worlds far from the origin. With <code>4046a839b60</code>.</td>
+</tr>
+<tr>
+<td><code>ab919f7e5c2</code></td>
+<td>11-30</td>
+<td>NRD view matrices relative to the camera</td>
+<td>take</td>
+<td>fp32 camera delta error far from the origin. Small. With <code>4046a839b60</code>.</td>
+</tr>
+<tr>
+<td><code>113461bae0d</code></td>
+<td>12-07</td>
+<td>Two-sum comment</td>
+<td>take</td>
+<td>With <code>4046a839b60</code>.</td>
+</tr>
+<tr>
+<td><code>4046a839b60</code></td>
+<td>12-02</td>
+<td>Motion vectors in translated world space</td>
+<td>take</td>
+<td>False motion near the eye far from the world origin. Check against our <code>rtx.worldOrigin</code> rebase. Group of 6 commits, 1-2 days.</td>
+</tr>
+<tr>
+<td><code>6a14cd21bb1</code></td>
+<td>12-08</td>
+<td>Per-emitter subframe particle spawning</td>
+<td>maybe</td>
+<td>Particle quality; decide with the particle work.</td>
+</tr>
+<tr>
+<td><code>715255f3170</code></td>
+<td>12-08</td>
+<td>Two use-after-free VRAM bugs</td>
+<td>take</td>
+<td>Crash fixes in accel and scene managers. Small.</td>
+</tr>
+<tr>
+<td><code>7ee7768344d</code></td>
+<td>12-08</td>
+<td>Raw-file entries in asset packages skipped</td>
+<td>take</td>
+<td>Avoids an assert on USD layers in packages. Small.</td>
+</tr>
+<tr>
+<td><code>723d90d6c4c</code></td>
+<td>12-08</td>
+<td>AGENTS.md personal-information rule</td>
+<td>skip</td>
+<td>Upstream's agent docs.</td>
+</tr>
+<tr>
+<td><code>d5e548ac0e0</code></td>
+<td>12-07</td>
+<td>Changing geometry kept out of merged BLASes</td>
+<td>take</td>
+<td>Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day.</td>
+</tr>
+<tr>
+<td><code>3cecc1c672c</code></td>
+<td>12-07</td>
+<td>Docs for targeting invisible meshes</td>
+<td>take</td>
+<td>Docs and .ogn text for four components we have. Trivial.</td>
+</tr>
+<tr>
+<td><code>702890be460</code></td>
+<td>12-07</td>
+<td>Nsight Graphics capture fixes, debug shader compilation</td>
+<td>take</td>
+<td>Dev tooling. Meson and <code>compile_shaders.py</code> conflicts likely. Half a day.</td>
+</tr>
+<tr>
+<td><code>07bdf667b7d</code></td>
+<td>12-07</td>
+<td>Crash reports on next launch without Crashpad</td>
+<td>maybe</td>
+<td>With <code>b78718f9c26</code>.</td>
+</tr>
+<tr>
+<td><code>02a4bde765b</code></td>
+<td>12-05</td>
+<td>Rigid mesh splitting in USDG</td>
+<td>maybe</td>
+<td>With the USDG ports; touches <code>usd_mesh_importer</code>.</td>
+</tr>
+<tr>
+<td><code>44def211995</code></td>
+<td>12-04</td>
+<td>Retained Lights API</td>
+<td>skip</td>
+<td>Upstream 0.x API; our persistent lights cover it. Design input.</td>
+</tr>
+<tr>
+<td><code>ca63f889d4f</code></td>
+<td>12-04</td>
+<td>Exclude depth-enabled quads from sky rasterization</td>
+<td>maybe</td>
+<td>Port when a D3D9 game shows the bug.</td>
+</tr>
+<tr>
+<td><code>0a997bfa317</code></td>
+<td>12-04</td>
+<td>Point instancers culled in one dispatch</td>
+<td>maybe</td>
+<td>With <code>cc6360063b9</code> and <code>d3327ae0c</code>; only for mods with large point instancers.</td>
+</tr>
+<tr>
+<td><code>34d14756ebb</code></td>
+<td>12-01</td>
+<td>Point instancer motion vectors, two missing barriers</td>
+<td>take</td>
+<td>Race and stale motion vectors. Check it applies without <code>cc6360063b9</code>. Small.</td>
+</tr>
+<tr>
+<td><code>cc6360063b9</code></td>
+<td>12-04</td>
+<td>Point instancer transforms stay on the GPU</td>
+<td>maybe</td>
+<td>See <code>0a997bfa317</code>.</td>
+</tr>
+<tr>
+<td><code>0659b252c99</code></td>
+<td>12-04</td>
+<td>LF through .gitattributes</td>
+<td>skip</td>
+<td>We keep each file's line endings.</td>
+</tr>
+<tr>
+<td><code>cd89701e25a</code></td>
+<td>12-04</td>
+<td>Render-target camera ray cone through screens</td>
+<td>maybe</td>
+<td>Needs the render-target camera (<code>5331681a2</code>/<code>8b31054d4</code>, skipped).</td>
+</tr>
+<tr>
+<td><code>acf9e488ae3</code></td>
+<td>12-04</td>
+<td>Internal AGENTS.md for MRs</td>
+<td>skip</td>
+<td>Upstream process.</td>
+</tr>
+<tr>
+<td><code>16fa6a0e2fe</code></td>
+<td>12-04</td>
+<td>Shader prewarm in image tests</td>
+<td>skip</td>
+<td>CI.</td>
+</tr>
+<tr>
+<td><code>3526ce7e4cd</code></td>
+<td>12-03</td>
+<td>Bucket cache not cleared on every removal</td>
+<td>take</td>
+<td>CPU cost on instance removal. Small.</td>
+</tr>
+<tr>
+<td><code>cd297ca79e7</code></td>
+<td>12-03</td>
+<td>SHaRC/NRC query at thin-opaque primary hits</td>
+<td>maybe</td>
+<td>Foliage shimmer; 44 files, option off by default. Compare with our SHaRC changes first.</td>
+</tr>
+<tr>
+<td><code>0fd0dec77ef</code></td>
+<td>12-03</td>
+<td>G-buffer compile hitches missed by prewarming</td>
+<td>take</td>
+<td>Hitches. Our shader variants differ, so about 1 day.</td>
+</tr>
+<tr>
+<td><code>03a40407efc</code></td>
+<td>12-03</td>
+<td>Own compacted BLAS for large static meshes</td>
+<td>maybe</td>
+<td>VRAM; compare with our BLAS pooling and measure.</td>
+</tr>
+<tr>
+<td><code>2b67b9fed38</code></td>
+<td>12-03</td>
+<td>Texture streaming heuristics by pixel count</td>
+<td>maybe</td>
+<td>19 files; compare with our streaming and VRAM pressure levels.</td>
+</tr>
+<tr>
+<td><code>ed6755759df</code></td>
+<td>12-02</td>
+<td>Instance, surface, TLAS buffers freed on clear</td>
+<td>take</td>
+<td>VRAM after level changes. Small.</td>
+</tr>
+<tr>
+<td><code>9a4ee406b58</code></td>
+<td>12-02</td>
+<td>Sparse rendering: feedback</td>
+<td>maybe</td>
+<td>Part of the blue-noise activity change (<code>65c7ce3ed14</code>).</td>
+</tr>
+<tr>
+<td><code>b7982913c3c</code></td>
+<td>12-02</td>
+<td>WHITE_NOISE_OVERRIDE removed</td>
+<td>maybe</td>
+<td>Part of <code>65c7ce3ed14</code>.</td>
+</tr>
+<tr>
+<td><code>e286d5a0374</code></td>
+<td>12-02</td>
+<td>Sparse rendering comments</td>
+<td>maybe</td>
+<td>Part of <code>65c7ce3ed14</code>.</td>
+</tr>
+<tr>
+<td><code>ebd9968b05b</code></td>
+<td>12-01</td>
+<td>Sparse rendering comment</td>
+<td>maybe</td>
+<td>Part of <code>65c7ce3ed14</code>.</td>
+</tr>
+<tr>
+<td><code>65c7ce3ed14</code></td>
+<td>12-01</td>
+<td>Sparse rendering blue-noise activity test</td>
+<td>maybe</td>
+<td>Decide with <code>e048263db</code> (pass 1): only if sparse rendering is used.</td>
+</tr>
+<tr>
+<td><code>90ede8a5c47</code></td>
+<td>12-02</td>
+<td>Sky dimmed behind particles, not additive ones</td>
+<td>maybe</td>
+<td>Visual change across the resolver; check against the NUMOS sky in game.</td>
+</tr>
+<tr>
+<td><code>6c7d7948e20</code></td>
+<td>12-02</td>
+<td>RTXIO 39557084</td>
+<td>maybe</td>
+<td>Check with the OpenRemix RTX IO work before moving our pin.</td>
+</tr>
+<tr>
+<td><code>b1258e194d1</code></td>
+<td>12-02</td>
+<td>USD library with AOVs</td>
+<td>skip</td>
+<td>Hydra test app.</td>
+</tr>
+<tr>
+<td><code>e7cff6e2e24</code></td>
+<td>12-02</td>
+<td>(duplicate of <code>9a4ee406b58</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>f62f3f93319</code></td>
+<td>12-02</td>
+<td>(duplicate of <code>b7982913c3c</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>3ac1059c84f</code></td>
+<td>12-02</td>
+<td>(duplicate of <code>e286d5a0374</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>90f959f632d</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>ebd9968b05b</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>1a36acc7cef</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>65c7ce3ed14</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>ba98a58d389</code></td>
+<td>12-01</td>
+<td>GPU shader perf CI test</td>
+<td>skip</td>
+<td>CI.</td>
+</tr>
+<tr>
+<td><code>e4f79974b66</code></td>
+<td>12-02</td>
+<td>Copilot review instructions</td>
+<td>skip</td>
+<td>Upstream process.</td>
+</tr>
+<tr>
+<td><code>483d1d65a78</code></td>
+<td>12-01</td>
+<td>Single-bone skinning baked into static instances</td>
+<td>maybe</td>
+<td>Perf for replacement assets; 16 files. Measure on a mod that uses it.</td>
+</tr>
+<tr>
+<td><code>bbb852a462a</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>ebd9968b05b</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>45913fcab19</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>65c7ce3ed14</code>)</td>
+<td>maybe</td>
+<td>Same change on another merge path.</td>
+</tr>
+<tr>
+<td><code>a85ca176f64</code></td>
+<td>12-01</td>
+<td>Subsurface rays commit alpha-tested hits</td>
+<td>take</td>
+<td>RTXCR shading fix, one file. Small.</td>
+</tr>
+<tr>
+<td><code>763e04c9b33</code></td>
+<td>11-30</td>
+<td>Motion vectors for displaced POM surfaces</td>
+<td>take</td>
+<td>Small, two shaders.</td>
+</tr>
+<tr>
+<td><code>0836e6f1749</code></td>
+<td>11-30</td>
+<td>TLAS without ALLOW_UPDATE</td>
+<td>take</td>
+<td>We rebuild the TLAS every frame anyway. Trivial; check VRAM.</td>
+</tr>
+<tr>
+<td><code>4d26122a04a</code></td>
+<td>11-29</td>
+<td>Less allocated unused VRAM</td>
+<td>take</td>
+<td>DXVK allocator chunk sizing. Small; measure VRAM.</td>
+</tr>
+<tr>
+<td><code>2341b1cc0b4</code></td>
+<td>11-26</td>
+<td>Eye reflectivity option</td>
+<td>take</td>
+<td>Replaces a magic number with the same default. Small.</td>
+</tr>
+<tr>
+<td><code>ff593712569</code></td>
+<td>11-26</td>
+<td>Skinned mesh templates in host memory</td>
+<td>maybe</td>
+<td>VRAM for replacement skinned meshes; measure.</td>
+</tr>
+<tr>
+<td><code>f4efb1f258f</code></td>
+<td>11-24</td>
+<td>Continuation ray precision from surface hits</td>
+<td>take</td>
+<td>Self-intersection far from the origin. Our resolver differs; 1 day.</td>
+</tr>
+<tr>
+<td><code>953eaf13608</code></td>
+<td>11-23</td>
+<td>Dissolve cutout for alpha-blended surfaces</td>
+<td>maybe</td>
+<td>With <code>a7ae74674</code>.</td>
+</tr>
+<tr>
+<td><code>da24666752a</code></td>
+<td>11-23</td>
+<td>Per-frame CPU lookup optimizations</td>
+<td>take</td>
+<td>D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day.</td>
+</tr>
+<tr>
+<td><code>6e161d22b2a</code></td>
+<td>11-23</td>
+<td>Particle picking: push constant bank, clear buffer</td>
+<td>maybe</td>
+<td>With particle picking (<code>a0be2f7c3</code>).</td>
+</tr>
+<tr>
+<td><code>34e5d79c7b8</code></td>
+<td>11-23</td>
+<td>Particle id buffer initial population</td>
+<td>maybe</td>
+<td>With <code>a0be2f7c3</code>.</td>
+</tr>
+<tr>
+<td><code>1b1c24bf787</code></td>
+<td>11-20</td>
+<td>GPU and CPU crashes under VRAM pressure and invalid input</td>
+<td>take</td>
+<td>42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days.</td>
+</tr>
+<tr>
+<td><code>fbde127dd16</code></td>
+<td>11-20</td>
+<td>Diffusion profile SSS on view-model geometry</td>
+<td>take</td>
+<td>First-person hands. Small.</td>
+</tr>
+<tr>
+<td><code>01327cae7df</code></td>
+<td>11-20</td>
+<td>Particle picking IDs snapshotted with geometry</td>
+<td>maybe</td>
+<td>With <code>a0be2f7c3</code>.</td>
+</tr>
+<tr>
+<td><code>a3d5ced12ba</code></td>
+<td>11-19</td>
+<td>Texture streaming budget lookups and readback</td>
+<td>take</td>
+<td>CPU cost. Small to half a day.</td>
+</tr>
+<tr>
+<td><code>3476e758c7a</code></td>
+<td>11-13</td>
+<td>Particle birth masks</td>
+<td>maybe</td>
+<td>API struct needs an id in our range; 33 files.</td>
+</tr>
+<tr>
+<td><code>f7ab4643922</code></td>
+<td>11-19</td>
+<td>Lock-free RtxOption reads on the draw path</td>
+<td>maybe</td>
+<td>Our option system differs. Profile our per-draw option reads first.</td>
+</tr>
+<tr>
+<td><code>eefaa978332</code></td>
+<td>11-19</td>
+<td>GPU-instanced draw position with merged BLAS</td>
+<td>take</td>
+<td>Merged BLAS wrote its transform into shared geometry. Small.</td>
+</tr>
+<tr>
+<td><code>1554d27b993</code></td>
+<td>11-18</td>
+<td>MathLib compile fix</td>
+<td>skip</td>
+<td>Ours compiles.</td>
+</tr>
+<tr>
+<td><code>f99c7ddf3d6</code></td>
+<td>11-18</td>
+<td>Bridge and thread pool critical sections, 64 command buffers</td>
+<td>take</td>
+<td>Bridge games' CPU cost. Half a day to 1 day.</td>
+</tr>
+</tbody>
+</table>
+<p>Takes, grouped for porting, with an effort guess:
+- Translated world space motion vectors and NRD matrices: <code>4046a839b60</code>, <code>113461bae0d</code>, <code>78c26b74505</code>, <code>ab919f7e5c2</code>, <code>8533ecde818</code>, <code>5d6e1408687</code>. 1-2 days.
+- VRAM pressure crash fixes: <code>1b1c24bf787</code>, <code>715255f3170</code>, <code>ed6755759df</code>, <code>4d26122a04a</code>, <code>0836e6f1749</code>. 3-4 days.
+- Acceleration structures: <code>eefaa978332</code>, <code>34d14756ebb</code>, <code>3526ce7e4cd</code>, <code>d5e548ac0e0</code>. 1 day.
+- Shading fixes: <code>f4efb1f258f</code>, <code>763e04c9b33</code>, <code>a85ca176f64</code>, <code>fbde127dd16</code>, <code>2341b1cc0b4</code>. 2 days.
+- Frame generation artifacts: <code>c0302866b6b</code>. 1 day.
+- CPU cost: <code>da24666752a</code>, <code>a3d5ced12ba</code>, <code>f99c7ddf3d6</code>. 2 days.
+- Hitches and crashes: <code>0fd0dec77ef</code>, <code>5367af62e4c</code>, <code>7ee7768344d</code>. 1.5 days.
+- Tools and docs: <code>effdcd19ef8</code>, <code>702890be460</code>, <code>3cecc1c672c</code>. 1 day.</p>
+<p>Last reviewed: <code>ac8b95871</code>.</p>
 
 
 

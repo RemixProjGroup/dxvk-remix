@@ -16,7 +16,7 @@
         <link rel="prev" href="../api-host-path-migration/">
       
       
-        <link rel="next" href="../RemixSkyAPI/">
+        <link rel="next" href="../LargeWorldPrecision/">
       
       
         
@@ -2672,6 +2672,8 @@
       
         
       
+        
+      
     
     
     
@@ -3293,6 +3295,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LargeWorldPrecision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precision in large worlds
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -5245,7 +5275,8 @@ on a 22.4 ms frame in scene A.</p>
 <h3 id="origin-shifts">Origin shifts<a class="headerlink" href="#origin-shifts" title="Permanent link">&para;</a></h3>
 <p><code>DrawRetainedInstances(origin)</code> subtracts the origin from every retained transform. A new origin moves every instance
 and dirties merged BLASes. Move it rarely, in large steps, and rebase your camera and lights to match. Do not send a
-new origin every frame.</p>
+new origin every frame. For the precision side (why far coordinates shake, and how to pick and send an origin), see
+<a href="../LargeWorldPrecision/">LargeWorldPrecision.md</a>.</p>
 <p>On a test host, <code>rtx.scene.originShiftEvent</code> with <code>rtx.accel.originTranslation</code> rebuilt 1 bucket at a shift instead of
 42 plus 13 refits. Both are off by default because the translation still has an unexplained image mismatch, so test
 before relying on them.</p>
@@ -5934,13 +5965,13 @@ valuable of these later. Until then, follow the advice above. It stays correct i
         
         
           
-          <a href="../RemixSkyAPI/" class="md-footer__link md-footer__link--next" aria-label="Next: Sky API">
+          <a href="../LargeWorldPrecision/" class="md-footer__link md-footer__link--next" aria-label="Next: Precision in large worlds">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Sky API
+                Precision in large worlds
               </div>
             </div>
             <div class="md-footer__button md-icon">

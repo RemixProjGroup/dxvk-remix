@@ -2670,6 +2670,8 @@
       
         
       
+        
+      
     
     
     
@@ -2907,6 +2909,34 @@
     
   
     API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docs/LargeWorldPrecision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precision in large worlds
   
 
     
@@ -4235,6 +4265,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#pbrt-v4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pbrt-v4
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#numos" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4465,6 +4506,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#pbrt-v4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        pbrt-v4
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#numos" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4556,6 +4608,12 @@ code is under two licenses, and each file's header says which applies:</p>
 <li>NVIDIA Real-Time Denoisers (NRD): used unmodified from the <code>submodules/nrd</code> submodule at tag
   <code>v4.18.0</code> and shipped as <code>NRD.dll</code> inside the application under the NVIDIA RTX SDKs license
   (<code>submodules/nrd/LICENSE.txt</code>, reproduced in <code>ThirdPartyLicenses.txt</code>). The About tab's credits name it.</li>
+<li><strong>NVIDIA attribution and Marks</strong>, as the Marketing section of the NVIDIA RTX SDKs licence asks of every
+  application that uses NRD, RTXDI, SHaRC, NRC, RTXCR or DLSS: this software uses NVIDIA RTX™
+  technology: the NVIDIA Real-Time Denoisers (NRD), RTX Direct Illumination (RTXDI), Spatially
+  Hashed Radiance Cache (SHaRC), Neural Radiance Cache (NRC) and RTX Character Rendering (RTXCR)
+  SDKs, and NVIDIA DLSS. NVIDIA, NVIDIA RTX and DLSS are trademarks and/or registered trademarks of
+  NVIDIA Corporation in the U.S. and other countries. They are used here only to attribute these SDKs.</li>
 <li>Bundled libraries: <code>ThirdPartyLicenses.txt</code>. That includes the NVIDIA SHARC SDK, used
   unmodified from the <code>submodules/sharc</code> submodule and compiled into the runtime under the NVIDIA
   RTX SDKs license (<code>submodules/sharc/License.md</code>, reproduced in <code>ThirdPartyLicenses.txt</code>), which
@@ -4655,6 +4713,16 @@ code is under two licenses, and each file's header says which applies:</p>
   from the <code>submodules/FidelityFX-SDK</code> submodule, AMD FSR SDK 2.4.0 by Advanced Micro Devices,
   Inc. Its license is in <code>ThirdPartyLicenses.txt</code>. This project does not reverse engineer,
   decompile or disassemble them.</li>
+</ul>
+<h3 id="pbrt-v4">pbrt-v4<a class="headerlink" href="#pbrt-v4" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Light BVH.</strong> <code>rtx_fork_light_bvh.cpp</code>, <code>rtx_fork_light_bvh.h</code> and <code>light_bvh.slangh</code> adapt
+  pbrt-v4's <code>BVHLightSampler</code>, <code>CompactLightBounds</code>, <code>LightBounds</code>, <code>DirectionCone</code> and
+  <code>OctahedralVector</code> (https://github.com/mmp/pbrt-v4, <code>src/pbrt/lightsamplers.*</code>,
+  <code>src/pbrt/lights.h</code>, <code>src/pbrt/util/vecmath.*</code>). pbrt is Copyright (c) 1998-2020 Matt Pharr,
+  Wenzel Jakob, and Greg Humphreys, under the Apache License 2.0. pbrt-v4 has no <code>NOTICE</code> file.
+  The three files carry pbrt's notice and say that they are changed, and the licence text is in
+  <code>ThirdPartyLicenses.txt</code>. The GPU part is rewritten in Slang.</li>
 </ul>
 <h3 id="numos">NUMOS<a class="headerlink" href="#numos" title="Permanent link">&para;</a></h3>
 <ul>

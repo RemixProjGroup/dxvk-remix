@@ -2668,6 +2668,8 @@
       
         
       
+        
+      
     
     
     
@@ -2905,6 +2907,34 @@
     
   
     API performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../LargeWorldPrecision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precision in large worlds
   
 
     
@@ -4149,6 +4179,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-12-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-10
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-10">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#docs-precision-in-large-worlds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docs: precision in large worlds
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#2026-12-09" class="md-nav__link">
@@ -10043,6 +10101,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-12-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-10
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-10">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#docs-precision-in-large-worlds" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Docs: precision in large worlds
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#2026-12-09" class="md-nav__link">
@@ -15952,6 +16038,12 @@
 - Commits: abc1234, def5678.
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
+<h2 id="2026-12-10">2026-12-10<a class="headerlink" href="#2026-12-10" title="Permanent link">&para;</a></h2>
+<h3 id="docs-precision-in-large-worlds">Docs: precision in large worlds<a class="headerlink" href="#docs-precision-in-large-worlds" title="Permanent link">&para;</a></h3>
+<p>A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
+- Options: none.
+- Commits: the commits of branch <code>feat/20261123-precision-guide-dev</code>.
+- Docs: <a href="../LargeWorldPrecision/">LargeWorldPrecision.md</a></p>
 <h2 id="2026-12-09">2026-12-09<a class="headerlink" href="#2026-12-09" title="Permanent link">&para;</a></h2>
 <h3 id="fix-the-ray-traced-world-no-longer-vanishes-while-the-game-window-is-inactive">Fix: the ray traced world no longer vanishes while the game window is inactive<a class="headerlink" href="#fix-the-ray-traced-world-no-longer-vanishes-while-the-game-window-is-inactive" title="Permanent link">&para;</a></h3>
 <p>With the window inactive, every scene past the last presented frame's scene count ended the frame without injection. A game that keeps presenting with a varying scene count per frame lost its ray traced world in each longer frame and showed only what came after the split. A present now always clears the state, and an inactive window ends frames without a present only once far more scenes than a presented frame's have passed. The frame length a present records is the scenes since the previous present divided by the frames in between, counting the frames ended without a present, so a device reset or one long frame while the window is inactive does not keep later frames split.
