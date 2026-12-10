@@ -43,6 +43,7 @@
 #include "util_common.h"
 #include "util_devicecommand.h"
 #include "util_modulecommand.h"
+#include "util_monitor.h"
 #include "util_filesys.h"
 #include "util_hack_d3d_debug.h"
 #include "util_messagechannel.h"
@@ -245,6 +246,39 @@ void OnServerExited(Process const*, DWORD exitCode) {
   Logger::info(uptimeSS.str());
 }
 
+// Makes the process per-monitor DPI aware when client.enableDpiAwareness is on. A window keeps the DPI awareness its
+// thread had when the window was created, so RemixAttach calls this before the game can create its window.
+// Only user32, which is already loaded, is used, since this can run under the loader lock.
+static void setProcessDpiAware() {
+  if (!ClientOptions::getEnableDpiAwareness()) {
+    return;
+  }
+
+  // SetProcessDpiAwarenessContext needs Windows 10 version 1703. Older systems get system DPI awareness.
+  typedef BOOL(WINAPI* PFN_SetProcessDpiAwarenessContext)(HANDLE);
+  const HMODULE user32 = ::GetModuleHandleW(L"user32.dll");
+  const auto setContext = user32 != nullptr
+    ? (PFN_SetProcessDpiAwarenessContext) ::GetProcAddress(user32, "SetProcessDpiAwarenessContext")
+    : nullptr;
+  if (setContext == nullptr) {
+    if (::SetProcessDPIAware()) {
+      Logger::info("Process set as system DPI aware");
+    } else {
+      Logger::warn("Process DPI awareness was not changed, error " + std::to_string(::GetLastError()) + ".");
+    }
+    return;
+  }
+
+  // Per-monitor v1 leaves the game's dialogs and non-client area as the game lays them out. v2 would rescale them per monitor.
+  if (setContext(bridge_util::kDpiAwarenessPerMonitor)) {
+    Logger::info("Process set as per-monitor DPI aware");
+    return;
+  }
+  // A DPI manifest in the executable or a compatibility setting makes the call fail with access denied.
+  Logger::warn("Process DPI awareness was not changed, error " + std::to_string(::GetLastError()) +
+               ". The executable's manifest or a compatibility setting decides it.");
+}
+
 void InitServer() {
   std::lock_guard<std::mutex> guard(serverStartMutex);
   if (gpServer != nullptr) {
@@ -261,23 +295,6 @@ void InitServer() {
   gpServer = new Process(command.c_str(), OnServerExited);
   if (!gpServer->isLaunched()) {
     showServerLaunchErrorAndExit(serverPath, gpServer->getLaunchError());
-  }
-
-  if (ClientOptions::getEnableDpiAwareness()) {
-    Logger::info("Process set as DPI aware");
-    static HINSTANCE shcore_dll = ::LoadLibraryA("shcore.dll");
-    if (shcore_dll != NULL) {
-      typedef HRESULT(WINAPI* PFN_SetProcessDpiAwareness)(int);
-      if (PFN_SetProcessDpiAwareness SetProcessDpiAwarenessFn = (PFN_SetProcessDpiAwareness)::GetProcAddress(shcore_dll, "SetProcessDpiAwareness")) {
-        constexpr int PROCESS_PER_MONITOR_DPI_AWARE = 2;
-        SetProcessDpiAwarenessFn(PROCESS_PER_MONITOR_DPI_AWARE);
-      } else {
-        SetProcessDPIAware();
-      }
-    } else {
-      DWORD errorCode = GetLastError();
-      Logger::err("Fail shcore.dll, error code: " + std::to_string(errorCode));
-    }
   }
 
   BridgeState::setServerState(BridgeState::ProcessState::Init);
@@ -476,6 +493,8 @@ bool RemixAttach(HMODULE hModule) {
 
     // Initialize logger
     Logger::init();
+
+    setProcessDpiAware();
 
     // Setup Remix folder first hand
     if (!InitRemixFolder(hModule)) {

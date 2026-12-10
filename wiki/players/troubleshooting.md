@@ -64,6 +64,15 @@ Press **Alt+Delete** to show or hide it.
 Alt-tab back into a fullscreen 32-bit game no longer shows a garbage frame, and a second game window no longer breaks
 the frame. If alt-tab still misbehaves in a game, report it with the logs.
 
+## A 32-bit game is blurry or the wrong size with display scaling
+
+!!! info "On `dev`, not in a release yet"
+
+With Windows display scaling above 100%, the bridge now makes the game DPI aware as soon as it loads, so the window
+and the image use the display's real pixels. If a game's own dialogs or launcher look wrong after this, set
+`client.enableDpiAwareness = False` in `.trex/bridge.conf` to leave DPI awareness to the game, as before. A game that
+loads `d3d9.dll` only after it has created its window is not changed.
+
 ## AMD and Intel GPUs
 
 - DLSS, Ray Reconstruction, DLSS Frame Generation and DLSS-NR are NVIDIA-only. Use FSR or XeSS, and FSR Frame

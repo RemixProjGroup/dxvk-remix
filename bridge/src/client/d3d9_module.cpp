@@ -27,6 +27,7 @@
 
 #include "util_bridge_assert.h"
 #include "util_modulecommand.h"
+#include "util_monitor.h"
 
 #undef WAIT_FOR_SERVER_RESPONSE
 #define WAIT_FOR_SERVER_RESPONSE(func, value, uidVal) \
@@ -648,6 +649,7 @@ std::tuple<HRESULT, BaseDirect3DDevice9Ex_LSS*> Direct3D9Ex_LSS::createDevice(
   auto localPresParam = Direct3DSwapChain9_LSS::sanitizePresentationParameters(presParam, createParams);
 
   if (localPresParam.Windowed == FALSE) {
+    bridge_util::ScopedPhysicalPixels physicalPixels(ClientOptions::getEnableDpiAwareness());
     RECT rect = { };
     ::GetClientRect(localPresParam.hDeviceWindow, &rect);
 

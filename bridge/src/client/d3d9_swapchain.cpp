@@ -25,6 +25,7 @@
 #include "d3d9_surface.h"
 #include "d3d9_surfacebuffer_helper.h"
 #include "swapchain_map.h"
+#include "util_monitor.h"
 #include "../../../src/util/util_frame_pacer.h"
 
 #include <atomic>
@@ -113,6 +114,7 @@ HRESULT Direct3DSwapChain9_LSS::reset(const D3DPRESENT_PARAMETERS &pPresentParam
         m_monitor = bridge_util::GetDefaultMonitor();
       }
       // Move the window so that it covers the entire output
+      bridge_util::ScopedPhysicalPixels physicalPixels(ClientOptions::getEnableDpiAwareness());
       RECT rect;
       bridge_util::GetMonitorRect(bridge_util::GetDefaultMonitor(), &rect);
 
