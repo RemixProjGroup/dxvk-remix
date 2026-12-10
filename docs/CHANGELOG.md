@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: alpha-tested surfaces keep their subsurface scattering
+Subsurface rays (the diffusion-profile disk probes, transmission and single scattering rays) never commit a candidate hit, so they missed every alpha-tested triangle. An alpha-tested subsurface surface lost its subsurface light, while direct lighting still dropped its diffuse lobe for it, so it came out too dark. The rays now treat every hit as opaque. Ported from upstream `a85ca176f64`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-sss-alpha-tested-hits`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
