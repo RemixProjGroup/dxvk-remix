@@ -546,18 +546,43 @@ namespace dxvk {
       ++m_worldSpaceComparedDraws;
       std::vector<bool> named(registerCount, false);
       bool anyChange = false;
+
+      // The registers the capture change test hashes as they are: kept, and neither patched nor ignored.
+      DxsoConstantMask keptStorage;
+      const DxsoConstantMask* pKept = keptConstants(keptStorage);
+      std::vector<bool> hashed(registerCount, true);
+      for (uint32_t reg = 0; reg < registerCount && pKept != nullptr; ++reg) {
+        hashed[reg] = ((*pKept)[reg / 64] & (uint64_t(1) << (reg % 64))) != 0;
+      }
+      for (const auto& [reg, value] : m_worldSpaceDraw.patches) {
+        if (reg < registerCount) {
+          hashed[reg] = false;
+        }
+      }
+      for (const uint32_t reg : m_worldSpaceDraw.unhashed) {
+        if (reg < registerCount) {
+          hashed[reg] = false;
+        }
+      }
+
       for (const DxsoCtab::Constant& constant : pShader->GetCtabConstants()) {
         bool changed = false;
+        bool hashedChanged = false;
         for (uint32_t row = 0; row < constant.registerCount; ++row) {
           const uint32_t reg = constant.registerIndex + row;
           if (reg < registerCount) {
             named[reg] = true;
-            changed |= std::memcmp(&previous[reg], &pCurrent[reg], sizeof(Vector4)) != 0;
+            const bool differs = std::memcmp(&previous[reg], &pCurrent[reg], sizeof(Vector4)) != 0;
+            changed |= differs;
+            hashedChanged |= differs && hashed[reg];
           }
         }
         if (changed) {
           ++m_worldSpaceChangedNames[constant.name];
           anyChange = true;
+        }
+        if (hashedChanged) {
+          ++m_worldSpaceRecapturingNames[str::format(std::hex, pShader->GetBytecodeHash(), std::dec, ":", constant.name)];
         }
       }
       for (uint32_t reg = 0; reg < registerCount; ++reg) {
@@ -642,6 +667,16 @@ namespace dxvk {
                              list.empty() ? std::string(" none") : list, " | unnamed registers=", m_worldSpaceChangedUnnamed));
     m_worldSpaceChangedNames.clear();
     m_worldSpaceChangedUnnamed = 0;
+
+    std::vector<std::pair<std::string, uint32_t>> recapturing(m_worldSpaceRecapturingNames.begin(), m_worldSpaceRecapturingNames.end());
+    std::sort(recapturing.begin(), recapturing.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    std::string recapturingList;
+    for (size_t i = 0; i < recapturing.size() && i < 16; ++i) {
+      recapturingList += str::format(" ", recapturing[i].first, "=", recapturing[i].second);
+    }
+    Logger::info(str::format("[WorldSpaceCapture] changed constants that the capture change test hashes, per vertex shader:",
+                             recapturingList.empty() ? std::string(" none") : recapturingList));
+    m_worldSpaceRecapturingNames.clear();
     m_worldSpaceComparedDraws = 0;
     m_worldSpaceChangedDraws = 0;
     m_worldSpaceLogFrames = 0;

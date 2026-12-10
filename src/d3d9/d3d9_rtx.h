@@ -129,7 +129,8 @@ namespace dxvk {
                  "Reads each vertex shader to find the constants that can reach the outputs a world-space capture keeps "
                  "(position, the captured texture coordinate, normal and color). Only those constants decide whether a "
                  "draw's capture is redone, so constants that only feed fog, lighting or shadow outputs no longer cost a "
-                 "capture each frame. Shaders the reader does not understand hash every constant, as with this off.");
+                 "capture each frame. Shaders the reader does not understand hash every constant, as with this off. "
+                 "It changes the geometry hashes of captured draws, so set it before making replacements or hash lists.");
       RTX_OPTION("rtx.worldSpaceCapture", std::string, albedoSamplers, "",
                  "Comma-separated pixel shader sampler names that hold the albedo texture, in order of preference. When the "
                  "bound pixel shader has one of them, its texture is the draw's color texture instead of the texture in stage 0, "
@@ -881,6 +882,8 @@ namespace dxvk {
     // previous frame, keyed by shader and draw range, and the changes counted since the last log line.
     std::unordered_map<XXH64_hash_t, std::vector<Vector4>> m_worldSpacePreviousConstants;
     std::unordered_map<std::string, uint32_t> m_worldSpaceChangedNames;
+    // The changes among them that the capture change test sees, keyed "<vertex shader>:<constant name>".
+    std::unordered_map<std::string, uint32_t> m_worldSpaceRecapturingNames;
     uint32_t m_worldSpaceChangedUnnamed = 0;
     uint32_t m_worldSpaceComparedDraws = 0;
     uint32_t m_worldSpaceChangedDraws = 0;
@@ -902,6 +905,7 @@ namespace dxvk {
     // Hashes the first registerCount vertex shader float constants. For a world-space captured draw it hashes them as
     // the capture replay sees them, without the camera, so the hash does not change when only the camera moves.
     // With pKept, only the registers in it are hashed.
+    // Only hashVertexShaderConstants calls it, so every constant hash leaves out the same registers.
     XXH64_hash_t hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed,
                                                 const DxsoConstantMask* pKept = nullptr) const;
     // The float constants that can reach the outputs the bound vertex shader's capture keeps.

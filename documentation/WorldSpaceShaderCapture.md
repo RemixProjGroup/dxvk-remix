@@ -84,7 +84,11 @@ With `rtx.worldSpaceCapture.hashCapturedConstantsOnly`, the vertex shader is rea
 - Literal constants from `def` do not count, since the game cannot change them.
 - Shader model 1, subroutine calls and relative output writes are not analysed, and every float constant counts for those shaders.
 
-Integer and bool constants are always hashed. The same registers count in the draw's geometry hash and in the frontend's draw identity. A skipped capture has no vertices of its own, so the frontend keeps the scene's copy only when the draw's description, which holds the geometry hash, still matches. If the geometry hash saw a register the change test leaves out, every change of that register would drop the object for a frame, and the next frame would capture every draw again, so the object would blink. A skipped draw that still does not match is dropped for one frame. A skipped draw that matches its last frame's inputs is kept before it reaches the scene update (`skipped` in the `[D3D9v2] inputs` line). The ones that do reach it are counted by `rtx.d3d9v2.log` as `skippedCaptureUpdates`, with the drops per reason, and the first 20 drops are logged as `skipMismatch`.
+Integer and bool constants are always hashed. The same registers count in the draw's geometry hash and in the frontend's draw identity. A skipped capture has no vertices of its own, so the frontend keeps the scene's copy only when the draw's description, which holds the geometry hash, still matches. If the geometry hash saw a register the change test leaves out, every change of that register would drop the object for a frame, and the next frame would capture every draw again, so the object would blink. A skipped draw that still does not match is dropped for one frame. A skipped draw that matches its last frame's inputs is kept before it reaches the scene update (`skipped` in the `[D3D9v2] inputs` line). The ones that do reach it are counted by `rtx.d3d9v2.log` as `skippedCaptureUpdates`, with the drops per reason, and the first 20 drops are logged as `skipMismatch`. A drop for its description is also warned about once without the log, since it means some hash of the draw's inputs sees a change the change test does not.
+
+The setting changes the geometry hash of every captured draw. Replacement assets, captures and hash lists in `rtx.conf` made with it off do not match with it on, and the reverse, so choose it before authoring for a game. With it on, the hashes no longer change with values such as a game clock that never reach the captured outputs, so they are more stable.
+
+`rtx.worldSpaceCapture.logChangingConstants` lists, per vertex shader, the named constants whose changes the change test still sees (`changed constants that the capture change test hashes`). Those are the ones that still re-capture a draw.
 
 ### Shader material state
 
@@ -121,5 +125,6 @@ With `skipRepeatPasses` enabled, a normal-only opaque depth pass establishes lig
 - **Pixel shaders.** Translation is limited to the recognized products and sampler roles above. Arbitrary shading is not executed.
 - **Instanced draws** stay raster.
 - **Geometry reuse in motion.** A draw that waits for the frame camera gets a new geometry identity in each frame it waits, so it is rebuilt rather than reused. Draws placed through the frame camera hash their rounded placement instead of their replaced registers and keep their identity while the camera moves, but a shader whose other constants follow the camera, such as bones already moved into view space, changes identity every frame the camera moves.
+- **Dropped skips.** When a skipped capture cannot keep its object, the next frame captures every draw again, not only that one.
 - **Software and mixed vertex processing** devices are not captured (see above).
 - **Validation.** Unit tests cover the shader analysis and camera math. Nothing tests the capture path in a running game automatically, so every new game needs a check while the camera moves.

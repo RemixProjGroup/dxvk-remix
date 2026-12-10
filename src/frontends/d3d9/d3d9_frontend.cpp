@@ -572,6 +572,7 @@ namespace dxvk {
         } totals;
         uint32_t verifyLogs = 0;         // [D3D9v2] repeatMismatch lines written (first 20)
         uint32_t skipMismatchLogs = 0;   // [D3D9v2] skipMismatch lines written (first 20)
+        bool warnedSkipDescription = false;
 
         // Why a draw with a skipped capture could not keep the scene's copy.
         enum class SkipMismatch : uint32_t { NoObject, Description, World };
@@ -1091,6 +1092,14 @@ namespace dxvk {
                                       : previous->second.described != described ? SkipMismatch::Description
                                       : SkipMismatch::World;
             totals.skippedDropped[uint32_t(reason)]++;
+            // Every hash of a draw's constants must leave out the same registers (hashVertexShaderConstants), or a
+            // skipped capture's description differs and the object blinks.
+            if (reason == SkipMismatch::Description && !warnedSkipDescription) {
+              warnedSkipDescription = true;
+              Logger::warn("[D3D9v2] A draw whose world-space capture was skipped as unchanged has a different description "
+                           "than the scene's copy, so it is dropped for a frame and may blink. A hash of the draw's inputs "
+                           "sees a change the capture change test does not. Logged once.");
+            }
             if (D3D9V2Options::log() && skipMismatchLogs < 20) {
               ++skipMismatchLogs;
               static constexpr const char* kReasons[] = { "no scene copy", "description", "world matrix" };
