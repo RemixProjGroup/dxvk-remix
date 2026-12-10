@@ -4289,8 +4289,16 @@ namespace dxvk {
     }
     const ShaderProjection projection = vertexShaderProjection();
     // Depth-tested perspective geometry can use an identity view or a different projection during multipass rendering.
-    return projection == ShaderProjection::Orthographic ||
-      (projection == ShaderProjection::Perspective && rs[D3DRS_ZENABLE] == D3DZB_FALSE);
+    if (projection == ShaderProjection::Orthographic ||
+        (projection == ShaderProjection::Perspective && rs[D3DRS_ZENABLE] == D3DZB_FALSE)) {
+      return true;
+    }
+    // A shader whose constant table names no matrix places vertices with vectors, such as per-window transforms read
+    // with relative addressing. Without a depth test that is screen-space UI. A shader without a table says nothing.
+    const std::vector<DxsoCtab::Constant>& constants = d3d9State().vertexShader->GetCommonShader()->GetCtabConstants();
+    const bool namesNoMatrix = !constants.empty() &&
+      std::none_of(constants.begin(), constants.end(), [](const DxsoCtab::Constant& constant) { return constant.isMatrix(); });
+    return projection == ShaderProjection::None && namesNoMatrix && rs[D3DRS_ZENABLE] == D3DZB_FALSE;
   }
 
   bool D3D9Rtx::isShaderLightPass() {

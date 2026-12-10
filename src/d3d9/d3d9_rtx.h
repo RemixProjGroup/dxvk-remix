@@ -199,7 +199,8 @@ namespace dxvk {
                  "camera. The draw's own world-to-view constant is used when it has one, otherwise the frame's main camera.");
       RTX_OPTION("rtx.worldSpaceCapture", bool, autoCategories, false,
                  "Categorizes vertex shader draws whose texture has no category of its own from their render state. A textured "
-                 "draw with a perspective matrix but no depth test, or with an orthographic matrix, is UI. A draw with additive "
+                 "draw with a perspective matrix but no depth test, or with an orthographic matrix, is UI, and so is one without a "
+                 "depth test whose vertex shader's constant table names no matrix at all. A draw with additive "
                  "blending and no depth write is a particle. A draw with alpha blending, no depth write and a depth bias is a decal. "
                  "A draw whose object matrix (rtx.worldSpaceCapture.objectToWorldConstant) follows the camera is sky. Texture "
                  "categories set by hand always win.");

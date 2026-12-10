@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### World-space capture: UI drawn with per-window vectors is recognized as UI
+`rtx.worldSpaceCapture.autoCategories` marked a draw as UI only by its matrix (orthographic, or perspective without a depth test). Some games place UI with vectors instead, such as one transform per window in a constant array read with relative addressing, so their UI was ray traced out of sight. A textured draw without a depth test whose vertex shader's constant table names no matrix is now UI too. Shaders without a constant table behave as before.
+- Options: none (extends `rtx.worldSpaceCapture.autoCategories`).
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+
 ### World-space capture: re-capture only when constants that reach the captured outputs change
 Vertex shaders often read constants that feed only outputs the capture does not keep, such as fog, shadow-map coordinates or view-dependent lighting, and each change of one replayed the capture although the geometry was the same. With the new option, each vertex shader is read once to find the float constants that can reach position, the captured texture coordinate, normal and color, and only those decide whether a capture is replayed. Shaders the reader does not understand keep hashing every constant.
 - Options: added `rtx.worldSpaceCapture.hashCapturedConstantsOnly` (default off). Preset-independent: it changes which draws are re-captured, not image quality.
