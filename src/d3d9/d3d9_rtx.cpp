@@ -384,6 +384,20 @@ namespace dxvk {
     return true;
   }
 
+  const DxsoConstantMask* D3D9Rtx::keptConstants(DxsoConstantMask& storage) const {
+    if (!m_worldSpaceDraw.active || !WorldSpaceCapture::hashCapturedConstantsOnly() || !capturedConstantMask(storage)) {
+      return nullptr;
+    }
+    return &storage;
+  }
+
+  XXH64_hash_t D3D9Rtx::hashVertexShaderConstants(XXH64_hash_t seed, const DxsoConstantMask* pKept) const {
+    const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
+    seed = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, seed, pKept);
+    seed = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, seed);
+    return XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, seed);
+  }
+
   XXH64_hash_t D3D9Rtx::meshRangeKey(const VertexContext vertexContext[caps::MaxStreams], const DrawContext& drawContext) const {
     const auto& stream = vertexContext[0];
     const D3D9CommonBuffer* indices = drawContext.Indexed ? GetCommonBuffer(d3d9State().indices) : nullptr;
@@ -5325,13 +5339,9 @@ namespace dxvk {
     mix(range);
     mix(reinterpret_cast<uintptr_t>(d3d9State().vertexDecl.ptr()));
 
-    const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
     mix(d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash());
     DxsoConstantMask kept;
-    const bool narrowed = WorldSpaceCapture::hashCapturedConstantsOnly() && capturedConstantMask(kept);
-    key = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, key, narrowed ? &kept : nullptr);
-    key = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, key);
-    key = XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, key);
+    key = hashVertexShaderConstants(key, keptConstants(kept));
 
     mix(m_activeDrawCallState.materialData.getHash());
     mix(m_activeDrawCallState.getCategoryFlags().raw());
@@ -5383,15 +5393,17 @@ namespace dxvk {
     if (programmableVS && d3d9State().vertexShader != nullptr) {
       in.vsBytecode = d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash();
       const uint64_t constantsVersion = m_parent->GetRemixVsConstantsVersion();
-      if (constantsVersion != m_frontendVsConstantsVersion || in.vsBytecode != m_frontendVsConstantsShader) {
+      // The kept registers depend on the pixel shader's selectors as well, so they are part of the cache key.
+      DxsoConstantMask kept;
+      const DxsoConstantMask* pKept = keptConstants(kept);
+      const XXH64_hash_t mask = pKept != nullptr ? XXH3_64bits(pKept, sizeof(*pKept)) : 0;
+      if (constantsVersion != m_frontendVsConstantsVersion || in.vsBytecode != m_frontendVsConstantsShader ||
+          mask != m_frontendVsConstantsMask) {
         // The registers this shader can read, as the VertexShader geometry hash component takes them.
-        const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
-        XXH64_hash_t h = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, 0);
-        h = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, h);
-        h = XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, h);
         m_frontendVsConstantsVersion = constantsVersion;
         m_frontendVsConstantsShader = in.vsBytecode;
-        m_frontendVsConstantsHash = h;
+        m_frontendVsConstantsMask = mask;
+        m_frontendVsConstantsHash = hashVertexShaderConstants(0, pKept);
       }
       in.vsConstants = m_frontendVsConstantsHash;
       if (m_parent->m_vsShaderMasks.samplerMask & m_parent->m_activeTextures) {

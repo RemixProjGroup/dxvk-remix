@@ -567,8 +567,14 @@ namespace dxvk {
           uint64_t skinDeferredLate = 0; // ... decomposed with the last frame's camera, as none was set up this frame
           uint64_t verified = 0;         // repeats prepared in full for the self-check (CommitMode::VerifyRepeat)
           uint64_t verifyMismatches = 0; // ... whose full preparation differs from the scene's copy
+          uint64_t skippedCaptures = 0;  // draws whose world-space capture was skipped as unchanged
+          uint64_t skippedDropped[3] = {}; // ... that the scene's copy did not match: SkipMismatch
         } totals;
         uint32_t verifyLogs = 0;         // [D3D9v2] repeatMismatch lines written (first 20)
+        uint32_t skipMismatchLogs = 0;   // [D3D9v2] skipMismatch lines written (first 20)
+
+        // Why a draw with a skipped capture could not keep the scene's copy.
+        enum class SkipMismatch : uint32_t { NoObject, Description, World };
 
         // The capture buffer of a vertex-captured draw (its positions), or null.
         static const DxvkBuffer* captureBufferOf(const DrawCallState& state) {
@@ -1033,6 +1039,9 @@ namespace dxvk {
             return;
           }
           DrawCallState kept = std::move(state);
+          if (kept.worldSpaceCaptureSkipped) {
+            totals.skippedCaptures++;
+          }
 
           // An update that would describe the object as the scene already has it counts as seen, without the snapshot and
           // the rebuild. Camera-dependent captures, 3D-skybox and baked-terrain draws are always described again, since
@@ -1076,6 +1085,21 @@ namespace dxvk {
           // A draw whose capture was skipped has no captured vertices, so only the unchanged path above can take it. The
           // object is dropped for this frame, and the D3D9 side captures every draw again from the next one.
           if (kept.worldSpaceCaptureSkipped) {
+            const auto previous = objects.find(handle);
+            const SkipMismatch reason = previous == objects.end() || previous->second.releasing ||
+                                        previous->second.reprepareEpoch != reprepareEpoch ? SkipMismatch::NoObject
+                                      : previous->second.described != described ? SkipMismatch::Description
+                                      : SkipMismatch::World;
+            totals.skippedDropped[uint32_t(reason)]++;
+            if (D3D9V2Options::log() && skipMismatchLogs < 20) {
+              ++skipMismatchLogs;
+              static constexpr const char* kReasons[] = { "no scene copy", "description", "world matrix" };
+              Logger::warn(str::format("[D3D9v2] skipMismatch: a draw whose capture was skipped as unchanged differs from the "
+                                       "scene's copy in its ", kReasons[uint32_t(reason)], " and is dropped for this frame "
+                                       "(handle 0x", std::hex, handle, ", geometry hash 0x",
+                                       kept.getGeometryData().getHashForRule<rules::FullGeometryHash>(), std::dec,
+                                       "). First 20 are logged."));
+            }
             skippedCaptureMismatches.fetch_add(1, std::memory_order_relaxed);
             eraseObject(scene, handle);
             return;
@@ -1564,6 +1588,10 @@ namespace dxvk {
               " lightsCreated=", totals.lightsCreated, " updated=", totals.updated,
               " unchangedUpdates=", totals.unchangedUpdates, " recreations=", totals.recreations,
               " verified=", totals.verified, " verifyMismatches=", totals.verifyMismatches,
+              " skippedCaptures=", totals.skippedCaptures, " (dropped: no copy ",
+              totals.skippedDropped[uint32_t(SkipMismatch::NoObject)], " description ",
+              totals.skippedDropped[uint32_t(SkipMismatch::Description)], " world ",
+              totals.skippedDropped[uint32_t(SkipMismatch::World)], ")",
               " hiddenUnseen=", totals.hiddenUnseen, " historyResets=", totals.historyResets, " (jumps ", totals.historyJumps, ") refitMotionMax=", totals.refitMotionMax,
               " topologyRebuilds=", totals.topologyRebuilds,
               " mergedPasses=", totals.mergedPasses,

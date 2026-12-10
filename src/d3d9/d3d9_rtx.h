@@ -907,6 +907,14 @@ namespace dxvk {
     // The float constants that can reach the outputs the bound vertex shader's capture keeps.
     // Returns false when the shader could not be analysed, and every constant then counts.
     bool capturedConstantMask(DxsoConstantMask& mask) const;
+    // The registers a world-space captured draw's constant hashes take under hashCapturedConstantsOnly, written to storage.
+    // Returns null when every register counts.
+    const DxsoConstantMask* keptConstants(DxsoConstantMask& storage) const;
+    // Hashes the bound vertex shader's float, integer and boolean constants. The capture change test, the geometry hash
+    // and the frontend identity all use it with the same pKept, since a skipped capture is kept only when the geometry
+    // hash agrees (see "Constants that reach the captured outputs" in
+    // WorldSpaceShaderCapture.md).
+    XXH64_hash_t hashVertexShaderConstants(XXH64_hash_t seed, const DxsoConstantMask* pKept) const;
 
     // The last camera read from vertex shader constants, for draws whose shader has no camera constant.
     bool m_worldSpaceHasCamera = false;
@@ -1106,6 +1114,7 @@ namespace dxvk {
     uint64_t m_frontendVsConstantsVersion = 0;
     XXH64_hash_t m_frontendVsConstantsShader = 0;
     XXH64_hash_t m_frontendVsConstantsHash = 0;
+    XXH64_hash_t m_frontendVsConstantsMask = 0;
 #endif
     // The first vertex of the last preparation's vertex range (the base vertex plus the lowest index), which
     // describeContent hashes from.

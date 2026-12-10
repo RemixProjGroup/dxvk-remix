@@ -84,7 +84,7 @@ With `rtx.worldSpaceCapture.hashCapturedConstantsOnly`, the vertex shader is rea
 - Literal constants from `def` do not count, since the game cannot change them.
 - Shader model 1, subroutine calls and relative output writes are not analysed, and every float constant counts for those shaders.
 
-Integer and bool constants are always hashed. The frontend's own change test (the geometry identity before capture) still sees every constant, so this setting changes only whether a capture is replayed.
+Integer and bool constants are always hashed. The same registers count in the draw's geometry hash and in the frontend's draw identity. A skipped capture has no vertices of its own, so the frontend keeps the scene's copy only when the draw's description, which holds the geometry hash, still matches. If the geometry hash saw a register the change test leaves out, every change of that register would drop the object for a frame, and the next frame would capture every draw again, so the object would blink. A skipped draw that still does not match is dropped for one frame. `rtx.d3d9v2.log` counts these drops per reason (`skippedCaptures`), and logs the first 20 as `skipMismatch`.
 
 ### Shader material state
 
