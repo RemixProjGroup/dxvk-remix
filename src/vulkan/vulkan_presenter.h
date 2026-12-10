@@ -22,6 +22,7 @@
 #pragma once
 
 #include <atomic>
+#include <utility>
 #include <cstdint>
 #include <mutex>
 #include <vector>
@@ -118,6 +119,16 @@ namespace dxvk::vk {
     VkSemaphore present;
   };
 
+  // NV-DXVK start: presenter switches hand the window over
+  /**
+   * \brief A window's surface and swap chain, passed from one presenter to the next
+   */
+  struct PresenterHandoff {
+    VkSurfaceKHR   surface   = VK_NULL_HANDLE;
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+  };
+  // NV-DXVK end
+
   /**
    * \brief Vulkan presenter
    * 
@@ -129,32 +140,41 @@ namespace dxvk::vk {
 
   public:
 
+    // NV-DXVK start: presenter switches hand the window over
+    /**
+     * \brief Creates a presenter
+     *
+     * With a handoff from the presenter this one replaces, the window's surface is
+     * reused and the old swap chain is passed as \c oldSwapchain, so the window is
+     * never without a swap chain that owns it. The presenter owns the handoff from
+     * here on, also when the constructor throws.
+     */
     Presenter(
             HWND            window,
       const Rc<InstanceFn>& vki,
       const Rc<DeviceFn>&   vkd,
             PresenterDevice device,
-      const PresenterDesc&  desc);
+      const PresenterDesc&  desc,
+            PresenterHandoff handoff = { });
+    // NV-DXVK end
 
     // NV-DXVK start: DLFG integration
     virtual
       // NV-DXVK end
     ~Presenter();
 
-    // NV-DXVK start: FSR FG support - surface handover across presenter switches
+    // NV-DXVK start: presenter switches hand the window over
     /**
-     * \brief Releases ownership of the surface
+     * \brief Gives up the window's surface and swap chain
      *
-     * Returns the surface handle and sets internal handle to
-     * VK_NULL_HANDLE so the destructor won't destroy it.
-     * Caller is responsible for the surface lifetime.
-     * \returns The VkSurfaceKHR handle (caller takes ownership)
+     * Used when another presenter replaces this one on the same window. Destroying
+     * the swap chain and creating the next one right away can fail with
+     * VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, because the window can stay in use for a
+     * while after its swap chain is destroyed. The next presenter retires the
+     * swap chain instead. The caller must have idled the presenter.
+     * \returns The surface and swap chain. The caller takes ownership.
      */
-    VkSurfaceKHR releaseSurface() {
-      VkSurfaceKHR surface = m_surface;
-      m_surface = VK_NULL_HANDLE;
-      return surface;
-    }
+    virtual PresenterHandoff releaseWindow();
     // NV-DXVK end
 
     /**
@@ -348,17 +368,29 @@ namespace dxvk::vk {
     /**
      * \brief Protected constructor for derived classes
      *
-     * Creates a presenter using an existing surface, allowing
-     * derived classes to take ownership of another presenter's
-     * surface without recreating it. This avoids VK_ERROR_NATIVE_WINDOW_IN_USE_KHR
-     * when switching presenter types at runtime.
+     * Takes over the window from the presenter this one replaces (see
+     * releaseWindow) or creates a surface, but creates no swap chain:
+     * the derived class calls recreateSwapChain, since the FFX swap chain
+     * proxy needs to be created right after it.
      */
     Presenter(
             HWND            window,
       const Rc<InstanceFn>& vki,
       const Rc<DeviceFn>&   vkd,
             PresenterDevice device,
-            VkSurfaceKHR    existingSurface);
+            PresenterHandoff handoff);
+
+    /**
+     * \brief Takes over a handoff, or creates a surface without one
+     *
+     * The old swap chain is kept for the next recreateSwapChain call.
+     */
+    VkResult adoptWindow(PresenterHandoff handoff);
+
+    /**
+     * \brief Destroys a handed-over swap chain that was never retired
+     */
+    void destroyOldSwapchain();
     // NV-DXVK end
 
     Rc<InstanceFn>    m_vki;
@@ -370,6 +402,10 @@ namespace dxvk::vk {
     HWND              m_window      = nullptr;
     VkSurfaceKHR      m_surface     = VK_NULL_HANDLE;
     VkSwapchainKHR    m_swapchain   = VK_NULL_HANDLE;
+    // NV-DXVK start: presenter switches hand the window over
+    // The previous presenter's swap chain, passed as oldSwapchain by the next recreateSwapChain.
+    VkSwapchainKHR    m_oldSwapchain = VK_NULL_HANDLE;
+    // NV-DXVK end
 
     std::vector<PresenterImage> m_images;
 

@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-10
+
+### Fix: turning on frame generation no longer loses the game's picture
+Switching between the normal, DLSS frame generation and FSR frame generation presenters destroyed the window's swap chain and created the next one right away. The window can stay in use for a while after its swap chain is destroyed, so the driver refused the new swap chain with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` and no frame was shown again (seen with FSR frame generation in a D3D11 game on an RTX 5070 Ti, Windows 11). Presenter switches now hand the window's surface and swap chain to the next presenter, which passes the old swap chain as `oldSwapchain`, so the window always has a swap chain that owns it. A swap chain refused with that error is retried for up to 0.5 s. A presenter whose constructor fails no longer leaves its surface behind.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-framegen-window-in-use`.
+
 ## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive

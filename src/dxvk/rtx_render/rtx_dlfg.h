@@ -149,9 +149,16 @@ namespace dxvk {
                       const Rc<vk::InstanceFn>& vki,
                       const Rc<vk::DeviceFn>& vkd,
                       vk::PresenterDevice presenterDevice,
-                      const vk::PresenterDesc& desc);
+                      const vk::PresenterDesc& desc,
+                      // NV-DXVK start: presenter switches hand the window over
+                      vk::PresenterHandoff handoff = { });
+                      // NV-DXVK end
 
     ~DxvkDLFGPresenter();
+
+    // NV-DXVK start: presenter switches hand the window over
+    vk::PresenterHandoff releaseWindow() override;
+    // NV-DXVK end
 
     vk::PresenterImage getImage(uint32_t index) const override;
 

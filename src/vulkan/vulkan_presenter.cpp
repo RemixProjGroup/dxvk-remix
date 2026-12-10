@@ -37,7 +37,8 @@ namespace dxvk::vk {
     const Rc<InstanceFn>& vki,
     const Rc<DeviceFn>&   vkd,
           PresenterDevice device,
-    const PresenterDesc&  desc)
+    const PresenterDesc&  desc,
+          PresenterHandoff handoff)
   : m_vki(vki), m_vkd(vkd), m_device(device), m_window(window) {
     // As of Wine 5.9, winevulkan provides this extension, but does
     // not filter the pNext chain for VkSwapchainCreateInfoKHR properly
@@ -47,16 +48,30 @@ namespace dxvk::vk {
       m_device.features.fullScreenExclusive = false;
     }
 
-    if (createSurface() != VK_SUCCESS)
+    // NV-DXVK start: presenter switches hand the window over
+    // A constructor that throws runs no destructor, and a surface or swap chain left behind would keep the
+    // window in use for every later presenter.
+    if (adoptWindow(handoff) != VK_SUCCESS) {
+      destroyOldSwapchain();
+      destroySurface();
       throw DxvkError("Failed to create surface");
+    }
 
-    if (recreateSwapChain(desc) != VK_SUCCESS)
+    if (recreateSwapChain(desc) != VK_SUCCESS) {
+      destroySwapchain();
+      destroyOldSwapchain();
+      destroySurface();
       throw DxvkError("Failed to create swap chain");
+    }
+    // NV-DXVK end
   }
 
   
   Presenter::~Presenter() {
     destroySwapchain();
+    // NV-DXVK start: presenter switches hand the window over
+    destroyOldSwapchain();
+    // NV-DXVK end
     destroySurface();
   }
 
@@ -66,8 +81,9 @@ namespace dxvk::vk {
     const Rc<InstanceFn>& vki,
     const Rc<DeviceFn>&   vkd,
           PresenterDevice device,
-          VkSurfaceKHR    existingSurface)
-  : m_vki(vki), m_vkd(vkd), m_device(device), m_window(window), m_surface(existingSurface) {
+          PresenterHandoff handoff)
+  : m_vki(vki), m_vkd(vkd), m_device(device), m_window(window),
+    m_surface(handoff.surface), m_oldSwapchain(handoff.swapchain) {
     // As of Wine 5.9, winevulkan provides this extension, but does
     // not filter the pNext chain for VkSwapchainCreateInfoKHR properly
     // before passing it to the Linux side, which breaks RenderDoc.
@@ -75,8 +91,82 @@ namespace dxvk::vk {
       Logger::warn("winevulkan detected, disabling exclusive fullscreen support");
       m_device.features.fullScreenExclusive = false;
     }
-    // Note: derived class is responsible for calling recreateSwapChain
-    // since the FFX swapchain proxy needs to be created first
+    // Note: derived class is responsible for calling adoptWindow and recreateSwapChain,
+    // since the FFX swapchain proxy needs to be created first. The handles are members
+    // already, so the destructor releases them if the derived constructor throws.
+  }
+
+
+  VkResult Presenter::adoptWindow(PresenterHandoff handoff) {
+    if (handoff.surface != VK_NULL_HANDLE)
+      m_surface = handoff.surface;
+    if (handoff.swapchain != VK_NULL_HANDLE)
+      m_oldSwapchain = handoff.swapchain;
+
+    if (m_surface == VK_NULL_HANDLE) {
+      // A swap chain belongs to its surface, so without one it cannot be retired.
+      destroyOldSwapchain();
+      return createSurface();
+    }
+
+    // The new presenter can present on another queue family than the old one.
+    VkBool32 supportStatus = VK_FALSE;
+    VkResult status = m_vki->vkGetPhysicalDeviceSurfaceSupportKHR(
+      m_device.adapter, m_device.queueFamily, m_surface, &supportStatus);
+
+    if (status != VK_SUCCESS || !supportStatus) {
+      Logger::warn(str::format("Presenter: queue family ", m_device.queueFamily,
+        " cannot present to the handed-over surface, creating a new one"));
+      destroyOldSwapchain();
+      destroySurface();
+      return createSurface();
+    }
+
+    return VK_SUCCESS;
+  }
+
+
+  PresenterHandoff Presenter::releaseWindow() {
+    std::lock_guard<dxvk::mutex> presentWaitLock(m_presentWaitMutex);
+    m_nextPresentId = 0;
+    m_lastAttachedPresentId = 0;
+    m_lastPresentId.store(0, std::memory_order_release);
+    m_swapchainGeneration.fetch_add(1, std::memory_order_acq_rel);
+
+    PresenterHandoff handoff;
+
+    if (m_swapchain) {
+      // The views and semaphores belong to this presenter. Only the swap chain itself is handed over.
+      releaseFullscreenExclusive();
+
+      for (const auto& img : m_images)
+        m_vkd->vkDestroyImageView(m_vkd->device(), img.view, nullptr);
+
+      destroySemaphores();
+      m_images.clear();
+
+      handoff.swapchain = m_swapchain;
+      m_swapchain = VK_NULL_HANDLE;
+      m_imageIndex = 0;
+      m_acquireStatus = VK_NOT_READY;
+
+      // Only one swap chain can be retired per create, and the current one is the one that owns the window.
+      destroyOldSwapchain();
+    } else {
+      // This presenter never replaced the swap chain it was handed, for example because its own create failed.
+      handoff.swapchain = std::exchange(m_oldSwapchain, VK_NULL_HANDLE);
+    }
+
+    handoff.surface = std::exchange(m_surface, VK_NULL_HANDLE);
+    return handoff;
+  }
+
+
+  void Presenter::destroyOldSwapchain() {
+    if (m_oldSwapchain != VK_NULL_HANDLE) {
+      m_vkd->vkDestroySwapchainKHR(m_vkd->device(), m_oldSwapchain, nullptr);
+      m_oldSwapchain = VK_NULL_HANDLE;
+    }
   }
   // NV-DXVK end
 
@@ -275,6 +365,10 @@ namespace dxvk::vk {
         m_device.adapter, m_surface, &caps)) != VK_SUCCESS) {
       if (status == VK_ERROR_SURFACE_LOST_KHR) {
         // Recreate the surface and try again.
+        // NV-DXVK start: presenter switches hand the window over
+        // A swap chain must be destroyed before its surface.
+        destroyOldSwapchain();
+        // NV-DXVK end
         if (m_surface)
           destroySurface();
         if ((status = createSurface()) != VK_SUCCESS) {
@@ -311,6 +405,10 @@ namespace dxvk::vk {
     // NV-DXVK end
 
     if (!m_info.imageExtent.width || !m_info.imageExtent.height) {
+      // NV-DXVK start: presenter switches hand the window over
+      // No swap chain replaces the handed-over one, which shows nothing while the window has no client area.
+      destroyOldSwapchain();
+      // NV-DXVK end
       m_info.imageCount = 0;
       m_info.format     = { VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
       return VK_SUCCESS;
@@ -353,7 +451,10 @@ namespace dxvk::vk {
     swapInfo.compositeAlpha         = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     swapInfo.presentMode            = m_info.presentMode;
     swapInfo.clipped                = VK_TRUE;
-    swapInfo.oldSwapchain           = m_swapchain;
+    // NV-DXVK start: presenter switches hand the window over
+    // The swap chain of the presenter this one replaced, if any. The presenter's own swap chain was destroyed above.
+    swapInfo.oldSwapchain           = m_oldSwapchain;
+    // NV-DXVK end
 
     if (m_device.features.fullScreenExclusive)
       swapInfo.pNext = &fullScreenInfo;
@@ -370,31 +471,52 @@ namespace dxvk::vk {
     sentry::setContext("actual_swap_chain", actualSwapChainText);
     // NV-DXVK end
 
-    if ((status = m_vkd->vkCreateSwapchainKHR(m_vkd->device(), &swapInfo, nullptr, &m_swapchain)) != VK_SUCCESS) {
+    // NV-DXVK start: presenter switches hand the window over
+    // oldSwapchain is retired by the call even when the call fails, so it is passed once and destroyed after it.
+    // A failed create can leave the handle set, and the presenter would then use a swap chain without images.
+    auto createSwapchain = [&]() {
+      VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+      const VkResult result = m_vkd->vkCreateSwapchainKHR(m_vkd->device(), &swapInfo, nullptr, &swapchain);
+      m_swapchain = result == VK_SUCCESS ? swapchain : VK_NULL_HANDLE;
+      if (swapInfo.oldSwapchain != VK_NULL_HANDLE) {
+        destroyOldSwapchain();
+        swapInfo.oldSwapchain = VK_NULL_HANDLE;
+      }
+      return result;
+    };
 
-      const auto errString(str::format("Presenter: vkCreateSwapchainKHR failed, error code: ", status));
+    if ((status = createSwapchain()) != VK_SUCCESS) {
+
+      Logger::warn(str::format("Presenter: vkCreateSwapchainKHR failed, error code: ", status));
 
       if (swapInfo.pNext) {
-        Logger::warn(errString);
         Logger::info("Presenter: retrying to create swap chain without Exclusive FS");
 
         m_info.appOwnedFSE = false;
         swapInfo.pNext = nullptr;
 
-        if ((status = m_vkd->vkCreateSwapchainKHR(m_vkd->device(), &swapInfo, nullptr, &m_swapchain)) != VK_SUCCESS) {
-          Logger::err(str::format("Presenter: vkCreateSwapchainKHR failed again, error code: ", status, ". Giving up."));
-
-          // A failed create can leave the handle set, and the presenter would then use a swap chain without images.
-          m_swapchain = VK_NULL_HANDLE;
-          return status;
-        }
+        status = createSwapchain();
       }
-      else {
-        Logger::err(errString);
-        m_swapchain = VK_NULL_HANDLE;
+
+      // A window stays in use for a short while after its swap chain is destroyed, for example while the
+      // display still shows its last image, so a swap chain created right away can be refused.
+      constexpr uint32_t kWindowInUseRetries = 10;
+      constexpr uint32_t kWindowInUseRetryMs = 50;
+      for (uint32_t retry = 1; status == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR && retry <= kWindowInUseRetries; retry++) {
+        Logger::warn(str::format("Presenter: the window is still in use by an earlier swap chain, retry ", retry,
+          " of ", kWindowInUseRetries, " in ", kWindowInUseRetryMs, " ms"));
+        Sleep(kWindowInUseRetryMs);
+        status = createSwapchain();
+      }
+
+      if (status != VK_SUCCESS) {
+        Logger::err(str::format("Presenter: vkCreateSwapchainKHR failed, error code: ", status, ". Giving up."));
         return status;
       }
+
+      Logger::info("Presenter: the swap chain was created on a later attempt");
     }
+    // NV-DXVK end
 
     // NV-DXVK start: App Controlled FSE
     acquireFullscreenExclusive();
@@ -736,8 +858,13 @@ namespace dxvk::vk {
     VkResult status = m_vki->vkCreateWin32SurfaceKHR(
       m_vki->instance(), &info, nullptr, &m_surface);
     
-    if (status != VK_SUCCESS)
+    // NV-DXVK start: presenter switches hand the window over
+    // The constructor destroys the surface when this fails, so no stale handle may be left behind.
+    if (status != VK_SUCCESS) {
+      m_surface = VK_NULL_HANDLE;
       return status;
+    }
+    // NV-DXVK end
     
     VkBool32 supportStatus = VK_FALSE;
 
@@ -747,6 +874,9 @@ namespace dxvk::vk {
     
     if (!supportStatus) {
       m_vki->vkDestroySurfaceKHR(m_vki->instance(), m_surface, nullptr);
+      // NV-DXVK start: presenter switches hand the window over
+      m_surface = VK_NULL_HANDLE;
+      // NV-DXVK end
       return VK_ERROR_OUT_OF_HOST_MEMORY; // just abuse this
     }
 
@@ -776,6 +906,10 @@ namespace dxvk::vk {
 
   void Presenter::destroySurface() {
     m_vki->vkDestroySurfaceKHR(m_vki->instance(), m_surface, nullptr);
+    // NV-DXVK start: presenter switches hand the window over
+    // The constructor and the destructor can both get here when the constructor fails.
+    m_surface = VK_NULL_HANDLE;
+    // NV-DXVK end
   }
 
   // NV-DXVK start: App Controlled FSE
