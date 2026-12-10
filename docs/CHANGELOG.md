@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: Remix Logic token values such as "true" or "hello" read as numbers
+A graph property of a flexible type (Any) set from a USD token took the token for a number when it contained a period or the letter e, so "true", "false" and words such as "hello" became Float. The node then failed to match its String or Bool variant, and the value failed to parse, which also stopped debug builds on an assert. A token is a Float now only when all of it parses as a number. The `test_graph_usd_parser` unit test found it in the Windows CI build.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
 ### Fix: Remix Logic option writes lost their own strength at random
 An option layer's flag for a pending blend strength change was never initialized, so in some builds (seen in MSVC builds) a layer could start with it set and reset every value's own blend strength and threshold to the layer's on the next update. Option write components of Remix Logic store their strength per value, so their writes could blend at the wrong strength. The flag now starts cleared. The `test_option_write_components` unit test found it in the Windows CI build.
 - Options: none.
