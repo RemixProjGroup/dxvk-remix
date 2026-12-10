@@ -3369,6 +3369,8 @@
       
         
       
+        
+      
     
     
     
@@ -3485,6 +3487,34 @@
     
   
     Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-gpu-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU CI runner
   
 
     
@@ -4191,6 +4221,17 @@
   
     <nav class="md-nav" aria-label="2026-12-10">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ci-pull-request-checks-unit-tests-and-shader-compile-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI: pull request checks, unit tests and shader compile time
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#docs-precision-in-large-worlds" class="md-nav__link">
@@ -10124,6 +10165,17 @@
   
     <nav class="md-nav" aria-label="2026-12-10">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ci-pull-request-checks-unit-tests-and-shader-compile-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI: pull request checks, unit tests and shader compile time
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#docs-precision-in-large-worlds" class="md-nav__link">
@@ -16061,6 +16113,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-10">2026-12-10<a class="headerlink" href="#2026-12-10" title="Permanent link">&para;</a></h2>
+<h3 id="ci-pull-request-checks-unit-tests-and-shader-compile-time">CI: pull request checks, unit tests and shader compile time<a class="headerlink" href="#ci-pull-request-checks-unit-tests-and-shader-compile-time" title="Permanent link">&para;</a></h3>
+<p>Pull requests into <code>dev</code> now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (<code>RtxOptions.md</code>, the Remix Logic catalogue, <code>RemixApiSurface.md</code>) must match the source, a Remix API header change needs a <code>RemixApiChangelog.md</code> entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or <code>@nvidia.com</code> ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the <code>run-gpu-checks</code> label. A change to <code>src/</code> or to an option without a <code>docs/CHANGELOG.md</code> entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
+- Options: none.
+- Commits: the commits of branch <code>ci/20261210-pr-checks</code>.
+- Docs: <a href="../CONTRIBUTING/#pull-request-checks">CONTRIBUTING.md, Pull request checks</a>, <a href="../ci-gpu-runner/">ci-gpu-runner.md</a></p>
 <h3 id="docs-precision-in-large-worlds">Docs: precision in large worlds<a class="headerlink" href="#docs-precision-in-large-worlds" title="Permanent link">&para;</a></h3>
 <p>A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

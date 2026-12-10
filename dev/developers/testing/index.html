@@ -3511,6 +3511,8 @@
       
         
       
+        
+      
     
     
     
@@ -3630,6 +3632,34 @@
     
   
     Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../docs/ci-gpu-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU CI runner
   
 
     
@@ -4549,8 +4579,18 @@ gains spills or disappears. <code>--spirv-only</code> needs no GPU, and <code>--
 <tbody>
 <tr>
 <td style="text-align: left;"><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.github/workflows/build.yml"><code>build.yml</code></a></td>
-<td style="text-align: left;">Pushes and pull requests to <code>main</code> and <code>release/**</code>, published releases, by hand</td>
-<td style="text-align: left;">Builds the runtime in three flavors with D3D11 and DXGI, builds the bridge, and uploads the packages.</td>
+<td style="text-align: left;">Pushes and pull requests to <code>dev</code>, <code>main</code> and <code>release/**</code>, published releases, by hand</td>
+<td style="text-align: left;">Builds the runtime in three flavors with D3D11 and DXGI, runs the unit tests of each, builds the bridge, and uploads the packages. For pull requests, it also measures the compile time of the changed shaders on Mesa lavapipe.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.github/workflows/shader-compile-gpu.yml"><code>shader-compile-gpu.yml</code></a></td>
+<td style="text-align: left;">The <code>run-gpu-checks</code> label on a pull request, by hand</td>
+<td style="text-align: left;">Measures the compile time of every shader on an NVIDIA GPU, on a self-hosted runner (<a href="../../docs/ci-gpu-runner/">setup</a>).</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.github/workflows/pr-checks.yml"><code>pr-checks.yml</code></a></td>
+<td style="text-align: left;">Pull requests to <code>dev</code>, <code>main</code> and <code>release/**</code>, pushes to <code>dev</code> and <code>main</code>, by hand</td>
+<td style="text-align: left;">Checks that the generated docs are current, the changelogs are updated, line endings are kept, and commits carry no AI attribution and use GitHub noreply emails.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.github/workflows/pages.yml"><code>pages.yml</code></a></td>
@@ -4559,7 +4599,8 @@ gains spills or disappears. <code>--spirv-only</code> needs no GPU, and <code>--
 </tr>
 </tbody>
 </table>
-<p>CI runs no unit tests, conformance cases or game runs. Run them yourself before a change goes to <code>dev</code>.</p>
+<p><a href="../../docs/CONTRIBUTING/#pull-request-checks">Pull request checks</a> says what each check does and how to fix a failure.
+CI runs no conformance cases or game runs. Run them yourself before a change goes to <code>dev</code>.</p>
 
 
 

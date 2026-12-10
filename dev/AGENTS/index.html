@@ -3378,6 +3378,8 @@
       
         
       
+        
+      
     
     
     
@@ -3876,6 +3878,34 @@
     
   
     Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../docs/ci-gpu-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU CI runner
   
 
     
@@ -5243,9 +5273,11 @@
 </ul>
 <p>Auto-generated documents (do not hand-edit):</p>
 <ul>
-<li><a href="../RtxOptions/"><code>RtxOptions.md</code></a> is generated from the <code>RTX_OPTION</code> declarations in <code>src/</code> and the NUMOS settings table by <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/scripts/gen_rtx_options_md.py"><code>scripts/gen_rtx_options_md.py</code></a>, without running the game. It needs the submodules and the packman <code>external/</code> folder (for the NRD enums). Re-run it after adding or changing any <code>RTX_OPTION</code> and commit the result. <code>--check</code> fails when the file is out of date.</li>
+<li><a href="../RtxOptions/"><code>RtxOptions.md</code></a> is generated from the <code>RTX_OPTION</code> declarations in <code>src/</code> and the NUMOS settings table by <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/scripts/gen_rtx_options_md.py"><code>scripts/gen_rtx_options_md.py</code></a>, without running the game. It needs the <code>include/vulkan</code>, <code>nrc</code>, <code>nrd</code> and <code>numos</code> submodules, not a build. Re-run it after adding or changing any <code>RTX_OPTION</code> and commit the result. <code>--check</code> fails when the file is out of date.</li>
 <li><a href="../RemixApiSurface/"><code>RemixApiSurface.md</code></a> is generated from <code>remix_c.h</code> by <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/scripts-common/generate_remix_api_md.py"><code>scripts-common/generate_remix_api_md.py</code></a>. Regenerate it with <code>scripts/regen-docs.ps1</code> from the repo root.</li>
+<li><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/src/ogn/remix-logic-catalogue.json"><code>src/ogn/remix-logic-catalogue.json</code></a>, the Remix Logic catalogue, is generated from the same option parse and the <code>.ogn</code> files by <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/scripts/gen_logic_catalogue.py"><code>scripts/gen_logic_catalogue.py</code></a>. Re-run it whenever you re-run <code>gen_rtx_options_md.py</code>.</li>
 </ul>
+<p>The pull request checks fail when any of these three is out of date (see <a href="../docs/CONTRIBUTING/#pull-request-checks"><code>docs/CONTRIBUTING.md</code></a>).</p>
 <h2 id="key-directories">Key Directories<a class="headerlink" href="#key-directories" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

@@ -3378,6 +3378,8 @@
       
         
       
+        
+      
     
     
     
@@ -3598,6 +3600,100 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pull-request-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pull request checks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Pull request checks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#build-and-unit-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and unit tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shader-compile-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shader compile time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#generated-docs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generated docs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changelog
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remix-api-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remix API changelog
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#line-endings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Line endings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#commit-messages-and-emails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commit messages and emails
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#bug-reports" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3671,6 +3767,34 @@
     
   
     Branch names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-gpu-runner/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    GPU CI runner
   
 
     
@@ -4465,6 +4589,100 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#pull-request-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pull request checks
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Pull request checks">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#build-and-unit-tests" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and unit tests
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#shader-compile-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shader compile time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#generated-docs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Generated docs
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changelog
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remix-api-changelog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remix API changelog
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#line-endings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Line endings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#commit-messages-and-emails" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Commit messages and emails
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#bug-reports" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4596,6 +4814,84 @@
 <li>Add a <a href="../CHANGELOG/"><code>CHANGELOG.md</code></a> entry in the same commit for every major change (see <code>AGENTS.md</code>, Changelog).</li>
 <li>Build clean before you merge: exit code 0 and zero compile errors.</li>
 </ul>
+<h2 id="pull-request-checks">Pull request checks<a class="headerlink" href="#pull-request-checks" title="Permanent link">&para;</a></h2>
+<p>Every pull request into <code>dev</code>, <code>main</code> or a <code>release/</code> branch runs these checks in GitHub Actions. Each one writes its result to the run's summary page, and failures point at the file or commit. Every check except the build runs locally too, from the repository root, with Python 3 and no extra packages. For the scripts in <code>scripts/ci/</code>, pass the branch you will merge into as <code>--base</code> (default <code>origin/dev</code>); they compare against the merge base.</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Workflow, job</th>
+<th>Fails or warns</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Build and unit tests</td>
+<td><code>build.yml</code>, <code>build-windows</code></td>
+<td>Fails</td>
+</tr>
+<tr>
+<td>Shader compile time (lavapipe)</td>
+<td><code>build.yml</code>, <code>shader-compile-time</code></td>
+<td>Fails</td>
+</tr>
+<tr>
+<td>Generated docs</td>
+<td><code>pr-checks.yml</code>, <code>generated-docs</code></td>
+<td>Fails</td>
+</tr>
+<tr>
+<td>Changelog</td>
+<td><code>pr-checks.yml</code>, <code>changelog</code></td>
+<td>Warns</td>
+</tr>
+<tr>
+<td>Remix API changelog</td>
+<td><code>pr-checks.yml</code>, <code>changelog</code></td>
+<td>Fails</td>
+</tr>
+<tr>
+<td>Line endings</td>
+<td><code>pr-checks.yml</code>, <code>hygiene</code></td>
+<td>Fails</td>
+</tr>
+<tr>
+<td>Commit messages and emails</td>
+<td><code>pr-checks.yml</code>, <code>hygiene</code></td>
+<td>Fails</td>
+</tr>
+</tbody>
+</table>
+<h3 id="build-and-unit-tests">Build and unit tests<a class="headerlink" href="#build-and-unit-tests" title="Permanent link">&para;</a></h3>
+<p>The Windows job builds the debug, debugoptimized and release flavours and then runs the unit tests (<code>tests/rtx/unit/</code>) of each with <code>meson test</code>. A failing test prints its output in the job log, and the full <code>testlog.txt</code> is in the <code>build-logs-*</code> artifact. To reproduce it, run the test locally as the <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.agents/skills/run-unit-tests/SKILL.md"><code>run-unit-tests</code> skill</a> describes.</p>
+<h3 id="shader-compile-time">Shader compile time<a class="headerlink" href="#shader-compile-time" title="Permanent link">&para;</a></h3>
+<p>After the build, a Linux job takes the <code>.spv</code> files of the release build and those of the newest <code>dev</code> build the pull request is based on, and measures the cold pipeline compile time of every compute and ray tracing shader that changed with <code>scripts/measure_shader_compile.py</code> on Mesa lavapipe, a Vulkan driver that runs on the CPU. The table is on the run's summary page. The job fails when a pipeline fails to compile or goes over a budget: a pipeline more than 20 % or 2 s slower than the base, whichever is larger, or the total over the measured pipelines more than 10 % slower. The 30 s limit for one pipeline applies to the GPU run only. The budgets and how to bring a shader's compile time down are in the <code>shader-compile-time</code> skill (<code>.agents/skills/shader-compile-time/SKILL.md</code>). Lavapipe is much slower than a GPU driver and only catches large regressions.</p>
+<p>Maintainers can also measure every shader on an NVIDIA GPU: apply the <code>run-gpu-checks</code> label to the pull request, or start the Shader compile time (GPU) workflow by hand. That runs on a self-hosted runner, set up as <a href="../ci-gpu-runner/"><code>ci-gpu-runner.md</code></a> describes.</p>
+<h3 id="generated-docs">Generated docs<a class="headerlink" href="#generated-docs" title="Permanent link">&para;</a></h3>
+<p><code>RtxOptions.md</code>, the Remix Logic catalogue (<code>src/ogn/remix-logic-catalogue.json</code>) and <code>RemixApiSurface.md</code> are generated from the source and must match it. The job fails when regenerating any of them gives a different file. To fix it, regenerate and commit the result:</p>
+<div class="highlight"><pre><span></span><code>python scripts/gen_rtx_options_md.py
+python scripts/gen_logic_catalogue.py
+python scripts-common/generate_remix_api_md.py
+</code></pre></div>
+<p>The first two need the <code>include/vulkan</code>, <code>nrc</code>, <code>nrd</code> and <code>numos</code> submodules (<code>git submodule update --init include/vulkan submodules/nrc submodules/nrd submodules/numos</code>), not a build. <code>--check</code> on either script tells you whether its file is current without writing it. The catalogue check also fails when an option's entry in the catalogue's tables does not match the source; the error names the option.</p>
+<h3 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h3>
+<p>The job warns, without failing, when the pull request changes <code>src/</code> or an option in <code>RtxOptions.md</code> (adds or removes one, or changes a default) and does not touch <code>docs/CHANGELOG.md</code>. The summary lists the option changes it found. If the change is major (see <code>AGENTS.md</code>, Changelog), add the entry. A refactor or an internal fix needs none, and the warning can be ignored.</p>
+<p>Locally: <code>python scripts/ci/check_changelog.py --base origin/dev</code>.</p>
+<h3 id="remix-api-changelog">Remix API changelog<a class="headerlink" href="#remix-api-changelog" title="Permanent link">&para;</a></h3>
+<p>The job fails when <code>public/include/remix/remix_c.h</code> or <code>public/include/remix/remix.h</code> changes and <code>documentation/RemixApiChangelog.md</code> does not. Add a dated entry there, and update <code>docs/RemixApi.md</code> when the change needs it (see <code>AGENTS.md</code>, API Documentation). A header change that does not change the API, such as a comment fix, still gets a <code>Fixed</code> or <code>Changed</code> line.</p>
+<h3 id="line-endings">Line endings<a class="headerlink" href="#line-endings" title="Permanent link">&para;</a></h3>
+<p>The job fails when a changed file's committed line endings differ from the base branch's: a CRLF file must stay CRLF and an LF file must stay LF. Mixed line endings in a file that was consistent also fail. New files, binary files and files that are already mixed on the base branch are not checked. The usual cause is an editor or a tool such as <code>sed -i</code> that rewrites every line ending. To fix it, convert the file back and commit:</p>
+<div class="highlight"><pre><span></span><code>python -c "import sys; p=sys.argv[1]; d=open(p,'rb').read().replace(b'\r\n',b'\n'); open(p,'wb').write(d.replace(b'\n',b'\r\n'))" &lt;file&gt;
+</code></pre></div>
+<p>That makes the file CRLF. For an LF file, drop the second <code>replace</code>. Locally: <code>python scripts/ci/check_line_endings.py --base origin/dev</code>.</p>
+<h3 id="commit-messages-and-emails">Commit messages and emails<a class="headerlink" href="#commit-messages-and-emails" title="Permanent link">&para;</a></h3>
+<p>The job fails when a commit in the pull request has:</p>
+<ul>
+<li>an AI attribution line, such as a <code>Co-Authored-By:</code> line that names an AI tool or model, or a "Generated with ..." line that names one;</li>
+<li>an author or committer email that is not a GitHub noreply address (<code>&lt;id&gt;+&lt;user&gt;@users.noreply.github.com</code>, or <code>noreply@github.com</code> for commits GitHub makes itself). Addresses ending in <code>@nvidia.com</code> are allowed too, as commits cherry-picked from upstream dxvk-remix keep their NVIDIA authors. The AI attribution rule applies to those commits as well.</li>
+</ul>
+<p>Your noreply address is under GitHub, Settings, Emails. Set it with <code>git config user.email &lt;address&gt;</code>. To fix commits that are already made, rewrite them on your branch: <code>git rebase -i &lt;base&gt;</code> with <code>edit</code> on each commit, then <code>git commit --amend --reset-author</code> and the message fixed, then <code>git rebase --continue</code>. The rules forbid force pushes, so push the rewritten commits to a new branch and open the pull request from it. Credit for human co-authors stays.</p>
+<p>Locally: <code>python scripts/ci/check_commits.py --base origin/dev</code>. The check's own tests run with <code>python scripts/ci/test_check_commits.py</code>.</p>
 <h2 id="bug-reports">Bug reports<a class="headerlink" href="#bug-reports" title="Permanent link">&para;</a></h2>
 <p>Bugs in Remix Plus go in this repo's issue tracker. Bugs in the broader RTX Remix toolkit belong in <a href="https://github.com/NVIDIAGameWorks/rtx-remix/issues">NVIDIAGameWorks/rtx-remix</a>.</p>
 <h2 id="credits">Credits<a class="headerlink" href="#credits" title="Permanent link">&para;</a></h2>
