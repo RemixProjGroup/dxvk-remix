@@ -1383,10 +1383,10 @@ namespace dxvk {
           accum.windowFrame = curframe;
           accum.recentMipcount = 0;
         }
+        // Average only the frames that sampled the texture: frames without feedback would pull it to 0.
+        accum.avgMipcount = (float(new_mipcount) + accum.avgMipcount) * 0.5f;
       }
       accum.recentMipcount = std::max(accum.recentMipcount, new_mipcount);
-
-      accum.avgMipcount = (float(new_mipcount) + accum.avgMipcount) * 0.5f;
 
       // The mips above what the last idleFrames sampled go. Sampling them again brings them back.
       if (idleDropsLeft != 0 && accum.mipcount > kMinIdleMipcount && curframe - accum.windowFrame > idleFrames) {
@@ -1397,7 +1397,9 @@ namespace dxvk {
         vram_budget::noteIdleMipDrops(1);
       }
 
-      if (canReset) {
+      // Reset only on frames with feedback: a refreshed frame on an unsampled texture would raise its priority again.
+      // Textures nobody samples lose their mips through rtx.vramBudget.idleMipFrames instead.
+      if (canReset && new_mipcount != 0) {
         assert(curframe >= accum.frame);
         if (curframe - accum.frame > FRAMES_TO_DETAIN) {
           accum.frame = curframe;
