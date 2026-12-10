@@ -188,8 +188,12 @@ public:
 
   const Rc<DxvkBuffer> getBillboardsBuffer() const { return m_billboardsBuffer; }
 
-  // Clear all instances currently tracked by manager
-  void clear();
+  // Clear all instances currently tracked by manager, and release the instance, surface and TLAS buffers.
+  // With a context, its bindings to them are released too; without one, call releaseClearedBindings() later.
+  void clear(DxvkContext* ctx);
+
+  // Unbinds every context slot that still holds a resource released by clear().
+  void releaseClearedBindings(DxvkContext& ctx);
 
   // Clean up instances which are deemed as no longer required
   void garbageCollection();
@@ -487,6 +491,10 @@ private:
   // Set when newly built OMMs need to be bound to BLASes.  Forces all buckets
   // dirty on the next incremental rebuild so tryBindOpacityMicromap runs.
   bool m_ommBindPending = false;
+
+  // Resources released by clear() that are kept until releaseClearedBindings() unbinds them from the context.
+  std::vector<Rc<DxvkBuffer>> m_clearedBuffers;
+  std::vector<Rc<DxvkAccelStructure>> m_clearedAccelStructures;
   // The pending rebind was requested by an option change (or externally) and must
   // rebuild every bucket, not only those holding OMM users.
   bool m_ommRebindAll = false;
@@ -694,6 +702,9 @@ private:
   void createAndBuildIntersectionBlas(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers);
   
   Rc<DxvkBuffer> getScratchMemory(const size_t requiredScratchAllocSize);
+  // Ends this frame's BLAS, TLAS and opacity micromap builds: releases (or keeps, with rtx.keepAccelScratchBuffer)
+  // their scratch buffer, so the rest of the frame can reuse the memory.
+  void releaseScratchMemory(const Rc<DxvkContext>& ctx);
   Rc<PooledBlas> createPooledBlas(size_t bufferSize, const char* name) const;
 
   // The recorder currently lives here because it only captures acceleration

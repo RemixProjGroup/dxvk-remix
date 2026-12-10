@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Scene clears release the instance, surface and TLAS buffers
+A scene clear (level change, mod reload, view model toggle) kept the Vulkan instance buffer, the surface buffer and all TLASes at their largest size, so their VRAM stayed in use after the scene was gone. A clear now releases them and the next frame with a scene allocates them again at the size it needs. Context slots that still bind them are unbound, at once when the clear has a context and at the end of the frame otherwise. Frames skip ray tracing while there is no opaque TLAS, which also covers scenes whose surfaces all have a zero instance mask. The previous-frame scene is not available after a clear, and the TLAS refit and unchanged-build state is reset with the TLASes. Also from the same change: the intersection BLAS allocates its scratch buffer before its barrier uses it, frames that build BLASes or micromaps without TLAS instances release the build scratch, GPU point-instancer batches get an instance buffer without CPU instances, and the micromap bake no longer binds the surface buffer, which it does not read. Port of upstream `ed6755759df`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-free-scene-buffers-on-clear`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
