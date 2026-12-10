@@ -1690,20 +1690,21 @@ namespace dxvk {
 
     m_device->waitForIdle();
 
-    // NV-DXVK start: FSR FG - Capture surface before destroying old presenter
-    // This allows reusing the surface when switching presenter types at runtime.
-    // releaseSurface() sets the presenter's internal handle to VK_NULL_HANDLE so
-    // its destructor won't destroy it - ownership transfers to the new presenter.
+    // NV-DXVK start: presenter switches hand the window over
+    // The next presenter takes over the window's surface and retires the old swap chain.
+    // Destroying the swap chain first and creating a new one can fail with
+    // VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, since the window stays in use for a while
+    // after its swap chain is gone.
     // Note: GetActivePresenterOrNull(), not GetPresenter(): on the first call
     // no presenter exists yet and GetPresenter() asserts on null.
-    VkSurfaceKHR existingSurface = VK_NULL_HANDLE;
+    vk::PresenterHandoff handoff;
     if (vk::Presenter* currentPresenter = GetActivePresenterOrNull()) {
-      existingSurface = currentPresenter->releaseSurface();
+      handoff = currentPresenter->releaseWindow();
     }
     // NV-DXVK end
 
     // Destroy old presenters - must happen before creating new ones
-    // to release the swapchain (but surface ownership transferred above)
+    // (the window's surface and swap chain were handed over above)
     m_presenter = nullptr;
     m_presentStatus.result = VK_SUCCESS;
 
@@ -1711,7 +1712,7 @@ namespace dxvk {
     m_dlfgPresenter = nullptr;
     m_fsrfgPresenter = nullptr;
 
-    // Wait after destroying presenters to ensure swapchains are fully released
+    // Wait after destroying presenters so nothing still uses them
     m_device->waitForIdle();
 
     const bool dlfgEnabled = m_context->isDLFGEnabled();
@@ -1735,15 +1736,7 @@ namespace dxvk {
     presenterDesc.fullScreenExclusive = PickFullscreenMode();
 
     // NV-DXVK start: DLFG/FSR FG integration
-    // Only the FSR FG presenter adopts the surface we captured above; every other
-    // presenter creates its own, and the old one has to go first or surface
-    // creation fails with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
-    if (!createFsrfgPresenter && existingSurface != VK_NULL_HANDLE) {
-      m_device->adapter()->vki()->vkDestroySurfaceKHR(
-        m_device->adapter()->vki()->instance(), existingSurface, nullptr);
-      existingSurface = VK_NULL_HANDLE;
-    }
-
+    // Every presenter takes over the handoff, and owns it also when its constructor throws.
     if (dlfgEnabled) {
       // DLFG presents 2 times (1 more frame) in each real frame,
       // increase image count by 1 to avoid resource waiting.
@@ -1754,10 +1747,10 @@ namespace dxvk {
                                               m_device->adapter()->vki(),
                                               m_device->vkd(),
                                               presenterDevice,
-                                              presenterDesc);
+                                              presenterDesc,
+                                              std::exchange(handoff, vk::PresenterHandoff()));
     } else if (createFsrfgPresenter) {
       // FFX contexts are created lazily in presentImage() when ready.
-      // The captured surface is handed over rather than re-created.
       presenterDesc.imageCount++;
       m_fsrfgPresenter = new DxvkFSRFGPresenter(m_device,
                                                 m_context,
@@ -1766,8 +1759,7 @@ namespace dxvk {
                                                 m_device->vkd(),
                                                 presenterDevice,
                                                 presenterDesc,
-                                                existingSurface);
-      existingSurface = VK_NULL_HANDLE;  // Ownership transferred
+                                                std::exchange(handoff, vk::PresenterHandoff()));
       Logger::info(str::format("FSR FG: created FSR FG presenter for swapchain ",
         presenterDesc.imageExtent.width, "x", presenterDesc.imageExtent.height));
     } else {
@@ -1775,7 +1767,8 @@ namespace dxvk {
         m_device->adapter()->vki(),
         m_device->vkd(),
         presenterDevice,
-        presenterDesc);
+        presenterDesc,
+        std::exchange(handoff, vk::PresenterHandoff()));
     }
 
     const FrameGenerationPresenter presenterKind = dlfgEnabled

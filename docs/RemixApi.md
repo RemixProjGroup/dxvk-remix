@@ -2179,6 +2179,7 @@ For the dated change log, see
 - [`RemixApi-Plugin-Guide.md`](../documentation/RemixApi-Plugin-Guide.md) — writing a plugin step by step, from loading the runtime to a first frame.
 - [`RemixApi-Migration.md`](RemixApi-Migration.md) — moving an integration from `rebased-9-19` to this API.
 - [`RemixApi-Performance.md`](RemixApi-Performance.md) — getting the best CPU and GPU performance from an integration.
+- [`LargeWorldPrecision.md`](LargeWorldPrecision.md) — jitter far from the world origin, and rendering around a moving origin.
 - [`RemixSDK.md`](../documentation/RemixSDK.md) — SDK setup, mental model, minimal C example.
 - [`RemixApiChangelog.md`](../documentation/RemixApiChangelog.md) — dated API change log.
 - [`RemixConfig.md`](../documentation/RemixConfig.md) — `RtxOptions` config-layer architecture.

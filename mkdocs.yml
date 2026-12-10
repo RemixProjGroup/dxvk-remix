@@ -200,6 +200,7 @@ nav:
       - Migrating to the Remix Plus API: docs/RemixApi-Migration.md
       - Host path performance: docs/api-host-path-migration.md
       - API performance: docs/RemixApi-Performance.md
+      - Precision in large worlds: docs/LargeWorldPrecision.md
       - Sky API: docs/RemixSkyAPI.md
       - Grade API: documentation/RemixGradeAPI.md
       - API changelog: documentation/RemixApiChangelog.md

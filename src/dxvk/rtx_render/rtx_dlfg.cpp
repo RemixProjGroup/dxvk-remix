@@ -196,8 +196,9 @@ namespace dxvk {
                                        const Rc<vk::InstanceFn>& vki,
                                        const Rc<vk::DeviceFn>& vkd,
                                        vk::PresenterDevice presenterDevice,
-                                       const vk::PresenterDesc& desc)
-    : vk::Presenter(window, vki, vkd, presenterDevice, desc)
+                                       const vk::PresenterDesc& desc,
+                                       vk::PresenterHandoff handoff)
+    : vk::Presenter(window, vki, vkd, presenterDevice, desc, handoff)
     , m_device(device.ptr())
     , m_ctx(ctx)
     , m_backbufferIndex(0)
@@ -240,6 +241,20 @@ namespace dxvk {
       m_pacerThread.threadHandle.join();
     }
   }
+
+  // NV-DXVK start: presenter switches hand the window over
+  vk::PresenterHandoff DxvkDLFGPresenter::releaseWindow() {
+    std::unique_lock<dxvk::mutex> lock(m_presentThread.mutex);
+    synchronize(lock);
+
+    // The views of the swap chain images must go before the swap chain does.
+    m_swapchainImages.clear();
+    m_swapchainImageViews.clear();
+    m_swapchainImageLayouts.clear();
+
+    return vk::Presenter::releaseWindow();
+  }
+  // NV-DXVK end
 
   vk::PresenterImage DxvkDLFGPresenter::getImage(uint32_t index) const {
     vk::PresenterImage ret;

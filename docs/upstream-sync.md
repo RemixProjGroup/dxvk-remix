@@ -172,4 +172,100 @@ Ports land on feat/20261118-upstream-ports, one commit each. Commits marked "tak
 | `22f4acb08` | 11-17 | VRAM robustness phase 0 | maybe | Take the fault injection and fallback counters as a test tool for our pressure levels. |
 | `c45f785d4` | 11-17 | Experimental GPU-resident scene for API hosts | skip | A separate opt-in path; our retained scene covers all hosts. Design input for API v-next naming and stable slots. |
 
-Last reviewed: `3ec3592eb`.
+
+## Pass 4: 2026-12-10, `3ec3592eb..ac8b95871` (78 commits)
+
+Review only; nothing is ported yet. Six commits appear twice or three times on different merge paths (the sparse rendering blue-noise change); the duplicates share their original's verdict.
+
+| Upstream | Date | Subject | Decision | Notes |
+| --- | --- | --- | --- | --- |
+| `bb049623461` | 12-09 | Opaque geometry flags kept on dissolving instances | maybe | With the dissolve ports (`a7ae74674`, `953eaf13608`); fixes their code. |
+| `b78718f9c26` | 12-09 | Crash reporting consent without the handler | maybe | Only if our builds turn Sentry reporting on (`enable_sentry`). |
+| `25d06ac671c` | 12-09 | Remix API 0.7: texture handles, generated mesh handles, UV bounds, API sky layers | skip | Upstream's 0.x API line; we are on 1.x. Design input for texture handles and sky layers. |
+| `583c6e246c5` | 12-09 | Declined crash report keeps session data | maybe | With `b78718f9c26`. |
+| `c0302866b6b` | 12-09 | Frame generation artifacts (DLFG) | take | DLFG ships here. Touches the G-buffer bindings and motion output, about 1 day. |
+| `59b29bd4763` | 12-09 | USDG: copy graph input dependencies | maybe | With the USDG ports (`62c1a5452`). |
+| `5367af62e4c` | 12-09 | Map-load crash: graph slots allocated up front | take | Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day. |
+| `c7f4035f5ea` | 12-09 | Volumetric environment light over the upper hemisphere | maybe | Changes froxel lighting; compare with the NUMOS sky feeding volumetrics first. |
+| `96fccda79f1` | 12-08 | USDG converter drops empty packages | maybe | With the USDG ports. |
+| `5d6e1408687` | 12-08 | GPU camera test on main, goldens | take | With `4046a839b60` (its test). |
+| `8533ecde818` | 12-04 | GPU test for primary hit reprojection and linear view Z | take | With `4046a839b60` (its test). |
+| `effdcd19ef8` | 12-08 | Auto preset uses the GPU Vulkan renders on | take | Hybrid laptops get the iGPU's preset. Upstream moved the logic to `rtx_gpu_profile.*`, which we lack; port the selection only. Half a day. |
+| `78c26b74505` | 12-03 | NRD linear view Z in translated world space, reset after skipped frames | take | Large open worlds far from the origin. With `4046a839b60`. |
+| `ab919f7e5c2` | 11-30 | NRD view matrices relative to the camera | take | fp32 camera delta error far from the origin. Small. With `4046a839b60`. |
+| `113461bae0d` | 12-07 | Two-sum comment | take | With `4046a839b60`. |
+| `4046a839b60` | 12-02 | Motion vectors in translated world space | take | False motion near the eye far from the world origin. Check against our `rtx.worldOrigin` rebase. Group of 6 commits, 1-2 days. |
+| `6a14cd21bb1` | 12-08 | Per-emitter subframe particle spawning | maybe | Particle quality; decide with the particle work. |
+| `715255f3170` | 12-08 | Two use-after-free VRAM bugs | take | Crash fixes in accel and scene managers. Small. |
+| `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | take | Avoids an assert on USD layers in packages. Small. |
+| `723d90d6c4c` | 12-08 | AGENTS.md personal-information rule | skip | Upstream's agent docs. |
+| `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | take | Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day. |
+| `3cecc1c672c` | 12-07 | Docs for targeting invisible meshes | take | Docs and .ogn text for four components we have. Trivial. |
+| `702890be460` | 12-07 | Nsight Graphics capture fixes, debug shader compilation | take | Dev tooling. Meson and `compile_shaders.py` conflicts likely. Half a day. |
+| `07bdf667b7d` | 12-07 | Crash reports on next launch without Crashpad | maybe | With `b78718f9c26`. |
+| `02a4bde765b` | 12-05 | Rigid mesh splitting in USDG | maybe | With the USDG ports; touches `usd_mesh_importer`. |
+| `44def211995` | 12-04 | Retained Lights API | skip | Upstream 0.x API; our persistent lights cover it. Design input. |
+| `ca63f889d4f` | 12-04 | Exclude depth-enabled quads from sky rasterization | maybe | Port when a D3D9 game shows the bug. |
+| `0a997bfa317` | 12-04 | Point instancers culled in one dispatch | maybe | With `cc6360063b9` and `d3327ae0c`; only for mods with large point instancers. |
+| `34d14756ebb` | 12-01 | Point instancer motion vectors, two missing barriers | take | Race and stale motion vectors. Check it applies without `cc6360063b9`. Small. |
+| `cc6360063b9` | 12-04 | Point instancer transforms stay on the GPU | maybe | See `0a997bfa317`. |
+| `0659b252c99` | 12-04 | LF through .gitattributes | skip | We keep each file's line endings. |
+| `cd89701e25a` | 12-04 | Render-target camera ray cone through screens | maybe | Needs the render-target camera (`5331681a2`/`8b31054d4`, skipped). |
+| `acf9e488ae3` | 12-04 | Internal AGENTS.md for MRs | skip | Upstream process. |
+| `16fa6a0e2fe` | 12-04 | Shader prewarm in image tests | skip | CI. |
+| `3526ce7e4cd` | 12-03 | Bucket cache not cleared on every removal | take | CPU cost on instance removal. Small. |
+| `cd297ca79e7` | 12-03 | SHaRC/NRC query at thin-opaque primary hits | maybe | Foliage shimmer; 44 files, option off by default. Compare with our SHaRC changes first. |
+| `0fd0dec77ef` | 12-03 | G-buffer compile hitches missed by prewarming | take | Hitches. Our shader variants differ, so about 1 day. |
+| `03a40407efc` | 12-03 | Own compacted BLAS for large static meshes | maybe | VRAM; compare with our BLAS pooling and measure. |
+| `2b67b9fed38` | 12-03 | Texture streaming heuristics by pixel count | maybe | 19 files; compare with our streaming and VRAM pressure levels. |
+| `ed6755759df` | 12-02 | Instance, surface, TLAS buffers freed on clear | take | VRAM after level changes. Small. |
+| `9a4ee406b58` | 12-02 | Sparse rendering: feedback | maybe | Part of the blue-noise activity change (`65c7ce3ed14`). |
+| `b7982913c3c` | 12-02 | WHITE_NOISE_OVERRIDE removed | maybe | Part of `65c7ce3ed14`. |
+| `e286d5a0374` | 12-02 | Sparse rendering comments | maybe | Part of `65c7ce3ed14`. |
+| `ebd9968b05b` | 12-01 | Sparse rendering comment | maybe | Part of `65c7ce3ed14`. |
+| `65c7ce3ed14` | 12-01 | Sparse rendering blue-noise activity test | maybe | Decide with `e048263db` (pass 1): only if sparse rendering is used. |
+| `90ede8a5c47` | 12-02 | Sky dimmed behind particles, not additive ones | maybe | Visual change across the resolver; check against the NUMOS sky in game. |
+| `6c7d7948e20` | 12-02 | RTXIO 39557084 | maybe | Check with the OpenRemix RTX IO work before moving our pin. |
+| `b1258e194d1` | 12-02 | USD library with AOVs | skip | Hydra test app. |
+| `e7cff6e2e24` | 12-02 | (duplicate of `9a4ee406b58`) | maybe | Same change on another merge path. |
+| `f62f3f93319` | 12-02 | (duplicate of `b7982913c3c`) | maybe | Same change on another merge path. |
+| `3ac1059c84f` | 12-02 | (duplicate of `e286d5a0374`) | maybe | Same change on another merge path. |
+| `90f959f632d` | 12-01 | (duplicate of `ebd9968b05b`) | maybe | Same change on another merge path. |
+| `1a36acc7cef` | 12-01 | (duplicate of `65c7ce3ed14`) | maybe | Same change on another merge path. |
+| `ba98a58d389` | 12-01 | GPU shader perf CI test | skip | CI. |
+| `e4f79974b66` | 12-02 | Copilot review instructions | skip | Upstream process. |
+| `483d1d65a78` | 12-01 | Single-bone skinning baked into static instances | maybe | Perf for replacement assets; 16 files. Measure on a mod that uses it. |
+| `bbb852a462a` | 12-01 | (duplicate of `ebd9968b05b`) | maybe | Same change on another merge path. |
+| `45913fcab19` | 12-01 | (duplicate of `65c7ce3ed14`) | maybe | Same change on another merge path. |
+| `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | take | RTXCR shading fix, one file. Small. |
+| `763e04c9b33` | 11-30 | Motion vectors for displaced POM surfaces | take | Small, two shaders. |
+| `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | take | We rebuild the TLAS every frame anyway. Trivial; check VRAM. |
+| `4d26122a04a` | 11-29 | Less allocated unused VRAM | take | DXVK allocator chunk sizing. Small; measure VRAM. |
+| `2341b1cc0b4` | 11-26 | Eye reflectivity option | take | Replaces a magic number with the same default. Small. |
+| `ff593712569` | 11-26 | Skinned mesh templates in host memory | maybe | VRAM for replacement skinned meshes; measure. |
+| `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | take | Self-intersection far from the origin. Our resolver differs; 1 day. |
+| `953eaf13608` | 11-23 | Dissolve cutout for alpha-blended surfaces | maybe | With `a7ae74674`. |
+| `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | take | D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day. |
+| `6e161d22b2a` | 11-23 | Particle picking: push constant bank, clear buffer | maybe | With particle picking (`a0be2f7c3`). |
+| `34e5d79c7b8` | 11-23 | Particle id buffer initial population | maybe | With `a0be2f7c3`. |
+| `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | take | 42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days. |
+| `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | take | First-person hands. Small. |
+| `01327cae7df` | 11-20 | Particle picking IDs snapshotted with geometry | maybe | With `a0be2f7c3`. |
+| `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
+| `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |
+| `f7ab4643922` | 11-19 | Lock-free RtxOption reads on the draw path | maybe | Our option system differs. Profile our per-draw option reads first. |
+| `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | take | Merged BLAS wrote its transform into shared geometry. Small. |
+| `1554d27b993` | 11-18 | MathLib compile fix | skip | Ours compiles. |
+| `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | take | Bridge games' CPU cost. Half a day to 1 day. |
+
+Takes, grouped for porting, with an effort guess:
+- Translated world space motion vectors and NRD matrices: `4046a839b60`, `113461bae0d`, `78c26b74505`, `ab919f7e5c2`, `8533ecde818`, `5d6e1408687`. 1-2 days.
+- VRAM pressure crash fixes: `1b1c24bf787`, `715255f3170`, `ed6755759df`, `4d26122a04a`, `0836e6f1749`. 3-4 days.
+- Acceleration structures: `eefaa978332`, `34d14756ebb`, `3526ce7e4cd`, `d5e548ac0e0`. 1 day.
+- Shading fixes: `f4efb1f258f`, `763e04c9b33`, `a85ca176f64`, `fbde127dd16`, `2341b1cc0b4`. 2 days.
+- Frame generation artifacts: `c0302866b6b`. 1 day.
+- CPU cost: `da24666752a`, `a3d5ced12ba`, `f99c7ddf3d6`. 2 days.
+- Hitches and crashes: `0fd0dec77ef`, `5367af62e4c`, `7ee7768344d`. 1.5 days.
+- Tools and docs: `effdcd19ef8`, `702890be460`, `3cecc1c672c`. 1 day.
+
+Last reviewed: `ac8b95871`.

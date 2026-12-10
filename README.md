@@ -213,6 +213,8 @@ keeps every setting as you set it.
   host path.
 - [Remix API performance guide](docs/RemixApi-Performance.md): getting the best CPU and GPU performance from an
   integration, and how to measure it.
+- [Precision in large worlds](docs/LargeWorldPrecision.md): why far coordinates shake, and how a host renders around a
+  moving origin and tells Remix about it.
 - [D3D9 performance guide](docs/D3D9-Performance.md): what to set and how to author content for D3D9 games and mods that
   do not use the Remix API, and how to read the performance logs.
 - [Remix API changelog](documentation/RemixApiChangelog.md) and the [Remix Plus changelog](docs/CHANGELOG.md).
