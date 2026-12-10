@@ -103,10 +103,15 @@ metals keep their brightness, and the diffuse gets only the light the specular d
 coat's colour, IOR, darkening and per-pixel weight, a fuzz (sheen) layer for cloth and dust, and a thin-film IOR. Every
 input, with types, ranges, defaults and costs: [Using the energy-conserving BSDF](../../documentation/EnergyConservingBsdfGuide.md).
 
-### Detail layers (Remix API only)
+### Detail layers on a second UV set
 
-The [detail normal and masked layers on a second texture coordinate set](../../documentation/SecondaryTexcoordLayers.md)
-are a Remix API material struct. A USD mod cannot author them.
+An opaque material can add a [detail normal map and a masked layer](../../documentation/SecondaryTexcoordLayers.md#from-usd)
+read with the mesh's second UV set, `primvars:st1`: `detail_normal_texture`, `detail_normal_strength`,
+`detail_normal_texcoord_scale`, `layer_mask_texture`, `layer_mask_channel`, `layer_mask_strength`, `layer_albedo`,
+`layer_roughness`, `layer_metallic`, `layer_texcoord_scale`, and the vertex colour weights `detail_normal_vertex_weight`,
+`detail_normal_vertex_weight_channel`, `layer_mask_vertex_threshold`, `layer_mask_vertex_threshold_channel` and
+`layer_mask_edge_width`. Name the mesh's first UV set `st`: a mesh with Blender's `UVMap` and an `st1` reads `st1` as its
+first set.
 
 ### SCCR displacement
 

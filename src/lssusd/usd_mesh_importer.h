@@ -47,6 +47,8 @@ namespace lss {
       Opacity,
       BlendWeights,
       BlendIndices,
+      // The second texture coordinate set (primvars:st1), placed right after Texcoords in the vertex.
+      Texcoords1,
 
       Count
     };

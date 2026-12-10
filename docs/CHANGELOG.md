@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-10
+
+### USD mods: second texture coordinate set and detail layers
+A USD mod can now use the detail normal and masked layer that only the Remix API could set: a mesh's `primvars:st1` is read as its second texture coordinate set, and an opaque shader's 15 `inputs:detail_*` / `inputs:layer_*` inputs fill the same layers as `remixapi_MaterialInfoOpaqueDetailLayersEXT` and its weights struct, under the names the toolkit already writes. The first set's lookup order is unchanged, so `st1` is the second set only next to `st`, `uv` or `st0`, and a mesh with `UVMap` and `st1` keeps reading `st1` first and logs a warning. Materials and meshes without them keep their hashes.
+- Options: none.
+- Commits: the commits of branch `feat/20261210-usd-detail-layers`.
+- Docs: [SecondaryTexcoordLayers.md](../documentation/SecondaryTexcoordLayers.md#from-usd)
+
 ## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive

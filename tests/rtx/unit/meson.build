@@ -342,4 +342,10 @@ exe = executable('test_remix_api_slots', files('test_remix_api_slots.cpp'),
 test('test_remix_api_slots', exe, env: test_env)
 tests += exe
 
+# The detail layers and the second texture coordinate set read from a USD mod.
+exe = executable('test_usd_detail_layers', files('test_usd_detail_layers.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_usd_detail_layers', exe, env: test_env)
+tests += exe
+
 alias_target('unit_tests', tests)
