@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-10
 
+### Texture streaming: less CPU time per frame, and the budget counts the mips that are really loaded
+The streaming pass no longer calls `requestMips` and `scheduleTextureLoad` for textures whose request is unchanged and already queued or uploaded, which is most of them on most frames. Textures keep their asset's mip limits, so the per-frame mip checks do not read the asset, and the low-memory option is read once per pass instead of once per texture. The sampler feedback readback buffer is host-cached, since the CPU copies it out every frame. The budget now sizes the mips the loader actually uploads: at least the asset's minimum mip tail, and with `rtx.lowMemoryGpu` the smallest mips instead of a range shifted by one. Ported from upstream `a3d5ced12ba`; we already sorted by precomputed weights and cached the mip sizes.
+
+The same upstream commit changes the mip history under memory pressure, ported as its own commit: the running average of a texture's sampled mips only counts frames that sampled it, since sampler feedback skips frames and those frames pulled the average toward 0, so a visible texture could drop to a blurry mip when the budget was tight. The pressure reset also only runs on frames with feedback, so it no longer raises the priority of a texture nothing samples. Such textures now lose their mips through the budget order and `rtx.vramBudget.idleMipFrames`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-texture-budget`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

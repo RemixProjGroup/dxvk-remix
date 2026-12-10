@@ -251,7 +251,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | take | 42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days. |
 | `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | take | First-person hands. Small. |
 | `01327cae7df` | 11-20 | Particle picking IDs snapshotted with geometry | maybe | With `a0be2f7c3`. |
-| `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
+| `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | taken → `f7b60638b83`, `aa8e8286fd4` | Settled-texture skip, cached mip limits, host-cached readback and upload sizing in the first; the mip history change under memory pressure in the second, so it can be dropped alone. Our relocation of draining textures still visits settled textures. |
 | `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |
 | `f7ab4643922` | 11-19 | Lock-free RtxOption reads on the draw path | maybe | Our option system differs. Profile our per-draw option reads first. |
 | `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | take | Merged BLAS wrote its transform into shared geometry. Small. |

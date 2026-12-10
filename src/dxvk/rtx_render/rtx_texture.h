@@ -72,6 +72,9 @@ namespace dxvk {
     ColorSpace          m_colorSpace    = { ColorSpace::AUTO };
     size_t              m_uniqueKey     = kInvalidTextureKey;
     bool                m_canDemote       = true;
+    // Mip limits of m_assetData, set with it by setAssetData(), so per-frame mip checks do not read the asset.
+    uint32_t            m_assetMipLevels             = 0;
+    uint32_t            m_assetMininumLevelsToUpload = 0;
 
     // Stage 2 - Video memory
     // The range [m_currentMip_begin, m_currentMip_end) defines the mip-levels that were used to create m_currentMipView.
@@ -94,6 +97,7 @@ namespace dxvk {
     uint32_t            m_lastRelocationFrame = 0; // rtx.vramBudget.relocateDrainingTextures
 
   public:
+    void setAssetData(const Rc<AssetData>& assetData);
     bool hasUploadedMips(uint32_t requiredMips, bool exact) const;
     void requestMips(uint32_t requiredMips);
     std::pair<uint16_t, uint16_t> calcRequiredMips_BeginEnd() const;
