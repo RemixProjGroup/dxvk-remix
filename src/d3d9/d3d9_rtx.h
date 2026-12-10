@@ -3,6 +3,7 @@
 #include "d3d9_state.h"
 #include "d3d9_shader_matrix.h"
 #include "d3d9_shader_material.h"
+#include "../dxso/dxso_output_constants.h"
 #include "../dxvk/dxvk_buffer.h"
 #include "../dxvk/rtx_render/rtx_image_utils.h"
 #include "../util/util_threadpool.h"
@@ -124,6 +125,11 @@ namespace dxvk {
                  "Comma-separated vertex shader constant names that change often but do not move the captured geometry, such as "
                  "the camera position or a normal map strength. They are left out of the geometry hash and the change test, so "
                  "geometry keeps its identity while they change. A constant listed here that does move vertices leaves stale geometry.");
+      RTX_OPTION("rtx.worldSpaceCapture", bool, hashCapturedConstantsOnly, false,
+                 "Reads each vertex shader to find the constants that can reach the outputs a world-space capture keeps "
+                 "(position, the captured texture coordinate, normal and color). Only those constants decide whether a "
+                 "draw's capture is redone, so constants that only feed fog, lighting or shadow outputs no longer cost a "
+                 "capture each frame. Shaders the reader does not understand hash every constant, as with this off.");
       RTX_OPTION("rtx.worldSpaceCapture", std::string, albedoSamplers, "",
                  "Comma-separated pixel shader sampler names that hold the albedo texture, in order of preference. When the "
                  "bound pixel shader has one of them, its texture is the draw's color texture instead of the texture in stage 0, "
@@ -894,7 +900,12 @@ namespace dxvk {
 
     // Hashes the first registerCount vertex shader float constants. For a world-space captured draw it hashes them as
     // the capture replay sees them, without the camera, so the hash does not change when only the camera moves.
-    XXH64_hash_t hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed) const;
+    // With pKept, only the registers in it are hashed.
+    XXH64_hash_t hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed,
+                                                const DxsoConstantMask* pKept = nullptr) const;
+    // The float constants that can reach the outputs the bound vertex shader's capture keeps.
+    // Returns false when the shader could not be analysed, and every constant then counts.
+    bool capturedConstantMask(DxsoConstantMask& mask) const;
 
     // The last camera read from vertex shader constants, for draws whose shader has no camera constant.
     bool m_worldSpaceHasCamera = false;

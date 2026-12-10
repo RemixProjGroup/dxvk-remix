@@ -195,6 +195,7 @@ namespace dxvk {
               RemixGui::InputText("Shared Camera Constants", &D3D9Rtx::WorldSpaceCapture::sharedCameraConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Substitute Constants", &D3D9Rtx::WorldSpaceCapture::substituteConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Ignored Constants", &D3D9Rtx::WorldSpaceCapture::ignoredConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Hash Only Constants That Reach Captured Outputs", &D3D9Rtx::WorldSpaceCapture::hashCapturedConstantsOnlyObject());
               RemixGui::InputText("Bool-Gated Constants", &D3D9Rtx::WorldSpaceCapture::boolGatedConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("World-to-View Constant", &D3D9Rtx::WorldSpaceCapture::worldToViewConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("View-to-Projection Constant", &D3D9Rtx::WorldSpaceCapture::viewToProjectionConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);

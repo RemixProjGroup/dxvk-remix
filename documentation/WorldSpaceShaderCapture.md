@@ -71,6 +71,20 @@ When a draw uses the exact selected raw camera matrix, its replay receives exact
 
 Diagnostics count current versus previous committed references and report pending-camera draws prepared and submitted. These checks establish which path ran; in-game movement remains necessary to verify stability.
 
+### Constants that reach the captured outputs
+
+A world-space capture whose inputs equal the previous frame's is skipped, and the scene keeps its geometry. The inputs are the vertex and index buffers, the draw range, the shader, its integer and bool constants, its float constants as the replay sees them (placement instead of patched registers, `ignoredConstants` left out) and the material. Many shaders also read float constants that feed only outputs the capture never keeps, such as fog, a shadow-map coordinate, view-dependent lighting or a time value for a pixel effect. Each change of such a constant re-captures geometry that did not change.
+
+With `rtx.worldSpaceCapture.hashCapturedConstantsOnly`, the vertex shader is read once (`analyzeOutputConstants` in `src/dxso/dxso_output_constants.cpp`) to find the float constants each output can depend on, and the change test hashes only those reaching the outputs this draw keeps: position, the captured texture coordinate (the linked one or TEXCOORD0), the captured normal output, and COLOR0 when vertex color is taken. The analysis is conservative:
+
+- It follows data through temporaries per component. Dot products, matrix macros, cross products and other instructions that mix components count every component of their sources.
+- A write inside an `if`, a loop or under a predicate adds to the destination's previous dependencies, and the condition's constants count for it. A loop's `break` condition counts for every write in the loop, and loops are repeated until nothing changes.
+- A relative read `c[a0.x + n]` counts register n and every register above it, plus the constants the index came from.
+- Literal constants from `def` do not count, since the game cannot change them.
+- Shader model 1, subroutine calls and relative output writes are not analysed, and every float constant counts for those shaders.
+
+Integer and bool constants are always hashed. The frontend's own change test (the geometry identity before capture) still sees every constant, so this setting changes only whether a capture is replayed.
+
 ### Shader material state
 
 World-space programmable draws do not inherit fixed-function texture combiners, texture matrices, texture coordinate indices, or texture generation. Shader-model 1.0–1.3 programs that compute one texture times diffuse color are recognized from their instructions, including independent RGB multipliers of one, two, or four and unscaled modulated alpha. This is a limited material translation, not execution of arbitrary pixel shaders. Multi-texture effects, procedural shading, and unsupported instructions still need a separate material implementation.

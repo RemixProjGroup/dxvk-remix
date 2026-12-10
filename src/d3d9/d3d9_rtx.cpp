@@ -327,7 +327,8 @@ namespace dxvk {
 #endif
   }
 
-  XXH64_hash_t D3D9Rtx::hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed) const {
+  XXH64_hash_t D3D9Rtx::hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed,
+                                                       const DxsoConstantMask* pKept) const {
     const D3D9ShaderConstantsVSSoftware& constants = d3d9State().vsConsts;
     if (!m_worldSpaceDraw.active) {
       return XXH3_64bits_withSeed(&constants.fConsts[0], registerCount * sizeof(Vector4), seed);
@@ -351,7 +352,36 @@ namespace dxvk {
         registers[reg] = Vector4(0.f);
       }
     }
+    if (pKept != nullptr) {
+      for (uint32_t reg = 0; reg < count; reg++) {
+        if (((*pKept)[reg / 64] & (uint64_t(1) << (reg % 64))) == 0) {
+          registers[reg] = Vector4(0.f);
+        }
+      }
+    }
     return XXH3_64bits_withSeed(registers.data(), count * sizeof(Vector4), seed);
+  }
+
+  bool D3D9Rtx::capturedConstantMask(DxsoConstantMask& mask) const {
+    // The outputs here mirror what prepareVertexCapture takes from the capture.
+    const D3D9CommonShader* pShader = d3d9State().vertexShader->GetCommonShader();
+    const DxsoOutputConstants& outputs = pShader->GetCaptureInfo().analysis.outputConstants;
+    if (!outputs.valid) {
+      return false;
+    }
+    mask = {};
+    outputs.addOutput(DxsoUsage::Position, 0, mask);
+    const uint32_t selector = captureTexcoordSelector();
+    outputs.addOutput(DxsoUsage::Texcoord, selector != 0 ? (selector & 0xff) - 1 : 0, mask);
+    DxsoUsage normalUsage = DxsoUsage::Normal;
+    uint32_t normalUsageIndex = 0;
+    if (capturesOutputNormal(pShader) && pShader->GetCapturedNormal(normalUsage, normalUsageIndex)) {
+      outputs.addOutput(normalUsage, normalUsageIndex, mask);
+    }
+    if (d3d9State().pixelShader == nullptr || WorldSpaceCapture::captureVertexColor() || WorldSpaceCapture::recoverLitMaterials()) {
+      outputs.addOutput(DxsoUsage::Color, 0, mask);
+    }
+    return true;
   }
 
   XXH64_hash_t D3D9Rtx::meshRangeKey(const VertexContext vertexContext[caps::MaxStreams], const DrawContext& drawContext) const {
@@ -5253,7 +5283,9 @@ namespace dxvk {
 
     const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
     mix(d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash());
-    key = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, key);
+    DxsoConstantMask kept;
+    const bool narrowed = WorldSpaceCapture::hashCapturedConstantsOnly() && capturedConstantMask(kept);
+    key = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, key, narrowed ? &kept : nullptr);
     key = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, key);
     key = XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, key);
 
