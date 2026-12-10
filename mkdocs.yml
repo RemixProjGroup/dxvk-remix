@@ -218,6 +218,7 @@ nav:
           - Getting started: docs/CONTRIBUTING.md
           - Repository rules: AGENTS.md
           - Branch names: docs/BRANCHING.md
+          - GPU CI runner: docs/ci-gpu-runner.md
           - Code style: documentation/CONTRIBUTING-style-guide.md
           - Writing the docs: contributing-docs.md
       - Internals:
