@@ -17,6 +17,12 @@ code is under two licenses, and each file's header says which applies:
 - NVIDIA Real-Time Denoisers (NRD): used unmodified from the `submodules/nrd` submodule at tag
   `v4.18.0` and shipped as `NRD.dll` inside the application under the NVIDIA RTX SDKs license
   (`submodules/nrd/LICENSE.txt`, reproduced in `ThirdPartyLicenses.txt`). The About tab's credits name it.
+- **NVIDIA attribution and Marks**, as the Marketing section of the NVIDIA RTX SDKs licence asks of every
+  application that uses NRD, RTXDI, SHaRC, NRC, RTXCR or DLSS: this software uses NVIDIA RTX™
+  technology: the NVIDIA Real-Time Denoisers (NRD), RTX Direct Illumination (RTXDI), Spatially
+  Hashed Radiance Cache (SHaRC), Neural Radiance Cache (NRC) and RTX Character Rendering (RTXCR)
+  SDKs, and NVIDIA DLSS. NVIDIA, NVIDIA RTX and DLSS are trademarks and/or registered trademarks of
+  NVIDIA Corporation in the U.S. and other countries. They are used here only to attribute these SDKs.
 - Bundled libraries: `ThirdPartyLicenses.txt`. That includes the NVIDIA SHARC SDK, used
   unmodified from the `submodules/sharc` submodule and compiled into the runtime under the NVIDIA
   RTX SDKs license (`submodules/sharc/License.md`, reproduced in `ThirdPartyLicenses.txt`), which
@@ -120,6 +126,16 @@ No code from these projects is copied. The ideas are reimplemented here.
   from the `submodules/FidelityFX-SDK` submodule, AMD FSR SDK 2.4.0 by Advanced Micro Devices,
   Inc. Its license is in `ThirdPartyLicenses.txt`. This project does not reverse engineer,
   decompile or disassemble them.
+
+### pbrt-v4
+
+- **Light BVH.** `rtx_fork_light_bvh.cpp`, `rtx_fork_light_bvh.h` and `light_bvh.slangh` adapt
+  pbrt-v4's `BVHLightSampler`, `CompactLightBounds`, `LightBounds`, `DirectionCone` and
+  `OctahedralVector` (https://github.com/mmp/pbrt-v4, `src/pbrt/lightsamplers.*`,
+  `src/pbrt/lights.h`, `src/pbrt/util/vecmath.*`). pbrt is Copyright (c) 1998-2020 Matt Pharr,
+  Wenzel Jakob, and Greg Humphreys, under the Apache License 2.0. pbrt-v4 has no `NOTICE` file.
+  The three files carry pbrt's notice and say that they are changed, and the licence text is in
+  `ThirdPartyLicenses.txt`. The GPU part is rewritten in Slang.
 
 ### NUMOS
 
