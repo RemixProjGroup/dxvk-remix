@@ -1,0 +1,82 @@
+# Shader compile time on a real NVIDIA GPU, on a self-hosted runner (docs/ci-gpu-runner.md).
+# It never runs on its own. It runs when a maintainer applies the run-gpu-checks label to a pull request,
+# or starts it by hand with a commit to measure.
+#
+# Security: a self-hosted runner executes whatever the job runs on a maintainer's machine.
+# - The job never checks out or runs pull request code. The scripts come from the base branch (dev), and
+#   the pull request only supplies data: the .spv files its Build run uploaded, which the NVIDIA driver
+#   compiles. The label is still required, because malformed SPIR-V reaches the driver's compiler.
+# - pull_request_target takes this workflow file from the base branch, so a pull request cannot change
+#   what the job does.
+# - Only people with triage or write access can apply labels or start workflow_dispatch runs.
+# - The token can only read the repository and its workflow runs, the checkout does not keep it, and the
+#   workflow uses no secrets.
+# - Never add pull_request, push or other automatic triggers here, and never check out the pull request's
+#   head in this job.
+name: Shader compile time (GPU)
+
+on:
+  pull_request_target:
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of the commit to measure. It needs a finished Build run (a pull request or a push to dev or main).
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+# The one runner measures one thing at a time, and a run is never cancelled halfway.
+concurrency:
+  group: shader-compile-gpu
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Shader compile time on the GPU
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-gpu-checks'
+    runs-on: [self-hosted, linux, nvidia]
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NEW_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.commit || github.event.pull_request.head.sha }}
+      BASE_REF: ${{ github.event_name == 'workflow_dispatch' && 'origin/dev' || github.event.pull_request.base.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      DRIVER: NVIDIA
+      MEASURE_ALL: "1"
+    steps:
+      # The base branch's code: dev for a pull request, the chosen branch for a manual run.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Fetches the pull request's commits as data, for the merge base. Nothing from them is checked out.
+      - name: Fetch the commit to measure
+        run: |
+          if [ -n "$PR_NUMBER" ]; then
+            git fetch --no-tags origin "+refs/pull/$PR_NUMBER/head:refs/remotes/pr/head"
+          fi
+          git cat-file -e "$NEW_SHA^{commit}"
+
+      - name: Download its shaders
+        run: bash scripts/ci/download_run_shaders.sh "$NEW_SHA" "$RUNNER_TEMP/new-spv"
+
+      - name: Download the base shaders
+        id: base
+        run: bash scripts/ci/download_base_shaders.sh "$BASE_REF" "$NEW_SHA" "$RUNNER_TEMP/base-spv"
+
+      - name: Measure every pipeline
+        if: ${{ steps.base.outputs.found == 'true' }}
+        run: bash scripts/ci/shader_compile_time.sh "$RUNNER_TEMP/base-spv" "$RUNNER_TEMP/new-spv"
+
+      - name: Upload the measurements
+        if: ${{ !cancelled() && steps.base.outputs.found == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shader-compile-times-gpu
+          path: ${{ runner.temp }}/shader_compile_times.*
+          if-no-files-found: ignore
+          retention-days: 30
