@@ -4163,6 +4163,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-the-ray-traced-world-no-longer-vanishes-while-the-game-window-is-inactive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: the ray traced world no longer vanishes while the game window is inactive
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#world-space-capture-camera-detection-for-split-view-and-projection-engines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4185,10 +4196,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fix-bridge-window-sizes-under-display-scaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: bridge window sizes under display scaling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#numos-haze-v3-opt-in" class="md-nav__link">
     <span class="md-ellipsis">
       
         NUMOS haze v3 (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remix-menu-can-hold-the-games-input-in-games-without-the-bridge-menu-cursor-fixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remix menu can hold the game's input in games without the bridge; menu cursor fixes
       
     </span>
   </a>
@@ -10024,6 +10057,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-the-ray-traced-world-no-longer-vanishes-while-the-game-window-is-inactive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: the ray traced world no longer vanishes while the game window is inactive
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#world-space-capture-camera-detection-for-split-view-and-projection-engines" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10046,10 +10090,32 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fix-bridge-window-sizes-under-display-scaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: bridge window sizes under display scaling
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#numos-haze-v3-opt-in" class="md-nav__link">
     <span class="md-ellipsis">
       
         NUMOS haze v3 (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remix-menu-can-hold-the-games-input-in-games-without-the-bridge-menu-cursor-fixes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remix menu can hold the game's input in games without the bridge; menu cursor fixes
       
     </span>
   </a>
@@ -15887,6 +15953,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-09">2026-12-09<a class="headerlink" href="#2026-12-09" title="Permanent link">&para;</a></h2>
+<h3 id="fix-the-ray-traced-world-no-longer-vanishes-while-the-game-window-is-inactive">Fix: the ray traced world no longer vanishes while the game window is inactive<a class="headerlink" href="#fix-the-ray-traced-world-no-longer-vanishes-while-the-game-window-is-inactive" title="Permanent link">&para;</a></h3>
+<p>With the window inactive, every scene past the last presented frame's scene count ended the frame without injection. A game that keeps presenting with a varying scene count per frame lost its ray traced world in each longer frame and showed only what came after the split. A present now always clears the state, and an inactive window ends frames without a present only once far more scenes than a presented frame's have passed. The frame length a present records is the scenes since the previous present divided by the frames in between, counting the frames ended without a present, so a device reset or one long frame while the window is inactive does not keep later frames split.
+- Options: none.
+- Commits: the commits of branch <code>fix/20261202-inactive-window-world</code>.
+- Credit: penkaty.</p>
 <h3 id="world-space-capture-camera-detection-for-split-view-and-projection-engines">World-space capture: camera detection for split view and projection engines<a class="headerlink" href="#world-space-capture-camera-detection-for-split-view-and-projection-engines" title="Permanent link">&para;</a></h3>
 <p>Camera auto-detection found no camera in D3D9 shader games that send a three-register world-to-view matrix and a separate projection, and that draw much of the scene with object-to-view matrices or view-space bones: it took an inverse projection for a combined camera instead, and the scene was not ray traced. Inverse projections are now rejected as cameras, named matrices take their row or column layout from how the shader's code reads them, and shaders that project view-space positions have their projection replaced with the main camera's view-to-world matrix, so their geometry lands in world space.
 - Options: none.
@@ -15897,6 +15968,11 @@
 - Options: none.
 - Commits: the commits of branch <code>fix/20261209-wsc-camera-detect</code>.
 - Docs: <a href="../../documentation/WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a></p>
+<h3 id="fix-bridge-window-sizes-under-display-scaling">Fix: bridge window sizes under display scaling<a class="headerlink" href="#fix-bridge-window-sizes-under-display-scaling" title="Permanent link">&para;</a></h3>
+<p>With display scaling, the bridge client made the game process DPI aware only when it started the server, after many games had created their window. A window keeps the awareness its thread had when it was created, so the game's window, and the swap chain the server sizes from it, could take the scaled-down size. The client now makes the process per-monitor DPI aware when it loads, before the game's own code runs, and measures full-screen window placement in physical pixels. The log says whether the process was made per-monitor aware, or that the executable's manifest or a compatibility setting decides it.
+- Behavior change: with display scaling, a bridge game's window and swap chain size can change. A game that loads <code>d3d9.dll</code> after creating its window keeps the old behavior.
+- Options: none added. It follows the existing <code>client.enableDpiAwareness</code> (default on). <code>client.enableDpiAwareness = False</code> in <code>bridge.conf</code> leaves the DPI awareness of the game process to the game and places full-screen windows as before. The server process is per-monitor aware through the runtime's <code>d3d9.dpiAware</code> in <code>dxvk.conf</code>, which this change does not touch.
+- Commits: the commits of branch <code>fix/20261208-bridge-dpi-awareness</code>.</p>
 <h3 id="numos-haze-v3-opt-in">NUMOS haze v3 (opt-in)<a class="headerlink" href="#numos-haze-v3-opt-in" title="Permanent link">&para;</a></h3>
 <p>NUMOS moves from 41842c6 to 4496718, which adds haze v3: a physically based height fog that stands on the ground level NUMOS measures from the scene, lit every frame by the sun, the sky and the scene's lamps (with their gobos), with rolling fog that breaks into drifting wisps and gaps. <code>rtx.atmosphere.hazeMode</code> picks it: 0 Legacy (the default, unchanged look apart from the NUMOS fixes below), 1 v3, 2 a slow reference to check v3 against. Under v3 the haze owns the air in front of every pixel, so Remix's volumetrics (except the consumer cache) and the depth fog are off; indirect and PSR rays that leave the scene add the fog between their last surface and the sky. Ground Level: Auto now counts only ground the camera sees, follows the low land, and stands on water surfaces (the ground probes count translucent instances, <code>FrameInputs::groundSurfaceMask</code>). Weather presets can carry <code>v3.rtx.atmosphere.&lt;key&gt;</code> lines that apply only under v3. The composite runs the haze check views once per pixel; without that, <code>composite_sky_provider</code> grew past the SPIR-V id limit with this NUMOS (6.7M ids against 4,194,303) and spirv-opt rejected it.
 - Options: added <code>rtx.atmosphere.hazeMode</code> (default 0, Legacy), the <code>rtx.atmosphere.haze*</code> v3 settings (among them <code>hazeGroundFromCamera</code> default off, <code>hazeRollFeatureMeters</code> default 0 = sized from the fog's visibility, <code>hazeRollWispGaps</code> default 1, <code>hazeFogDiffusion</code> default 0.95), <code>fogDropletSizeMicrons</code>, <code>fogTint</code>, <code>fogMultipleScattering</code> (default off), <code>sunGroundColor</code> (default 0, off), <code>aerialPerspectiveFarCarryVisibility</code> (default off); <code>aerialPerspectiveDebugView</code> reaches 11.
@@ -15905,6 +15981,13 @@
 - API: <code>__sky.interior</code> game value (cloud layer 2 off indoors); <code>v3.</code> lines in weather presets. No interface change.
 - Commits: the NUMOS bump and the haze v3 commits of this change.
 - Docs: <a href="../RemixSkyAPI/">RemixSkyAPI.md</a></p>
+<h3 id="remix-menu-can-hold-the-games-input-in-games-without-the-bridge-menu-cursor-fixes">Remix menu can hold the game's input in games without the bridge; menu cursor fixes<a class="headerlink" href="#remix-menu-can-hold-the-games-input-in-games-without-the-bridge-menu-cursor-fixes" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Input hold, opt-in.</strong> With <code>rtx.holdGameInputInNativeHosts</code> on, a game that loads the runtime in its own process (64-bit games and Remix API hosts) gets no mouse or keyboard input while the Remix menu is open. The game's <code>GetCursorPos</code>, <code>SetCursorPos</code>, <code>GetAsyncKeyState</code>, <code>GetKeyState</code> and <code>GetKeyboardState</code> are hooked with Microsoft Detours and answer as if nothing moved or was pressed, and its window procedure gets no key presses, mouse messages or <code>WM_INPUT</code>, while the menu reads the real state. Key and button releases still reach the window procedure, so a key held when the menu opened is not stuck after it closes. DirectInput and <code>GetRawInputBuffer</code> are not held, so games that read input through them still react while the menu is open (the bridge client holds DirectInput for 32-bit games; this hold does not). The hooks are removed when the runtime unloads, so an API host can unload Remix with the option on. The overlay then registers raw keyboard input without <code>RIDEV_NOLEGACY</code>, which otherwise suppresses the game's own keyboard messages even with the menu closed. Off, nothing is hooked or held.</li>
+<li><strong>Menu cursor, every game.</strong> The menu replaces the system cursor with its own only while the cursor is over the game window, so the process's other windows keep their cursor. It counts every <code>ShowCursor</code> call it makes, keeps the display count at the first hidden or shown value instead of moving it further every frame, and undoes exactly its own calls when the menu closes or the cursor leaves the game window. A cursor the game shows comes back, and a cursor the game hides stays hidden.</li>
+<li>Options: added <code>rtx.holdGameInputInNativeHosts</code> (default off, read at start; on the Remix Logic write deny list, so a graph cannot change it). The cursor handling has no option.</li>
+<li>Commits: the commits of branch <code>feat/20261208-hold-game-input</code>.</li>
+</ul>
 <h3 id="remix-api-112-openpbr-material-parameters">Remix API 1.12: OpenPBR material parameters<a class="headerlink" href="#remix-api-112-openpbr-material-parameters" title="Permanent link">&para;</a></h3>
 <p>A host can now opt a material in to the energy-conserving BSDF and give it the OpenPBR inputs through the API, as USD materials can with the <code>AperturePBR_Opacity</code> inputs: <code>remixapi_MaterialInfoOpenPbrEXT</code> (flat struct, <code>0x4E56100A</code>, revision 1) carries the opt-in flag, the diffuse roughness, the specular weight, colour (which also tints metals at grazing angles, the F82 tint) and IOR, the coat's colour, IOR, darkening, weight texture and roughness ramp, the fuzz, and the thin-film IOR. The coat weight and roughness stay in <code>remixapi_MaterialInfoOpaqueClearCoatEXT</code>, which is unchanged. Field groups are read only with their flag, so a zero-initialised struct with the opt-in flag is a plain opt-in. Nothing existing changes: no struct, field, slot or sType is changed or removed, and a 1.11 caller gets the same behaviour. <code>0x4E561005</code> stays reserved for the deferred layered materials.
 - API: <code>remixapi_MaterialInfoOpenPbrEXT</code> (<code>0x4E56100A</code>, revision 1), version 1.12.0. No interface slot. The bridge forwards it as a flat struct.

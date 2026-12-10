@@ -10166,6 +10166,14 @@
 <td style="text-align: left;">A flag to disable the splash message indicating how to use Remix from appearing when the application starts.<br>When set to true this message will be hidden, otherwise it will be displayed on every launch.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.holdGameInputInNativeHosts</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Holds the game's mouse and keyboard input while the Remix menu is open, in games that load Remix in their own process (64-bit games and Remix API hosts). The game sees a still cursor and no pressed keys, and its window gets no key presses, mouse moves, clicks or raw input. Key and button releases still reach it, so no key stays stuck. Games that read input through DirectInput or buffered raw input are not held. On, the game also gets its own keyboard messages while the menu is closed, which the menu's raw input otherwise suppresses. Needs rtx.blockInputToGameInUI. Has no effect with the bridge. Read when the game starts.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.hostCalibration.emissiveBlendDisplayLevel</td>
 <td style="text-align: center;">float</td>
 <td style="text-align: center;">0.5</td>

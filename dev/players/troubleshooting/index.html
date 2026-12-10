@@ -945,10 +945,32 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-64-bit-game-reacts-to-the-mouse-and-keys-while-the-menu-is-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A 64-bit game reacts to the mouse and keys while the menu is open
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#alt-tab" class="md-nav__link">
     <span class="md-ellipsis">
       
         Alt-tab
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-32-bit-game-is-blurry-or-the-wrong-size-with-display-scaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A 32-bit game is blurry or the wrong size with display scaling
       
     </span>
   </a>
@@ -4324,10 +4346,32 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-64-bit-game-reacts-to-the-mouse-and-keys-while-the-menu-is-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A 64-bit game reacts to the mouse and keys while the menu is open
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#alt-tab" class="md-nav__link">
     <span class="md-ellipsis">
       
         Alt-tab
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-32-bit-game-is-blurry-or-the-wrong-size-with-display-scaling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A 32-bit game is blurry or the wrong size with display scaling
       
     </span>
   </a>
@@ -4438,9 +4482,27 @@ even under a virtual file system.</p>
 <p>If the problem stays, report it with the log and a screenshot.</p>
 <h2 id="the-mouse-cursor-is-missing-in-the-menu">The mouse cursor is missing in the menu<a class="headerlink" href="#the-mouse-cursor-is-missing-in-the-menu" title="Permanent link">&para;</a></h2>
 <p>Press <strong>Alt+Delete</strong> to show or hide it.</p>
+<h2 id="a-64-bit-game-reacts-to-the-mouse-and-keys-while-the-menu-is-open">A 64-bit game reacts to the mouse and keys while the menu is open<a class="headerlink" href="#a-64-bit-game-reacts-to-the-mouse-and-keys-while-the-menu-is-open" title="Permanent link">&para;</a></h2>
+<div class="admonition info">
+<p class="admonition-title">On <code>dev</code>, not in a release yet</p>
+</div>
+<p>32-bit games run through the bridge, which keeps the menu's input from the game. A 64-bit game loads Remix in its
+own process, and some of them still read the mouse and keys. Turn on <strong>Hold Game Input in Native Hosts (restart)</strong> in
+the developer menu's <strong>Developer Options</strong> (<code>rtx.holdGameInputInNativeHosts = True</code> in <code>rtx.conf</code>) and restart the game. It needs
+<code>rtx.blockInputToGameInUI</code> on, which is the default (Alt+Backspace toggles it).</p>
+<p>This holds the cursor, the keys the game checks and the mouse and keyboard messages of the game window. A game that reads
+the mouse and keyboard through DirectInput still reacts while the menu is open.</p>
 <h2 id="alt-tab">Alt-tab<a class="headerlink" href="#alt-tab" title="Permanent link">&para;</a></h2>
 <p>Alt-tab back into a fullscreen 32-bit game no longer shows a garbage frame, and a second game window no longer breaks
 the frame. If alt-tab still misbehaves in a game, report it with the logs.</p>
+<h2 id="a-32-bit-game-is-blurry-or-the-wrong-size-with-display-scaling">A 32-bit game is blurry or the wrong size with display scaling<a class="headerlink" href="#a-32-bit-game-is-blurry-or-the-wrong-size-with-display-scaling" title="Permanent link">&para;</a></h2>
+<div class="admonition info">
+<p class="admonition-title">On <code>dev</code>, not in a release yet</p>
+</div>
+<p>With Windows display scaling above 100%, the bridge now makes the game DPI aware as soon as it loads, so the window
+and the image use the display's real pixels. If a game's own dialogs or launcher look wrong after this, set
+<code>client.enableDpiAwareness = False</code> in <code>.trex/bridge.conf</code> to leave DPI awareness to the game, as before. A game that
+loads <code>d3d9.dll</code> only after it has created its window is not changed.</p>
 <h2 id="amd-and-intel-gpus">AMD and Intel GPUs<a class="headerlink" href="#amd-and-intel-gpus" title="Permanent link">&para;</a></h2>
 <ul>
 <li>DLSS, Ray Reconstruction, DLSS Frame Generation and DLSS-NR are NVIDIA-only. Use FSR or XeSS, and FSR Frame
