@@ -4945,6 +4945,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#materials-sprite-sheets-that-animate-only-the-emissive-texture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Materials: sprite sheets that animate only the emissive texture
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#linux-build-job-count-from-available-ram" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10795,6 +10806,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#materials-sprite-sheets-that-animate-only-the-emissive-texture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Materials: sprite sheets that animate only the emissive texture
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#linux-build-job-count-from-available-ram" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -16186,6 +16208,13 @@
 <h3 id="remix-logic-components-register-in-clang-cl-builds">Remix Logic components register in clang-cl builds<a class="headerlink" href="#remix-logic-components-register-in-clang-cl-builds" title="Permanent link">&para;</a></h3>
 <p>Builds made with clang-cl (the Linux cross-build) registered no Remix Logic components, so every graph failed to load with unknown node types. Each component's registration is now instantiated explicitly instead of relying on MSVC instantiating unused template members.</p>
 <h2 id="2026-12-05">2026-12-05<a class="headerlink" href="#2026-12-05" title="Permanent link">&para;</a></h2>
+<h3 id="materials-sprite-sheets-that-animate-only-the-emissive-texture">Materials: sprite sheets that animate only the emissive texture<a class="headerlink" href="#materials-sprite-sheets-that-animate-only-the-emissive-texture" title="Permanent link">&para;</a></h3>
+<p>A material whose sprite sheet should play on its emissive texture alone animated every texture with the sheet, because the runtime did not read <code>enable_emission_animated_only</code>. Opaque and translucent USD materials with <code>inputs:enable_emission_animated_only</code> now play the sheet on the emissive texture only, and the other textures keep the whole UV range. API materials get the same flag through the new <code>remixapi_MaterialInfoSpriteSheetEXT</code>, chained on <code>remixapi_MaterialInfo</code>.
+- Options: none.
+- API: <code>remixapi_MaterialInfoSpriteSheetEXT</code> (<code>REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT</code>, <code>0x4E56000C</code>) with <code>emissionAnimatedOnly</code>. No version bump and no interface change; a runtime without the struct ignores it and animates every texture.
+- Commits: 0ba2c8409b9 (pull request #63).
+- Credit: Veitaserum4.
+- Docs: <a href="../../documentation/RemixApiChangelog/">RemixApiChangelog.md</a></p>
 <h3 id="linux-build-job-count-from-available-ram">Linux build: job count from available RAM<a class="headerlink" href="#linux-build-job-count-from-available-ram" title="Permanent link">&para;</a></h3>
 <p><code>scripts/build-linux.sh</code> without <code>-j</code> picks one ninja job per 1.5 GB of available RAM above 8 GB, at most 16 and the CPU count, instead of one job per CPU. One job per CPU could run a 32-thread machine out of memory beside a game, and the usual manual <code>-j 8</code> left half the CPU idle in the C++ step.
 - Options: <code>build-linux.sh -j</code> defaults to automatic.
