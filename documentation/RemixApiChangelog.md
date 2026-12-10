@@ -315,6 +315,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract; `remix_c.h` and `remixapi_Interface` are unchanged.
 
 ### Fixed
+- 2026-12-10: `CreateMesh` and `CreateMeshBatched` skip a surface whose vertex or index
+  count is `UINT32_MAX` or more, an unindexed surface whose vertex count is not a multiple
+  of 3, and a skinned surface with more than `REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT` bones
+  per vertex, and count it as `data`. A mesh left without surfaces returns
+  `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`, as before. The surface is unchanged.
 - 2026-12-08: a cyclic or overlong `pNext` chain no longer hangs the runtime or the bridge
   client. Every chain walk stops after 64 structs and logs a warning once per walk. A struct past
   that counts as not chained, and `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`

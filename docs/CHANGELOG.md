@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: broken D3D9 draws and API meshes are no longer read past their data
+A D3D9 draw whose index range reaches past its index buffer, whose first vertex does not fit in 32 bits, or whose vertex count no bound vertex stream limits is now rasterized without ray tracing it, instead of having its indices or vertices read past their buffers or sizing copies by a corrupt index. These are counted as `indexRange` and `vertexRange` in the `[SceneInput]` log line. `CreateMesh` and `CreateMeshBatched` skip, and count as `data`, a surface with a vertex or index count of `UINT32_MAX` or more, an unindexed surface whose vertex count is not a multiple of 3, and a skinned surface with more than 256 bones per vertex. Port of part of upstream `1b1c24bf787`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-d3d9-api-invalid-input`.
+- Docs: [frontend-conformance.md](frontend-conformance.md)
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

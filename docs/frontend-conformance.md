@@ -36,7 +36,7 @@ line every 300 frames, when anything was counted:
 | `transform` | reject | `prepareInstance` (object-to-world, GPU-instance copies), `setTransform` |
 | `camera` | reject | `setupCamera`, `applyDrawCamera`: a non-finite matrix, or a view that does not invert |
 | `empty` | reject | `createMesh` and the API's mesh creates: no vertices, or a mesh without surfaces |
-| `data` | reject | the API: null arrays with counts, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix |
+| `data` | reject | the API: null arrays with counts, a vertex or index count of 2^32 - 1 or more, an unindexed surface whose vertex count is not a multiple of 3, more than 256 bones per vertex, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix |
 | `unknownInstance` | reject | every call that names an instance handle that is not live, and an API update-describe of one |
 | `liveInstance` | reject | an API create of a live handle |
 | `unknownMesh` | reject | an API destroy or `UpdateMeshFromBuffers` of a mesh that is not live |
@@ -52,13 +52,17 @@ line every 300 frames, when anything was counted:
 | `bonesMissing` | fix | `prepareInstance`: bones the vertices name (`SkinningDesc::usedBones`) but the call lacks become identity |
 | `bonesLimit` | fix | `prepareInstance`: bones past 256 are dropped |
 | `boneIndex` | fix | the API's mesh creates: a blend index of 256 or more becomes 0. Buffer meshes do the same on the GPU without counting it |
-| `vertexRange` | raster fallback | the D3D9 frontend: a draw whose indices reach past a vertex stream it reads for ray tracing (`frontend::reportInput`) |
+| `vertexRange` | raster fallback | the D3D9 frontend: a draw whose indices reach past a vertex stream it reads for ray tracing, whose first vertex does not fit in 32 bits, or that no vertex stream with a stride holds in full (`frontend::reportInput`) |
+| `indexRange` | raster fallback | the D3D9 frontend: an indexed draw whose index range reaches past its index buffer (`frontend::reportInput`) |
 
 The interface sees a frontend's data only after the frontend has read it. Every frontend therefore bounds its own reads
 of the application's raw buffers before it hands anything over: the D3D9 frontend checks every vertex stream's range
 against its buffer before it copies (`D3D9Rtx::verticesInRange`), rasterizes a draw that fails and reports it as
 `vertexRange`. The check is exact: per element the ray tracing copy reads, the last vertex ends at
-`first + stride * (n - 1) + offset + size`. A new frontend does the same for its own buffer reads.
+`first + stride * (n - 1) + offset + size`. At least one stream with a stride has to hold the whole range, so a corrupt
+index cannot size the vertex count and its allocations past a real buffer. Before it reads the indices, the frontend
+checks the index range against the index buffer and reports a draw that fails as `indexRange`. A new frontend does the
+same for its own buffer reads.
 
 ## Catalogue
 
