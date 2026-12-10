@@ -47,6 +47,13 @@ Switching between the normal, DLSS frame generation and FSR frame generation pre
 - Options: none.
 - Commits: the commits of branch `fix/20261210-framegen-window-in-use`.
 
+### Haze v3: the sky provider composite compiles in about 20 s instead of 12 minutes
+`composite_sky_provider` took 723 s to compile cold on an RTX 5080 (538 to 725 s in game runs), so the first start and every start after a driver or runtime update waited about ten minutes in the shader prewarm. Slang inlines every call, and the composite called the aerial perspective at 16 sites, the cloud composite and the PSR segment haze twice each, and the haze check views evaluated the haze six more times: one copy of NUMOS's haze each time. The composite now runs the aerial perspective of every layer (primary and secondary path, main, alpha blend, each with its sky layer part) through one copy, in a loop over the layers the pixel has. The foreground's aerial perspective, the cloud composite and the segment haze each run their radiance and sky layer part through one copy, in a loop of one or two passes. The PSR split stays before the layer loop: inside it, the driver used all 255 registers and the pass took about 25 % longer. The haze check views moved to their own variant, `composite_sky_provider_haze_check`, which only those debug views bind, so the prewarm does not compile it. NUMOS's far fog no longer asks the driver to unroll its two-node loop (NUMOS 755b03f). Each layer gets the same inputs and the same code as before.
+- Options: none.
+- Measured (cold pipeline compile, empty pipeline cache, driver disk cache off, `scripts/measure_shader_compile.py`, RTX 5080, driver 620.85, Linux): `composite_sky_provider` 723 s -> about 20 s on a quiet machine (29 to 33 s at a load average of 25 to 40, where the dev shader's time was not measured); SPIR-V 8.5 MB -> 2.0 MB (508,733 -> 122,459 instructions); plain `composite` 0.25 s, unchanged. The haze check variant compiles in about 1 minute when its view is first chosen.
+- GPU time of the pass (960x540, offline harness, median of 200 dispatches): random inputs that take every path 0.483 -> 0.467 ms; a scene without PSR, alpha blend or foreground 0.353 -> 0.331 ms. The driver allocates 168 registers, as before.
+- Commits: the commits of branch `perf/20261210-haze-v3-compile-time`.
+
 ## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive
