@@ -39,6 +39,7 @@
 // NV-DXVK end
 
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <algorithm>
 #include <unordered_set>
@@ -908,8 +909,22 @@ namespace dxvk {
     info.enabledExtensionCount    = extensionNameList.count();
     info.ppEnabledExtensionNames  = extensionNameList.names();
     
+    // The loader loads implicit layers (overlays, capture and monitoring tools) and the GPU drivers inside vkCreateInstance.
+    // The offered layers are logged first, so a log that ends here still names what was being loaded when the call never returned.
+    {
+      const DxvkNameList offeredLayers = DxvkNameSet::enumInstanceLayers(m_vkl).toNameList();
+      std::string offered;
+      for (uint32_t i = 0; i < offeredLayers.count(); i++) {
+        offered += str::format(i ? ", " : "", offeredLayers.name(i));
+      }
+      Logger::info(str::format("Creating the Vulkan instance. Layers the Vulkan loader offers: ", offered.empty() ? "(none)" : offered));
+    }
+
+    const auto createStart = std::chrono::steady_clock::now();
     VkInstance result = VK_NULL_HANDLE;
     VkResult status = m_vkl->vkCreateInstance(&info, nullptr, &result);
+    const auto createMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - createStart).count();
+    Logger::info(str::format("vkCreateInstance returned ", status, " after ", createMs, " ms."));
 
     if (status != VK_SUCCESS) {
       Logger::err(str::format("Unable to create a Vulkan instance, error code: ", status, "."));
