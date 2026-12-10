@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: the bridge no longer crashes on a failed create or an unknown handle
+The bridge server checks every object it looks up for a command, so a command naming an object whose create failed, or a handle it does not know, is skipped instead of crashing the server; a volume lock still reads its rows from the queue. A failed `CreateAdditionalSwapChain` drops the link the client made to the implicit swap chain, so destroying the client's swap chain no longer destroys the implicit one. With create responses on, a create that the server reports as failed releases the client's object and returns a null pointer with the error. Port of part of upstream `1b1c24bf787`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-bridge-invalid-input`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
