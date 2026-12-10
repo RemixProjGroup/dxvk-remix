@@ -85,6 +85,73 @@ Tracy profiling is supported. Build with `-EnableTracy`, then connect [Tracy v0.
 - Add a [`CHANGELOG.md`](CHANGELOG.md) entry in the same commit for every major change (see `AGENTS.md`, Changelog).
 - Build clean before you merge: exit code 0 and zero compile errors.
 
+## Pull request checks
+
+Every pull request into `dev`, `main` or a `release/` branch runs these checks in GitHub Actions. Each one writes its result to the run's summary page, and failures point at the file or commit. Every check except the build runs locally too, from the repository root, with Python 3 and no extra packages. For the scripts in `scripts/ci/`, pass the branch you will merge into as `--base` (default `origin/dev`); they compare against the merge base.
+
+| Check | Workflow, job | Fails or warns |
+|---|---|---|
+| Build and unit tests | `build.yml`, `build-windows` | Fails |
+| Shader compile time (lavapipe) | `build.yml`, `shader-compile-time` | Fails |
+| Generated docs | `pr-checks.yml`, `generated-docs` | Fails |
+| Changelog | `pr-checks.yml`, `changelog` | Warns |
+| Remix API changelog | `pr-checks.yml`, `changelog` | Fails |
+| Line endings | `pr-checks.yml`, `hygiene` | Fails |
+| Commit messages and emails | `pr-checks.yml`, `hygiene` | Fails |
+
+### Build and unit tests
+
+The Windows job builds the debug, debugoptimized and release flavours and then runs the unit tests (`tests/rtx/unit/`) of each with `meson test`. A failing test prints its output in the job log, and the full `testlog.txt` is in the `build-logs-*` artifact. To reproduce it, run the test locally as the [`run-unit-tests` skill](../.agents/skills/run-unit-tests/SKILL.md) describes.
+
+### Shader compile time
+
+After the build, a Linux job takes the `.spv` files of the release build and those of the newest `dev` build the pull request is based on, and measures the cold pipeline compile time of every compute and ray tracing shader that changed with `scripts/measure_shader_compile.py` on Mesa lavapipe, a Vulkan driver that runs on the CPU. The table is on the run's summary page. The job fails when a pipeline fails to compile or goes over a budget: a pipeline more than 20 % or 2 s slower than the base, whichever is larger, or the total over the measured pipelines more than 10 % slower. The 30 s limit for one pipeline applies to the GPU run only. The budgets and how to bring a shader's compile time down are in the `shader-compile-time` skill (`.agents/skills/shader-compile-time/SKILL.md`). Lavapipe is much slower than a GPU driver and only catches large regressions.
+
+Maintainers can also measure every shader on an NVIDIA GPU: apply the `run-gpu-checks` label to the pull request, or start the Shader compile time (GPU) workflow by hand. That runs on a self-hosted runner, set up as [`ci-gpu-runner.md`](ci-gpu-runner.md) describes.
+
+### Generated docs
+
+`RtxOptions.md`, the Remix Logic catalogue (`src/ogn/remix-logic-catalogue.json`) and `RemixApiSurface.md` are generated from the source and must match it. The job fails when regenerating any of them gives a different file. To fix it, regenerate and commit the result:
+
+```
+python scripts/gen_rtx_options_md.py
+python scripts/gen_logic_catalogue.py
+python scripts-common/generate_remix_api_md.py
+```
+
+The first two need the `include/vulkan`, `nrc`, `nrd` and `numos` submodules (`git submodule update --init include/vulkan submodules/nrc submodules/nrd submodules/numos`), not a build. `--check` on either script tells you whether its file is current without writing it. The catalogue check also fails when an option's entry in the catalogue's tables does not match the source; the error names the option.
+
+### Changelog
+
+The job warns, without failing, when the pull request changes `src/` or an option in `RtxOptions.md` (adds or removes one, or changes a default) and does not touch `docs/CHANGELOG.md`. The summary lists the option changes it found. If the change is major (see `AGENTS.md`, Changelog), add the entry. A refactor or an internal fix needs none, and the warning can be ignored.
+
+Locally: `python scripts/ci/check_changelog.py --base origin/dev`.
+
+### Remix API changelog
+
+The job fails when `public/include/remix/remix_c.h` or `public/include/remix/remix.h` changes and `documentation/RemixApiChangelog.md` does not. Add a dated entry there, and update `docs/RemixApi.md` when the change needs it (see `AGENTS.md`, API Documentation). A header change that does not change the API, such as a comment fix, still gets a `Fixed` or `Changed` line.
+
+### Line endings
+
+The job fails when a changed file's committed line endings differ from the base branch's: a CRLF file must stay CRLF and an LF file must stay LF. Mixed line endings in a file that was consistent also fail. New files, binary files and files that are already mixed on the base branch are not checked. The usual cause is an editor or a tool such as `sed -i` that rewrites every line ending. To fix it, convert the file back and commit:
+
+```
+python -c "import sys; p=sys.argv[1]; d=open(p,'rb').read().replace(b'\r\n',b'\n'); open(p,'wb').write(d.replace(b'\n',b'\r\n'))" <file>
+```
+
+That makes the file CRLF. For an LF file, drop the second `replace`. Locally: `python scripts/ci/check_line_endings.py --base origin/dev`.
+
+### Commit messages and emails
+
+The job fails when a commit in the pull request has:
+
+- an AI attribution line, such as a `Co-Authored-By:` line that names an AI tool or model, or a "Generated with ..." line that names one;
+- an author or committer email that is not a GitHub noreply address (`<id>+<user>@users.noreply.github.com`, or `noreply@github.com` for commits GitHub makes itself). Addresses ending in `@nvidia.com` are allowed too, as commits cherry-picked from upstream dxvk-remix keep their NVIDIA authors. The AI attribution rule applies to those commits as well.
+
+Your noreply address is under GitHub, Settings, Emails. Set it with `git config user.email <address>`. To fix commits that are already made, rewrite them on your branch: `git rebase -i <base>` with `edit` on each commit, then `git commit --amend --reset-author` and the message fixed, then `git rebase --continue`. The rules forbid force pushes, so push the rewritten commits to a new branch and open the pull request from it. Credit for human co-authors stays.
+
+Locally: `python scripts/ci/check_commits.py --base origin/dev`. The check's own tests run with `python scripts/ci/test_check_commits.py`.
+
 ## Bug reports
 
 Bugs in Remix Plus go in this repo's issue tracker. Bugs in the broader RTX Remix toolkit belong in [NVIDIAGameWorks/rtx-remix](https://github.com/NVIDIAGameWorks/rtx-remix/issues).
