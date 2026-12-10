@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxso_decoder.h"
+#include "dxso_output_constants.h"
 #include "dxso_shader_math.h"
 #include <memory>
 
@@ -51,6 +52,8 @@ namespace dxvk {
     DxsoBaseColor baseColor;
     DxsoBaseColor litBaseColor;
     DxsoShaderMath math;
+    // Only filled for vertex shaders.
+    DxsoOutputConstants outputConstants;
   };
 
   class DxsoAnalyzer {

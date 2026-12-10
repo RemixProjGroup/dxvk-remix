@@ -3,6 +3,7 @@
 #include "d3d9_state.h"
 #include "d3d9_shader_matrix.h"
 #include "d3d9_shader_material.h"
+#include "../dxso/dxso_output_constants.h"
 #include "../dxvk/dxvk_buffer.h"
 #include "../dxvk/rtx_render/rtx_image_utils.h"
 #include "../util/util_threadpool.h"
@@ -124,6 +125,12 @@ namespace dxvk {
                  "Comma-separated vertex shader constant names that change often but do not move the captured geometry, such as "
                  "the camera position or a normal map strength. They are left out of the geometry hash and the change test, so "
                  "geometry keeps its identity while they change. A constant listed here that does move vertices leaves stale geometry.");
+      RTX_OPTION("rtx.worldSpaceCapture", bool, hashCapturedConstantsOnly, false,
+                 "Reads each vertex shader to find the constants that can reach the outputs a world-space capture keeps "
+                 "(position, the captured texture coordinate, normal and color). Only those constants decide whether a "
+                 "draw's capture is redone, so constants that only feed fog, lighting or shadow outputs no longer cost a "
+                 "capture each frame. Shaders the reader does not understand hash every constant, as with this off. "
+                 "It changes the geometry hashes of captured draws, so set it before making replacements or hash lists.");
       RTX_OPTION("rtx.worldSpaceCapture", std::string, albedoSamplers, "",
                  "Comma-separated pixel shader sampler names that hold the albedo texture, in order of preference. When the "
                  "bound pixel shader has one of them, its texture is the draw's color texture instead of the texture in stage 0, "
@@ -193,7 +200,8 @@ namespace dxvk {
                  "camera. The draw's own world-to-view constant is used when it has one, otherwise the frame's main camera.");
       RTX_OPTION("rtx.worldSpaceCapture", bool, autoCategories, false,
                  "Categorizes vertex shader draws whose texture has no category of its own from their render state. A textured "
-                 "draw with a perspective matrix but no depth test, or with an orthographic matrix, is UI. A draw with additive "
+                 "draw with a perspective matrix but no depth test, or with an orthographic matrix, is UI, and so is one without a "
+                 "depth test whose vertex shader's constant table names no matrix at all. A draw with additive "
                  "blending and no depth write is a particle. A draw with alpha blending, no depth write and a depth bias is a decal. "
                  "A draw whose object matrix (rtx.worldSpaceCapture.objectToWorldConstant) follows the camera is sky. Texture "
                  "categories set by hand always win.");
@@ -874,6 +882,8 @@ namespace dxvk {
     // previous frame, keyed by shader and draw range, and the changes counted since the last log line.
     std::unordered_map<XXH64_hash_t, std::vector<Vector4>> m_worldSpacePreviousConstants;
     std::unordered_map<std::string, uint32_t> m_worldSpaceChangedNames;
+    // The changes among them that the capture change test sees, keyed "<vertex shader>:<constant name>".
+    std::unordered_map<std::string, uint32_t> m_worldSpaceRecapturingNames;
     uint32_t m_worldSpaceChangedUnnamed = 0;
     uint32_t m_worldSpaceComparedDraws = 0;
     uint32_t m_worldSpaceChangedDraws = 0;
@@ -894,7 +904,21 @@ namespace dxvk {
 
     // Hashes the first registerCount vertex shader float constants. For a world-space captured draw it hashes them as
     // the capture replay sees them, without the camera, so the hash does not change when only the camera moves.
-    XXH64_hash_t hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed) const;
+    // With pKept, only the registers in it are hashed.
+    // Only hashVertexShaderConstants calls it, so every constant hash leaves out the same registers.
+    XXH64_hash_t hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed,
+                                                const DxsoConstantMask* pKept = nullptr) const;
+    // The float constants that can reach the outputs the bound vertex shader's capture keeps.
+    // Returns false when the shader could not be analysed, and every constant then counts.
+    bool capturedConstantMask(DxsoConstantMask& mask) const;
+    // The registers a world-space captured draw's constant hashes take under hashCapturedConstantsOnly, written to storage.
+    // Returns null when every register counts.
+    const DxsoConstantMask* keptConstants(DxsoConstantMask& storage) const;
+    // Hashes the bound vertex shader's float, integer and boolean constants. The capture change test, the geometry hash
+    // and the frontend identity all use it with the same pKept, since a skipped capture is kept only when the geometry
+    // hash agrees (see "Constants that reach the captured outputs" in
+    // WorldSpaceShaderCapture.md).
+    XXH64_hash_t hashVertexShaderConstants(XXH64_hash_t seed, const DxsoConstantMask* pKept) const;
 
     // The last camera read from vertex shader constants, for draws whose shader has no camera constant.
     bool m_worldSpaceHasCamera = false;
@@ -1094,6 +1118,7 @@ namespace dxvk {
     uint64_t m_frontendVsConstantsVersion = 0;
     XXH64_hash_t m_frontendVsConstantsShader = 0;
     XXH64_hash_t m_frontendVsConstantsHash = 0;
+    XXH64_hash_t m_frontendVsConstantsMask = 0;
 #endif
     // The first vertex of the last preparation's vertex range (the base vertex plus the lowest index), which
     // describeContent hashes from.
