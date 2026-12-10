@@ -25,6 +25,7 @@
 #include "rtx/pass/composite/composite_binding_indices.h"
 #include "rtx/pass/composite/composite_args.h"
 #include "rtx/pass/raytrace_args.h"
+#include "rtx/utility/debug_view_indices.h"
 #include "rtx_shader_manager.h"
 #include <dxvk_scoped_annotation.h>
 #include "rtx_imgui.h"
@@ -40,6 +41,7 @@
 
 #include <rtx_shaders/composite.h>
 #include <rtx_shaders/composite_sky_provider.h>
+#include <rtx_shaders/composite_sky_provider_haze_check.h>
 #include <rtx_shaders/composite_alpha_blend.h>
 #include "rtx_texture_manager.h"
 
@@ -176,17 +178,21 @@ namespace dxvk {
 
     PREWARM_SHADER_PIPELINE(CompositeShader);
 
-    // The sky provider variant is used only while a sky provider renders, see composite.comp.slang.
-    Rc<DxvkShader> getCompositeShader(bool skyProviderActive) {
-      return skyProviderActive
-        ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider)
-        : CompositeShader::getShader();
+    // The sky provider variant is used only while a sky provider renders, and its haze check variant only
+    // while a haze check debug view is shown, see composite.comp.slang.
+    Rc<DxvkShader> getCompositeShader(bool skyProviderActive, uint32_t debugView) {
+      if (!skyProviderActive) {
+        return CompositeShader::getShader();
+      }
+      return debugView >= DEBUG_VIEW_HAZE_GATE && debugView <= DEBUG_VIEW_HAZE_FULL_IDENTITY
+        ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider_haze_check)
+        : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider);
     }
 
     struct CompositeShaderVariantPrewarmer {
       CompositeShaderVariantPrewarmer() {
         AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] {
-          return getCompositeShader(true);
+          return getCompositeShader(true, DEBUG_VIEW_DISABLED);
         });
       }
     };
@@ -606,7 +612,7 @@ namespace dxvk {
     {
       ScopedGpuProfileZone(ctx, "Composition");
       ctx->setFramePassStage(RtxFramePassStage::Composition);
-      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getCompositeShader(compositeArgs.skyProviderActive != 0));
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getCompositeShader(compositeArgs.skyProviderActive != 0, compositeArgs.debugViewIdx));
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
     }
 
