@@ -32,7 +32,7 @@ Entry format:
 
 ### Option: keep recently changed geometry out of static merged BLASes
 A merged BLAS is rebuilt whenever any of its geometry changes. `rtx.splitBlasBucketsByVolatility` keeps geometry refit this frame apart from static geometry, but geometry that changes only every few frames went back into the static buckets on its quiet frames, so each change rebuilt a static bucket and its clutter. With the new option, geometry whose vertex data changed within the last N frames stays in the volatile buckets; a volatile bucket folds back into its static cluster no sooner than N frames after its last build. The first upload of new geometry does not count (the young-instance clusters already keep new geometry apart). Adapted from upstream `d5e548ac0e0` (`rtx.mergedBlas.separateChangingFrames`, default 30 there), on top of our volatility split rather than as a new bucket key. Not measured yet: needs a scene with geometry that deforms on some frames and not others.
-- Options: added `rtx.splitBlasBucketsByVolatilityFrames` (default 0 = off).
+- Options: added `rtx.accel.volatileGeometryFrames` (default 0 = off). Not set by the graphics presets: it changes BLAS build cost, not image quality.
 - Commits: the commits of branch `port/20261210-changing-blas`.
 
 ### Docs: precision in large worlds
