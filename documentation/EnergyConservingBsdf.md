@@ -24,7 +24,7 @@ Specular occlusion multiplies F0 before this, so the occluded specular energy go
 
 Unchanged: the opacity lobe, the thin-opaque transmission above the Lambert distance of 0.05 (at or below it the material gets thin-walled transmission, `documentation/FoliageSystem.md`, "Thin-walled transmission"), PSR (a mirror has a compensation factor of 1), the approximate weight used for light selection, thin-film Fresnel (it replaces the Fresnel term inside the compensated lobe), and translucent materials.
 
-The modes are 0, Legacy (off, the default), 1, Opt-in materials only, and 2, All opaque materials. Changing the mode rebuilds the materials and re-translates every draw, because it decides which materials carry their OpenPBR inputs (below).
+The modes are 0, Legacy (off), 1, Opt-in materials only, and 2, All opaque materials (the default). Changing the mode rebuilds the materials and re-translates every draw, because it decides which materials carry their OpenPBR inputs (below).
 
 A clear coat (`documentation/ClearCoatMaterial.md`) is dev's clear coat where the legacy BSDF shades the material, and the OpenPBR coat (below) where the energy-conserving BSDF shades it.
 

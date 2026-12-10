@@ -131,7 +131,7 @@ static_assert(static_cast<int>(EnergyConservingBsdfMode::Legacy) == ENERGY_CONSE
 struct EnergyConservingBsdfOptions {
   friend class ImGUI;
 
-  RTX_OPTION_ARGS("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::Legacy,
+  RTX_OPTION_ARGS("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::All,
              "Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 1: Opt-in materials only "
              "(materials with the USD input bsdf_model 1), 2: All opaque materials. A material's OpenPBR inputs "
              "(specular weight, colour and IOR, base diffuse roughness, coat, fuzz) apply only where this BSDF shades it.\n"

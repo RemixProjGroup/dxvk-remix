@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-10
+
+### The energy-conserving BSDF is on by default
+`rtx.opaqueMaterial.energyConservingBsdf.mode` now defaults to 2 (All opaque materials) instead of 0 (Legacy). The BSDF is a clear improvement overall: rough metals keep their brightness and no material reflects more light than it receives. A project that wants the earlier look sets mode 0 in its `rtx.conf`.
+- Options: flipped `rtx.opaqueMaterial.energyConservingBsdf.mode` from 0 to 2. Preset-independent: it changes how materials look, not quality for speed.
+- Commits: the commits of branch `feat/20261210-bsdf-default-on`.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
+
 ## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive

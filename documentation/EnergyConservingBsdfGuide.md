@@ -25,12 +25,12 @@ Energy-Conserving BSDF**:
 
 | Value | Menu name | Which opaque materials use the energy-conserving BSDF |
 | :-- | :-- | :-- |
-| 0 | Legacy | None. The default. Materials render as on earlier builds, and their OpenPBR inputs are ignored. |
+| 0 | Legacy | None. Materials render as on earlier builds, and their OpenPBR inputs are ignored. |
 | 1 | Opt-in Materials Only | Only materials that opt in (below). Every other material stays legacy. |
-| 2 | All opaque materials | Every opaque material, with or without OpenPBR inputs. |
+| 2 | All opaque materials | Every opaque material, with or without OpenPBR inputs. The default. |
 
-A game or a mod pack that uses opted-in materials sets mode 1 in its `rtx.conf`. Mode 2 is for comparing looks and
-for content made entirely for the new BSDF. Changing the mode at runtime rebuilds the materials, so the change shows
+Mode 2 is the default, so every opaque material gets the energy-conserving BSDF. A project that wants the earlier look
+sets mode 0 in its `rtx.conf`, and one that wants it only on materials that opt in sets mode 1. Changing the mode at runtime rebuilds the materials, so the change shows
 at once.
 
 Two more options apply while the mode is not Legacy:
