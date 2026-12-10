@@ -30,7 +30,7 @@
 #include <windows.h>
 
 // WaitOnAddress, WakeByAddressSingle
-#pragma comment(lib, "Synchronization.lib")
+#pragma comment(lib, "synchronization.lib")
 
 namespace bridge_util {
 
