@@ -256,7 +256,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `f7ab4643922` | 11-19 | Lock-free RtxOption reads on the draw path | maybe | Our option system differs. Profile our per-draw option reads first. |
 | `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | take | Merged BLAS wrote its transform into shared geometry. Small. |
 | `1554d27b993` | 11-18 | MathLib compile fix | skip | Ours compiles. |
-| `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | take | Bridge games' CPU cost. Half a day to 1 day. |
+| `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | taken → `94e2952b5b6` | LightMutex on our global client bridge mutex and the IPC writer channel; thread pool polls and padding; 64 command buffers. The d3d9_device.cpp setter half was already covered by our `SetterLock`. |
 
 Takes, grouped for porting, with an effort guess:
 - Translated world space motion vectors and NRD matrices: `4046a839b60`, `113461bae0d`, `78c26b74505`, `ab919f7e5c2`, `8533ecde818`, `5d6e1408687`. 1-2 days.

@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Less CPU time in bridge locks and the worker thread pool; 64 queued command buffers
+The bridge client's shared command mutex and the IPC writer channel mutex are now a light recursive mutex: one atomic operation to lock and one to unlock when uncontended, and a waiting thread sleeps in `WaitOnAddress`, instead of `std::recursive_mutex` / `std::mutex` bookkeeping on every D3D9 call. Idle thread pool workers check their queue without taking the pool lock, and the counters the scheduler and the workers write sit on separate cache lines. A Vulkan queue may hold 64 submitted command buffers instead of 18, so the CS thread no longer waits on the submit thread while the GPU is busy. Ported from upstream `f99c7ddf3d6`. Upstream's merging of each D3D9 setter's two locked sections into one was already done here (`SetterLock`, which also skips the lock on devices without `D3DCREATE_MULTITHREADED`).
+- Options: none.
+- Commits: the commits of branch `port/20261210-bridge-locks`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.
