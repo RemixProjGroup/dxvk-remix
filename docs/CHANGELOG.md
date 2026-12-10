@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: upscalers, NRC and frame generation fall back instead of crashing when they fail
+Under VRAM pressure or a failing NGX call, several features crashed the game instead of stepping aside. DLSS and DLSS Ray Reconstruction now switch to TAA-U when their NGX context cannot be created, and use the display size as render size when NGX cannot report one. NRC switches to SHaRC (or ReSTIR GI where SHaRC is not supported) when its context fails, instead of importance sampling. DLSS frame generation turns itself off when a GPU submission fails, with the reason shown where frame generation's status is. NGX feature contexts are only handed out with valid parameters, and NRD and XeSS wait for the GPU to finish before they destroy objects it may still use. A failed Vulkan call or check no longer stops at a breakpoint without a debugger attached, so the error is thrown and handled. Port of part of upstream `1b1c24bf787`.
+- Options: none added; the description of `rtx.integrateIndirectMode` now says NRC falls back to SHARC.
+- Commits: the commits of branch `port/20261210-upscaler-failure-fallbacks`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.
