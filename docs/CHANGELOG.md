@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: the bridge no longer crashes on a failed create or an unknown handle
+The bridge server checks every object it looks up for a command, so a command naming an object whose create failed, or a handle it does not know, is skipped instead of crashing the server; a volume lock still reads its rows from the queue. A failed `CreateAdditionalSwapChain` drops the link the client made to the implicit swap chain, so destroying the client's swap chain no longer destroys the implicit one. With create responses on, a create that the server reports as failed releases the client's object and returns a null pointer with the error. Port of part of upstream `1b1c24bf787`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-bridge-invalid-input`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.
