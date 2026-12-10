@@ -1,0 +1,92 @@
+# Fast checks on Linux runners for every pull request into dev, main or a release branch, and for pushes to
+# dev and main. docs/CONTRIBUTING.md (Pull request checks) says what each check does and how to fix a failure.
+# - Generated docs: RtxOptions.md, the Remix Logic catalogue and RemixApiSurface.md match the source.
+# - Changelogs (pull requests only): a warning when src/ or an option changes without docs/CHANGELOG.md,
+#   a failure when the Remix API headers change without documentation/RemixApiChangelog.md.
+# - Commit hygiene (pull requests only): line endings kept, no AI attribution lines, GitHub noreply emails.
+# The workflow runs on pull_request, so a fork's code gets a read-only token and no secrets.
+name: PR checks
+
+on:
+  pull_request:
+    branches: [dev, main, 'release/**']
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  generated-docs:
+    name: Generated docs up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The generators read enums and constants from these four submodules only.
+      - name: Fetch the submodules the generators read
+        run: git submodule update --init --depth 1 include/vulkan submodules/nrc submodules/nrd submodules/numos
+
+      - name: RtxOptions.md
+        if: ${{ !cancelled() }}
+        run: python3 scripts/gen_rtx_options_md.py --check
+
+      - name: Remix Logic catalogue
+        if: ${{ !cancelled() }}
+        run: python3 scripts/gen_logic_catalogue.py --check
+
+      - name: RemixApiSurface.md
+        if: ${{ !cancelled() }}
+        run: |
+          python3 scripts-common/generate_remix_api_md.py -o "$RUNNER_TEMP/RemixApiSurface.md"
+          if ! diff -u <(tr -d '\r' < RemixApiSurface.md) <(tr -d '\r' < "$RUNNER_TEMP/RemixApiSurface.md"); then
+            echo "::error file=RemixApiSurface.md,title=RemixApiSurface.md::RemixApiSurface.md is out of date. Run python scripts-common/generate_remix_api_md.py and commit the result."
+            exit 1
+          fi
+
+  changelog:
+    name: Changelogs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the changelogs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/check_changelog.py --base "$BASE_SHA" --head "$HEAD_SHA"
+
+  hygiene:
+    name: Line endings and commits
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Line endings
+        if: ${{ !cancelled() }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/check_line_endings.py --base "$BASE_SHA" --head "$HEAD_SHA"
+      - name: Tests of the commit check
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/test_check_commits.py
+      - name: Commit messages and emails
+        if: ${{ !cancelled() }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/check_commits.py --base "$BASE_SHA" --head "$HEAD_SHA"
