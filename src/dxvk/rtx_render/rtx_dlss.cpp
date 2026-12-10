@@ -257,8 +257,7 @@ namespace dxvk {
 
     // This frame's output stays unwritten, and the switch takes effect on the next frame.
     if (!m_dlssContext) {
-      Logger::err("[RTX] DLSS could not start, so the upscaler is TAA-U.");
-      RtxOptions::upscalerType.setDeferred(UpscalerType::TAAU);
+      RtxOptions::replaceFailedDlss(device(), "DLSS");
       return;
     }
 

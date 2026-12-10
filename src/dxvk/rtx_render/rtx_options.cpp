@@ -812,7 +812,38 @@ namespace dxvk {
     } else {
       ONCE(Logger::info(str::format("[RTX] DLSS is not supported on this device, so the upscaler is ", replacementName, ".")));
     }
-    upscalerType.setDeferred(replacement);
+    // A fallback is not the user's choice, so it stays out of the saved user settings.
+    upscalerType.setDeferred(replacement, fallbackLayer());
+  }
+
+  void RtxOptions::replaceFailedDlss(DxvkDevice* device, const char* failedName) {
+    DxvkObjects* common = device->getCommon();
+    DxvkFSR& fsr = common->metaFSR();
+
+    // The same order as for an unsupported DLSS. Going through the fallback state also lets
+    // replaceUnsupportedUpscaler replace a fallback FSR that cannot start.
+    UpscalerFallback::Device support {};
+    support.dlssSupported = false;
+    support.fsrCanUpscale = fork_hooks::fsrUpscalerAvailable() && fsr.canUpscale();
+    support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
+    const UpscalerFallback::Action action = fsr.upscalerFallback().update(UpscalerFallback::Selected::DLSS, support);
+
+    UpscalerType replacement = UpscalerType::TAAU;
+    const char* replacementName = "TAA-U";
+    if (action == UpscalerFallback::Action::UseFSR) {
+      replacement = UpscalerType::FSR;
+      replacementName = "FSR";
+    } else if (action == UpscalerFallback::Action::UseXeSS) {
+      replacement = UpscalerType::XeSS;
+      replacementName = "XeSS";
+    }
+
+    Logger::err(str::format("[RTX] ", failedName, " could not start, so the upscaler is ", replacementName, "."));
+    upscalerType.setDeferred(replacement, fallbackLayer());
+  }
+
+  const RtxOptionLayer* RtxOptions::fallbackLayer() {
+    return RtxOptionLayer::getQualityLayer();
   }
 
   std::string RtxOptions::getCurrentDirectory() {

@@ -702,7 +702,8 @@ namespace dxvk {
                    "NRC switches to SHARC first where the device supports SHARC.",
                    args.environment = "RTX_INTEGRATE_INDIRECT_MODE",
                    args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset.",
+    RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset."
+                    " When DLSS (or Ray Reconstruction) is not supported or fails to start, FSR is used instead, then XeSS, then TAA-U, whichever works; the replacement is not saved to the user settings.",
                     args.environment = "DXVK_UPSCALER_TYPE",
                     args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx", FrameGenerationType, frameGenerationType, FrameGenerationType::None,
@@ -2069,6 +2070,14 @@ namespace dxvk {
     // Replaces DLSS when it is selected but unsupported, with FSR, then XeSS, then TAA-U, whichever the device supports first.
     // When FSR was picked here and then cannot start, replaces it with XeSS, then TAA-U. An FSR the user picked stays.
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
+
+    // Replaces DLSS (or DLSS-RR) after it failed at runtime, with FSR, then XeSS, then TAA-U, as for an unsupported DLSS.
+    // failedName names the upscaler in the log line.
+    static void replaceFailedDlss(DxvkDevice* device, const char* failedName);
+
+    // The layer that runtime fallbacks write to: the Quality layer, which no menu saves. It outranks the user's
+    // settings, and an edit in the user menu clears it there, so the user can select the failed feature again.
+    static const RtxOptionLayer* fallbackLayer();
 
     static void Create() {
       if (s_instance == nullptr) {

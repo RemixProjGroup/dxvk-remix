@@ -149,8 +149,7 @@ namespace dxvk {
 
     // This frame's output stays unwritten, and the switch takes effect on the next frame.
     if (!m_rayReconstructionContext) {
-      Logger::err("[RTX] DLSS Ray Reconstruction could not start, so the upscaler is TAA-U.");
-      RtxOptions::upscalerType.setDeferred(UpscalerType::TAAU);
+      RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction");
       return;
     }
 
