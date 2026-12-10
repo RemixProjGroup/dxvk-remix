@@ -74,6 +74,17 @@ jobs:
         if-no-files-found: ignore
         retention-days: 30
 
+    # The release flavour's SPIR-V, for the shader compile time job below. A pull request's run compares its
+    # shaders against those of the newest dev push run that is an ancestor, so dev's copies are kept longer.
+    - name: Upload shader binaries
+      if: ${{ matrix.build-flavour == 'release' }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: rtx-shaders-spv
+        path: ${{matrix.output-subdir}}\src\dxvk\rtx_shaders\*.spv
+        if-no-files-found: error
+        retention-days: ${{ github.event_name == 'pull_request' && 7 || 30 }}
+
     - name: Copy readme, license notices and remixplus-settings.conf
       shell: pwsh
       run: |
@@ -138,3 +149,48 @@ jobs:
           _output\.trex\*.pdb
           _output\.trex\usd\*
           _output\.trex\numos\**
+
+  # Cold pipeline compile time of the shaders a pull request changes, on Mesa lavapipe (a CPU Vulkan driver),
+  # against the same shaders of the base branch, measured in the same job. Lavapipe is much slower than a GPU
+  # driver, so this catches large regressions, not small ones. The GPU check is shader-compile-gpu.yml.
+  shader-compile-time:
+    name: Shader compile time (lavapipe)
+    needs: build-windows
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      ICD: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Install Mesa lavapipe
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1
+        test -f "$ICD"
+
+    - name: Download this pull request's shaders
+      uses: actions/download-artifact@v7
+      with:
+        name: rtx-shaders-spv
+        path: new-spv
+
+    # The base shaders come from the newest successful dev push run whose commit is an ancestor of the merge
+    # base and whose artifact has not expired.
+    - name: Download the base shaders
+      id: base
+      run: bash scripts/ci/download_base_shaders.sh "$BASE_SHA" "$HEAD_SHA" base-spv
+
+    - name: Measure the changed shaders
+      if: ${{ steps.base.outputs.found == 'true' }}
+      run: bash scripts/ci/shader_compile_time.sh base-spv new-spv
