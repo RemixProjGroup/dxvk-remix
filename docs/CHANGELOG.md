@@ -35,6 +35,12 @@ Entry format:
 - Options: added `dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB` (default 0, which keeps the current sizes; a `dxvk.conf` setting read at startup, so it has no menu control).
 - Commits: the commits of branch `port/20261210-host-visible-chunk-size`.
 
+### CI: pull request checks, unit tests and shader compile time
+Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
+- Options: none.
+- Commits: the commits of branch `ci/20261210-pr-checks`.
+- Docs: [CONTRIBUTING.md, Pull request checks](CONTRIBUTING.md#pull-request-checks), [ci-gpu-runner.md](ci-gpu-runner.md)
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
