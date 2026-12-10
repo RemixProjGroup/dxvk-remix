@@ -567,7 +567,7 @@ namespace dxvk {
           uint64_t skinDeferredLate = 0; // ... decomposed with the last frame's camera, as none was set up this frame
           uint64_t verified = 0;         // repeats prepared in full for the self-check (CommitMode::VerifyRepeat)
           uint64_t verifyMismatches = 0; // ... whose full preparation differs from the scene's copy
-          uint64_t skippedCaptures = 0;  // draws whose world-space capture was skipped as unchanged
+          uint64_t skippedCaptureUpdates = 0; // updates of draws whose world-space capture was skipped as unchanged
           uint64_t skippedDropped[3] = {}; // ... that the scene's copy did not match: SkipMismatch
         } totals;
         uint32_t verifyLogs = 0;         // [D3D9v2] repeatMismatch lines written (first 20)
@@ -1040,7 +1040,7 @@ namespace dxvk {
           }
           DrawCallState kept = std::move(state);
           if (kept.worldSpaceCaptureSkipped) {
-            totals.skippedCaptures++;
+            totals.skippedCaptureUpdates++;
           }
 
           // An update that would describe the object as the scene already has it counts as seen, without the snapshot and
@@ -1588,7 +1588,7 @@ namespace dxvk {
               " lightsCreated=", totals.lightsCreated, " updated=", totals.updated,
               " unchangedUpdates=", totals.unchangedUpdates, " recreations=", totals.recreations,
               " verified=", totals.verified, " verifyMismatches=", totals.verifyMismatches,
-              " skippedCaptures=", totals.skippedCaptures, " (dropped: no copy ",
+              " skippedCaptureUpdates=", totals.skippedCaptureUpdates, " (dropped: no copy ",
               totals.skippedDropped[uint32_t(SkipMismatch::NoObject)], " description ",
               totals.skippedDropped[uint32_t(SkipMismatch::Description)], " world ",
               totals.skippedDropped[uint32_t(SkipMismatch::World)], ")",
