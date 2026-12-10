@@ -414,7 +414,7 @@ public:
 
   // ISceneManager but not really
   void clear(Rc<DxvkContext> ctx, bool needWfi);
-  // Unbinds the resources released by a clear() that had no context, such as one from an option callback.
+  // Unbinds the resources released by a clear() that had no context, such as the one during initialization.
   void releaseClearedBindings(DxvkContext& ctx) { m_accelManager.releaseClearedBindings(ctx); }
   // Clears only the ReplacementInstances whose buckets changed; unchanged RIs keep their
   // RtInstances, RtLights and graphs. Every consumer owns what it points at, so nothing
