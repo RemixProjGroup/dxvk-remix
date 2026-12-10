@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Option: keep recently changed geometry out of static merged BLASes
+A merged BLAS is rebuilt whenever any of its geometry changes. `rtx.splitBlasBucketsByVolatility` keeps geometry refit this frame apart from static geometry, but geometry that changes only every few frames went back into the static buckets on its quiet frames, so each change rebuilt a static bucket and its clutter. With the new option, geometry whose vertex data changed within the last N frames stays in the volatile buckets; a volatile bucket folds back into its static cluster no sooner than N frames after its last build. The first upload of new geometry does not count (the young-instance clusters already keep new geometry apart). Adapted from upstream `d5e548ac0e0` (`rtx.mergedBlas.separateChangingFrames`, default 30 there), on top of our volatility split rather than as a new bucket key. Not measured yet: needs a scene with geometry that deforms on some frames and not others.
+- Options: added `rtx.accel.volatileGeometryFrames` (default 0 = off). Not set by the graphics presets: it changes BLAS build cost, not image quality.
+- Commits: the commits of branch `port/20261210-changing-blas`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

@@ -166,6 +166,11 @@ public:
   RTX_OPTION("rtx.accel", float, tlasRefitMovedFraction, 0.25f,
              "With rtx.accel.tlasRefit: a TLAS is fully built again when more than this fraction (0 to 1) of its "
              "instances moved since its last full build.");
+  RTX_OPTION("rtx.accel", uint32_t, volatileGeometryFrames, 0,
+             "With rtx.splitBlasBucketsByVolatility, geometry whose vertex data changed within this many frames also "
+             "stays in the volatile merged BLAS buckets, not only geometry refit this frame. Geometry that changes "
+             "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
+             "the static geometry they hold. The first upload of new geometry does not count. 0 = off.");
 
   AccelManager(AccelManager const&) = delete;
   AccelManager& operator=(AccelManager const&) = delete;
