@@ -185,7 +185,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `583c6e246c5` | 12-09 | Declined crash report keeps session data | maybe | With `b78718f9c26`. |
 | `c0302866b6b` | 12-09 | Frame generation artifacts (DLFG) | take | DLFG ships here. Touches the G-buffer bindings and motion output, about 1 day. |
 | `59b29bd4763` | 12-09 | USDG: copy graph input dependencies | maybe | With the USDG ports (`62c1a5452`). |
-| `5367af62e4c` | 12-09 | Map-load crash: graph slots allocated up front | take | Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day. |
+| `5367af62e4c` | 12-09 | Map-load crash: graph slots allocated up front | taken → `3bf6ca1f3ad` | Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day. |
 | `c7f4035f5ea` | 12-09 | Volumetric environment light over the upper hemisphere | maybe | Changes froxel lighting; compare with the NUMOS sky feeding volumetrics first. |
 | `96fccda79f1` | 12-08 | USDG converter drops empty packages | maybe | With the USDG ports. |
 | `5d6e1408687` | 12-08 | GPU camera test on main, goldens | take | With `4046a839b60` (its test). |
