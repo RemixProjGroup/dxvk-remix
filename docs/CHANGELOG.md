@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: opacity micromap overflows, refits with micromaps, and draws without geometry
+Several crash causes under VRAM pressure and on unusual input. A per-geometry (dynamic) BLAS that has an opacity micromap bound before or after a refit is now fully built instead, because refitting a BLAS with micromaps caused sporadic device loss; animated alpha-tested meshes with micromaps therefore build instead of refitting. A micromap's subdivision level is lowered (with a one-time warning) until its micro-triangle count fits in 32 bits, and its buffer sizes and offsets are computed in 64 bits, so very large meshes no longer overflow them. A draw without positions or vertices is checked before it changes its cached geometry, is dropped with an error instead of reaching ray tracing, and a cache entry created for it is removed again. Terrain baking skips a material whose albedo texture has no image yet. Port of part of upstream `1b1c24bf787`. Not taken: upstream's BLAS-to-micromap pins and their cache bookkeeping, which `rtx.ommHoldBoundMicromaps` and `rtx.mergedBlasNoRefitOfOmmBlas` already cover in our accel manager, and its dynamic BLAS tracking in the unchanged-scene path, which `rtx.trackDynamicBlasOnChange` covers.
+- Options: none.
+- Commits: the commits of branch `port/20261210-omm-geometry-guards`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
