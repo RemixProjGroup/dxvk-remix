@@ -47,6 +47,12 @@ Switching between the normal, DLSS frame generation and FSR frame generation pre
 - Options: none.
 - Commits: the commits of branch `fix/20261210-framegen-window-in-use`.
 
+### Haze v3: the sky provider composite compiles in 16 s instead of 12 minutes
+`composite_sky_provider` took 723 s to compile cold on an RTX 5080 (538 to 725 s in game runs), so the first start and every start after a driver or runtime update waited about ten minutes in the shader prewarm. Slang inlines every call, and the composite called the aerial perspective at 16 sites, the cloud composite and the PSR segment haze twice each, and the haze check views evaluated the haze six more times: one copy of NUMOS's haze each time. The composite now runs every layer's aerial perspective, the clouds and the segment haze through one copy each, in a loop over the layers the pixel has. The haze check views moved to their own variant, `composite_sky_provider_haze_check`, which only those debug views bind, so the prewarm does not compile it. NUMOS's far fog no longer asks the driver to unroll its two-node loop (NUMOS 755b03f). Each layer gets the same inputs and the same code as before.
+- Options: none.
+- Measured (cold pipeline compile, empty pipeline cache, driver disk cache off, `scripts/measure_shader_compile.py`, median of 3, RTX 5080, driver 620.85, Linux): `composite_sky_provider` 723 s -> 16.0 s; SPIR-V 8.5 MB -> 1.8 MB (508,733 -> 106,761 instructions); plain `composite` 0.25 s, unchanged. The haze check variant compiles in about 1 minute when its view is first chosen.
+- Commits: the commits of branch `perf/20261210-haze-v3-compile-time`.
+
 ## 2026-12-09
 
 ### Fix: the ray traced world no longer vanishes while the game window is inactive
