@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Option: chunk size of resizable BAR video memory
+`dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB` sets the chunk size of memory that is both video memory and CPU-writable (resizable BAR), which otherwise uses `dxvk.deviceLocalMemoryChunkSizeMB` (128 MiB). Smaller chunks there leave less allocated but unused VRAM; small allocations use the smaller of it and 16 MiB. The chunk size options also no longer overflow above 4095 MiB. The three chunk size options are now described in `dxvk.conf`. Port of upstream `4d26122a04a`; its unit test change is for a memory diagnostics test Remix Plus does not have.
+- Options: added `dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB` (default 0, which keeps the current sizes; a `dxvk.conf` setting read at startup, so it has no menu control).
+- Commits: the commits of branch `port/20261210-host-visible-chunk-size`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
