@@ -92,6 +92,7 @@ Every pull request into `dev`, `main` or a `release/` branch runs these checks i
 | Check | Workflow, job | Fails or warns |
 |---|---|---|
 | Build and unit tests | `build.yml`, `build-windows` | Fails |
+| Shader compile time (lavapipe) | `build.yml`, `shader-compile-time` | Fails |
 | Generated docs | `pr-checks.yml`, `generated-docs` | Fails |
 | Changelog | `pr-checks.yml`, `changelog` | Warns |
 | Remix API changelog | `pr-checks.yml`, `changelog` | Fails |
@@ -101,6 +102,12 @@ Every pull request into `dev`, `main` or a `release/` branch runs these checks i
 ### Build and unit tests
 
 The Windows job builds the debug, debugoptimized and release flavours and then runs the unit tests (`tests/rtx/unit/`) of each with `meson test`. A failing test prints its output in the job log, and the full `testlog.txt` is in the `build-logs-*` artifact. To reproduce it, run the test locally as the [`run-unit-tests` skill](../.agents/skills/run-unit-tests/SKILL.md) describes.
+
+### Shader compile time
+
+After the build, a Linux job takes the `.spv` files of the release build and those of the newest `dev` build the pull request is based on, and measures the cold pipeline compile time of every compute and ray tracing shader that changed with `scripts/measure_shader_compile.py` on Mesa lavapipe, a Vulkan driver that runs on the CPU. The table is on the run's summary page. The job fails when a pipeline fails to compile or goes over a budget: the time of one pipeline, its increase over the base, or the increase of the total over the measured pipelines. The budgets and how to bring a shader's compile time down are in the `shader-compile-time` skill (`.agents/skills/shader-compile-time/SKILL.md`). Lavapipe is much slower than a GPU driver and only catches large regressions.
+
+Maintainers can also measure every shader on an NVIDIA GPU: apply the `run-gpu-checks` label to the pull request, or start the Shader compile time (GPU) workflow by hand. That runs on a self-hosted runner, set up as [`ci-gpu-runner.md`](ci-gpu-runner.md) describes.
 
 ### Generated docs
 

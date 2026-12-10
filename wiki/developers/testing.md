@@ -114,7 +114,8 @@ Unit tests and replays do not replace a game run for rendering changes. The
 
 | Workflow | Runs on | Does |
 | :-- | :-- | :-- |
-| [`build.yml`](../../.github/workflows/build.yml) | Pushes and pull requests to `dev`, `main` and `release/**`, published releases, by hand | Builds the runtime in three flavors with D3D11 and DXGI, runs the unit tests of each, builds the bridge, and uploads the packages. |
+| [`build.yml`](../../.github/workflows/build.yml) | Pushes and pull requests to `dev`, `main` and `release/**`, published releases, by hand | Builds the runtime in three flavors with D3D11 and DXGI, runs the unit tests of each, builds the bridge, and uploads the packages. For pull requests, it also measures the compile time of the changed shaders on Mesa lavapipe. |
+| [`shader-compile-gpu.yml`](../../.github/workflows/shader-compile-gpu.yml) | The `run-gpu-checks` label on a pull request, by hand | Measures the compile time of every shader on an NVIDIA GPU, on a self-hosted runner ([setup](../../docs/ci-gpu-runner.md)). |
 | [`pr-checks.yml`](../../.github/workflows/pr-checks.yml) | Pull requests to `dev`, `main` and `release/**`, pushes to `dev` and `main`, by hand | Checks that the generated docs are current, the changelogs are updated, line endings are kept, and commits carry no AI attribution and use GitHub noreply emails. |
 | [`pages.yml`](../../.github/workflows/pages.yml) | Pull requests to `dev` and `main`, pushes to `main`, by hand | Builds this website with `mkdocs build --strict`, and publishes it from `main` when the `PAGES_PUBLISH` variable is `true`. |
 

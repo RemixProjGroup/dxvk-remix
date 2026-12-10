@@ -32,7 +32,7 @@ done < <(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch d
 if [ -z "$run_id" ]; then
   echo "found=false" >> "$output"
   {
-    echo "### Shader compile time (lavapipe)"
+    echo "### Shader compile time (${DRIVER:-Mesa lavapipe})"
     echo
     echo "Skipped: no successful dev build in the last 100 runs has a commit that is an ancestor of this pull request's merge base (\`${merge_base:0:10}\`) and an unexpired shader artifact."
   } >> "$summary"

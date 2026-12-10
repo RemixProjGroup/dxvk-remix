@@ -6,7 +6,7 @@
 # DRIVER names the driver in the summary (default "Mesa lavapipe").
 # By default only the changed and added pipelines are measured, as a full lavapipe run over every shader takes
 # hours, so the script's total check covers the changed pipelines only. MEASURE_ALL=1 measures every pipeline
-# of both builds.
+# of the base build and the changed ones of the new build, which take the base's time when unchanged.
 set -euo pipefail
 
 base_dir=$1
@@ -41,7 +41,7 @@ if [ "$changed" -eq 0 ] && [ -z "${MEASURE_ALL:-}" ]; then
 fi
 
 if [ -n "${MEASURE_ALL:-}" ]; then
-  filters=(--all)
+  filters=()
 fi
 
 icd_args=()
@@ -62,7 +62,7 @@ fi
 
 {
   if [ -n "${MEASURE_ALL:-}" ]; then
-    echo "Every pipeline of both builds, on $driver. $changed changed against the base build."
+    echo "Every pipeline, on $driver. $changed changed against the base build and were measured again."
   else
     echo "$changed changed pipeline(s), measured against the base build's on $driver."
   fi
