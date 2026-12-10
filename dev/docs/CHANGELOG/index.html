@@ -4223,6 +4223,61 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-rtx-io-textures-released-or-shown-before-their-reads-finished" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: RTX IO textures released or shown before their reads finished
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-hangs-and-crashes-after-failed-gpu-submissions-presents-and-allocations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: hangs and crashes after failed GPU submissions, presents and allocations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#option-chunk-size-of-resizable-bar-video-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option: chunk size of resizable BAR video memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-asset-packages-with-usd-layers-or-unknown-entry-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: asset packages with USD layers or unknown entry types
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-crash-on-map-load-with-remix-logic-graphs-on-replacements-whose-meshes-were-not-drawn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: crash on map load with Remix Logic graphs on replacements whose meshes were not drawn
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ci-pull-request-checks-unit-tests-and-shader-compile-time" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10176,6 +10231,61 @@
   
     <nav class="md-nav" aria-label="2026-12-10">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-rtx-io-textures-released-or-shown-before-their-reads-finished" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: RTX IO textures released or shown before their reads finished
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-hangs-and-crashes-after-failed-gpu-submissions-presents-and-allocations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: hangs and crashes after failed GPU submissions, presents and allocations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#option-chunk-size-of-resizable-bar-video-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Option: chunk size of resizable BAR video memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-asset-packages-with-usd-layers-or-unknown-entry-types" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: asset packages with USD layers or unknown entry types
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-crash-on-map-load-with-remix-logic-graphs-on-replacements-whose-meshes-were-not-drawn" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: crash on map load with Remix Logic graphs on replacements whose meshes were not drawn
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#ci-pull-request-checks-unit-tests-and-shader-compile-time" class="md-nav__link">
@@ -16135,6 +16245,26 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-10">2026-12-10<a class="headerlink" href="#2026-12-10" title="Permanent link">&para;</a></h2>
+<h3 id="fix-rtx-io-textures-released-or-shown-before-their-reads-finished">Fix: RTX IO textures released or shown before their reads finished<a class="headerlink" href="#fix-rtx-io-textures-released-or-shown-before-their-reads-finished" title="Permanent link">&para;</a></h3>
+<p>A texture loaded through RTX IO (<code>rtx.io.enabled</code>) whose read failed to enqueue halfway, or whose RTX IO timeline could not be queried, could be published while reads were still writing it, or released while RTX IO still wrote into it. A texture is now published only after all of its reads complete, and a failed load keeps its image referenced until the reads it did enqueue are done, then is dropped. The failed texture keeps its previous image and is retried only by a forced load (hot reload), and the failure is logged. A timeline query that fails counts as not complete, and the RTX IO thread no longer flushes after RTX IO was released. Port of part of upstream <code>1b1c24bf787</code>.
+- Options: none.
+- Commits: the commits of branch <code>port/20261210-rtxio-read-completion</code>.</p>
+<h3 id="fix-hangs-and-crashes-after-failed-gpu-submissions-presents-and-allocations">Fix: hangs and crashes after failed GPU submissions, presents and allocations<a class="headerlink" href="#fix-hangs-and-crashes-after-failed-gpu-submissions-presents-and-allocations" title="Permanent link">&para;</a></h3>
+<p>Out of video memory, several failures left the runtime waiting forever or recording on null handles. Every failed queue submission or fence wait now goes through the GPU crash handling and exits with the crash dialog: a dropped command list never signals its fence or semaphores, so the old path for errors other than device loss could hang later waits. A present that throws discards its half-recorded command list and still signals the frame latency fence, in the regular and the external (API host) presenter, so the next frame does not wait forever. A swap chain that keeps failing to hand out an image is recreated at most three times, then the frame skips its present with a warning. Query pools that cannot be created skip their queries instead of recording on a null pool, a compressed clear allocates its zero buffer before it records barriers on the image, and an allocation that requires dedicated memory (exported or imported memory) keeps that requirement in the out-of-memory retries. Port of part of upstream <code>1b1c24bf787</code>; our descriptor set allocation already threw on failure.
+- Options: none.
+- Commits: the commits of branch <code>port/20261210-queue-failure-handling</code>.</p>
+<h3 id="option-chunk-size-of-resizable-bar-video-memory">Option: chunk size of resizable BAR video memory<a class="headerlink" href="#option-chunk-size-of-resizable-bar-video-memory" title="Permanent link">&para;</a></h3>
+<p><code>dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB</code> sets the chunk size of memory that is both video memory and CPU-writable (resizable BAR), which otherwise uses <code>dxvk.deviceLocalMemoryChunkSizeMB</code> (128 MiB). Smaller chunks there leave less allocated but unused VRAM; small allocations use the smaller of it and 16 MiB. The chunk size options also no longer overflow above 4095 MiB. The three chunk size options are now described in <code>dxvk.conf</code>. Port of upstream <code>4d26122a04a</code>; its unit test change is for a memory diagnostics test Remix Plus does not have.
+- Options: added <code>dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB</code> (default 0, which keeps the current sizes; a <code>dxvk.conf</code> setting read at startup, so it has no menu control).
+- Commits: the commits of branch <code>port/20261210-host-visible-chunk-size</code>.</p>
+<h3 id="fix-asset-packages-with-usd-layers-or-unknown-entry-types">Fix: asset packages with USD layers or unknown entry types<a class="headerlink" href="#fix-asset-packages-with-usd-layers-or-unknown-entry-types" title="Permanent link">&para;</a></h3>
+<p>Upstream's newer packager stores USD layers in asset packages as raw files, an entry type the runtime did not know. Looking such an entry up as a texture or buffer hit the "Unknown asset type" assert, and a release build handed out an asset without a type. The lookup now skips entries that are not stored as an image or buffer (raw files and any type this runtime does not know) and logs an error, or a warning with <code>rtx.automation.suppressAssetLoadingErrors</code>, so a loose file or an older package can still provide the asset. Port of upstream <code>7ee7768344d</code>; its USD resolver side (USDG) is not in Remix Plus.
+- Options: none.
+- Commits: the commits of branch <code>port/20261210-package-raw-file-entries</code>.</p>
+<h3 id="fix-crash-on-map-load-with-remix-logic-graphs-on-replacements-whose-meshes-were-not-drawn">Fix: crash on map load with Remix Logic graphs on replacements whose meshes were not drawn<a class="headerlink" href="#fix-crash-on-map-load-with-remix-logic-graphs-on-replacements-whose-meshes-were-not-drawn" title="Permanent link">&para;</a></h3>
+<p>A replacement's slots were allocated only when its first mesh was drawn. A graph of a replacement whose meshes were hidden or not drawn yet attached to a slot that did not exist, so the replacement never knew about it: each submission created another graph, and when map teardown freed the replacement, the graph kept a pointer to it. A replacement now allocates every slot when it installs its bucket, before any mesh, light or graph attaches, and its first drawn mesh becomes the root without resetting the slots. Replacements without a mesh root stay on the dynamic path, and a new root gets one more dynamic update, so a graph reset right after it is recovered. A slot count that does not match the bucket is logged once (with the mesh hash) and the draw is skipped. The external-draw and retained-scene replacement paths install the bucket the same way. Port of upstream <code>5367af62e4c</code> with the CPU half of its unit test (<code>test_replacement_graph_lifetime</code>); the GPU submission half was not ported, it depends on upstream's scene submission API.
+- Options: none.
+- Commits: the commits of branch <code>port/20261210-graph-slots-up-front</code>.</p>
 <h3 id="ci-pull-request-checks-unit-tests-and-shader-compile-time">CI: pull request checks, unit tests and shader compile time<a class="headerlink" href="#ci-pull-request-checks-unit-tests-and-shader-compile-time" title="Permanent link">&para;</a></h3>
 <p>Pull requests into <code>dev</code> now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (<code>RtxOptions.md</code>, the Remix Logic catalogue, <code>RemixApiSurface.md</code>) must match the source, a Remix API header change needs a <code>RemixApiChangelog.md</code> entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or <code>@nvidia.com</code> ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the <code>run-gpu-checks</code> label. A change to <code>src/</code> or to an option without a <code>docs/CHANGELOG.md</code> entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

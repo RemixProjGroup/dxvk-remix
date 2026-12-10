@@ -5459,7 +5459,7 @@
 <td><code>5367af62e4c</code></td>
 <td>12-09</td>
 <td>Map-load crash: graph slots allocated up front</td>
-<td>take</td>
+<td>taken → <code>3bf6ca1f3ad</code></td>
 <td>Dangling graph pointer on teardown; we run Remix Logic graphs. Has a unit test. Half a day.</td>
 </tr>
 <tr>
@@ -5543,7 +5543,7 @@
 <td><code>7ee7768344d</code></td>
 <td>12-08</td>
 <td>Raw-file entries in asset packages skipped</td>
-<td>take</td>
+<td>taken → <code>6ab73772b48</code></td>
 <td>Avoids an assert on USD layers in packages. Small.</td>
 </tr>
 <tr>
@@ -5837,14 +5837,14 @@
 <td><code>0836e6f1749</code></td>
 <td>11-30</td>
 <td>TLAS without ALLOW_UPDATE</td>
-<td>take</td>
-<td>We rebuild the TLAS every frame anyway. Trivial; check VRAM.</td>
+<td>covered</td>
+<td>Already so: our TLAS sets ALLOW_UPDATE only with <code>rtx.accel.tlasRefit</code> (default on), which refits the TLAS and needs it. With the option off the flag is not set. Recorded on <code>port/20261210-host-visible-chunk-size</code>.</td>
 </tr>
 <tr>
 <td><code>4d26122a04a</code></td>
 <td>11-29</td>
 <td>Less allocated unused VRAM</td>
-<td>take</td>
+<td>taken → <code>a228cdb0e98</code></td>
 <td>DXVK allocator chunk sizing. Small; measure VRAM.</td>
 </tr>
 <tr>
@@ -5900,8 +5900,8 @@
 <td><code>1b1c24bf787</code></td>
 <td>11-20</td>
 <td>GPU and CPU crashes under VRAM pressure and invalid input</td>
-<td>take</td>
-<td>42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days.</td>
+<td>taken in parts → <code>4eedfcd18e0</code> (OMM, geometry), <code>2b419dd6a03</code> (queue, present), <code>8ea58a3ab23</code> (upscalers), <code>bc64fc649bf</code> (RTX IO), <code>131ec3d329b</code> (D3D9, API input), <code>1b18e6edc4b</code> (bridge)</td>
+<td>Upstream BLAS pinning and unchanged-path dynamic BLAS tracking not taken: covered by <code>rtx.ommHoldBoundMicromaps</code>, <code>rtx.mergedBlasNoRefitOfOmmBlas</code> and <code>rtx.trackDynamicBlasOnChange</code>.</td>
 </tr>
 <tr>
 <td><code>fbde127dd16</code></td>
@@ -5942,8 +5942,8 @@
 <td><code>eefaa978332</code></td>
 <td>11-19</td>
 <td>GPU-instanced draw position with merged BLAS</td>
-<td>take</td>
-<td>Merged BLAS wrote its transform into shared geometry. Small.</td>
+<td>have equivalent</td>
+<td><code>268fb5b240e</code> (2026-10-28) already writes the transform address into the merged bucket's copies of the geometry (<code>BlasBucket::tryAddInstance</code>), never into the shared <code>BlasEntry::buildGeometries</code>, and the per-geometry BLAS build clears a stale address.</td>
 </tr>
 <tr>
 <td><code>1554d27b993</code></td>
