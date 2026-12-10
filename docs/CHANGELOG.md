@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: broken D3D9 draws and API meshes are no longer read past their data
+A D3D9 draw whose index range reaches past its index buffer, whose first vertex does not fit in 32 bits, or whose vertex count no bound vertex stream limits is now rasterized without ray tracing it, instead of having its indices or vertices read past their buffers or sizing copies by a corrupt index. These are counted as `indexRange` and `vertexRange` in the `[SceneInput]` log line. `CreateMesh` and `CreateMeshBatched` skip, and count as `data`, a surface with a vertex or index count of `UINT32_MAX` or more, an unindexed surface whose vertex count is not a multiple of 3, and a skinned surface with more than 256 bones per vertex. Port of part of upstream `1b1c24bf787`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-d3d9-api-invalid-input`.
+- Docs: [frontend-conformance.md](frontend-conformance.md)
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

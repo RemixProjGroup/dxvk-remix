@@ -329,10 +329,19 @@ namespace {
     if (surface.vertices_values == nullptr || (surface.indices_count != 0 && surface.indices_values == nullptr)) {
       return dxvk::SceneInput::Data;
     }
+    // The geometry holds 32-bit counts.
+    if (surface.vertices_count >= UINT32_MAX || surface.indices_count >= UINT32_MAX) {
+      return dxvk::SceneInput::Data;
+    }
+    // A surface without indices is a list of whole triangles.
+    if (surface.indices_count == 0 && surface.vertices_count % 3 != 0) {
+      return dxvk::SceneInput::Data;
+    }
     if (surface.skinning_hasvalue) {
       const remixapi_MeshInfoSkinning& skinning = surface.skinning_value;
       const uint64_t needed = uint64_t(surface.vertices_count) * skinning.bonesPerVertex;
-      if (skinning.bonesPerVertex == 0 || skinning.blendIndices_values == nullptr || skinning.blendWeights_values == nullptr ||
+      if (skinning.bonesPerVertex == 0 || skinning.bonesPerVertex > REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT ||
+          skinning.blendIndices_values == nullptr || skinning.blendWeights_values == nullptr ||
           skinning.blendIndices_count < needed || skinning.blendWeights_count < needed) {
         return dxvk::SceneInput::Data;
       }
@@ -2176,6 +2185,8 @@ namespace {
     if (allocatedSurfaces.empty()) {
       if (info->surfaces_count == 0) {
         countInput(dxvk::SceneInput::Empty);
+      } else if (info->surfaces_values == nullptr) {
+        countInput(dxvk::SceneInput::Data);
       }
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -2460,6 +2471,8 @@ namespace {
     if (pending.surfaces.empty()) {
       if (info->surfaces_count == 0) {
         countInput(dxvk::SceneInput::Empty);
+      } else if (info->surfaces_values == nullptr) {
+        countInput(dxvk::SceneInput::Data);
       }
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
