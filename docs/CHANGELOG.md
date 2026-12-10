@@ -30,6 +30,15 @@ Entry format:
 
 ## 2026-12-10
 
+### SCCR cone maps: softened steep edges, smoothed wall faces and cone maps for replacement textures (all opt-in)
+Tall, steep edges in a height map stretch the texture into streaks down the relief's walls. Two opt-in edits change the height once, when its cone map is made, at no cost per frame: softening raises the ground next to such an edge into a ramp, and wall smoothing merges per-texel grooves down a wall into one face. The march, cones, shadows and shading all read the edited height. A third option gives replacement (streamed) height textures cone maps, which they did not get before. With all three off, cone maps are made and used exactly as before.
+- Options: added `rtx.displacement.coneMap.softenSteepEdges` (default off) with `softenMaxAngle` (35), `softenMinHeight` (0), `softenCurve` (0.7) and `softenCut` (0); `rtx.displacement.coneMap.smoothWallFaces` (default off) with `smoothWallAngle` (12) and `smoothWallRadius` (8); `rtx.displacement.coneMap.worldUnitsPerUv` (0 = the reference density). Changing one makes every cone map again.
+- Options: added `rtx.displacement.coneMap.replacementTextures` (default off). On: a replacement height texture is loaded at its full size and kept there (its video memory is no longer streamed), and its cone map is made once the whole texture has loaded. Off: replacement heights are marched in linear steps, as before. The two edits above reach replacement heights only with it on.
+- While one of these options is on, live API materials are built again in place when their height's cone map arrives later, when one of the options changes, and when the displacement mode changes to or from SCCR. With all of them off, nothing is built again.
+- Fix: a changed `rtx.displacement.displacementFactor` (or in/out factor) reaches the material tables in an unchanged scene too. It changes no picture at fixed settings.
+- Commits: the commits of branch `feat/20261210-sccr-creo-balanced`.
+- Docs: [SccrDisplacement.md](../documentation/SccrDisplacement.md#cone-maps)
+
 ### Fix: RTX IO textures released or shown before their reads finished
 A texture loaded through RTX IO (`rtx.io.enabled`) whose read failed to enqueue halfway, or whose RTX IO timeline could not be queried, could be published while reads were still writing it, or released while RTX IO still wrote into it. A texture is now published only after all of its reads complete, and a failed load keeps its image referenced until the reads it did enqueue are done, then is dropped. The failed texture keeps its previous image and is retried only by a forced load (hot reload), and the failure is logged. A timeline query that fails counts as not complete, and the RTX IO thread no longer flushes after RTX IO was released. Port of part of upstream `1b1c24bf787`.
 - Options: none.

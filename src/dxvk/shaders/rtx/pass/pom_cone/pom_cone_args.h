@@ -42,6 +42,20 @@
 #define POM_CONE_REDUCE_MAX 2
 // output = (source.r at sourceMip, cone.r of the cell holding the texel, cells of 2^coarseShift texels)
 #define POM_CONE_COPY_HEIGHT_COARSE 3
+// Soften steep edges (rtx.displacement.coneMap.softenSteepEdges, PomConeMapManager::recordSoften), made once per height
+// map before every other pass reads it. The height is raised to the cone envelope of the higher texels around it,
+// h_env(p) = max_q (h(q) - softenStep * |p - q|_1), so no edge is steeper than softenStep per texel, but only by what
+// exceeds softenMinHeight: h' = max(h, h_env - softenMinHeight), so bumps lower than that keep their shape. The L1 envelope
+// is separable: X reads mip 0 of the source (Source) and writes the row pass; Y reads that (Source) and the source
+// (Cone) and writes mip 0 of the softened height. Both wrap and look softenRadius texels either way.
+#define POM_CONE_SOFTEN_X 5
+#define POM_CONE_SOFTEN_Y 6
+// output.r = the mean of the 2x2 texels under it in mip 0 of source (a one-mip view of sourceExtent): the softened mips.
+#define POM_CONE_SOFTEN_DOWN 7
+// Smooth wall faces (rtx.displacement.coneMap.smoothWallFaces): output.r = source.r, averaged along the wall (across the
+// gradient) over softenRadius texels either way where the slope passes softenStep (height per texel). Mip 0 of source,
+// wrapping; after the soften passes when both run.
+#define POM_CONE_SMOOTH_WALLS 8
 
 struct PomConeCopyArgs {
   // The whole level written. The dispatch covers the texels from origin on, and a merge of single tiles writes only those.
@@ -51,7 +65,17 @@ struct PomConeCopyArgs {
   uint mode;
   uvec2 origin;
   uint coarseShift;
-  uint pad0;
+  // POM_CONE_SOFTEN_*: the reach in texels, the largest height change per texel, and the height kept as detail.
+  uint softenRadius;
+  float softenStep;
+  float softenMinHeight;
+  // POM_CONE_SOFTEN_*: the ramp's shape, the drop at o texels from an edge being (o x softenStep)^softenCurve (1 =
+  // straight, below 1 = a steep shoulder easing into a long foot, above 1 = a rounded top dropping steeply at the foot).
+  float softenCurve;
+  // POM_CONE_SOFTEN_Y: 0 = fill the foot of an edge (raise the low side), 1 = cut into its top (lower the high side).
+  float softenCut;
+  uint softenPad1;
+  uint softenPad2;
 };
 
 // pom_cone_generate: the cone ratios of one tile of mip 0.

@@ -4514,6 +4514,21 @@ namespace dxvk {
     ImGui::Text("Queue: %u maps, %llu tiles to generate, %zu MB", coneProgress.pendingMaps,
                 static_cast<unsigned long long>(coneProgress.tilesRemaining),
                 (coneProgress.derivedBytes + (size_t(1) << 19)) >> 20);
+    // Cone maps for replacement (streamed) height textures; the two edits below reach those only with it.
+    RemixGui::Checkbox("Cone Maps for Replacement Textures (opt-in)", &PomConeMapManager::replacementTexturesObject());
+    // Soften the big steep edges of the height maps once, when their cone maps are made.
+    RemixGui::Checkbox("Soften Steep Edges (remakes cone maps)", &PomConeMapManager::softenSteepEdgesObject());
+    ImGui::BeginDisabled(!PomConeMapManager::softenSteepEdges());
+    RemixGui::DragFloat("Soften Max Edge Angle (degrees)", &PomConeMapManager::softenMaxAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
+    RemixGui::DragFloat("Soften Keep Detail Below (share of depth)", &PomConeMapManager::softenMinHeightObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
+    RemixGui::DragFloat("Soften Ramp Curve (1 = straight)", &PomConeMapManager::softenCurveObject(), 0.01f, 0.25f, 4.0f, "%.2f", sliderFlags);
+    RemixGui::DragFloat("Soften Cut Into Top (0 = fill foot, 1 = inward)", &PomConeMapManager::softenCutObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
+    ImGui::EndDisabled();
+    RemixGui::Checkbox("Smooth Wall Faces (remakes cone maps)", &PomConeMapManager::smoothWallFacesObject());
+    ImGui::BeginDisabled(!PomConeMapManager::smoothWallFaces());
+    RemixGui::DragFloat("Smooth Wall From (degrees)", &PomConeMapManager::smoothWallAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
+    RemixGui::DragInt("Smooth Wall Reach (texels)", &PomConeMapManager::smoothWallRadiusObject(), 0.1f, 1, 32, "%d", sliderFlags);
+    ImGui::EndDisabled();
     // A request to the manager, not an option write (see PomConeMapManager::bakeNow). Nothing generates in coarse-only
     // quality.
     ImGui::BeginDisabled(coarseOnlyCones);

@@ -61,10 +61,18 @@ namespace dxvk {
     };
 
     // The texture a material displaced with `height` should use; coneAvailable says whether it is a derived one.
-    TextureRef resolveHeight(const TextureRef& height, bool displaced, bool& coneAvailable);
+    // totalHeight (displaceIn + displaceOut, in UV) sets the softened edges' slope in texels (softenSteepEdges); the
+    // material that queues a map sets it.
+    TextureRef resolveHeight(const TextureRef& height, bool displaced, bool& coneAvailable, float totalHeight = 0.0f);
 
     // Records the pending cone map work. Once per frame, after the frame's materials are created, before ray tracing.
     void update(RtxContext& ctx);
+
+    // Changes when live (API) materials must be built again to resolve their height textures: the opt-in cone settings
+    // changed (softenSteepEdges, smoothWallFaces, replacementTextures), SCCR was switched on or off while one of them
+    // is on, or a replacement height that was not fully loaded at a material's build has loaded. It never changes
+    // while those settings are off. SceneManager::prepareSceneData rebuilds the materials in place.
+    uint32_t heightGeneration() const { return m_heightGeneration.load(); }
 
     // What is left to do, for the settings UI.
     struct Progress {
@@ -146,9 +154,61 @@ namespace dxvk {
                "SCCR: the folder of the cone cache. Empty = rtx-remix/cache/pom_cone next to the logs folder.");
     RTX_OPTION("rtx.displacement.coneMap", uint32_t, cacheMaxMB, 1024,
                "SCCR: the cone cache is trimmed to this size in MB at startup, oldest files first.");
+    RTX_OPTION("rtx.displacement.coneMap", bool, replacementTextures, false,
+               "SCCR: replacement (streamed) height textures get cone maps too. Off (the default): they are marched "
+               "without cones, and streamed like any other texture. On: each one is loaded at its full size and kept "
+               "there (its video memory is no longer streamed), its cone map is made once the whole texture has "
+               "loaded, and materials built before that are built again to pick it up. The cone map edits "
+               "(softenSteepEdges, smoothWallFaces) reach replacement height textures only with this on.");
+    RTX_OPTION("rtx.displacement.coneMap", bool, softenSteepEdges, false,
+               "SCCR: softens the tall, steep edges of every height map once, when its cone map is made, so walls in the "
+               "relief stop stretching the texture into streaks. The ground next to an edge taller than "
+               "rtx.displacement.coneMap.softenMinHeight is raised into a ramp no steeper than softenMaxAngle; smaller "
+               "bumps keep their shape. The march, cones, shadows and shading all see the softened relief, at no cost "
+               "per frame. Changing these settings makes every cone map again (a short hitch per map). Off by default.");
+    RTX_OPTION("rtx.displacement.coneMap", float, softenMaxAngle, 35.0f,
+               "SCCR soften steep edges: the steepest ramp, in degrees, as rendered: at the material's relief depth "
+               "(displaceIn + displaceOut) x rtx.displacement.displacementFactor, deepened like the march with world-unit "
+               "depth (referenceWorldUnitsPerUv over worldUnitsPerUv). 1 to 89.");
+    RTX_OPTION("rtx.displacement.coneMap", float, softenCurve, 0.7f,
+               "SCCR soften steep edges: the shape of the ramps, which still reach the same distance from the edge. "
+               "1 = straight at softenMaxAngle; below 1 = steep near the top of the edge, easing into a long gentle foot "
+               "(scree); above 1 = a rounded top, dropping steeply near the foot. 0.25 to 4.");
+    RTX_OPTION("rtx.displacement.coneMap", float, softenCut, 0.0f,
+               "SCCR soften steep edges: where the ramp goes. 0 = fills the foot of each edge (the low ground is raised, "
+               "the top stays); 1 = cuts into the top (the high ground is lowered, the wall slopes inward, the foot "
+               "stays); in between both, half each (a gentler ramp centred on the edge). 0 to 1.");
+    RTX_OPTION("rtx.displacement.coneMap", float, worldUnitsPerUv, 0.0f,
+               "SCCR soften / smooth wall angles: the world size of one UV tile on the surfaces using the height maps, "
+               "which world-unit depth deepens the relief by (referenceWorldUnitsPerUv / this, within "
+               "maxWorldUnitDepthScale). 0 = referenceWorldUnitsPerUv (no deepening).");
+    RTX_OPTION("rtx.displacement.coneMap", float, softenMinHeight, 0.0f,
+               "SCCR soften steep edges: edges lower than this share of the relief depth (0 to 1) are kept as they are, "
+               "so only the big ones are softened. 0 softens every edge.");
+    RTX_OPTION("rtx.displacement.coneMap", bool, smoothWallFaces, false,
+               "SCCR: smooths the faces of steep walls in every height map once, when its cone map is made (after "
+               "softenSteepEdges when both are on). Where the height map is steeper than smoothWallAngle it is averaged "
+               "along the wall, smoothWallRadius texels either way, so the per-texel grooves the relief extrudes down a "
+               "wall merge into one face. The wall keeps its height; flatter ground keeps its detail. Off by default.");
+    RTX_OPTION("rtx.displacement.coneMap", float, smoothWallAngle, 12.0f,
+               "SCCR smooth wall faces: the steepness, in degrees as rendered (as softenMaxAngle), from which a texel "
+               "counts as wall (fully from this angle, blending in from about half its slope). 1 to 89.");
+    RTX_OPTION("rtx.displacement.coneMap", int, smoothWallRadius, 8,
+               "SCCR smooth wall faces: how far along the wall the height is averaged, in texels either way (1 to 32).");
 
   private:
     struct Entry;
+
+    // What the soften settings are now: 0 when softening is off, else a hash of them. A map made with others is made again.
+    static uint64_t softenKey();
+    // How much deeper the rendered relief is than the material's depth (displacementFactor, world-unit depth), so the
+    // soften and smooth angles are the slopes on screen.
+    static float softenDepthScale();
+    // The disk cache key of a map: its source hash, with the soften settings it was made with.
+    static uint64_t cacheHash(const Entry& entry);
+    // The height every pass reads: the softened copy when there is one, else the source.
+    static Rc<DxvkImageView> passSource(const Entry& entry);
+    bool recordSoften(RtxContext& ctx, Entry& entry) const;
 
     bool createImage(Entry& entry) const;
     bool beginGeneration(Entry& entry) const;
@@ -173,6 +233,24 @@ namespace dxvk {
     void trimCache() const;
 
     dxvk::mutex m_mutex;
+    // Bumped when live materials must resolve their height textures again (heightGeneration).
+    std::atomic<uint32_t> m_heightGeneration { 0 };
+    // The cone settings the live materials were resolved with (update compares).
+    uint64_t m_resolvedOptionKey = 0;
+    // Replacement height textures not fully resident when a material resolved them, with the width resident then (0 =
+    // none); update() asks for the materials to be built again when more has loaded (under m_mutex).
+    struct WaitingSource {
+      Rc<ManagedTexture> texture;
+      uint32_t width = 0;
+    };
+    std::vector<WaitingSource> m_waitingSources;
+    // Frames since a waiting source last grew: past kWaitingRetryFrames the materials are built again, which asks for
+    // the stuck texture's load again (resolveHeight).
+    uint32_t m_waitingRetryFrames = 0;
+    // resolveHeight's outcome per source height texture, logged once per change ([SCCR] Height ...).
+    dxvk::mutex m_heightLogMutex;
+    std::unordered_map<size_t, uint32_t> m_heightLog;
+    void noteHeight(size_t sourceKey, uint32_t outcome, const std::string& text);
     // By the derived texture's unique key.
     std::unordered_map<size_t, std::unique_ptr<Entry>> m_entries;
     std::deque<size_t> m_pending;
