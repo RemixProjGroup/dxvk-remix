@@ -243,7 +243,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `4d26122a04a` | 11-29 | Less allocated unused VRAM | take | DXVK allocator chunk sizing. Small; measure VRAM. |
 | `2341b1cc0b4` | 11-26 | Eye reflectivity option | take | Replaces a magic number with the same default. Small. |
 | `ff593712569` | 11-26 | Skinned mesh templates in host memory | maybe | VRAM for replacement skinned meshes; measure. |
-| `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | take | Self-intersection far from the origin. Our resolver differs; 1 day. |
+| `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | taken → `e11285ccbd9` | Self-intersection far from the origin. Taken, adapted: also in the raster-first-hit loop; off in the TraceRay G-buffer passes while the software OMM resolve skip is on; flag in free payload bits. |
 | `953eaf13608` | 11-23 | Dissolve cutout for alpha-blended surfaces | maybe | With `a7ae74674`. |
 | `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | take | D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day. |
 | `6e161d22b2a` | 11-23 | Particle picking: push constant bank, clear buffer | maybe | With particle picking (`a0be2f7c3`). |
