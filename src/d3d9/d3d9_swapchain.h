@@ -238,6 +238,11 @@ namespace dxvk {
 
     void SynchronizePresent();
 
+    // NV-DXVK start: Signal the frame latency fence for a skipped present
+    // Without this signal, a later SyncFrameLatency can wait forever.
+    void SignalFrameLatency();
+    // NV-DXVK end
+
     // NV-DXVK start: input-queue liveness ping
     void RunInputQueuePing();
     // NV-DXVK end
@@ -321,6 +326,10 @@ namespace dxvk {
   class D3D9SwapchainExternal final : public D3D9SwapChainEx {
     Rc<RtxSemaphore> m_frameEndSemaphore;
     Rc<RtxSemaphore> m_frameResumeSemaphore;
+
+    // NV-DXVK start: Contain exceptions in the external present
+    void PresentFrame(HWND hDestWindowOverride);
+    // NV-DXVK end
 
   protected:
     int NumFrontBuffers() override { return 0; };

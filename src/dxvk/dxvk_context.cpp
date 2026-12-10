@@ -134,6 +134,21 @@ namespace dxvk {
   }
 
 
+  // NV-DXVK start: Discard a partially recorded command list
+  void DxvkContext::discardRecording() {
+    ScopedCpuProfileZone();
+    m_sdmaAcquires.reset();
+    m_sdmaBarriers.reset();
+    m_initBarriers.reset();
+    m_execAcquires.reset();
+    m_execBarriers.reset();
+    m_gfxBarriers.reset();
+
+    m_cmd = nullptr;
+  }
+  // NV-DXVK end
+
+
   void DxvkContext::flushCommandList() {
     ScopedCpuProfileZone();
     m_device->submitCommandList(
@@ -631,13 +646,36 @@ namespace dxvk {
 
     VkImageLayout layout = image->pickLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
+    // NV-DXVK start: Allocate the zero buffer before recording barriers on the image
+    // Allocation can throw, and the image is only tracked at the end of this function.
+    // The per-aspect createZeroBuffer calls below then reuse this buffer.
+    auto formatInfo = image->formatInfo();
+    VkDeviceSize zeroBufferSize = 0;
+
+    for (auto aspects = formatInfo->aspectMask; aspects; ) {
+      auto aspect = vk::getNextAspect(aspects);
+      auto extent = image->mipLevelExtent(subresources.baseMipLevel);
+      auto elementSize = formatInfo->elementSize;
+
+      if (formatInfo->flags.test(DxvkFormatFlag::MultiPlane)) {
+        auto plane = &formatInfo->planes[vk::getPlaneIndex(aspect)];
+        extent.width  /= plane->blockSize.width;
+        extent.height /= plane->blockSize.height;
+        elementSize = plane->elementSize;
+      }
+
+      VkExtent3D blockCount = util::computeBlockCount(extent, formatInfo->blockSize);
+      zeroBufferSize = std::max(zeroBufferSize, util::flattenImageExtent(blockCount) * elementSize);
+    }
+
+    createZeroBuffer(zeroBufferSize);
+
     this->initializeImage(image, subresources, layout,
       VK_PIPELINE_STAGE_TRANSFER_BIT,
       VK_ACCESS_TRANSFER_WRITE_BIT);
 
     m_execAcquires.recordCommands(m_cmd);
-
-    auto formatInfo = image->formatInfo();
+    // NV-DXVK end
 
     for (auto aspects = formatInfo->aspectMask; aspects; ) {
       auto aspect = vk::getNextAspect(aspects);

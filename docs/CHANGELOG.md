@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: hangs and crashes after failed GPU submissions, presents and allocations
+Out of video memory, several failures left the runtime waiting forever or recording on null handles. Every failed queue submission or fence wait now goes through the GPU crash handling and exits with the crash dialog: a dropped command list never signals its fence or semaphores, so the old path for errors other than device loss could hang later waits. A present that throws discards its half-recorded command list and still signals the frame latency fence, in the regular and the external (API host) presenter, so the next frame does not wait forever. A swap chain that keeps failing to hand out an image is recreated at most three times, then the frame skips its present with a warning. Query pools that cannot be created skip their queries instead of recording on a null pool, a compressed clear allocates its zero buffer before it records barriers on the image, and an allocation that requires dedicated memory (exported or imported memory) keeps that requirement in the out-of-memory retries. Port of part of upstream `1b1c24bf787`; our descriptor set allocation already threw on failure.
+- Options: none.
+- Commits: the commits of branch `port/20261210-queue-failure-handling`.
+
 ### Option: chunk size of resizable BAR video memory
 `dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB` sets the chunk size of memory that is both video memory and CPU-writable (resizable BAR), which otherwise uses `dxvk.deviceLocalMemoryChunkSizeMB` (128 MiB). Smaller chunks there leave less allocated but unused VRAM; small allocations use the smaller of it and 16 MiB. The chunk size options also no longer overflow above 4095 MiB. The three chunk size options are now described in `dxvk.conf`. Port of upstream `4d26122a04a`; its unit test change is for a memory diagnostics test Remix Plus does not have.
 - Options: added `dxvk.hostVisibleDeviceLocalMemoryChunkSizeMB` (default 0, which keeps the current sizes; a `dxvk.conf` setting read at startup, so it has no menu control).

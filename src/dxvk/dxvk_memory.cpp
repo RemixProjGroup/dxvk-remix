@@ -531,14 +531,17 @@ DxvkMemory::DxvkMemory() { }
     if (!result) {
       hints.set(DxvkMemoryFlag::IgnoreConstraints);
       hints.clr(DxvkMemoryFlag::Dedicated);
-      result = this->tryAlloc(req, nullptr, flags, hints, category);
+      // NV-DXVK start: Keep a required dedicated allocation and its export or import chain
+      // The pointer is only still set here when a dedicated allocation is required.
+      result = this->tryAlloc(req, dedAllocPtr, flags, hints, category);
+      // NV-DXVK end
     }
 
     // Empty chunks of other memory types and classes still count against the heap, so they
     // are returned to the driver before the allocation moves to slower memory or fails.
     if (!result) {
       this->freeUnusedChunks();
-      result = this->tryAlloc(req, nullptr, flags, hints, category);
+      result = this->tryAlloc(req, dedAllocPtr, flags, hints, category);
     }
 
     // If that still didn't work, probe slower memory types as well
