@@ -28,6 +28,7 @@ Each workflow has one skill file. Claude Code loads `.claude/skills/` and `.agen
 | `bridge-build` | `.claude/skills/bridge-build/SKILL.md` | Build the 32-bit bridge client and 64-bit bridge server with `bridge/scripts/build.ps1`. |
 | `deploy-and-test-game` | `.agents/skills/deploy-and-test-game/SKILL.md` | Deploy a build to a game target and launch it. |
 | `run-unit-tests` | `.agents/skills/run-unit-tests/SKILL.md` | Build and run the unit tests. |
+| `shader-compile-time` | `.agents/skills/shader-compile-time/SKILL.md` | Measure and minimize cold shader pipeline compile time for shader changes (`scripts/measure_shader_compile.py`). |
 
 ## Upstream Policy
 
@@ -236,6 +237,10 @@ When modifying shared headers, ensure both C++ and Slang code paths remain consi
 ### Optional Feature Code
 
 If you are adding a significant shader code path gated on an optional feature, read [`docs/ShaderVariants.md`](docs/ShaderVariants.md) first. Optional feature code must be a compile-time shader variant, not an unconditional `#define`.
+
+### Compile time
+
+Any change to shader code, shader variants or shader build flags runs the `shader-compile-time` skill before its PR. The PR shows the per-pipeline cold compile times against the base branch, the GPU cost and the image check. A pipeline over 30 s cold, or more than 20 % (or 2 s) slower than base, needs a stated reason.
 
 ### Slang Conventions
 
