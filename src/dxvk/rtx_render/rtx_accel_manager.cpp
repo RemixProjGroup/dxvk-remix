@@ -2522,7 +2522,10 @@ namespace dxvk {
         for (const CachedBucketState& cached : m_cachedBuckets) {
           if (cached.key.young || (cached.key.isVolatile && !cached.noFold)) {
             const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + optClusterYoungFrames);
+            // Same wait as the fold check above, or a volatile bucket would end the full-skip fast path every frame
+            // from since + young until it may fold.
+            const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + foldFrames);
           }
         }
       }

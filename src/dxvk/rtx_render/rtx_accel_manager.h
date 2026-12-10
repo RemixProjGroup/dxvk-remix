@@ -170,7 +170,8 @@ public:
              "With rtx.splitBlasBucketsByVolatility, geometry whose vertex data changed within this many frames also "
              "stays in the volatile merged BLAS buckets, not only geometry refit this frame. Geometry that changes "
              "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
-             "the static geometry they hold. The first upload of new geometry does not count. 0 = off.");
+             "the static geometry they hold. The first upload of new geometry does not count. Volatile buckets fold back "
+             "into their static cluster only while rtx.accel.clusterYoungFrames is above 0. 0 = off.");
 
   AccelManager(AccelManager const&) = delete;
   AccelManager& operator=(AccelManager const&) = delete;
