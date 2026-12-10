@@ -5942,10 +5942,11 @@ namespace dxvk {
 
     // Only a presented frame injects, so it sets the scene count that onBeginScene uses as the frame length.
     if (callInjectRtx) {
-      m_scenesLastPresentedFrame = m_scenesThisFrame;
-      if (!m_windowInactive.load(std::memory_order_acquire)) {
-        m_endingFramesWithoutPresent = false;
-      }
+      m_scenesLastPresentedFrame = m_scenesSincePresent / (m_framesEndedSincePresent + 1);
+      m_scenesSincePresent = 0;
+      m_framesEndedSincePresent = 0;
+      // A present shows that the game still presents, also while its window is inactive (windowed and borderless games do).
+      m_endingFramesWithoutPresent = false;
     }
     m_scenesThisFrame = 0;
 
@@ -5999,8 +6000,13 @@ namespace dxvk {
 
   void D3D9Rtx::onBeginScene() {
     ++m_scenesThisFrame;
-    if (m_windowInactive.load(std::memory_order_acquire)) {
-      m_endingFramesWithoutPresent = true;
+    ++m_scenesSincePresent;
+    // An inactive window counts as drawing without presenting only once far more scenes passed than a presented frame had.
+    if (!m_endingFramesWithoutPresent && m_windowInactive.load(std::memory_order_acquire)) {
+      const uint32_t presented = m_scenesLastPresentedFrame > 0 ? m_scenesLastPresentedFrame : 1;
+      if (m_scenesSincePresent > presented * 4 + 8) {
+        m_endingFramesWithoutPresent = true;
+      }
     }
     if (!m_endingFramesWithoutPresent || m_drawCallID == 0) {
       return;
@@ -6036,6 +6042,7 @@ namespace dxvk {
     }
     // No injection without a present.
     EndFrame(backBuffer->GetCommonTexture()->GetImage(), false);
+    ++m_framesEndedSincePresent;
 
     // The present count rejects repeated injectRtx calls, so without this the next frame's injection would be rejected.
     m_parent->EmitCs([](DxvkContext* ctx) {

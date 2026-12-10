@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-09
 
+### Fix: the ray traced world no longer vanishes while the game window is inactive
+With the window inactive, every scene past the last presented frame's scene count ended the frame without injection. A game that keeps presenting with a varying scene count per frame lost its ray traced world in each longer frame and showed only what came after the split. A present now always clears the state, and an inactive window ends frames without a present only once far more scenes than a presented frame's have passed. The frame length a present records is the scenes since the previous present divided by the frames in between, counting the frames ended without a present, so a device reset or one long frame while the window is inactive does not keep later frames split.
+- Options: none.
+- Commits: the commits of branch `fix/20261202-inactive-window-world`.
+- Credit: penkaty.
+
 ### World-space capture: camera detection for split view and projection engines
 Camera auto-detection found no camera in D3D9 shader games that send a three-register world-to-view matrix and a separate projection, and that draw much of the scene with object-to-view matrices or view-space bones: it took an inverse projection for a combined camera instead, and the scene was not ray traced. Inverse projections are now rejected as cameras, named matrices take their row or column layout from how the shader's code reads them, and shaders that project view-space positions have their projection replaced with the main camera's view-to-world matrix, so their geometry lands in world space.
 - Options: none.

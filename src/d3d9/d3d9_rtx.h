@@ -576,10 +576,15 @@ namespace dxvk {
     bool m_rtxInjectTriggered = false;
 
     // While the window is inactive or minimized a game may draw whole frames without presenting them.
-    // Frames are then ended at scene boundaries until the first present after the window is active again.
+    // Frames are then ended at scene boundaries until the next present.
     std::atomic<bool> m_windowInactive { false };
     bool m_endingFramesWithoutPresent = false;
     uint32_t m_scenesThisFrame = 0;
+    // Count the scenes and the frames ended without a present since the last present.
+    // Ending a frame without a present does not reset them.
+    uint32_t m_scenesSincePresent = 0;
+    uint32_t m_framesEndedSincePresent = 0;
+    // Holds the scenes per frame since the previous present, averaged over the frames ended without a present.
     uint32_t m_scenesLastPresentedFrame = 0;
 
     bool m_forceGeometryCopy = false;
