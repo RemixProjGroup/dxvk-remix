@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Less CPU time per draw: draw call cache index, game light conversions once per frame
+A draw that matched a cached BLAS entry exactly before now finds it through a hash index instead of walking its geometry bucket, and the bucket walk itself stops at the bucket's end instead of collecting the whole `equal_range` first. D3D9 games set the same fixed-function lights again for every model draw; each distinct light is now converted, and its replacement looked up, once per frame, and a replaced light already applied this frame is not applied again. Ported from upstream `da24666752a`. Its other two parts were already covered here: the legacy material defaults are cached and rebuilt only when an option they read changes, and the opacity micromap request statistics are advanced incrementally (`rtx.ommIncrementalBookkeeping`).
+- Options: none.
+- Commits: the commits of branch `port/20261210-cpu-lookups`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

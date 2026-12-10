@@ -23,11 +23,14 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
 #include "rtx_frontend_interface.h"
+#include "rtx_lights.h"
 #include "rtx_types.h"
+#include "../util/util_fast_cache.h"
 
 namespace dxvk {
   struct RtLight;
@@ -58,12 +61,25 @@ namespace dxvk {
       AxisAlignedBoundingBox lightBounds;
       uint32_t frameCreated = 0;
       uint32_t frameLastSeen = 0;
+      XXH64_hash_t lastLightHash = 0;   // ConvertedLight key of the game light last applied this frame
     };
+
+    // A game light converted this frame. Games set the same lights again for every model draw, so each distinct
+    // light is converted, and its replacement looked up, once per frame. Replacements and options change between
+    // frames, so the cache is dropped when the frame changes.
+    struct ConvertedLight {
+      std::optional<RtLight> rtLight;   // empty if the light could not be converted
+      XXH64_hash_t key = 0;             // Entry key: the light's hash and position
+      std::shared_ptr<const ReplacementBucket> bucket;
+    };
+    const ConvertedLight& convert(const frontend::FixedFunctionLight& light, XXH64_hash_t lightHash);
 
     static void destroy(Entry& entry);
 
     SceneManager& m_scene;
     std::unordered_map<XXH64_hash_t, Entry> m_entries;
+    fast_unordered_cache<ConvertedLight> m_converted;
+    uint32_t m_convertedFrame = ~0u;
     uint32_t m_collectFrame = ~0u;
     uint64_t m_clearEpoch = ~0ull;
     frontend::GameLightStats m_stats;
