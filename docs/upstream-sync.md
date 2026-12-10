@@ -197,7 +197,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `4046a839b60` | 12-02 | Motion vectors in translated world space | take | False motion near the eye far from the world origin. Check against our `rtx.worldOrigin` rebase. Group of 6 commits, 1-2 days. |
 | `6a14cd21bb1` | 12-08 | Per-emitter subframe particle spawning | maybe | Particle quality; decide with the particle work. |
 | `715255f3170` | 12-08 | Two use-after-free VRAM bugs | take | Crash fixes in accel and scene managers. Small. |
-| `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | take | Avoids an assert on USD layers in packages. Small. |
+| `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | taken → `6ab73772b48` | Avoids an assert on USD layers in packages. Small. |
 | `723d90d6c4c` | 12-08 | AGENTS.md personal-information rule | skip | Upstream's agent docs. |
 | `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | take | Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day. |
 | `3cecc1c672c` | 12-07 | Docs for targeting invisible meshes | take | Docs and .ogn text for four components we have. Trivial. |
