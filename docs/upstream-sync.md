@@ -239,8 +239,8 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `45913fcab19` | 12-01 | (duplicate of `65c7ce3ed14`) | maybe | Same change on another merge path. |
 | `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | take | RTXCR shading fix, one file. Small. |
 | `763e04c9b33` | 11-30 | Motion vectors for displaced POM surfaces | take | Small, two shaders. |
-| `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | take | We rebuild the TLAS every frame anyway. Trivial; check VRAM. |
-| `4d26122a04a` | 11-29 | Less allocated unused VRAM | take | DXVK allocator chunk sizing. Small; measure VRAM. |
+| `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | covered | Already so: our TLAS sets ALLOW_UPDATE only with `rtx.accel.tlasRefit` (default on), which refits the TLAS and needs it. With the option off the flag is not set. Recorded on `port/20261210-host-visible-chunk-size`. |
+| `4d26122a04a` | 11-29 | Less allocated unused VRAM | taken → `a228cdb0e98` | DXVK allocator chunk sizing. Small; measure VRAM. |
 | `2341b1cc0b4` | 11-26 | Eye reflectivity option | take | Replaces a magic number with the same default. Small. |
 | `ff593712569` | 11-26 | Skinned mesh templates in host memory | maybe | VRAM for replacement skinned meshes; measure. |
 | `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | take | Self-intersection far from the origin. Our resolver differs; 1 day. |
