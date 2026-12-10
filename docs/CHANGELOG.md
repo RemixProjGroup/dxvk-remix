@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: opacity micromap overflows, refits with micromaps, and draws without geometry
+Several crash causes under VRAM pressure and on unusual input. A per-geometry (dynamic) BLAS that has an opacity micromap bound before or after a refit is now fully built instead, because refitting a BLAS with micromaps caused sporadic device loss; animated alpha-tested meshes with micromaps therefore build instead of refitting. A micromap's subdivision level is lowered (with a one-time warning) until its micro-triangle count fits in 32 bits, and its buffer sizes and offsets are computed in 64 bits, so very large meshes no longer overflow them. A draw without positions or vertices is checked before it changes its cached geometry, is dropped with an error instead of reaching ray tracing, and a cache entry created for it is removed again. Terrain baking skips a material whose albedo texture has no image yet. Port of part of upstream `1b1c24bf787`. Not taken: upstream's BLAS-to-micromap pins and their cache bookkeeping, which `rtx.ommHoldBoundMicromaps` and `rtx.mergedBlasNoRefitOfOmmBlas` already cover in our accel manager, and its dynamic BLAS tracking in the unchanged-scene path, which `rtx.trackDynamicBlasOnChange` covers.
+- Options: none.
+- Commits: the commits of branch `port/20261210-omm-geometry-guards`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

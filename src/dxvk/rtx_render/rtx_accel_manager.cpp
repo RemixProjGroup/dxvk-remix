@@ -2184,6 +2184,13 @@ namespace dxvk {
         build = true;
       }
 
+      // An opacity micromap bound before or after the update requires a full build: updating a BLAS that contains
+      // opacity micromaps leads to sporadic device lost errors.
+      if (update && !build && (selectedBlas->hasOmm || blasEntry->buildGeometries[0].geometry.triangles.pNext != nullptr)) {
+        update = false;
+        build = true;
+      }
+
       // rtx.compactStableBlas: a compacted BLAS has no room for a build and is not refit.
       // Any GPU work on it goes into a fresh full-size BLAS instead (build always allocates one).
       if (selectedBlas.ptr() && selectedBlas->isCompacted() && update) {

@@ -101,7 +101,23 @@ namespace dxvk {
       ommFormat == VkOpacityMicromapFormatEXT::VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT
       ? device.properties().extOpacityMicromapProperties.maxOpacity2StateSubdivisionLevel
       : device.properties().extOpacityMicromapProperties.maxOpacity4StateSubdivisionLevel;
-    subdivisionLevel = std::min(inputSubdivisionLevel, maxSubdivisionLevel);
+    const uint32_t supportedSubdivisionLevel = std::min(inputSubdivisionLevel, maxSubdivisionLevel);
+
+    // Lower the level until numTriangles * 4^level fits in 32 bits, which baking, building and
+    // VkMicromapTriangleEXT::dataOffset require. The array size in bytes never exceeds that count.
+    // Later changes to the level only lower it.
+    const uint64_t numTrianglesToFit = std::max(numTriangles, 1u);
+    uint32_t fittedSubdivisionLevel = std::min(supportedSubdivisionLevel, 15u);
+    while (fittedSubdivisionLevel > 0 && (numTrianglesToFit << (2 * fittedSubdivisionLevel)) > UINT32_MAX) {
+      fittedSubdivisionLevel--;
+    }
+
+    if (fittedSubdivisionLevel < supportedSubdivisionLevel) {
+      ONCE(Logger::warn(str::format("[RTX Opacity Micromap] Reduced the subdivision level from ", supportedSubdivisionLevel, " to ", fittedSubdivisionLevel,
+                                    " for a mesh with ", numTriangles, " triangles, so that its micro triangle count fits in 32 bits.")));
+    }
+
+    subdivisionLevel = static_cast<uint16_t>(fittedSubdivisionLevel);
   }
 
   bool OpacityMicromapCacheItem::isCompatibleWithOmmRequest(const OmmRequest& ommRequest) {
@@ -2272,10 +2288,10 @@ namespace dxvk {
 
   template <typename IndexType>
   void calculateMicromapTriangleArrayBufferSizes(uint32_t numAllocatedTriangles,
-                                                 uint32_t& triangleArrayBufferSize,
-                                                 uint32_t& triangleIndexBufferSize) {
-    triangleArrayBufferSize = numAllocatedTriangles * sizeof(VkMicromapTriangleEXT);
-    triangleIndexBufferSize = numAllocatedTriangles * sizeof(IndexType);
+                                                 VkDeviceSize& triangleArrayBufferSize,
+                                                 VkDeviceSize& triangleIndexBufferSize) {
+    triangleArrayBufferSize = static_cast<VkDeviceSize>(numAllocatedTriangles) * sizeof(VkMicromapTriangleEXT);
+    triangleIndexBufferSize = static_cast<VkDeviceSize>(numAllocatedTriangles) * sizeof(IndexType);
   };
 
   template <typename IndexType>
@@ -2289,8 +2305,8 @@ namespace dxvk {
     Rc<DxvkBuffer>& triangleArrayBuffer,
     Rc<DxvkBuffer>& triangleIndexBuffer) {
 
-    uint32_t triangleArrayBufferSize;
-    uint32_t triangleIndexBufferSize;
+    VkDeviceSize triangleArrayBufferSize;
+    VkDeviceSize triangleIndexBufferSize;
     calculateMicromapTriangleArrayBufferSizes<IndexType>(numTriangles, triangleArrayBufferSize, triangleIndexBufferSize);
 
     // Create buffers
@@ -2331,7 +2347,10 @@ namespace dxvk {
 
     for (IndexType i = 0; i < numTriangles; i++) {
       hostTriangleArrayBuffer[i] = micromapTriangleDescTemplate;
-      hostTriangleArrayBuffer[i].dataOffset = i * opacityMicromapPerTriangleBufferSize;
+      // OpacityMicromapCacheItem limits the subdivision level so that every offset fits in 32 bits.
+      const uint64_t dataOffset = static_cast<uint64_t>(i) * opacityMicromapPerTriangleBufferSize;
+      assert(dataOffset <= UINT32_MAX);
+      hostTriangleArrayBuffer[i].dataOffset = static_cast<uint32_t>(dataOffset);
 
       *(ommIndex++) = i;
     }
@@ -2401,8 +2420,8 @@ namespace dxvk {
     VkMicromapBuildSizesInfoEXT sizeInfo = { VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT };
     calculateMicromapBuildInfo(ommUsageGroup, ommBuildInfo, sizeInfo);
 
-    uint32_t triangleArrayBufferSize;
-    uint32_t triangleIndexBufferSize;
+    VkDeviceSize triangleArrayBufferSize;
+    VkDeviceSize triangleIndexBufferSize;
     if (triangleIndexType == VK_INDEX_TYPE_UINT16)
       calculateMicromapTriangleArrayBufferSizes<uint16_t>(numTriangles, triangleArrayBufferSize, triangleIndexBufferSize);
     else
