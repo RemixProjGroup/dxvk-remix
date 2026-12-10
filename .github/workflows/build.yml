@@ -96,6 +96,7 @@ jobs:
     # The build compiles the unit tests and its install copies the DLLs they load next to them
     # (the unit install tag), so meson test only runs them.
     - name: Run unit tests
+      id: unit-tests
       shell: pwsh
       run: |
         Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
@@ -103,6 +104,12 @@ jobs:
         SetupBuild -BuildArch x64
         meson test -C ${{matrix.output-subdir}} --no-rebuild --print-errorlogs --timeout-multiplier 3
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # A crashed test prints nothing about where it stopped. This runs each one again under cdb and prints its stack.
+    - name: Show where crashed unit tests stopped
+      if: ${{ failure() && steps.unit-tests.outcome == 'failure' }}
+      shell: pwsh
+      run: python scripts\ci\show_crashed_tests.py ${{matrix.output-subdir}}
 
     - name: Upload build logs
       if: ${{ always() }}
@@ -113,6 +120,7 @@ jobs:
         path: |
           ${{matrix.output-subdir}}\meson-logs\meson-log.txt
           ${{matrix.output-subdir}}\meson-logs\testlog.txt
+          ${{matrix.output-subdir}}\meson-logs\testlog.json
           ${{matrix.output-subdir}}\update-deps.log
           update-deps.log
         if-no-files-found: ignore
