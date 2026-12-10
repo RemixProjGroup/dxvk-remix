@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: asset packages with USD layers or unknown entry types
+Upstream's newer packager stores USD layers in asset packages as raw files, an entry type the runtime did not know. Looking such an entry up as a texture or buffer hit the "Unknown asset type" assert, and a release build handed out an asset without a type. The lookup now skips entries that are not stored as an image or buffer (raw files and any type this runtime does not know) and logs an error, or a warning with `rtx.automation.suppressAssetLoadingErrors`, so a loose file or an older package can still provide the asset. Port of upstream `7ee7768344d`; its USD resolver side (USDG) is not in Remix Plus.
+- Options: none.
+- Commits: the commits of branch `port/20261210-package-raw-file-entries`.
+
 ### Fix: crash on map load with Remix Logic graphs on replacements whose meshes were not drawn
 A replacement's slots were allocated only when its first mesh was drawn. A graph of a replacement whose meshes were hidden or not drawn yet attached to a slot that did not exist, so the replacement never knew about it: each submission created another graph, and when map teardown freed the replacement, the graph kept a pointer to it. A replacement now allocates every slot when it installs its bucket, before any mesh, light or graph attaches, and its first drawn mesh becomes the root without resetting the slots. Replacements without a mesh root stay on the dynamic path, and a new root gets one more dynamic update, so a graph reset right after it is recovered. A slot count that does not match the bucket is logged once (with the mesh hash) and the draw is skipped. The external-draw and retained-scene replacement paths install the bucket the same way. Port of upstream `5367af62e4c` with the CPU half of its unit test (`test_replacement_graph_lifetime`); the GPU submission half was not ported, it depends on upstream's scene submission API.
 - Options: none.
