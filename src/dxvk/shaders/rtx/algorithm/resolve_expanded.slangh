@@ -157,7 +157,7 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
 }
 
 #define RESOLVE_RAY_QUERY(                                                                \
-  extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistance,       \
+  extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistanceArg,    \
   interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews)     \
 {                                                                                         \
   /* Initialize the payload with the current ray's state */                               \
@@ -172,6 +172,13 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
   payload.coneRadius = ray.coneRadius;                                                    \
   payload.direction = ray.direction;                                                      \
                                                                                           \
+  /* Holds the distance along currentRay of the hit that the segment needs to continue    \
+   from. Hit distances passed to hitFunction are measured from that. */                   \
+  float resolveSegmentStartDistance = 0.0f;                                               \
+                                                                                          \
+  /* Distance along currentRay of the last hit. */                                        \
+  float resolveHitDistance = 0.0f;                                                        \
+                                                                                          \
   /* Loop until a surface is resolved, or the maximum interaction count is hit */         \
   uint8_t interactionIteration;                                                           \
   for (interactionIteration = uint8_t(1);; ++interactionIteration)                        \
@@ -179,13 +186,16 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
     /* Reset the hit distance used for Resolve logic for this next iteration */           \
                                                                                           \
     payload.continueResolving = interactionIteration < maxInteractions;                   \
+    payload.continueAlongRay = false;                                                     \
                                                                                           \
     /* Preform the ray trace with the desired information */                              \
                                                                                           \
     /* Note: Live state across this call (not put into payload as it is not */            \
     /* needed for anything on the hit function side of things):             */            \
     /* - interactionIteration                                               */            \
-    /* - currentRay.tMax                                                    */            \
+    /* - currentRay                                                         */            \
+    /* - resolveSegmentStartDistance                                        */            \
+    /* - resolveHitDistance                                                 */            \
                                                                                           \
     {                                                                                                   \
       /* Invoke a Ray Query */                                                                          \
@@ -275,6 +285,8 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
                                                                                           \
       /* Construct hit info from the hit */                                               \
       RAY_HIT_INFO_CREATE_RAY_QUERY_COMMITTED(rayHitInfo, rayQuery)                       \
+      resolveHitDistance = rayHitInfo.hitDistance;                                        \
+      rayHitInfo.hitDistance -= resolveSegmentStartDistance;                              \
                                                                                           \
       /* Call the hit function */                                                         \
       hitFunction(extraArgs, rayHitInfo, payload);                                        \
@@ -289,9 +301,21 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
                                                                                           \
     /* Update current ray for next iteration */                                           \
                                                                                           \
-    currentRay.Origin = payload.origin;                                                   \
-    currentRay.Direction = payload.direction;                                             \
-    currentRay.TMax = max(currentRay.TMax - segmentHitDistance, 0.0f);                    \
+    if (payload.continueAlongRay && canRayContinue(resolveHitDistance))                   \
+    {                                                                                     \
+      /* Keep the ray and continue just past the current hit */                           \
+      resolveSegmentStartDistance = resolveHitDistance;                                   \
+      currentRay.TMin = calcRayContinueMinDistance(resolveHitDistance);                   \
+    }                                                                                     \
+    else                                                                                  \
+    {                                                                                     \
+      currentRay.Origin = payload.origin;                                                 \
+      currentRay.Direction = payload.direction;                                           \
+      currentRay.TMin = 0.0f;                                                             \
+      currentRay.TMax =                                                                   \
+        max(currentRay.TMax - resolveSegmentStartDistance - segmentHitDistanceArg, 0.0f); \
+      resolveSegmentStartDistance = 0.0f;                                                 \
+    }                                                                                     \
   }                                                                                       \
                                                                                           \
   if ((cb.debugView == interactionsDebugView1 || cb.debugView == interactionsDebugView2)  \
@@ -306,7 +330,7 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
 // the second iteration on. The hit function has one call site either way. The G-buffer pass uses it for the raster
 // first hit (rtx.ptPerformance.firstHit).
 #define RESOLVE_RAY_QUERY_WITH_FIRST_HIT(                                                                \
-  extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistance,       \
+  extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistanceArg,    \
   interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews,      \
   useFirstHit, firstHit)                                                                  \
 {                                                                                         \
@@ -322,6 +346,11 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
   payload.coneRadius = ray.coneRadius;                                                    \
   payload.direction = ray.direction;                                                      \
                                                                                           \
+  /* Distance along currentRay of the hit that the segment continues from, and of */      \
+  /* the last hit. Hit distances passed to hitFunction are measured from the first. */    \
+  float resolveSegmentStartDistance = 0.0f;                                               \
+  float resolveHitDistance = 0.0f;                                                        \
+                                                                                          \
   /* Loop until a surface is resolved, or the maximum interaction count is hit */         \
   uint8_t interactionIteration;                                                           \
   for (interactionIteration = uint8_t(1);; ++interactionIteration)                        \
@@ -329,13 +358,16 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
     /* Reset the hit distance used for Resolve logic for this next iteration */           \
                                                                                           \
     payload.continueResolving = interactionIteration < maxInteractions;                   \
+    payload.continueAlongRay = false;                                                     \
                                                                                           \
     /* Preform the ray trace with the desired information */                              \
                                                                                           \
     /* Note: Live state across this call (not put into payload as it is not */            \
     /* needed for anything on the hit function side of things):             */            \
     /* - interactionIteration                                               */            \
-    /* - currentRay.tMax                                                    */            \
+    /* - currentRay                                                         */            \
+    /* - resolveSegmentStartDistance                                        */            \
+    /* - resolveHitDistance                                                 */            \
                                                                                           \
     {                                                                                                   \
       /* Invoke a Ray Query */                                                                          \
@@ -440,6 +472,8 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
       rayHitInfo.geometryIndex = rayQuery.CommittedGeometryIndex();                       \
       rayHitInfo.frontHit = rayQuery.CommittedTriangleFrontFace();                        \
       }                                                                                   \
+      resolveHitDistance = rayHitInfo.hitDistance;                                        \
+      rayHitInfo.hitDistance -= resolveSegmentStartDistance;                              \
                                                                                           \
       /* Call the hit function */                                                         \
       hitFunction(extraArgs, rayHitInfo, payload);                                        \
@@ -454,9 +488,24 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
                                                                                           \
     /* Update current ray for next iteration */                                           \
                                                                                           \
-    currentRay.Origin = payload.origin;                                                   \
-    currentRay.Direction = payload.direction;                                             \
-    currentRay.TMax = max(currentRay.TMax - segmentHitDistance, 0.0f);                    \
+    /* The raster first hit's distance is not the traced ray's own, so the ray only */    \
+    /* continues past traced hits. */                                                     \
+    if (payload.continueAlongRay && canRayContinue(resolveHitDistance) &&                 \
+        !(interactionIteration == uint8_t(1) && (useFirstHit)))                           \
+    {                                                                                     \
+      /* Keep the ray and continue just past the current hit */                           \
+      resolveSegmentStartDistance = resolveHitDistance;                                   \
+      currentRay.TMin = calcRayContinueMinDistance(resolveHitDistance);                   \
+    }                                                                                     \
+    else                                                                                  \
+    {                                                                                     \
+      currentRay.Origin = payload.origin;                                                 \
+      currentRay.Direction = payload.direction;                                           \
+      currentRay.TMin = 0.0f;                                                             \
+      currentRay.TMax =                                                                   \
+        max(currentRay.TMax - resolveSegmentStartDistance - segmentHitDistanceArg, 0.0f); \
+      resolveSegmentStartDistance = 0.0f;                                                 \
+    }                                                                                     \
   }                                                                                       \
                                                                                           \
   if ((cb.debugView == interactionsDebugView1 || cb.debugView == interactionsDebugView2)  \
@@ -471,7 +520,7 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
 #define RESOLVE_RAY_TRACE(                                                                \
   extraArgs, ray, flags, sbtRecordOffset,                                                 \
   hitFunction,                                                                            \
-  maxInteractions, payload, segmentHitDistance,                                           \
+  maxInteractions, payload, segmentHitDistanceArg,                                        \
   interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews)     \
 {                                                                                         \
   /* Initialize the payload with the current ray's state */                               \
@@ -486,6 +535,9 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
   payload.coneRadius = ray.coneRadius;                                                    \
   payload.direction = ray.direction;                                                      \
                                                                                           \
+  /* Distance along currentRay of the hit that the segment continues from. */             \
+  float resolveSegmentStartDistance = 0.0f;                                               \
+                                                                                          \
   /* Loop until a surface is resolved, or the maximum interaction count is hit */         \
   uint8_t interactionIteration;                                                           \
   for (interactionIteration = uint8_t(1);; ++interactionIteration)                        \
@@ -493,13 +545,15 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
     /* Reset the hit distance used for Resolve logic for this next iteration */           \
                                                                                           \
     payload.continueResolving = interactionIteration < maxInteractions;                   \
+    payload.continueAlongRay = false;                                                     \
                                                                                           \
     /* Preform the ray trace with the desired information */                              \
                                                                                           \
     /* Note: Live state across this call (not put into payload as it is not */            \
     /* needed for anything on the hit function side of things):             */            \
     /* - interactionIteration                                               */            \
-    /* - currentRay.tMax                                                    */            \
+    /* - currentRay                                                         */            \
+    /* - resolveSegmentStartDistance                                        */            \
                                                                                           \
 {                                                                                         \
   /* Invoke Trace Ray */                                                                  \
@@ -559,9 +613,21 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
                                                                                           \
     /* Update current ray for next iteration */                                           \
                                                                                           \
-    currentRay.Origin = payload.origin;                                                   \
-    currentRay.Direction = payload.direction;                                             \
-    currentRay.TMax = max(currentRay.TMax - segmentHitDistance, 0.0f);                    \
+    if (payload.continueAlongRay)                                                         \
+    {                                                                                     \
+      /* Keep the ray and continue just past the current hit */                           \
+      resolveSegmentStartDistance = payload.segmentHitDistance;                           \
+      currentRay.TMin = calcRayContinueMinDistance(resolveSegmentStartDistance);          \
+    }                                                                                     \
+    else                                                                                  \
+    {                                                                                     \
+      currentRay.Origin = payload.origin;                                                 \
+      currentRay.Direction = payload.direction;                                           \
+      currentRay.TMin = 0.0f;                                                             \
+      currentRay.TMax =                                                                   \
+        max(currentRay.TMax - resolveSegmentStartDistance - segmentHitDistanceArg, 0.0f); \
+      resolveSegmentStartDistance = 0.0f;                                                 \
+    }                                                                                     \
   }                                                                                       \
                                                                                           \
   if ((cb.debugView == interactionsDebugView1 || cb.debugView == interactionsDebugView2)  \
@@ -575,9 +641,9 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
 #define RESOLVE_RAY_TRACE(                                                                \
   extraArgs, ray, flags, sbtRecordOffset,                                                 \
   hitFunction,                                                                            \
-  maxInteractions, payload, segmentHitDistance,                                           \
+  maxInteractions, payload, segmentHitDistanceArg,                                        \
   interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews)     \
-  RESOLVE_RAY_QUERY(extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistance, interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews)
+  RESOLVE_RAY_QUERY(extraArgs, ray, flags, hitFunction, maxInteractions, payload, segmentHitDistanceArg, interactionsDebugView1, interactionsDebugView2, allowWriteToInteractionsDebugViews)
 
 #endif
    

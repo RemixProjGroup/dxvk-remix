@@ -75,6 +75,8 @@ interface IBasePayloadState
   property bool continueResolving { get; set; }
   property bool directionAltered { get; set; }
   property vec4 accumulatedRotation { get; set; }
+  // Whether to continue along the same ray past the previous hit
+  property bool continueAlongRay { get; set; }
 
 #ifdef RAY_PIPELINE
   // Returns if the caller should reorder before invokeHitObject, along with coherence hints to use

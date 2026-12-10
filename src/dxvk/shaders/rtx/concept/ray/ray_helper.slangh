@@ -54,15 +54,43 @@ uint calculateMaterialType(RayHitInfo rayHitInfo)
   return (rayHitInfo.customIndex >> CUSTOM_INDEX_MATERIAL_TYPE_BIT) & surfaceMaterialTypeMask;    
 }
 
-#define RAY_HIT_INFO_CREATE_TRACE_RAY_HIT(variableName)                           \
+// A segment that continues along the same ray starts one step past the last hit
+static const uint kRayContinueDistanceSteps = 1u;
+
+// Returns the minimum distance of a segment that continues along the ray past a hit at hitDistance.
+float calcRayContinueMinDistance(float hitDistance)
+{
+  return asfloat(asuint(hitDistance) + kRayContinueDistanceSteps);
+}
+
+// Returns the distance of the hit that a segment with minDistance continues from.
+float calcRayContinueStartDistance(float minDistance)
+{
+  return minDistance > 0.0f ? asfloat(asuint(minDistance) - kRayContinueDistanceSteps) : 0.0f;
+}
+
+// Returns whether a segment can continue past a hit at hitDistance
+bool canRayContinue(float hitDistance)
+{
+  // check if the minimum offset hitDistance (kRayContinueDistanceSteps ULPs) is >= the equivalent of FLT_MIN
+  return calcRayContinueMinDistance(hitDistance) >= asfloat(0x00800000u);
+}
+
+// Hit distance is calculated from segmentStartDistance along the ray: the distance of the hit that the resolve segment
+// continues from (calcRayContinueStartDistance(RayTMin()) in a closest-hit shader whose loop continues along the ray),
+// or 0 to measure from the ray origin.
+#define RAY_HIT_INFO_CREATE_TRACE_RAY_HIT_FROM(variableName, segmentStartDistance) \
 RayHitInfo variableName;                                                          \
-variableName.hitDistance = RayTCurrent();                                         \
+variableName.hitDistance = RayTCurrent() - (segmentStartDistance);                \
 variableName.barycentricCoordinates = barycentricsToUint(barycentricCoordinates); \
 variableName.primitiveIndex = PrimitiveIndex();                                   \
 variableName.customIndex = InstanceID();                                          \
 variableName.geometryIndex = GeometryIndex();                                     \
 variableName.hasHit = true;                                                       \
 variableName.frontHit = HitKind() == HIT_KIND_TRIANGLE_FRONT_FACE;
+
+// Hit distance from the ray origin. A ray whose TMin is not a continued segment's (the software OMM re-trace) uses this.
+#define RAY_HIT_INFO_CREATE_TRACE_RAY_HIT(variableName) RAY_HIT_INFO_CREATE_TRACE_RAY_HIT_FROM(variableName, 0.0f)
 
 #define RAY_HIT_INFO_CREATE_TRACE_RAY_MISS(variableName) \
 RayHitInfo variableName;                                 \

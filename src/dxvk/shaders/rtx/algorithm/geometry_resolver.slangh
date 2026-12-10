@@ -131,6 +131,7 @@ GeometryResolverState geometryResolverStateCreateEmpty(u16vec2 pixelCoordinate)
   geometryResolverState.useAlternateDisocclusionThreshold = false;
   geometryResolverState.pomOpaqueSurfaceEncountered = false;
   geometryResolverState.alphaBlendSurfaceStored = false;
+  geometryResolverState.continueAlongRay = false;
 
   return geometryResolverState;
 }

@@ -101,12 +101,22 @@ void main(inout GeometryPSRResolverState rayPayload : SV_RayPayload, in float2 b
   }
 
   // Construct a Ray Hit Info from the hit
+  // Note: Segments continue along the ray (RESOLVE_RAY_TRACE) only while the software OMM resolve skip is off, since its
+  // re-traces move TMin past a skipped hit too. Otherwise TMin is 0 or a skip, and distances are from the ray origin.
 
-  RAY_HIT_INFO_CREATE_TRACE_RAY_HIT(rayHitInfo);
+  const bool canContinueAlongRay = !softOmmResolveSkipActive(SOFT_OMM_RESOLVE_PASS_GBUFFER);
+  RAY_HIT_INFO_CREATE_TRACE_RAY_HIT_FROM(rayHitInfo, canContinueAlongRay ? calcRayContinueStartDistance(RayTMin()) : 0.0f);
 
   // Invoke the Geometry PSR Resolver Vertex function and handle the payload
 
   EmptyExtraArgs extraArgs;
   
   geometryPSRResolverVertex(extraArgs, rayHitInfo, rayPayload);
+
+  rayPayload.continueAlongRay = rayPayload.continueAlongRay && canContinueAlongRay && canRayContinue(RayTCurrent());
+
+  if (rayPayload.continueAlongRay)
+  {
+    rayPayload.segmentHitDistance = RayTCurrent();
+  }
 }

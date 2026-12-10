@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: primary and reflection rays no longer skip or re-hit surfaces far from the world origin
+When a G-buffer ray passed through a surface (alpha-tested or clipped texels, translucent approximations, decals, inactive portals), the next segment started from a point pushed off that surface. Far from the world origin the push is coarse, so the new segment could start past a surface just behind the hit, or before the hit itself. The next segment now keeps the original ray and starts one float step past the hit distance, so every surface behind the hit is still found. Hit distances stay measured from the previous hit. Portal teleports, the raster first hit and the integrator's indirect rays still start a new ray. While the software opacity-micromap skip (`rtx.alphaBake.softwareOmmResolveSkip`) is on, the TraceRay G-buffer passes keep starting new rays, since that skip moves the ray's start too. Ported from upstream `f4efb1f258f`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-continuation-ray-precision`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
