@@ -113,7 +113,10 @@ void main(inout GeometryPSRResolverState rayPayload : SV_RayPayload, in float2 b
   
   geometryPSRResolverVertex(extraArgs, rayHitInfo, rayPayload);
 
-  rayPayload.continueAlongRay = rayPayload.continueAlongRay && canContinueAlongRay && canRayContinue(RayTCurrent());
+  // The hit function can stop resolving after it set continueAlongRay (stochastic alpha, forceFirstHitInGBufferPass).
+  // Then segmentHitDistance must keep the relative distance the vertex consumed.
+  rayPayload.continueAlongRay = rayPayload.continueAlongRay && rayPayload.continueResolving && canContinueAlongRay &&
+                               canRayContinue(RayTCurrent());
 
   if (rayPayload.continueAlongRay)
   {
