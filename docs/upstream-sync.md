@@ -254,7 +254,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
 | `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |
 | `f7ab4643922` | 11-19 | Lock-free RtxOption reads on the draw path | maybe | Our option system differs. Profile our per-draw option reads first. |
-| `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | take | Merged BLAS wrote its transform into shared geometry. Small. |
+| `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | have equivalent | `268fb5b240e` (2026-10-28) already writes the transform address into the merged bucket's copies of the geometry (`BlasBucket::tryAddInstance`), never into the shared `BlasEntry::buildGeometries`, and the per-geometry BLAS build clears a stale address. |
 | `1554d27b993` | 11-18 | MathLib compile fix | skip | Ours compiles. |
 | `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | take | Bridge games' CPU cost. Half a day to 1 day. |
 
