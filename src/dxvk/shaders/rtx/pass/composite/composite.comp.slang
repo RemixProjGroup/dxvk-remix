@@ -794,30 +794,20 @@ void applyAerialPerspective(
 #endif
 }
 
-// The steps of compositeResult's sky provider loop, as bit indices in the order they run. The foreground's
-// aerial perspective takes bits 0 and 1 (its sky layer part), before the clouds. Every other layer's aerial
-// perspective takes kHazeJobFirstStep + its kHazeLayer* kind, and kHazeLayerCount more for its sky layer part.
-static const uint kCompositeStepClouds = 2u;
-static const uint kCompositeStepLayers = 3u;
-static const uint kHazeJobFirstStep = 4u;
-
-// The layers that take an aerial perspective. The main layer is the pixel's own surface or sky, or at a PSR
-// pixel the air in front of the PSR surface. The primary and secondary layers are a PSR pixel's replaced paths.
+// The layers that take an aerial perspective in compositeResult's haze job loop, in the order they run.
+// The main layer is the pixel's own surface or sky, or at a PSR pixel the air in front of the PSR surface.
+// The primary and secondary layers are a PSR pixel's replaced paths. A layer's job is the bit of its kind,
+// and its sky layer part's job the bit kHazeLayerCount higher.
 static const uint kHazeLayerPrimary = 0u;
 static const uint kHazeLayerSecondary = 1u;
 static const uint kHazeLayerMain = 2u;
 static const uint kHazeLayerAlphaBlend = 3u;
 static const uint kHazeLayerCount = 4u;
-static const uint kHazeLayerForeground = kHazeLayerCount;
 
-// Returns the step bits of a layer's aerial perspective, and of its sky layer part when trackSkyLayer is set.
+// Returns the job bits of a layer's aerial perspective, and of its sky layer part when trackSkyLayer is set.
 uint hazeJobBits(uint kind, bool trackSkyLayer)
 {
-  if (kind == kHazeLayerForeground)
-  {
-    return trackSkyLayer ? 3u : 1u;
-  }
-  const uint bit = 1u << (kHazeJobFirstStep + kind);
+  const uint bit = 1u << kind;
   return trackSkyLayer ? bit | (bit << kHazeLayerCount) : bit;
 }
 
@@ -1207,14 +1197,26 @@ vec4 compositeResult(
     foregroundDistance = numosKmToWorld(foreground.w, skyArgs);
     foregroundVolumeAttenuation = calcVolumetricAttenuation(cb.volumeArgs, none, false,
       foregroundDistance, cameraGetWorldPosition(cb.camera), primaryRayDirections.worldDirection);
+    // The radiance and its sky layer part share one copy of the aerial perspective.
+    [loop]
+    for (uint layer = 0u; layer < (trackSkyLayer ? 2u : 1u); ++layer) {
+      vec3 value = layer == 0u ? foregroundRadiance : foregroundLayer;
+      applyAerialPerspective(pixelCoordinate, false, foregroundDistance, foregroundVolumeAttenuation,
+        saturate(vec3(1.0f) - primaryAttenuation), vec4(0.0f), value);
+      if (layer == 0u) {
+        foregroundRadiance = value;
+      } else {
+        foregroundLayer = value;
+      }
+    }
   }
 
-  // The sky provider steps run in one loop over the bits of `steps`, in this order (see kCompositeStep*):
-  // the foreground's aerial perspective, the sky disks and clouds, the split of a PSR pixel into its paths,
-  // and then the aerial perspective of every other layer. All layers share one copy of
-  // applyAerialPerspective: each inlined copy of NUMOS's haze adds tens of thousands of instructions
-  // and seconds to minutes to the pipeline's driver compile.
-  // Each layer has its radiance and, with trackSkyLayer, its sky layer part, both laid under the same air.
+  // Each inlined copy of NUMOS's haze adds tens of thousands of instructions and seconds to minutes to the
+  // pipeline's driver compile, so the radiance and its sky layer part share one copy where both take the
+  // same air (the foreground, the clouds and the PSR segments, each in a loop of one or two passes), and all
+  // layers' aerial perspective runs in one loop over the bits of `hazeJobs` (see kHazeLayer*).
+  // The PSR split stays out of that loop: inside it, the driver allocates the most registers and the pass
+  // takes about 25 % longer.
   vec4 cloudOverPixel = vec4(0.0f);
   vec3 radianceLayer = vec3(0.0f);
   vec3 alphaBlendLayer = vec3(0.0f);
@@ -1248,126 +1250,118 @@ vec4 compositeResult(
                                 foreground.w > 0.0f &&
                                 cb.skyProviderActive != 0;
 
-  // The base variant has none of these steps.
-  uint steps = kSkyProvider ? (1u << kCompositeStepClouds) | (1u << kCompositeStepLayers) : 0u;
-  if (separateForeground) {
-    steps |= hazeJobBits(kHazeLayerForeground, trackSkyLayer);
-  }
-  [loop]
-  while (steps != 0u) {
-    const uint step = firstbitlow(steps);
-    steps &= steps - 1u;
+  if (kSkyProvider) {
+    // The sun and moon disks, behind the clouds.
+    applySkyDisks(primaryMiss, geometryFlags.performedAnyPSR(), primaryRayDirections.worldDirection, primaryAttenuation,
+                  radianceOutput);
 
-    if (step == kCompositeStepClouds) {
-      // The sun and moon disks, behind the clouds.
-      applySkyDisks(primaryMiss, geometryFlags.performedAnyPSR(), primaryRayDirections.worldDirection, primaryAttenuation,
-                    radianceOutput);
-
-      // Clouds (NUMOS), before the aerial perspective: radianceOutput is the denoised surface radiance,
-      // or on a sky pixel the cloudless sky the geometry resolver wrote (plus volumetrics). PSR pixels
-      // received their clouds along their paths while path tracing.
-      // The radiance and its sky layer part share one copy of the cloud composite.
-      // cloudOverPixel is the radiance's, from the first pass.
-      [loop]
-      for (uint layer = 0u; layer < (trackSkyLayer ? 2u : 1u); ++layer) {
-        vec3 radiance = layer == 0u ? radianceOutput : radianceLayer;
-        vec3 alphaBlend = layer == 0u ? alphaBlendOutput : alphaBlendLayer;
-        vec3 foregroundValue = layer == 0u ? foregroundRadiance : foregroundLayer;
-        vec4 layerCloudOverPixel;
-        applyCloudComposite(
-          pixelCoordinate, primaryMiss, viewDistance, backgroundAlpha, primaryAttenuation,
-          radiance, alphaBlend, alphaBlendSurfaceValid, alphaBlendHitDistance,
-          foregroundValue, separateForeground ? foreground.w : 0.0f,
-          geometryFlags.performedAnyPSR(), layerCloudOverPixel);
-        if (layer == 0u) {
-          radianceOutput = radiance;
-          alphaBlendOutput = alphaBlend;
-          foregroundRadiance = foregroundValue;
-          cloudOverPixel = layerCloudOverPixel;
-        } else {
-          radianceLayer = radiance;
-          alphaBlendLayer = alphaBlend;
-          foregroundLayer = foregroundValue;
-        }
+    // Clouds (NUMOS), before the aerial perspective: radianceOutput is the denoised surface radiance,
+    // or on a sky pixel the cloudless sky the geometry resolver wrote (plus volumetrics). PSR pixels
+    // received their clouds along their paths while path tracing.
+    // The radiance and its sky layer part share one copy of the cloud composite.
+    // cloudOverPixel is the radiance's, from the first pass.
+    [loop]
+    for (uint layer = 0u; layer < (trackSkyLayer ? 2u : 1u); ++layer) {
+      vec3 radiance = layer == 0u ? radianceOutput : radianceLayer;
+      vec3 alphaBlend = layer == 0u ? alphaBlendOutput : alphaBlendLayer;
+      vec3 foregroundValue = layer == 0u ? foregroundRadiance : foregroundLayer;
+      vec4 layerCloudOverPixel;
+      applyCloudComposite(
+        pixelCoordinate, primaryMiss, viewDistance, backgroundAlpha, primaryAttenuation,
+        radiance, alphaBlend, alphaBlendSurfaceValid, alphaBlendHitDistance,
+        foregroundValue, separateForeground ? foreground.w : 0.0f,
+        geometryFlags.performedAnyPSR(), layerCloudOverPixel);
+      if (layer == 0u) {
+        radianceOutput = radiance;
+        alphaBlendOutput = alphaBlend;
+        foregroundRadiance = foregroundValue;
+        cloudOverPixel = layerCloudOverPixel;
+      } else {
+        radianceLayer = radiance;
+        alphaBlendLayer = alphaBlend;
+        foregroundLayer = foregroundValue;
       }
-      continue;
     }
+  }
 
-    if (step == kCompositeStepLayers) {
-      mainPart = radianceOutput;
-      uint layers = hazeJobBits(kHazeLayerMain, trackSkyLayer);
-      if (psrAerialSurface) {
-        const float psrSurfaceDistance = numosKmToWorld(foreground.w, skyArgs);
-        const vec3 psrSurfaceVolumeAttenuation = calcVolumetricAttenuation(cb.volumeArgs, none, false,
-          psrSurfaceDistance, cameraGetWorldPosition(cb.camera), primaryRayDirections.worldDirection);
+  // The base variant has no haze jobs.
+  uint hazeJobs = 0u;
+  if (kSkyProvider) {
+    mainPart = radianceOutput;
+    uint layers = hazeJobBits(kHazeLayerMain, trackSkyLayer);
+    if (psrAerialSurface) {
+      const float psrSurfaceDistance = numosKmToWorld(foreground.w, skyArgs);
+      const vec3 psrSurfaceVolumeAttenuation = calcVolumetricAttenuation(cb.volumeArgs, none, false,
+        psrSurfaceDistance, cameraGetWorldPosition(cb.camera), primaryRayDirections.worldDirection);
 
-        const bool primaryHit = primaryLinearViewZ != cb.primaryDirectMissLinearViewZ;
-        const float secondaryHitDistance = geometryFlags.secondarySurfaceMask ? SecondaryHitDistance[pixelCoordinate] : -1.0f;
-        const bool secondaryHit = secondaryHitDistance > 0.0f;
+      const bool primaryHit = primaryLinearViewZ != cb.primaryDirectMissLinearViewZ;
+      const float secondaryHitDistance = geometryFlags.secondarySurfaceMask ? SecondaryHitDistance[pixelCoordinate] : -1.0f;
+      const bool secondaryHit = secondaryHitDistance > 0.0f;
 
-        primaryPart = primaryHit ? remodulatedTotalPrimaryRadiance * volumeAttenuation : vec3(0.0f);
-        secondaryPart = secondaryHit ? remodulatedTotalSecondaryRadiance * volumeAttenuation : vec3(0.0f);
-        mainPart = radianceOutput - primaryPart - secondaryPart;
+      primaryPart = primaryHit ? remodulatedTotalPrimaryRadiance * volumeAttenuation : vec3(0.0f);
+      secondaryPart = secondaryHit ? remodulatedTotalSecondaryRadiance * volumeAttenuation : vec3(0.0f);
+      mainPart = radianceOutput - primaryPart - secondaryPart;
 
-        primaryWeight = primaryHit ? saturate(primaryAttenuation) : vec3(0.0f);
-        secondaryWeight = secondaryHit ? saturate(secondaryAttenuation) : vec3(0.0f);
+      primaryWeight = primaryHit ? saturate(primaryAttenuation) : vec3(0.0f);
+      secondaryWeight = secondaryHit ? saturate(secondaryAttenuation) : vec3(0.0f);
 
-        // With both reflection and transmission the transmission is the primary path and the reflection the secondary.
-        const bool v3Reflection = skyArgs.apHazeMode != kHazeModeLegacy && cb.skyCameraInMedium == 0 &&
-                                  geometryFlags.performPSRR && dot(foreground.rgb, foreground.rgb) > 0.25f;
-        const bool primaryReflected = v3Reflection && primaryHit && !geometryFlags.performPSTR;
-        const bool secondaryReflected = v3Reflection && secondaryHit && geometryFlags.performPSTR;
-        if (primaryReflected || secondaryReflected) {
-          const vec3 reflectedDirection = normalize(foreground.rgb);
-          const vec3 surfacePosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * psrSurfaceDistance;
+      // With both reflection and transmission the transmission is the primary path and the reflection the secondary.
+      const bool v3Reflection = skyArgs.apHazeMode != kHazeModeLegacy && cb.skyCameraInMedium == 0 &&
+                                geometryFlags.performPSRR && dot(foreground.rgb, foreground.rgb) > 0.25f;
+      const bool primaryReflected = v3Reflection && primaryHit && !geometryFlags.performPSTR;
+      const bool secondaryReflected = v3Reflection && secondaryHit && geometryFlags.performPSTR;
+      if (primaryReflected || secondaryReflected) {
+        const vec3 reflectedDirection = normalize(foreground.rgb);
+        const vec3 surfacePosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * psrSurfaceDistance;
 
-          // Both reflected segments share one copy of the segment haze.
-          [loop]
-          for (uint path = primaryReflected ? 0u : 1u; path < (secondaryReflected ? 2u : 1u); ++path) {
-            const float hitDistance = path == 0u ? viewDistance : secondaryHitDistance;
-            const PsrReflectedHaze segment = psrReflectedHaze(surfacePosition, reflectedDirection,
-              hitDistance - psrSurfaceDistance, path == 0u ? primaryWeight : secondaryWeight);
-            if (path == 0u) {
-              primaryPart = primaryPart * segment.transmittance + segment.inScatter;
-              primaryLayer = segment.inScatter;
-            } else {
-              secondaryPart = secondaryPart * segment.transmittance + segment.inScatter;
-              secondaryLayer = segment.inScatter;
-            }
+        // Both reflected segments share one copy of the segment haze.
+        [loop]
+        for (uint path = primaryReflected ? 0u : 1u; path < (secondaryReflected ? 2u : 1u); ++path) {
+          const float hitDistance = path == 0u ? viewDistance : secondaryHitDistance;
+          const PsrReflectedHaze segment = psrReflectedHaze(surfacePosition, reflectedDirection,
+            hitDistance - psrSurfaceDistance, path == 0u ? primaryWeight : secondaryWeight);
+          if (path == 0u) {
+            primaryPart = primaryPart * segment.transmittance + segment.inScatter;
+            primaryLayer = segment.inScatter;
+          } else {
+            secondaryPart = secondaryPart * segment.transmittance + segment.inScatter;
+            secondaryLayer = segment.inScatter;
           }
         }
-
-        if (primaryReflected || primaryHit) {
-          layers |= hazeJobBits(kHazeLayerPrimary, trackSkyLayer);
-        }
-        if (primaryReflected) {
-          primaryDistance = psrSurfaceDistance;
-          primaryVolumeAttenuation = psrSurfaceVolumeAttenuation;
-        }
-        if (secondaryReflected || secondaryHit) {
-          layers |= hazeJobBits(kHazeLayerSecondary, trackSkyLayer);
-        }
-        secondaryDistance = secondaryReflected ? psrSurfaceDistance : secondaryHitDistance;
-        if (secondaryReflected) {
-          secondaryVolumeAttenuation = psrSurfaceVolumeAttenuation;
-        }
-
-        mainDistance = psrSurfaceDistance;
-        mainVolumeAttenuation = psrSurfaceVolumeAttenuation;
-        mainThroughput = saturate(vec3(1.0f) - primaryWeight - secondaryWeight);
       }
-      if (alphaBlendSurfaceValid) {
-        layers |= hazeJobBits(kHazeLayerAlphaBlend, trackSkyLayer);
+
+      if (primaryReflected || primaryHit) {
+        layers |= hazeJobBits(kHazeLayerPrimary, trackSkyLayer);
       }
-      steps |= layers;
-      continue;
+      if (primaryReflected) {
+        primaryDistance = psrSurfaceDistance;
+        primaryVolumeAttenuation = psrSurfaceVolumeAttenuation;
+      }
+      if (secondaryReflected || secondaryHit) {
+        layers |= hazeJobBits(kHazeLayerSecondary, trackSkyLayer);
+      }
+      secondaryDistance = secondaryReflected ? psrSurfaceDistance : secondaryHitDistance;
+      if (secondaryReflected) {
+        secondaryVolumeAttenuation = psrSurfaceVolumeAttenuation;
+      }
+
+      mainDistance = psrSurfaceDistance;
+      mainVolumeAttenuation = psrSurfaceVolumeAttenuation;
+      mainThroughput = saturate(vec3(1.0f) - primaryWeight - secondaryWeight);
     }
+    if (alphaBlendSurfaceValid) {
+      layers |= hazeJobBits(kHazeLayerAlphaBlend, trackSkyLayer);
+    }
+    hazeJobs = layers;
+  }
+  [loop]
+  while (hazeJobs != 0u) {
+    const uint job = firstbitlow(hazeJobs);
+    hazeJobs &= hazeJobs - 1u;
 
     // One layer's aerial perspective.
-    const uint kind = step < kCompositeStepClouds ? kHazeLayerForeground : (step - kHazeJobFirstStep) % kHazeLayerCount;
-    const bool layer = step < kCompositeStepClouds
-      ? step != 0u
-      : step >= kHazeJobFirstStep + kHazeLayerCount;
+    const uint kind = job % kHazeLayerCount;
+    const bool layer = job >= kHazeLayerCount;
 
     bool miss = false;
     float distance = mainDistance;
@@ -1375,12 +1369,7 @@ vec4 compositeResult(
     vec3 throughput = mainThroughput;
     vec4 jobCloudOverPixel = vec4(0.0f);
     vec3 value = layer ? radianceLayer : mainPart;
-    if (kind == kHazeLayerForeground) {
-      distance = foregroundDistance;
-      jobVolumeAttenuation = foregroundVolumeAttenuation;
-      throughput = saturate(vec3(1.0f) - primaryAttenuation);
-      value = layer ? foregroundLayer : foregroundRadiance;
-    } else if (kind == kHazeLayerPrimary) {
+    if (kind == kHazeLayerPrimary) {
       distance = primaryDistance;
       jobVolumeAttenuation = primaryVolumeAttenuation;
       throughput = primaryWeight;
@@ -1405,13 +1394,7 @@ vec4 compositeResult(
     applyAerialPerspective(pixelCoordinate, miss, distance, jobVolumeAttenuation, throughput, jobCloudOverPixel, value);
     gHazePrimaryLayer = false;
 
-    if (kind == kHazeLayerForeground) {
-      if (layer) {
-        foregroundLayer = value;
-      } else {
-        foregroundRadiance = value;
-      }
-    } else if (kind == kHazeLayerPrimary) {
+    if (kind == kHazeLayerPrimary) {
       if (layer) {
         primaryLayer = value;
       } else {
