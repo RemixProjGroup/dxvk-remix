@@ -36,7 +36,7 @@ line every 300 frames, when anything was counted:
 | `transform` | reject | `prepareInstance` (object-to-world, GPU-instance copies), `setTransform` |
 | `camera` | reject | `setupCamera`, `applyDrawCamera`: a non-finite matrix, or a view that does not invert |
 | `empty` | reject | `createMesh` and the API's mesh creates: no vertices, or a mesh without surfaces |
-| `data` | reject | the API: null arrays with counts, a vertex or index count of 2^32 - 1 or more, an unindexed surface whose vertex count is not a multiple of 3, more than 256 bones per vertex, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix |
+| `data` | reject | the API: null arrays with counts, a vertex or index count of 2^32 - 1 or more, more than 256 bones per vertex, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix |
 | `unknownInstance` | reject | every call that names an instance handle that is not live, and an API update-describe of one |
 | `liveInstance` | reject | an API create of a live handle |
 | `unknownMesh` | reject | an API destroy or `UpdateMeshFromBuffers` of a mesh that is not live |
@@ -63,6 +63,11 @@ against its buffer before it copies (`D3D9Rtx::verticesInRange`), rasterizes a d
 index cannot size the vertex count and its allocations past a real buffer. Before it reads the indices, the frontend
 checks the index range against the index buffer and reports a draw that fails as `indexRange`. A new frontend does the
 same for its own buffer reads.
+
+An unindexed API surface whose vertex count is not a multiple of 3 is not rejected (upstream rejects it): it is built
+as before, and the one or two vertices past its last whole triangle are part of no triangle. The runtime logs one
+`[RemixApi] Mesh 0x... surface <n> has no indices and <count> vertices` warning per mesh handle, and does not count it
+in the `[SceneInput]` line.
 
 ## Catalogue
 

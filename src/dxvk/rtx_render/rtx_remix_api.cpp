@@ -333,10 +333,6 @@ namespace {
     if (surface.vertices_count >= UINT32_MAX || surface.indices_count >= UINT32_MAX) {
       return dxvk::SceneInput::Data;
     }
-    // A surface without indices is a list of whole triangles.
-    if (surface.indices_count == 0 && surface.vertices_count % 3 != 0) {
-      return dxvk::SceneInput::Data;
-    }
     if (surface.skinning_hasvalue) {
       const remixapi_MeshInfoSkinning& skinning = surface.skinning_value;
       const uint64_t needed = uint64_t(surface.vertices_count) * skinning.bonesPerVertex;
@@ -350,6 +346,27 @@ namespace {
   }
 
   // Fixes a surface's copied vertices and indices (scene_input::fixTriangles) and counts the fixes.
+  // A surface without indices is a list of whole triangles, so one or two vertices past the last whole triangle are
+  // part of no triangle. Upstream rejects such a surface; it is built here as before and those vertices are ignored.
+  // Warns once per mesh handle, so a host can find the mesh.
+  void warnTrailingVertices(remixapi_MeshHandle handle, size_t surfaceIndex, const remixapi_MeshInfoSurfaceTriangles& surface) {
+    if (surface.indices_count != 0 || surface.vertices_count % 3 == 0) {
+      return;
+    }
+    static dxvk::mutex s_warnedMutex;
+    static std::unordered_set<remixapi_MeshHandle> s_warned;
+    {
+      std::lock_guard lock { s_warnedMutex };
+      if (!s_warned.insert(handle).second) {
+        return;
+      }
+    }
+    Logger::warn(str::format("[RemixApi] Mesh 0x", std::hex, reinterpret_cast<uintptr_t>(handle), std::dec, " surface ",
+                             surfaceIndex, " has no indices and ", surface.vertices_count,
+                             " vertices, which is not a multiple of 3. Its last ", surface.vertices_count % 3,
+                             " vertices are part of no triangle and are ignored."));
+  }
+
   void fixSurface(remixapi_HardcodedVertex* vertices, uint32_t vertexCount, uint32_t* indices, uint32_t indexCount) {
     const dxvk::scene_input::TriangleFix fix = dxvk::scene_input::fixTriangles(
       reinterpret_cast<uint8_t*>(vertices) + offsetof(remixapi_HardcodedVertex, position), sizeof(remixapi_HardcodedVertex),
@@ -2051,6 +2068,7 @@ namespace {
         countInput(rejected);
         continue;
       }
+      warnTrailingVertices(handle, i, src);
 
       const size_t vertexDataSize = sizeInBytes(src.vertices_values, src.vertices_count);
       const size_t indexDataSize = sizeInBytes(src.indices_values, src.indices_count);
@@ -2426,6 +2444,7 @@ namespace {
         countInput(rejected);
         continue;
       }
+      warnTrailingVertices(handle, i, src);
       OwnedSurface dst;
       dst.material = src.material;
 

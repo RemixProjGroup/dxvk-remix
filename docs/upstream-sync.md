@@ -248,7 +248,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | take | D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day. |
 | `6e161d22b2a` | 11-23 | Particle picking: push constant bank, clear buffer | maybe | With particle picking (`a0be2f7c3`). |
 | `34e5d79c7b8` | 11-23 | Particle id buffer initial population | maybe | With `a0be2f7c3`. |
-| `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | take | 42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days. |
+| `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | taken in parts → `4eedfcd18e0` (OMM, geometry), `2b419dd6a03` (queue, present), `8ea58a3ab23` (upscalers), `bc64fc649bf` (RTX IO), `131ec3d329b` (D3D9, API input), `1b18e6edc4b` (bridge) | Upstream BLAS pinning and unchanged-path dynamic BLAS tracking not taken: covered by `rtx.ommHoldBoundMicromaps`, `rtx.mergedBlasNoRefitOfOmmBlas` and `rtx.trackDynamicBlasOnChange`. |
 | `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | take | First-person hands. Small. |
 | `01327cae7df` | 11-20 | Particle picking IDs snapshotted with geometry | maybe | With `a0be2f7c3`. |
 | `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
