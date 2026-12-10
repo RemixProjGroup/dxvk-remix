@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-10
 
+### The energy-conserving BSDF is on by default
+`rtx.opaqueMaterial.energyConservingBsdf.mode` now defaults to 2 (All opaque materials) instead of 0 (Legacy). The BSDF is a clear improvement overall: rough metals keep their brightness and no material reflects more light than it receives. A project that wants the earlier look sets mode 0 in its `rtx.conf`.
+- Options: flipped `rtx.opaqueMaterial.energyConservingBsdf.mode` from 0 to 2. Preset-independent: it changes how materials look, not quality for speed.
+- Commits: the commits of branch `feat/20261210-bsdf-default-on`.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.
