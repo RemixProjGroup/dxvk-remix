@@ -631,9 +631,12 @@ uint resolveIterationRayFlags(uint flags, uint8_t interactionIteration, bool las
     }                                                                                     \
     else                                                                                  \
     {                                                                                     \
-      const float resolveSegmentEndDistance = payload.continueAlongRay                    \
-        ? payload.segmentHitDistance                                                      \
-        : resolveSegmentStartDistance + (segmentHitDistanceArg);                          \
+      /* Distance along the ray of the hit (absolute when continueAlongRay is set) */     \
+      float resolveSegmentEndDistance = resolveSegmentStartDistance + segmentHitDistanceArg; \
+      if (payload.continueAlongRay)                                                       \
+      {                                                                                   \
+        resolveSegmentEndDistance = payload.segmentHitDistance;                           \
+      }                                                                                   \
       currentRay.Origin = payload.origin;                                                 \
       currentRay.Direction = payload.direction;                                           \
       currentRay.TMin = 0.0f;                                                             \
