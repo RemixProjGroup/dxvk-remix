@@ -1407,6 +1407,11 @@ namespace dxvk {
                "from static geometry. Otherwise a small skinned mesh that shares a bucket with static clutter rebuilds "
                "all of that clutter every frame. Unlike rtx.splitBlasBucketsByPreserveState, this also works when the "
                "preserve path is not in use.");
+    RTX_OPTION("rtx", uint32_t, splitBlasBucketsByVolatilityFrames, 0,
+               "With rtx.splitBlasBucketsByVolatility, geometry whose vertex data changed within this many frames also "
+               "stays in the volatile merged BLAS buckets, not only geometry refit this frame. Geometry that changes "
+               "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
+               "the static geometry they hold. The first upload of new geometry does not count. 0 = off.");
 
     RTX_OPTION("rtx", uint32_t, retainedHiddenPolicy, 2,
                "What happens to a Remix API retained instance while its host marks it hidden, for example because the "
