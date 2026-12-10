@@ -3789,6 +3789,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#compile-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compile time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#slang-conventions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4861,6 +4872,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#compile-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compile time
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#slang-conventions" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4997,6 +5019,11 @@
 <td><code>run-unit-tests</code></td>
 <td><code>.agents/skills/run-unit-tests/SKILL.md</code></td>
 <td>Build and run the unit tests.</td>
+</tr>
+<tr>
+<td><code>shader-compile-time</code></td>
+<td><code>.agents/skills/shader-compile-time/SKILL.md</code></td>
+<td>Measure and minimize cold shader pipeline compile time for shader changes (<code>scripts/measure_shader_compile.py</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -5230,6 +5257,8 @@
 <p>When modifying shared headers, ensure both C++ and Slang code paths remain consistent. For new dual-compile headers that need shared macros/utilities, include <code>rtx/utility/cpu_gpu_compat.h</code> at the top and <code>rtx/utility/cpu_gpu_compat_undef.h</code> at the end. GPU struct size/layout constants (e.g. <code>kSurfaceGPUSize</code>) must match the actual packed buffer layouts.</p>
 <h3 id="optional-feature-code">Optional Feature Code<a class="headerlink" href="#optional-feature-code" title="Permanent link">&para;</a></h3>
 <p>If you are adding a significant shader code path gated on an optional feature, read <a href="../docs/ShaderVariants/"><code>docs/ShaderVariants.md</code></a> first. Optional feature code must be a compile-time shader variant, not an unconditional <code>#define</code>.</p>
+<h3 id="compile-time">Compile time<a class="headerlink" href="#compile-time" title="Permanent link">&para;</a></h3>
+<p>Any change to shader code, shader variants or shader build flags runs the <code>shader-compile-time</code> skill before its PR. The PR shows the per-pipeline cold compile times against the base branch, the GPU cost and the image check. A pipeline over 30 s cold, or more than 20 % (or 2 s) slower than base, needs a stated reason.</p>
 <h3 id="slang-conventions">Slang Conventions<a class="headerlink" href="#slang-conventions" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Declare only one variable per declaration.</li>
