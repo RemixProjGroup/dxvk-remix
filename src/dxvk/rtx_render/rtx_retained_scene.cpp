@@ -1358,8 +1358,15 @@ namespace dxvk {
     }
   }
 
-  void RetainedScene::freeUnusedGeometry(uint32_t frame) {
+  // A geometry's dynamic BLAS can still be referenced by a TLAS in flight (rtx.trackDynamicBlasOnChange off), so it
+  // goes to the current command list before the geometry is destroyed, as the draw call cache's GC does.
+  void RetainedScene::freeUnusedGeometry(const Rc<DxvkContext>& ctx, uint32_t frame) {
     if (!m_clearedGeometry.empty()) {
+      if (ctx != nullptr) {
+        for (const std::unique_ptr<Geometry>& geometry : m_clearedGeometry) {
+          m_scene.m_accelManager.retireDynamicBlas(ctx, geometry->blas);
+        }
+      }
       m_clearedGeometry.clear();
     }
     if (m_geometryFree.empty()) {
@@ -1378,6 +1385,9 @@ namespace dxvk {
         continue;
       }
       m_scene.unregisterGeometryBuffers(geometry->blas.modifiedGeometryData);
+      if (ctx != nullptr) {
+        m_scene.m_accelManager.retireDynamicBlas(ctx, geometry->blas);
+      }
       if (!geometry->retired) {
         m_geometry.erase(geometry->key);
       } else {
@@ -2014,7 +2024,7 @@ namespace dxvk {
     stats.moved = m_moved;
     m_moved = 0;
 
-    freeUnusedGeometry(frame);
+    freeUnusedGeometry(ctx, frame);
     consumeInvalidations();
     applyOrigin(origin);
 

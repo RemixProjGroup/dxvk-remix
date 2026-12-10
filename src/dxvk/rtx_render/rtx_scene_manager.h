@@ -414,8 +414,8 @@ public:
 
   // ISceneManager but not really
   void clear(Rc<DxvkContext> ctx, bool needWfi);
-  // Requests a clear from an option callback. The GPU may still be rendering the ending frame and the ones before it
-  // with resources that no command list tracks, such as the bindless textures, so the clear has to wait for it.
+  // Requests a clear from an option callback.
+  // The ending frame is not submitted yet and still uses the scene, so the clear has to flush it first.
   void requestClear();
   // Clears the scene after flushing the context and waiting for the GPU, if a clear was requested.
   // The context may be null only before anything has been rendered, and then the clear does not wait.

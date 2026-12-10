@@ -354,7 +354,7 @@ namespace dxvk {
     void consumeInvalidations();
     void recheckCategories(uint32_t frame);
     void settle(uint32_t frame, FrameStats& stats);
-    void freeUnusedGeometry(uint32_t frame);
+    void freeUnusedGeometry(const Rc<DxvkContext>& ctx, uint32_t frame);
     void selfCheck(const Rc<DxvkContext>& ctx);
     void logLanes(uint32_t frame);
     uint32_t m_lastLaneLog = 0;
