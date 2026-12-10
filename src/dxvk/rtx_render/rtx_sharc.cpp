@@ -122,12 +122,13 @@ namespace dxvk {
 
   void RtxSharc::fallBackFromCache() {
     // Everything that can select the cache is cleared, or activation would be retried every frame.
+    // A fallback is not the user's choice, so it stays out of the saved user settings.
     PtPerformance::setCacheSupported(false);
     if (indirectFromCache()) {
-      indirectFromCache.setDeferred(false);
+      RtxOptions::setFallback(indirectFromCacheObject(), false);
     }
     if (RtxOptions::integrateIndirectMode() == IntegrateIndirectMode::Sharc) {
-      RtxOptions::integrateIndirectMode.setDeferred(IntegrateIndirectMode::ReSTIRGI);
+      RtxOptions::setFallback(RtxOptions::integrateIndirectModeObject(), IntegrateIndirectMode::ReSTIRGI);
     }
   }
 

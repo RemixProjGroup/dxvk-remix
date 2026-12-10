@@ -873,8 +873,8 @@ namespace dxvk {
     const bool isSharcSupported = RtxSharc::checkIsSupported(device);
     Logger::warn(str::format("[RTX Neural Radiance Cache] Switching indirect lighting to ", isSharcSupported ? "SHaRC." : "ReSTIR GI."));
     // A fallback is not the user's choice, so it stays out of the saved user settings.
-    RtxOptions::integrateIndirectMode.setDeferred(isSharcSupported ? IntegrateIndirectMode::Sharc : IntegrateIndirectMode::ReSTIRGI,
-                                                  RtxOptions::fallbackLayer());
+    RtxOptions::setFallback(RtxOptions::integrateIndirectModeObject(),
+                            isSharcSupported ? IntegrateIndirectMode::Sharc : IntegrateIndirectMode::ReSTIRGI);
   }
 
   void NeuralRadianceCache::createDownscaledResource(

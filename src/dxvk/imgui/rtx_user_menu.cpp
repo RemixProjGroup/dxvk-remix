@@ -598,7 +598,11 @@ namespace dxvk {
         RtxOptions::resetUpscaler();
       }
 
-      RtxOptions::updateUpscalerFromDlssPreset();
+      // Only a preset change applies the preset again. Applying it every frame would write DLSS over a runtime
+      // fallback in the same layer while the menu is open, so a DLSS that cannot start would fail every frame.
+      if (RtxOptions::dlssPreset() != prevDlssPreset) {
+        RtxOptions::updateUpscalerFromDlssPreset();
+      }
     }
 
     RemixGui::Checkbox("Path Tracing: Performance", &PtPerformance::enableObject());
