@@ -802,7 +802,7 @@ def load_extra_headers():
   for rel in EXTRA_HEADERS:
     path = os.path.join(REPO_ROOT, rel)
     if not os.path.exists(path):
-      raise GenError("missing %s; initialise the submodules and run a build once to fetch the packman dependencies" % rel)
+      raise GenError("missing %s; initialise the submodules" % rel)
     files.append((path, strip_comments(read_text(path))))
   return files
 
