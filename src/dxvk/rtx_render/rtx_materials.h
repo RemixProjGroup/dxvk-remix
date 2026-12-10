@@ -396,7 +396,8 @@ struct RtSurface {
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
-    // textureFlags bits 19-30 unused
+    textureFlags |= isViewModel ? (1 << 19) : 0;
+    // textureFlags bits 20-30 unused
 
     writeGPUHelper(data, offset, textureFlags);
 
@@ -463,6 +464,8 @@ struct RtSurface {
   bool isMotionBlurMaskOut = false;
   bool skipSurfaceInteractionSpritesheetAdjustment = false;
   bool spriteSheetEmissiveOnly = false;
+  // Set on view-model instances, which the view-model perspective correction shrinks around the camera.
+  bool isViewModel = false;
 
   RtTextureArgSource textureColorArg1Source = RtTextureArgSource::Texture;
   RtTextureArgSource textureColorArg2Source = RtTextureArgSource::None;

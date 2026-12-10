@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: subsurface scattering on first-person view models
+Diffusion-profile subsurface scattering did not work on view-model geometry such as first-person hands. Its subsurface rays only looked for opaque world geometry, but view-model instances carry their own instance mask, so every ray missed. The rays now also look for the shaded surface's view-model or player-model mask. View models are also shrunk around the camera by the view-model perspective correction, so their subsurface radius and the probe ray length are now shrunk by the same mean scale. Ported from upstream `fbde127dd16`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-viewmodel-sss`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

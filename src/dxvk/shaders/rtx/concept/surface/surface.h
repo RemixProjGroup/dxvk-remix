@@ -479,6 +479,14 @@ struct Surface
     set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 15) : packedFlagUnset(data13.z, 1 << 15); }
   }
 
+  // Set on view-model instances, which the view-model perspective correction shrinks around the camera
+  // (see cb.viewModelDistanceScale).
+  property bool isViewModel
+  {
+    get { return packedFlagGet(data13.z, 1 << 19); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 19) : packedFlagUnset(data13.z, 1 << 19); }
+  }
+
   property uint tFactor
   {
     get { return data13.y; }
