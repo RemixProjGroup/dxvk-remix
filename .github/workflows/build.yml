@@ -44,12 +44,32 @@ jobs:
     - name: Setup Meson
       run: pip install meson==1.8.2
 
+    # The shader cache of compile_shaders.py (see wiki/developers/building-windows.md) restores a Slang variant only
+    # when the compile commands, the tools and every dependency's content match, so a stale cache cannot change
+    # the output. Pushes to dev save it, and pull requests restore dev's newest one.
+    - name: Restore the shader cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}\remix-shader-cache
+        key: remix-shader-cache-${{ matrix.build-flavour }}-${{ github.sha }}
+        restore-keys: remix-shader-cache-${{ matrix.build-flavour }}-
+
     - name: Build
       shell: pwsh
+      env:
+        REMIX_SHADER_CACHE_DIR: ${{ runner.temp }}\remix-shader-cache
+        REMIX_SHADER_CACHE_MAX_GB: 1.5
       run: |
         Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
         . .\build_common.ps1
         PerformBuild -BuildFlavour ${{matrix.build-flavour}} -BuildSubDir ${{matrix.output-subdir}} -Backend ninja -EnableTracy false copy_output -ExtraMesonArgs '-Denable_d3d11=true','-Denable_dxgi=true'
+
+    - name: Save the shader cache
+      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}\remix-shader-cache
+        key: remix-shader-cache-${{ matrix.build-flavour }}-${{ github.sha }}
 
     # d3d9.dll and the tests that link the runtime import vulkan-1.dll. A GPU driver installs it, but the hosted runner
     # has no GPU, so the tests would not start (STATUS_DLL_NOT_FOUND). The Vulkan loader from LunarG's runtime

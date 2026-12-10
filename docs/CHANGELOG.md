@@ -55,6 +55,12 @@ A replacement's slots were allocated only when its first mesh was drawn. A graph
 - Options: none.
 - Commits: the commits of branch `port/20261210-graph-slots-up-front`.
 
+### CI: the Windows build reuses compiled shaders
+Compiling the shaders took about 50 of the Windows build's 75 minutes, even when a pull request changed no shader. The build now keeps the existing content-checked shader cache in the GitHub Actions cache, saved by each push to `dev` and restored by every build, so it only compiles the shader variants whose sources, tools or commands changed.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+- Docs: [CONTRIBUTING.md, Build and unit tests](CONTRIBUTING.md#build-and-unit-tests)
+
 ### CI: fewer Windows builds per pull request
 Each Windows build takes over an hour, and every push to a pull request queued three of them. A new push to a pull request now cancels its older runs, and pull requests build only the release and debugoptimized flavours. Pushes to `dev`, `main` and `release/` branches, releases and manual runs still build all three, so a debug-only failure shows up after the merge instead.
 - Options: none.
