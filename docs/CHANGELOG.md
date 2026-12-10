@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-10
 
+### World-space capture: objects placed by a shared camera constant no longer lag the camera
+A draw whose shared camera constant (object times camera) was divided by the frame camera used the previous frame's camera when it came before the first camera draw of a frame. While the camera moved, such objects lagged behind the rest of the scene and changed identity every frame, so they flickered. When the shader also has the `objectToWorldConstant` named in `substituteConstants` as a full affine transform, the draw now takes its own camera from the two matrices and its exact placement from the game. Other shared-camera draws wait for this frame's camera while the camera moves, as view-space draws do.
+- Options: none (applies with `rtx.worldSpaceCapture.sharedCameraConstants`, `substituteConstants` and `objectToWorldConstant` set).
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
 ### World-space capture: UI drawn with per-window vectors is recognized as UI
 `rtx.worldSpaceCapture.autoCategories` marked a draw as UI only by its matrix (orthographic, or perspective without a depth test). Some games place UI with vectors instead, such as one transform per window in a constant array read with relative addressing, so their UI was ray traced out of sight. A textured draw without a depth test whose vertex shader's constant table names no matrix is now UI too. Shaders without a constant table behave as before.
 - Options: none (extends `rtx.worldSpaceCapture.autoCategories`).

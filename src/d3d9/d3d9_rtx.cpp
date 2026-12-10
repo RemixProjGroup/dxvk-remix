@@ -1211,6 +1211,7 @@ namespace dxvk {
     // only when the missing rows are identity in the game, as for geometry stored in world space. A shared camera
     // constant target is left to the shared camera constants instead, which recover the whole matrix.
     const char* pSubstituteNote = nullptr;
+    std::optional<WorldSpaceFrameCamera> substituteCamera;
     for (const auto& [targetName, sourceName] : m_worldSpaceNames.substitutes) {
       const DxsoCtab::Constant* pTarget = findCtabConstant(ctab, targetName);
       if (pTarget == nullptr) {
@@ -1221,16 +1222,38 @@ namespace dxvk {
         pSubstituteNote = "substitute source missing";
         continue;
       }
+      const bool sharedTarget = std::find(m_worldSpaceNames.sharedCamera.begin(), m_worldSpaceNames.sharedCamera.end(), targetName) !=
+        m_worldSpaceNames.sharedCamera.end();
+
+      // A three-register object-to-world source read with dot products is a whole affine transform, with its translation
+      // in the fourth component of each row. Dividing it out of a shared camera target gives this draw's own camera,
+      // so the draw does not depend on the camera an earlier draw of the frame set.
+      if (sharedTarget && pSource->registerCount == 3 && pSource->transposed && pTarget->registerCount == 4 &&
+          sourceName == WorldSpaceCapture::objectToWorldConstant() && pMainCamera != nullptr &&
+          pTarget->registerIndex + pTarget->registerCount <= caps::MaxFloatConstantsVS) {
+        const Matrix4 objectToWorld = loadConstantMatrix(constants, *pSource);
+        Matrix4 view;
+        Matrix4 projection;
+        if (isAffineTransform(objectToWorld) && std::abs(determinant(objectToWorld)) > 1e-12 &&
+            splitShaderCamera(loadConstantMatrix(constants, *pTarget) * inverseAffine(objectToWorld), view, projection) &&
+            similarShaderProjection(projection, pMainCamera->viewToProjection) && isMainCameraInMotion(view)) {
+          substituteCamera = WorldSpaceFrameCamera { view, projection };
+          m_worldSpaceDraw.placement = isIdentityTransform(objectToWorld) ? Matrix4() : snapTransform(objectToWorld);
+          for (uint32_t row = 0; row < pTarget->registerCount; ++row) {
+            m_worldSpaceDraw.patches.emplace_back(pTarget->registerIndex + row, constantRegister(*pTarget, objectToWorld, row));
+          }
+          pSubstituteNote = "substitute source completed to an affine transform, camera divided out of the target";
+          continue;
+        }
+      }
       if (pSource->registerCount < pTarget->registerCount) {
-        if (std::find(m_worldSpaceNames.sharedCamera.begin(), m_worldSpaceNames.sharedCamera.end(), targetName) !=
-            m_worldSpaceNames.sharedCamera.end()) {
+        if (sharedTarget) {
           pSubstituteNote = "substitute source shorter, matrix taken from the shared camera constants";
           continue;
         }
         pSubstituteNote = "substitute source shorter, missing rows taken from identity";
       }
-      if (std::find(m_worldSpaceNames.sharedCamera.begin(), m_worldSpaceNames.sharedCamera.end(), targetName) !=
-          m_worldSpaceNames.sharedCamera.end()) {
+      if (sharedTarget) {
         m_worldSpaceDraw.placement = loadConstantMatrix(constants, *pSource);
       }
       for (uint32_t row = 0; row < pTarget->registerCount; ++row) {
@@ -1240,8 +1263,17 @@ namespace dxvk {
       }
     }
 
-    std::optional<WorldSpaceFrameCamera> sharedCamera = registerCamera;
+    std::optional<WorldSpaceFrameCamera> sharedCamera = substituteCamera.has_value() ? substituteCamera : registerCamera;
     std::optional<Matrix4> measuredPlacement;
+    bool dividedByFrameCamera = false;
+
+    // The draw's own camera is this frame's camera, so later draws that divide the frame camera out need not wait.
+    if (substituteCamera.has_value() && m_worldSpaceHasMainCamera && !m_worldSpaceFrameCamera.committed &&
+        !m_worldSpaceFrameCamera.current) {
+      m_worldSpaceFrameCamera.camera = *substituteCamera;
+      m_worldSpaceFrameCamera.resolved = true;
+      m_worldSpaceFrameCamera.current = true;
+    }
     // Geometry stored in world space is drawn with a combined matrix that holds only the camera, so most draws share
     // one value in a frame. An object with a world matrix of its own has the camera matrix multiplied into its own,
     // and dividing the camera out recovers its object-to-world matrix.
@@ -1286,6 +1318,7 @@ namespace dxvk {
         continue;
       }
       measuredPlacement = objectToWorld;
+      dividedByFrameCamera = true;
       const bool identityPlacement = isIdentityTransform(objectToWorld);
       m_worldSpaceSharedAccepted += identityPlacement;
       m_worldSpaceSharedObjects += !identityPlacement;
@@ -1360,6 +1393,8 @@ namespace dxvk {
         pCameraDescription = pViewToProjection != nullptr ? "view+projection" : "view+combined";
       } else if (viewSpaceCamera.has_value()) {
         pCameraDescription = "projection of view-space positions (replaced with the main camera's view-to-world)";
+      } else if (substituteCamera.has_value()) {
+        pCameraDescription = "the draw's own, divided out of the shared camera constant";
       } else if (sharedCamera.has_value()) {
         pCameraDescription = "shared";
       }
@@ -1483,11 +1518,12 @@ namespace dxvk {
       const uint64_t source[2] = { meshKey, pShader->GetBytecodeHash() };
       m_sceneMotion.observe(XXH3_64bits(source, sizeof(source)), *measuredPlacement);
     }
-    // A view-space draw placed with the previous frame's camera while the camera moves waits for this frame's camera,
-    // which corrects its positions. A still camera needs no correction, so those draws keep their identity across frames.
+    // A view-space draw, or a draw whose placement divided out the frame camera, waits for this frame's camera while the
+    // camera moves. Placed with the previous frame's camera, it would lag behind the rest of the scene and change its
+    // identity in every frame. A still camera needs no correction, so those draws keep their identity across frames.
     const bool cameraMoving = m_worldSpaceHasPreviousMainCamera &&
       !isNearMatrix(m_worldSpaceMainCamera.worldToView, m_worldSpacePreviousMainCamera.worldToView);
-    const bool needsCurrentCamera = registerCombined || (viewSpaceCamera.has_value() && cameraMoving);
+    const bool needsCurrentCamera = registerCombined || ((viewSpaceCamera.has_value() || dividedByFrameCamera) && cameraMoving);
     m_worldSpaceDraw.deferSubmission = needsCurrentCamera && !m_worldSpaceFrameCamera.current;
     m_worldSpaceDraw.reference.worldToView = transformData.worldToView;
     m_worldSpaceDraw.reference.viewToProjection = transformData.viewToProjection;
