@@ -604,7 +604,7 @@ namespace dxvk {
   void D3D11SwapChain::CreatePresenter() {
     // The old presenter is idle before it is destroyed: the CS thread has queued all of its presents,
     // the submission queue has processed them, and the DLFG presenter's threads have finished.
-    VkSurfaceKHR existingSurface = VK_NULL_HANDLE;
+    vk::PresenterHandoff handoff;
     vk::Presenter* oldPresenter = GetActivePresenterOrNull();
     const bool hadPresenter = oldPresenter != nullptr;
 
@@ -621,8 +621,10 @@ namespace dxvk {
 
       m_device->waitForIdle();
 
-      // The FSR FG presenter adopts the window's surface. Every other presenter creates its own.
-      existingSurface = oldPresenter->releaseSurface();
+      // The next presenter takes over the window's surface and retires the old swap chain. Destroying the swap
+      // chain first and creating a new one can fail with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR, since the window
+      // stays in use for a while after its swap chain is gone.
+      handoff = oldPresenter->releaseWindow();
     }
 
     m_presenter = nullptr;
@@ -630,19 +632,12 @@ namespace dxvk {
     m_fsrfgPresenter = nullptr;
     m_presentStatus.result = VK_SUCCESS;
 
-    // The old swap chain must be released before a new one is created for the same window.
+    // Nothing may still use the old presenter once it is gone.
     if (hadPresenter) {
       m_device->waitForIdle();
     }
 
     const PresenterType type = PickPresenterType();
-
-    // Creating a surface for a window that still has one fails with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
-    if (type != PresenterType::Fsrfg && existingSurface != VK_NULL_HANDLE) {
-      m_device->adapter()->vki()->vkDestroySurfaceKHR(
-        m_device->adapter()->vki()->instance(), existingSurface, nullptr);
-      existingSurface = VK_NULL_HANDLE;
-    }
 
     vk::PresenterDesc presenterDesc;
     presenterDesc.imageExtent     = { m_desc.Width, m_desc.Height };
@@ -665,6 +660,7 @@ namespace dxvk {
       frameGenDesc.imageCount++;
 
       try {
+        // The presenter owns the handoff from here on, also when its constructor throws.
         if (type == PresenterType::Dlfg) {
           m_dlfgPresenter = new DxvkDLFGPresenter(m_device,
                                                   m_context,
@@ -672,12 +668,11 @@ namespace dxvk {
                                                   m_device->adapter()->vki(),
                                                   m_device->vkd(),
                                                   presenterDevice,
-                                                  frameGenDesc);
+                                                  frameGenDesc,
+                                                  std::exchange(handoff, vk::PresenterHandoff()));
           Logger::info(str::format("D3D11SwapChain: Created the DLSS frame generation presenter for ",
             frameGenDesc.imageExtent.width, "x", frameGenDesc.imageExtent.height));
         } else {
-          // The presenter owns the surface from here on, also when its constructor throws.
-          const VkSurfaceKHR surface = std::exchange(existingSurface, VK_NULL_HANDLE);
           m_fsrfgPresenter = new DxvkFSRFGPresenter(m_device,
                                                     m_context,
                                                     m_window,
@@ -685,7 +680,7 @@ namespace dxvk {
                                                     m_device->vkd(),
                                                     presenterDevice,
                                                     frameGenDesc,
-                                                    surface);
+                                                    std::exchange(handoff, vk::PresenterHandoff()));
           Logger::info(str::format("D3D11SwapChain: Created the FSR frame generation presenter for ",
             frameGenDesc.imageExtent.width, "x", frameGenDesc.imageExtent.height));
         }
@@ -706,11 +701,13 @@ namespace dxvk {
       // Used by rtx.present.presentWaitPacing (ids are attached only while it is on).
       presenterDevice.features.presentWait = m_device->extensions().khrPresentId && m_device->extensions().khrPresentWait;
 
+      // After a frame generation presenter failed to start, the handoff is gone with it and a new surface is created.
       m_presenter = new vk::Presenter(m_window,
         m_device->adapter()->vki(),
         m_device->vkd(),
         presenterDevice,
-        presenterDesc);
+        presenterDesc,
+        std::exchange(handoff, vk::PresenterHandoff()));
     }
 
     // Only a swap chain that shows Remix frames reports its presenter, so a second swap chain the game owns
