@@ -237,7 +237,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `483d1d65a78` | 12-01 | Single-bone skinning baked into static instances | maybe | Perf for replacement assets; 16 files. Measure on a mod that uses it. |
 | `bbb852a462a` | 12-01 | (duplicate of `ebd9968b05b`) | maybe | Same change on another merge path. |
 | `45913fcab19` | 12-01 | (duplicate of `65c7ce3ed14`) | maybe | Same change on another merge path. |
-| `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | take | RTXCR shading fix, one file. Small. |
+| `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | taken → `6bc41aa2656` | RTXCR shading fix, one file. Taken as is; the comment no longer names upstream's dissolve option, which we do not have. |
 | `763e04c9b33` | 11-30 | Motion vectors for displaced POM surfaces | take | Small, two shaders. |
 | `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | take | We rebuild the TLAS every frame anyway. Trivial; check VRAM. |
 | `4d26122a04a` | 11-29 | Less allocated unused VRAM | take | DXVK allocator chunk sizing. Small; measure VRAM. |
