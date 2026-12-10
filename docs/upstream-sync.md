@@ -213,7 +213,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `cd89701e25a` | 12-04 | Render-target camera ray cone through screens | maybe | Needs the render-target camera (`5331681a2`/`8b31054d4`, skipped). |
 | `acf9e488ae3` | 12-04 | Internal AGENTS.md for MRs | skip | Upstream process. |
 | `16fa6a0e2fe` | 12-04 | Shader prewarm in image tests | skip | CI. |
-| `3526ce7e4cd` | 12-03 | Bucket cache not cleared on every removal | taken → `9bd351728ed` | Removal already invalidated only its bucket here. Taken: hidden members dirty their bucket, and frames without instances drop the bucket cache (`releaseBucketCache`, not the full `clear()`). |
+| `3526ce7e4cd` | 12-03 | Bucket cache not cleared on every removal | taken → `4a22b74411b` | Removal already invalidated only its bucket here. Taken: hidden members dirty their bucket, and frames without instances run the full `AccelManager::clear()` after tracking the pooled BLASes (`trackBlases`, the empty-frame part of `715255f3170`), which also drops the TLASes so ray tracing skips those frames. |
 | `cd297ca79e7` | 12-03 | SHaRC/NRC query at thin-opaque primary hits | maybe | Foliage shimmer; 44 files, option off by default. Compare with our SHaRC changes first. |
 | `0fd0dec77ef` | 12-03 | G-buffer compile hitches missed by prewarming | take | Hitches. Our shader variants differ, so about 1 day. |
 | `03a40407efc` | 12-03 | Own compacted BLAS for large static meshes | maybe | VRAM; compare with our BLAS pooling and measure. |

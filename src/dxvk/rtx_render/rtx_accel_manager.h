@@ -195,10 +195,9 @@ public:
   // Unbinds every context slot that still holds a resource released by clear().
   void releaseClearedBindings(DxvkContext& ctx);
 
-  // Drops the merged-bucket cache, which holds its buckets' BLASes. Garbage collection then frees
-  // them once they are unused. For frames without instances, which never reach the merge that
-  // would otherwise release them.
-  void releaseBucketCache();
+  // Keeps the pooled BLASes alive until the context's command list completes.
+  // Frames in flight can trace TLASes that reference them without tracking them.
+  void trackBlases(const Rc<DxvkContext>& ctx);
 
   // Clean up instances which are deemed as no longer required
   void garbageCollection();

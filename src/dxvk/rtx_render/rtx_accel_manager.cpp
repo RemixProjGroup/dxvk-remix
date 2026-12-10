@@ -163,14 +163,10 @@ namespace dxvk {
     m_clearedAccelStructures.clear();
   }
 
-  void AccelManager::releaseBucketCache() {
-    if (m_cachedBuckets.empty() && m_instanceBucketIndex.empty()) {
-      return;
+  void AccelManager::trackBlases(const Rc<DxvkContext>& ctx) {
+    for (auto&& blas : m_blasPool) {
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
     }
-    m_cachedBuckets.clear();
-    syncCachedBucketUids();
-    m_instanceBucketIndex.clear();
-    m_lastProcessedGeneration = UINT64_MAX;
   }
 
   void AccelManager::resetUniqueDynamicBlasGroups() {
@@ -4479,9 +4475,7 @@ namespace dxvk {
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
       VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT);
 
-    for (auto&& blas : m_blasPool) {
-      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
-    }
+    trackBlases(ctx);
 
     size_t totalScratchSize = 0;
     internalBuildTlas<Tlas::Opaque>(ctx, totalScratchSize);

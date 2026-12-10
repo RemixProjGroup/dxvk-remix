@@ -3793,8 +3793,13 @@ namespace dxvk {
       // Clear the ray portal data before the next frame
       m_rayPortalManager.clear();
 
-      // The merge releases cached merged BLASes, but it does not run without instances.
-      m_accelManager.releaseBucketCache();
+      // No TLAS build tracks the pooled BLASes this frame, so track them here before they are released.
+      m_accelManager.trackBlases(ctx);
+      // The merge releases cached merged BLASes, but it does not run without instances. Dropping only the bucket
+      // cache is not enough: ray tracing would keep tracing last frame's TLAS, which references the merged BLASes
+      // that garbage collection then frees. The full clear also releases the TLASes, so this frame and the next
+      // ones skip ray tracing until a frame has instances again.
+      m_accelManager.clear(ctx.ptr());
       return;
     }
 
