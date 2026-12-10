@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: point instancer motion vectors on unchanged frames, and a surface buffer barrier
+On a frame where the scene had not changed, the point instancer batches of the last rebuild were reused with that frame's previous transform, so the instances the GPU culling pass writes got motion vectors from an old frame while the first instance had the current ones. The batches now take the previous transform from their surface every frame. The surface buffer now declares the compute-shader reads and writes of the culling pass, so its barriers cover them. Ported from upstream `34d14756ebb`; its third change, accel writes in the TLAS build barrier, was already in our trunk.
+- Options: none.
+- Commits: the commits of branch `port/20261210-point-instancer-mv-barriers`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
