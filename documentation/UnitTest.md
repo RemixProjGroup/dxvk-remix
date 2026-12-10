@@ -13,6 +13,7 @@ These tests currently focus on the important SSE operations and math algorithms 
 - The new unit tests should have minimal number of dependencies. If there are too many dependencies, do refactoring on the code that is tested, and make sure it's compatible to the unit test.
 - It is essential that the unit tests offer complete coverage. This requires a carefully design of the test data to cover every possible branch and scenario. Make sure the expected result are correct. Moreover, for ease of debugging, put comments with details about each test.
 - In cases where a test fails to deliver the expected outcome, it is important to do error handling and descriptive logging.
+- The tests run in CI on a runner without a GPU, in the debug, debugoptimized and release builds. A test must not need a Vulkan device, and its asserts must hold in all three builds.
 
 ## Running Locally
 

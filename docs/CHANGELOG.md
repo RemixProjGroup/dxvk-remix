@@ -55,6 +55,12 @@ A replacement's slots were allocated only when its first mesh was drawn. A graph
 - Options: none.
 - Commits: the commits of branch `port/20261210-graph-slots-up-front`.
 
+### CI: the Windows unit tests run on the hosted runner
+The unit test step failed on `dev` itself, so every pull request was red. Two causes: in the debug and debugoptimized builds, a test's logger asked for the log folder before anything set it up and failed an assert (release builds skip asserts), and the tests that link the runtime need `vulkan-1.dll`, which only a GPU driver installs and the GPU-less runner does not have. A logger made before the runtime's folders are set up now writes to the current directory in every build, and the job installs the Vulkan loader (pinned version and hash) before the tests. No test was skipped.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+- Docs: [CONTRIBUTING.md, Build and unit tests](CONTRIBUTING.md#build-and-unit-tests), [UnitTest.md](../documentation/UnitTest.md)
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

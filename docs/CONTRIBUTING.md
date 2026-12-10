@@ -101,7 +101,7 @@ Every pull request into `dev`, `main` or a `release/` branch runs these checks i
 
 ### Build and unit tests
 
-The Windows job builds the debug, debugoptimized and release flavours and then runs the unit tests (`tests/rtx/unit/`) of each with `meson test`. A failing test prints its output in the job log, and the full `testlog.txt` is in the `build-logs-*` artifact. To reproduce it, run the test locally as the [`run-unit-tests` skill](../.agents/skills/run-unit-tests/SKILL.md) describes.
+The Windows job builds the debug, debugoptimized and release flavours and then runs the unit tests (`tests/rtx/unit/`) of each with `meson test`. A failing test prints its output in the job log, and the full `testlog.txt` is in the `build-logs-*` artifact. The hosted runner has no GPU, so the job installs the Vulkan loader (`vulkan-1.dll`, from LunarG's runtime components, version and hash pinned in `build.yml`) for the tests that link the runtime. No unit test creates a Vulkan device, and a test that needs one cannot run in this job. To reproduce it, run the test locally as the [`run-unit-tests` skill](../.agents/skills/run-unit-tests/SKILL.md) describes.
 
 ### Shader compile time
 
