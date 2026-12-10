@@ -698,7 +698,8 @@ namespace dxvk {
                    "by a sparse update pass that traces one path per screen tile. The indirect pass ends a path in a "
                    "cell once that cell has converged.\n"
                    "Where the device lacks the features of the selected cache (SHARC: 64-bit buffer atomics, 16-bit "
-                   "storage and ray queries. NRC: an NVIDIA GPU), ReSTIR GI is used instead.",
+                   "storage and ray queries. NRC: an NVIDIA GPU), or the cache cannot start, ReSTIR GI is used instead.\n"
+                   "NRC switches to SHARC first where the device supports SHARC.",
                    args.environment = "RTX_INTEGRATE_INDIRECT_MODE",
                    args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset.",

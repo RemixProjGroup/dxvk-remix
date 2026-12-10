@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: upscalers, NRC and frame generation fall back instead of crashing when they fail
+Under VRAM pressure or a failing NGX call, several features crashed the game instead of stepping aside. DLSS and DLSS Ray Reconstruction now switch to TAA-U when their NGX context cannot be created, and use the display size as render size when NGX cannot report one. NRC switches to SHaRC (or ReSTIR GI where SHaRC is not supported) when its context fails, instead of importance sampling. DLSS frame generation turns itself off when a GPU submission fails, with the reason shown where frame generation's status is. NGX feature contexts are only handed out with valid parameters, and NRD and XeSS wait for the GPU to finish before they destroy objects it may still use. A failed Vulkan call or check no longer stops at a breakpoint without a debugger attached, so the error is thrown and handled. Port of part of upstream `1b1c24bf787`.
+- Options: none added; the description of `rtx.integrateIndirectMode` now says NRC falls back to SHARC.
+- Commits: the commits of branch `port/20261210-upscaler-failure-fallbacks`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.
