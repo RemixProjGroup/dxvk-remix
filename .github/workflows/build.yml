@@ -12,21 +12,23 @@ on:
     types: [published]
   workflow_dispatch:
 
+# A new push to a pull request cancels the pull request's older runs. Other runs are never cancelled while they run,
+# but a run still waiting for its turn is replaced by a newer one for the same branch or tag.
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-windows:
     runs-on: windows-2022
     env:
       BUILD_SENTRY_ENVIRONMENT: ${{ github.event_name == 'pull_request' && 'github-testing' || 'github-production' }}
 
+    # Pull requests build release, which ships and whose shaders the compile time job measures, and debugoptimized,
+    # which keeps the asserts. Pushes, releases and manual runs also build debug.
     strategy:
       matrix:
-        include:
-          - build-flavour: debug
-            output-subdir: _Comp64Debug
-          - build-flavour: debugoptimized
-            output-subdir: _Comp64DebugOptimized
-          - build-flavour: release
-            output-subdir: _Comp64Release
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"build-flavour":"debugoptimized","output-subdir":"_Comp64DebugOptimized"},{"build-flavour":"release","output-subdir":"_Comp64Release"}]' || '[{"build-flavour":"debug","output-subdir":"_Comp64Debug"},{"build-flavour":"debugoptimized","output-subdir":"_Comp64DebugOptimized"},{"build-flavour":"release","output-subdir":"_Comp64Release"}]') }}
 
     steps:
     - name: Setup variables
