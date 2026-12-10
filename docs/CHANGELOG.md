@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Texture streaming: less CPU time per frame, and the budget counts the mips that are really loaded
+The streaming pass no longer calls `requestMips` and `scheduleTextureLoad` for textures whose request is unchanged and already queued or uploaded, which is most of them on most frames. Textures keep their asset's mip limits, so the per-frame mip checks do not read the asset, and the low-memory option is read once per pass instead of once per texture. The sampler feedback readback buffer is host-cached, since the CPU copies it out every frame. The budget now sizes the mips the loader actually uploads: at least the asset's minimum mip tail, and with `rtx.lowMemoryGpu` the smallest mips instead of a range shifted by one. Ported from upstream `a3d5ced12ba`; we already sorted by precomputed weights and cached the mip sizes.
+- Options: none.
+- Commits: the commits of branch `port/20261210-texture-budget`.
+
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
 - Options: none.

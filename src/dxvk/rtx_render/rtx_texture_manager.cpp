@@ -1220,7 +1220,7 @@ namespace dxvk {
       }
 
       // replace information about the file
-      tex->m_assetData = newAssetData;
+      tex->setAssetData(newAssetData);
       tex->requestMips(0);
       constexpr bool forceUnload = true; // do not check current mip count
       scheduleTextureLoad(tex, false, forceUnload );
@@ -1437,6 +1437,18 @@ namespace dxvk {
       }
     };
 
+    // A texture is settled when its mip request is unchanged and those mips are queued or uploaded.
+    // requestMips and scheduleTextureLoad would not change a settled texture, so the passes below skip them.
+    const auto isSettled = [](const ManagedTexture& tex, uint32_t mips) {
+      const uint8_t requested = uint8_t(std::clamp<uint32_t>(mips, 1, MAX_MIPS)); // as requestMips() stores it
+      const ManagedTexture::State state = tex.m_state;
+      return tex.m_requestedMips == requested &&
+             (state == ManagedTexture::State::kQueuedForUpload ||
+              (state == ManagedTexture::State::kVidMem && tex.hasUploadedMips(requested, true)));
+    };
+
+    // Read once: every RtxOptions getter takes the global option mutex.
+    const bool lowMemoryGpu = RtxOptions::lowMemoryGpu();
     {
       prioritylist.clear();
       checkonlyframes.clear();
@@ -1447,16 +1459,20 @@ namespace dxvk {
           if (tex->m_refCount > 0 && tex->m_samplerFeedbackStamp != SAMPLER_FEEDBACK_INVALID) {
             // for low memory GPUs we should do our best to not blow through all memory, lower the highest quality mip level
             // need to account for textures that dont have more than 1 mip level here too.
-            const uint32_t allmipcount = tex->m_assetData->info().mipLevels - ((RtxOptions::lowMemoryGpu() && tex->m_assetData->info().mipLevels > 0) ? 1u : 0u);
+            const uint32_t mipLevels = tex->m_assetMipLevels;
+            const uint32_t allmipcount = mipLevels - ((lowMemoryGpu && mipLevels > 0) ? 1u : 0u);
             uint32_t mipc = m_sf.m_accumulatedMipcount[tex->m_samplerFeedbackStamp].mipcount;
             mipc = std::min(mipc, allmipcount);
+            // Size the mips the loader uploads: the smallest mipc ones, also when low memory mode leaves out the
+            // top mip, and always at least the asset's minimum mip tail.
+            const uint32_t uploadMipCount = std::clamp(mipc, tex->m_assetMininumLevelsToUpload, mipLevels);
             prioritylist.push_back({
               tex.ptr(),
               calcResolutionAndHistoryWeightForTexture(m_sf.m_accumulatedMipcount[tex->m_samplerFeedbackStamp], curframe),
               mipc,
-              calcSizeForAssetCached(*tex, allmipcount - mipc, allmipcount)
+              calcSizeForAssetCached(*tex, mipLevels - uploadMipCount, mipLevels)
             });
-          } else {
+          } else if (canRelocate || !isSettled(*tex, tex->m_refCount > 0 ? MAX_MIPS : 0)) {
             checkonlyframes.push_back(tex.ptr());
           }
         }
@@ -1468,8 +1484,11 @@ namespace dxvk {
     // evict once the scene clears (m_refCount > 0 reset in clear()).
     for (ManagedTexture* tex : checkonlyframes) {
       assert(tex && tex->m_canDemote);
-      tex->requestMips(tex->m_refCount > 0 ? MAX_MIPS : 0);
-      scheduleTextureLoad(tex, true);
+      const uint32_t mips = tex->m_refCount > 0 ? MAX_MIPS : 0;
+      if (!isSettled(*tex, mips)) {
+        tex->requestMips(mips);
+        scheduleTextureLoad(tex, true);
+      }
       relocateIfDraining(tex);
     }
 
@@ -1496,16 +1515,19 @@ namespace dxvk {
         ManagedTexture* tex = priority.texture;
         assert(tex && tex->m_canDemote && tex->m_samplerFeedbackStamp != SAMPLER_FEEDBACK_INVALID);
 
+        uint32_t mipc = priority.mipCount;
         if (usedBytes + priority.byteSize <= budgetBytes) {
           usedBytes += priority.byteSize;
-          tex->requestMips(priority.mipCount);
         } else {
           // doesn't fit => demote
-          tex->requestMips(0);
+          mipc = 0;
           m_wasTextureBudgetPressure = true;
         }
 
-        scheduleTextureLoad(tex, true);
+        if (!isSettled(*tex, mipc)) {
+          tex->requestMips(mipc);
+          scheduleTextureLoad(tex, true);
+        }
         relocateIfDraining(tex);
       }
       assert(usedBytes <= budgetBytes);
