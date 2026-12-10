@@ -81,6 +81,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci/check_line_endings.py --base "$BASE_SHA" --head "$HEAD_SHA"
+      - name: Tests of the commit check
+        if: ${{ !cancelled() }}
+        run: python3 scripts/ci/test_check_commits.py
       - name: Commit messages and emails
         if: ${{ !cancelled() }}
         env:

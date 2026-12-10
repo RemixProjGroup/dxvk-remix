@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Fails when a pull request commit carries an AI attribution line or a non-noreply author or committer email.
+"""Fails when a pull request commit carries an AI attribution line or an author or committer email that is not allowed.
 
 Usage, from the repository root:
   python scripts/ci/check_commits.py --base origin/dev --head HEAD
 
-It checks every commit between the merge base and the head, merges included. See docs/CONTRIBUTING.md,
+It checks every commit between the merge base and the head, merges included. Allowed emails are GitHub noreply
+addresses, and @nvidia.com addresses, which commits cherry-picked from upstream dxvk-remix keep. See docs/CONTRIBUTING.md,
 Pull request checks, for how to fix a failure.
 """
 
@@ -29,9 +30,13 @@ NOREPLY_RE = re.compile(r"([0-9]+\+)?[^@\s]+@users\.noreply\.github\.com", re.I)
 # GitHub commits web merges and web edits as GitHub <noreply@github.com>.
 GITHUB_WEB_EMAIL = "noreply@github.com"
 
+# Commits cherry-picked from upstream dxvk-remix keep their NVIDIA authors and committers.
+UPSTREAM_DOMAIN = "@nvidia.com"
 
-def is_noreply(email):
-  return bool(NOREPLY_RE.fullmatch(email)) or email.lower() == GITHUB_WEB_EMAIL
+
+def email_allowed(email):
+  email = email.lower()
+  return bool(NOREPLY_RE.fullmatch(email)) or email == GITHUB_WEB_EMAIL or email.endswith(UPSTREAM_DOMAIN)
 
 
 def load_commits(base, head):
@@ -55,8 +60,9 @@ def check_commit(commit):
       problems.append("The message has an AI attribution line: `%s`." % line.strip())
   for role in ("author", "committer"):
     name, email = commit[role]
-    if not is_noreply(email):
-      problems.append("The %s email `%s` (%s) is not a GitHub noreply address." % (role, email, name))
+    if not email_allowed(email):
+      problems.append("The %s email `%s` (%s) is not a GitHub noreply address or an @nvidia.com address." %
+                      (role, email, name))
   return problems
 
 

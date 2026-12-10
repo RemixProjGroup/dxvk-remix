@@ -146,11 +146,11 @@ That makes the file CRLF. For an LF file, drop the second `replace`. Locally: `p
 The job fails when a commit in the pull request has:
 
 - an AI attribution line, such as a `Co-Authored-By:` line that names an AI tool or model, or a "Generated with ..." line that names one;
-- an author or committer email that is not a GitHub noreply address (`<id>+<user>@users.noreply.github.com`, or `noreply@github.com` for commits GitHub makes itself).
+- an author or committer email that is not a GitHub noreply address (`<id>+<user>@users.noreply.github.com`, or `noreply@github.com` for commits GitHub makes itself). Addresses ending in `@nvidia.com` are allowed too, as commits cherry-picked from upstream dxvk-remix keep their NVIDIA authors. The AI attribution rule applies to those commits as well.
 
 Your noreply address is under GitHub, Settings, Emails. Set it with `git config user.email <address>`. To fix commits that are already made, rewrite them on your branch: `git rebase -i <base>` with `edit` on each commit, then `git commit --amend --reset-author` and the message fixed, then `git rebase --continue`. The rules forbid force pushes, so push the rewritten commits to a new branch and open the pull request from it. Credit for human co-authors stays.
 
-Locally: `python scripts/ci/check_commits.py --base origin/dev`.
+Locally: `python scripts/ci/check_commits.py --base origin/dev`. The check's own tests run with `python scripts/ci/test_check_commits.py`.
 
 ## Bug reports
 
