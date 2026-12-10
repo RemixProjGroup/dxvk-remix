@@ -417,6 +417,14 @@ Builds made with clang-cl (the Linux cross-build) registered no Remix Logic comp
 
 ## 2026-12-05
 
+### Materials: sprite sheets that animate only the emissive texture
+A material whose sprite sheet should play on its emissive texture alone animated every texture with the sheet, because the runtime did not read `enable_emission_animated_only`. Opaque and translucent USD materials with `inputs:enable_emission_animated_only` now play the sheet on the emissive texture only, and the other textures keep the whole UV range. API materials get the same flag through the new `remixapi_MaterialInfoSpriteSheetEXT`, chained on `remixapi_MaterialInfo`.
+- Options: none.
+- API: `remixapi_MaterialInfoSpriteSheetEXT` (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT`, `0x4E56000C`) with `emissionAnimatedOnly`. No version bump and no interface change; a runtime without the struct ignores it and animates every texture.
+- Commits: 0ba2c8409b9 (pull request #63).
+- Credit: Veitaserum4.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Linux build: job count from available RAM
 `scripts/build-linux.sh` without `-j` picks one ninja job per 1.5 GB of available RAM above 8 GB, at most 16 and the CPU count, instead of one job per CPU. One job per CPU could run a 32-thread machine out of memory beside a game, and the usual manual `-j 8` left half the CPU idle in the C++ step.
 - Options: `build-linux.sh -j` defaults to automatic.
