@@ -146,6 +146,10 @@ namespace dxvk {
     };
     constexpr CreoBalancedSettings kCreoBalancedSettings = {
       20.0f, 0.0f, true, true, 35.0f, 0.0f, 0.6f, 0.0f, 12.0f, 4, true, true, false };
+    // The wall projection of the normal map (rtx.displacement.wallProjection): 3 for CreoBalanced, else off.
+    int32_t wallProjectionOf(SccrShellManager::Quality quality) {
+      return quality == SccrShellManager::Quality::CreoBalanced ? 3 : 0;
+    }
 
     // Writes one option of a quality level. With overrideStrongerLayers, the option's values in layers stronger than
     // the one written are removed first (what the option edit popup's "apply" does), so the level takes effect.
@@ -809,6 +813,7 @@ namespace dxvk {
     writeLevelOption(RtxOptions::Displacement::distanceFadeStartPixelsObject(), changes.distanceFadeStartPixels, over);
     writeLevelOption(PomConeMapManager::softenSteepEdgesObject(), changes.softenSteepEdges, over);
     writeLevelOption(PomConeMapManager::smoothWallFacesObject(), changes.smoothWallFaces, over);
+    writeLevelOption(RtxOptions::Displacement::wallProjectionObject(), wallProjectionOf(quality), over);
     if (quality != Quality::CreoBalanced) {
       // High, Medium and Low picked in the menu are the plain levels: shell tracing and the stable frame, which
       // CreoBalanced switches on, go back to their defaults (off). Shell tracing can be ticked on again by hand.
@@ -857,6 +862,7 @@ namespace dxvk {
            RtxOptions::Displacement::distanceFadeStartPixels() == changes.distanceFadeStartPixels &&
            PomConeMapManager::softenSteepEdges() == changes.softenSteepEdges &&
            PomConeMapManager::smoothWallFaces() == changes.smoothWallFaces &&
+           RtxOptions::Displacement::wallProjection() == wallProjectionOf(quality) &&
            creoSettingsMatch;
   }
 

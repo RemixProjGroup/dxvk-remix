@@ -586,6 +586,13 @@ namespace dxvk {
                  "size (which the path tracer already samples): the shadow fades out where the light ray passes the "
                  "relief by less than this cone, so it widens with the occluder's distance and stays sharp at contact. "
                  "0 = hard self-shadows (the default). The Creo Balanced SCCR quality level sets 3. At most 45.");
+      RTX_OPTION("rtx.displacement", int, wallProjection, 0,
+                 "SCCR: wall projection of the normal map. Steep walls in the relief (stone sides, brick edges, roots) "
+                 "stretch the top-down normal map, so they are lit like flat ground; this blends the normal map's two "
+                 "side projections in there (triplanar), each view weighed by the relief normal's component along it. "
+                 "0 = off (the default), 3 = on (the Creo Balanced SCCR quality level sets it). The colour, roughness "
+                 "and metallic maps keep the top-down read. Two more height reads and up to two more normal map reads "
+                 "per camera hit (plain SCCR and shell); other rays are not affected.");
       RTX_OPTION("rtx.displacement", float, distanceFadeStartPixels, 0.0f,
                  "SCCR: the relief fades out once it is too small to see. Its size on screen is the parallax it can "
                  "show, in camera pixels: the world depth, times the view's slope over the surface, over a pixel's "

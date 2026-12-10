@@ -466,6 +466,9 @@ struct RaytraceArgs {
   // The distortion limit (rtx.displacement.shell.distortionLimit, 0 = off) and the sine of distortionKeepAngle.
   float pomSccrShellDistortionLimit;
   float pomSccrShellDistortionKeepSin;
+  // Relief wall projection of the normal map (rtx.displacement.wallProjection, sccr_wall_projection.slangh):
+  // 0 off, 3 triplanar.
+  uint pomSccrWallProjection;
   uint enableSssTransmission;
   uint enableSssTransmissionSingleScattering;
   uint sssTransmissionBsdfSampleCount;

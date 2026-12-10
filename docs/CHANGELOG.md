@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-10
 
+### SCCR wall projection of the normal map (opt-in)
+Steep walls in SCCR relief (stone sides, brick edges, roots) stretch the top-down normal map, so they are lit like flat ground. With `rtx.displacement.wallProjection` a camera hit also reads the normal map from its two side views and blends the three by the relief normal (triplanar), on plain SCCR and shell pixels alike. Colour, roughness and metallic keep the top-down read.
+- Options: added `rtx.displacement.wallProjection` (default 0, off; 3 = on; SCCR menu, Relief Look, "Wall Projection"). No graphics preset sets it; the Creo Balanced SCCR quality level sets 3, and High, Medium or Low picked in the SCCR Quality combo set 0. Two more height reads and up to two more normal map reads per camera hit while on; no cost while off.
+- Commits: the commits of branch `feat/20261210-sccr-creo-balanced`.
+- Docs: [SccrDisplacement.md](../documentation/SccrDisplacement.md#the-march)
+
 ### SCCR shell tracing: opt-in carved outlines, flat skip, distortion limit and depth mode; the Creo Balanced quality level
 A round of look and cost work on shell tracing, all opt-in: nothing changes with shell tracing off or on, or under any graphics preset, unless the new Creo Balanced quality level or one of the new options is chosen. A view ray that leaves the relief again through the mesh surface, or past an open mesh edge, can carry on into the scene, so outlines are carved. Two tests hand pixels to plain SCCR where it looks the same or better: the flat skip (an on-screen error bound, in pixels) and the distortion limit (triangles whose spreading shell directions would smear the texture). Views along the surface can get a larger step budget, which lets Creo Balanced run at 32 shell steps. The shell's depth can follow `rtx.displacement.enableWorldUnitDepth` like plain SCCR, so switching the shell on does not change the relief depth.
 - Options: added, each with a default that leaves shell tracing as it was: `rtx.displacement.shell.continueAtExits` (off), `rtx.displacement.shell.grazingMaxSteps` (0, off) and `grazingAngle` (20), `rtx.displacement.shell.flatSkipMaxErrorPixels` (0, off) with `flatSkipShadows` (on) and `flatSkipShellFrame` (on), `rtx.displacement.shell.distortionLimit` (0, off) and `distortionKeepAngle` (20), `rtx.displacement.shell.minDepthPixels` (1, the former fixed value), `rtx.displacement.shell.followWorldUnitDepth` (off). `rtx.displacement.shell.enable` stays off by default.

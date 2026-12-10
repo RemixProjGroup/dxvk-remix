@@ -1832,6 +1832,8 @@ namespace dxvk {
         const float keep = std::clamp(SccrShellManager::distortionKeepAngle(), 0.0f, 89.0f);
         constants.pomSccrShellDistortionKeepSin = std::sin(keep * kDegreesToRadians);
       }
+      // 0 off, 3 triplanar (sccr_wall_projection.slangh).
+      constants.pomSccrWallProjection = RtxOptions::Displacement::wallProjection() > 0 ? 3u : 0u;
     }
 
     constants.totalMipBias = getSceneManager().getTotalMipBias(); 

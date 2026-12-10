@@ -1,0 +1,256 @@
+/*
+* Relief wall projection (rtx.displacement.wallProjection, cb.pomSccrWallProjection).
+*
+* POM reads the top-projected texture at the hit's uv, which on a nearly vertical stretch of the relief (stone sides,
+* brick edges, roots) smears one row of texels over the whole wall, so the normal map lights the wall as if it were
+* flat ground. The wall projection reads the normal map from two side projections as well (triplanar) and blends the
+* three: each plane weighs by the relief normal's component along it, |n.x|, |n.y| and |n.z|, so flat relief keeps the
+* top read and a wall takes the side plane it faces. The colour, roughness and metallic maps keep their top read.
+* Per surface and per hit (no screen space, no history). SCCR camera hits only, plain SCCR and shell alike: the
+* projection is made once in opaqueSurfaceMaterialInteractionCreate from the hit the march placed
+* (sccrWallProjectionAtHit), and read where the normal map is decoded (sccrWallProjectionBlendNormal).
+*
+* Relief space: x = u, y = v (the hit's texture coordinates along rawTangent and rawBitangent), z = height in world units
+* above the top of the field (<= 0 inside the relief). Su, Sv are world units per uv along u and v.
+*   X plane (projection along x):  texture coordinates (v, z / Sv)
+*   Y plane (projection along y):  texture coordinates (u, z / Su)
+* z is divided by the world units per uv of the plane's horizontal axis, so side texels are as dense as the top's.
+*
+* Included by opaque_surface_material_interaction.slangh after the OPAQUE_MATERIAL_USE_POM block, which
+* sccrWallProjectionAtHit needs.
+*/
+#pragma once
+
+// cb.pomSccrWallProjection, and SccrWallProjection.mode: 0 off, otherwise triplanar.
+#define SCCR_WALL_PROJECTION_MODE_OFF       0u
+#define SCCR_WALL_PROJECTION_MODE_TRIPLANAR 3u
+
+// A plane below this normalised weight is skipped (flat ground stays one fetch).
+static const float kSccrWallProjectionMinWeight = 0.02f;
+
+struct SccrWallProjection
+{
+  // Side planes 0 (X: coordinates (v, z)) and 1 (Y: coordinates (u, z)), in the top's texture units.
+  float2 uvSide[2];
+  float2 dxSide[2];
+  float2 dySide[2];
+  // Normalised weights of the top and the side planes (0 = skipped). They sum to 1.
+  float wTop;
+  float wSide[2];
+  // SCCR_WALL_PROJECTION_MODE_*; 0 = no projection at this hit (every reader takes its unchanged path).
+  uint mode;
+  // The relief's normal in relief space (u, v, up).
+  float3 reliefNormal;
+};
+
+// The wall projection is compiled only into the camera-ray G-buffer shading, not into the debug-view variants, which hold
+// several copies of the march and the material interaction and are the nearest to the SPIR-V ID bound. With a debug view
+// on, the walls are shaded as with the option off.
+#if defined(RAY_TRACING_PRIMARY_RAY) && !(defined(GBUFFER_FEATURE_DEBUG_VIEW) && GBUFFER_FEATURE_DEBUG_VIEW)
+#define SCCR_WALL_PROJECTION_ENABLED 1
+#else
+#define SCCR_WALL_PROJECTION_ENABLED 0
+#endif
+
+// The hit's projection, thread-private: set by opaqueSurfaceMaterialInteractionCreate, read by the material reads.
+static SccrWallProjection g_sccrWallProjection;
+
+uint sccrWallProjectionModeNow()
+{
+#if SCCR_WALL_PROJECTION_ENABLED
+  return g_sccrWallProjection.mode;
+#else
+  return 0u;
+#endif
+}
+
+// The projection at a hit.
+//   hitUv, hitDepth: the hit's texture coordinates and the field's depth there (0 top .. 1 deepest)
+//   depthGradUv: the field's depth gradient per uv
+//   worldPerDepth: world units per unit of field depth
+//   worldPerUv: Su, Sv; gradX / gradY: the pixel's uv differentials (SurfaceInteraction.textureGradientX / Y)
+SccrWallProjection sccrWallProjectionCreate(
+  float2 hitUv,
+  float hitDepth,
+  float2 depthGradUv,
+  float worldPerDepth,
+  float2 worldPerUv,
+  float2 gradX,
+  float2 gradY)
+{
+  SccrWallProjection p;
+  p.mode = SCCR_WALL_PROJECTION_MODE_OFF;
+  p.uvSide[0] = float2(0.0f, 0.0f);
+  p.uvSide[1] = float2(0.0f, 0.0f);
+  p.dxSide[0] = float2(0.0f, 0.0f);
+  p.dxSide[1] = float2(0.0f, 0.0f);
+  p.dySide[0] = float2(0.0f, 0.0f);
+  p.dySide[1] = float2(0.0f, 0.0f);
+  p.wTop = 1.0f;
+  p.wSide[0] = 0.0f;
+  p.wSide[1] = 0.0f;
+  p.reliefNormal = float3(0.0f, 0.0f, 1.0f);
+
+  // Height per distance along u and v: the field is deeper where the surface falls away, so n = (slope, 1).
+  const float2 slope = depthGradUv * worldPerDepth / worldPerUv;
+  if (!all(isfinite(slope)) || !(worldPerDepth > 0.0f))
+  {
+    return p;
+  }
+  p.reliefNormal = normalize(float3(slope, 1.0f));
+  const float zWorld = -hitDepth * worldPerDepth;
+
+  // The planes weigh |n.x|, |n.y| (X and Y side planes) and |n.z| (top), normalised.
+  float2 split = abs(p.reliefNormal.xy);
+  const float topWeight = abs(p.reliefNormal.z);
+  const float sideShare = (split.x + split.y) / max(split.x + split.y + topWeight, 1.0e-12f);
+  split /= max(split.x + split.y, 1.0e-12f);
+  float3 w = float3(split * sideShare, 1.0f - sideShare);
+  // Planes under the threshold are dropped (named per component: no ?: inside a call's arguments).
+  const float minWeight = kSccrWallProjectionMinWeight;
+  const float3 keep = step(float3(minWeight, minWeight, minWeight), w);
+  w *= keep;
+  w /= (w.x + w.y + w.z);
+  if (w.z >= 0.999f)
+  {
+    return p; // flat: the top alone, the unchanged path
+  }
+  p.wTop = w.z;
+  p.wSide[0] = w.x;
+  p.wSide[1] = w.y;
+  p.mode = SCCR_WALL_PROJECTION_MODE_TRIPLANAR;
+
+  // Side coordinates and differentials. The hit height changes with the pixel's step in uv by the field's slope.
+  const float dzX = -worldPerDepth * dot(depthGradUv, gradX);
+  const float dzY = -worldPerDepth * dot(depthGradUv, gradY);
+  p.uvSide[0] = float2(hitUv.y, zWorld / worldPerUv.y);
+  p.dxSide[0] = float2(gradX.y, dzX / worldPerUv.y);
+  p.dySide[0] = float2(gradY.y, dzY / worldPerUv.y);
+  p.uvSide[1] = float2(hitUv.x, zWorld / worldPerUv.x);
+  p.dxSide[1] = float2(gradX.x, dzX / worldPerUv.x);
+  p.dySide[1] = float2(gradY.x, dzY / worldPerUv.x);
+  return p;
+}
+
+#if SCCR_WALL_PROJECTION_ENABLED && defined(OPAQUE_MATERIAL_USE_POM)
+// Sets g_sccrWallProjection for an SCCR camera hit whose texture coordinates the march has placed (plain SCCR or the
+// shell). worldPerDepth is the relief's world depth: the shell's sccrShellWorldDepth, or for plain SCCR the faded depth its
+// march walked (sccrPrimaryRay). Leaves the mode 0 where there is nothing to project.
+void sccrWallProjectionAtHit(
+  OpaqueSurfaceMaterial opaqueSurfaceMaterial, SurfaceInteraction surfaceInteraction, bool shellHit)
+{
+  g_sccrWallProjection.mode = SCCR_WALL_PROJECTION_MODE_OFF;
+  if (cb.pomSccrWallProjection == SCCR_WALL_PROJECTION_MODE_OFF || cb.pomMode != DisplacementMode::SCCR ||
+      !opaqueSurfaceMaterial.hasValidDisplacement())
+  {
+    return;
+  }
+  const float uvToWorld = surfaceInteraction.pomUvToWorld;
+  const float totalHeight = sccrTotalHeight(opaqueSurfaceMaterial);
+  float worldPerDepth = sccrShellWorldDepth(totalHeight, uvToWorld);
+  if (!shellHit)
+  {
+    worldPerDepth = totalHeight * uvToWorld *
+      sccrFadedDepthScale(opaqueSurfaceMaterial, surfaceInteraction.position, uvToWorld, surfaceInteraction.geometryNormal);
+  }
+  if (!(worldPerDepth > 0.0f))
+  {
+    return;
+  }
+  // Su, Sv from the raw tangents. genTangSpace divides dP/du and dP/dv by the larger of their lengths (pomUvToWorld,
+  // sccrSurfaceBaseCreate), so these are relative to that: on a tile larger than one world unit per uv the walls count
+  // steeper by that factor. Kept, since the blend was tuned by eye on it.
+  float2 worldPerUv = float2(length(surfaceInteraction.rawTangent), length(surfaceInteraction.rawBitangent));
+  if (!(worldPerUv.x > 0.0f) || !(worldPerUv.y > 0.0f))
+  {
+    worldPerUv = float2(uvToWorld, uvToWorld);
+  }
+  if (!(worldPerUv.x > 0.0f) || !(worldPerUv.y > 0.0f))
+  {
+    return;
+  }
+  const float2 hitUv = surfaceInteraction.textureCoordinates;
+  const float footprint = max(length(surfaceInteraction.textureGradientX), length(surfaceInteraction.textureGradientY));
+  PomSingleConeField field = pomSingleConeFieldCreate(opaqueSurfaceMaterial);
+  const float hitDepth = field.sampleDepthCone(hitUv).x;
+  // The relief's slope: forward differences one pixel footprint from the hit along u and v, at the march's mip. One
+  // loop, so the field's sample code is emitted once more.
+  const float eps = clamp(footprint, 1.0f / 4096.0f, 1.0f / 64.0f);
+  float depths[2];
+  [loop]
+  for (uint i = 0u; i < 2u; ++i)
+  {
+    const float2 offset = float2(float(i == 0u), float(i == 1u)) * eps;
+    depths[i] = field.sampleDepthCone(hitUv + offset).x;
+  }
+  const float2 depthGradUv = float2(depths[0] - hitDepth, depths[1] - hitDepth) / eps;
+  g_sccrWallProjection = sccrWallProjectionCreate(
+    hitUv, hitDepth, depthGradUv, worldPerDepth, worldPerUv,
+    surfaceInteraction.textureGradientX, surfaceInteraction.textureGradientY);
+}
+#endif
+
+// One read of a side plane with explicit differentials. The nonuniform index and SampleGrad stay in
+// this one function body, as in textureRead (utility/texture.slangh).
+vec4 sccrWallProjectionSampleGrad(
+  uint16_t textureIndex, uint16_t samplerIndex, float2 uv, float2 dx, float2 dy, float lodBias)
+{
+  const float gradBias = pow(2, lodBias);
+  return textures[nonuniformEXT(uint(textureIndex))].SampleGrad(samplers[nonuniformEXT(uint(samplerIndex))], uv, dx * gradBias, dy * gradBias);
+}
+
+// A tangent-space normal of a side plane in the relief frame (whiteout-style reorientation, Golus 2017): the plane's
+// map is a perturbation of the relief normal n. X plane: tangent (x, y, z) = (relief y, relief z, relief x); Y plane:
+// (relief x, relief z, relief y). The z component carries the plane's facing, so it takes the sign of n's component.
+float3 sccrWallProjectionReorientX(float3 t, float3 n)
+{
+  return float3(abs(t.z) * n.x, t.x + n.y, t.y + n.z);
+}
+
+float3 sccrWallProjectionReorientY(float3 t, float3 n)
+{
+  return float3(t.x + n.x, abs(t.z) * n.y, t.y + n.z);
+}
+
+// The normal map under the wall projection. The top plane's normal is the decoded tangent-space one as is
+// (the relief's own slope is already in the map). Each side plane's decoded normal is reoriented into the relief frame
+// as a perturbation of the relief normal, the planes are blended by weight, and the result is the tangent-space normal
+// the shading expects (the relief frame is the tangent frame). Without a projection at the hit: topNormal unchanged.
+vec3 sccrWallProjectionBlendNormal(
+  vec3 topNormal, uint16_t textureIndex, uint16_t samplerIndex, float lodBias, bool tangentXY)
+{
+#if SCCR_WALL_PROJECTION_ENABLED
+  if (sccrWallProjectionModeNow() == SCCR_WALL_PROJECTION_MODE_TRIPLANAR && textureIndex != BINDING_INDEX_INVALID)
+  {
+    const float3 reliefNormal = g_sccrWallProjection.reliefNormal;
+    float3 blended = g_sccrWallProjection.wTop * topNormal;
+    [unroll]
+    for (uint p = 0u; p < 2u; ++p)
+    {
+      if (g_sccrWallProjection.wSide[p] > 0.0f)
+      {
+        const vec4 side = sccrWallProjectionSampleGrad(
+          textureIndex, samplerIndex, g_sccrWallProjection.uvSide[p], g_sccrWallProjection.dxSide[p],
+          g_sccrWallProjection.dySide[p], lodBias);
+        vec3 decoded = unsignedOctahedralToHemisphereDirection(vec2(side.xy), cb.opaqueMaterialArgs.normalIntensity);
+        if (tangentXY)
+        {
+          decoded = unsignedTangentXYToHemisphereDirection(vec2(side.xy), cb.opaqueMaterialArgs.normalIntensity);
+        }
+        float3 reoriented = sccrWallProjectionReorientY(decoded, reliefNormal);
+        if (p == 0u)
+        {
+          reoriented = sccrWallProjectionReorientX(decoded, reliefNormal);
+        }
+        blended += g_sccrWallProjection.wSide[p] * reoriented;
+      }
+    }
+    const float length2 = dot(blended, blended);
+    if (length2 > 1.0e-10f)
+    {
+      return blended * rsqrt(length2);
+    }
+  }
+#endif
+  return topNormal;
+}

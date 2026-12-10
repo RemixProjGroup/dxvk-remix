@@ -4457,7 +4457,7 @@ namespace dxvk {
       ImGui::SetTooltip("High is the default. Medium and Low take fewer march steps and hand off to plain SCCR sooner,\n"
                         "for slower GPUs. These three leave the opt-in options at their defaults.\n"
                         "Creo Balanced: the whole Creo look in one switch. Shell tracing on at 32 steps with Medium's\n"
-                        "march budgets, every opt-in shell and cone map option on, soft self-shadows,\n"
+                        "march budgets, every opt-in shell and cone map option on, soft self-shadows, wall projection,\n"
                         "soften steep edges, smooth wall faces and the stable frame on, world-unit depth off.\n"
                         "Picking High, Medium or Low switches all of that off again, shell tracing included\n"
                         "(tick SCCR Shell Tracing by hand for shell tracing without the Creo options).\n"
@@ -4554,6 +4554,18 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("SCCR Relief Look", collapsingHeaderClosedFlags)) {
       ImGui::Indent();
       RemixGui::DragFloat("Soft Self-Shadows (extra degrees, 0 = hard)", &RtxOptions::Displacement::shadowSoftnessObject(), 0.05f, 0.0f, 45.0f, "%.2f", sliderFlags);
+      {
+        // The normal map on steep relief walls (triplanar side projections).
+        bool wallProjection = RtxOptions::Displacement::wallProjection() > 0;
+        if (ImGui::Checkbox("Wall Projection, triplanar normal map (steep relief walls)", &wallProjection)) {
+          RtxOptions::Displacement::wallProjectionObject().setDeferred(wallProjection ? 3 : 0);
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("Steep walls in the relief stretch the top-down normal map, so they are lit like flat ground.\n"
+                            "Triplanar blends in the normal map's two side views there (two extra reads). Camera hits only.\n"
+                            "Off by default.\n\nrtx.displacement.wallProjection (0 = off, 3 = on)");
+        }
+      }
       RemixGui::DragFloat("Distance Fade Start (relief pixels, 0 = off)", &RtxOptions::Displacement::distanceFadeStartPixelsObject(), 0.01f, 0.0f, 16.0f, "%.2f", sliderFlags);
       ImGui::BeginDisabled(!(RtxOptions::Displacement::distanceFadeStartPixels() > 0.0f));
       RemixGui::DragFloat("Distance Fade End (relief pixels)", &RtxOptions::Displacement::distanceFadeEndPixelsObject(), 0.01f, 0.0f, 16.0f, "%.2f", sliderFlags);
