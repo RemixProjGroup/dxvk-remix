@@ -352,7 +352,7 @@ namespace dxvk {
     // dirty check would dereference those (now-freed) pointers. The per-instance
     // onInstanceDestroyed -> removeInstanceFromBucketCache hook only patches the index
     // map, not the vectors, so a bulk reset must drop the cache wholesale.
-    m_accelManager.clear();
+    m_accelManager.clear(ctx.ptr());
 
     // Instance destruction fires onInstanceDestroyed -> releaseSurfaceMaterial for every
     // game-submitted instance, decrementing texture ref counts and feature counts.
@@ -854,6 +854,7 @@ namespace dxvk {
     // An API host keeps its scene (textures, geometry, BLASes, OMMs) on a mod reload. Replacement instances are
     // rebuilt and the scene's direct instances follow the asset epoch.
     const bool keepSceneOnModChange = changedSync && m_pReplacer->hasExternalMeshes();
+    bool sceneCleared = false;
     if (keepSceneOnModChange) {
       for (const auto& replacementInstance : m_drawCallTracker.getReplacementInstances()) {
         if (replacementInstance != nullptr) {
@@ -864,6 +865,7 @@ namespace dxvk {
       Logger::info("[SceneRetained] mods changed: scene kept, replacement instances rebuilt");
     } else if (changedSync) {
       clear(ctx, true);
+      sceneCleared = true;
     } else if (appliedRebuild) {
       invalidateChangedReplacements(changes);
       // An API host's direct instances are rebuilt only where the reload changed their assets.
@@ -883,7 +885,8 @@ namespace dxvk {
 
     m_cameraManager.onFrameEnd();
     m_instanceManager.onFrameEnd();
-    m_previousFrameSceneAvailable = raytracedThisFrame && RtxOptions::enablePreviousTLAS();
+    // A clear released the TLASes, so there is no previous-frame scene.
+    m_previousFrameSceneAvailable = raytracedThisFrame && !sceneCleared && RtxOptions::enablePreviousTLAS();
 
     if (raytracedThisFrame) {
       std::lock_guard lock { m_drawCallMeta.mutex };

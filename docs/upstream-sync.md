@@ -218,7 +218,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `0fd0dec77ef` | 12-03 | G-buffer compile hitches missed by prewarming | take | Hitches. Our shader variants differ, so about 1 day. |
 | `03a40407efc` | 12-03 | Own compacted BLAS for large static meshes | maybe | VRAM; compare with our BLAS pooling and measure. |
 | `2b67b9fed38` | 12-03 | Texture streaming heuristics by pixel count | maybe | 19 files; compare with our streaming and VRAM pressure levels. |
-| `ed6755759df` | 12-02 | Instance, surface, TLAS buffers freed on clear | take | VRAM after level changes. Small. |
+| `ed6755759df` | 12-02 | Instance, surface, TLAS buffers freed on clear | taken → `daeb7334fbd` | VRAM after level changes. Small. |
 | `9a4ee406b58` | 12-02 | Sparse rendering: feedback | maybe | Part of the blue-noise activity change (`65c7ce3ed14`). |
 | `b7982913c3c` | 12-02 | WHITE_NOISE_OVERRIDE removed | maybe | Part of `65c7ce3ed14`. |
 | `e286d5a0374` | 12-02 | Sparse rendering comments | maybe | Part of `65c7ce3ed14`. |
