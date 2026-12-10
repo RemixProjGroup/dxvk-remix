@@ -245,7 +245,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `ff593712569` | 11-26 | Skinned mesh templates in host memory | maybe | VRAM for replacement skinned meshes; measure. |
 | `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | take | Self-intersection far from the origin. Our resolver differs; 1 day. |
 | `953eaf13608` | 11-23 | Dissolve cutout for alpha-blended surfaces | maybe | With `a7ae74674`. |
-| `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | take | D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day. |
+| `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | taken → `316a30166ac` | Draw call cache index and bucket walk; the light conversion cache went into our `GameLights`. Legacy material defaults and OMM request statistics already had our own caches (value-compared defaults, `rtx.ommIncrementalBookkeeping`). |
 | `6e161d22b2a` | 11-23 | Particle picking: push constant bank, clear buffer | maybe | With particle picking (`a0be2f7c3`). |
 | `34e5d79c7b8` | 11-23 | Particle id buffer initial population | maybe | With `a0be2f7c3`. |
 | `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | take | 42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days. |

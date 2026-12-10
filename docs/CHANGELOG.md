@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Less CPU time per draw: draw call cache index, game light conversions once per frame
+A draw that matched a cached BLAS entry exactly before now finds it through a hash index instead of walking its geometry bucket, and the bucket walk itself stops at the bucket's end instead of collecting the whole `equal_range` first. D3D9 games set the same fixed-function lights again for every model draw; each distinct light is now converted, and its replacement looked up, once per frame, and a replaced light already applied this frame is not applied again. Ported from upstream `da24666752a`. Its other two parts were already covered here: the legacy material defaults are cached and rebuilt only when an option they read changes, and the opacity micromap request statistics are advanced incrementally (`rtx.ommIncrementalBookkeeping`).
+- Options: none.
+- Commits: the commits of branch `port/20261210-cpu-lookups`.
+
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
 - Options: none.

@@ -28,6 +28,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_light_utils.h"
 #include "rtx_lights_data.h"
+#include "../util/util_struct_hash.h"
 #include "rtx_options.h"
 #include "rtx_retained_scene.h"
 #include "rtx_scene_manager.h"
@@ -51,20 +52,43 @@ namespace dxvk {
     entry.lights.clear();
   }
 
+  const GameLights::ConvertedLight& GameLights::convert(const frontend::FixedFunctionLight& light, XXH64_hash_t lightHash) {
+    const auto [found, inserted] = m_converted.try_emplace(lightHash);
+    ConvertedLight& converted = found->second;
+    if (!inserted) {
+      return converted;
+    }
+    const std::optional<LightData> lightData = LightData::tryCreate(light);
+    if (!lightData.has_value()) {
+      return converted;
+    }
+    converted.rtLight = lightData->toRtLight();
+    const XXH64_hash_t assetHash = converted.rtLight->getInitialHash();
+    const Vector3 position = converted.rtLight->getPosition();
+    converted.key = XXH64(&position, sizeof(Vector3), assetHash);
+    converted.bucket = m_scene.getAssetReplacer()->getReplacementsForLight(assetHash);
+    return converted;
+  }
+
   void GameLights::add(const frontend::FixedFunctionLight* lights, uint32_t count) {
     LightManager& lightManager = m_scene.getLightManager();
     const uint32_t frame = m_scene.device()->getCurrentFrameId();
+    if (m_convertedFrame != frame) {
+      m_convertedFrame = frame;
+      m_converted.clear();
+    }
     for (uint32_t l = 0; l < count; ++l) {
       const frontend::FixedFunctionLight& light = lights[l];
-      const std::optional<LightData> lightData = LightData::tryCreate(light);
-      if (!lightData.has_value()) {
+      using L = frontend::FixedFunctionLight;
+      const XXH64_hash_t lightHash = hashStructByMemory<L, &L::type, &L::diffuse, &L::specular, &L::ambient, &L::position,
+        &L::direction, &L::range, &L::falloff, &L::attenuation0, &L::attenuation1, &L::attenuation2, &L::theta, &L::phi>(light);
+      const ConvertedLight& converted = convert(light, lightHash);
+      if (!converted.rtLight.has_value()) {
         continue;  // A malformed light is skipped.
       }
-      const RtLight rtLight = lightData->toRtLight();
-      const XXH64_hash_t assetHash = rtLight.getInitialHash();
-      const Vector3 position = rtLight.getPosition();
-      const XXH64_hash_t key = XXH64(&position, sizeof(Vector3), assetHash);
-      const std::shared_ptr<const ReplacementBucket> bucket = m_scene.getAssetReplacer()->getReplacementsForLight(assetHash);
+      const RtLight& rtLight = *converted.rtLight;
+      const XXH64_hash_t key = converted.key;
+      const std::shared_ptr<const ReplacementBucket>& bucket = converted.bucket;
       if (bucket == nullptr) {
         // A light that had a replacement (replacement lights toggled off) loses its replacement lights first.
         const auto stale = m_entries.find(key);
@@ -77,13 +101,18 @@ namespace dxvk {
         continue;
       }
 
-      const Matrix4 transform = LightUtils::getLightTransform(light);
       auto [found, inserted] = m_entries.try_emplace(key);
       Entry& entry = found->second;
       if (inserted) {
         entry.frameCreated = frame;
         m_stats.created++;
       }
+      // The same light was already applied this frame, which set every replacement light to what this one would.
+      if (!inserted && entry.frameLastSeen == frame && entry.lastLightHash == lightHash && entry.bucket == bucket) {
+        m_stats.replaced++;
+        continue;
+      }
+      const Matrix4 transform = LightUtils::getLightTransform(light);
       if (entry.bucket != bucket) {
         // A new or changed bucket creates its lights again. An unchanged bucket keeps its address.
         destroy(entry);
@@ -134,6 +163,7 @@ namespace dxvk {
       }
       entry.transform = transform;
       entry.frameLastSeen = frame;
+      entry.lastLightHash = lightHash;
       m_stats.replaced++;
     }
   }

@@ -484,7 +484,7 @@ namespace dxvk {
             for (auto it = range.first; it != range.second; ++it) {
               if (&it->second == candidate.second) {
                 unregisterGeometryBuffers(it->second.modifiedGeometryData);
-                entries.erase(it);
+                m_drawCallCache.erase(it);
                 break;
               }
             }
@@ -495,7 +495,7 @@ namespace dxvk {
           if (iter->second.frameLastTouched < oldestFrame &&
               iter->second.getLinkedInstances().empty()) {
             unregisterGeometryBuffers(iter->second.modifiedGeometryData);
-            iter = entries.erase(iter);
+            iter = m_drawCallCache.erase(iter);
           } else {
             ++iter;
           }
