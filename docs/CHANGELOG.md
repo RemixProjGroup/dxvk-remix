@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: Remix Logic option writes lost their own strength at random
+An option layer's flag for a pending blend strength change was never initialized, so in some builds (seen in MSVC builds) a layer could start with it set and reset every value's own blend strength and threshold to the layer's on the next update. Option write components of Remix Logic store their strength per value, so their writes could blend at the wrong strength. The flag now starts cleared. The `test_option_write_components` unit test found it in the Windows CI build.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
 ### Fix: RTX IO textures released or shown before their reads finished
 A texture loaded through RTX IO (`rtx.io.enabled`) whose read failed to enqueue halfway, or whose RTX IO timeline could not be queried, could be published while reads were still writing it, or released while RTX IO still wrote into it. A texture is now published only after all of its reads complete, and a failed load keeps its image referenced until the reads it did enqueue are done, then is dropped. The failed texture keeps its previous image and is retried only by a forced load (hot reload), and the failure is logged. A timeline query that fails counts as not complete, and the RTX IO thread no longer flushes after RTX IO was released. Port of part of upstream `1b1c24bf787`.
 - Options: none.

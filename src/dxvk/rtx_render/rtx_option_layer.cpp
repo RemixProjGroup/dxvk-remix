@@ -72,6 +72,7 @@ namespace dxvk {
     , m_layerKey{ layerKey.priority, m_layerName }  // name points to our owned m_layerName
     , m_enabled(true)
     , m_dirty(false)
+    , m_blendStrengthDirty(false)
     , m_config(config)
     , m_blendStrength(blendStrength)
     , m_blendThreshold(blendThreshold)
