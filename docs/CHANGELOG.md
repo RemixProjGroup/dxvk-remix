@@ -82,6 +82,11 @@ Each Windows build takes over an hour, and every push to a pull request queued t
 - Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
 - Docs: [CONTRIBUTING.md, Build and unit tests](CONTRIBUTING.md#build-and-unit-tests)
 
+### CI: the lavapipe shader compile check finds its driver
+The shader compile time check on Mesa lavapipe stopped at its first step, because Mesa 25 (Ubuntu 24.04's current package) names lavapipe's driver manifest `lvp_icd.json` instead of `lvp_icd.x86_64.json`. The job now uses whichever of the two the package installed. It had never run before, because it waits for the Windows builds, which always failed until this branch.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
 ### CI: the Windows unit tests run on the hosted runner
 The unit test step failed on `dev` itself, so every pull request was red. Two causes: in the debug and debugoptimized builds, a test's logger asked for the log folder before anything set it up and failed an assert (release builds skip asserts), and the tests that link the runtime need `vulkan-1.dll`, which only a GPU driver installs and the GPU-less runner does not have. A logger made before the runtime's folders are set up now writes to the current directory in every build, and the job installs the Vulkan loader (pinned version and hash) before the tests. No test was skipped. Behind those, seven tests read options without marking the option system as set up, and the graph parser asserted on a graph with a cycle, which it already reports and skips. The tests now mark the option system as set up, and the cycle is only logged, also in debug builds.
 - Options: none.

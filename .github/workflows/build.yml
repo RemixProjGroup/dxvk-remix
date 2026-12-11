@@ -218,7 +218,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      ICD: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
       # The 30 s budget for one pipeline is for an NVIDIA GPU. Lavapipe keeps only the checks against the base:
       # +20 % or +2 s per pipeline, whichever is larger, and +10 % in total (see the shader-compile-time skill).
       MEASURE_ARGS: --budget-seconds 0
@@ -232,7 +231,10 @@ jobs:
       run: |
         sudo apt-get update -q
         sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1
-        test -f "$ICD"
+        # Mesa 25 names the manifest lvp_icd.json, older Mesa lvp_icd.x86_64.json.
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+        test -f "$icd"
+        echo "ICD=$icd" >> "$GITHUB_ENV"
 
     - name: Download this pull request's shaders
       uses: actions/download-artifact@v7
