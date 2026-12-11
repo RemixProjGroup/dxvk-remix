@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-11
+
+### Log: Vulkan instance creation names the offered layers and its duration
+The log now lists the Vulkan layers the loader offers just before `vkCreateInstance`, and how long the call took after it. A tester's game hung at startup inside `vkCreateInstance` and the log ended at "Enabled Layer Names:", with no word on which overlay or driver was being loaded.
+- Options: none.
+- Commits: the commits of branch `fix/20261211-instance-create-log`.
+
 ## 2026-12-10
 
 ### Fix: crash at exit after loading the runtime on Windows Server 2022
