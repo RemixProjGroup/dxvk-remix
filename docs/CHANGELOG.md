@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-10
 
+### Fix: crash at exit after loading the runtime on Windows Server 2022
+A process that loaded `d3d9.dll` crashed with an access violation when it exited on Windows Server 2022 (the GitHub Actions runner), in the cleanup of the input hooks that the input hold for native hosts installs. The check for process exit initialized a function-local static on DLL detach, and that initialization reads the module's thread-local storage. The check now keeps no static, and the cleanup does nothing when the hooks were never installed.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
 ### Fix: Remix Logic token values such as "true" or "hello" read as numbers
 A graph property of a flexible type (Any) set from a USD token took the token for a number when it contained a period or the letter e, so "true", "false" and words such as "hello" became Float. The node then failed to match its String or Bool variant, and the value failed to parse, which also stopped debug builds on an assert. A token is a Float now only when all of it parses as a number. The `test_graph_usd_parser` unit test found it in the Windows CI build.
 - Options: none.
