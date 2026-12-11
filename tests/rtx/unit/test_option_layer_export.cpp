@@ -638,6 +638,9 @@ namespace option_layer_export_test {
 
 int main(int argc, char** argv) {
   try {
+    // The tests read the options at their code defaults, without config files.
+    dxvk::RtxOptionImpl::setInitialized(true);
+
     dxvk::option_layer_export_test::runAllTests();
     return 0;
   } catch (const dxvk::DxvkError& e) {

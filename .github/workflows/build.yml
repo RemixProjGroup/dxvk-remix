@@ -12,21 +12,25 @@ on:
     types: [published]
   workflow_dispatch:
 
+# A new push to a pull request cancels the pull request's older runs. Other runs are never cancelled while they run,
+# but a run still waiting for its turn is replaced by a newer one for the same branch or tag.
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-windows:
     runs-on: windows-2022
     env:
       BUILD_SENTRY_ENVIRONMENT: ${{ github.event_name == 'pull_request' && 'github-testing' || 'github-production' }}
 
+    # Pull requests build release, which ships and whose shaders the compile time job measures, and debugoptimized,
+    # which keeps the asserts. Pushes, releases and manual runs also build debug.
+    # One flavour's failure does not cancel the others, so each run reports every flavour's result.
     strategy:
+      fail-fast: false
       matrix:
-        include:
-          - build-flavour: debug
-            output-subdir: _Comp64Debug
-          - build-flavour: debugoptimized
-            output-subdir: _Comp64DebugOptimized
-          - build-flavour: release
-            output-subdir: _Comp64Release
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"build-flavour":"debugoptimized","output-subdir":"_Comp64DebugOptimized"},{"build-flavour":"release","output-subdir":"_Comp64Release"}]' || '[{"build-flavour":"debug","output-subdir":"_Comp64Debug"},{"build-flavour":"debugoptimized","output-subdir":"_Comp64DebugOptimized"},{"build-flavour":"release","output-subdir":"_Comp64Release"}]') }}
 
     steps:
     - name: Setup variables
@@ -42,16 +46,57 @@ jobs:
     - name: Setup Meson
       run: pip install meson==1.8.2
 
+    # The shader cache of compile_shaders.py (see wiki/developers/building-windows.md) restores a Slang variant only
+    # when the compile commands, the tools and every dependency's content match, so a stale cache cannot change
+    # the output. Pushes to dev save it, and pull requests restore dev's newest one.
+    - name: Restore the shader cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}\remix-shader-cache
+        key: remix-shader-cache-${{ matrix.build-flavour }}-${{ github.sha }}
+        restore-keys: remix-shader-cache-${{ matrix.build-flavour }}-
+
     - name: Build
       shell: pwsh
+      env:
+        REMIX_SHADER_CACHE_DIR: ${{ runner.temp }}\remix-shader-cache
+        REMIX_SHADER_CACHE_MAX_GB: 1.5
       run: |
         Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
         . .\build_common.ps1
         PerformBuild -BuildFlavour ${{matrix.build-flavour}} -BuildSubDir ${{matrix.output-subdir}} -Backend ninja -EnableTracy false copy_output -ExtraMesonArgs '-Denable_d3d11=true','-Denable_dxgi=true'
 
+    - name: Save the shader cache
+      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ runner.temp }}\remix-shader-cache
+        key: remix-shader-cache-${{ matrix.build-flavour }}-${{ github.sha }}
+
+    # d3d9.dll and the tests that link the runtime import vulkan-1.dll. A GPU driver installs it, but the hosted runner
+    # has no GPU, so the tests would not start (STATUS_DLL_NOT_FOUND). The Vulkan loader from LunarG's runtime
+    # components is enough: no test creates a Vulkan instance. The archive's hash is pinned.
+    - name: Install the Vulkan loader
+      shell: pwsh
+      env:
+        VULKAN_RT_VERSION: 1.4.328.1
+        VULKAN_RT_SHA256: 293efbb2c11e60429df7770f40e3c5c811a7fa42af81de0cc41e8718ddb2b373
+      run: |
+        $name = "VulkanRT-X64-$env:VULKAN_RT_VERSION-Components"
+        $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+        Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$env:VULKAN_RT_VERSION/windows/$name.zip" -OutFile $zip
+        $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash
+        if ($hash -ne $env:VULKAN_RT_SHA256) { throw "Unexpected SHA-256 of $name.zip: $hash" }
+        Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP -Force
+        $dir = Join-Path $env:RUNNER_TEMP "vulkan-loader"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Copy-Item -Path (Join-Path $env:RUNNER_TEMP "$name\x64\vulkan-1.dll") -Destination $dir
+        Add-Content -Path $env:GITHUB_PATH -Value $dir
+
     # The build compiles the unit tests and its install copies the DLLs they load next to them
     # (the unit install tag), so meson test only runs them.
     - name: Run unit tests
+      id: unit-tests
       shell: pwsh
       run: |
         Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope Process
@@ -59,6 +104,12 @@ jobs:
         SetupBuild -BuildArch x64
         meson test -C ${{matrix.output-subdir}} --no-rebuild --print-errorlogs --timeout-multiplier 3
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # A crashed test prints nothing about where it stopped. This runs each one again under cdb and prints its stack.
+    - name: Show where crashed unit tests stopped
+      if: ${{ failure() && steps.unit-tests.outcome == 'failure' }}
+      shell: pwsh
+      run: python scripts\ci\show_crashed_tests.py ${{matrix.output-subdir}}
 
     - name: Upload build logs
       if: ${{ always() }}
@@ -69,6 +120,7 @@ jobs:
         path: |
           ${{matrix.output-subdir}}\meson-logs\meson-log.txt
           ${{matrix.output-subdir}}\meson-logs\testlog.txt
+          ${{matrix.output-subdir}}\meson-logs\testlog.json
           ${{matrix.output-subdir}}\update-deps.log
           update-deps.log
         if-no-files-found: ignore
@@ -166,7 +218,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      ICD: /usr/share/vulkan/icd.d/lvp_icd.x86_64.json
       # The 30 s budget for one pipeline is for an NVIDIA GPU. Lavapipe keeps only the checks against the base:
       # +20 % or +2 s per pipeline, whichever is larger, and +10 % in total (see the shader-compile-time skill).
       MEASURE_ARGS: --budget-seconds 0
@@ -180,7 +231,10 @@ jobs:
       run: |
         sudo apt-get update -q
         sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1
-        test -f "$ICD"
+        # Mesa 25 names the manifest lvp_icd.json, older Mesa lvp_icd.x86_64.json.
+        icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)
+        test -f "$icd"
+        echo "ICD=$icd" >> "$GITHUB_ENV"
 
     - name: Download this pull request's shaders
       uses: actions/download-artifact@v7

@@ -105,6 +105,9 @@ namespace dxvk {
 
 int main() {
   try {
+    // The tests read the options at their code defaults, without config files.
+    dxvk::RtxOptionImpl::setInitialized(true);
+
     dxvk::testGoboOnlyOverrideKeepsSourceLight(pxr::SdfSpecifierOver);
     dxvk::testGoboOnlyOverrideKeepsSourceLight(pxr::SdfSpecifierDef);
   } catch (const dxvk::DxvkError& error) {

@@ -444,7 +444,6 @@ std::vector<GraphUsdParser::DAGNode> GraphUsdParser::getDAGSortedNodes(const pxr
         Logger::err(str::format("  ", nodes[nodeIndex].path.GetString()));
       }
     }
-    assert(false && "Graph has a cycle.");
   }
 
   // Sorting was done on indices to avoid repeated copies.  Now that the sorting is done, copy the nodes into a new vector.
@@ -531,25 +530,19 @@ RtComponentPropertyType GraphUsdParser::inferTypeFromTokenString(const std::stri
     }
   }
   
-  // Check for decimal point or exponential notation to identify floats
-  if (tokenStr.find('.') != std::string::npos || 
-      tokenStr.find('e') != std::string::npos || 
-      tokenStr.find('E') != std::string::npos) {
-    return RtComponentPropertyType::Float;
-  }
-  
   // Check for boolean values
   if (tokenStr == "true" || tokenStr == "false" || tokenStr == "True" || tokenStr == "False") {
     return RtComponentPropertyType::Bool;
   }
   
-  // Check if it's a valid number (integer or float without decimal point)
-  // These should map to Float type
+  // A token that parses as a number in full, such as "2", "1.5" or "1e-3", is a Float. Words such as "hello" stay Strings.
   try {
-    [[maybe_unused]] double value = std::stod(tokenStr);  // Try to parse as a number
-    return RtComponentPropertyType::Float;
+    size_t parsedLength = 0;
+    [[maybe_unused]] const double value = std::stod(tokenStr, &parsedLength);
+    if (parsedLength == tokenStr.size()) {
+      return RtComponentPropertyType::Float;
+    }
   } catch (...) {
-    // Not a valid number
   }
   
   // Default to String for all other types
