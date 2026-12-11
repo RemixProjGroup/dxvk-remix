@@ -4580,7 +4580,7 @@ gains spills or disappears. <code>--spirv-only</code> needs no GPU, and <code>--
 <tr>
 <td style="text-align: left;"><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.github/workflows/build.yml"><code>build.yml</code></a></td>
 <td style="text-align: left;">Pushes and pull requests to <code>dev</code>, <code>main</code> and <code>release/**</code>, published releases, by hand</td>
-<td style="text-align: left;">Builds the runtime in three flavors with D3D11 and DXGI, runs the unit tests of each, builds the bridge, and uploads the packages. For pull requests, it also measures the compile time of the changed shaders on Mesa lavapipe.</td>
+<td style="text-align: left;">Builds the runtime with D3D11 and DXGI, runs the unit tests of each flavor, builds the bridge, and uploads the packages. Pushes, releases and manual runs build three flavors (debug, debugoptimized, release). Pull requests build debugoptimized and release, measure the compile time of the changed shaders on Mesa lavapipe, and cancel their older runs on a new push.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/.github/workflows/shader-compile-gpu.yml"><code>shader-compile-gpu.yml</code></a></td>
