@@ -133,32 +133,35 @@ namespace dxvk::vk {
     m_lastPresentId.store(0, std::memory_order_release);
     m_swapchainGeneration.fetch_add(1, std::memory_order_acq_rel);
 
-    PresenterHandoff handoff;
-
+    // Without a current swap chain, this presenter never replaced the one it was handed, for example because its own create failed.
     if (m_swapchain) {
-      // The views and semaphores belong to this presenter. Only the swap chain itself is handed over.
-      releaseFullscreenExclusive();
-
-      for (const auto& img : m_images)
-        m_vkd->vkDestroyImageView(m_vkd->device(), img.view, nullptr);
-
-      destroySemaphores();
-      m_images.clear();
-
-      handoff.swapchain = m_swapchain;
-      m_swapchain = VK_NULL_HANDLE;
-      m_imageIndex = 0;
-      m_acquireStatus = VK_NOT_READY;
-
-      // Only one swap chain can be retired per create, and the current one is the one that owns the window.
-      destroyOldSwapchain();
-    } else {
-      // This presenter never replaced the swap chain it was handed, for example because its own create failed.
-      handoff.swapchain = std::exchange(m_oldSwapchain, VK_NULL_HANDLE);
+      retireSwapchain();
     }
 
+    PresenterHandoff handoff;
+    handoff.swapchain = std::exchange(m_oldSwapchain, VK_NULL_HANDLE);
     handoff.surface = std::exchange(m_surface, VK_NULL_HANDLE);
     return handoff;
+  }
+
+
+  void Presenter::retireSwapchain() {
+    // The views and semaphores belong to this presenter. Only the swap chain itself is kept, as the next create's oldSwapchain.
+    releaseFullscreenExclusive();
+
+    for (const auto& img : m_images)
+      m_vkd->vkDestroyImageView(m_vkd->device(), img.view, nullptr);
+
+    destroySemaphores();
+    m_images.clear();
+
+    // Only one swap chain can be retired per create, and the current one is the one that owns the window.
+    destroyOldSwapchain();
+    m_oldSwapchain = std::exchange(m_swapchain, VK_NULL_HANDLE);
+
+    // An image acquired from the retired swap chain can't be presented, so the next present acquires again.
+    m_imageIndex = 0;
+    m_acquireStatus = VK_NOT_READY;
   }
 
 
@@ -349,8 +352,11 @@ namespace dxvk::vk {
     m_lastPresentId.store(0, std::memory_order_release);
     m_swapchainGeneration.fetch_add(1, std::memory_order_acq_rel);
 
-    if (m_swapchain)
-      destroySwapchain();
+    // The new swap chain retires the current one. Destroying it first can leave the window in use,
+    // and the create then fails with VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
+    if (m_swapchain) {
+      retireSwapchain();
+    }
 
     // Query surface capabilities. Some properties might
     // have changed, including the size limits and supported
