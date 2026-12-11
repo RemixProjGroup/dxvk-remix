@@ -78,6 +78,9 @@ Texture2DArray<float4> SkyHazeShapingAtlas;
 layout(binding = COMPOSITE_SKY_HAZE_SHAPING_SAMPLER)
 SamplerState SkyHazeShapingSampler;
 
+layout(binding = COMPOSITE_SKY_HAZE_FAR_SUN_INPUT)
+Texture3D<float4> SkyHazeFarSun;
+
 layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
 StructuredBuffer<AerialPerspectiveLight> SkyApLights;
 
