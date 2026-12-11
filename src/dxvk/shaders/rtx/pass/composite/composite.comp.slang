@@ -869,6 +869,8 @@ void applyHazeCheckViews(uint2 pixelCoordinate)
 
 // The v3 haze along a PSR reflection's reflected segment, in Remix's radiance units: the segment's
 // transmittance, and its in-scatter weighted by the reflected path's throughput.
+// The segment's fog sees the sun and the sky as the froxel at the reflecting surface does, so a
+// reflection indoors does not light its fog with daylight the room does not get.
 struct PsrReflectedHaze
 {
   vec3 inScatter;
@@ -883,12 +885,13 @@ PsrReflectedHaze psrReflectedHazeNone()
   return r;
 }
 
-PsrReflectedHaze psrReflectedHaze(vec3 surfacePosition, vec3 reflectedDirection, float segmentLength, vec3 weight)
+PsrReflectedHaze psrReflectedHaze(vec3 surfacePosition, vec3 reflectedDirection, float segmentLength, vec3 weight,
+                                  vec2 surfaceVisibility)
 {
   PsrReflectedHaze r = psrReflectedHazeNone();
 #if COMPOSITE_SKY_PROVIDER
   r.inScatter = numosHazeSegment(skyArgs, surfacePosition, reflectedDirection, max(segmentLength, 0.0f), 2u,
-                                 /*includeAir=*/ true, r.transmittance)
+                                 /*includeAir=*/ true, surfaceVisibility, r.transmittance)
               * weight / cb.skyRadianceScale;
 #endif
   return r;
@@ -1314,12 +1317,19 @@ vec4 compositeResult(
         const vec3 reflectedDirection = normalize(foreground.rgb);
         const vec3 surfacePosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * psrSurfaceDistance;
 
+#if COMPOSITE_SKY_PROVIDER
+        const vec2 surfaceVisibility = numosHazeSurfaceVisibility(cb.camera, skyArgs, SkyApFroxelAux, SkyApSampler,
+                                                                  pixelCoordinate, psrSurfaceDistance);
+#else
+        const vec2 surfaceVisibility = vec2(1.0f);
+#endif
+
         // Both reflected segments share one copy of the segment haze.
         [loop]
         for (uint path = primaryReflected ? 0u : 1u; path < (secondaryReflected ? 2u : 1u); ++path) {
           const float hitDistance = path == 0u ? viewDistance : secondaryHitDistance;
           const PsrReflectedHaze segment = psrReflectedHaze(surfacePosition, reflectedDirection,
-            hitDistance - psrSurfaceDistance, path == 0u ? primaryWeight : secondaryWeight);
+            hitDistance - psrSurfaceDistance, path == 0u ? primaryWeight : secondaryWeight, surfaceVisibility);
           if (path == 0u) {
             primaryPart = primaryPart * segment.transmittance + segment.inScatter;
             primaryLayer = segment.inScatter;

@@ -630,6 +630,7 @@ namespace dxvk {
           setting("hazeInteriorAmbient", "Interior Fog Light", 0.01f, 0.0f, 1.0f, "%.2f");
           ImGui::TreePop();
         }
+        RemixGui::Checkbox("Game Fog in Haze###rtx.numos.gameFogInHaze", &RtxNumos::gameFogInHazeObject());
         if (ImGui::TreeNode("Test fog volume")) {
           {
             static const int values[] = { 0, 1, 2 };

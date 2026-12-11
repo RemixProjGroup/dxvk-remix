@@ -6,11 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- 2026-12-11: `__sky.interior` no longer takes the sun and the sky out of the v3
+  haze. It picks the indoor medium (an even fog, no outdoor atmosphere), and the
+  sun and sky light the haze where Sun Shafts measures them coming in through
+  windows and doors. With Sun Shafts off or no scene to trace the old behaviour
+  stays. No interface change. See `docs/RemixSkyAPI.md`, "Interiors".
 - 2026-12-09: `__sky.settings` `key=base`. While `rtx.atmosphere.hazeMode` is not Legacy, a
   `key=base` entry leaves a key that the shown weather preset overrides on a `v3.` line.
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-11: `__sky.sealed` game value. `"1"` while `__sky.interior` is `"1"`
+  tells NUMOS that the plugin verified the space has no openings to the
+  outside, and the v3 haze then gets no sun or sky light. Optional. No interface
+  change. See `docs/RemixSkyAPI.md`, "Interiors".
 - 2026-12-09: version 1.12.0, OpenPBR material parameters. New flat struct
   `remixapi_MaterialInfoOpenPbrEXT`
   (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT`, `0x4E56100A`, revision

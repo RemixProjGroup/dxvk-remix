@@ -2,6 +2,7 @@
 #include "rtx_host_calibration.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_numos.h"
+#include "rtx_numos_game_fog.h"
 
 #include <algorithm>
 #include <cstring>
@@ -106,6 +107,7 @@ namespace dxvk {
     NumosGpu gpu;
     numos::Renderer renderer;
     std::vector<numos::LocalLight> localLights;
+    numos_game_fog::Smoother gameFog;
     // The haze's light shaping atlas: this frame's bake jobs, the atlas (all mips) and its top mip for the bake.
     std::vector<HazeShapingBakeJob> shapingJobs;
     Resources::Resource shapingAtlas;
@@ -270,6 +272,30 @@ namespace dxvk {
     assets.starlightLow = starlightLow.data(); assets.starlightLowSize = starlightLow.size();
     assets.moon = moon.data();                 assets.moonSize = moon.size();
     m_impl->renderer.setNightSkyAssets(assets);
+  }
+
+  void RtxNumos::readGameFog(RtxContext& ctx, bool cut, numos::FrameInputs& in) {
+    numos_game_fog::Smoother& smoother = m_impl->gameFog;
+    if (!gameFogInHaze()) {
+      smoother = numos_game_fog::Smoother();
+      return;
+    }
+    // SceneManager's fog is the first fog of the frame that no medium replaces, the one Remix's own volumetrics
+    // and composite use. A fog dense enough to be underwater keeps its fixed-function look and is left out.
+    const FogState& fog = ctx.getSceneManager().getFogState();
+    float visibility = 0.0f;
+    float color[3] = { 1.0f, 1.0f, 1.0f };
+    if (fog.mode != frontend::FogMode::None
+        && shouldConvertToPhysicalFog(fog, RtxGlobalVolumetrics::waterFogDensityThreshold())) {
+      visibility = numos_game_fog::visibilityWorldUnits(static_cast<uint32_t>(fog.mode), fog.scale, fog.end, fog.density);
+      for (int i = 0; i < 3; ++i) {
+        color[i] = numos_game_fog::srgbToLinear(fog.color[i]);
+      }
+    }
+    constexpr float kHalfLifeSeconds = 0.25f;
+    smoother.update(visibility, color, GlobalTime::get().deltaTime(), kHalfLifeSeconds, cut);
+    in.hostFogVisibilityWorldUnits = smoother.visibility();
+    in.hostFogColor = numos::Vector3(smoother.color[0], smoother.color[1], smoother.color[2]);
   }
 
   void RtxNumos::gatherLocalLights(RtxContext& ctx) {
@@ -470,10 +496,15 @@ namespace dxvk {
     m_lastWorldChangeCount = worldChangeCount();
     // The game's interior flag (docs/RemixSkyAPI.md, "Interiors"): a game plugin may hold the last exterior weather
     // indoors, so this is what tells NUMOS the sky is gone.
+    // __sky.interior picks the indoor medium only. __sky.sealed says the plugin verified that no window or door
+    // lets daylight in, which takes the sun and the sky out of the haze.
     {
-      std::string interior;
-      in.interior = fork_game_state::GameStateStore::get().tryGet("__sky.interior", interior) && interior == "1";
+      std::string value;
+      in.interior = fork_game_state::GameStateStore::get().tryGet("__sky.interior", value) && value == "1";
+      value.clear();
+      in.sealed = in.interior && fork_game_state::GameStateStore::get().tryGet("__sky.sealed", value) && value == "1";
     }
+    readGameFog(ctx, in.cameraCut || in.worldChanged, in);
 
     Camera shaderCamera = camera.getShaderConstants(/*freecam=*/true);
     {
