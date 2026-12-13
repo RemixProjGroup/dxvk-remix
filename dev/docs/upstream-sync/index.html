@@ -5533,18 +5533,18 @@
 <td>Particle quality; decide with the particle work.</td>
 </tr>
 <tr>
-<td><code>715255f3170</code></td>
-<td>12-08</td>
-<td>Two use-after-free VRAM bugs</td>
-<td>take</td>
-<td>Crash fixes in accel and scene managers. Small.</td>
-</tr>
-<tr>
 <td><code>7ee7768344d</code></td>
 <td>12-08</td>
 <td>Raw-file entries in asset packages skipped</td>
 <td>taken → <code>6ab73772b48</code></td>
 <td>Avoids an assert on USD layers in packages. Small.</td>
+</tr>
+<tr>
+<td><code>715255f3170</code></td>
+<td>12-08</td>
+<td>Two use-after-free VRAM bugs</td>
+<td>taken → <code>521bb5de9ac</code></td>
+<td>Crash fixes in accel and scene managers. Small. Our dynamic BLAS retirement also covers the retained scene's geometry (<code>RetainedScene::freeUnusedGeometry</code>), which upstream does not have. The pooled-BLAS tracking on frames without instances is ported with the empty-frame clear on <code>port/20261210-bucket-cache-v2</code>.</td>
 </tr>
 <tr>
 <td><code>723d90d6c4c</code></td>
@@ -5557,8 +5557,8 @@
 <td><code>d5e548ac0e0</code></td>
 <td>12-07</td>
 <td>Changing geometry kept out of merged BLASes</td>
-<td>take</td>
-<td>Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day.</td>
+<td>taken → <code>ae5204d7682</code></td>
+<td>As a window on our volatility split, <code>rtx.accel.volatileGeometryFrames</code> (default off), not a new bucket key; our young clusters cover upstream's new-geometry window. Not measured yet.</td>
 </tr>
 <tr>
 <td><code>3cecc1c672c</code></td>
@@ -5613,8 +5613,8 @@
 <td><code>34d14756ebb</code></td>
 <td>12-01</td>
 <td>Point instancer motion vectors, two missing barriers</td>
-<td>take</td>
-<td>Race and stale motion vectors. Check it applies without <code>cc6360063b9</code>. Small.</td>
+<td>taken → <code>d3c70ede61c</code></td>
+<td>Applies without <code>cc6360063b9</code>. Taken: our full-skip fast path reuses the batches, so their previous transform is refreshed at dispatch; surface buffer access bits. The TLAS barrier already had accel writes here.</td>
 </tr>
 <tr>
 <td><code>cc6360063b9</code></td>
@@ -5690,7 +5690,7 @@
 <td><code>ed6755759df</code></td>
 <td>12-02</td>
 <td>Instance, surface, TLAS buffers freed on clear</td>
-<td>take</td>
+<td>taken → <code>daeb7334fbd</code></td>
 <td>VRAM after level changes. Small.</td>
 </tr>
 <tr>
@@ -5823,15 +5823,8 @@
 <td><code>a85ca176f64</code></td>
 <td>12-01</td>
 <td>Subsurface rays commit alpha-tested hits</td>
-<td>take</td>
-<td>RTXCR shading fix, one file. Small.</td>
-</tr>
-<tr>
-<td><code>763e04c9b33</code></td>
-<td>11-30</td>
-<td>Motion vectors for displaced POM surfaces</td>
-<td>take</td>
-<td>Small, two shaders.</td>
+<td>taken → <code>6bc41aa2656</code></td>
+<td>RTXCR shading fix, one file. Taken as is; the comment no longer names upstream's dissolve option, which we do not have.</td>
 </tr>
 <tr>
 <td><code>0836e6f1749</code></td>
@@ -5848,11 +5841,18 @@
 <td>DXVK allocator chunk sizing. Small; measure VRAM.</td>
 </tr>
 <tr>
+<td><code>763e04c9b33</code></td>
+<td>11-30</td>
+<td>Motion vectors for displaced POM surfaces</td>
+<td>covered (SCCR mode only)</td>
+<td>Covered only in SCCR mode (<code>rtx.displacement.mode</code> = SCCR, the default): our SCCR depth offset (<code>rtx.displacement.enableDepthOffset</code>, default on) already writes depth and motion vectors at the relief point, and its distance divides by the parallax frame's own height rate, which is upstream's <code>pomHeightRate</code> fix. RaymarchPOM and QuadtreePOM, which upstream's fix targets, still write depth and motion at the mesh here. Upstream's change repairs its <code>pomRayDistance</code> from <code>878b12bc5</code> (not ported); the raymarch return-value change is dead code here, since only SCCR reads the hit depth. Unlike upstream, which keeps linear view Z at the mesh hit (its passes invert it to get the virtual hit distance), we also move linear view Z to the relief point; a later port of upstream's PSR or reconstruction code must not assume mesh-depth view Z. Recorded on <code>port/20261210-pom-motion-vectors</code>.</td>
+</tr>
+<tr>
 <td><code>2341b1cc0b4</code></td>
 <td>11-26</td>
 <td>Eye reflectivity option</td>
-<td>take</td>
-<td>Replaces a magic number with the same default. Small.</td>
+<td>taken → <code>c7eed7702db</code></td>
+<td>Same default (0.04), so no visible change. Taken; our material specular level still scales it.</td>
 </tr>
 <tr>
 <td><code>ff593712569</code></td>
@@ -5879,8 +5879,8 @@
 <td><code>da24666752a</code></td>
 <td>11-23</td>
 <td>Per-frame CPU lookup optimizations</td>
-<td>take</td>
-<td>D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day.</td>
+<td>taken → <code>316a30166ac</code></td>
+<td>Draw call cache index and bucket walk; the light conversion cache went into our <code>GameLights</code>. Legacy material defaults and OMM request statistics already had our own caches (value-compared defaults, <code>rtx.ommIncrementalBookkeeping</code>).</td>
 </tr>
 <tr>
 <td><code>6e161d22b2a</code></td>
@@ -5907,8 +5907,8 @@
 <td><code>fbde127dd16</code></td>
 <td>11-20</td>
 <td>Diffusion profile SSS on view-model geometry</td>
-<td>take</td>
-<td>First-person hands. Small.</td>
+<td>taken → <code>01b582b5850</code></td>
+<td>First-person hands. Taken; the view-model surface flag uses texture-flags bit 22 like upstream, so bits 19-21 stay free for upstream's <code>alphaBlendDissolve</code> field (<code>953eaf13608</code>) if it is ported later.</td>
 </tr>
 <tr>
 <td><code>01327cae7df</code></td>
@@ -5921,8 +5921,8 @@
 <td><code>a3d5ced12ba</code></td>
 <td>11-19</td>
 <td>Texture streaming budget lookups and readback</td>
-<td>take</td>
-<td>CPU cost. Small to half a day.</td>
+<td>partly taken → <code>f7b60638b83</code></td>
+<td>Settled-texture skip, cached mip limits, host-cached readback and upload sizing are taken. The mip history change under memory pressure is not: it let textures off screen keep memory that visible ones needed. Our relocation of draining textures still visits settled textures.</td>
 </tr>
 <tr>
 <td><code>3476e758c7a</code></td>

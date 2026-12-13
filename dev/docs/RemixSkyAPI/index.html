@@ -3116,10 +3116,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#interiors-__skyinterior" class="md-nav__link">
+  <a href="#interiors-__skyinterior-__skysealed" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Interiors: __sky.interior
+        Interiors: __sky.interior, __sky.sealed
       
     </span>
   </a>
@@ -4473,10 +4473,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#interiors-__skyinterior" class="md-nav__link">
+  <a href="#interiors-__skyinterior-__skysealed" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Interiors: __sky.interior
+        Interiors: __sky.interior, __sky.sealed
       
     </span>
   </a>
@@ -4874,7 +4874,7 @@ lit medium maps onto <code>fogTint</code> (the fog's albedo per channel), so NUM
 </tbody>
 </table>
 <p>A strike follows <code>rtx.atmosphere.lightningEnable</code> and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.</p>
-<h2 id="interiors-__skyinterior">Interiors: <code>__sky.interior</code><a class="headerlink" href="#interiors-__skyinterior" title="Permanent link">&para;</a></h2>
+<h2 id="interiors-__skyinterior-__skysealed">Interiors: <code>__sky.interior</code>, <code>__sky.sealed</code><a class="headerlink" href="#interiors-__skyinterior-__skysealed" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
 <tr>
@@ -4887,7 +4887,12 @@ lit medium maps onto <code>fogTint</code> (the fog's albedo per channel), so NUM
 <tr>
 <td style="text-align: left;"><code>__sky.interior</code></td>
 <td style="text-align: left;"><code>"1"</code> or <code>"0"</code></td>
-<td style="text-align: left;"><code>"1"</code> while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The weather itself is untouched, so the exterior look is back the frame the value returns to <code>"0"</code>. No value reads as <code>"0"</code>.</td>
+<td style="text-align: left;"><code>"1"</code> while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The v3 haze switches to the indoor medium: an even fog (<code>rtx.atmosphere.hazeInteriorFogVisibilityMeters</code>, or the game's fog with <code>rtx.numos.gameFogInHaze</code>) with no outdoor atmosphere, and its ground level stays where the camera entered. The sun and the sky still light the haze where they come in through windows and doors, as Sun Shafts (<code>rtx.atmosphere.aerialPerspectiveSceneShadow</code>) measures them; with Sun Shafts off, or no scene to trace, the haze indoors gets no sun or sky. The weather itself is untouched, so the exterior look is back the frame the value returns to <code>"0"</code>. No value reads as <code>"0"</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>__sky.sealed</code></td>
+<td style="text-align: left;"><code>"1"</code> or <code>"0"</code></td>
+<td style="text-align: left;">Optional, read only while <code>__sky.interior</code> is <code>"1"</code>. <code>"1"</code> tells NUMOS that the plugin has verified the space has no openings to the outside (no windows, doors or holes that let daylight in), and the haze then gets no sun or sky light at all. Leave it unset when unsure: a wrong <code>"1"</code> darkens a room that has windows, while a missing one only leaves the measured light, which can leak through gaps in walls or geometry the game does not draw. No value reads as <code>"0"</code>.</td>
 </tr>
 </tbody>
 </table>

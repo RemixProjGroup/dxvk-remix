@@ -4548,7 +4548,7 @@ line every 300 frames, when anything was counted:</p>
 <tr>
 <td><code>data</code></td>
 <td>reject</td>
-<td>the API: null arrays with counts, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix</td>
+<td>the API: null arrays with counts, a vertex or index count of 2^32 - 1 or more, more than 256 bones per vertex, too few blend indices or weights for the vertices, a decal order past 255, a bone palette with an unknown layout or a stride shorter than its matrix</td>
 </tr>
 <tr>
 <td><code>unknownInstance</code></td>
@@ -4628,7 +4628,12 @@ line every 300 frames, when anything was counted:</p>
 <tr>
 <td><code>vertexRange</code></td>
 <td>raster fallback</td>
-<td>the D3D9 frontend: a draw whose indices reach past a vertex stream it reads for ray tracing (<code>frontend::reportInput</code>)</td>
+<td>the D3D9 frontend: a draw whose indices reach past a vertex stream it reads for ray tracing, whose first vertex does not fit in 32 bits, or that no vertex stream with a stride holds in full (<code>frontend::reportInput</code>)</td>
+</tr>
+<tr>
+<td><code>indexRange</code></td>
+<td>raster fallback</td>
+<td>the D3D9 frontend: an indexed draw whose index range reaches past its index buffer (<code>frontend::reportInput</code>)</td>
 </tr>
 </tbody>
 </table>
@@ -4636,7 +4641,14 @@ line every 300 frames, when anything was counted:</p>
 of the application's raw buffers before it hands anything over: the D3D9 frontend checks every vertex stream's range
 against its buffer before it copies (<code>D3D9Rtx::verticesInRange</code>), rasterizes a draw that fails and reports it as
 <code>vertexRange</code>. The check is exact: per element the ray tracing copy reads, the last vertex ends at
-<code>first + stride * (n - 1) + offset + size</code>. A new frontend does the same for its own buffer reads.</p>
+<code>first + stride * (n - 1) + offset + size</code>. At least one stream with a stride has to hold the whole range, so a corrupt
+index cannot size the vertex count and its allocations past a real buffer. Before it reads the indices, the frontend
+checks the index range against the index buffer and reports a draw that fails as <code>indexRange</code>. A new frontend does the
+same for its own buffer reads.</p>
+<p>An unindexed API surface whose vertex count is not a multiple of 3 is not rejected (upstream rejects it): it is built
+as before, and the one or two vertices past its last whole triangle are part of no triangle. The runtime logs one
+<code>[RemixApi] Mesh 0x... surface &lt;n&gt; has no indices and &lt;count&gt; vertices</code> warning per mesh handle, and does not count it
+in the <code>[SceneInput]</code> line.</p>
 <h2 id="catalogue">Catalogue<a class="headerlink" href="#catalogue" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

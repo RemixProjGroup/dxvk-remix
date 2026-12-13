@@ -4517,10 +4517,14 @@ presets do not change them. A game's <code>rtx.conf</code> values apply until yo
 </tr>
 <tr>
 <td style="text-align: left;"><strong>Light Glow in Haze</strong></td>
-<td style="text-align: left;">Lets lamps, fires and other lights glow in nearby haze. Costs more GPU time where many lights are close together.</td>
+<td style="text-align: left;">Lets lamps, fires and other lights glow in nearby haze. Walls and furniture block that glow, so a lamp does not light the haze on the other side of a wall. Costs more GPU time where many lights are close together.</td>
 </tr>
 </tbody>
 </table>
+<p>With the newer haze renderer, Sun Shafts also measures how much of the sky each bit of air sees. Haze in a room,
+a cave or a narrow street then gets only the daylight that actually comes in through windows, doors and gaps,
+instead of glowing as if it stood under the open sky. Walls do not let that light through to the other side.
+Indoors, the haze is a light, even fog lit by the room's lamps and by the daylight through its windows.</p>
 <h3 id="cloud-settings">Cloud Settings<a class="headerlink" href="#cloud-settings" title="Permanent link">&para;</a></h3>
 <table>
 <thead>
