@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: the stronger of two overlapping decals wins in reflections and bounce light
+A bounce ray keeps one of the decals that overlap where it hits, picked at random by opacity. The pick was reversed, so the more transparent decal won: of two decals with opacity 0.9 and 0.1 the strong one was kept 10% of the time instead of 90%.
+- Options: none. Only where two or more decals overlap and none of them is nearly opaque. The camera's own view was not affected.
+- Commits: this commit.
+
 ### Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
 The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
 - Options: none. Only with `rtx.sharc.updatePrimaryVertex` (on by default) and the NEE cache on. `rtx.sharc.maxDepositRatio` still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.

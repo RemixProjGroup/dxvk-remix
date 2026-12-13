@@ -1295,7 +1295,7 @@ void resolveVertexUnordered<
   // f16mat3 worldToDecalTangent = f16mat3(0);
   const uint kMaxUnorderedResolveSteps = 128;
 #else
-  float minDecalSample = -1.f;
+  float maxDecalSample = -1.f;
   uint maxOpaqueSortOrder = 0;
   uint sampledSortOrder = 0;
   const uint kMaxUnorderedResolveSteps = 32;
@@ -1500,10 +1500,10 @@ void resolveVertexUnordered<
           // There are three cases where we want to sample the current decal:
           // 1) it's the first decal
           // 2) it's opaque and above the current sample
-          // 3) it's not opaque, above the highest opaque, and it's reservoir sampling value is < the current sample.
-          if (minDecalSample < 0.f || // case 1)
+          // 3) it's not opaque, above the highest opaque, and its reservoir sampling value is > the current sample's.
+          if (maxDecalSample < 0.f || // case 1)
               (opacity > 0.95f && decalSortKey > sampledSortOrder) ||  // case 2)
-              (decalSortKey > maxOpaqueSortOrder && rngValue < minDecalSample))  // case 3)
+              (decalSortKey > maxOpaqueSortOrder && rngValue > maxDecalSample))  // case 3)
           {
             // use this decal
             MemoryDecalMaterialInteraction memory = decalMaterialInteractionPack(decalMaterialInteraction);
@@ -1511,7 +1511,7 @@ void resolveVertexUnordered<
             decalEmissiveRadiance = vec3(memory.emissiveRadiance);
             surfaceIndex = rayInteraction.surfaceIndex;
             sampledSortOrder = decalSortKey;
-            minDecalSample = rngValue;
+            maxDecalSample = rngValue;
           }
 
           // Track the highest opaque decal we've encountered separately, since we want to update the highest opaque even if we don't sample this decal.
