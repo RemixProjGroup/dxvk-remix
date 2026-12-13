@@ -485,7 +485,7 @@ namespace dxvk {
               if (&it->second == candidate.second) {
                 unregisterGeometryBuffers(it->second.modifiedGeometryData);
                 m_accelManager.retireDynamicBlas(ctx, it->second);
-                entries.erase(it);
+                m_drawCallCache.erase(it);
                 break;
               }
             }
@@ -497,7 +497,7 @@ namespace dxvk {
               iter->second.getLinkedInstances().empty()) {
             unregisterGeometryBuffers(iter->second.modifiedGeometryData);
             m_accelManager.retireDynamicBlas(ctx, iter->second);
-            iter = entries.erase(iter);
+            iter = m_drawCallCache.erase(iter);
           } else {
             ++iter;
           }
