@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Free camera: framing, lenses and a clean picture
+The camera window has guides for the thirds, the center, the safe area and the shape of the finished picture, buttons for common lenses, a dolly zoom that keeps the subject's size, and fields for the exact position, angles and field of view. One key hides everything that Remix draws over the picture, the DXVK HUD included, and brings it back. Guides are not in screenshots.
+- Options: added `rtx.freeCam.guideThirds`, `guideCenter`, `guideSafeArea` and `guideFrameShape` (all default off) and `keyHideInterface` (H, which only acts while you move the free camera).
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Free camera: camera paths
 The camera window has a **Path** tab. A path moves the camera through keys that hold a time, a place, a view direction and a lens. Keys are added at the current view or come from a recording of your own movement, and a timeline plays, scrubs, selects and drags them. The camera passes every key on a smooth curve without overshooting, in a straight line, or with a cut, which restarts the temporal effects. A path can slow down at keys, move at one speed, and repeat without a jump. Changes can be undone. The path is drawn over the picture while you edit it, but not in screenshots. Paths are saved as `.campath` text files in the `CameraPaths` folder.
 - Options: added `rtx.freeCam.keyPlayPath` (P), `keyAddPathKey` (N), `keyRecordPath` (M), `secondsBetweenKeys` (3 s) and `showPathInWorld` (default on, only while the camera window is open). The keys only act while you move the free camera.

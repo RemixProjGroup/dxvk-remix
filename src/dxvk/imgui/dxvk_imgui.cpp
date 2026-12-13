@@ -1122,7 +1122,11 @@ namespace dxvk {
       }
     }
 
-    const auto showUI = RtxOptions::showUI();
+    if (!hidesInterface()) {
+      freeCamera.showGuides();
+    }
+
+    const auto showUI = hidesInterface() ? UIType::None : RtxOptions::showUI();
     if (showUI == UIType::Advanced) {
       showMainMenu(ctx);
 
@@ -1192,7 +1196,9 @@ namespace dxvk {
 
     // The notice draws in the user menu's font, at the size the menu would pick for this output.
     const float noticeScale = std::max(1.0f, ImGui::GetMainViewport()->Size.y / 1080.0f);
-    FaultNotice::showToast(getUserMenuFont((largeUiMode() ? 24.0f : 18.0f) * noticeScale), showUI != UIType::None);
+    if (!hidesInterface()) {
+      FaultNotice::showToast(getUserMenuFont((largeUiMode() ? 24.0f : 18.0f) * noticeScale), showUI != UIType::None);
+    }
 
 #ifdef REMIX_DEVELOPMENT
     // Show visual indicator when crash hotkeys are armed (one option arms both CPU and GPU crash hotkeys)
@@ -1226,6 +1232,11 @@ namespace dxvk {
 
     RtFreeCamera::WindowInput window;
     window.menuOpen = RtxOptions::showUI() != UIType::None;
+    // Opening a menu shows everything again.
+    if (freeCamera.isInterfaceHidden() && window.menuOpen && !m_wasMenuOpen) {
+      freeCamera.showInterface();
+    }
+    m_wasMenuOpen = window.menuOpen;
     window.paused = m_prewarmScreenActive;
     if (m_overlayWin.ptr() != nullptr) {
       window.gameInForeground = m_overlayWin->isOurForeground();
@@ -1234,6 +1245,15 @@ namespace dxvk {
       window.gameInForeground = GetForegroundWindow() == m_gameHwnd;
     }
     freeCamera.readInput(window);
+
+    if (m_hidesInterface.exchange(freeCamera.isInterfaceHidden(), std::memory_order_relaxed) != freeCamera.isInterfaceHidden()) {
+      if (freeCamera.isInterfaceHidden()) {
+        m_menuBeforeHiding = RtxOptions::showUI();
+        switchMenu(UIType::None);
+      } else if (!window.menuOpen) {
+        switchMenu(m_menuBeforeHiding);
+      }
+    }
 
     // The cursor itself turns the camera when there is no raw input, so it is left alone then.
     if (freeCamera.holdsMouse() && !freeCamera.isLooking() && window.hasRawMouse) {
@@ -1867,6 +1887,11 @@ namespace dxvk {
     std::string screenshotSubText;
     if (common->metaScreenshot().getHudMessage(screenshotText, screenshotSubText)) {
       hudMessages.emplace_back(screenshotText, screenshotSubText);
+    }
+
+    // Only the note that says how to bring the interface back is left.
+    if (hidesInterface()) {
+      hudMessages.clear();
     }
 
     std::string freeCameraText;

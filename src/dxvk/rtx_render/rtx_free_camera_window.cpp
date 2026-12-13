@@ -43,6 +43,9 @@ namespace dxvk {
     constexpr ImVec2 kWindowMinSize { 20.f, 12.f };
     constexpr float kWindowMargin = 2.f;
     constexpr float kWidgetWidthRatio = 0.45f;
+    constexpr ImU32 kOutsideColor = IM_COL32(0, 0, 0, 190);
+    constexpr ImU32 kGuideColor = IM_COL32(255, 255, 255, 170);
+    constexpr ImU32 kGuideEdgeColor = IM_COL32(0, 0, 0, 70);
     const ImVec4 kWarningColor { 1.f, 0.75f, 0.3f, 1.f };
 
     RemixGui::ComboWithKey<RtFreeCamera::WorldUp> worldUpCombo {
@@ -53,6 +56,35 @@ namespace dxvk {
         { RtFreeCamera::WorldUp::Z, "Z" },
       } }
     };
+
+    RemixGui::ComboWithKey<RtFreeCamera::FrameShape> frameShapeCombo {
+      "Shape of the Picture",
+      RemixGui::ComboWithKey<RtFreeCamera::FrameShape>::ComboEntries { {
+        { RtFreeCamera::FrameShape::Screen, "The Whole Screen" },
+        { RtFreeCamera::FrameShape::Wide, "16:9 (Video)" },
+        { RtFreeCamera::FrameShape::Cinema, "1.85:1 (Cinema)" },
+        { RtFreeCamera::FrameShape::CinemaWide, "2.39:1 (Wide Cinema)" },
+        { RtFreeCamera::FrameShape::Classic, "4:3 (Classic)" },
+        { RtFreeCamera::FrameShape::Square, "1:1 (Square)" },
+        { RtFreeCamera::FrameShape::Upright, "9:16 (Phone)" },
+      } }
+    };
+
+    // Returns the width of the picture in heights, or 0 for the whole screen.
+    double aspectRatioOf(RtFreeCamera::FrameShape shape) {
+      switch (shape) {
+      case RtFreeCamera::FrameShape::Wide: return 16.0 / 9.0;
+      case RtFreeCamera::FrameShape::Cinema: return 1.85;
+      case RtFreeCamera::FrameShape::CinemaWide: return 2.39;
+      case RtFreeCamera::FrameShape::Classic: return 4.0 / 3.0;
+      case RtFreeCamera::FrameShape::Square: return 1.0;
+      case RtFreeCamera::FrameShape::Upright: return 9.0 / 16.0;
+      case RtFreeCamera::FrameShape::Screen: break;
+      }
+      return 0.0;
+    }
+
+    constexpr int kLensPresets[] = { 14, 18, 24, 35, 50, 85, 135, 200 };
 
     // Something that a key does, and the option with its keys.
     struct KeyFunction {
@@ -231,6 +263,10 @@ namespace dxvk {
       showSavedPositions();
     }
 
+    if (RemixGui::CollapsingHeader("Exact Numbers")) {
+      showExactNumbers();
+    }
+
     if (RemixGui::CollapsingHeader("Speed", ImGuiTreeNodeFlags_DefaultOpen)) {
       RemixGui::DragFloat("Movement Speed", &RtCamera::freeCameraSpeedObject(), 0.1f, 0.f, 5000.0f, "%.3f");
       if (isFlying && m_speedFactor != 1.0) {
@@ -349,6 +385,53 @@ namespace dxvk {
     }
   }
 
+  void RtFreeCamera::showExactNumbers() {
+    const bool canMove = m_state == State::Flying && !m_pathEditor.isPlaying();
+    ImGui::BeginDisabled(!canMove);
+    // A typed number applies when Enter is pressed or the field is left, not with every digit.
+    const auto numberField = [this](const char* label, double current, const char* format, const auto& apply) {
+      double number = current;
+      if (ImGui::InputDouble(label, &number, 0.0, 0.0, format)) {
+        m_typedNumber = number;
+      }
+      if (ImGui::IsItemDeactivatedAfterEdit() && std::abs(m_typedNumber) <= free_camera::camera_text::kMaxNumber) {
+        apply(m_typedNumber);
+      }
+    };
+
+    free_camera::CameraShot shot = getShot();
+    const Vector3d worldUp = getWorldUp();
+    const free_camera::CameraAxes axes = free_camera::axesOf(shot.pose, m_convention);
+    free_camera::LevelAngles angles = free_camera::levelAnglesOf(axes, worldUp);
+    const double roll = free_camera::rollOf(axes, worldUp, m_convention);
+    const auto turnTo = [&](const free_camera::LevelAngles& newAngles, double newRoll) {
+      free_camera::setLevelAngles(shot.pose, newAngles, newRoll, worldUp, m_convention);
+      goTo(shot, 0.0);
+    };
+
+    static constexpr const char* kAxisLabels[] = { "Position X", "Position Y", "Position Z" };
+    for (size_t axis = 0; axis < 3; axis++) {
+      numberField(kAxisLabels[axis], shot.pose.position[axis], "%.3f", [&](double number) {
+        shot.pose.position[axis] = number;
+        goTo(shot, 0.0);
+      });
+    }
+    numberField("Heading (degrees)", free_camera::headingAngleOf(angles.heading, worldUp, m_convention) / free_camera::kDegreesToRadians, "%.3f", [&](double number) {
+      turnTo({ free_camera::headingFromAngle(number * free_camera::kDegreesToRadians, worldUp, m_convention), angles.tilt }, roll);
+    });
+    numberField("Tilt Up (degrees)", angles.tilt / free_camera::kDegreesToRadians, "%.3f", [&](double number) {
+      turnTo({ angles.heading, number * free_camera::kDegreesToRadians }, roll);
+    });
+    numberField("Lean Right (degrees)", roll / free_camera::kDegreesToRadians, "%.3f", [&](double number) {
+      turnTo(angles, number * free_camera::kDegreesToRadians);
+    });
+    numberField("Field of View (degrees)", getFieldOfView() / free_camera::kDegreesToRadians, "%.3f", [&](double number) {
+      setFieldOfView(number * free_camera::kDegreesToRadians);
+    });
+    ImGui::EndDisabled();
+    ImGui::TextWrapped("The position is in the game's world. Press Enter or leave the field to move the camera.");
+  }
+
   void RtFreeCamera::showGameInputSettings() {
     RemixGui::Checkbox("Hold Back Game Input While Moving the Camera", &holdGameInputObject());
     if (!holdGameInput()) {
@@ -373,14 +456,39 @@ namespace dxvk {
                               static_cast<float>(free_camera::kMinFieldOfView / free_camera::kDegreesToRadians),
                               static_cast<float>(free_camera::kMaxFieldOfView / free_camera::kDegreesToRadians),
                               format.c_str(), ImGuiSliderFlags_AlwaysClamp)) {
-      m_fieldOfView = degrees * free_camera::kDegreesToRadians;
+      setFieldOfView(degrees * free_camera::kDegreesToRadians);
     }
     RemixGui::SetTooltipToLastWidgetOnHover("The height of the view as an angle. Beside it is the matching lens of a full-frame camera.");
     ImGui::BeginDisabled(!m_fieldOfView.has_value());
     if (ImGui::Button("Use the Game's Field of View")) {
+      setFieldOfView(m_gameFieldOfView);
       m_fieldOfView.reset();
     }
     ImGui::EndDisabled();
+
+    ImGui::TextUnformatted("Lenses:");
+    for (const int focalLength : kLensPresets) {
+      const std::string label = str::format(focalLength, " mm");
+      const float width = ImGui::CalcTextSize(label.c_str()).x + 2.f * ImGui::GetStyle().FramePadding.x;
+      ImGui::SameLine();
+      if (ImGui::GetContentRegionAvail().x < width) {
+        ImGui::NewLine();
+      }
+      if (ImGui::Button(label.c_str())) {
+        setFieldOfView(free_camera::fieldOfViewOf(focalLength));
+      }
+    }
+
+    RemixGui::Checkbox("Keep the Subject's Size While Zooming (Dolly Zoom)", &m_keepsSubjectSize);
+    RemixGui::SetTooltipToLastWidgetOnHover("The camera moves closer or away while you change the field of view, so the subject stays as large and the "
+                                            "background seems to move.");
+    if (m_keepsSubjectSize) {
+      RemixGui::DragFloat("Distance to the Subject (meters)", &m_subjectMeters, 0.02f, 0.05f, 10000.f, "%.2f",
+                          ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+      if (m_hasOwnFocus && !m_heldFocus && ImGui::Button("Use the Focus Distance")) {
+        m_subjectMeters = m_focusMeters;
+      }
+    }
 
     RemixGui::Checkbox("Blur the Background (Depth of Field)", &DxvkPostFx::dofEnableObject());
 
@@ -416,7 +524,86 @@ namespace dxvk {
     m_pathEditor.show(getCameraForPath());
   }
 
+  void RtFreeCamera::showGuides() const {
+    const bool hasThirds = guideThirds();
+    const bool hasCenter = guideCenter();
+    const bool hasSafeArea = guideSafeArea();
+    const double aspectRatio = aspectRatioOf(guideFrameShape());
+    if (m_state != State::Flying || !(hasThirds || hasCenter || hasSafeArea || aspectRatio > 0.0)) {
+      return;
+    }
+
+    const ImGuiViewport* viewport = ImGui::GetMainViewport();
+    ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+    const ImVec2 origin = viewport->Pos;
+    const ImVec2 size = viewport->Size;
+    const free_camera::ScreenRect frame = aspectRatio > 0.0
+      ? free_camera::fitFrame(size.x, size.y, aspectRatio)
+      : free_camera::ScreenRect { 0.0, 0.0, size.x, size.y };
+    // Takes a place in the picture, from 0 to 1.
+    const auto at = [&](double x, double y) {
+      return ImVec2(origin.x + static_cast<float>(frame.left + x * (frame.right - frame.left)),
+                    origin.y + static_cast<float>(frame.top + y * (frame.bottom - frame.top)));
+    };
+    const ImVec2 topLeft = at(0.0, 0.0);
+    const ImVec2 bottomRight = at(1.0, 1.0);
+    const ImVec2 end { origin.x + size.x, origin.y + size.y };
+
+    // At most two of these have a size.
+    drawList->AddRectFilled(origin, ImVec2(topLeft.x, end.y), kOutsideColor);
+    drawList->AddRectFilled(ImVec2(bottomRight.x, origin.y), end, kOutsideColor);
+    drawList->AddRectFilled(origin, ImVec2(end.x, topLeft.y), kOutsideColor);
+    drawList->AddRectFilled(ImVec2(origin.x, bottomRight.y), end, kOutsideColor);
+
+    const float thickness = std::max(std::round(size.y / 1080.f), 1.f);
+    // A dark edge keeps the lines visible on a bright picture.
+    const auto drawLine = [&](const ImVec2& a, const ImVec2& b) {
+      drawList->AddLine(a, b, kGuideEdgeColor, 3.f * thickness);
+      drawList->AddLine(a, b, kGuideColor, thickness);
+    };
+    if (hasThirds) {
+      for (const double part : { 1.0 / 3.0, 2.0 / 3.0 }) {
+        drawLine(at(part, 0.0), at(part, 1.0));
+        drawLine(at(0.0, part), at(1.0, part));
+      }
+    }
+    if (hasCenter) {
+      const ImVec2 center = at(0.5, 0.5);
+      const float reach = 0.02f * size.y;
+      drawLine(ImVec2(center.x - reach, center.y), ImVec2(center.x + reach, center.y));
+      drawLine(ImVec2(center.x, center.y - reach), ImVec2(center.x, center.y + reach));
+    }
+    if (hasSafeArea) {
+      for (const double margin : { 0.05, 0.1 }) {
+        drawList->AddRect(at(margin, margin), at(1.0 - margin, 1.0 - margin), kGuideEdgeColor, 0.f, 0, 3.f * thickness);
+        drawList->AddRect(at(margin, margin), at(1.0 - margin, 1.0 - margin), kGuideColor, 0.f, 0, thickness);
+      }
+    }
+  }
+
   void RtFreeCamera::showViewTab() {
+    if (RemixGui::CollapsingHeader("Clean Picture", ImGuiTreeNodeFlags_DefaultOpen)) {
+      ImGui::BeginDisabled(m_state != State::Flying || RtCamera::lockFreeCamera());
+      if (ImGui::Button("Hide Everything From Remix")) {
+        hideInterface();
+      }
+      ImGui::EndDisabled();
+      ImGui::TextWrapped("This hides this window, the menu, the guides, the path and all notes. Press %s to bring them back. "
+                         "Screenshots are clean without it.", describeKeys(keyHideInterface()).c_str());
+      ImGui::TextWrapped("The game's own interface, such as its health bar, stays in the picture. Turn it off in the game if it offers that. "
+                         "In D3D9 games you can try the next setting, which skips everything that the game draws after the 3D scene.");
+      RemixGui::Checkbox("Skip What the Game Draws After the Scene", &RtxOptions::skipDrawCallsPostRTXInjectionObject());
+      if (RtxOptions::skipDrawCallsPostRTXInjection()) {
+        ImGui::TextWrapped("It stays on after the free camera stops, and then also hides the game's menus. Turn it off here when you are done.");
+      }
+    }
+    if (RemixGui::CollapsingHeader("Guides", ImGuiTreeNodeFlags_DefaultOpen)) {
+      frameShapeCombo.getKey(&guideFrameShapeObject());
+      RemixGui::Checkbox("Lines at the Thirds", &guideThirdsObject());
+      RemixGui::Checkbox("Center Mark", &guideCenterObject());
+      RemixGui::Checkbox("Safe Area (90 and 80 Percent)", &guideSafeAreaObject());
+      ImGui::TextWrapped("Guides help you to frame the picture. They are not in screenshots, so a screenshot always shows the whole screen.");
+    }
     RemixGui::Checkbox("Hide the First-Person Weapon and Hands", &hideViewModelObject());
     RemixGui::Checkbox("Remix Logic Uses the Free Camera", &RtCamera::useFreeCameraForComponentsObject());
   }
@@ -445,6 +632,7 @@ namespace dxvk {
       { "Play or Stop the Path", &keyPlayPathObject() },
       { "Add a Key to the Path", &keyAddPathKeyObject() },
       { "Start or Stop Recording a Path", &keyRecordPathObject() },
+      { "Hide or Show Everything From Remix", &keyHideInterfaceObject() },
     };
     const KeyFunction otherKeys[] = {
       { "Take Screenshot", &RtxScreenshot::hotkeyObject() },

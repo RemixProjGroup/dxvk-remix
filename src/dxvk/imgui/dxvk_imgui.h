@@ -116,6 +116,8 @@ namespace dxvk {
     // Any thread. Returns whether the menu, the free camera or the shader wait screen keeps the keyboard and mouse
     // from the game.
     bool holdsGameInput() const { return m_holdsGameInput.load(std::memory_order_relaxed); }
+    // Any thread. Returns whether the free camera's user wants nothing of Remix over the picture.
+    bool hidesInterface() const { return m_hidesInterface.load(std::memory_order_relaxed); }
     
     enum Tabs {
       kTab_Rendering = 0,
@@ -210,6 +212,10 @@ namespace dxvk {
     // The shader prewarm wait screen (rtx.shader.blockUntilPrewarmed) is up, and the game's input is held back.
     bool m_prewarmScreenActive = false;
     std::atomic<bool> m_holdsGameInput = false;
+    std::atomic<bool> m_hidesInterface = false;
+    // The menu that was open when the interface was hidden, and whether one was open in the last frame.
+    UIType m_menuBeforeHiding = UIType::None;
+    bool m_wasMenuOpen = false;
     // Where the cursor was when the right mouse button started to turn the free camera.
     std::optional<POINT> m_lookCursor;
     bool m_reflexRangesInitialized = false;

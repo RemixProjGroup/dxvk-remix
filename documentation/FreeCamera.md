@@ -25,6 +25,7 @@ Press **Ctrl + Alt + C**, or open the developer menu and press **Open Camera Win
 | N | Add a key to the camera path |
 | P | Play or stop the camera path |
 | M | Start or stop recording your movement as a path |
+| H | Hide everything that Remix draws over the picture, or bring it back |
 | Middle mouse button | Switch between moving the camera and playing the game |
 | Ctrl + Alt + C | Open or close the camera window |
 | Right mouse button (hold), while the window or the menu is open | Look around |
@@ -142,7 +143,25 @@ While the window is open and the path does not play, the path is drawn over the 
 
 The **Lens** tab sets the field of view, from 5 to 150 degrees. The number in millimeters is the matching lens of a full-frame camera. The mouse turns the camera slower while it is zoomed in.
 
+The buttons from 14 mm to 200 mm set common lenses.
+
+**Keep the Subject's Size While Zooming** is a dolly zoom. Type the distance to the subject, or take over the focus distance. The camera then moves closer or away while you change the field of view, so the subject stays as large and the background seems to move. A camera path between two such views keeps the size only roughly. Record the zoom as a path, or add more keys, to keep it closely.
+
 **Blur the Background** is the depth of field effect. **Focus This Camera by Hand** gives the camera a focus distance and an aperture of its own. **Focus on the Center of the Screen** measures the distance there once and keeps it. The lens settings last until the free camera is turned off.
+
+### Exact numbers
+
+**Exact Numbers** on the Move tab shows the position in the game's world, the heading, the tilt, the lean and the field of view, and lets you type them. A number applies when you press Enter or leave the field. A heading of 0 looks along the world's x axis, and turning right adds to it.
+
+### Guides
+
+The **View** tab draws guides over the picture while the free camera is on: lines at the thirds, a mark in the center, frames around 90 and 80 percent of the picture, and dark areas around a picture of another shape, such as 2.39:1. The other guides follow that shape. Guides are not in screenshots, so a screenshot always shows the whole screen.
+
+### A clean picture
+
+Press H, or **Hide Everything From Remix** on the View tab, to hide the window, the menu, the guides, the path, all notes and the DXVK HUD. The camera keeps working, and so does a path. H brings everything back, and so do opening a menu or the window and turning the camera off. While you play the game, H belongs to the game. Screenshots are clean in any case, so this is for video recording programs.
+
+Remix cannot hide the game's own interface in general. Turn it off in the game if it offers that. In D3D9 games, **Skip What the Game Draws After the Scene** (`rtx.skipDrawCallsPostRTXInjection`) can help. It also hides the game's menus, and it stays on until you turn it off.
 
 ### First-person weapon and hands
 

@@ -411,6 +411,48 @@ namespace dxvk {
       }
     }
 
+    void testHeadingNumbers() {
+      for (const bool zUp : { false, true }) {
+        for (const double mirror : { 1.0, -1.0 }) {
+          const Vector3d up = zUp ? Vector3d { 0.0, 0.0, 1.0 } : Vector3d { 0.0, 1.0, 0.0 };
+          const ViewConvention convention { 1.0, mirror };
+          bool isSame = true;
+          for (int degrees = -179; degrees < 180; degrees += 7) {
+            const double angle = degrees * kDegreesToRadians;
+            const Vector3d heading = headingFromAngle(angle, up, convention);
+            isSame &= std::abs(headingAngleOf(heading, up, convention) - angle) < 1e-12 && std::abs(dot(heading, up)) < 1e-12;
+          }
+          expect(isSame, "a typed heading is read back");
+
+          CameraPose pose;
+          setLevelAngles(pose, { headingFromAngle(0.5, up, convention), 0.2 }, 0.3, up, convention);
+          turnLevel(pose, 0.25, 0.0, 0.0, up, convention);
+          const LevelAngles angles = levelAnglesOf(axesOf(pose, convention), up);
+          expect(std::abs(headingAngleOf(angles.heading, up, convention) - 0.75) < 1e-9 && std::abs(angles.tilt - 0.2) < 1e-9 &&
+                 std::abs(rollOf(axesOf(pose, convention), up, convention) - 0.3) < 1e-9, "turning right adds to the heading");
+        }
+      }
+    }
+
+    void testFraming() {
+      // The subject's height on the screen is its size over distance and the tangent of half the field of view.
+      const auto heightOnScreen = [](double distance, double fieldOfView) { return 1.0 / (distance * std::tan(0.5 * fieldOfView)); };
+      double distance = 3.0;
+      double fieldOfView = 1.0;
+      const double height = heightOnScreen(distance, fieldOfView);
+      for (const double next : { 0.5, 0.2, 2.0, 1.0 }) {
+        distance = sameSizeDistance(distance, fieldOfView, next);
+        fieldOfView = next;
+        expect(std::abs(heightOnScreen(distance, fieldOfView) / height - 1.0) < 1e-12, "the subject keeps its size while zooming");
+      }
+      expect(std::abs(distance - 3.0) < 1e-12, "zooming back brings the camera back");
+
+      const ScreenRect wide = fitFrame(1920.0, 1080.0, 2.0);
+      expect(wide.left == 0.0 && wide.right == 1920.0 && wide.top == 60.0 && wide.bottom == 1020.0, "a wider picture has bars above and below");
+      const ScreenRect square = fitFrame(1920.0, 1080.0, 1.0);
+      expect(square.left == 420.0 && square.right == 1500.0 && square.top == 0.0 && square.bottom == 1080.0, "a narrower picture has bars at the sides");
+    }
+
     void testStartOffset() {
       forEachGame([](const Game& game) {
         const Matrix4d view = game.camera(0.0, 0.0);
@@ -486,6 +528,8 @@ namespace dxvk {
       testLevelMovement();
       testBlend();
       testLens();
+      testHeadingNumbers();
+      testFraming();
       testStartOffset();
       testOriginShift();
       testFollowedMovement();

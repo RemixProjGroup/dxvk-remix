@@ -234,6 +234,17 @@ namespace dxvk::free_camera {
     pose.orientation = orientationFromAxes(axes, convention);
   }
 
+  // The heading as a number, for people to read and type: 0 looks along the world's x axis, and turning right adds.
+  inline double headingAngleOf(const Vector3d& heading, const Vector3d& worldUp, const ViewConvention& convention) {
+    const Vector3d zero { 1.0, 0.0, 0.0 };
+    return std::atan2(dot(heading, convention.mirror * cross(worldUp, zero)), heading.x);
+  }
+
+  inline Vector3d headingFromAngle(double angle, const Vector3d& worldUp, const ViewConvention& convention) {
+    const Vector3d zero { 1.0, 0.0, 0.0 };
+    return std::cos(angle) * zero + (std::sin(angle) * convention.mirror) * cross(worldUp, zero);
+  }
+
   // Removes the roll. The camera keeps looking where it looks.
   inline void levelHorizon(CameraPose& pose, const Vector3d& worldUp, const ViewConvention& convention) {
     setLevelAngles(pose, levelAnglesOf(axesOf(pose, convention), worldUp), 0.0, worldUp, convention);
@@ -368,6 +379,26 @@ namespace dxvk::free_camera {
   // Returns the factor for the projection matrix's x and y scale that turns one field of view into another.
   inline double projectionScaleFor(double fromFieldOfView, double toFieldOfView) {
     return std::tan(0.5 * fromFieldOfView) / std::tan(0.5 * toFieldOfView);
+  }
+
+  // Returns the distance at which something looks as large with the new field of view as it did at the old distance.
+  inline double sameSizeDistance(double distance, double fromFieldOfView, double toFieldOfView) {
+    return distance * projectionScaleFor(fromFieldOfView, toFieldOfView);
+  }
+
+  // A part of the screen, in the units of its width and height.
+  struct ScreenRect {
+    double left = 0.0;
+    double top = 0.0;
+    double right = 0.0;
+    double bottom = 0.0;
+  };
+
+  // Returns the largest part in the middle of the screen with the given width to height.
+  inline ScreenRect fitFrame(double width, double height, double aspectRatio) {
+    const double frameWidth = std::min(width, height * aspectRatio);
+    const double frameHeight = std::min(height, width / aspectRatio);
+    return { 0.5 * (width - frameWidth), 0.5 * (height - frameHeight), 0.5 * (width + frameWidth), 0.5 * (height + frameHeight) };
   }
 
   inline Matrix4d scaleProjection(const Matrix4d& viewToProjection, double scale) {

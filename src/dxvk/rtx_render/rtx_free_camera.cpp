@@ -128,6 +128,13 @@ namespace dxvk {
     if (keysAvailable && ImGUI::checkHotkeyState(keyLevelHorizon())) {
       free_camera::levelHorizon(m_pose, getWorldUp(), m_convention);
     }
+    if (keysAvailable && ImGUI::checkHotkeyState(keyHideInterface())) {
+      if (m_isInterfaceHidden) {
+        showInterface();
+      } else {
+        hideInterface();
+      }
+    }
     if (keysAvailable && ImGUI::checkHotkeyState(keyPlayPath())) {
       if (m_pathEditor.isEmpty()) {
         setHudMessage("The camera path has no keys yet", str::format("Press ", describeKeys(keyAddPathKey()), " to add one."));
@@ -171,7 +178,26 @@ namespace dxvk {
     showControlsMessage();
   }
 
+  void RtFreeCamera::hideInterface() {
+    setHudMessage("Remix is hidden", str::format("Press ", describeKeys(keyHideInterface()), " to bring it back."));
+    m_isInterfaceHidden = true;
+    m_reopensAfterHiding = m_isWindowOpen;
+    m_isWindowOpen = false;
+  }
+
+  void RtFreeCamera::showInterface() {
+    m_isInterfaceHidden = false;
+    if (m_reopensAfterHiding && m_playsGame) {
+      m_reopensWindow = true;
+    } else if (m_reopensAfterHiding) {
+      openWindow();
+    }
+    m_reopensAfterHiding = false;
+  }
+
   void RtFreeCamera::openWindow() {
+    m_isInterfaceHidden = false;
+    m_reopensAfterHiding = false;
     m_isWindowOpen = true;
     m_playsGame = false;
     m_reopensWindow = false;
@@ -198,6 +224,9 @@ namespace dxvk {
   }
 
   void RtFreeCamera::setHudMessage(const std::string& text, const std::string& subText) {
+    if (m_isInterfaceHidden) {
+      return;
+    }
     m_hudText = text;
     m_hudSubText = subText;
     m_hudMessageEnd = std::chrono::steady_clock::now() + kHudMessageDuration;
@@ -207,7 +236,7 @@ namespace dxvk {
     if (m_state == State::Off) {
       return false;
     }
-    if (m_pathEditor.isRecording()) {
+    if (m_pathEditor.isRecording() && !m_isInterfaceHidden) {
       text = str::format("Recording your movement: ", static_cast<int>(m_pathEditor.getRecordedSeconds()), " seconds");
       subText = str::format("Press ", describeKeys(keyRecordPath()), " to stop.");
       return true;
@@ -233,6 +262,17 @@ namespace dxvk {
     return m_fieldOfView.has_value() && m_gameFieldOfView > 1e-3
       ? free_camera::projectionScaleFor(m_gameFieldOfView, *m_fieldOfView)
       : 1.0;
+  }
+
+  void RtFreeCamera::setFieldOfView(double fieldOfView) {
+    const double from = getFieldOfView();
+    const double to = std::clamp(fieldOfView, free_camera::kMinFieldOfView, free_camera::kMaxFieldOfView);
+    if (m_keepsSubjectSize) {
+      const double distance = free_camera::sameSizeDistance(m_subjectMeters, from, to);
+      m_pose.position += ((m_subjectMeters - distance) * RtxOptions::getMeterToWorldUnitScale()) * free_camera::axesOf(m_pose, m_convention).forward;
+      m_subjectMeters = static_cast<float>(distance);
+    }
+    m_fieldOfView = to;
   }
 
   void RtFreeCamera::stopMotion() {
@@ -352,6 +392,7 @@ namespace dxvk {
     m_reopensWindow = false;
     m_speedFactor = 1.0;
     m_fieldOfView.reset();
+    m_keepsSubjectSize = false;
     m_hasOwnFocus = false;
     m_heldFocus = 0;
     if (!RtCamera::lockFreeCamera()) {
@@ -366,6 +407,8 @@ namespace dxvk {
     m_isLooking = false;
     m_holdsGameInput = false;
     m_reopensWindow = false;
+    m_isInterfaceHidden = false;
+    m_reopensAfterHiding = false;
     m_glide.reset();
     stopMotion();
   }

@@ -50,6 +50,17 @@ namespace dxvk {
       Z,
     };
 
+    // The shape of the finished picture, which the guides show.
+    enum class FrameShape : int {
+      Screen = 0,
+      Wide,
+      Cinema,
+      CinemaWide,
+      Classic,
+      Square,
+      Upright,
+    };
+
     RTX_OPTION("rtx.freeCam", float, mouseSensitivity, 0.1f,
                "How far the free camera turns when the mouse moves, in degrees per mouse step, which is about one pixel.\n"
                "It does not depend on the frame rate. The camera turns slower while it is zoomed in.");
@@ -115,6 +126,20 @@ namespace dxvk {
                "Draws the camera path over the picture while the camera window is open and the path does not play.\n"
                "Screenshots do not show it.");
 
+    RTX_OPTION("rtx.freeCam", bool, guideThirds, false,
+               "Draws lines at the thirds of the picture while the free camera is on. Screenshots do not show them.");
+    RTX_OPTION("rtx.freeCam", bool, guideCenter, false,
+               "Marks the center of the picture while the free camera is on. Screenshots do not show it.");
+    RTX_OPTION("rtx.freeCam", bool, guideSafeArea, false,
+               "Draws frames around 90 and 80 percent of the picture while the free camera is on, for actions and titles that "
+               "every screen should show. Screenshots do not show them.");
+    RTX_OPTION("rtx.freeCam", FrameShape, guideFrameShape, FrameShape::Screen,
+               "Darkens what is outside of a picture of another shape while the free camera is on. Screenshots do not show it.\n"
+               "0: Off, 1: 16:9, 2: 1.85:1, 3: 2.39:1, 4: 4:3, 5: 1:1, 6: 9:16.");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyHideInterface, {VirtualKey{'H'}},
+               "Hides everything that Remix draws over the picture while the free camera is on, and brings it back.\n"
+               "Example override: 'rtx.freeCam.keyHideInterface = F8'");
+
     struct View {
       bool active = false;
       // The view jumped, so the images of earlier frames are of no use.
@@ -167,6 +192,13 @@ namespace dxvk {
     void openWindow();
     void closeWindow();
 
+    // Whether nothing of Remix may cover the picture.
+    bool isInterfaceHidden() const { return m_isInterfaceHidden; }
+    void showInterface();
+
+    // Draws the guides that are turned on over the picture.
+    void showGuides() const;
+
     enum class MenuRequest {
       None,
       Show,
@@ -215,6 +247,9 @@ namespace dxvk {
     double getFieldOfView() const;
     double getProjectionScale() const;
     void switchControls();
+    void hideInterface();
+    // Zooms. With m_keepsSubjectSize, the camera moves so that the subject keeps its size.
+    void setFieldOfView(double fieldOfView);
     void showControlsMessage();
 
     free_camera::WorldInfo getWorldInfo() const;
@@ -245,6 +280,7 @@ namespace dxvk {
     void showViewTab();
     void showGameInputSettings();
     void showSavedPositions();
+    void showExactNumbers();
     void showPathTab();
     static void showKeySettings();
 
@@ -278,6 +314,12 @@ namespace dxvk {
     // The window closed because the user plays the game, and opens again afterwards.
     bool m_reopensWindow = false;
 
+    bool m_isInterfaceHidden = false;
+    // The window was open when the interface was hidden.
+    bool m_reopensAfterHiding = false;
+    // The number in the field that the user types in. It applies once the field is left.
+    double m_typedNumber = 0.0;
+
     // The blend back to the game's camera.
     free_camera::CameraPose m_blendStart;
     double m_blendStartFieldOfView = 0.0;
@@ -309,6 +351,8 @@ namespace dxvk {
     // The lens. Without a field of view of its own, the camera uses the game's.
     std::optional<double> m_fieldOfView;
     double m_gameFieldOfView = 1.0;
+    bool m_keepsSubjectSize = false;
+    float m_subjectMeters = 3.f;
     bool m_hasOwnFocus = false;
     float m_focusMeters = 5.f;
     float m_fNumber = 2.8f;
