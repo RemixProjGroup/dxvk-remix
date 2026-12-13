@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: emissive surfaces no longer lose light behind glass, in reflections and through cutouts
+Light that a bounce ray finds on an emissive surface is shared with the NEE cache, which samples the same surface directly, so each side adds only its part. The bounce's part was also reduced where the NEE cache takes no sample: after glass or water, after a ray passed straight through a cutout, on the second surface of a glass or mirror pixel, and for a camera that feeds a raytraced render target. There the rest of the light was missing, up to all of it for small emitters. The bounce now keeps all of the light unless the surface it left took a NEE cache sample.
+- NRC training no longer adds the NEE cache sample of a pixel's first surface to a path that starts on its second one.
+- Options: none. Only with `rtx.neeCache.enable`. Small emitters seen this way are brighter and noisier, because only bounce rays find them.
+- Commits: this commit.
+
 ### Fix: bounce light on surfaces seen in or through glass and water
 A glass or water pixel picks at random between the surface it reflects and the surface behind it, and that surface then picks its diffuse or specular bounce. Both picks used the same random number, so on the reflected surface the diffuse bounce was too dark and the specular one too bright, and the surface behind lost specular bounces. The pick between the two surfaces, and between a raytraced render target's screen and its picture, now has its own random numbers.
 - Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
