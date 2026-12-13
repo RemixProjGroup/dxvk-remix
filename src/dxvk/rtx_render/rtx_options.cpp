@@ -84,6 +84,8 @@ namespace dxvk {
       const RtxOptionLayer* userLayer = RtxOptionLayer::getUserLayer();
       
       if (qualityLayer && userLayer) {
+        // Runtime fallbacks are not the user's choice, so they are dropped rather than saved with the user settings.
+        dropFallbacksFromQualityLayer();
         // Migrate ALL options from Quality layer to User layer (not just those with the flag)
         for (auto& [hash, optionPtr] : RtxOptionImpl::getGlobalOptionMap()) {
           optionPtr->moveLayerValue(qualityLayer, userLayer);
@@ -810,7 +812,80 @@ namespace dxvk {
     } else {
       ONCE(Logger::info(str::format("[RTX] DLSS is not supported on this device, so the upscaler is ", replacementName, ".")));
     }
-    upscalerType.setDeferred(replacement);
+    // A fallback is not the user's choice, so it stays out of the saved user settings.
+    setFallback(upscalerType, replacement);
+  }
+
+  void RtxOptions::replaceFailedDlss(DxvkDevice* device, const char* failedName) {
+    DxvkObjects* common = device->getCommon();
+    DxvkFSR& fsr = common->metaFSR();
+
+    // The same order as for an unsupported DLSS. Going through the fallback state also lets
+    // replaceUnsupportedUpscaler replace a fallback FSR that cannot start.
+    UpscalerFallback::Device support {};
+    support.dlssSupported = false;
+    support.fsrCanUpscale = fork_hooks::fsrUpscalerAvailable() && fsr.canUpscale();
+    support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
+    const UpscalerFallback::Action action = fsr.upscalerFallback().update(UpscalerFallback::Selected::DLSS, support);
+
+    UpscalerType replacement = UpscalerType::TAAU;
+    const char* replacementName = "TAA-U";
+    if (action == UpscalerFallback::Action::UseFSR) {
+      replacement = UpscalerType::FSR;
+      replacementName = "FSR";
+    } else if (action == UpscalerFallback::Action::UseXeSS) {
+      replacement = UpscalerType::XeSS;
+      replacementName = "XeSS";
+    }
+
+    Logger::err(str::format("[RTX] ", failedName, " could not start, so the upscaler is ", replacementName, "."));
+    setFallback(upscalerType, replacement);
+  }
+
+  const RtxOptionLayer* RtxOptions::fallbackLayer() {
+    return RtxOptionLayer::getQualityLayer();
+  }
+
+  namespace {
+    struct RecordedFallback {
+      RtxOptionImpl* option;
+      int value;
+    };
+    std::mutex s_fallbackMutex;
+    std::vector<RecordedFallback> s_fallbacks;
+  }
+
+  void RtxOptions::recordFallback(RtxOptionImpl& option, int value) {
+    std::lock_guard<std::mutex> lock(s_fallbackMutex);
+    for (RecordedFallback& fallback : s_fallbacks) {
+      if (fallback.option == &option) {
+        fallback.value = value;
+        return;
+      }
+    }
+    s_fallbacks.push_back({ &option, value });
+  }
+
+  void RtxOptions::dropFallbacksFromQualityLayer() {
+    const RtxOptionLayer* qualityLayer = RtxOptionLayer::getQualityLayer();
+    std::lock_guard<std::mutex> lock(s_fallbackMutex);
+    for (const RecordedFallback& fallback : s_fallbacks) {
+      // A value the preset or a later write put there since is not the fallback any more, so it is kept.
+      const GenericValue* value = fallback.option->getGenericValue(qualityLayer);
+      if (value == nullptr) {
+        continue;
+      }
+      const OptionType type = fallback.option->getType();
+      const bool isFallback =
+        (type == OptionType::Bool && value->b == (fallback.value != 0)) ||
+        (type == OptionType::Int && value->i == fallback.value);
+      if (isFallback) {
+        fallback.option->disableLayerValue(qualityLayer);
+        Logger::info(str::format("[RTX] Graphics preset switched to Custom: the fallback value of ",
+                                 fallback.option->getFullName(), " is not kept in the user settings."));
+      }
+    }
+    s_fallbacks.clear();
   }
 
   std::string RtxOptions::getCurrentDirectory() {
