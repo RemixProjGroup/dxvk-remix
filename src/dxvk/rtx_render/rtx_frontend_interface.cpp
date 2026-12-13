@@ -516,7 +516,7 @@ namespace dxvk {
         const SceneManager& sceneManager = m_ctx.getSceneManager();
         query.antiCullingSupported = sceneManager.isAntiCullingSupported();
         query.keptCutFrame = sceneManager.m_lastKeptCutFrame;
-        if (RtCamera::enableFreeCamera()) {
+        if (RtCamera::isFreeCameraEnabled()) {
           query.freeCameraViewTransform = rtCamera.getViewToWorldToFreeCamViewToWorld();
         }
       }
@@ -532,7 +532,7 @@ namespace dxvk {
     }
 
     bool freeCameraEnabled() {
-      return RtCamera::enableFreeCamera();
+      return RtCamera::isFreeCameraEnabled();
     }
 
     void SceneInterface::applyDrawCamera(CameraView view, const Matrix4& worldToView, const Matrix4& viewToProjection) {

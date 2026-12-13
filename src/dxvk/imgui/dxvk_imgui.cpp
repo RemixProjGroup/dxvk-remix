@@ -1108,6 +1108,7 @@ namespace dxvk {
 
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
+    ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera().readInput();
     updateQuickActions(ctx);
 
     m_splash->update(m_largeFont);
@@ -2114,7 +2115,7 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Camera", collapsingHeaderFlags)) {
       ImGui::Indent();
 
-      RtCamera::showImguiSettings();
+      ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera().showImguiSettings();
       WorldOrigin::showImguiSettings();  // rtx.worldOrigin.enable
 
       {
@@ -5579,7 +5580,7 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Keep Anti-Culling With Free Camera", &RtxOptions::AntiCulling::enableWithFreeCameraObject());
-      if (RtCamera::enableFreeCamera() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
+      if (RtCamera::isFreeCameraEnabled() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
         ImGui::TextUnformatted("Off while the free camera is on.");
       } else if (ctx->getCommonObjects()->getSceneManager().isAntiCullingSupported()) {
         RemixGui::Checkbox("Anti-Culling Objects", &RtxOptions::AntiCulling::Object::enableObject());

@@ -651,17 +651,17 @@ namespace dxvk {
 
     // Camera
     struct FreeCam{
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveFaster,  {VirtualKey{VK_LSHIFT}}, "Move faster in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveForward = RSHIFT'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveForward, {VirtualKey{'W'}}, "Move forward in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveForward = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveLeft,    {VirtualKey{'A'}}, "Move left in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveLeft = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveBack,    {VirtualKey{'S'}}, "Move back in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveBack = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveRight,   {VirtualKey{'D'}}, "Move right in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveRight = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveUp,      {VirtualKey{'E'}}, "Move up in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveUp = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveDown,    {VirtualKey{'Q'}}, "Move down in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveDown = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchDown,   {VirtualKey{'I'}}, "Pitch down in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyPitchDown = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchUp,     {VirtualKey{'K'}}, "Pitch up in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyPitchUp = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawLeft,     {VirtualKey{'J'}}, "Yaw left in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyYawLeft = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawRight,    {VirtualKey{'L'}}, "Yaw right in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyYawRight = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveFaster,  {VirtualKey{VK_LSHIFT}}, "Moves the free camera four times as fast while held.\nExample override: 'rtx.freeCam.keyMoveFaster = RSHIFT'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveForward, {VirtualKey{'W'}}, "Moves the free camera forward.\nExample override: 'rtx.freeCam.keyMoveForward = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveLeft,    {VirtualKey{'A'}}, "Moves the free camera left.\nExample override: 'rtx.freeCam.keyMoveLeft = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveBack,    {VirtualKey{'S'}}, "Moves the free camera back.\nExample override: 'rtx.freeCam.keyMoveBack = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveRight,   {VirtualKey{'D'}}, "Moves the free camera right.\nExample override: 'rtx.freeCam.keyMoveRight = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveUp,      {VirtualKey{'E'}}, "Moves the free camera up.\nExample override: 'rtx.freeCam.keyMoveUp = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveDown,    {VirtualKey{'Q'}}, "Moves the free camera down.\nExample override: 'rtx.freeCam.keyMoveDown = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchDown,   {VirtualKey{'I'}}, "Tilts the free camera so that it looks up, as pulling a flight stick down does.\nExample override: 'rtx.freeCam.keyPitchDown = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchUp,     {VirtualKey{'K'}}, "Tilts the free camera so that it looks down, as pushing a flight stick up does.\nExample override: 'rtx.freeCam.keyPitchUp = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawLeft,     {VirtualKey{'J'}}, "Turns the free camera left.\nExample override: 'rtx.freeCam.keyYawLeft = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawRight,    {VirtualKey{'L'}}, "Turns the free camera right.\nExample override: 'rtx.freeCam.keyYawRight = P'");
     } freeCam;
     RTX_OPTION_ENV("rtx", bool, shakeCamera, false, "RTX_FREE_CAMERA_ENABLE_ANIMATION", "Enables animation of the free camera.");
     RTX_OPTION_ENV("rtx", CameraAnimationMode, cameraAnimationMode, CameraAnimationMode::CameraShake_Pitch, "RTX_FREE_CAMERA_ANIMATION_MODE", "Free camera's animation mode.");
@@ -881,11 +881,11 @@ namespace dxvk {
                  "When off, anti-culling stops while the free camera is on and the objects it kept are dropped.");
 
       inline static bool isObjectAntiCullingEnabled() {
-        return anti_culling::active(Object::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
+        return anti_culling::active(Object::enable(), RtCamera::isFreeCameraEnabled(), enableWithFreeCamera());
       }
 
       inline static bool isLightAntiCullingEnabled() {
-        return anti_culling::active(Light::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
+        return anti_culling::active(Light::enable(), RtCamera::isFreeCameraEnabled(), enableWithFreeCamera());
       }
     };
 

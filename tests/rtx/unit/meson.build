@@ -318,6 +318,11 @@ exe = executable('test_light_gobo', files('test_light_gobo.cpp'),
 test('test_light_gobo', exe, env: test_env)
 tests += exe
 
+# The free camera's maths: level horizon, directions, frame rate independence and start offset.
+exe = executable('test_free_camera_math',  files('test_free_camera_math.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_free_camera_math', exe, env: test_env)
+tests += exe
+
 # Anti-culling with the free camera: the gate, the kept-cut rule and the lifetime policy against the game frustum.
 exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_frustum.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])

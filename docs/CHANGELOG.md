@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### New free camera
+The free camera turned in the frame of the game's camera, so the horizon rolled when the game's camera looked up or down, and it was dragged along whenever the game's camera moved. It is now a camera of its own in world space: it starts where the game's camera is with a level horizon, turns around the world's up direction, stops before it looks straight up or down, and stays where you leave it. Mouse turning is measured per pixel instead of per second, so it no longer depends on the frame rate. A click of the right mouse button no longer moves the camera back; a button and the Home key do that. Camera sequences that were recorded earlier play back as before. New sequences record the free view as the camera's own view.
+- Options: added `rtx.freeCam.mouseSensitivity`, `rtx.freeCam.worldUp` and `rtx.freeCam.keyJumpToGameCamera`; removed `rtx.camera.freeCameraViewRelative` (a leftover line in a config is ignored). `rtx.camera.freeCameraPosition`, `freeCameraYaw` and `freeCameraPitch` now set where the free camera starts and no longer change while you fly.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Fix: crash when opening dropdowns in the developer menu
 Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
 - Options: none.

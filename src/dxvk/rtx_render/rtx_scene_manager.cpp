@@ -3879,7 +3879,7 @@ namespace dxvk {
         }
         m_pendingCutFrame = kNoKeptCut;
       }
-      if (anti_culling::armKeptCut(m_cameraManager.isCameraCutThisFrame(), RtCamera::enableFreeCamera(),
+      if (anti_culling::armKeptCut(m_cameraManager.isCameraCutThisFrame(), RtCamera::isFreeCameraEnabled(),
                                    RtxOptions::AntiCulling::enableWithFreeCamera(), getCamera().isGameCameraCut(),
                                    didTeleport, cameraReturned)) {
         m_pendingCutFrame = frameId;
