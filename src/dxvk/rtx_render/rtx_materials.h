@@ -399,6 +399,7 @@ struct RtSurface {
     // textureFlags bits 19-21 reserved for upstream's alphaBlendDissolve field (not ported yet)
     textureFlags |= isViewModel ? (1 << 22) : 0;  // Same bit as upstream
     // textureFlags bits 23-30 unused
+    textureFlags |= isHexTiled ? (1u << 31) : 0;
 
     writeGPUHelper(data, offset, textureFlags);
 
@@ -467,6 +468,8 @@ struct RtSurface {
   bool spriteSheetEmissiveOnly = false;
   // Set on view-model instances, which the view-model perspective correction shrinks around the camera.
   bool isViewModel = false;
+  // Reads the textures through random hexagonal cells (rtx.hexTiling). Set on eligible instances of the Hex Tiling category.
+  bool isHexTiled = false;
 
   RtTextureArgSource textureColorArg1Source = RtTextureArgSource::Texture;
   RtTextureArgSource textureColorArg2Source = RtTextureArgSource::None;
@@ -537,7 +540,8 @@ struct RtSurface {
       "  isTextureFactorBlend: ", isTextureFactorBlend, "\n",
       "  isMotionBlurMaskOut: ", isMotionBlurMaskOut, "\n",
       "  skipSurfaceInteractionSpritesheetAdjustment: ", skipSurfaceInteractionSpritesheetAdjustment, "\n",
-      "  spriteSheetEmissiveOnly: ", spriteSheetEmissiveOnly));
+      "  spriteSheetEmissiveOnly: ", spriteSheetEmissiveOnly, "\n",
+      "  isHexTiled: ", isHexTiled));
     
     // Print alpha state
     Logger::warn("=== Alpha State ===");

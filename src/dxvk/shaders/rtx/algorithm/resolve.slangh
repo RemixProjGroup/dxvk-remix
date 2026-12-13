@@ -464,6 +464,8 @@ void resolveVertex<T: IBasePayloadState>(
     }
 #endif
 
+    surfaceInteractionApplyHexTiling(surface, rayInteraction, surfaceInteraction);
+
 #if defined(RAY_TRACING_PRIMARY_RAY) && defined(OPAQUE_MATERIAL_USE_POM)
     // The SCCR shell march of displaced primary and PSR hits (sccr_shell_march.slangh). It re-frames the surface
     // interaction to the triangle the march ends in and marks it, so the material interaction below skips its own POM

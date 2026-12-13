@@ -41,6 +41,7 @@ The menu name comes first, then the option. Some names end in "(optional)" in th
 | Ignore Lights | `rtx.ignoreLights` | Game lights (by light hash) that are not ray traced. |
 | Particle Texture | `rtx.particleTextures` | Blended billboard particles. Rendered with cheaper, approximate lighting that usually looks better too. |
 | Hair Cards Texture | `rtx.hairCardTextures` | Alpha-tested hair cards: kept as cutouts with fine detail and no backface culling. |
+| Hide Texture Repetition | `rtx.hexTilingTextures` | Breaks a tiled texture into random patches so that its repetition does not show. For ground, rock and dirt, not for bricks, planks or tiles ([Hex tiling](../../documentation/HexTiling.md)). Remix Plus only. |
 | Beam Texture | `rtx.beamTextures` | Particles or emissive blends shaped like beams (a laser), which must not turn like a billboard in reflections. |
 | Add Light to Textures | `rtx.lightConverter` | Spawns an effect light at the draw's center. Use it for textures that are few on screen. |
 | Decal Texture | `rtx.decalTextures` | Decals: blended over the surface below, with a small offset against coplanar geometry. |
@@ -56,7 +57,7 @@ The menu name comes first, then the option. Some names end in "(optional)" in th
 | Particle Emitters | `rtx.particleEmitterTextures` | Objects that emit Remix particles with their own material. |
 | Smooth Normals | `rtx.smoothNormalsTextures` | Geometry that gets smooth normals computed on the GPU, for meshes without good normals. |
 
-These categories are the same as upstream RTX Remix's, so the categories of an upstream `rtx.conf` carry over.
+Apart from those marked as Remix Plus only, these categories are the same as upstream RTX Remix's, so the categories of an upstream `rtx.conf` carry over.
 
 ## Common mistakes
 
