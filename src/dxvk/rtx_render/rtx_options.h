@@ -1158,6 +1158,12 @@ namespace dxvk {
       friend class ImGUI;
 
       RTX_OPTION("rtx.subsurface", bool, enableThinOpaque, true, "Enable thin opaque material. The materials withthin opaque properties will fallback to normal opaque material.");
+      RTX_OPTION("rtx.subsurface", bool, matchThinOpaqueLighting, false,
+        "Lights very thin materials such as leaves and grass the same way in direct and in bounce light: half of the "
+        "diffuse light is reflected and the other half shines through. Without it, light sources are reflected at full "
+        "strength and barely shine through, while bounce light is already split in half. Turning it on makes leaves lit "
+        "from the front darker and leaves lit from behind much brighter. Only affects thin opaque materials with a "
+        "measurement distance of 0.05 or less that the energy-conserving BSDF does not shade.");
       RTX_OPTION("rtx.subsurface", bool, enableTextureMaps, true, "Enable texture maps such as thickness map or scattering albedo map. The corresponding subsurface properties will fallback to per-material constants if this is disabled.");
       RTX_OPTION("rtx.subsurface", float, surfaceThicknessScale, 1.0f, "Scalar of the subsurface thickness.");
       RTX_OPTION("rtx.subsurface", bool, enableDiffusionProfile, true, "Enable subsurface material. Solve subsurface rendering equation with (burley/SOTO) diffusion profile.");

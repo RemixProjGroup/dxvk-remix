@@ -54,8 +54,9 @@ struct OpaqueMaterialArgs {
   uint energyConservingBsdfMode = 0;
   // The energy-conserving BSDF's diffuse roughness as a fraction of the perceptual specular roughness.
   float energyConservingBsdfDiffuseRoughnessScale = 0.f;
+  // rtx.subsurface.matchThinOpaqueLighting (documentation/FoliageSystem.md, "Thin-walled transmission").
+  uint matchThinOpaqueLighting = 0;
   uint pad0 = 0;
-  uint pad1 = 0;
   // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr (documentation/EnergyConservingBsdf.md, "Split coat PSR").
   // Cleared on frames without the layers kernels, since only they write the split flag bits.
   uint enableSplitCoatPsr = 0;

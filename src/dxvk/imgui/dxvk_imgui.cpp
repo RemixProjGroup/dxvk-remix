@@ -5043,6 +5043,7 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Enable Thin Opaque", &RtxOptions::SubsurfaceScattering::enableThinOpaqueObject());
+      RemixGui::Checkbox("Match Direct and Bounce Light on Leaves", &RtxOptions::SubsurfaceScattering::matchThinOpaqueLightingObject());
       RemixGui::Checkbox("Enable Texture Maps", &RtxOptions::SubsurfaceScattering::enableTextureMapsObject());
 
       RemixGui::Checkbox("Enable Diffusion Profile SSS", &RtxOptions::SubsurfaceScattering::enableDiffusionProfileObject());

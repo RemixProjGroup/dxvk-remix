@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Add: leaves lit the same way by direct and by bounce light
+In legacy shading, very thin leaves and grass were lit in two ways that disagree. Light that reached them by bouncing was split: half reflected, half shining through. Light taken straight from lamps and the sun was reflected in full and hardly shone through at all. The new option makes light sources use the same split.
+- Options: `rtx.subsurface.matchThinOpaqueLighting`, off by default, which keeps the current look. On, leaves lit from the front get up to half as bright, and leaves lit from behind get much brighter.
+- Commits: this commit.
+- Docs: documentation/FoliageSystem.md.
+
 ### Fix: one-sided emissive surfaces no longer light what is behind them
 A surface with back face culling can only be seen from its front, and bounce rays find its light only there. The NEE cache sampled such emissive triangles from both sides, so a one-sided sign, screen or lamp shade without a back also lit the floor and walls behind it. It now lights its front side only, and the samples spent on its back go to other emissive triangles.
 - Options: none. Only with `rtx.neeCache.enable`. Surfaces without back face culling, particles and `rtx.enableCulling` off are unchanged.

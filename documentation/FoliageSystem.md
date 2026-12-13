@@ -34,7 +34,7 @@ Where the energy-conserving BSDF shades a thin-opaque material (`rtx.opaqueMater
 
 Legacy shading and distances above 0.05 keep the legacy models:
 
-- At or below 0.05 ("Lambert"): indirect rays halve the diffuse reflection and transmit (1 - F(n.v)) albedo / 2 through a cosine lobe, while light sampling evaluates the full reflection and the Hanrahan term below. The two disagree. `scripts/verify_thin_transmission.py` shows the numbers.
+- At or below 0.05 ("Lambert"): indirect rays halve the diffuse reflection and transmit (1 - F(n.v)) albedo / 2 through a cosine lobe, while light sampling evaluates the full reflection and the Hanrahan term below. The two disagree. `scripts/verify_thin_transmission.py` shows the numbers. `rtx.subsurface.matchThinOpaqueLighting` (off by default) makes light sampling evaluate what the indirect rays sample: half of the reflection, and (1 - F(n.v)) albedo / (2 pi) on the far side. Front-lit leaves get darker and back-lit leaves much brighter, so turn it on before tuning the light levels of a scene.
 - Above 0.05: Hanrahan's single-scattering transmission with the transmittance colour, the distance and the anisotropy. It transmits at most about 0.10 (isotropic) to 0.29 (anisotropy 0.8) of the single-scattering albedo and does not reduce the reflection. Its response to the transmittance colour is not monotonic.
 
 Limitations and Future consideration:
