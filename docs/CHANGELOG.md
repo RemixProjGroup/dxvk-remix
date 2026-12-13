@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: highlights of the first bounce have the right strength with lobe dithering
+The dithering that spreads diffuse and specular bounces over neighbouring pixels rounded the chance of each kind to steps of 1/16, but the light was balanced for the exact chance. Specular light of the first bounce came out up to 25 % too bright and diffuse light up to 8 % too dark, depending on the material, and the diffuse light of some materials with very strong reflections was missing. A small random part now fills the steps, so both are right on average.
+- Indirect highlights and reflections on some materials are a little darker, and diffuse bounce light is a little brighter.
+- Options: none. Only with `rtx.enableFirstBounceLobeProbabilityDithering` (on by default). The DLSS Ray Reconstruction preset and sparse rendering turn it off.
+- Commits: this commit.
+
 ### Fix: Russian roulette no longer keeps very dark paths too often
 Russian roulette ends most bounce paths that carry little light and makes the survivors brighter to balance that. Its random number had steps of 1/256, so paths with a smaller chance than that survived far more often than the balance assumed. They added a little too much light, mostly as rare bright dots on dark materials. The number now has full precision.
 - Options: none. Dark scenes can be very slightly darker and have fewer stray bright dots.

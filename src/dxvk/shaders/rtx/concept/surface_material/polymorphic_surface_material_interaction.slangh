@@ -164,10 +164,9 @@ void polymorphicSurfaceMaterialInteractionCalcSample(
   float lobeRandom = getNextSampleBlueNoise(randomState);
   if (isPrimaryIndirectSample && cb.enableFirstBounceLobeProbabilityDithering && polymorphicType == surfaceMaterialTypeOpaque)
   {
-    // Note: NRD team suggested to give lobe a 1/16 random tail, but this will cause some
-    // significant artifacts, such as muted some specular highlights. So we currently use
-    // bayer dither without random offset here.
-    lobeRandom = bayer4x4(randomState.pixelIdx, randomState.temporalIdx);
+    // The dither has 16 levels, and the blue noise fills the 1/16 between them. Without it a lobe would be picked
+    // as often as its probability rounded up or down to 1/16, while its throughput is divided by the exact value.
+    lobeRandom = bayer4x4(randomState.pixelIdx, randomState.temporalIdx) + lobeRandom * 0.0625f;
   }
 
   switch (uint(polymorphicType))
