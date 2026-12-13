@@ -253,6 +253,8 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `34e5d79c7b8` | 11-23 | Particle id buffer initial population | maybe | With `a0be2f7c3`. |
 | `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | taken in parts → `4eedfcd18e0` (OMM, geometry), `2b419dd6a03` (queue, present), `8ea58a3ab23` (upscalers), `bc64fc649bf` (RTX IO), `131ec3d329b` (D3D9, API input), `1b18e6edc4b` (bridge) | Upstream BLAS pinning and unchanged-path dynamic BLAS tracking not taken: covered by `rtx.ommHoldBoundMicromaps`, `rtx.mergedBlasNoRefitOfOmmBlas` and `rtx.trackDynamicBlasOnChange`. |
 | `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | take | First-person hands. Small. |
+| `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | take | 42 files across D3D9, bridge and DXVK. Split into parts. 2-3 days. |
+| `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | taken → `01b582b5850` | First-person hands. Taken; the view-model surface flag uses texture-flags bit 22 like upstream, so bits 19-21 stay free for upstream's `alphaBlendDissolve` field (`953eaf13608`) if it is ported later. |
 | `01327cae7df` | 11-20 | Particle picking IDs snapshotted with geometry | maybe | With `a0be2f7c3`. |
 | `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
 | `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |

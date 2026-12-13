@@ -125,6 +125,10 @@ On a frame where the scene had not changed, the point instancer batches of the l
 Subsurface rays (the diffusion-profile disk probes, transmission and single scattering rays) never commit a candidate hit, so they missed every alpha-tested triangle. An alpha-tested subsurface surface lost its subsurface light, while direct lighting still dropped its diffuse lobe for it, so it came out too dark. The rays now treat every hit as opaque. Ported from upstream `a85ca176f64`.
 - Options: none.
 - Commits: the commits of branch `port/20261210-sss-alpha-tested-hits`.
+### Fix: subsurface scattering on first-person view models
+Diffusion-profile subsurface scattering did not work on view-model geometry such as first-person hands. Its subsurface rays only looked for opaque world geometry, but view-model instances carry their own instance mask, so every ray missed. The rays now also look for the shaded surface's view-model or player-model mask. View models are also shrunk around the camera by the view-model perspective correction, so their subsurface radius and the probe ray length are now shrunk by the same mean scale. Ported from upstream `fbde127dd16`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-viewmodel-sss`.
 
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
