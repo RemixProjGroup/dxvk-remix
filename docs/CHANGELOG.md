@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: cylinder lights reach every surface that sees part of them
+The test that skips a light behind a surface looked at the middle of the tube and at a point one full length further along its axis, not at its two ends. A surface that could see only the other half of the tube got no light from it. The test now uses both ends, and the light's weight uses the nearest point of the tube.
+- Options: none. Only cylinder lights, when lights are picked with RTXDI or RIS. The light BVH already used the right ends.
+- Commits: this commit.
+
 ### Fix: the stronger of two overlapping decals wins in reflections and bounce light
 A bounce ray keeps one of the decals that overlap where it hits, picked at random by opacity. The pick was reversed, so the more transparent decal won: of two decals with opacity 0.9 and 0.1 the strong one was kept 10% of the time instead of 90%.
 - Options: none. Only where two or more decals overlap and none of them is nearly opaque. The camera's own view was not affected.
