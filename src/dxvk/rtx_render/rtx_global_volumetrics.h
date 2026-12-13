@@ -38,6 +38,10 @@ enum class FroxelConsumerCacheQuality : int {
   Full
 };
 
+  // Returns whether a fixed-function fog is thin enough to stand for a physical medium.
+  // Returns false for a fog denser than the threshold, such as a game's underwater fog.
+  bool shouldConvertToPhysicalFog(const FogState& fogState, float fogDensityThreshold);
+
   class RtxGlobalVolumetrics : public CommonDeviceObject, public RtxPass {
 
   public:

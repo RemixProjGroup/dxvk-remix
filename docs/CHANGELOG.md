@@ -40,6 +40,65 @@ With Ground Level: Auto the first measurement can take seconds, for example when
 Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
 - Options: none.
 - Commits: this commit.
+### Haze v3: a clear zone around the camera
+Haze Near Clear Zone fades the v3 fog and haze in from nothing at the camera to full density at a chosen distance, so the surroundings stay readable in thick fog. Fog Near Clear Zone only ever applied to the legacy haze and cloud layer 2; its description now says so.
+- Options: added `rtx.atmosphere.hazeNearFadeMeters` (default 0, off).
+- Commits: this commit (and the NUMOS submodule).
+- Docs: NUMOS `docs/DESIGN.md`, "Haze Near Clear Zone", [RtxOptions.md](../RtxOptions.md)
+
+### Fix: the gaps in rolling fog keep their shape as the camera moves
+The wisps' fine octaves were faded out by distance before the noise was cut into wisps and gaps, so the gaps' borders moved as one walked toward them. The shape is now the same from every distance and only softens and fades.
+- Options: none.
+- Commits: this commit (NUMOS submodule).
+- Docs: NUMOS `docs/DESIGN.md`, "Rolling fog"
+
+### Fix: fog dims the sun on surfaces
+The sun's and moon's direct light on surfaces took the clouds' shadow but not the haze v3 fog's, so a wet road glittered in the sun through fog the sun could not be seen through. It is now multiplied by the fog's transmittance toward the light; the light the fog scatters already reached surfaces through the sky rays.
+- Options: none; only with `rtx.atmosphere.hazeMode` 1 or 2.
+- Commits: this commit (and the NUMOS submodule).
+
+### Fix: rolling fog no longer turns to noise while the camera moves
+A haze v3 froxel is about four times deeper than it is wide, but its rolling fog was one sample at its middle, so walking made each slice catch or miss the small wisps by chance. The fog is now averaged over the slice's depth (up to 6 samples) and band-limited to what those samples resolve.
+- Options: none.
+- Commits: this commit (NUMOS submodule).
+- Docs: NUMOS `docs/DESIGN.md`, "Rolling fog"
+
+### Fix: no red, green and blue flicker on walls in rolling fog
+Where a gap in the rolling fog cleared, the haze v3 lookup divided by an optical depth that was only rounding, in one color channel before the others, and drew one-frame single-color blobs up to several times the fog's brightness. The ratio is now bounded and all channels fall back together.
+- Options: none.
+- Commits: this commit (NUMOS submodule).
+- Docs: NUMOS `docs/aerial-perspective-v2.md`, "Near-half rule"
+
+### Haze v3: trees, cliffs and roofs shadow the sun in the haze
+Under the v3 haze (`rtx.atmosphere.hazeMode` 1 or 2) the near-field haze was lit by the sun as if nothing in the scene blocked it. The sun shadow volume in v3's plan was never written, and v3 turns off Remix's volumetrics, which had the scene's shadows. So a low sun behind trees, palms or a cliff lit the air in front of them like open air: a flat orange sun glow lay over shadowed foliage and tree trunks, and there were no light shafts, where Legacy shows them. With Scene Shadows (`rtx.atmosphere.aerialPerspectiveSceneShadow`, already on by default, "Sun Shafts" in the user menu) v3 now traces the sun's visibility per froxel with Legacy's froxel lighting pass, sun only, and the v3 lit medium multiplies the sun's light (the beam and the light the fog diffuses from it) by it. Sky light and lamp glow are unchanged. Open, sunlit air is unchanged, and with Scene Shadows off v3 is unchanged. Legacy is unchanged.
+- Options: none added. `rtx.atmosphere.aerialPerspectiveSceneShadow` now also applies to the v3 haze (sun only); turn it off to get the old unshadowed v3 look.
+- Cost: v3 with Scene Shadows now runs Legacy's AP tile depth and froxel lighting passes (one sun ray per froxel per frame, no sky or lamp rays), about what Legacy's Sun Shafts already cost. The `composite_sky_provider` shader is unchanged; the NUMOS lit medium pass adds one texture read.
+- Commits: NUMOS bump to the fix commit on numos-sky `main`, and this branch's commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` (Haze v3 paragraph), [RtxOptions.md](../RtxOptions.md)
+
+### Haze v3: no sun glow over far hills and mountains
+The fix above shadowed the sun in the haze out to the near field's range (`rtx.atmosphere.aerialPerspectiveFroxelRangeMeters`, 1 km by default). Past it, a low sun behind a hill or mountain more than a kilometer away still lit the haze in front of its shaded face as open air, and v3's strong forward scattering drew that as a bright glow over the mountain. Legacy is also unshadowed there (Shadow Beyond Froxel Range is off by default), but it caps that forward scattering, which hides the glow. With Scene Shadows on, v3 now also traces the sun's visibility past the near field: a few sun rays per screen tile, out to 32 times the range, in front of the tile's farthest surface. The composite takes the sun's light out of the distant haze and air in front of a surface wherever the scene hides the sun. Sky, clouds and open sunlit views are unchanged, bit for bit.
+- Options: none added. `rtx.atmosphere.aerialPerspectiveSceneShadow` covers it; off gives the old look.
+- Cost: one new NUMOS pass, `haze_v3_far_sun`: one thread per froxel column, up to 16 sun rays each (none for a column whose surfaces lie within the range). The composite reads up to nine more texels per pixel past the range.
+- Commits: NUMOS bump to the far-sun commit on numos-sky `main`, and this branch's commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` (Haze v3 paragraph), [RtxOptions.md](../RtxOptions.md)
+
+### Haze v3: walls and furniture shadow the lamps in the haze
+Under the v3 haze (`rtx.atmosphere.hazeMode` 1 or 2) lamps, fires and other local lights lit the haze as if nothing in the scene blocked them: a lamp behind a wall lit the haze on the other side, and light through a doorway cast no shaft, where Legacy shows the shadow. With Local Light Shadows (`rtx.atmosphere.aerialPerspectiveLocalLightShadows`, already on by default) v3 now traces the lamps' visibility per froxel with Legacy's froxel lighting pass (one shadow ray per froxel toward a lamp of its cluster, as Legacy does) and multiplies both the haze's lamp light and the glow around each lamp by it. The sun path from the two fixes above is unchanged. Without lamps in view, with the option off, or without ray-traced scene geometry, v3 is unchanged. Legacy is unchanged.
+- Options: none added. `rtx.atmosphere.aerialPerspectiveLocalLightShadows` now also applies to the v3 haze; turn it off to get the old unshadowed lamps.
+- Cost: while lamps are in view, Legacy's froxel lighting pass also picks a lamp and traces one shadow ray per froxel the lamps reach (and runs with Scene Shadows off too), and Legacy's lamp visibility filter runs. Offline on an RTX 5080 (64x32x96 froxels, one lamp per cluster): v3 lit medium +0.0006 ms, the lamp pick in the lighting pass +0.002 ms; the shadow ray itself was not measured offline, about the cost of the sun ray Sun Shafts already traces. The glow reads one more texel per lamp per pixel.
+- Compile time (RTX 5080, cold, median of 5): `composite_sky_provider` 18.92 -> 18.95 s, `composite_sky_provider_haze_check` 32.31 -> 30.86 s, `haze_v3_lit_medium` 0.34 -> 0.35 s, all NUMOS passes 25.41 -> 24.59 s.
+- Commits: NUMOS bump to the local-shadows commit on numos-sky `main`, and this branch's commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` (Haze v3 paragraph), [RtxOptions.md](../RtxOptions.md), [Sky and weather](../wiki/players/sky-and-weather.md)
+
+### Haze v3: daylight indoors as measured, no fog through thin walls, the game's fog in the haze
+The v3 haze (`rtx.atmosphere.hazeMode` 1 or 2) lit the air of rooms, caves and street canyons with the whole open sky, blurred the sky and lamp shadowing across walls (fog showing through thin geometry between a lit and an unlit space), and took the sun and sky out of every interior cell even though games show the sky through interior windows. With Sun Shafts (`rtx.atmosphere.aerialPerspectiveSceneShadow`) v3 now traces how much sky each froxel sees and lights its fog by it, the froxel shadow filter skips neighbours behind a nearer surface, and `__sky.interior` only switches to the indoor fog: sun and sky still come in through windows and doors as measured. The new optional game value `__sky.sealed` takes them out for a space the plugin knows is closed; with Sun Shafts off or no scene to trace, interiors keep the old answer. PSR reflections light their fog with the sun and sky visibility at the reflecting surface. `rtx.numos.gameFogInHaze` adds the game's fixed-function fog to the v3 haze (the denser of the haze's fog and the game's), which v3 otherwise drops along with Remix's volumetrics and depth fog.
+- Options: added `rtx.numos.gameFogInHaze` (default off), added `rtx.atmosphere.aerialPerspectiveEdgeAwareFilter` (NUMOS, default on: it fixes a leak and costs nothing measurable). Preset-independent. `rtx.atmosphere.aerialPerspectiveSceneShadow` now also measures the sky under v3.
+- Cost (estimates where marked): the sky ray on alternate frames next to the sun ray, about +0.5 ray per froxel per frame plus 4 for each fresh froxel (estimate, not measured offline: the harness has no ray tracing). Offline on an RTX 5080 (64x32x96 froxels): v3 lit medium 0.0407 -> 0.0418 ms, froxel filter 0.022 ms.
+- Compile time (RTX 5080, cold, median of 5, against the lamp-shadow commit): `composite_sky_provider` 15.13 -> 12.82 s, `composite_sky_provider_haze_check` 26.36 -> 27.22 s, `haze_v3_lit_medium` 0.34 -> 0.35 s, all NUMOS passes 16.93 -> 17.00 s. No budget breach. The NUMOS header change also rebuilds the sky-provider path tracing pipelines by a few instructions each; measured on the int build only: the `integrate_direct` ray-query variants, already 32-38 s at base, change by -1.0 to +5.2 s (+14 % at most).
+- Offline checks: sky visibility 1 and the sky trace off are bit-identical to the base lit medium; sky visibility 0 removes the sky term exactly; the thin-wall filter case keeps the dark room at 0 behind the wall (the old filter leaked 11 % into it).
+- Commits: NUMOS bump to numos-sky `main`, and this branch's commits.
+- Docs: NUMOS `docs/aerial-perspective-v2.md`, [RemixSkyAPI.md](RemixSkyAPI.md) "Interiors", [RtxOptions.md](../RtxOptions.md), [Sky and weather](../wiki/players/sky-and-weather.md)
 
 ### Fix: the sky tables are no longer rebuilt every frame
 NUMOS keeps its transmittance, multiple scattering and sky view tables while a copy of the sky settings stays the same. The rolling fog's wind offset (Haze v3) was part of that copy and moves every frame, also with rolling fog off, so all three tables were rebuilt every frame and the interleaved cloud dome update was reset each time. The haze settings, which those tables do not read, are now left out of the comparison.

@@ -135,6 +135,10 @@ exe = executable('test_decal_rank',  files('test_decal_rank.cpp'), win_subsystem
 test('test_decal_rank', exe, env: test_env)
 tests += exe
 
+exe = executable('test_numos_game_fog',  files('test_numos_game_fog.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_numos_game_fog', exe, env: test_env)
+tests += exe
+
 exe = executable('test_upscaler_fallback',  files('test_upscaler_fallback.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_upscaler_fallback', exe, env: test_env)
 tests += exe
