@@ -1463,7 +1463,7 @@ void integrateIndirectPath(
   pathState.solidAnglePdf = asfloat(neeCacheThreadTask.x);
 #if !SHARC_UPDATE
   // Integrate NEE's sample never reaches a cache cell, so an update path has to bring all of the emission itself.
-  pathState.neeCacheSampled = neeCacheThreadTask.y != 0;
+  pathState.neeCacheSampled = (neeCacheThreadTask.y & 1u) != 0;
 #endif
   pathState.coneSpreadAngle = calculateSpreadAngleFromSolidAnglePdf(pathState.coneSpreadAngle, firstSampledSolidAnglePdf);
   // Enable nee cache for PSR reflection, which cannot be handled by ReSTIR GI.
@@ -1483,7 +1483,10 @@ void integrateIndirectPath(
   
   initNrc(pathState, gbufferPixelCoordinate, isNrcUpdate, geometryFlags, firstSampledSolidAnglePdf);
 
-  initReSTIRGI(pathState, geometryFlags, firstHitPerceptualRoughness, firstSampledLobePdf, firstSampledSolidAnglePdf);
+  // ReSTIR GI takes the radiance divided by the PDF of the whole sample, which includes the first bounce's Russian roulette.
+  const float firstContinueProbability = uint16BitsToF32(uint16_t(neeCacheThreadTask.y >> 16));
+  initReSTIRGI(pathState, geometryFlags, firstHitPerceptualRoughness, firstSampledLobePdf,
+    firstSampledSolidAnglePdf * firstContinueProbability);
 
   // Note: Initialize the continue path flag based on if an indirect ray should actually be cast, e.g. if the PDF
   // and throughput are non-zero (as these being 0 indicates often that the sampled ray direction is invalid and should

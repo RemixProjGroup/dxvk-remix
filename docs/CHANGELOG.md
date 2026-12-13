@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: sharp reflections and emissive light with Russian roulette on the first bounce
+With `rtx.pathMinBounces` at 0, the chance that Russian roulette gives a first bounce was mixed into its solid angle PDF. Mirror reflections then read blurry textures, because the ray no longer counted as a mirror ray, and up to 13 % of the light from emissive surfaces was missing. The chance is now kept apart from the PDF, and only ReSTIR GI, which needs the product, combines them.
+- Options: none. The Medium and Low graphics presets set `rtx.pathMinBounces` to 0. Nothing changes with the default of 1, which the High and Ultra presets use.
+- Commits: this commit.
+
 ### Fix: no flash of light after an emissive mesh is rebuilt
 When an emissive mesh is rebuilt, the NEE cache lights surfaces from the samples it saved before, for up to `rtx.neeCache.reshuffleMaxAge` frames. Bounce rays that hit the same mesh did not know about those samples and added all of its light as well, so it counted up to twice until the cache had caught up. Such hits now find the saved sample nearest to them and share the light with it.
 - A new emissive surface that appears right beside a known one can light its surroundings too little for those frames.

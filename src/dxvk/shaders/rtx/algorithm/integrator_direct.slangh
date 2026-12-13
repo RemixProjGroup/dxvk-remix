@@ -459,8 +459,10 @@ bool sampleDedicatedSunPrimary(
 void calculateRussianRouletteOnFirstBounce(
   inout RNG randomState,
   inout vec3 throughput,
-  inout float firstSampledSolidAnglePdf)
+  out float continueProbability)
 {
+  continueProbability = 1.0f;
+
   if (!(cb.enableRussianRoulette && cb.pathMinBounces == 0) ||
     // Unbiased NRC training paths don't use RR, but for sake of simplicity
     // and not having to specialize direct pass we disable RR for all NRC training and query paths.
@@ -476,7 +478,7 @@ void calculateRussianRouletteOnFirstBounce(
   // paths which contribute little to the final image to be shorter while paths which are more important
   // are allowed to be longer.
 
-  const float continueProbability =
+  continueProbability =
     clamp(calcBt709Luminance(throughput), 
           cb.russianRoulette1stBounceMinContinueProbability,
           cb.russianRoulette1stBounceMaxContinueProbability);
@@ -497,10 +499,6 @@ void calculateRussianRouletteOnFirstBounce(
     // in denoising when the continue probability is very low, but this math has been validated to be
     // correct as far as I can tell.
     throughput *= 1.0f / continueProbability;
-
-    // Multiply RR probability into the first sampled solid angle pdf as well so that RR probability carries
-    // over into calculateReSTIRGIRadianceFactor() in indirect pass
-    firstSampledSolidAnglePdf *= continueProbability;
   }
 }
 
@@ -521,7 +519,8 @@ void sampleIndirectRayForFirstBounce(
   out uint8_t firstRayPathSampledLobe,
   out float firstSampledLobePdf,
   out float firstSampledSolidAnglePdf,
-  out bool firstSampledLobeIsSpecular)
+  out bool firstSampledLobeIsSpecular,
+  out float continueProbability)
 {
   // Construct RNG as it is not carried in the path state
   RNG randomState = createRNG(pixelCoordinate, cb.frameIdx, PathState::calculateRNGOffsetOnFirstBounce(kRNGOffsetSampleFirstBounceDirection));
@@ -572,7 +571,7 @@ void sampleIndirectRayForFirstBounce(
   }
 
   // Apply Russian Roulette prior to checking this ray path being valid to integrate
-  calculateRussianRouletteOnFirstBounce(randomState, throughput, firstSampledSolidAnglePdf);
+  calculateRussianRouletteOnFirstBounce(randomState, throughput, continueProbability);
 }
 
 void sampleAndStoreIndirectRayPathSample(
@@ -595,6 +594,7 @@ void sampleAndStoreIndirectRayPathSample(
   float firstSampledSolidAnglePdf;
   float firstSampledLobePdf;
   bool firstSampledLobeIsSpecular;
+  float continueProbability;
 
   // Sample an indirect ray
   sampleIndirectRayForFirstBounce(pixelCoordinate, primaryRay, integrationSurfacePdf,
@@ -603,7 +603,8 @@ void sampleAndStoreIndirectRayPathSample(
                                   primaryPolymorphicSurfaceMaterialInteraction,
                                   mediumMaterialIndex, insideMedium, 
                                   mediumChanged, sampledRay, throughput, perceptualRoughness, 
-                                  firstRayPathSampledLobe, firstSampledLobePdf, firstSampledSolidAnglePdf, firstSampledLobeIsSpecular);
+                                  firstRayPathSampledLobe, firstSampledLobePdf, firstSampledSolidAnglePdf, firstSampledLobeIsSpecular,
+                                  continueProbability);
 
   // Serialize out the Medium Material Index if it changed
   if (mediumChanged)
@@ -641,7 +642,11 @@ void sampleAndStoreIndirectRayPathSample(
     polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&
     firstRayPathSampledLobe != opaqueLobeTypeOpacityTransmission;
 
-  NeeCacheThreadTask[pixelCoordinate] = uvec2(asuint(totalPdf), neeCacheSampled ? 1u : 0u);
+  // The probability of the first bounce's Russian roulette goes to the indirect pass on its own in the upper half.
+  // It is not part of any solid angle PDF, because those also set the ray cone and the MIS weights.
+  NeeCacheThreadTask[pixelCoordinate] = uvec2(
+    asuint(totalPdf),
+    (uint(float16BitsToUint16(float16_t(continueProbability))) << 16) | (neeCacheSampled ? 1u : 0u));
 
   // Store the Geometry Flags with the new path information if it changed
   if (insideMedium != geometryFlags.insideMedium || firstSampledLobeIsSpecular != geometryFlags.firstSampledLobeIsSpecular)
