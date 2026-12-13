@@ -16,7 +16,8 @@ Nothing changes on surfaces whose texture is not tagged.
 | :-- | :-- | :-- |
 | `rtx.hexTiling.enable` | on | Switches the effect for every tagged surface at once, to compare. It is on because the tag is what opts a texture in. |
 | `rtx.hexTiling.cellSize` | 0.5 | The size of a patch, in repeats of the texture. Smaller hides more, larger keeps big shapes whole. |
-| `rtx.hexTiling.blendSharpness` | 7 | How narrow the borders between patches are. Low values look washed out, high values can show as lines. |
+| `rtx.hexTiling.blendSharpness` | 16 | How narrow the borders between patches are. Low values look washed out, high values can show as lines. |
+| `rtx.hexTiling.heightInfluence` | 32 | How strongly the height map decides which patch shows at a border. Stones and twigs then mostly stay whole instead of half see-through. 0 ignores the height map, and materials without one are not affected. |
 | `rtx.hexTiling.enableRotation` | off | Also turns every patch by a random angle. Only for textures without a direction. |
 | `rtx.hexTiling.blendPrimarySurfaces` | on | Mixes the patches smoothly on directly visible surfaces and in mirrors instead of picking one at random. |
 
@@ -47,6 +48,8 @@ repeated.
 - The patches follow the texture coordinates. Where two meshes meet and their coordinates do not continue into each other,
   or jump by whole repeats, the patches do not line up and the border can show as a line.
 - A seam zone mixes two or three unrelated parts of the texture, so contrast is a little lower there.
+- Large shapes of the same height, such as dense cobbles, can still merge at a border. The height map also favours raised
+  parts, so a texture with dark gaps between bright stones can get a few percent brighter.
 - With displacement, the patches are mixed with the parallax of one patch, picked at random. Strong relief can look
   slightly doubled or grainy in the borders.
 - Displaced silhouettes (`rtx.displacement.shell.enable`) are off for tagged surfaces. They keep the other SCCR features.
@@ -71,6 +74,13 @@ Reconstruction takes them as the truth about the surface, and the composite mult
 of this frame. With `blendPrimarySurfaces` the G-buffer passes therefore read the other cells too and mix them. Cells with a
 weight below 1/256 are skipped, so the larger part of a surface still takes one read. Light bounces always take one read,
 since their noise is averaged with the rest of the path's.
+
+**Height at the borders.** On primary surfaces whose material has a height map, the three cells' heights are read first
+and each weight is multiplied by `exp(heightInfluence * (height - highest))`. The border then follows the relief instead of
+a straight line. The parallax pick uses the same weights, so the relief mostly comes from the patch that is seen.
+It costs one read of the height map per cell. Light bounces keep the plain weights. Brightness or
+colour are not used in place of a missing height map: on leaves and cracked mud that gave specks and torn edges, and
+it made the borders up to 10% brighter.
 
 **Random numbers.** The pick is a hash of the frame, the hit's barycentrics, its primitive and its surface. It takes nothing
 from the path's random sequences, so other effects see the same numbers with and without it, and code that evaluates

@@ -46,15 +46,11 @@ HexTilingGrid surfaceHexTilingGrid(vec2 textureCoordinates)
 // Call it once per hit, before the material is evaluated, and only where the hit's opacity is not in question: the
 // opacity-only paths read the unmoved coordinates. The random number is a hash of the hit and the frame. It takes
 // nothing from the path's random sequences, and evaluating the same hit twice in a frame picks the same cell.
-void surfaceInteractionApplyHexTiling(Surface surface, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
+//
+// grid is the grid at the unmoved coordinates (surfaceHexTilingGrid). Its weights may have been changed.
+void surfaceInteractionMoveToHexCell(HexTilingGrid grid, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
 {
-  if (!surfaceUsesHexTiling(surface))
-  {
-    return;
-  }
-
   const float cellsPerUnit = cb.opaqueMaterialArgs.hexTilingCellsPerUnit;
-  const HexTilingGrid grid = surfaceHexTilingGrid(surfaceInteraction.textureCoordinates);
 
   uint hash = hexTilingHashCombine(hexTilingHash(cb.frameIdx), rayInteraction.barycentricCoordinates);
   hash = hexTilingHashCombine(hash, rayInteraction.primitiveIndex);
@@ -70,6 +66,7 @@ void surfaceInteractionApplyHexTiling(Surface surface, RayInteraction rayInterac
   {
     surfaceInteraction.hexTilingBaseCoordinates = surfaceInteraction.textureCoordinates;
     surfaceInteraction.hexTilingCorner = corner + 1;
+    surfaceInteraction.hexTilingWeights = vec3(grid.weights[0], grid.weights[1], grid.weights[2]);
   }
 #endif
 
@@ -97,5 +94,14 @@ void surfaceInteractionApplyHexTiling(Surface surface, RayInteraction rayInterac
     const vec2 row1 = hexTilingRotate(transform, vec2(column0.y, column1.y));
     surfaceInteraction.pomBaseQuadric = vec3(row0.x, row0.y, row1.y);
     surfaceInteraction.pomBaseLinear.yz = hexTilingRotate(transform, surfaceInteraction.pomBaseLinear.yz);
+  }
+}
+
+// Moves a hit of a hex-tiled surface to one cell. Light bounces and light samples use this one, which reads no texture.
+void surfaceInteractionApplyHexTiling(Surface surface, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
+{
+  if (surfaceUsesHexTiling(surface))
+  {
+    surfaceInteractionMoveToHexCell(surfaceHexTilingGrid(surfaceInteraction.textureCoordinates), rayInteraction, surfaceInteraction);
   }
 }

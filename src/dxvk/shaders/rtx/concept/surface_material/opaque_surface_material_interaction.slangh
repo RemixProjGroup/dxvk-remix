@@ -1693,6 +1693,48 @@ vec3 opaqueSurfaceMaterialDecodeNormal(OpaqueSurfaceMaterial opaqueSurfaceMateri
 }
 
 #ifdef RAY_TRACING_PRIMARY_RAY
+// surfaceInteractionApplyHexTiling for directly visible surfaces and mirrors. Where the material has a height map, the
+// cell that is higher at the hit gets more of the weight, which costs one read of the height map per cell. The heights
+// are those of the undisplaced surface. Far away the mip chain flattens them, and the borders turn soft again.
+void opaqueSurfaceMaterialApplyHexTiling(
+  OpaqueSurfaceMaterial opaqueSurfaceMaterial, Surface surface, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
+{
+  if (!surfaceUsesHexTiling(surface))
+  {
+    return;
+  }
+
+  HexTilingGrid grid = surfaceHexTilingGrid(surfaceInteraction.textureCoordinates);
+  const float influence =
+    float(cb.opaqueMaterialArgs.hexTilingSettings >> HEX_TILING_SETTINGS_HEIGHT_SHIFT) / HEX_TILING_SETTINGS_HEIGHT_SCALE;
+
+  if (influence > 0.0f && opaqueSurfaceMaterial.heightTextureIndex != BINDING_INDEX_INVALID)
+  {
+    const bool rotate = (cb.opaqueMaterialArgs.hexTilingSettings & HEX_TILING_SETTINGS_ROTATION) != 0;
+    vec3 heights = vec3(0.0f);
+
+    [loop]
+    for (uint corner = 0; corner < 3; corner++)
+    {
+      const HexTilingCell cell = hexTilingCorner(grid, corner);
+      const HexTilingTransform transform = hexTilingCellTransform(cell, rotate);
+      SurfaceInteraction cellInteraction = surfaceInteraction;
+      cellInteraction.textureCoordinates = hexTilingTextureCoordinates(
+        cell, transform, surfaceInteraction.textureCoordinates, cb.opaqueMaterialArgs.hexTilingCellsPerUnit);
+      cellInteraction.textureGradientX = hexTilingRotate(transform, surfaceInteraction.textureGradientX);
+      cellInteraction.textureGradientY = hexTilingRotate(transform, surfaceInteraction.textureGradientY);
+
+      vec4 texel = vec4(0.0f);
+      surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel);
+      heights[corner] = texel.x;
+    }
+
+    grid = hexTilingApplyHeights(grid, heights, influence);
+  }
+
+  surfaceInteractionMoveToHexCell(grid, rayInteraction, surfaceInteraction);
+}
+
 // Cells below this weight are not read. Their weight goes to the picked cell.
 static const float kHexTilingMinimumBlendWeight = 1.0f / 256.0f;
 
@@ -1728,7 +1770,7 @@ HexTilingBlend opaqueSurfaceMaterialReadHexTilingBlend(
   for (uint i = 1; i < 3; i++)
   {
     const uint corner = (pickedCorner + i) % 3;
-    const float weight = grid.weights[corner];
+    const float weight = surfaceInteraction.hexTilingWeights[corner];
 
     if (weight < kHexTilingMinimumBlendWeight)
     {

@@ -181,9 +181,13 @@ struct HexTilingOptions {
              "The size of the patches a texture is broken into, in repeats of the texture, 0.1 to 10. Smaller patches hide the "
              "repetition better but cut through large shapes in the texture. Larger ones keep big shapes whole and "
              "repeat more visibly.");
-  RTX_OPTION("rtx.hexTiling", float, blendSharpness, 7.0f,
+  RTX_OPTION("rtx.hexTiling", float, blendSharpness, 16.0f,
              "How quickly one patch fades into the next, 1 to 64. Low values give wide, soft borders where the texture looks "
              "washed out, high values give narrow borders that can show as lines.");
+  RTX_OPTION("rtx.hexTiling", float, heightInfluence, 32.0f,
+             "How strongly the height map decides which patch shows at a border, 0 to 63. The higher one wins, so stones and "
+             "twigs at a border mostly stay whole instead of looking half see-through. 0 ignores the height map. It has "
+             "no effect on materials without one.");
   RTX_OPTION("rtx.hexTiling", bool, enableRotation, false,
              "Also turns every patch by a random angle, which hides the repetition best. Use it only when the textures have "
              "no direction, such as gravel or dirt. Wood grain, ripples and painted-in shadows would point every way.");
@@ -198,6 +202,7 @@ public:
     args.hexTilingCellsPerUnit = enable() ? 1.0f / std::clamp(cellSize(), 0.1f, 10.0f) : 0.0f;
     args.hexTilingSettings =
       static_cast<uint32_t>(std::clamp(blendSharpness(), 1.0f, 64.0f) * HEX_TILING_SETTINGS_SHARPNESS_SCALE) |
+      (static_cast<uint32_t>(std::clamp(heightInfluence(), 0.0f, 63.0f) * HEX_TILING_SETTINGS_HEIGHT_SCALE) << HEX_TILING_SETTINGS_HEIGHT_SHIFT) |
       (enableRotation() ? HEX_TILING_SETTINGS_ROTATION : 0u) |
       (blendPrimarySurfaces() ? HEX_TILING_SETTINGS_BLEND_PRIMARY : 0u);
   }

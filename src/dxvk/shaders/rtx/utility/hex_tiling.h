@@ -37,12 +37,14 @@
 #define HEX_TILING_INLINE inline
 #define HEX_TILING_FLOOR std::floor
 #define HEX_TILING_POW std::pow
+#define HEX_TILING_EXP std::exp
 #define HEX_TILING_COS std::cos
 #define HEX_TILING_SIN std::sin
 #else
 #define HEX_TILING_INLINE
 #define HEX_TILING_FLOOR floor
 #define HEX_TILING_POW pow
+#define HEX_TILING_EXP exp
 #define HEX_TILING_COS cos
 #define HEX_TILING_SIN sin
 #endif
@@ -52,6 +54,8 @@
 #define HEX_TILING_SETTINGS_SHARPNESS_SCALE 256.0f
 #define HEX_TILING_SETTINGS_ROTATION (1u << 16)
 #define HEX_TILING_SETTINGS_BLEND_PRIMARY (1u << 17)
+#define HEX_TILING_SETTINGS_HEIGHT_SHIFT 24
+#define HEX_TILING_SETTINGS_HEIGHT_SCALE 4.0f
 
 #define HEX_TILING_SQRT3_OVER_2 0.8660254037844386f
 
@@ -121,6 +125,27 @@ HEX_TILING_INLINE HexTilingCell hexTilingCorner(HexTilingGrid grid, uint corner)
   cell.x = grid.base.x + (corner == 1u || (corner == 0u && grid.isUpper) ? 1 : 0);
   cell.y = grid.base.y + (corner == 2u || (corner == 0u && grid.isUpper) ? 1 : 0);
   return cell;
+}
+
+// Lets the cell whose surface is higher at the point win, so a stone at a border is shown whole or not at all instead of
+// half see-through. heights are the cells' height map values, 0 to 1, and influence how strongly they count (0 to 64, 0
+// changes nothing). The factors stay above 0 and a weight of 0 stays 0, so cells still fade out before they stop
+// covering the point.
+HEX_TILING_INLINE HexTilingGrid hexTilingApplyHeights(HexTilingGrid grid, vec3 heights, float influence)
+{
+  const float highest01 = heights.x > heights.y ? heights.x : heights.y;
+  const float highest = highest01 > heights.z ? highest01 : heights.z;
+
+  HexTilingGrid result = grid;
+  result.weights[0] = grid.weights[0] * HEX_TILING_EXP(influence * (heights.x - highest));
+  result.weights[1] = grid.weights[1] * HEX_TILING_EXP(influence * (heights.y - highest));
+  result.weights[2] = grid.weights[2] * HEX_TILING_EXP(influence * (heights.z - highest));
+  const float scale = 1.0f / (result.weights[0] + result.weights[1] + result.weights[2]);
+  result.weights[0] *= scale;
+  result.weights[1] *= scale;
+  result.weights[2] *= scale;
+
+  return result;
 }
 
 // Picks a corner with its weight as the probability. random is in [0, 1).

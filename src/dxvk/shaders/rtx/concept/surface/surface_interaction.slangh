@@ -445,6 +445,7 @@ SurfaceInteraction surfaceInteractionCreate<let GenerateTangents : bool>(
 #ifdef RAY_TRACING_PRIMARY_RAY
   surfaceInteraction.hexTilingBaseCoordinates = vec2(0.0f);
   surfaceInteraction.hexTilingCorner = 0;
+  surfaceInteraction.hexTilingWeights = vec3(0.0f);
 #endif
 
   // Calculate vertex position in world space

@@ -985,6 +985,7 @@ namespace dxvk {
                                "Good for ground, rock and dirt. Bricks, planks and tiles would look broken.");
             RemixGui::DragFloat("Patch Size (texture repeats)", &HexTilingOptions::cellSizeObject(), 0.01f, 0.1f, 10.0f, "%.2f", sliderFlags);
             RemixGui::DragFloat("Patch Border Sharpness", &HexTilingOptions::blendSharpnessObject(), 0.1f, 1.0f, 64.0f, "%.1f", sliderFlags);
+            RemixGui::DragFloat("Height Map Decides Borders", &HexTilingOptions::heightInfluenceObject(), 0.1f, 0.0f, 63.0f, "%.1f", sliderFlags);
             RemixGui::Checkbox("Turn Patches Randomly", &HexTilingOptions::enableRotationObject());
             RemixGui::Checkbox("Smooth Patch Borders (less noise)", &HexTilingOptions::blendPrimarySurfacesObject());
             ImGui::Unindent();

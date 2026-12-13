@@ -597,6 +597,8 @@ struct SurfaceInteraction : MinimalSurfaceInteraction
   // the texture coordinates before the move, and the grid corner of the picked cell plus one. 0 reads one cell.
   vec2 hexTilingBaseCoordinates = 0..xx;
   uint hexTilingCorner = 0;
+  // The weights of the grid's three corners, with the height map's say in them.
+  vec3 hexTilingWeights = 0..xxx;
 #endif
 };
 

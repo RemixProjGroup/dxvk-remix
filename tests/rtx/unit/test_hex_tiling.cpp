@@ -34,7 +34,8 @@ namespace dxvk {
 
   namespace {
     constexpr float kCellsPerUnit = 2.f;
-    constexpr float kSharpness = 7.f;
+    constexpr float kSharpness = 16.f;
+    constexpr float kHeightInfluence = 32.f;
 
     void require(bool condition, const char* message) {
       if (!condition) {
@@ -111,6 +112,47 @@ namespace dxvk {
       }
     }
 
+    HexTilingGrid heightGrid(const vec2& uv, float influence) {
+      const HexTilingGrid grid = hexTilingCreateGrid(uv, kCellsPerUnit, kSharpness);
+      return hexTilingApplyHeights(grid, vec3(texture(cellCoordinates(grid, 0, uv, false)), texture(cellCoordinates(grid, 1, uv, false)),
+                                              texture(cellCoordinates(grid, 2, uv, false))), influence);
+    }
+
+    // The height map moves weight to the higher cell and leaves no jump at the borders of triangles and cells.
+    void testHeights() {
+      const HexTilingGrid plain = hexTilingCreateGrid(vec2(0.31f, 0.17f), kCellsPerUnit, 1.f);
+      const HexTilingGrid same = hexTilingApplyHeights(plain, vec3(0.4f, 0.4f, 0.4f), kHeightInfluence);
+      const HexTilingGrid raised = hexTilingApplyHeights(plain, vec3(0.4f, 0.6f, 0.4f), kHeightInfluence);
+      for (uint corner = 0; corner < 3; ++corner) {
+        require(std::abs(same.weights[corner] - plain.weights[corner]) < 1e-6f, "Equal heights change nothing.");
+      }
+      require(raised.weights[1] > 0.9f && plain.weights[1] < 0.9f, "The higher cell wins.");
+
+      std::mt19937 generator(4);
+      std::uniform_real_distribution<float> coordinate(-64.f, 64.f);
+      std::uniform_real_distribution<float> height(0.f, 1.f);
+      for (int i = 0; i < 100000; ++i) {
+        const HexTilingGrid grid = hexTilingApplyHeights(
+          hexTilingCreateGrid(vec2(coordinate(generator), coordinate(generator)), kCellsPerUnit, 64.f),
+          vec3(height(generator), height(generator), height(generator)), 63.f);
+        require(std::abs(grid.weights[0] + grid.weights[1] + grid.weights[2] - 1.f) < 1e-5f,
+                "The weights sum to 1 at the highest sharpness and influence.");
+      }
+
+      constexpr float kStep = 1e-5f;
+      float previous = 0.f;
+      for (int i = 0; i < 400000; ++i) {
+        const vec2 uv(-1.3f + 0.6f * kStep * float(i), -0.7f + 0.8f * kStep * float(i));
+        const HexTilingGrid grid = heightGrid(uv, kHeightInfluence);
+        float value = 0.f;
+        for (uint corner = 0; corner < 3; ++corner) {
+          value += grid.weights[corner] * texture(cellCoordinates(grid, corner, uv, false));
+        }
+        require(i == 0 || std::abs(value - previous) < 5e-3f, "The mix does not jump where the height map decides.");
+        previous = value;
+      }
+    }
+
     void testLargeCoordinates() {
       constexpr float kTexel = 1.f / 1024.f;
       for (int i = 0; i < 10000; ++i) {
@@ -158,6 +200,7 @@ int main() {
     dxvk::testWeights();
     dxvk::testPickMatchesBlend();
     dxvk::testContinuity();
+    dxvk::testHeights();
     dxvk::testLargeCoordinates();
     dxvk::testRelativeRotation();
     std::cout << "All hex tiling tests passed." << std::endl;
