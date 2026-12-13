@@ -50,6 +50,8 @@ struct NEESample
   vec3 normal;
   vec3 radiance;
   uint triangleID;
+  // Set when the triangle only emits from the side the normal points to.
+  bool isOneSided;
 
   NeeCache_PackedSample pack()
   {
@@ -57,7 +59,7 @@ struct NEESample
     packed.hitGeometry.xyz = asuint(position);
     packed.hitGeometry.w = float2x32ToSnorm2x16(sphereDirectionToSignedOctahedral(normal));
     packed.lightInfo.x = f32tof16(radiance.x) | (f32tof16(radiance.y) << 16);
-    packed.lightInfo.y = f32tof16(radiance.z);
+    packed.lightInfo.y = f32tof16(radiance.z) | (isOneSided ? (1 << 16) : 0);
     packed.lightInfo.z = asuint(pdf);
     packed.lightInfo.w = triangleID;
     return packed;
@@ -70,6 +72,7 @@ struct NEESample
     radiance.x = f16tof32(packed.lightInfo.x & 0xffff);
     radiance.y = f16tof32(packed.lightInfo.x >> 16);
     radiance.z = f16tof32(packed.lightInfo.y & 0xffff);
+    isOneSided = (packed.lightInfo.y & (1 << 16)) != 0;
     pdf = asfloat(packed.lightInfo.z);
     triangleID = packed.lightInfo.w;
   }
@@ -82,6 +85,7 @@ struct NEESample
     sample.radiance = float3(0.f);
     sample.pdf = 0.f;
     sample.triangleID = 0;
+    sample.isOneSided = false;
     return sample;
   }
 
@@ -704,6 +708,10 @@ struct NEECell
     lightSampleTriangle = sample.convertToLightSample();
     lightSampleTriangle.solidAnglePdf *= NEECacheUtils.calculateLightSamplingSolidAnglePDF(1.0, lightSampleTriangle.position, lightSampleTriangle.normal, position);
     triangleID = sample.triangleID;
+    if (sample.isOneSided && dot(sample.normal, position - sample.position) <= 0)
+    {
+      lightSampleTriangle.radiance = 0;
+    }
     return lightSampleTriangle;
   }
 

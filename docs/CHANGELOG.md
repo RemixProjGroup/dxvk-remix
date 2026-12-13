@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: one-sided emissive surfaces no longer light what is behind them
+A surface with back face culling can only be seen from its front, and bounce rays find its light only there. The NEE cache sampled such emissive triangles from both sides, so a one-sided sign, screen or lamp shade without a back also lit the floor and walls behind it. It now lights its front side only, and the samples spent on its back go to other emissive triangles.
+- Options: none. Only with `rtx.neeCache.enable`. Surfaces without back face culling, particles and `rtx.enableCulling` off are unchanged.
+- Commits: this commit.
+
 ### Fix: very dark colors keep their light
 Before denoising, the light on a surface is divided by its color, and afterwards multiplied by it again. The division used at least 0.01, the multiplication did not, so a color channel below 0.01 came out too dark: 0.005 showed half of its light, 0.002 a fifth. This also hit single channels of strong colors, such as the blue of a pure yellow. The limit is now 0.001.
 - Options: none. With every denoiser and with DLSS Ray Reconstruction, whose color inputs are unchanged. Visible on near-black surfaces in strong light.

@@ -396,7 +396,9 @@ struct RtSurface {
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
-    // textureFlags bits 19-30 unused
+    textureFlags |= isOneSided ?         (1 << 19) : 0;
+    textureFlags |= isFrontFaceFlipped ? (1 << 20) : 0;
+    // textureFlags bits 21-31 unused
 
     writeGPUHelper(data, offset, textureFlags);
 
@@ -463,6 +465,10 @@ struct RtSurface {
   bool isMotionBlurMaskOut = false;
   bool skipSurfaceInteractionSpritesheetAdjustment = false;
   bool spriteSheetEmissiveOnly = false;
+  // Facing in world space, from the flags of the instance (InstanceManager::updateInstance).
+  // Set when the instance is culled from behind, so emission leaves the front only.
+  bool isOneSided = false;
+  bool isFrontFaceFlipped = false;
 
   RtTextureArgSource textureColorArg1Source = RtTextureArgSource::Texture;
   RtTextureArgSource textureColorArg2Source = RtTextureArgSource::None;
@@ -533,7 +539,9 @@ struct RtSurface {
       "  isTextureFactorBlend: ", isTextureFactorBlend, "\n",
       "  isMotionBlurMaskOut: ", isMotionBlurMaskOut, "\n",
       "  skipSurfaceInteractionSpritesheetAdjustment: ", skipSurfaceInteractionSpritesheetAdjustment, "\n",
-      "  spriteSheetEmissiveOnly: ", spriteSheetEmissiveOnly));
+      "  spriteSheetEmissiveOnly: ", spriteSheetEmissiveOnly, "\n",
+      "  isOneSided: ", isOneSided, "\n",
+      "  isFrontFaceFlipped: ", isFrontFaceFlipped));
     
     // Print alpha state
     Logger::warn("=== Alpha State ===");

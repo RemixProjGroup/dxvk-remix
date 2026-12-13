@@ -1268,6 +1268,13 @@ namespace dxvk {
       currentInstance.m_vkInstance.flags &= ~VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     }
 
+    // Tell the GPU which side of the surface emits light. The unordered resolve does not cull, and the normals of eyes do
+    // not come from their triangles, so both count as two-sided.
+    currentInstance.surface.isOneSided =
+      (currentInstance.m_vkInstance.flags & VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) == 0 &&
+      !currentInstance.m_isUnordered && !currentInstance.surface.eyeParams.has_value();
+    currentInstance.surface.isFrontFaceFlipped = currentInstance.isFrontFaceFlipped;
+
     // Update mask
     {
       uint mask = isFirstUpdateThisFrame ? 0 : currentInstance.m_vkInstance.mask;

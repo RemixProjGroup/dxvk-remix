@@ -505,6 +505,7 @@ void updateTriangleSample(NEECell cell, uint2 localIndex, uint3 threadIndex)
         sample.pdf = lightSample.solidAnglePdf;
         sample.radiance = lightSample.radiance;
         sample.triangleID = NEECacheUtils.convertIDToPrefixSumID(candidate.getSurfaceID(), primitiveID, PrimitiveIDPrefixSum);
+        sample.isOneSided = surfaces[uint(candidate.getSurfaceID())].isOneSided;
       }
       cell.setSample(i, sample);
     }
