@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: no flash of light after an emissive mesh is rebuilt
+When an emissive mesh is rebuilt, the NEE cache lights surfaces from the samples it saved before, for up to `rtx.neeCache.reshuffleMaxAge` frames. Bounce rays that hit the same mesh did not know about those samples and added all of its light as well, so it counted up to twice until the cache had caught up. Such hits now find the saved sample nearest to them and share the light with it.
+- A new emissive surface that appears right beside a known one can light its surroundings too little for those frames.
+- Options: none. Only with `rtx.neeCache.enableReshuffleResilience` (on by default).
+- Commits: this commit.
+
 ### Fix: highlights of the first bounce have the right strength with lobe dithering
 The dithering that spreads diffuse and specular bounces over neighbouring pixels rounded the chance of each kind to steps of 1/16, but the light was balanced for the exact chance. Specular light of the first bounce came out up to 25 % too bright and diffuse light up to 8 % too dark, depending on the material, and the diffuse light of some materials with very strong reflections was missing. A small random part now fills the steps, so both are right on average.
 - Indirect highlights and reflections on some materials are a little darker, and diffuse bounce light is a little brighter.

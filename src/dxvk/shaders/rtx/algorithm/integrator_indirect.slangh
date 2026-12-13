@@ -568,6 +568,12 @@ void integratePathVertex(
         {
           lightSelectionPDF /= NEECacheUtils.getSurfacePrimitiveCount(surfaceIndex, PrimitiveIDPrefixSum);
         }
+
+        // A cell that lost its candidates to a mesh rebuild still takes NEE samples from its cached ones.
+        if (cb.neeCacheArgs.enableReshuffleResilience && cell.getCandidateCount() == 0)
+        {
+          lightSelectionPDF = cell.searchCachedSamplePdf(surfaceInteraction.position) * surfaceInteraction.triangleArea;
+        }
       }
     }
 
