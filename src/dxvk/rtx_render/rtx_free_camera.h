@@ -215,6 +215,9 @@ namespace dxvk {
     // Returns true when the user asks for the camera window.
     bool showMenuSection() const;
 
+    // Returns whether a key of the free camera is pressed. A key that also takes a screenshot only does that.
+    static bool isKeyPressed(const VirtualKeys& keys, bool isHeld = false);
+
     // Returns true while a short note about the camera is on the screen.
     bool getHudMessage(std::string& text, std::string& subText) const;
 
@@ -277,6 +280,8 @@ namespace dxvk {
     CameraPathEditor::Camera getCameraForPath() const;
 
     static bool hasStartOffset();
+    // Whether pressing all keys of a combination presses the other combination as well.
+    static bool includesKeys(const VirtualKeys& pressed, const VirtualKeys& other);
     static bool canHoldGameInput();
     static std::string describeKeys(const VirtualKeys& keys);
 
@@ -336,6 +341,7 @@ namespace dxvk {
     double m_blendSeconds = 0.0;
     double m_blendTime = 0.0;
 
+    double m_lastStepSeconds = 0.0;
     // Where the host's render origin is in the world.
     Vector3d m_worldOrigin { 0.0, 0.0, 0.0 };
 

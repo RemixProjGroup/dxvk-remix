@@ -30,7 +30,7 @@ Press **Ctrl + Alt + C**, or open the developer menu and press **Open Camera Win
 | Ctrl + Alt + C | Open or close the camera window |
 | Right mouse button (hold), while the window or the menu is open | Look around |
 
-Every key can be changed under **Keys** on the window's Move tab. The list warns when a key also does something else in Remix.
+Every key can be changed under **Keys** on the window's Move tab. The list warns when a key also does something else in Remix. A key that also takes or copies a screenshot only does that, so the camera does not move while you take a picture.
 
 ### The camera window
 

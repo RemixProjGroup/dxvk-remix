@@ -1237,7 +1237,7 @@ namespace dxvk {
   }
 
   void ImGUI::updateFreeCameraInput(RtFreeCamera& freeCamera) {
-    if (checkHotkeyState(RtFreeCamera::keyToggleWindow())) {
+    if (RtFreeCamera::isKeyPressed(RtFreeCamera::keyToggleWindow())) {
       if (freeCamera.isWindowOpen()) {
         freeCamera.closeWindow();
       } else {

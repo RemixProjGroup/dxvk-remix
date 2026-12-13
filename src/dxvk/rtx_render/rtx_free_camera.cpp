@@ -28,6 +28,7 @@
 #include "rtx_options.h"
 #include "rtx_overlay_window.h"
 #include "rtx_postFx.h"
+#include "rtx_screenshot.h"
 #include "../imgui/dxvk_imgui.h"
 #include "../../util/util_env.h"
 #include "../../util/util_global_time.h"
@@ -74,6 +75,26 @@ namespace dxvk {
     return buildKeyBindDescriptorStringForDisplay(keys);
   }
 
+  bool RtFreeCamera::includesKeys(const VirtualKeys& pressed, const VirtualKeys& other) {
+    return !other.empty() && std::all_of(other.begin(), other.end(), [&pressed](const VirtualKey& key) {
+      return std::find(pressed.begin(), pressed.end(), key) != pressed.end();
+    });
+  }
+
+  bool RtFreeCamera::isKeyPressed(const VirtualKeys& keys, bool isHeld) {
+    if (!ImGUI::checkHotkeyState(keys, isHeld)) {
+      return false;
+    }
+    // A screenshot shows the view that the user sees, so its key does not move the camera as well.
+    for (const VirtualKeys& screenshotKeys : { RtxScreenshot::hotkey(), RtxScreenshot::copyHotkey() }) {
+      if ((includesKeys(keys, screenshotKeys) || includesKeys(screenshotKeys, keys)) &&
+          ImGUI::checkHotkeyState(screenshotKeys, true)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void RtFreeCamera::readInput(const WindowInput& window) {
     // The game gets its input back while it draws no scene, so its own menus stay usable.
     const bool isViewed = m_framesWithoutView < kMaxFramesWithoutView;
@@ -86,7 +107,7 @@ namespace dxvk {
     const bool keysAvailable = available && window.gameInForeground && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt;
     const bool mouseOverMenu = (window.menuOpen || m_isWindowOpen) && !m_isLooking && io.WantCaptureMouse;
 
-    if (keysAvailable && !mouseOverMenu && ImGUI::checkHotkeyState(keySwitchControls())) {
+    if (keysAvailable && !mouseOverMenu && isKeyPressed(keySwitchControls())) {
       switchControls();
     }
 
@@ -112,7 +133,7 @@ namespace dxvk {
 
     // Held keys replace the last state.
     const auto held = [keysAvailable](const VirtualKeys& keys) {
-      return keysAvailable && ImGUI::checkHotkeyState(keys, true) ? 1.0 : 0.0;
+      return keysAvailable && isKeyPressed(keys, true) ? 1.0 : 0.0;
     };
     const double tiltSign = RtCamera::freeCameraInvertY() ? -1.0 : 1.0;
     using Keys = RtxOptions::FreeCam;
@@ -131,29 +152,29 @@ namespace dxvk {
       addGamepadInput();
     }
 
-    if (keysAvailable && ImGUI::checkHotkeyState(keyJumpToGameCamera())) {
+    if (keysAvailable && isKeyPressed(keyJumpToGameCamera())) {
       m_jumpToGameCamera = true;
     }
-    if (keysAvailable && ImGUI::checkHotkeyState(keyLevelHorizon())) {
+    if (keysAvailable && isKeyPressed(keyLevelHorizon())) {
       free_camera::levelHorizon(m_pose, getWorldUp(), m_convention);
     }
-    if (keysAvailable && ImGUI::checkHotkeyState(keyHideInterface())) {
+    if (keysAvailable && isKeyPressed(keyHideInterface())) {
       if (m_isInterfaceHidden) {
         showInterface();
       } else {
         hideInterface();
       }
     }
-    if (keysAvailable && ImGUI::checkHotkeyState(keyPlayPath())) {
+    if (keysAvailable && isKeyPressed(keyPlayPath())) {
       if (m_pathEditor.isEmpty()) {
         setHudMessage("The camera path has no keys yet", str::format("Press ", describeKeys(keyAddPathKey()), " to add one."));
       }
       m_pathEditor.togglePlay(getCameraForPath());
     }
-    if (keysAvailable && ImGUI::checkHotkeyState(keyAddPathKey())) {
+    if (keysAvailable && isKeyPressed(keyAddPathKey())) {
       setHudMessage(m_pathEditor.addKey(getCameraForPath()), "");
     }
-    if (keysAvailable && ImGUI::checkHotkeyState(keyRecordPath())) {
+    if (keysAvailable && isKeyPressed(keyRecordPath())) {
       m_pathEditor.toggleRecording(getCameraForPath());
       if (!m_pathEditor.isRecording()) {
         setHudMessage("Your movement is now a camera path", str::format("Press ", describeKeys(keyPlayPath()), " to play it."));
@@ -495,6 +516,12 @@ namespace dxvk {
     }
 
     const double seconds = std::clamp(double(GlobalTime::get().realDeltaTime()), 0.0, kMaxStepSeconds);
+    // A recording takes the view that the last frame showed, whose place in the world is settled.
+    if (enabled && m_state == State::Flying) {
+      m_pathEditor.record(m_lastStepSeconds, getCameraForPath());
+    }
+    m_lastStepSeconds = seconds;
+
     const Vector3d gamePosition { gameViewToWorld[3].xyz() };
     // The convention follows the game's matrix in every frame, so the free view always fits the projection.
     m_convention = free_camera::readConvention(gameViewToWorld, isLHS);
@@ -544,9 +571,10 @@ namespace dxvk {
       }
     } else {
       if (m_jumpToGameCamera) {
+        // A recording ends at the place before the jump.
+        m_pathEditor.stop(getCameraForPath());
         jumpTo(gameViewToWorld);
         m_glide.reset();
-        m_pathEditor.stop(getCameraForPath());
         view.cut = true;
       }
       if (m_glide.has_value()) {
@@ -559,7 +587,6 @@ namespace dxvk {
       } else {
         fly(seconds);
       }
-      m_pathEditor.record(seconds, getCameraForPath());
     }
     m_jumpToGameCamera = false;
 

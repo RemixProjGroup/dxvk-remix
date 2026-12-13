@@ -92,16 +92,9 @@ namespace dxvk {
       RtxOption<VirtualKeys>* keys;
     };
 
-    // Whether pressing all keys of a combination presses the other combination as well.
-    bool includesKeys(const VirtualKeys& pressed, const VirtualKeys& other) {
-      return !other.empty() && std::all_of(other.begin(), other.end(), [&pressed](const VirtualKey& key) {
-        return std::find(pressed.begin(), pressed.end(), key) != pressed.end();
-      });
-    }
-
-    void showKeyClash(const std::string& keys, const char* function) {
+    void showKeyClash(const std::string& keys, const char* function, const char* result = "Both happen when you press it.") {
       ImGui::PushStyleColor(ImGuiCol_Text, kWarningColor);
-      ImGui::TextWrapped("%s", str::format("Careful: ", keys, " is also the key for \"", function, "\". Both happen when you press it.").c_str());
+      ImGui::TextWrapped("%s", str::format("Careful: ", keys, " is also the key for \"", function, "\". ", result).c_str());
       ImGui::PopStyleColor();
     }
   }
@@ -650,9 +643,11 @@ namespace dxvk {
       { "Start or Stop Recording a Path", &keyRecordPathObject() },
       { "Hide or Show Everything From Remix", &keyHideInterfaceObject() },
     };
-    const KeyFunction otherKeys[] = {
+    const KeyFunction screenshotKeys[] = {
       { "Take Screenshot", &RtxScreenshot::hotkeyObject() },
       { "Copy Screenshot to Clipboard", &RtxScreenshot::copyHotkeyObject() },
+    };
+    const KeyFunction otherKeys[] = {
       { "Open or Close the Remix Menu", &RtxOptions::remixMenuKeyBindsObject() },
       { "Show or Hide the Performance Display", &RtxOptions::dxvkHudToggleKeyBindsObject() },
       { "Capture the Scene", &RtxOptions::captureHotKeyObject() },
@@ -664,6 +659,12 @@ namespace dxvk {
       for (const KeyFunction& other : cameraKeys) {
         if (other.keys != function.keys && includesKeys(keys, other.keys->get()) && includesKeys(other.keys->get(), keys)) {
           showKeyClash(describeKeys(other.keys->get()), other.label);
+        }
+      }
+      for (const KeyFunction& other : screenshotKeys) {
+        if (includesKeys(keys, other.keys->get())) {
+          showKeyClash(describeKeys(other.keys->get()), other.label,
+                       "Only the screenshot happens when you press it. Choose another key to use it for the camera.");
         }
       }
       for (const KeyFunction& other : otherKeys) {

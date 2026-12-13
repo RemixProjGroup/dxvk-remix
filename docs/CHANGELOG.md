@@ -216,6 +216,12 @@ The eye surface's reflectivity at normal incidence was a fixed 0.04, the value o
 - Options: added `rtx.eye.baseReflectivity` (default 0.04, today's value).
 - Commits: the commits of branch `port/20261210-eye-reflectivity`.
 
+### Free camera: screenshot keys and moved render origins
+When a key of the free camera is also a screenshot key, only the screenshot happens, so the view does not jump while the picture is taken. The key list says so. Glides, camera paths and recordings keep their place when the game moves its render origin, also when Remix learns of the move after the frame's camera.
+- Options: none.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Free camera: gamepad
 A gamepad can move the free camera, its lens and its speed. It is read through XInput, whose library is only loaded once the option is on and the camera is moving. The game still gets the gamepad's input, too.
 - Options: added `rtx.freeCam.useGamepad` (default off).
