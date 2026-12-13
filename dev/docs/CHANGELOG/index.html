@@ -4223,6 +4223,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: haze and clouds no longer jump when the ground height is measured late
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-crash-when-opening-dropdowns-in-the-developer-menu" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10347,6 +10358,17 @@
   
     <nav class="md-nav" aria-label="2026-12-13">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: haze and clouds no longer jump when the ground height is measured late
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-crash-when-opening-dropdowns-in-the-developer-menu" class="md-nav__link">
@@ -16477,6 +16499,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
+<h3 id="fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late">Fix: haze and clouds no longer jump when the ground height is measured late<a class="headerlink" href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" title="Permanent link">&para;</a></h3>
+<p>With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
+- Options: none. <code>rtx.atmosphere.groundLevelWorldUnits</code> at 0 now starts Auto from the ground under the camera instead of height 0.
+- Commits: this commit; NUMOS <code>fix/20261213-ground-start</code> (unit test <code>testGroundStandIn</code>).
+- Docs: NUMOS <code>docs/DESIGN.md</code>, "Ground level"</p>
 <h3 id="fix-crash-when-opening-dropdowns-in-the-developer-menu">Fix: crash when opening dropdowns in the developer menu<a class="headerlink" href="#fix-crash-when-opening-dropdowns-in-the-developer-menu" title="Permanent link">&para;</a></h3>
 <p>Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
 - Options: none.
