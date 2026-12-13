@@ -2886,7 +2886,8 @@ namespace dxvk {
       primaryDirectNrdArgs.missLinearViewZ,
       rtOutput,
       GlobalTime::get().deltaTimeMs(),
-      mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId()));
+      mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId()),
+      getSceneManager().getCameraManager().getFreeCamera().getDofLens());
   }
 
   void RtxContext::dispatchPostFxLensEffects(Resources::RaytracingOutput& rtOutput) {

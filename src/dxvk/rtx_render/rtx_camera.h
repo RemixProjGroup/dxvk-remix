@@ -179,6 +179,15 @@ namespace dxvk
       FreeCamTranslatedWorldToView,
       FreeCamPreviousTranslatedWorldToView,
 
+      FreeCamViewToProjection,
+      FreeCamPreviousViewToProjection,
+      FreeCamProjectionToView,
+      FreeCamPreviousProjectionToView,
+      FreeCamViewToProjectionJittered,
+      FreeCamPreviousViewToProjectionJittered,
+      FreeCamProjectionToViewJittered,
+      FreeCamPreviousProjectionToViewJittered,
+
       ViewToWorldToFreeCamViewToWorld,
 
       Count
@@ -248,6 +257,12 @@ namespace dxvk
     // The last update of the Main camera rendered with the free camera.
     static std::atomic<bool> m_isFreeCameraEnabled;
 
+    // The free camera's lens in this frame.
+    float m_freeCameraFov = 0.f;
+    double m_freeCameraProjectionScale = 1.0;
+    // The last update took its view from a camera sequence file.
+    bool m_playedSequence = false;
+
   public:
     RtCamera() = default;
     ~RtCamera() = default;
@@ -258,7 +273,7 @@ namespace dxvk
     RtCamera& operator=(const RtCamera& other) = default;
 
     // Gets the Y axis (vertical) FoV of the camera's projection matrix in radians. Note this value will be positive always (even with strange camera types).
-    float getFov() const { return m_context.fov; }
+    float getFov(bool freecam = true) const { return readsFreeCamera(freecam) ? m_freeCameraFov : m_context.fov; }
     float getAspectRatio() const { return m_context.aspectRatio; }
 
     const Matrix4d& getWorldToView(bool freecam = true) const;
@@ -273,15 +288,15 @@ namespace dxvk
     const Matrix4d& getViewToTranslatedWorld(bool freecam = true) const;
     const Matrix4d& getPreviousViewToTranslatedWorld(bool freecam = true) const;
 
-    const Matrix4d& getViewToProjection() const { return m_matCache[MatrixType::ViewToProjection]; }
-    const Matrix4d& getPreviousViewToProjection() const { return m_matCache[MatrixType::PreviousViewToProjection]; }
-    const Matrix4d& getProjectionToView() const { return m_matCache[MatrixType::ProjectionToView]; }
-    const Matrix4d& getPreviousProjectionToView() const { return m_matCache[MatrixType::PreviousProjectionToView]; }
+    const Matrix4d& getViewToProjection(bool freecam = true) const;
+    const Matrix4d& getPreviousViewToProjection(bool freecam = true) const;
+    const Matrix4d& getProjectionToView(bool freecam = true) const;
+    const Matrix4d& getPreviousProjectionToView(bool freecam = true) const;
 
     const Matrix4d& getViewToWorldToFreeCamViewToWorld() const;
 
     const Matrix4& getWorldToViewf(bool freecam = true) const;
-    const Matrix4& getViewToProjectionf() const { return m_matCachef[MatrixType::ViewToProjection]; }
+    const Matrix4& getViewToProjectionf(bool freecam = true) const;
 
     const RtFrustum& getFrustum() const { return m_frustum; }
     RtFrustum& getFrustum() { return m_frustum; }
@@ -332,10 +347,10 @@ namespace dxvk
     static bool isFreeCameraEnabled();
     Vector3 getHorizontalForwardDirection() const;
 
-    const Matrix4d& getViewToProjectionJittered() const { return m_matCache[MatrixType::ViewToProjectionJittered]; }
-    const Matrix4d& getPreviousViewToProjectionJittered() const { return m_matCache[MatrixType::PreviousViewToProjectionJittered]; }
-    const Matrix4d& getProjectionToViewJittered() const { return m_matCache[MatrixType::ProjectionToViewJittered]; }
-    const Matrix4d& getPreviousProjectionToViewJittered() const { return m_matCache[MatrixType::PreviousProjectionToViewJittered]; }
+    const Matrix4d& getViewToProjectionJittered(bool freecam = true) const;
+    const Matrix4d& getPreviousViewToProjectionJittered(bool freecam = true) const;
+    const Matrix4d& getProjectionToViewJittered(bool freecam = true) const;
+    const Matrix4d& getPreviousProjectionToViewJittered(bool freecam = true) const;
 
     void setResolution(const uint32_t renderResolution[2], const uint32_t finalResolution[2]);
     bool update(
@@ -369,6 +384,7 @@ namespace dxvk
     // Returns the free camera of a frame played back from a camera sequence file.
     RtFreeCamera::View getSequenceFreeView() const;
     void startFreeCameraHistory();
+    void updateFreeCameraProjection(double projectionScale);
     void updateAntiCulling(float fov, float aspectRatio, float nearPlane, float farPlane, bool isLHS);
     Matrix4d overrideNearPlane(const Matrix4d& modifiedViewToProj);
 

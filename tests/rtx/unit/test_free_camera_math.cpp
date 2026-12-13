@@ -141,7 +141,7 @@ namespace dxvk {
         const Matrix4d view = game.camera(-40.0 * kDegreesToRadians, 10.0 * kDegreesToRadians);
         const ViewConvention convention = readConvention(view, game.isLHS);
         CameraPose pose = poseFromViewToWorld(view, convention);
-        turnLevel(pose, 0.0, 0.0, game.up(), convention);
+        levelHorizon(pose, game.up(), convention);
         const Quaternion start = pose.orientation;
         const double startTilt = levelAnglesOf(axesOf(pose, convention), game.up()).tilt;
         expect(std::abs(startTilt + 40.0 * kDegreesToRadians) < 1e-9, "leveling keeps the tilt: " + game.name());
@@ -150,7 +150,7 @@ namespace dxvk {
         double worstTilt = 0.0;
         double worstOldRoll = 0.0;
         for (int degrees = 1; degrees <= 360; degrees++) {
-          turnLevel(pose, kDegreesToRadians, 0.0, game.up(), convention);
+          turnLevel(pose, kDegreesToRadians, 0.0, 0.0, game.up(), convention);
           const CameraAxes axes = axesOf(pose, convention);
           worstRoll = std::max(worstRoll, std::abs(dot(axes.right, game.up())));
           worstTilt = std::max(worstTilt, std::abs(levelAnglesOf(axes, game.up()).tilt - startTilt));
@@ -178,7 +178,7 @@ namespace dxvk {
         for (const double direction : { 1.0, -1.0 }) {
           CameraPose pose = poseFromViewToWorld(view, convention);
           for (int step = 0; step < 400; step++) {
-            turnLevel(pose, 0.0, direction * kDegreesToRadians, game.up(), convention);
+            turnLevel(pose, 0.0, direction * kDegreesToRadians, 0.0, game.up(), convention);
           }
           const CameraAxes axes = axesOf(pose, convention);
           const LevelAngles angles = levelAnglesOf(axes, game.up());
@@ -191,7 +191,7 @@ namespace dxvk {
         for (const double tilt : { 0.5 * kPi, -0.5 * kPi }) {
           const Matrix4d vertical = game.camera(tilt, 0.0);
           CameraPose pose = poseFromViewToWorld(vertical, convention);
-          turnLevel(pose, 0.1, 0.0, game.up(), convention);
+          turnLevel(pose, 0.1, 0.0, 0.0, game.up(), convention);
           const Matrix4d result = viewToWorldFromPose(pose, convention);
           expect(maxDifference(result, result) == 0.0, "a vertical view gives no NaN: " + game.name());
           expect(dot(levelAnglesOf(axesOf(pose, convention), game.up()).heading, game.someHeading()) > 0.99,
@@ -214,26 +214,36 @@ namespace dxvk {
         const CameraPose start = poseFromViewToWorld(view, convention);
         const Vector3d target = start.position + 100.0 * axesOf(start, convention).forward;
 
-        const auto after = [&](const CameraMotion& motion) {
-          CameraPose pose = start;
-          moveLevel(pose, motion, game.up(), convention);
-          return onScreen(viewToWorldFromPose(pose, convention), game, target);
-        };
-        CameraMotion motion;
-        motion.turnRight = 0.1;
-        expect(after(motion).x < -0.05, "turning right moves the picture left: " + game.name());
-        motion = {};
-        motion.tiltUp = 0.1;
-        expect(after(motion).y < -0.05, "looking up moves the picture down: " + game.name());
-        motion = {};
-        motion.moveRight = 10.0;
-        expect(after(motion).x < -0.05, "moving right moves the picture left: " + game.name());
-        motion = {};
-        motion.moveUp = 10.0;
-        expect(after(motion).y < -0.05, "moving up moves the picture down: " + game.name());
-        motion = {};
-        motion.moveForward = 10.0;
-        expect(after(motion).z < onScreen(view, game, target).z, "moving forward comes closer: " + game.name());
+        for (const bool keepLevel : { true, false }) {
+          const MoveRules rules { keepLevel, false };
+          const auto after = [&](const CameraMotion& motion) {
+            CameraPose pose = start;
+            moveCamera(pose, motion, rules, game.up(), convention);
+            return onScreen(viewToWorldFromPose(pose, convention), game, target);
+          };
+          CameraMotion motion;
+          motion.turnRight = 0.1;
+          expect(after(motion).x < -0.05, "turning right moves the picture left: " + game.name());
+          motion = {};
+          motion.tiltUp = 0.1;
+          expect(after(motion).y < -0.05, "looking up moves the picture down: " + game.name());
+          motion = {};
+          motion.moveRight = 10.0;
+          expect(after(motion).x < -0.05, "moving right moves the picture left: " + game.name());
+          motion = {};
+          motion.moveUp = 10.0;
+          expect(after(motion).y < -0.05, "moving up moves the picture down: " + game.name());
+          motion = {};
+          motion.moveForward = 10.0;
+          expect(after(motion).z < onScreen(view, game, target).z, "moving forward comes closer: " + game.name());
+          motion = {};
+          motion.rollRight = 0.1;
+          CameraPose rolled = start;
+          moveCamera(rolled, motion, rules, game.up(), convention);
+          const Vector3d above = onScreen(viewToWorldFromPose(rolled, convention), game, target + 50.0 * axesOf(start, convention).up);
+          expect(above.x < -0.02, "leaning right turns the picture left: " + game.name());
+          expect(std::abs(rollOf(axesOf(rolled, convention), game.up(), convention) - 0.1) < 1e-9, "the roll is read back: " + game.name());
+        }
       });
     }
 
@@ -241,27 +251,163 @@ namespace dxvk {
       const Game game { true, true, 1.0, 1.0, 1.0 };
       const Matrix4d view = game.camera(-0.3, 0.0);
       const ViewConvention convention = readConvention(view, game.isLHS);
-      constexpr double kSeconds = 2.0;
-      const auto fly = [&](int stepsPerSecond) {
+
+      // The keys are held for one second and released for another.
+      const auto fly = [&](int stepsPerSecond, const MoveRules& rules, double smoothing) {
         CameraPose pose = poseFromViewToWorld(view, convention);
-        const int steps = static_cast<int>(kSeconds) * stepsPerSecond;
-        for (int step = 0; step < steps; step++) {
+        SmoothedSpeed forward, right;
+        SmoothedTurn turn, tilt;
+        const double seconds = 1.0 / stepsPerSecond;
+        for (int step = 0; step < 2 * stepsPerSecond; step++) {
+          const double held = step < stepsPerSecond ? 1.0 : 0.0;
           CameraMotion motion;
-          motion.moveForward = 200.0 / stepsPerSecond;
-          motion.moveRight = 50.0 / stepsPerSecond;
-          motion.turnRight = 1.0 / stepsPerSecond;
-          motion.tiltUp = 0.2 / stepsPerSecond;
-          moveLevel(pose, motion, game.up(), convention);
+          motion.moveForward = forward.advance(held * 200.0, seconds, smoothing);
+          motion.moveRight = right.advance(held * 50.0, seconds, smoothing);
+          motion.turnRight = turn.advance(0.0, held * 1.0, seconds, smoothing);
+          motion.tiltUp = tilt.advance(0.0, held * 0.2, seconds, smoothing);
+          moveCamera(pose, motion, rules, game.up(), convention);
         }
         return pose;
       };
-      const CameraPose reference = fly(100000);
-      const double pathLength = std::sqrt(200.0 * 200.0 + 50.0 * 50.0) * kSeconds;
-      for (const int rate : { 30, 60, 144, 1000 }) {
-        const CameraPose pose = fly(rate);
-        expect(length3(pose.position - reference.position) < 0.001 * pathLength, "the path is the same at " + std::to_string(rate) + " frames per second");
-        expect(dot(axesOf(pose, convention).forward, axesOf(reference, convention).forward) > 1.0 - 1e-9,
-               "the direction is the same at " + std::to_string(rate) + " frames per second");
+      const double pathLength = std::sqrt(200.0 * 200.0 + 50.0 * 50.0);
+      for (const bool keepLevel : { true, false }) {
+        for (const double smoothing : { 0.0, 0.08, 0.5 }) {
+          const MoveRules rules { keepLevel, false };
+          const CameraPose reference = fly(50000, rules, smoothing);
+          for (const int rate : { 30, 60, 144, 1000 }) {
+            const CameraPose pose = fly(rate, rules, smoothing);
+            const std::string name = std::to_string(rate) + " frames per second, smoothing " + std::to_string(smoothing) +
+              (keepLevel ? ", level" : ", free");
+            expect(length3(pose.position - reference.position) < 0.001 * pathLength, "the path is the same at " + name);
+            const double cosAngle = std::min(dot(axesOf(pose, convention).forward, axesOf(reference, convention).forward), 1.0);
+            expect(std::acos(cosAngle) < 0.001, "the direction is the same at " + name);
+          }
+        }
+      }
+    }
+
+    void testSmoothing() {
+      // A mouse movement ends up as the full turn, whatever the smoothing.
+      SmoothedTurn turn;
+      double turned = turn.advance(0.5, 0.0, 0.01, 0.2);
+      expect(turned > 0.0 && turned < 0.05, "a smoothed turn starts slowly");
+      for (int step = 0; step < 1000; step++) {
+        turned += turn.advance(0.0, 0.0, 0.01, 0.2);
+      }
+      expect(std::abs(turned - 0.5) < 1e-9, "a smoothed turn reaches the full angle");
+      expect(SmoothedTurn {}.advance(0.5, 0.0, 0.01, 0.0) == 0.5, "a turn without smoothing happens at once");
+
+      SmoothedSpeed speed;
+      expect(speed.advance(10.0, 0.5, 0.0) == 5.0 && speed.speed == 10.0, "a speed without smoothing applies at once");
+      speed.advance(0.0, 10.0, 0.1);
+      expect(std::abs(speed.speed) < 1e-9, "a smoothed speed settles");
+    }
+
+    void testRoll() {
+      forEachGame([](const Game& game) {
+        const Matrix4d view = game.camera(-0.5, 0.0);
+        const ViewConvention convention = readConvention(view, game.isLHS);
+        CameraPose pose = poseFromViewToWorld(view, convention);
+        const Vector3d forward = axesOf(pose, convention).forward;
+        turnLevel(pose, 0.0, 0.0, 0.4, game.up(), convention);
+        expect(dot(axesOf(pose, convention).forward, forward) > 1.0 - 1e-12, "a roll keeps the view direction: " + game.name());
+        for (int step = 0; step < 1000; step++) {
+          turnLevel(pose, 0.01, step % 2 == 0 ? 0.3 : -0.3, 0.0, game.up(), convention);
+        }
+        expect(std::abs(rollOf(axesOf(pose, convention), game.up(), convention) - 0.4) < 1e-9, "turning keeps the roll: " + game.name());
+        const Vector3d turned = axesOf(pose, convention).forward;
+        levelHorizon(pose, game.up(), convention);
+        expect(std::abs(dot(axesOf(pose, convention).right, game.up())) < 1e-12, "the horizon levels again: " + game.name());
+        expect(dot(axesOf(pose, convention).forward, turned) > 1.0 - 1e-12, "leveling keeps the view direction: " + game.name());
+      });
+    }
+
+    void testFreeRotation() {
+      forEachGame([](const Game& game) {
+        const Matrix4d view = game.camera(0.0, 0.0);
+        const ViewConvention convention = readConvention(view, game.isLHS);
+        const CameraPose start = poseFromViewToWorld(view, convention);
+        CameraPose pose = start;
+        bool wasUpsideDown = false;
+        for (int degrees = 0; degrees < 360; degrees++) {
+          turnFree(pose, 0.0, kDegreesToRadians, 0.0, convention);
+          wasUpsideDown = wasUpsideDown || dot(axesOf(pose, convention).up, game.up()) < -0.99;
+        }
+        expect(wasUpsideDown, "free rotation loops over: " + game.name());
+        expect(maxDifference(viewToWorldFromPose(pose, convention), viewToWorldFromPose(start, convention)) < 1e-9,
+               "a full loop ends where it started: " + game.name());
+
+        // A turn of a leaned camera follows the camera's own axes.
+        turnFree(pose, 0.0, 0.0, 0.5 * kPi, convention);
+        turnFree(pose, 0.5 * kPi, 0.0, 0.0, convention);
+        expect(dot(axesOf(pose, convention).forward, game.up()) < -0.999999, "free turns follow the camera's axes: " + game.name());
+      });
+    }
+
+    void testLevelMovement() {
+      forEachGame([](const Game& game) {
+        const Matrix4d view = game.camera(-0.9, 0.0);
+        const ViewConvention convention = readConvention(view, game.isLHS);
+        CameraPose pose = poseFromViewToWorld(view, convention);
+        turnLevel(pose, 0.0, 0.0, 0.6, game.up(), convention);
+        const Vector3d start = pose.position;
+        CameraMotion motion;
+        motion.moveForward = 10.0;
+        motion.moveRight = 5.0;
+        moveCamera(pose, motion, MoveRules { true, true }, game.up(), convention);
+        expect(std::abs(dot(pose.position - start, game.up())) < 1e-9, "level movement keeps the height: " + game.name());
+        expect(std::abs(length3(pose.position - start) - std::sqrt(125.0)) < 1e-9, "level movement keeps the speed: " + game.name());
+      });
+    }
+
+    void testBlend() {
+      forEachGame([](const Game& game) {
+        const Matrix4d gameView = game.camera(0.2, 0.1);
+        const ViewConvention convention = readConvention(gameView, game.isLHS);
+        const CameraPose target = poseFromViewToWorld(gameView, convention);
+        CameraPose start = target;
+        turnLevel(start, 2.5, -0.4, 0.2, game.up(), convention);
+        start.position += Vector3d { 300.0, 20.0, -50.0 };
+
+        expect(maxDifference(viewToWorldFromPose(blendPose(start, target, easeInOut(0.0)), convention), viewToWorldFromPose(start, convention)) < 1e-9,
+               "a blend starts at the free camera: " + game.name());
+        expect(maxDifference(viewToWorldFromPose(blendPose(start, target, easeInOut(1.0)), convention), gameView) < 1e-9,
+               "a blend ends at the game's camera: " + game.name());
+        double lastPart = 0.0;
+        for (int step = 1; step <= 100; step++) {
+          const Quaternion q = blendPose(start, target, step / 100.0).orientation;
+          expect(std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0) < 1e-12, "a blend keeps the rotation's length");
+          const double part = dot(rotate(q, Vector3d { 0.0, 0.0, 1.0 }), axesOf(target, convention).forward);
+          lastPart = part;
+        }
+        expect(lastPart > 1.0 - 1e-9, "a blend turns to the game's view: " + game.name());
+
+        // The same rotation with the opposite sign must not go the long way around.
+        Quaternion flipped = target.orientation;
+        flipped = { -flipped.x, -flipped.y, -flipped.z, -flipped.w };
+        const Quaternion half = slerp(target.orientation, flipped, 0.5);
+        expect(dot(rotate(half, Vector3d { 0.0, 0.0, 1.0 }), axesOf(target, convention).forward) > 1.0 - 1e-12,
+               "a blend takes the short way around: " + game.name());
+      });
+      expect(easeInOut(-1.0) == 0.0 && easeInOut(2.0) == 1.0 && easeInOut(0.5) == 0.5, "the ease stays between its ends");
+    }
+
+    void testLens() {
+      expect(std::abs(focalLengthOf(2.0 * std::atan(12.0 / 50.0)) - 50.0) < 1e-9, "a 50 mm lens is recognized");
+      const double gameFov = 60.0 * kDegreesToRadians;
+      for (const double degrees : { 5.0, 30.0, 60.0, 90.0, 150.0 }) {
+        const double fov = degrees * kDegreesToRadians;
+        Matrix4d projection;
+        projection[0] = Vector4d { 1.0 / (std::tan(0.5 * gameFov) * 16.0 / 9.0), 0.0, 0.0, 0.0 };
+        projection[1] = Vector4d { 0.0, -1.0 / std::tan(0.5 * gameFov), 0.0, 0.0 };
+        projection[2] = Vector4d { 0.01, 0.02, 1.001, 1.0 };
+        projection[3] = Vector4d { 0.0, 0.0, -0.1, 0.0 };
+        const Matrix4d result = scaleProjection(projection, projectionScaleFor(gameFov, fov));
+        expect(std::abs(std::abs(result[1][1]) - 1.0 / std::tan(0.5 * fov)) < 1e-12, "the projection gets the new field of view");
+        expect(result[1][1] < 0.0, "a flipped projection stays flipped");
+        expect(std::abs(result[0][0] / result[1][1] - projection[0][0] / projection[1][1]) < 1e-12, "the projection keeps its aspect ratio");
+        expect(result[2][2] == projection[2][2] && result[3][2] == projection[3][2] && result[2][0] == projection[2][0],
+               "the projection keeps its depth range and offset");
       }
     }
 
@@ -300,8 +446,8 @@ namespace dxvk {
           origin += move;
           shifted.position -= move;
         }
-        moveLevel(still, motion, game.up(), convention);
-        moveLevel(shifted, motion, game.up(), convention);
+        moveCamera(still, motion, MoveRules {}, game.up(), convention);
+        moveCamera(shifted, motion, MoveRules {}, game.up(), convention);
       }
       expect(length3(shifted.position + origin - still.position) < 1e-6, "an origin move keeps the place in the world");
     }
@@ -313,6 +459,12 @@ namespace dxvk {
       testTiltLimit();
       testScreenDirections();
       testFrameRates();
+      testSmoothing();
+      testRoll();
+      testFreeRotation();
+      testLevelMovement();
+      testBlend();
+      testLens();
       testStartOffset();
       testOriginShift();
     }

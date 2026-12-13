@@ -519,10 +519,10 @@ namespace dxvk {
     // The ML version reads this reset. The interpolation dispatch gets it through the callback as well.
     prepareDesc.reset = reset;
 
-    const Vector3 cameraPos = frame.camera.getPosition(false);
-    const Vector3 cameraUp = frame.camera.getUp(false);
-    const Vector3 cameraRight = frame.camera.getRight(false);
-    const Vector3 cameraForward = frame.camera.getDirection(false);
+    const Vector3 cameraPos = frame.camera.getPosition();
+    const Vector3 cameraUp = frame.camera.getUp();
+    const Vector3 cameraRight = frame.camera.getRight();
+    const Vector3 cameraForward = frame.camera.getDirection();
     for (uint32_t i = 0; i < 3; ++i) {
       prepareDesc.cameraPosition[i] = cameraPos[i];
       prepareDesc.cameraUp[i] = cameraUp[i];

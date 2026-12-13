@@ -79,6 +79,15 @@ namespace dxvk::free_camera {
     // Angles in radians.
     double turnRight = 0.0;
     double tiltUp = 0.0;
+    double rollRight = 0.0;
+  };
+
+  struct MoveRules {
+    // Turns around the world's up direction and keeps the roll, so the horizon does not tilt by itself.
+    // Otherwise the camera turns around its own axes.
+    bool keepLevel = true;
+    // Forward and back stay at the same height, wherever the camera looks.
+    bool levelForward = false;
   };
 
   inline Vector3d normalizedOr(const Vector3d& v, const Vector3d& fallback) {
@@ -109,6 +118,16 @@ namespace dxvk::free_camera {
       q = { (z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s, (x.y - y.x) / s };
     }
     return normalized(q);
+  }
+
+  // Returns the rotation that applies b first and a second.
+  inline Quaternion operator*(const Quaternion& a, const Quaternion& b) {
+    return Quaternion {
+      a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+      a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+      a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+      a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    };
   }
 
   inline Vector3d rotate(const Quaternion& q, const Vector3d& v) {
@@ -202,23 +221,147 @@ namespace dxvk::free_camera {
     return axes;
   }
 
-  // Turns around the world's up direction and tilts around the camera's horizontal right axis.
-  // The result has a level horizon, whatever the pose had.
-  inline void turnLevel(CameraPose& pose, double turnRight, double tiltUp, const Vector3d& worldUp, const ViewConvention& convention) {
-    LevelAngles angles = levelAnglesOf(axesOf(pose, convention), worldUp);
-    const Vector3d right = convention.mirror * cross(worldUp, angles.heading);
-    angles.heading = normalizedOr(std::cos(turnRight) * angles.heading + std::sin(turnRight) * right, angles.heading);
-    angles.tilt = std::clamp(angles.tilt + tiltUp, -kMaxTilt, kMaxTilt);
-    pose.orientation = orientationFromAxes(axesFromLevelAngles(angles, worldUp, convention), convention);
+  // Returns how far the camera is rolled from a level horizon. A positive roll leans the camera to the right.
+  inline double rollOf(const CameraAxes& axes, const Vector3d& worldUp, const ViewConvention& convention) {
+    const CameraAxes level = axesFromLevelAngles(levelAnglesOf(axes, worldUp), worldUp, convention);
+    return std::atan2(dot(axes.up, level.right), dot(axes.up, level.up));
   }
 
-  // Moves and turns the camera with a level horizon. Up and down follow the world's up direction.
-  // Half of the turn comes before the move and half after it, so a curve has the same shape at any frame rate.
-  inline void moveLevel(CameraPose& pose, const CameraMotion& motion, const Vector3d& worldUp, const ViewConvention& convention) {
-    turnLevel(pose, 0.5 * motion.turnRight, 0.5 * motion.tiltUp, worldUp, convention);
+  inline void setLevelAngles(CameraPose& pose, const LevelAngles& angles, double roll, const Vector3d& worldUp, const ViewConvention& convention) {
+    CameraAxes axes = axesFromLevelAngles({ angles.heading, std::clamp(angles.tilt, -kMaxTilt, kMaxTilt) }, worldUp, convention);
+    axes.up = std::cos(roll) * axes.up + std::sin(roll) * axes.right;
+    axes.right = convention.mirror * cross(axes.up, axes.forward);
+    pose.orientation = orientationFromAxes(axes, convention);
+  }
+
+  // Removes the roll. The camera keeps looking where it looks.
+  inline void levelHorizon(CameraPose& pose, const Vector3d& worldUp, const ViewConvention& convention) {
+    setLevelAngles(pose, levelAnglesOf(axesOf(pose, convention), worldUp), 0.0, worldUp, convention);
+  }
+
+  // Turns around the world's up direction, tilts around the camera's horizontal right axis, and then rolls around the
+  // view direction. Turning and tilting do not change the roll.
+  inline void turnLevel(CameraPose& pose, double turnRight, double tiltUp, double rollRight, const Vector3d& worldUp, const ViewConvention& convention) {
     const CameraAxes axes = axesOf(pose, convention);
-    pose.position += motion.moveRight * axes.right + motion.moveUp * worldUp + motion.moveForward * axes.forward;
-    turnLevel(pose, 0.5 * motion.turnRight, 0.5 * motion.tiltUp, worldUp, convention);
+    LevelAngles angles = levelAnglesOf(axes, worldUp);
+    const Vector3d right = convention.mirror * cross(worldUp, angles.heading);
+    angles.heading = normalizedOr(std::cos(turnRight) * angles.heading + std::sin(turnRight) * right, angles.heading);
+    angles.tilt += tiltUp;
+    setLevelAngles(pose, angles, rollOf(axes, worldUp, convention) + rollRight, worldUp, convention);
+  }
+
+  // Turns, tilts and rolls around the camera's own axes at the same time, without limits.
+  inline void turnFree(CameraPose& pose, double turnRight, double tiltUp, double rollRight, const ViewConvention& convention) {
+    const Vector3d rotation { -tiltUp, convention.mirror * turnRight, -convention.mirror * rollRight };
+    const double angle = std::sqrt(dot(rotation, rotation));
+    if (angle < 1e-15) {
+      return;
+    }
+    const Vector3d axis = (std::sin(0.5 * angle) / angle) * rotation;
+    pose.orientation = normalized(pose.orientation * Quaternion { axis.x, axis.y, axis.z, std::cos(0.5 * angle) });
+  }
+
+  // Moves and turns the camera by one step.
+  // Half of the turn comes before the move and half after it, so a curve has the same shape at any frame rate.
+  inline void moveCamera(CameraPose& pose, const CameraMotion& motion, const MoveRules& rules, const Vector3d& worldUp, const ViewConvention& convention) {
+    const auto halfTurn = [&] {
+      if (rules.keepLevel) {
+        turnLevel(pose, 0.5 * motion.turnRight, 0.5 * motion.tiltUp, 0.5 * motion.rollRight, worldUp, convention);
+      } else {
+        turnFree(pose, 0.5 * motion.turnRight, 0.5 * motion.tiltUp, 0.5 * motion.rollRight, convention);
+      }
+    };
+
+    halfTurn();
+    const CameraAxes axes = axesOf(pose, convention);
+    const Vector3d heading = levelAnglesOf(axes, worldUp).heading;
+    // A rolled camera still moves sideways along the horizon.
+    const Vector3d right = rules.keepLevel ? convention.mirror * cross(worldUp, heading) : axes.right;
+    const Vector3d up = rules.keepLevel ? worldUp : axes.up;
+    const Vector3d forward = rules.levelForward ? heading : axes.forward;
+    pose.position += motion.moveRight * right + motion.moveUp * up + motion.moveForward * forward;
+    halfTurn();
+  }
+
+  // Follows a target speed with a delay, with the same result at any frame rate.
+  struct SmoothedSpeed {
+    double speed = 0.0;
+
+    // Returns the distance covered in this step. A smoothing time of zero follows at once.
+    double advance(double targetSpeed, double seconds, double smoothingSeconds) {
+      const double left = smoothingSeconds > 0.0 ? std::exp(-seconds / smoothingSeconds) : 0.0;
+      const double difference = speed - targetSpeed;
+      speed = targetSpeed + difference * left;
+      return targetSpeed * seconds + difference * std::max(smoothingSeconds, 0.0) * (1.0 - left);
+    }
+  };
+
+  // Spreads turns over time, with the same result at any frame rate. The camera ends up turned by the full angle.
+  struct SmoothedTurn {
+    // The part of the angle that is still to be turned.
+    double remaining = 0.0;
+
+    // The angle is added at once, as the mouse gives it. The speed applies during the whole step, as a held key does.
+    // Returns the angle to turn in this step.
+    double advance(double angle, double speed, double seconds, double smoothingSeconds) {
+      const double start = remaining + angle;
+      if (smoothingSeconds <= 0.0) {
+        remaining = 0.0;
+        return start + speed * seconds;
+      }
+      const double settled = speed * smoothingSeconds;
+      remaining = settled + (start - settled) * std::exp(-seconds / smoothingSeconds);
+      return start + speed * seconds - remaining;
+    }
+  };
+
+  inline double easeInOut(double t) {
+    const double x = std::clamp(t, 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+  }
+
+  // Returns the rotation between a and b on the shorter way around.
+  inline Quaternion slerp(const Quaternion& a, const Quaternion& b, double t) {
+    double cosAngle = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+    const double sign = cosAngle < 0.0 ? -1.0 : 1.0;
+    cosAngle = std::min(std::abs(cosAngle), 1.0);
+    const double angle = std::acos(cosAngle);
+    double weightA = 1.0 - t;
+    double weightB = t;
+    if (angle > 1e-6) {
+      weightA = std::sin((1.0 - t) * angle) / std::sin(angle);
+      weightB = std::sin(t * angle) / std::sin(angle);
+    }
+    weightB *= sign;
+    return normalized(Quaternion {
+      weightA * a.x + weightB * b.x, weightA * a.y + weightB * b.y,
+      weightA * a.z + weightB * b.z, weightA * a.w + weightB * b.w
+    });
+  }
+
+  inline CameraPose blendPose(const CameraPose& a, const CameraPose& b, double t) {
+    return CameraPose { a.position + t * (b.position - a.position), slerp(a.orientation, b.orientation, t) };
+  }
+
+  // Lenses are described by their vertical field of view in radians. The focal length is the one of a full-frame
+  // camera, whose sensor is 24 mm high.
+  constexpr double kMinFieldOfView = 5.0 * kDegreesToRadians;
+  constexpr double kMaxFieldOfView = 150.0 * kDegreesToRadians;
+
+  inline double focalLengthOf(double fieldOfView) {
+    return 12.0 / std::tan(0.5 * fieldOfView);
+  }
+
+  // Returns the factor for the projection matrix's x and y scale that turns one field of view into another.
+  inline double projectionScaleFor(double fromFieldOfView, double toFieldOfView) {
+    return std::tan(0.5 * fromFieldOfView) / std::tan(0.5 * toFieldOfView);
+  }
+
+  inline Matrix4d scaleProjection(const Matrix4d& viewToProjection, double scale) {
+    Matrix4d result = viewToProjection;
+    result[0][0] *= scale;
+    result[1][1] *= scale;
+    return result;
   }
 
   // Applies a saved start offset (rtx.camera.freeCameraPosition, freeCameraYaw and freeCameraPitch).
@@ -227,7 +370,7 @@ namespace dxvk::free_camera {
   inline void applyStartOffset(CameraPose& pose, const Vector3d& position, double yaw, double pitch,
                                const Vector3d& worldUp, const ViewConvention& convention) {
     const double upSign = worldUp.x + worldUp.y + worldUp.z < 0.0 ? -1.0 : 1.0;
-    turnLevel(pose, convention.forwardSign * yaw, -convention.forwardSign * upSign * pitch, worldUp, convention);
+    turnLevel(pose, convention.forwardSign * yaw, -convention.forwardSign * upSign * pitch, 0.0, worldUp, convention);
     pose.position += position;
   }
 

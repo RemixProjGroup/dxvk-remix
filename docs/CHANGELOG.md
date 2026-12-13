@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Free camera: smooth movement, lean, lens, and input that stays out of the game
+The free camera now starts and stops softly, can lean or turn without limits, can follow the game camera's movement, and can glide back when it is turned off. The mouse wheel changes its speed. The mouse turns it without a held button, and the game gets no keyboard and mouse input meanwhile; the middle mouse button hands them to the game and back. Holding back input works through the bridge. Games that load Remix in their own process also need `rtx.holdGameInputInNativeHosts`, which the menu says. The camera has a field of view of its own and can be focused by hand. The first-person weapon is hidden while it is on. The game's own field of view still decides what anti-culling keeps. FSR frame generation now gets the view that is on the screen. It got the game camera's.
+- Options: added `rtx.freeCam.keepHorizonLevel` (default on), `moveForwardLevel`, `movementSmoothing` (default 0.08 s), `turnSmoothing`, `followGameCamera`, `blendBackSeconds`, `hideViewModel` (default on), `holdGameInput` (default on), `keySwitchControls`, `keyMoveSlower`, `keyRollLeft`, `keyRollRight` and `keyLevelHorizon`. The ones that default on only act while the free camera is on. Key options can now name a mouse button, such as `MBUTTON`.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### New free camera
 The free camera turned in the frame of the game's camera, so the horizon rolled when the game's camera looked up or down, and it was dragged along whenever the game's camera moved. It is now a camera of its own in world space: it starts where the game's camera is with a level horizon, turns around the world's up direction, stops before it looks straight up or down, and stays where you leave it. Mouse turning is measured per pixel instead of per second, so it no longer depends on the frame rate. A click of the right mouse button no longer moves the camera back; a button and the Home key do that. Camera sequences that were recorded earlier play back as before. New sequences record the free view as the camera's own view.
 - Options: added `rtx.freeCam.mouseSensitivity`, `rtx.freeCam.worldUp` and `rtx.freeCam.keyJumpToGameCamera`; removed `rtx.camera.freeCameraViewRelative` (a leftover line in a config is ignored). `rtx.camera.freeCameraPosition`, `freeCameraYaw` and `freeCameraPitch` now set where the free camera starts and no longer change while you fly.

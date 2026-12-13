@@ -25,7 +25,6 @@
 #include <mutex>
 #include <nvapi.h>
 #include "../imgui/imgui.h"
-#include "rtx_bridge_message_channel.h"
 #include "rtx_terrain_baker.h"
 #include "rtx_nee_cache.h"
 #include "rtx_rtxdi_rayquery.h"
@@ -110,12 +109,6 @@ namespace dxvk {
 
   void RtxOptions::onAdvanceTimeChanged(DxvkDevice* device) {
     GlobalTime::get().setAdvanceTime(RtxOptions::advanceTime());
-  }
-
-  void RtxOptions::blockInputToGameInUIOnChange(DxvkDevice* device) {
-    const bool doBlock = RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None;
-
-    BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", doBlock ? 1 : 0, 0);
   }
 
   void RtxOptions::ViewModel::enableOnChange(DxvkDevice* device) {

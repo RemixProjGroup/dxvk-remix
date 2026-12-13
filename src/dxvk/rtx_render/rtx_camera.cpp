@@ -218,6 +218,60 @@ namespace dxvk
     return result;
   }
 
+  const Matrix4d& RtCamera::getViewToProjection(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamViewToProjection]
+      : m_matCache[MatrixType::ViewToProjection];
+  }
+
+  const Matrix4d& RtCamera::getPreviousViewToProjection(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamPreviousViewToProjection]
+      : m_matCache[MatrixType::PreviousViewToProjection];
+  }
+
+  const Matrix4d& RtCamera::getProjectionToView(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamProjectionToView]
+      : m_matCache[MatrixType::ProjectionToView];
+  }
+
+  const Matrix4d& RtCamera::getPreviousProjectionToView(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamPreviousProjectionToView]
+      : m_matCache[MatrixType::PreviousProjectionToView];
+  }
+
+  const Matrix4d& RtCamera::getViewToProjectionJittered(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamViewToProjectionJittered]
+      : m_matCache[MatrixType::ViewToProjectionJittered];
+  }
+
+  const Matrix4d& RtCamera::getPreviousViewToProjectionJittered(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamPreviousViewToProjectionJittered]
+      : m_matCache[MatrixType::PreviousViewToProjectionJittered];
+  }
+
+  const Matrix4d& RtCamera::getProjectionToViewJittered(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamProjectionToViewJittered]
+      : m_matCache[MatrixType::ProjectionToViewJittered];
+  }
+
+  const Matrix4d& RtCamera::getPreviousProjectionToViewJittered(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCache[MatrixType::FreeCamPreviousProjectionToViewJittered]
+      : m_matCache[MatrixType::PreviousProjectionToViewJittered];
+  }
+
+  const Matrix4& RtCamera::getViewToProjectionf(bool freecam) const {
+    return readsFreeCamera(freecam)
+      ? m_matCachef[MatrixType::FreeCamViewToProjection]
+      : m_matCachef[MatrixType::ViewToProjection];
+  }
+
   const Matrix4d& RtCamera::getViewToWorldToFreeCamViewToWorld() const {
     assert(m_type == CameraType::Main && isFreeCameraEnabled() && "Transform is only calculated for Main Camera when Free Camera is enabled");
     return m_matCache[MatrixType::ViewToWorldToFreeCamViewToWorld];
@@ -389,6 +443,8 @@ namespace dxvk
       // A sequence can only store the free camera as a turn in the game camera's frame, which cannot hold every view.
       // It stores the free view as the game's own instead, so playback shows the same picture.
       setting.worldToView = getWorldToViewf();
+      setting.viewToProjection = free_camera::scaleProjection(Matrix4d { setting.viewToProjection }, m_freeCameraProjectionScale);
+      setting.fov = m_freeCameraFov;
     }
     return setting;
   }
@@ -413,7 +469,7 @@ namespace dxvk
       const float fovScale = RtxOptions::AntiCulling::Light::fovScale();
       const float scaledHalfFov = std::min(fov * fovScale * 0.5f, 1.55f); // Clamp to half fov to 89 degrees
       const float projectionMatrixFovScale = std::tan(fov * 0.5f) / std::tan(scaledHalfFov);
-      Matrix4 viewToProjection = getViewToProjection();
+      Matrix4 viewToProjection = getViewToProjection(false);
       viewToProjection[0][0] *= projectionMatrixFovScale;
       viewToProjection[1][1] *= projectionMatrixFovScale;
 
@@ -530,20 +586,24 @@ namespace dxvk
     // The free camera replaces the view of the Main camera only. It starts from the game's view without shaking.
     RtFreeCamera::View freeView;
     if (m_type == CameraType::Main) {
-      if (!(flags & (uint32_t) UpdateFlag::UpdateFreeCamera)) {
+      const bool playsSequence = !(flags & (uint32_t) UpdateFlag::UpdateFreeCamera);
+      if (playsSequence) {
         freeView = getSequenceFreeView();
       } else if (pFreeCamera != nullptr) {
-        freeView = pFreeCamera->update(m_matCache[MatrixType::ViewToWorld], isLHS);
+        freeView = pFreeCamera->update(m_matCache[MatrixType::ViewToWorld], isLHS, fov);
       }
 
       const bool wasFreeCameraEnabled = isFreeCameraEnabled();
       m_isFreeCameraEnabled.store(freeView.active, std::memory_order_relaxed);
+      m_freeCameraFov = freeView.fieldOfView;
+      m_freeCameraProjectionScale = freeView.projectionScale;
       if (freeView.active && !wasFreeCameraEnabled) {
         startFreeCameraHistory();
       }
-      if (freeView.cut || (!freeView.active && wasFreeCameraEnabled)) {
+      if (freeView.cut || playsSequence != m_playedSequence) {
         invalidateViewHistory(frameIdx);
       }
+      m_playedSequence = playsSequence;
     }
 
     // Apply camera shaking
@@ -612,6 +672,8 @@ namespace dxvk
       return isCameraCut();
     }
 
+    updateFreeCameraProjection(freeView.projectionScale);
+
     auto freeCamViewToWorld = freeView.viewToWorld;
 
     if (RtxOptions::shakeCamera()) {
@@ -644,6 +706,7 @@ namespace dxvk
   RtFreeCamera::View RtCamera::getSequenceFreeView() const {
     RtFreeCamera::View view;
     view.active = m_context.enableFreeCamera;
+    view.fieldOfView = m_context.fov;
     if (view.active) {
       view.viewToWorld = free_camera::sequenceViewToWorld(
         m_context.freeCameraViewRelative ? m_matCache[MatrixType::ViewToWorld] : Matrix4d(),
@@ -660,6 +723,27 @@ namespace dxvk
     m_matCache[MatrixType::FreeCamPreviousViewToWorld] = m_matCache[MatrixType::PreviousPreviousViewToWorld];
     m_matCache[MatrixType::FreeCamTranslatedWorldToView] = m_matCache[MatrixType::PreviousTranslatedWorldToView];
     m_matCache[MatrixType::FreeCamViewToTranslatedWorld] = m_matCache[MatrixType::PreviousViewToTranslatedWorld];
+    m_matCache[MatrixType::FreeCamViewToProjection] = m_matCache[MatrixType::PreviousViewToProjection];
+    m_matCache[MatrixType::FreeCamProjectionToView] = m_matCache[MatrixType::PreviousProjectionToView];
+    // The jittered projections have not moved on to this frame yet.
+    m_matCache[MatrixType::FreeCamViewToProjectionJittered] = m_matCache[MatrixType::ViewToProjectionJittered];
+    m_matCache[MatrixType::FreeCamProjectionToViewJittered] = m_matCache[MatrixType::ProjectionToViewJittered];
+  }
+
+  void RtCamera::updateFreeCameraProjection(double projectionScale) {
+    m_matCache[MatrixType::FreeCamPreviousViewToProjection] = m_matCache[MatrixType::FreeCamViewToProjection];
+    m_matCache[MatrixType::FreeCamPreviousProjectionToView] = m_matCache[MatrixType::FreeCamProjectionToView];
+    m_matCache[MatrixType::FreeCamPreviousViewToProjectionJittered] = m_matCache[MatrixType::FreeCamViewToProjectionJittered];
+    m_matCache[MatrixType::FreeCamPreviousProjectionToViewJittered] = m_matCache[MatrixType::FreeCamProjectionToViewJittered];
+
+    // The jitter is an offset in clip space, so it is the same for every field of view.
+    const Matrix4d viewToProjection = free_camera::scaleProjection(m_matCache[MatrixType::ViewToProjection], projectionScale);
+    const Matrix4d viewToProjectionJittered = free_camera::scaleProjection(m_matCache[MatrixType::ViewToProjectionJittered], projectionScale);
+    m_matCache[MatrixType::FreeCamViewToProjection] = viewToProjection;
+    m_matCache[MatrixType::FreeCamProjectionToView] = inverse(viewToProjection);
+    m_matCache[MatrixType::FreeCamViewToProjectionJittered] = viewToProjectionJittered;
+    m_matCache[MatrixType::FreeCamProjectionToViewJittered] = inverse(viewToProjectionJittered);
+    m_matCachef[MatrixType::FreeCamViewToProjection] = viewToProjection;
   }
 
   void RtCamera::getJittering(float jitter[2]) const {
@@ -760,17 +844,17 @@ namespace dxvk
     auto& translatedWorldToView = getTranslatedWorldToView(freecam);
     auto& viewToWorld = getViewToWorld(freecam);
     auto& viewToTranslatedWorld = getViewToTranslatedWorld(freecam);
-    auto& viewToProjection = getViewToProjection();
-    auto& projectionToView = getProjectionToView();
+    auto& viewToProjection = getViewToProjection(freecam);
+    auto& projectionToView = getProjectionToView(freecam);
     auto& prevWorldToView = getPreviousWorldToView(freecam);
     auto& prevTranslatedWorldToView = getPreviousTranslatedWorldToView(freecam);
     auto& prevViewToWorld = getPreviousViewToWorld(freecam);
-    auto& viewToProjectionJittered = getViewToProjectionJittered();
-    auto& projectionToViewJittered = getProjectionToViewJittered();
-    auto& prevViewToProjection = getPreviousViewToProjection();
-    auto& prevViewToProjectionJittered = getPreviousViewToProjectionJittered();
-    auto& prevProjectionToView = getPreviousProjectionToView();
-    auto& prevProjectionToViewJittered = getPreviousProjectionToViewJittered();
+    auto& viewToProjectionJittered = getViewToProjectionJittered(freecam);
+    auto& projectionToViewJittered = getProjectionToViewJittered(freecam);
+    auto& prevViewToProjection = getPreviousViewToProjection(freecam);
+    auto& prevViewToProjectionJittered = getPreviousViewToProjectionJittered(freecam);
+    auto& prevProjectionToView = getPreviousProjectionToView(freecam);
+    auto& prevProjectionToViewJittered = getPreviousProjectionToViewJittered(freecam);
     auto viewToPrevView = prevWorldToView * viewToWorld;
 
     Camera camera;

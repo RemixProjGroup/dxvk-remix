@@ -21,11 +21,17 @@
 */
 #pragma once
 
+#include <chrono>
+#include <optional>
+#include <string>
+
 #include "rtx_free_camera_math.h"
 #include "rtx_option.h"
 #include "../../util/util_keybind.h"
 
 namespace dxvk {
+
+  struct DofLens;
 
   // A camera of its own in world space, which the user flies through the scene.
   // It starts where the game's camera is and does not follow it afterwards.
@@ -40,55 +46,173 @@ namespace dxvk {
     };
 
     RTX_OPTION("rtx.freeCam", float, mouseSensitivity, 0.1f,
-               "How far the free camera turns when the mouse moves, in degrees per pixel.\n"
-               "It does not depend on the frame rate.");
+               "How far the free camera turns when the mouse moves, in degrees per mouse step, which is about one pixel.\n"
+               "It does not depend on the frame rate. The camera turns slower while it is zoomed in.");
     RTX_OPTION("rtx.freeCam", WorldUp, worldUp, WorldUp::GameSettings,
                "Which way is up for the free camera. Change it when turning left and right tilts the horizon.\n"
                "0: From the game settings (rtx.zUp), 1: Y, 2: Z.");
+    RTX_OPTION("rtx.freeCam", bool, keepHorizonLevel, true,
+               "Keeps the horizon level while the free camera turns, and stops it before it looks straight up or down.\n"
+               "Off, the camera turns around its own axes without limits, so it can loop over and fly upside down.");
+    RTX_OPTION("rtx.freeCam", bool, moveForwardLevel, false,
+               "Moves the free camera forward and back at the same height, wherever it looks.");
+    RTX_OPTION("rtx.freeCam", float, movementSmoothing, 0.08f,
+               "How softly the free camera starts and stops moving, in seconds. 0 moves and stops at once.\n"
+               "Higher values suit slow, filmic moves.");
+    RTX_OPTION("rtx.freeCam", float, turnSmoothing, 0.f,
+               "How softly the free camera follows the mouse and the look keys, in seconds. 0 turns at once.");
+    RTX_OPTION("rtx.freeCam", bool, followGameCamera, false,
+               "Moves the free camera along when the game's camera moves, so it stays with a walking character.\n"
+               "It keeps its own view direction.");
+    RTX_OPTION("rtx.freeCam", float, blendBackSeconds, 0.f,
+               "How long the view takes to glide back to the game's camera when the free camera is turned off, in seconds.\n"
+               "Range 0 to 3. 0 cuts back at once.");
+    RTX_OPTION("rtx.freeCam", bool, hideViewModel, true,
+               "Hides the first-person weapon and hands while the free camera is on.\n"
+               "It needs Remix's view model support (rtx.viewModel.enable) to know them.");
+    RTX_OPTION("rtx.freeCam", bool, holdGameInput, true,
+               "Holds back the game's keyboard and mouse input while they move the free camera.\n"
+               "It works in games that run through the bridge. Games that load Remix in their own process also need "
+               "rtx.holdGameInputInNativeHosts.");
     RTX_OPTION("rtx.freeCam", VirtualKeys, keyJumpToGameCamera, {VirtualKey{VK_HOME}},
                "Moves the free camera to where the game's camera is now.\nExample override: 'rtx.freeCam.keyJumpToGameCamera = P'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keySwitchControls, {VirtualKey{VK_MBUTTON}},
+               "Hands the keyboard and mouse to the game while the free camera stays where it is, and back to the free camera.\n"
+               "Example override: 'rtx.freeCam.keySwitchControls = P'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveSlower, {VirtualKey{'C'}},
+               "Moves the free camera at a quarter of the speed while held.\nExample override: 'rtx.freeCam.keyMoveSlower = P'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyRollLeft, {VirtualKey{'U'}},
+               "Leans the free camera to the left.\nExample override: 'rtx.freeCam.keyRollLeft = P'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyRollRight, {VirtualKey{'O'}},
+               "Leans the free camera to the right.\nExample override: 'rtx.freeCam.keyRollRight = P'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyLevelHorizon, {VirtualKey{'R'}},
+               "Levels the free camera's horizon again.\nExample override: 'rtx.freeCam.keyLevelHorizon = P'");
 
     struct View {
       bool active = false;
       // The view jumped, so the images of earlier frames are of no use.
       bool cut = false;
       Matrix4d viewToWorld;
+      // The vertical field of view in radians.
+      float fieldOfView = 0.f;
+      // The factor for the x and y scale of the game's projection that gives this field of view.
+      double projectionScale = 1.0;
+    };
+
+    // What the menu knows about the window and the mouse in this frame.
+    struct WindowInput {
+      bool menuOpen = false;
+      bool gameInForeground = false;
+      // A wait screen covers the game.
+      bool paused = false;
+      // The mouse movement comes from the mouse itself and not from the cursor.
+      bool hasRawMouse = false;
+      double rawMouseRight = 0.0;
+      double rawMouseDown = 0.0;
     };
 
     // Reads the keyboard and mouse from the menu's input state.
-    void readInput();
+    void readInput(const WindowInput& window);
+
+    // Whether the cursor is hidden and held, because the mouse turns the camera.
+    bool holdsMouse() const { return m_holdsMouse; }
+    // Whether the game must not get keyboard and mouse input.
+    bool holdsGameInput() const { return m_holdsGameInput; }
 
     // Advances the camera by one rendered frame and returns its view.
-    View update(const Matrix4d& gameViewToWorld, bool isLHS);
+    View update(const Matrix4d& gameViewToWorld, bool isLHS, float gameFieldOfView);
 
     // Moves the camera with the host's render origin.
     void shiftOrigin(const Vector3& offset);
 
+    // Returns the lens for the depth of field effect.
+    // Returns nothing while the effect keeps its own settings.
+    std::optional<DofLens> getDofLens() const;
+
     void showImguiSettings();
 
+    // Returns true while a short note about the camera is on the screen.
+    bool getHudMessage(std::string& text, std::string& subText) const;
+
   private:
+    enum class State {
+      Off,
+      Flying,
+      BlendingBack,
+    };
+
     struct Input {
       // Held keys, from -1 to 1.
       Vector3d move { 0.0, 0.0, 0.0 };  // Right, up and forward.
       double turnRight = 0.0;
       double tiltUp = 0.0;
-      bool fast = false;
+      double rollRight = 0.0;
+      double speed = 1.0;
 
-      // Mouse movement since the last rendered frame, in pixels.
+      // Mouse movement since the last rendered frame.
       double mouseRight = 0.0;
       double mouseDown = 0.0;
     };
 
-    void start(const Matrix4d& gameViewToWorld, const free_camera::ViewConvention& convention);
-    free_camera::CameraMotion takeMotion();
+    void start(const Matrix4d& gameViewToWorld);
+    void stop();
+    void stopMotion();
+    void fly(double seconds);
+    void jumpTo(const Matrix4d& gameViewToWorld);
     Vector3d getWorldUp() const;
+    double getFieldOfView() const;
+    double getProjectionScale() const;
+    void switchControls();
+    void showControlsMessage();
+    void setHudMessage(const std::string& text, const std::string& subText);
+    void showLensSettings();
+    static void showKeySettings();
 
-    bool m_active = false;
-    bool m_jumpToGameCamera = false;
+    State m_state = State::Off;
     free_camera::CameraPose m_pose;
+    free_camera::ViewConvention m_convention;
     // The game camera's up direction when the free camera started.
     Vector3d m_startUp { 0.0, 0.0, 1.0 };
+    Vector3d m_lastGamePosition { 0.0, 0.0, 0.0 };
+    bool m_wasLevel = true;
+    bool m_jumpToGameCamera = false;
+
     Input m_input;
+    free_camera::SmoothedSpeed m_moveRight;
+    free_camera::SmoothedSpeed m_moveUp;
+    free_camera::SmoothedSpeed m_moveForward;
+    free_camera::SmoothedTurn m_turnRight;
+    free_camera::SmoothedTurn m_tiltUp;
+    free_camera::SmoothedTurn m_rollRight;
+    // The mouse wheel's changes to the movement speed.
+    double m_speedFactor = 1.0;
+
+    // The user gave the keyboard and mouse to the game.
+    bool m_playsGame = false;
+    uint32_t m_framesWithoutView = 0;
+    bool m_holdsMouse = false;
+    bool m_holdsGameInput = false;
+
+    // The blend back to the game's camera.
+    free_camera::CameraPose m_blendStart;
+    double m_blendStartFieldOfView = 0.0;
+    double m_blendSeconds = 0.0;
+    double m_blendTime = 0.0;
+
+    // The lens. Without a field of view of its own, the camera uses the game's.
+    std::optional<double> m_fieldOfView;
+    double m_gameFieldOfView = 1.0;
+    bool m_hasOwnFocus = false;
+    float m_focusMeters = 5.f;
+    float m_fNumber = 2.8f;
+    // The number of the last focus measurement that the depth of field effect holds.
+    // Zero uses m_focusMeters.
+    uint32_t m_heldFocus = 0;
+    uint32_t m_focusMeasurements = 0;
+
+    std::string m_hudText;
+    std::string m_hudSubText;
+    std::chrono::steady_clock::time_point m_hudMessageEnd;
   };
 
 }

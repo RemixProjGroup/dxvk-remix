@@ -24,6 +24,7 @@
 
 #include "imgui.h"
 
+#include <atomic>
 #include <chrono>
 #include <iterator>
 #define WIN32_LEAN_AND_MEAN
@@ -52,6 +53,7 @@ namespace dxvk {
   class DxvkContext;
   class DxvkObjects;
   class RtxGraphGUI;
+  class RtFreeCamera;
 
   /**
    * \brief DXVK ImGUI
@@ -109,6 +111,10 @@ namespace dxvk {
     static void SetFogStates(const fast_unordered_cache<FogState>& fogStates, XXH64_hash_t usedFogHash);
 
     void switchMenu(UIType type, bool force = false);
+
+    // Any thread. Returns whether the menu, the free camera or the shader wait screen keeps the keyboard and mouse
+    // from the game.
+    bool holdsGameInput() const { return m_holdsGameInput.load(std::memory_order_relaxed); }
     
     enum Tabs {
       kTab_Rendering = 0,
@@ -202,6 +208,7 @@ namespace dxvk {
     std::chrono::time_point<std::chrono::steady_clock> m_hudMessageStartTime;
     // The shader prewarm wait screen (rtx.shader.blockUntilPrewarmed) is up, and the game's input is held back.
     bool m_prewarmScreenActive = false;
+    std::atomic<bool> m_holdsGameInput = false;
     bool m_reflexRangesInitialized = false;
     float m_currentGameToRenderDurationMin;
     float m_currentGameToRenderDurationMax;
@@ -221,6 +228,11 @@ namespace dxvk {
     }
 
     void update(const Rc<DxvkContext>& ctx);
+
+    void updateFreeCameraInput(RtFreeCamera& freeCamera);
+    // Keeps the cursor away from the window's edges, so that it cannot leave the game while it is hidden.
+    void keepCursorInWindow();
+    void updateGameInputHold(const RtFreeCamera& freeCamera);
 
     void updateQuickActions(const Rc<DxvkContext>& ctx);
 

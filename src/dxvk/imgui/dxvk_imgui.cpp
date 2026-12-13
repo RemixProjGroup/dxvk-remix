@@ -918,12 +918,6 @@ namespace dxvk {
       RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::User);
       RtxOptions::showUI.setDeferred(type);
     }
-
-    // The shader prewarm wait screen keeps holding the game's input after the menu closes.
-    if (RtxOptions::blockInputToGameInUI()) {
-      BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG",
-                                       type != UIType::None || m_prewarmScreenActive ? 1 : 0, 0);
-    }
   }
   
   void ImGUI::showMaterialOptions() {
@@ -1108,7 +1102,8 @@ namespace dxvk {
 
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
-    ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera().readInput();
+    RtFreeCamera& freeCamera = ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera();
+    updateFreeCameraInput(freeCamera);
     updateQuickActions(ctx);
 
     m_splash->update(m_largeFont);
@@ -1161,7 +1156,11 @@ namespace dxvk {
     if (showUI == UIType::None) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
-      restoreSystemCursor();
+      if (freeCamera.holdsMouse()) {
+        hideSystemCursor();
+      } else {
+        restoreSystemCursor();
+      }
     } else {
       // The software cursor replaces the system cursor only over the game window, so the process's other windows, such
       // as a tool's control panel, keep their cursor.
@@ -1181,6 +1180,7 @@ namespace dxvk {
     }
 
     showShaderPrewarmScreen(ctx);
+    updateGameInputHold(freeCamera);
 
     showHudMessages(ctx);
 
@@ -1202,6 +1202,46 @@ namespace dxvk {
 #endif
 
     ImGui::Render();
+  }
+
+  void ImGUI::updateFreeCameraInput(RtFreeCamera& freeCamera) {
+    RtFreeCamera::WindowInput window;
+    window.menuOpen = RtxOptions::showUI() != UIType::None;
+    window.paused = m_prewarmScreenActive;
+    if (m_overlayWin.ptr() != nullptr) {
+      window.gameInForeground = m_overlayWin->isOurForeground();
+      window.hasRawMouse = m_overlayWin->takeRawMouseMovement(window.rawMouseRight, window.rawMouseDown);
+    } else {
+      window.gameInForeground = GetForegroundWindow() == m_gameHwnd;
+    }
+    freeCamera.readInput(window);
+
+    // The cursor itself turns the camera when there is no raw input, so it is left alone then.
+    if (freeCamera.holdsMouse() && window.hasRawMouse) {
+      keepCursorInWindow();
+    }
+  }
+
+  void ImGUI::keepCursorInWindow() {
+    RECT client {};
+    POINT cursor {};
+    if (!GetClientRect(m_gameHwnd, &client) || !GetCursorPos(&cursor)) {
+      return;
+    }
+    POINT center { client.right / 2, client.bottom / 2 };
+    ClientToScreen(m_gameHwnd, &center);
+    if (std::abs(cursor.x - center.x) > client.right / 4 || std::abs(cursor.y - center.y) > client.bottom / 4) {
+      SetCursorPos(center.x, center.y);
+    }
+  }
+
+  void ImGUI::updateGameInputHold(const RtFreeCamera& freeCamera) {
+    const bool menuHolds = RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None;
+    const bool holds = m_prewarmScreenActive || menuHolds || freeCamera.holdsGameInput();
+    if (m_holdsGameInput.exchange(holds, std::memory_order_relaxed) != holds) {
+      // The bridge client holds back the game's keyboard and mouse input while the UI is active.
+      BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", holds ? 1 : 0, 0);
+    }
   }
 
   void ImGUI::updateQuickActions(const Rc<DxvkContext>& ctx) {
@@ -1629,11 +1669,6 @@ namespace dxvk {
     }
     m_prewarmScreenActive = active;
 
-    // The bridge client holds back the game's keyboard and mouse input while the UI is active. When the screen closes,
-    // the open menu decides again.
-    const bool menuBlocksInput = RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None;
-    BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", active || menuBlocksInput ? 1 : 0, 0);
-
     Logger::info(active ? "[ShaderPrewarm] wait screen shown, game input held until the shaders are ready"
                         : "[ShaderPrewarm] wait screen closed");
   }
@@ -1703,10 +1738,13 @@ namespace dxvk {
   }
 
   struct HudMessage {
-    HudMessage(const std::string& text, const std::optional<std::string>& subText) : text{ text }, subText{ subText } {}
+    HudMessage(const std::string& text, const std::optional<std::string>& subText, bool isProgress = true)
+      : text{ text }, subText{ subText }, isProgress{ isProgress } {}
 
     std::string text;
     std::optional<std::string> subText;
+    // Adds animated dots to the text.
+    bool isProgress;
   };
 
   void ImGUI::showHudMessages(const Rc<DxvkContext>& ctx) {
@@ -1796,6 +1834,12 @@ namespace dxvk {
       hudMessages.emplace_back(screenshotText, screenshotSubText);
     }
 
+    std::string freeCameraText;
+    std::string freeCameraSubText;
+    if (common->getSceneManager().getCameraManager().getFreeCamera().getHudMessage(freeCameraText, freeCameraSubText)) {
+      hudMessages.emplace_back(freeCameraText, freeCameraSubText, false);
+    }
+
     // Draw Hud Messages
 
     if (!hudMessages.empty()) {
@@ -1841,7 +1885,9 @@ namespace dxvk {
           constexpr auto dotSequence{ "..." };
           std::string animatedMessageText{ message.text };
 
-          animatedMessageText.append(dotSequence, dotSequenceLength);
+          if (message.isProgress) {
+            animatedMessageText.append(dotSequence, dotSequenceLength);
+          }
 
           // Add a large main text and smaller sub text for each message
 
@@ -1849,7 +1895,7 @@ namespace dxvk {
           ImGui::Text(animatedMessageText.c_str());
           ImGui::PopFont();
 
-          if (message.subText) {
+          if (message.subText && !message.subText->empty()) {
             ImGui::Text(message.subText->c_str());
           }
 
@@ -5787,6 +5833,20 @@ namespace dxvk {
     io.Fonts->SetTexID(ImGui_ImplDxvk::AddTexture(sampler, m_fontTextureView));
   }
 
+  namespace {
+    // Returns ImGuiMouseButton_COUNT for a key of the keyboard.
+    ImGuiMouseButton toImGuiMouseButton(int virtualKey) {
+      switch (virtualKey) {
+      case VK_LBUTTON: return ImGuiMouseButton_Left;
+      case VK_RBUTTON: return ImGuiMouseButton_Right;
+      case VK_MBUTTON: return ImGuiMouseButton_Middle;
+      case VK_XBUTTON1: return 3;
+      case VK_XBUTTON2: return 4;
+      default: return ImGuiMouseButton_COUNT;
+      }
+    }
+  }
+
   bool ImGUI::checkHotkeyState(const VirtualKeys& virtKeys, const bool allowContinuousPress) {
     bool result = false;
     if(virtKeys.size() > 0) {
@@ -5799,6 +5859,8 @@ namespace dxvk {
           result = result && io.KeyCtrl;
         } else if(vk.val == VK_MENU) {
           result = result && io.KeyAlt;
+        } else if (const ImGuiMouseButton button = toImGuiMouseButton(vk.val); button != ImGuiMouseButton_COUNT) {
+          result = result && (allowContinuousPress ? ImGui::IsMouseDown(button) : ImGui::IsMouseClicked(button));
         } else {
           ImGuiKey key = ImGui::GetKeyIndex(ImGui_ImplWin32_VirtualKeyToImGuiKey(vk.val));
           if (allowContinuousPress) {
