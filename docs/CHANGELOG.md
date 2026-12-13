@@ -128,6 +128,22 @@ A graph property of a flexible type (Any) set from a USD token took the token fo
 An option layer's flag for a pending blend strength change was never initialized, so in some builds (seen in MSVC builds) a layer could start with it set and reset every value's own blend strength and threshold to the layer's on the next update. Option write components of Remix Logic store their strength per value, so their writes could blend at the wrong strength. The flag now starts cleared. The `test_option_write_components` unit test found it in the Windows CI build.
 - Options: none.
 - Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+### World-space capture: objects placed by a shared camera constant no longer lag the camera
+A draw whose shared camera constant (object times camera) was divided by the frame camera used the previous frame's camera when it came before the first camera draw of a frame. While the camera moved, such objects lagged behind the rest of the scene and changed identity every frame, so they flickered. When the shader also has the `objectToWorldConstant` named in `substituteConstants` as a full affine transform, the draw now takes its own camera from the two matrices and its exact placement from the game. Other shared-camera draws wait for this frame's camera while the camera moves, as view-space draws do.
+- Options: none (applies with `rtx.worldSpaceCapture.sharedCameraConstants`, `substituteConstants` and `objectToWorldConstant` set).
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### World-space capture: UI drawn with per-window vectors is recognized as UI
+`rtx.worldSpaceCapture.autoCategories` marked a draw as UI only by its matrix (orthographic, or perspective without a depth test). Some games place UI with vectors instead, such as one transform per window in a constant array read with relative addressing, so their UI was ray traced out of sight. A textured draw without a depth test whose vertex shader's constant table names no matrix is now UI too. Shaders without a constant table behave as before.
+- Options: none (extends `rtx.worldSpaceCapture.autoCategories`).
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+
+### World-space capture: re-capture only when constants that reach the captured outputs change
+Vertex shaders often read constants that feed only outputs the capture does not keep, such as fog, shadow-map coordinates or view-dependent lighting, and each change of one replayed the capture although the geometry was the same. With the new option, each vertex shader is read once to find the float constants that can reach position, the captured texture coordinate, normal and color, and only those decide whether a capture is replayed. The geometry hash and the frontend's draw identity take the same registers, so a skipped capture keeps its object when only a left-out constant changes. Otherwise the object was dropped every other frame and blinked. Shaders the reader does not understand keep hashing every constant. `rtx.d3d9v2.log` reports skipped captures and the ones the scene could not keep. In a still The Sims 3 living room (headless, 1024x768), turning it on skipped 183 of 194 captured draws per frame, cut in-place geometry rebuilds from about 44,000 to 5,900 per 600 frames, and took 600 frames from 2.6 s to 1.9 s.
+- Options: added `rtx.worldSpaceCapture.hashCapturedConstantsOnly` (default off). Preset-independent: it changes which draws are re-captured, not image quality.
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#constants-that-reach-the-captured-outputs)
 
 ### Fix: RTX IO textures released or shown before their reads finished
 A texture loaded through RTX IO (`rtx.io.enabled`) whose read failed to enqueue halfway, or whose RTX IO timeline could not be queried, could be published while reads were still writing it, or released while RTX IO still wrote into it. A texture is now published only after all of its reads complete, and a failed load keeps its image referenced until the reads it did enqueue are done, then is dropped. The failed texture keeps its previous image and is retried only by a forced load (hot reload), and the failure is logged. A timeline query that fails counts as not complete, and the RTX IO thread no longer flushes after RTX IO was released. Port of part of upstream `1b1c24bf787`.
