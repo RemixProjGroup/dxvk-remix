@@ -1059,10 +1059,11 @@ void testGraphWithCycle() {
   test.connectNodes(nodeC, "outputFloat", nodeA, "inputFloat");
   
   Logger::info("Expecting 'err:   Graph /World/cyclicGraph has a cycle...'");
-  // Test that the assert fires when a cycle is detected
-  // TODO: this fires an assert I want to test for, but we can't catch asserts.  need to refactor it to a throw or something.
+  // Every node is in the cycle, so none of them is loaded.
   std::vector<GraphUsdParserTestApp::DAGNode> nodes = GraphUsdParserTestApp::getDAGSortedNodes(graphPrim);
-  
+  if (!nodes.empty()) {
+    throw DxvkError(str::format("testGraphWithCycle: expected no sorted nodes, got ", nodes.size()));
+  }
 }
 
 void testHashType() {
