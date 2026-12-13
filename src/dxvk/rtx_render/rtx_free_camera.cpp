@@ -41,6 +41,9 @@ namespace dxvk {
     constexpr double kFastFactor = 4.0;
     constexpr double kSlowFactor = 0.25;
     constexpr double kWheelFactor = 1.2;
+    // How many times as fast or as long the speed and the lens get in a second with a held gamepad button.
+    constexpr double kSpeedRate = 2.5;
+    constexpr double kZoomRate = 1.6;
     constexpr double kMinSpeedFactor = 0.001;
     constexpr double kMaxSpeedFactor = 1000.0;
     constexpr const char* kSavedPositionsFile = "Saved Positions.txt";
@@ -120,7 +123,13 @@ namespace dxvk {
     // The default keys place "pitch down" above "pitch up", as on a flight stick, so it raises the view.
     m_input.tiltUp = tiltSign * (held(Keys::keyPitchDown()) - held(Keys::keyPitchUp()));
     m_input.rollRight = held(keyRollRight()) - held(keyRollLeft());
+    m_input.zoomIn = 0.0;
+    m_input.speedUp = 0.0;
     m_input.speed = (held(Keys::keyMoveFaster()) > 0.0 ? kFastFactor : 1.0) * (held(keyMoveSlower()) > 0.0 ? kSlowFactor : 1.0);
+
+    if (useGamepad()) {
+      addGamepadInput();
+    }
 
     if (keysAvailable && ImGUI::checkHotkeyState(keyJumpToGameCamera())) {
       m_jumpToGameCamera = true;
@@ -162,8 +171,30 @@ namespace dxvk {
 
     if (io.MouseWheel != 0.f && !mouseOverMenu) {
       m_speedFactor = std::clamp(m_speedFactor * std::pow(kWheelFactor, double(io.MouseWheel)), kMinSpeedFactor, kMaxSpeedFactor);
-      setHudMessage(str::format("Speed x ", std::round(m_speedFactor * 100.0) / 100.0), "");
+      showSpeedMessage();
     }
+  }
+
+  void RtFreeCamera::showSpeedMessage() {
+    setHudMessage(str::format("Speed x ", std::round(m_speedFactor * 100.0) / 100.0), "");
+  }
+
+  void RtFreeCamera::addGamepadInput() {
+    const CameraGamepad::State pad = m_gamepad.read();
+    const double tiltSign = RtCamera::freeCameraInvertY() ? -1.0 : 1.0;
+    const auto add = [](double& value, double amount) {
+      value = std::clamp(value + amount, -1.0, 1.0);
+    };
+    add(m_input.move.x, pad.leftStick.x);
+    add(m_input.move.y, pad.rightTrigger - pad.leftTrigger);
+    add(m_input.move.z, pad.leftStick.y);
+    // As with the mouse, a zoomed view turns slower.
+    const double turnScale = 1.0 / std::max(getProjectionScale(), 1.0);
+    add(m_input.turnRight, turnScale * pad.rightStick.x);
+    add(m_input.tiltUp, turnScale * tiltSign * pad.rightStick.y);
+    add(m_input.rollRight, pad.shoulders);
+    m_input.zoomIn = pad.dpadX;
+    m_input.speedUp = pad.dpadY;
   }
 
   void RtFreeCamera::switchControls() {
@@ -422,6 +453,14 @@ namespace dxvk {
     if (RtCamera::lockFreeCamera()) {
       stopMotion();
       return;
+    }
+
+    if (m_input.speedUp != 0.0) {
+      m_speedFactor = std::clamp(m_speedFactor * std::pow(kSpeedRate, m_input.speedUp * seconds), kMinSpeedFactor, kMaxSpeedFactor);
+      showSpeedMessage();
+    }
+    if (m_input.zoomIn != 0.0) {
+      setFieldOfView(free_camera::fieldOfViewOf(free_camera::focalLengthOf(getFieldOfView()) * std::pow(kZoomRate, m_input.zoomIn * seconds)));
     }
 
     const double speed = RtxOptions::sceneScale() * RtCamera::freeCameraSpeed() * m_speedFactor * m_input.speed;

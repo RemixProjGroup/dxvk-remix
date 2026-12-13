@@ -453,6 +453,23 @@ namespace dxvk {
       expect(square.left == 420.0 && square.right == 1500.0 && square.top == 0.0 && square.bottom == 1080.0, "a narrower picture has bars at the sides");
     }
 
+    void testStick() {
+      expect(stickResponse(0.1, -0.1).x == 0.0 && stickResponse(0.1, -0.1).y == 0.0 && stickResponse(0.0, 0.0).x == 0.0, "a stick near its middle does nothing");
+      expect(std::abs(stickResponse(1.0, 0.0).x - 1.0) < 1e-12 && std::abs(stickResponse(0.0, -1.0).y + 1.0) < 1e-12, "a stick at its end gives full speed");
+      const StickPosition corner = stickResponse(1.0, 1.0);
+      expect(std::abs(std::sqrt(corner.x * corner.x + corner.y * corner.y) - 1.0) < 1e-12, "a corner is not faster");
+      const StickPosition half = stickResponse(0.3, 0.4);
+      expect(std::abs(half.y / half.x - 4.0 / 3.0) < 1e-12 && half.y < 0.2, "a small movement is precise and keeps its direction");
+      double last = 0.0;
+      bool rises = true;
+      for (int i = 16; i <= 100; i++) {
+        const double value = stickResponse(i / 100.0, 0.0).x;
+        rises &= value > last;
+        last = value;
+      }
+      expect(rises && stickResponse(0.16, 0.0).x < 0.001, "the steering starts softly and only rises");
+    }
+
     void testStartOffset() {
       forEachGame([](const Game& game) {
         const Matrix4d view = game.camera(0.0, 0.0);
@@ -530,6 +547,7 @@ namespace dxvk {
       testLens();
       testHeadingNumbers();
       testFraming();
+      testStick();
       testStartOffset();
       testOriginShift();
       testFollowedMovement();

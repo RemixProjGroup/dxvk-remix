@@ -88,6 +88,21 @@ These settings are on the window's Move tab.
 - **Jump to Game Camera** moves the free camera to where the game's camera is now and levels the horizon.
 - **World Up Direction** tells the free camera which way is up. Change it when turning left and right tilts the horizon.
 
+### Gamepad
+
+**Move the Camera With a Gamepad** under **Gamepad** on the Move tab is off by default. The keyboard and mouse keep working beside it.
+
+| Control | Action |
+|---|---|
+| Left stick | Move |
+| Right stick | Look around |
+| Right trigger, left trigger | Move up and down |
+| Shoulder buttons | Lean |
+| D-pad up, down | Move faster and slower |
+| D-pad right, left | Zoom in and out |
+
+The gamepad only moves the camera while you are moving the camera, not while you play the game. Remix cannot hold back a gamepad's input from the game, so the player character may move at the same time. It works with gamepads that Windows or Wine offer through XInput.
+
 ### Saved positions
 
 **Saved Positions** on the Move tab keeps places with their view direction and lens. Type a name and press **Save This Position**. Each position has its buttons:

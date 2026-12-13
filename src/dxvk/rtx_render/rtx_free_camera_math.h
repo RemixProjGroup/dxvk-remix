@@ -326,6 +326,24 @@ namespace dxvk::free_camera {
     }
   };
 
+  struct StickPosition {
+    double x = 0.0;
+    double y = 0.0;
+  };
+
+  // Turns a gamepad stick's raw position, from -1 to 1 on each axis, into how hard it steers.
+  // A stick near its middle does nothing, and the square gives small movements more precision. The direction stays.
+  inline StickPosition stickResponse(double x, double y) {
+    constexpr double kDeadZone = 0.15;
+    const double reach = std::sqrt(x * x + y * y);
+    if (!(reach > kDeadZone)) {
+      return StickPosition {};
+    }
+    const double part = (std::min(reach, 1.0) - kDeadZone) / (1.0 - kDeadZone);
+    const double scale = part * part / reach;
+    return StickPosition { x * scale, y * scale };
+  }
+
   // Follows something that moves in the world while the host can move its render origin.
   // An origin move has to reach lastPosition before the first position around the new origin does.
   // Otherwise it counts as a movement.

@@ -306,6 +306,9 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Game Input")) {
       showGameInputSettings();
     }
+    if (RemixGui::CollapsingHeader("Gamepad")) {
+      showGamepadSettings();
+    }
     if (RemixGui::CollapsingHeader("Keys")) {
       showKeySettings();
     }
@@ -444,6 +447,19 @@ namespace dxvk {
     } else {
       ImGui::TextWrapped("The game gets no keys and mouse while you move the camera.");
     }
+  }
+
+  void RtFreeCamera::showGamepadSettings() {
+    RemixGui::Checkbox("Move the Camera With a Gamepad", &useGamepadObject());
+    if (!useGamepad()) {
+      return;
+    }
+    if (m_state == State::Flying && !m_playsGame) {
+      ImGui::TextWrapped(m_gamepad.isConnected() ? "A gamepad is connected." : "No gamepad was found. Remix looks for one every two seconds.");
+    }
+    ImGui::TextWrapped("Left stick: move. Right stick: look around. Right and left trigger: up and down. Shoulder buttons: lean. "
+                       "D-pad up and down: faster and slower. D-pad right and left: zoom in and out.");
+    ImGui::TextWrapped("Remix cannot keep the gamepad from the game, so the player character may move too.");
   }
 
   void RtFreeCamera::showLensTab() {

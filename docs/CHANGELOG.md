@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Free camera: gamepad
+A gamepad can move the free camera, its lens and its speed. It is read through XInput, whose library is only loaded once the option is on and the camera is moving. The game still gets the gamepad's input, too.
+- Options: added `rtx.freeCam.useGamepad` (default off).
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Free camera: framing, lenses and a clean picture
 The camera window has guides for the thirds, the center, the safe area and the shape of the finished picture, buttons for common lenses, a dolly zoom that keeps the subject's size, and fields for the exact position, angles and field of view. One key hides everything that Remix draws over the picture, the DXVK HUD included, and brings it back. Guides are not in screenshots.
 - Options: added `rtx.freeCam.guideThirds`, `guideCenter`, `guideSafeArea` and `guideFrameShape` (all default off) and `keyHideInterface` (H, which only acts while you move the free camera).

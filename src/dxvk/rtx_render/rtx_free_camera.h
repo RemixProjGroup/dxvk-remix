@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "rtx_camera_gamepad.h"
 #include "rtx_camera_path_editor.h"
 #include "rtx_camera_shot.h"
 #include "rtx_free_camera_math.h"
@@ -136,6 +137,8 @@ namespace dxvk {
     RTX_OPTION("rtx.freeCam", FrameShape, guideFrameShape, FrameShape::Screen,
                "Darkens what is outside of a picture of another shape while the free camera is on. Screenshots do not show it.\n"
                "0: Off, 1: 16:9, 2: 1.85:1, 3: 2.39:1, 4: 4:3, 5: 1:1, 6: 9:16.");
+    RTX_OPTION("rtx.freeCam", bool, useGamepad, false,
+               "Moves the free camera with a gamepad, too. The game also gets the gamepad's input, which Remix cannot hold back.");
     RTX_OPTION("rtx.freeCam", VirtualKeys, keyHideInterface, {VirtualKey{'H'}},
                "Hides everything that Remix draws over the picture while the free camera is on, and brings it back.\n"
                "Example override: 'rtx.freeCam.keyHideInterface = F8'");
@@ -232,6 +235,9 @@ namespace dxvk {
       double tiltUp = 0.0;
       double rollRight = 0.0;
       double speed = 1.0;
+      // Changes of the lens and the movement speed. Held buttons, from -1 to 1.
+      double zoomIn = 0.0;
+      double speedUp = 0.0;
 
       // Mouse movement since the last rendered frame.
       double mouseRight = 0.0;
@@ -248,6 +254,8 @@ namespace dxvk {
     double getProjectionScale() const;
     void switchControls();
     void hideInterface();
+    void addGamepadInput();
+    void showSpeedMessage();
     // Zooms. With m_keepsSubjectSize, the camera moves so that the subject keeps its size.
     void setFieldOfView(double fieldOfView);
     void showControlsMessage();
@@ -279,6 +287,7 @@ namespace dxvk {
     void showLensTab();
     void showViewTab();
     void showGameInputSettings();
+    void showGamepadSettings();
     void showSavedPositions();
     void showExactNumbers();
     void showPathTab();
@@ -294,6 +303,7 @@ namespace dxvk {
     bool m_jumpToGameCamera = false;
 
     Input m_input;
+    CameraGamepad m_gamepad;
     free_camera::SmoothedSpeed m_moveRight;
     free_camera::SmoothedSpeed m_moveUp;
     free_camera::SmoothedSpeed m_moveForward;
