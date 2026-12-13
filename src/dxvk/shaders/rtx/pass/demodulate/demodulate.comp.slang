@@ -59,7 +59,9 @@ struct DemodulationData
 
 vec3 demodulateColor(vec3 light, vec3 color)
 {
-  const vec3 demodulationEpsilon = vec3(0.01f);
+  // Note: Composite multiplies by the color itself, so a channel below this value loses light. It only has to keep the
+  // division finite.
+  const vec3 demodulationEpsilon = vec3(0.001f);
   return light / max(color, demodulationEpsilon);
 }
 

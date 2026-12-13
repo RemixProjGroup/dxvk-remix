@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: very dark colors keep their light
+Before denoising, the light on a surface is divided by its color, and afterwards multiplied by it again. The division used at least 0.01, the multiplication did not, so a color channel below 0.01 came out too dark: 0.005 showed half of its light, 0.002 a fifth. This also hit single channels of strong colors, such as the blue of a pure yellow. The limit is now 0.001.
+- Options: none. With every denoiser and with DLSS Ray Reconstruction, whose color inputs are unchanged. Visible on near-black surfaces in strong light.
+- Commits: this commit.
+
 ### Fix: the NEE cache drops lights that are gone
 A light that was switched off or removed stayed in the NEE cache for a frame under an index past the end of the light list, and the next frame looked that index up past the end of the light mapping. Such lights now leave the cache at once, so their share of the samples goes to the lights that are left.
 - Options: none. Only with `rtx.neeCache.enable`.
