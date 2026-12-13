@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: haze and clouds no longer jump when the ground height is measured late
+With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
+- Options: none. `rtx.atmosphere.groundLevelWorldUnits` at 0 now starts Auto from the ground under the camera instead of height 0.
+- Commits: this commit; NUMOS `fix/20261213-ground-start` (unit test `testGroundStandIn`).
+- Docs: NUMOS `docs/DESIGN.md`, "Ground level"
+
 ### Fix: crash when opening dropdowns in the developer menu
 Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
 - Options: none.
