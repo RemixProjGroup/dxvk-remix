@@ -247,3 +247,28 @@ float getNextSampleBlueNoise(inout RNG rng)
   return min(value, 1.0f - quantum);
 #endif
 }
+
+// Samples the same blue noise value as getNextSampleBlueNoise, with a hash in the bits below its 8. The result is uniform
+// in [0, 1) at full precision, and it keeps the distribution of the blue noise.
+// Choices need it where 1/256 is not a small step: picks from lists with more than a few dozen entries,
+// and comparisons against probabilities that can be far below 1.
+float getNextSampleFineBlueNoise(inout RNG rng)
+{
+#if WHITE_NOISE_OVERRIDE
+  return getNextSampleBlueNoise(rng);
+#else
+  const uint oldSeed = rng.seed;
+  const uvec2 seedOffset = uvec2(R2(oldSeed) * uvec2(128, 128));
+  const float value = texelFetch(BlueNoise, ivec3((rng.pixelIdx.x + seedOffset.x) & 127,
+                                                  (rng.pixelIdx.y + seedOffset.y) & 127,
+                                                  rng.temporalIdx & (RNG_SEED_FRAME_RANGE - 1)),
+                                                  0).r;
+  rng.seed = oldSeed + 1;
+
+  // The unorm texture holds all 256 levels equally often.
+  const float level = round(value * 255.0f);
+  const float subLevel = randomFloat(uvec3(rng.pixelIdx, rng.temporalIdx * 0x9E3779B9u + oldSeed));
+  // The sum can round up to 256, so the result is limited to the largest value below 1.
+  return min((level + subLevel) / 256.0f, asfloat(0x3F7FFFFFu));
+#endif
+}

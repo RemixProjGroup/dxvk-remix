@@ -133,7 +133,7 @@ bool sampleLightBasicRIS(
     const float rangeInvSourcePdf = float(range.count) * float(cb.risTotalSampleCount) / float(range.risSampleCount);
 
     // Begin strided sampling by selecting a random starting light
-    float lightIndex = getNextSampleBlueNoise(randomState) * range.count;
+    float lightIndex = getNextSampleFineBlueNoise(randomState) * range.count;
     const float stride = max(1.0f, float(range.count) / float(range.risSampleCount));
 
     for (uint i = 0; i < range.risSampleCount; i++)

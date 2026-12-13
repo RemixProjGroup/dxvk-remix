@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: every light can be picked in scenes with more than 255 lights
+Bounces pick lights from the whole light list with a random number that had only 255 values. With 400 lights about a third was never picked, and the ones that were counted too much. Lights were then missing from bounce light until the NEE cache had found them some other way. The triangles of emissive objects with more than 255 triangles had the same fault. These picks now use random numbers with full precision.
+- Options: none. Scenes with few lights look the same.
+- Commits: this commit.
+
 ### Fix: hit distances of bounce rays include the pieces before cutouts, portals and glass
 A bounce ray that passes a cutout, a clipped triangle or a portal goes on as a new piece, and only the length of the last piece was used. Reflections seen past foliage or fences told the denoiser a distance that was too short. The sharing of emissive light between bounce ray and NEE cache used the same length, so emissive surfaces behind foliage, fences or glass lit other surfaces up to twice as much as they should. Both now use the whole distance from the surface the ray left.
 - Surfaces lit by emissive surfaces behind foliage, fences or glass can be darker.
