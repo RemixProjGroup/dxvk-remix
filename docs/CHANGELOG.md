@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-13
+
+### Fix: the sky tables are no longer rebuilt every frame
+NUMOS keeps its transmittance, multiple scattering and sky view tables while a copy of the sky settings stays the same. The rolling fog's wind offset (Haze v3) was part of that copy and moves every frame, also with rolling fog off, so all three tables were rebuilt every frame and the interleaved cloud dome update was reset each time. The haze settings, which those tables do not read, are now left out of the comparison.
+- Options: none.
+- Measured: sky step 4.24 ms to 0.38 ms, GPU frame time 12.9 ms to 8.9 ms (one open-world scene from an API host, 1080p, RTX 5080, before and after runs on a branch with Haze v3 on).
+- Commits: this commit; NUMOS 176a52c (unit test `testSkyLutsStayCached`).
+
 ## 2026-12-10
 
 ### Fix: crash at exit after loading the runtime on Windows Server 2022
