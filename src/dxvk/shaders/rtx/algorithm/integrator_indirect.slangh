@@ -1427,7 +1427,10 @@ void integrateIndirectPath(
   pathState.accumulatedHitDistance = gbufferSurfaceHitDistance;
   const uvec2 neeCacheThreadTask = NeeCacheThreadTask[gbufferPixelCoordinate];
   pathState.solidAnglePdf = asfloat(neeCacheThreadTask.x);
+#if !SHARC_UPDATE
+  // Integrate NEE's sample never reaches a cache cell, so an update path has to bring all of the emission itself.
   pathState.neeCacheSampled = neeCacheThreadTask.y != 0;
+#endif
   pathState.coneSpreadAngle = calculateSpreadAngleFromSolidAnglePdf(pathState.coneSpreadAngle, firstSampledSolidAnglePdf);
   // Enable nee cache for PSR reflection, which cannot be handled by ReSTIR GI.
   pathState.enableNeeCacheAfterFirstBounce =

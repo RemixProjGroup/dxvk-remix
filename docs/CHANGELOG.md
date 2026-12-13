@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
+The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
+- Options: none. Only with `rtx.sharc.updatePrimaryVertex` (on by default) and the NEE cache on. `rtx.sharc.maxDepositRatio` still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.
+- Commits: this commit.
+- Docs: [SharcRadianceCache.md](../documentation/SharcRadianceCache.md)
+
 ### Fix: emissive surfaces no longer lose light behind glass, in reflections and through cutouts
 Light that a bounce ray finds on an emissive surface is shared with the NEE cache, which samples the same surface directly, so each side adds only its part. The bounce's part was also reduced where the NEE cache takes no sample: after glass or water, after a ray passed straight through a cutout, on the second surface of a glass or mirror pixel, and for a camera that feeds a raytraced render target. There the rest of the light was missing, up to all of it for small emitters. The bounce now keeps all of the light unless the surface it left took a NEE cache sample.
 - NRC training no longer adds the NEE cache sample of a pixel's first surface to a path that starts on its second one.
