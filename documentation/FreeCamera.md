@@ -26,7 +26,7 @@ Press **Ctrl + Alt + C**, or open the developer menu and press **Open Camera Win
 | Ctrl + Alt + C | Open or close the camera window |
 | Right mouse button (hold), while the window or the menu is open | Look around |
 
-Every key can be changed under **Keys** on the window's Move tab.
+Every key can be changed under **Keys** on the window's Move tab. The list warns when a key also does something else in Remix.
 
 ### The camera window
 
@@ -35,6 +35,7 @@ The camera window holds all controls of the free camera. It can be moved and res
 - **Show Remix Menu** opens the developer menu beside the window, and **Hide Remix Menu** closes it again.
 - **Close** closes the window. The free camera stays on, and the mouse turns the camera without a held button.
 - **Play the Game** closes the window and gives the keyboard and mouse to the game. The middle mouse button brings both back.
+- **Take Screenshot** saves the next frame, and **Copy Screenshot to Clipboard** puts it on the clipboard without a file. The window and the menu are not in the image. The game's own interface is. Copying has no key until you set **Copy Screenshot Key** under Keys.
 
 With the window open, the keys still move the camera, except while you type in a text field. Hold the right mouse button outside of the window to look around. The cursor comes back to where it was when you release the button. The mouse wheel changes the speed when the cursor is outside of the window.
 

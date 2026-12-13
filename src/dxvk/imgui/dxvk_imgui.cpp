@@ -1041,10 +1041,7 @@ namespace dxvk {
       RtxOptions::showDxvkHud.setDeferred(!RtxOptions::showDxvkHud());
     }
 
-    if (checkHotkeyState(RtxScreenshot::hotkey())) {
-      m_device->getCommon()->metaScreenshot().request();
-    }
-
+    m_device->getCommon()->metaScreenshot().processHotkeys();
 
     // Toggle ImGUI mouse cursor. Alt-Del
     if (io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Delete))) {
@@ -1142,7 +1139,7 @@ namespace dxvk {
     // The graphics settings menu and the first use guide cover the game, so the camera window waits behind them.
     const bool showsCameraWindow = freeCamera.isWindowOpen() && (showUI == UIType::None || showUI == UIType::Advanced);
     if (showsCameraWindow) {
-      switch (freeCamera.showWindow(showUI == UIType::Advanced)) {
+      switch (freeCamera.showWindow(showUI == UIType::Advanced, m_device->getCommon()->metaScreenshot())) {
       case RtFreeCamera::MenuRequest::Show: switchMenu(UIType::Advanced); break;
       case RtFreeCamera::MenuRequest::Hide: switchMenu(UIType::None); break;
       case RtFreeCamera::MenuRequest::None: break;
@@ -1967,12 +1964,8 @@ namespace dxvk {
     }
     RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG in the screenshots folder of the log folder, for a bug report. The image is the game's frame with its own interface, without this menu.");
 
-    if (ImGui::Button("Take Screenshot")) {
-      ctx->getCommonObjects()->metaScreenshot().request();
-    }
-    RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG, with the game's interface and without this menu. "
-                                            "With HDR output active, an HDR PNG and an SDR PNG are saved.");
-    RemixGui::InputKeyBind("Screenshot Key", &RtxScreenshot::hotkeyObject());
+    ctx->getCommonObjects()->metaScreenshot().showButtons();
+    RtxScreenshot::showKeySettings();
     RemixGui::InputText("Screenshot Folder", &RtxScreenshot::folderObject());
 
     {

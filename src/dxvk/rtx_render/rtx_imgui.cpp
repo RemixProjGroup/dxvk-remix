@@ -238,7 +238,13 @@ namespace RemixGui {
     }
 
     dxvk::VirtualKeys keys;
-    if (!dxvk::Config::parseOptionValue(std::string(textBuffer.data()), keys) || keys == rtxOption->get()) {
+    // An empty field removes the key. A stored option without a key counts as not set, so this only works for options
+    // that have no key by default.
+    const bool isBlank = std::string(textBuffer.data()).find_first_not_of(' ') == std::string::npos;
+    if (isBlank && !rtxOption->getDefaultValue().empty()) {
+      return false;
+    }
+    if ((!isBlank && !dxvk::Config::parseOptionValue(std::string(textBuffer.data()), keys)) || keys == rtxOption->get()) {
       return false;
     }
     CheckRtxOptionPopups(rtxOption);

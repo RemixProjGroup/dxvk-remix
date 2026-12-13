@@ -33,6 +33,7 @@
 #include "rtx_option_layer.h"
 #include "rtx_options.h"
 #include "rtx_postFx.h"
+#include "rtx_screenshot.h"
 #include "../../util/util_string.h"
 
 namespace dxvk {
@@ -44,6 +45,7 @@ namespace dxvk {
     constexpr ImVec2 kWindowMinSize { 20.f, 12.f };
     constexpr float kWindowMargin = 2.f;
     constexpr float kWidgetWidthRatio = 0.45f;
+    const ImVec4 kWarningColor { 1.f, 0.75f, 0.3f, 1.f };
 
     RemixGui::ComboWithKey<RtFreeCamera::WorldUp> worldUpCombo {
       "World Up Direction",
@@ -63,6 +65,25 @@ namespace dxvk {
       }
       text = buffer.data();
       return true;
+    }
+
+    // Something that a key does, and the option with its keys.
+    struct KeyFunction {
+      const char* label;
+      RtxOption<VirtualKeys>* keys;
+    };
+
+    // Whether pressing all keys of a combination presses the other combination as well.
+    bool includesKeys(const VirtualKeys& pressed, const VirtualKeys& other) {
+      return !other.empty() && std::all_of(other.begin(), other.end(), [&pressed](const VirtualKey& key) {
+        return std::find(pressed.begin(), pressed.end(), key) != pressed.end();
+      });
+    }
+
+    void showKeyClash(const std::string& keys, const char* function) {
+      ImGui::PushStyleColor(ImGuiCol_Text, kWarningColor);
+      ImGui::TextWrapped("%s", str::format("Careful: ", keys, " is also the key for \"", function, "\". Both happen when you press it.").c_str());
+      ImGui::PopStyleColor();
     }
   }
 
@@ -101,7 +122,7 @@ namespace dxvk {
     return opensWindow;
   }
 
-  RtFreeCamera::MenuRequest RtFreeCamera::showWindow(bool isMenuOpen) {
+  RtFreeCamera::MenuRequest RtFreeCamera::showWindow(bool isMenuOpen, RtxScreenshot& screenshot) {
     RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::User);
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -116,7 +137,7 @@ namespace dxvk {
     bool staysOpen = true;
     if (ImGui::Begin(kWindowTitle, &staysOpen)) {
       ImGui::PushItemWidth(ImGui::GetContentRegionAvail().x * kWidgetWidthRatio);
-      request = showWindowHeader(isMenuOpen);
+      request = showWindowHeader(isMenuOpen, screenshot);
 
       if (ImGui::BeginTabBar("Camera Tabs")) {
         const auto showTab = [this](const char* name, void (RtFreeCamera::*showContent)()) {
@@ -146,7 +167,7 @@ namespace dxvk {
     return request;
   }
 
-  RtFreeCamera::MenuRequest RtFreeCamera::showWindowHeader(bool isMenuOpen) {
+  RtFreeCamera::MenuRequest RtFreeCamera::showWindowHeader(bool isMenuOpen, RtxScreenshot& screenshot) {
     MenuRequest request = MenuRequest::None;
     const ImGuiStyle& style = ImGui::GetStyle();
     const ImVec2 buttonSize { (ImGui::GetContentRegionAvail().x - 2.f * style.ItemSpacing.x) / 3.f, 0.f };
@@ -180,6 +201,8 @@ namespace dxvk {
                   "Press ", describeKeys(keySwitchControls()), " to come back.").c_str());
     ImGui::SameLine();
     RemixGui::Checkbox("Lock the Camera in Place", &RtCamera::lockFreeCameraObject());
+
+    screenshot.showButtons();
     return request;
   }
 
@@ -396,24 +419,51 @@ namespace dxvk {
 
   void RtFreeCamera::showKeySettings() {
     using Keys = RtxOptions::FreeCam;
-    RemixGui::InputKeyBind("Move Forward", &Keys::keyMoveForwardObject());
-    RemixGui::InputKeyBind("Move Back", &Keys::keyMoveBackObject());
-    RemixGui::InputKeyBind("Move Left", &Keys::keyMoveLeftObject());
-    RemixGui::InputKeyBind("Move Right", &Keys::keyMoveRightObject());
-    RemixGui::InputKeyBind("Move Up", &Keys::keyMoveUpObject());
-    RemixGui::InputKeyBind("Move Down", &Keys::keyMoveDownObject());
-    RemixGui::InputKeyBind("Move Faster (Hold)", &Keys::keyMoveFasterObject());
-    RemixGui::InputKeyBind("Move Slower (Hold)", &keyMoveSlowerObject());
-    RemixGui::InputKeyBind("Look Up", &Keys::keyPitchDownObject());
-    RemixGui::InputKeyBind("Look Down", &Keys::keyPitchUpObject());
-    RemixGui::InputKeyBind("Look Left", &Keys::keyYawLeftObject());
-    RemixGui::InputKeyBind("Look Right", &Keys::keyYawRightObject());
-    RemixGui::InputKeyBind("Lean Left", &keyRollLeftObject());
-    RemixGui::InputKeyBind("Lean Right", &keyRollRightObject());
-    RemixGui::InputKeyBind("Level the Horizon", &keyLevelHorizonObject());
-    RemixGui::InputKeyBind("Jump to the Game's Camera", &keyJumpToGameCameraObject());
-    RemixGui::InputKeyBind("Switch Between Camera and Game", &keySwitchControlsObject());
-    RemixGui::InputKeyBind("Open or Close This Window", &keyToggleWindowObject());
+    const KeyFunction cameraKeys[] = {
+      { "Move Forward", &Keys::keyMoveForwardObject() },
+      { "Move Back", &Keys::keyMoveBackObject() },
+      { "Move Left", &Keys::keyMoveLeftObject() },
+      { "Move Right", &Keys::keyMoveRightObject() },
+      { "Move Up", &Keys::keyMoveUpObject() },
+      { "Move Down", &Keys::keyMoveDownObject() },
+      { "Move Faster (Hold)", &Keys::keyMoveFasterObject() },
+      { "Move Slower (Hold)", &keyMoveSlowerObject() },
+      { "Look Up", &Keys::keyPitchDownObject() },
+      { "Look Down", &Keys::keyPitchUpObject() },
+      { "Look Left", &Keys::keyYawLeftObject() },
+      { "Look Right", &Keys::keyYawRightObject() },
+      { "Lean Left", &keyRollLeftObject() },
+      { "Lean Right", &keyRollRightObject() },
+      { "Level the Horizon", &keyLevelHorizonObject() },
+      { "Jump to the Game's Camera", &keyJumpToGameCameraObject() },
+      { "Switch Between Camera and Game", &keySwitchControlsObject() },
+      { "Open or Close This Window", &keyToggleWindowObject() },
+    };
+    const KeyFunction otherKeys[] = {
+      { "Take Screenshot", &RtxScreenshot::hotkeyObject() },
+      { "Copy Screenshot to Clipboard", &RtxScreenshot::copyHotkeyObject() },
+      { "Open or Close the Remix Menu", &RtxOptions::remixMenuKeyBindsObject() },
+      { "Show or Hide the Performance Display", &RtxOptions::dxvkHudToggleKeyBindsObject() },
+      { "Capture the Scene", &RtxOptions::captureHotKeyObject() },
+    };
+
+    for (const KeyFunction& function : cameraKeys) {
+      RemixGui::InputKeyBind(function.label, function.keys);
+      const VirtualKeys& keys = function.keys->get();
+      for (const KeyFunction& other : cameraKeys) {
+        if (other.keys != function.keys && includesKeys(keys, other.keys->get()) && includesKeys(other.keys->get(), keys)) {
+          showKeyClash(describeKeys(other.keys->get()), other.label);
+        }
+      }
+      for (const KeyFunction& other : otherKeys) {
+        if (includesKeys(keys, other.keys->get())) {
+          showKeyClash(describeKeys(other.keys->get()), other.label);
+        }
+      }
+    }
+
+    ImGui::Separator();
+    RtxScreenshot::showKeySettings();
   }
 
 }

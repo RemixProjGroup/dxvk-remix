@@ -35,6 +35,7 @@
 namespace dxvk {
 
   struct DofLens;
+  class RtxScreenshot;
 
   // A camera of its own in world space, which the user flies through the scene.
   // It starts where the game's camera is and does not follow it afterwards.
@@ -160,7 +161,7 @@ namespace dxvk {
     };
 
     // Draws the camera window and returns what it asks of the Remix menu.
-    MenuRequest showWindow(bool isMenuOpen);
+    MenuRequest showWindow(bool isMenuOpen, RtxScreenshot& screenshot);
 
     // Draws the free camera's part of the Remix menu.
     // Returns true when the user asks for the camera window.
@@ -224,7 +225,7 @@ namespace dxvk {
 
     // The window's parts (rtx_free_camera_window.cpp).
     std::string describeState() const;
-    MenuRequest showWindowHeader(bool isMenuOpen);
+    MenuRequest showWindowHeader(bool isMenuOpen, RtxScreenshot& screenshot);
     void showMoveTab();
     void showLensTab();
     void showViewTab();

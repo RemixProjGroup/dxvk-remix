@@ -328,6 +328,11 @@ exe = executable('test_camera_path',  files('test_camera_path.cpp'),  dependenci
 test('test_camera_path', exe, env: test_env)
 tests += exe
 
+# The clipboard copy of screenshots. Without an argument it leaves the clipboard alone.
+exe = executable('test_image_clipboard',  files('test_image_clipboard.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_image_clipboard', exe, env: test_env)
+tests += exe
+
 # Anti-culling with the free camera: the gate, the kept-cut rule and the lifetime policy against the game frustum.
 exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_frustum.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
