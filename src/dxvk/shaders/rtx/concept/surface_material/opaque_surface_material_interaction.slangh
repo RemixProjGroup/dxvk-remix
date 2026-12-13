@@ -1360,8 +1360,9 @@ void overrideMaterialInteractionForEye(
   );
   opaqueSurfaceMaterialInteraction.albedo           = albedoToAdjustedAlbedo(eyeAlbedo, eyeMetallic, eyeOpacity);
   // NV-DXVK start: Material-scoped Fresnel controls.
-  opaqueSurfaceMaterialInteraction.baseReflectivity = calcBaseReflectivity(eyeAlbedo, eyeMetallic, eyeOpacity,
-    opaqueSurfaceMaterialInteractionGetSpecularLevel(opaqueSurfaceMaterialInteraction));
+  // rtx.eye.baseReflectivity replaces the dielectric 0.04; the eye is never metallic.
+  opaqueSurfaceMaterialInteraction.baseReflectivity = vec3(cb.eyeArgs.baseReflectivity) * eyeOpacity *
+    opaqueSurfaceMaterialInteractionGetSpecularLevel(opaqueSurfaceMaterialInteraction);
   // NV-DXVK end
   opaqueSurfaceMaterialInteraction.opacity          = eyeOpacity;
 

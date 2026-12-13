@@ -129,6 +129,10 @@ Subsurface rays (the diffusion-profile disk probes, transmission and single scat
 Diffusion-profile subsurface scattering did not work on view-model geometry such as first-person hands. Its subsurface rays only looked for opaque world geometry, but view-model instances carry their own instance mask, so every ray missed. The rays now also look for the shaded surface's view-model or player-model mask. View models are also shrunk around the camera by the view-model perspective correction, so their subsurface radius and the probe ray length are now shrunk by the same mean scale. Ported from upstream `fbde127dd16`.
 - Options: none.
 - Commits: the commits of branch `port/20261210-viewmodel-sss`.
+### Eye reflectivity option
+The eye surface's reflectivity at normal incidence was a fixed 0.04, the value of other non-metal materials. It is now the option `rtx.eye.baseReflectivity` with the same default, so eyes look the same unless it is changed; larger values make the eye's reflections brighter. The material's specular level still scales it. The control is in the developer menu under Eyes. Ported from upstream `2341b1cc0b4`.
+- Options: added `rtx.eye.baseReflectivity` (default 0.04, today's value).
+- Commits: the commits of branch `port/20261210-eye-reflectivity`.
 
 ### Docs: precision in large worlds
 A guide to jitter far from the world origin: how to recognize it, where float precision is lost, how a host renders relative to a render origin and tells Remix about it, and what the runtime has to re-express when the origin moves.
