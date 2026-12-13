@@ -482,16 +482,16 @@ struct Surface
   // Set when rays that cull back faces pass through the back of this surface (RtSurface::isOneSided).
   property bool isOneSided
   {
-    get { return packedFlagGet(data13.z, 1 << 19); }
-    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 19) : packedFlagUnset(data13.z, 1 << 19); }
+    get { return packedFlagGet(data13.z, 1 << 23); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 23) : packedFlagUnset(data13.z, 1 << 23); }
   }
 
   // The front is the side the world space cross product of the edges (p1 - p0, p2 - p0) points to, or the other one when
   // this is set.
   property bool isFrontFaceFlipped
   {
-    get { return packedFlagGet(data13.z, 1 << 20); }
-    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 20) : packedFlagUnset(data13.z, 1 << 20); }
+    get { return packedFlagGet(data13.z, 1 << 24); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 24) : packedFlagUnset(data13.z, 1 << 24); }
   }
 
   property uint tFactor

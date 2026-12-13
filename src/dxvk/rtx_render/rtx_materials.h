@@ -396,9 +396,9 @@ struct RtSurface {
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
-    textureFlags |= isOneSided ?         (1 << 19) : 0;
-    textureFlags |= isFrontFaceFlipped ? (1 << 20) : 0;
-    // textureFlags bits 21-31 unused
+    textureFlags |= isOneSided ?         (1 << 23) : 0;
+    textureFlags |= isFrontFaceFlipped ? (1 << 24) : 0;
+    // textureFlags bits 25-31 unused
 
     writeGPUHelper(data, offset, textureFlags);
 
