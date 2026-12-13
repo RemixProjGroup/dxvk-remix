@@ -110,6 +110,7 @@ PathState pathStateCreateEmpty(GeometryFlags geometryFlags)
 #endif
   pathState.skyGatherEligible = false;
   pathState.neeCacheSampled = false;
+  pathState.distanceBeforeLeg = 0.0f;
   pathState.segmentHitDistance = 0.0;
 
   pathState.rayMask = OBJECT_MASK_ALL | (geometryFlags.objectMask & OBJECT_MASK_ALL_DYNAMIC);
@@ -412,7 +413,7 @@ void integratePathVertex(
 
     if (pathState.bounceIteration == 1)
     {
-      pathState.firstBounceHitDistance = float16_t(min(float16Max, pathState.segmentHitDistance));
+      pathState.firstBounceHitDistance = float16_t(min(float16Max, pathState.distanceBeforeLeg + pathState.segmentHitDistance));
     }
   }
   else if (!pathState.continueResolving)
@@ -584,6 +585,7 @@ void integratePathVertex(
 
   if (pathState.continueResolving)
   {
+    pathState.distanceBeforeLeg = pathState.distanceBeforeLeg + pathState.segmentHitDistance;
     return;
   }
 
@@ -605,7 +607,9 @@ void integratePathVertex(
     float misWeight = 1.0;
     if (lightSelectionPDF > 0.0)
     {
-      misWeight = NEECacheUtils.calculateBRDFSampleMISWeight(surfaceInteraction, pathState.direction, pathState.segmentHitDistance, lightSelectionPDF, pathState.solidAnglePdf);
+      misWeight = NEECacheUtils.calculateBRDFSampleMISWeight(
+        surfaceInteraction, pathState.direction, pathState.distanceBeforeLeg + pathState.segmentHitDistance,
+        lightSelectionPDF, pathState.solidAnglePdf);
     }
 
     const vec3 emissiveLightRadiance = emissiveLight * misWeight;
@@ -683,10 +687,15 @@ void integratePathVertex(
         continuationLobe == opaqueLobeTypeOpacityTransmission :
         continuationLobe == translucentLobeTypeSpecularTransmission;
 
-      if (!passesThrough)
+      if (passesThrough)
+      {
+        pathState.distanceBeforeLeg = pathState.distanceBeforeLeg + pathState.segmentHitDistance;
+      }
+      else
       {
         pathState.solidAnglePdf = solidAnglePdf;
         pathState.neeCacheSampled = false;
+        pathState.distanceBeforeLeg = 0.0f;
       }
 
       // Classifies the lobe that generated this ray for skyIndirectRadianceScale. Only an opaque diffuse

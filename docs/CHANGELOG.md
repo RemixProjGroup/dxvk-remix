@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: hit distances of bounce rays include the pieces before cutouts, portals and glass
+A bounce ray that passes a cutout, a clipped triangle or a portal goes on as a new piece, and only the length of the last piece was used. Reflections seen past foliage or fences told the denoiser a distance that was too short. The sharing of emissive light between bounce ray and NEE cache used the same length, so emissive surfaces behind foliage, fences or glass lit other surfaces up to twice as much as they should. Both now use the whole distance from the surface the ray left.
+- Surfaces lit by emissive surfaces behind foliage, fences or glass can be darker.
+- Options: none. The ray payload does not grow.
+- Commits: this commit.
+
 ### Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
 The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
 - Options: none. Only with `rtx.sharc.updatePrimaryVertex` (on by default) and the NEE cache on. `rtx.sharc.maxDepositRatio` still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.
