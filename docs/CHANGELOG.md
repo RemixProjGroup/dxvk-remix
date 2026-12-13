@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-13
 
+### Option to keep the color of bright indirect reflections
+The limit on bright spots in indirect reflections, `rtx.restirGI.fireflyThreshold`, cuts red, green and blue one by one, so bright colored reflections turn paler. It also applies in every indirect lighting mode, not only with ReSTIR GI. A new option limits the brightness instead and keeps the color. The default keeps the image as it was.
+- Strong blue and red reflections can get brighter with the new settings. The third setting leaves the limit out without ReSTIR GI, which can add noise and flicker.
+- The graphics presets do not set the option, because it does not change performance.
+- Options: `rtx.integrateIndirect.specularFireflyFilterMode` (0: Per Channel, 1: Keep Color, 2: Keep Color, ReSTIR GI Only; default 0), in the menu under Integrator.
+- Commits: this commit.
+
 ### Fix: the sky no longer shines through water and glass that has no far side
 A bounce ray that leaves the scene while it is inside water or thick glass saw the sky at full brightness, although the material absorbs light over distance. This happens where a water surface or pane has no bottom or back, for example at the edge of a lake. The sky is now absorbed there, as it already was for what the camera sees directly or in reflections. Materials that absorb nothing are unchanged.
 - Windows built from a single sheet of thick tinted glass let no sky light through in bounces any more. Give such glass the thin-walled setting.

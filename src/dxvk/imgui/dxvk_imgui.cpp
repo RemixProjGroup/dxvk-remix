@@ -53,6 +53,7 @@
 #include "rtx_render/rtx_context.h"
 #include "rtx_render/rtx_geometry_utils.h"
 #include "rtx_render/rtx_pathtracer_integrate_direct.h"
+#include "rtx_render/rtx_pathtracer_integrate_indirect.h"
 #include "rtx_render/rtx_pathtracer_gbuffer.h"
 #include "rtx_render/rtx_hash_collision_detection.h"
 #include "rtx_render/rtx_options.h"
@@ -382,6 +383,15 @@ namespace dxvk {
         {XeSSPreset::UltraQualityPlus, "Ultra Quality Plus"},
         {XeSSPreset::NativeAA, "Native Anti-Aliasing"},
         {XeSSPreset::Custom, "Custom"},
+    } }
+  };
+
+  RemixGui::ComboWithKey<DxvkPathtracerIntegrateIndirect::SpecularFireflyFilterMode> specularFireflyFilterModeCombo {
+    "Indirect Specular Firefly Filter",
+    RemixGui::ComboWithKey<DxvkPathtracerIntegrateIndirect::SpecularFireflyFilterMode>::ComboEntries { {
+        {DxvkPathtracerIntegrateIndirect::SpecularFireflyFilterMode::PerChannel, "Per Channel"},
+        {DxvkPathtracerIntegrateIndirect::SpecularFireflyFilterMode::KeepColor, "Keep Color"},
+        {DxvkPathtracerIntegrateIndirect::SpecularFireflyFilterMode::KeepColorReSTIRGIOnly, "Keep Color, ReSTIR GI Only"}
     } }
   };
 
@@ -4845,6 +4855,7 @@ namespace dxvk {
         RemixGui::DragInt("Minimum Path Bounces", &RtxOptions::pathMinBouncesObject(), 1.0f, 0, 15, "%d", sliderFlags);
         RemixGui::DragInt("Maximum Path Bounces", &RtxOptions::pathMaxBouncesObject(), 1.0f, RtxOptions::pathMinBounces(), 15, "%d", sliderFlags);
         RemixGui::DragFloat("Firefly Filtering Luminance Threshold", &RtxOptions::fireflyFilteringLuminanceThresholdObject(), 0.1f, 0.0f, FLT_MAX, "%.3f", sliderFlags);
+        specularFireflyFilterModeCombo.getKey(&DxvkPathtracerIntegrateIndirect::specularFireflyFilterModeObject());
         RemixGui::DragFloat("Secondary Specular Firefly Filtering Threshold", &RtxOptions::secondarySpecularFireflyFilteringThresholdObject(), 0.1f, 0.0f, FLT_MAX, "%.3f", sliderFlags);
         RemixGui::DragFloat("Opaque Diffuse Lobe Probability Zero Threshold", &RtxOptions::opaqueDiffuseLobeSamplingProbabilityZeroThresholdObject(), 0.001f, 0.0f, 1.0f, "%.3f", sliderFlags);
         RemixGui::DragFloat("Min Opaque Diffuse Lobe Probability", &RtxOptions::minOpaqueDiffuseLobeSamplingProbabilityObject(), 0.001f, 0.0f, 1.0f, "%.3f", sliderFlags);

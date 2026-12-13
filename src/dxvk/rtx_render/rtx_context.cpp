@@ -1874,6 +1874,7 @@ namespace dxvk {
     constants.reSTIRGIHistoryDiscardStrength = restirGI.historyDiscardStrength();
     constants.enableReSTIRGITemporalJacobian = restirGI.useTemporalJacobian();
     constants.reSTIRGIFireflyThreshold = restirGI.fireflyThreshold();
+    constants.indirectSpecularFireflyFilter = DxvkPathtracerIntegrateIndirect::getIndirectSpecularFireflyFilter(restirGI.isActive());
     constants.reSTIRGIRoughnessClamp = restirGI.roughnessClamp();
     constants.reSTIRGIMISRoughness = restirGI.misRoughness();
     constants.reSTIRGIMISParallaxAmount = restirGI.parallaxAmount();

@@ -85,7 +85,14 @@ void assembleIndirectLighting(uvec2 pixelCoordinate)
     if (geometryFlags.firstSampledLobeIsSpecular)
     {
       indirectSpecularOutput = indirectRadianceHitDistance;
-      indirectSpecularOutput.xyz = clamp(indirectSpecularOutput.xyz, 0, cb.reSTIRGIFireflyThreshold);
+      if (cb.indirectSpecularFireflyFilter == INDIRECT_SPECULAR_FIREFLY_FILTER_PER_CHANNEL)
+      {
+        indirectSpecularOutput.xyz = clamp(indirectSpecularOutput.xyz, 0, cb.reSTIRGIFireflyThreshold);
+      }
+      else if (cb.indirectSpecularFireflyFilter == INDIRECT_SPECULAR_FIREFLY_FILTER_LUMINANCE)
+      {
+        indirectSpecularOutput.xyz = fireflyFiltering(indirectSpecularOutput.xyz, cb.reSTIRGIFireflyThreshold);
+      }
     }
     else
     {
