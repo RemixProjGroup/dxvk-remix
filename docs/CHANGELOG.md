@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: the sky no longer shines through water and glass that has no far side
+A bounce ray that leaves the scene while it is inside water or thick glass saw the sky at full brightness, although the material absorbs light over distance. This happens where a water surface or pane has no bottom or back, for example at the edge of a lake. The sky is now absorbed there, as it already was for what the camera sees directly or in reflections. Materials that absorb nothing are unchanged.
+- Windows built from a single sheet of thick tinted glass let no sky light through in bounces any more. Give such glass the thin-walled setting.
+- Options: none.
+- Commits: this commit.
+
 ### Fix: sharp reflections and emissive light with Russian roulette on the first bounce
 With `rtx.pathMinBounces` at 0, the chance that Russian roulette gives a first bounce was mixed into its solid angle PDF. Mirror reflections then read blurry textures, because the ray no longer counted as a mirror ray, and up to 13 % of the light from emissive surfaces was missing. The chance is now kept apart from the PDF, and only ReSTIR GI, which needs the product, combines them.
 - Options: none. The Medium and Low graphics presets set `rtx.pathMinBounces` to 0. Nothing changes with the default of 1, which the High and Ultra presets use.

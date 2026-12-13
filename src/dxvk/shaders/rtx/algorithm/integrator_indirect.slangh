@@ -254,6 +254,22 @@ NrcProgressState updateNrcOnHit(
   return nrcProgressState;
 }
 
+// Returns the transmittance of the medium along the last leg of a ray.
+vec3 calculateMediumTransmittance(uint mediumMaterialIndex, RayInteraction rayInteraction)
+{
+  const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[mediumMaterialIndex];
+  const TranslucentSurfaceMaterial translucentSurfaceMaterial = translucentSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
+
+  if (rayInteractionHasHit(rayInteraction))
+  {
+    return translucentSurfaceMaterialEvalVolumeTransmittance(translucentSurfaceMaterial, rayInteraction.hitDistance);
+  }
+
+  // Note: Assume infinite hit distance on miss. This wouldn't be true with things that have a practical tMax
+  // value (such as NEE rays), but for the geometry resolver this is a fine assumption.
+  return translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(translucentSurfaceMaterial);
+}
+
 // Integrate Path Vertex Functions
 
 #ifndef INDIRECT_SLIM_NEE_CACHE_ONLY
@@ -451,6 +467,13 @@ void integratePathVertex(
       skyRadiance = cb.skyBrightness * SkyProbe.SampleLevel(pathState.direction, 0);
     }
     
+    // The medium's part of the throughput is applied further down, after this radiance is accumulated,
+    // so the sky takes it here. Camera and PSR rays attenuate the sky in the same way.
+    if (pathState.mediumMaterialIndex != SURFACE_INDEX_INVALID)
+    {
+      skyRadiance *= calculateMediumTransmittance(pathState.mediumMaterialIndex, rayInteraction);
+    }
+
     emissiveRadiance += skyRadiance * radianceAttenuation;
     
 #if ENABLE_NRC
@@ -490,27 +513,7 @@ void integratePathVertex(
 
   if (pathState.mediumMaterialIndex != SURFACE_INDEX_INVALID)
   {
-    const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[pathState.mediumMaterialIndex];
-    const TranslucentSurfaceMaterial translucentSurfaceMaterial = translucentSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
-
-    // Calculate the volume transmittance
-
-    vec3 volumeTransmittance;
-
-    if (rayInteractionHasHit(rayInteraction))
-    {
-      volumeTransmittance = translucentSurfaceMaterialEvalVolumeTransmittance(
-        translucentSurfaceMaterial, rayInteraction.hitDistance);
-    }
-    else
-    {
-      // Note: Assume infinite hit distance on miss. This wouldn't be true with things that have a practical tMax
-      // value (such as NEE rays), but for the geometry resolver this is a fine assumption.
-      volumeTransmittance = translucentSurfaceMaterialEvalInfiniteVolumeTransmittance(
-        translucentSurfaceMaterial);
-    }
-
-    accumulateThroughput(pathState, volumeTransmittance);
+    accumulateThroughput(pathState, calculateMediumTransmittance(pathState.mediumMaterialIndex, rayInteraction));
   }
 
   // If the camera index changed then this ray passed through a render target. Cast a ray from the new camera.
