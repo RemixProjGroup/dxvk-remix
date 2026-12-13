@@ -207,7 +207,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `44def211995` | 12-04 | Retained Lights API | skip | Upstream 0.x API; our persistent lights cover it. Design input. |
 | `ca63f889d4f` | 12-04 | Exclude depth-enabled quads from sky rasterization | maybe | Port when a D3D9 game shows the bug. |
 | `0a997bfa317` | 12-04 | Point instancers culled in one dispatch | maybe | With `cc6360063b9` and `d3327ae0c`; only for mods with large point instancers. |
-| `34d14756ebb` | 12-01 | Point instancer motion vectors, two missing barriers | take | Race and stale motion vectors. Check it applies without `cc6360063b9`. Small. |
+| `34d14756ebb` | 12-01 | Point instancer motion vectors, two missing barriers | taken → `d3c70ede61c` | Applies without `cc6360063b9`. Taken: our full-skip fast path reuses the batches, so their previous transform is refreshed at dispatch; surface buffer access bits. The TLAS barrier already had accel writes here. |
 | `cc6360063b9` | 12-04 | Point instancer transforms stay on the GPU | maybe | See `0a997bfa317`. |
 | `0659b252c99` | 12-04 | LF through .gitattributes | skip | We keep each file's line endings. |
 | `cd89701e25a` | 12-04 | Render-target camera ray cone through screens | maybe | Needs the render-target camera (`5331681a2`/`8b31054d4`, skipped). |
