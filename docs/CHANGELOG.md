@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Add: physical brightness for blended particles
+Smoke, dust, fire and other blended effects counted their opacity twice, and a fixed factor of 4 made up for it on average. That is right only at 25% opacity: a particle of 5% opacity got a fifth of its light, and one of 100% opacity four times its light. The new option blends them as if they were sorted one over the other.
+- Options: `rtx.wboitPhysicalBrightness`, off by default, which keeps the current look ("Physical Brightness" under Weighted Blended OIT). On, thin smoke and dust get brighter, dense particles darker, and `rtx.wboitEnergyLossCompensation` is not used. Effects whose brightness was raised or lowered to suit the old result need a new look. Use it with `rtx.emissiveFollowsAlphaBlend`, or glowing cards with plain alpha blending show their whole rectangle, as they already do with `rtx.wboitEnabled` off.
+- Commits: this commit.
+
 ### Add: leaves lit the same way by direct and by bounce light
 In legacy shading, very thin leaves and grass were lit in two ways that disagree. Light that reached them by bouncing was split: half reflected, half shining through. Light taken straight from lamps and the sun was reflected in full and hardly shone through at all. The new option makes light sources use the same split.
 - Options: `rtx.subsurface.matchThinOpaqueLighting`, off by default, which keeps the current look. On, leaves lit from the front get up to half as bright, and leaves lit from behind get much brighter.

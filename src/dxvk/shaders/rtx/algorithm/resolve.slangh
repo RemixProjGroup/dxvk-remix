@@ -868,6 +868,38 @@ float oitDepthWeight(float hitT, float tMax)
   return exp(-cb.wboitDepthWeightTuning * z);
 }
 
+// Adds one hit to the weighted blended sums. radiance is premultiplied: it already carries the opacity.
+// rtx.wboitPhysicalBrightness uses it as it is. The default multiplies by the opacity once more.
+void oitAddHit(
+  vec3 radiance, float opacity, float depthWeight,
+  inout vec3 alphaColorSum, inout float alphaWeightSum, inout float alphaTransProd, inout vec3 radianceSum)
+{
+  const vec3 color = cb.wboitEnergyLossCompensation < 0.0f ? radiance : radiance * opacity;
+
+  alphaColorSum += color * depthWeight;
+  alphaWeightSum += opacity * depthWeight;
+  alphaTransProd *= (1.0f - opacity);
+  radianceSum += radiance;
+}
+
+// Returns the radiance of all the hits added by oitAddHit.
+vec3 oitResolve(vec3 alphaColorSum, float alphaWeightSum, float alphaTransProd, vec3 radianceSum)
+{
+  const float coverage = saturate(1.0f - alphaTransProd);
+
+  if (cb.wboitEnergyLossCompensation < 0.0f)
+  {
+    // Sorted blending attenuates each hit by the hits in front of it, so the result lies between the sum behind all the
+    // hits and the plain sum. The bounds keep emission that has little or no opacity, which the weighted average would
+    // lose or scale by the ratio of the depth weights.
+    const vec3 blended = alphaWeightSum > 0.0f ? alphaColorSum / alphaWeightSum * coverage : radianceSum;
+
+    return clamp(blended, radianceSum * alphaTransProd, radianceSum);
+  }
+
+  return alphaWeightSum > 0.0f ? alphaColorSum / alphaWeightSum * (cb.wboitEnergyLossCompensation * coverage) : vec3(0.0f);
+}
+
 void resolveVertexUnorderedParticles<
   let RAY_FLAGS : uint>(
   uint8_t resolveMode, Ray ray, uint rayMask,
@@ -920,6 +952,7 @@ void resolveVertexUnorderedParticles<
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;
   float alphaTransProd = 1.0f;
+  float3 radianceSum = 0..xxx;
 #else
   mat4 binnedRadiancesAndAttenuation = mat4(
     vec4(0.0f, 0.0f, 0.0f, 1.0f),
@@ -1138,10 +1171,7 @@ void resolveVertexUnorderedParticles<
 
     float alphaVal = saturate(1.f - currentRadianceAttenuation);
 
-    float3 Ci = src * alphaVal;
-    alphaColorSum  += Ci * w;
-    alphaWeightSum += alphaVal * w;
-    alphaTransProd *= (1.f - alphaVal);
+    oitAddHit(src, alphaVal, w, alphaColorSum, alphaWeightSum, alphaTransProd, radianceSum);
 #else
     uint lowestIndex;
     float lowestDistance;
@@ -1183,12 +1213,7 @@ void resolveVertexUnorderedParticles<
   }
 
 #ifdef UNORDERED_RESOLVE_WBOIT
-  if (alphaWeightSum > 0.f)
-  {
-    float3 alphaAvg = alphaColorSum / alphaWeightSum;
-    float coverage = cb.wboitEnergyLossCompensation * saturate(1.0f - alphaTransProd);
-    emissiveRadiance += alphaAvg * coverage;
-  }
+  emissiveRadiance += oitResolve(alphaColorSum, alphaWeightSum, alphaTransProd, radianceSum);
 
   radianceAttenuation *= alphaTransProd;
 #else
@@ -1274,6 +1299,7 @@ void resolveVertexUnordered<
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;
   float alphaTransProd = 1.0f;
+  float3 radianceSum = 0..xxx;
 #else
   // Note: Initialize bins to completely transparent with no radiance to be added in at an impossibly low distance. This
   // ensures these filler items are pulled out first in sorted order, giving the incoming elements a few iterations to populate
@@ -1580,11 +1606,7 @@ void resolveVertexUnordered<
       // Extinction-based alpha
       float alphaVal = saturate(1.f - currentRadianceAttenuation);
 
-      // premultiplied color
-      float3 Ci = src * alphaVal;
-      alphaColorSum  += Ci * w;
-      alphaWeightSum += alphaVal * w;
-      alphaTransProd *= (1.f - alphaVal);
+      oitAddHit(src, alphaVal, w, alphaColorSum, alphaWeightSum, alphaTransProd, radianceSum);
 #else
      // Find the lowest item in the bins
       uint lowestIndex;
@@ -1652,12 +1674,7 @@ void resolveVertexUnordered<
   if (ENABLE_PARTICLES)
   {
 #ifdef UNORDERED_RESOLVE_WBOIT
-  if (alphaWeightSum > 0.f)
-  {
-    float3 alphaAvg = alphaColorSum / alphaWeightSum;
-    float coverage = cb.wboitEnergyLossCompensation * saturate(1.0f - alphaTransProd);
-    emissiveRadiance += alphaAvg * coverage;
-  }
+  emissiveRadiance += oitResolve(alphaColorSum, alphaWeightSum, alphaTransProd, radianceSum);
 
   radianceAttenuation *= alphaTransProd;
 #else

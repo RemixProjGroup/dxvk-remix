@@ -1215,6 +1215,12 @@ namespace dxvk {
                "This is meant to improve the look of some legacy mode materials using low-resolution textures and alpha blending instead of alpha cutout as this can cause blurry halos around edges due to the difficulty of handling this sort of blending in Remix.\n"
                "Such objects are generally better handled with actual replacement assets using fully opaque geometry replacements or alpha cutout with higher resolution textures, so this should only be relied on until proper replacements can be authored.");
     RTX_OPTION("rtx", float, wboitEnergyLossCompensation, 4.f, "Multiplier for the coverage term in the weighted blended OIT imlementation - allows for some configuration to recover energy loss from the technique.  This is non physical, be careful overtuning ");
+    RTX_OPTION("rtx", bool, wboitPhysicalBrightness, false,
+      "Gives blended particles and effects the brightness that their opacity calls for, as if they were sorted and blended "
+      "one over the other. Without it their opacity counts twice and the energy compensation makes up for it on average, "
+      "so thin smoke and dust come out too dark and dense particles too bright. With it on, the energy compensation is "
+      "not used. Turn on rtx.emissiveFollowsAlphaBlend as well if glowing particles show their whole rectangle. Only applies "
+      "while rtx.wboitEnabled is on.");
     RTX_OPTION("rtx", float, wboitDepthWeightTuning, 2.f, "Allows for tuning the weighted blended OIT depth weight - which can be used to fine tune blending for various circumstances.  This control has a side effect, larger numbers here can adversely affect brightness of emissive blended materials.");
     RTX_OPTION("rtx", bool, wboitEnabled, true, "Enables the new rendering mode for handling alpha blended objects.  Changing this will trigger a shader recompile.  The new mode improves rendering accuracy, especially in cases where there are many layers of transparent things being rendered.");
 

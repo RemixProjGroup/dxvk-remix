@@ -2126,7 +2126,8 @@ namespace dxvk {
     // Same sentinel to NUMOS's cloud pass, which tests it to tell a sky pixel from a surface.
     getCommonObjects()->metaNumos().setMissLinearViewZ(primaryDirectNrdArgs.missLinearViewZ);
 
-    constants.wboitEnergyLossCompensation = RtxOptions::wboitEnergyLossCompensation();
+    constants.wboitEnergyLossCompensation =
+      RtxOptions::wboitPhysicalBrightness() ? -1.0f : std::max(RtxOptions::wboitEnergyLossCompensation(), 0.0f);
     constants.wboitDepthWeightTuning = RtxOptions::wboitDepthWeightTuning();
     constants.wboitEnabled = RtxOptions::wboitEnabled();
 
