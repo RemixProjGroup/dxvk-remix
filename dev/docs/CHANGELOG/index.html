@@ -4223,6 +4223,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-crash-when-opening-dropdowns-in-the-developer-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: crash when opening dropdowns in the developer menu
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-the-sky-tables-are-no-longer-rebuilt-every-frame" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10336,6 +10347,17 @@
   
     <nav class="md-nav" aria-label="2026-12-13">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-crash-when-opening-dropdowns-in-the-developer-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: crash when opening dropdowns in the developer menu
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-the-sky-tables-are-no-longer-rebuilt-every-frame" class="md-nav__link">
@@ -16455,6 +16477,10 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
+<h3 id="fix-crash-when-opening-dropdowns-in-the-developer-menu">Fix: crash when opening dropdowns in the developer menu<a class="headerlink" href="#fix-crash-when-opening-dropdowns-in-the-developer-menu" title="Permanent link">&para;</a></h3>
+<p>Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
+- Options: none.
+- Commits: this commit.</p>
 <h3 id="fix-the-sky-tables-are-no-longer-rebuilt-every-frame">Fix: the sky tables are no longer rebuilt every frame<a class="headerlink" href="#fix-the-sky-tables-are-no-longer-rebuilt-every-frame" title="Permanent link">&para;</a></h3>
 <p>NUMOS keeps its transmittance, multiple scattering and sky view tables while a copy of the sky settings stays the same. The rolling fog's wind offset (Haze v3) was part of that copy and moves every frame, also with rolling fog off, so all three tables were rebuilt every frame and the interleaved cloud dome update was reset each time. The haze settings, which those tables do not read, are now left out of the comparison.
 - Options: none.
