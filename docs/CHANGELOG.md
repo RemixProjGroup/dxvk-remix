@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: the NEE cache drops lights that are gone
+A light that was switched off or removed stayed in the NEE cache for a frame under an index past the end of the light list, and the next frame looked that index up past the end of the light mapping. Such lights now leave the cache at once, so their share of the samples goes to the lights that are left.
+- Options: none. Only with `rtx.neeCache.enable`.
+- Commits: this commit.
+
 ### Fix: cylinder lights reach every surface that sees part of them
 The test that skips a light behind a surface looked at the middle of the tube and at a point one full length further along its axis, not at its two ends. A surface that could see only the other half of the tube got no light from it. The test now uses both ends, and the light's weight uses the nearest point of the tube.
 - Options: none. Only cylinder lights, when lights are picked with RTXDI or RIS. The light BVH already used the right ends.
