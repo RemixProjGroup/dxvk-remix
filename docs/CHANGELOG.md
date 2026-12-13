@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: crash when opening dropdowns in the developer menu
+Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
+- Options: none.
+- Commits: this commit.
+
 ### Fix: the sky tables are no longer rebuilt every frame
 NUMOS keeps its transmittance, multiple scattering and sky view tables while a copy of the sky settings stays the same. The rolling fog's wind offset (Haze v3) was part of that copy and moves every frame, also with rolling fog off, so all three tables were rebuilt every frame and the interleaved cloud dome update was reset each time. The haze settings, which those tables do not read, are now left out of the comparison.
 - Options: none.
