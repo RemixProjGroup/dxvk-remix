@@ -315,6 +315,19 @@ namespace dxvk::free_camera {
     }
   };
 
+  // Follows something that moves in the world while the host can move its render origin.
+  // An origin move has to reach lastPosition before the first position around the new origin does.
+  // Otherwise it counts as a movement.
+  struct TrackedMovement {
+    Vector3d lastPosition { 0.0, 0.0, 0.0 };
+
+    Vector3d movedTo(const Vector3d& position) {
+      const Vector3d movement = position - lastPosition;
+      lastPosition = position;
+      return movement;
+    }
+  };
+
   inline double easeInOut(double t) {
     const double x = std::clamp(t, 0.0, 1.0);
     return x * x * (3.0 - 2.0 * x);

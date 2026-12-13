@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Free camera: a window of its own
+All controls of the free camera moved from the developer menu into a small window that can be moved and resized and keeps its place. Opening it hides the developer menu, and a button brings the menu back beside it. The keys move the camera while the window is open, and the right mouse button, held outside of the window, turns it. The developer menu keeps a button that opens the window and a sentence about the camera. While the menu is open, the right mouse button now turns the camera instead of the left one.
+- Options: added `rtx.freeCam.keyToggleWindow` (Ctrl + Alt + C).
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Free camera: smooth movement, lean, lens, and input that stays out of the game
 The free camera now starts and stops softly, can lean or turn without limits, can follow the game camera's movement, and can glide back when it is turned off. The mouse wheel changes its speed. The mouse turns it without a held button, and the game gets no keyboard and mouse input meanwhile; the middle mouse button hands them to the game and back. Holding back input works through the bridge. Games that load Remix in their own process also need `rtx.holdGameInputInNativeHosts`, which the menu says. The camera has a field of view of its own and can be focused by hand. The first-person weapon is hidden while it is on. The game's own field of view still decides what anti-culling keeps. FSR frame generation now gets the view that is on the screen. It got the game camera's.
 - Options: added `rtx.freeCam.keepHorizonLevel` (default on), `moveForwardLevel`, `movementSmoothing` (default 0.08 s), `turnSmoothing`, `followGameCamera`, `blendBackSeconds`, `hideViewModel` (default on), `holdGameInput` (default on), `keySwitchControls`, `keyMoveSlower`, `keyRollLeft`, `keyRollRight` and `keyLevelHorizon`. The ones that default on only act while the free camera is on. Key options can now name a mouse button, such as `MBUTTON`.

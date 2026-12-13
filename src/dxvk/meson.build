@@ -268,6 +268,7 @@ dxvk_src = files([
   'rtx_render/rtx_free_camera.cpp',
   'rtx_render/rtx_free_camera.h',
   'rtx_render/rtx_free_camera_math.h',
+  'rtx_render/rtx_free_camera_window.cpp',
   'rtx_render/rtx_fork_fsr.cpp',
   'rtx_render/rtx_fork_fsr.h',
   'rtx_render/rtx_fork_fsr_framegen.cpp',

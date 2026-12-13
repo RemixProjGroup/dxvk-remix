@@ -1139,6 +1139,16 @@ namespace dxvk {
       }
     }
     
+    // The graphics settings menu and the first use guide cover the game, so the camera window waits behind them.
+    const bool showsCameraWindow = freeCamera.isWindowOpen() && (showUI == UIType::None || showUI == UIType::Advanced);
+    if (showsCameraWindow) {
+      switch (freeCamera.showWindow(showUI == UIType::Advanced)) {
+      case RtFreeCamera::MenuRequest::Show: switchMenu(UIType::Advanced); break;
+      case RtFreeCamera::MenuRequest::Hide: switchMenu(UIType::None); break;
+      case RtFreeCamera::MenuRequest::None: break;
+      }
+    }
+
     // Render any blocked edit popup warnings
     RemixGui::RenderRtxOptionBlockedEditPopup();
 
@@ -1153,14 +1163,13 @@ namespace dxvk {
       showWeatherPresetWindow(ctx.ptr());
     }
 
-    if (showUI == UIType::None) {
+    if (freeCamera.holdsMouse()) {
+      ImGui::GetIO().MouseDrawCursor = false;
+      hideSystemCursor();
+    } else if (showUI == UIType::None && !showsCameraWindow) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
-      if (freeCamera.holdsMouse()) {
-        hideSystemCursor();
-      } else {
-        restoreSystemCursor();
-      }
+      restoreSystemCursor();
     } else {
       // The software cursor replaces the system cursor only over the game window, so the process's other windows, such
       // as a tool's control panel, keep their cursor.
@@ -1204,7 +1213,20 @@ namespace dxvk {
     ImGui::Render();
   }
 
+  void ImGUI::openCameraWindow(RtFreeCamera& freeCamera) {
+    freeCamera.openWindow();
+    switchMenu(UIType::None);
+  }
+
   void ImGUI::updateFreeCameraInput(RtFreeCamera& freeCamera) {
+    if (checkHotkeyState(RtFreeCamera::keyToggleWindow())) {
+      if (freeCamera.isWindowOpen()) {
+        freeCamera.closeWindow();
+      } else {
+        openCameraWindow(freeCamera);
+      }
+    }
+
     RtFreeCamera::WindowInput window;
     window.menuOpen = RtxOptions::showUI() != UIType::None;
     window.paused = m_prewarmScreenActive;
@@ -1217,8 +1239,23 @@ namespace dxvk {
     freeCamera.readInput(window);
 
     // The cursor itself turns the camera when there is no raw input, so it is left alone then.
-    if (freeCamera.holdsMouse() && window.hasRawMouse) {
+    if (freeCamera.holdsMouse() && !freeCamera.isLooking() && window.hasRawMouse) {
       keepCursorInWindow();
+    }
+
+    // The cursor comes back where the right mouse button was pressed.
+    if (freeCamera.isLooking() && !m_lookCursor.has_value()) {
+      POINT cursor {};
+      if (GetCursorPos(&cursor)) {
+        m_lookCursor = cursor;
+      }
+    } else if (m_lookCursor.has_value() && (!freeCamera.isLooking() || window.hasRawMouse)) {
+      if (window.gameInForeground) {
+        SetCursorPos(m_lookCursor->x, m_lookCursor->y);
+      }
+      if (!freeCamera.isLooking()) {
+        m_lookCursor.reset();
+      }
     }
   }
 
@@ -1236,7 +1273,8 @@ namespace dxvk {
   }
 
   void ImGUI::updateGameInputHold(const RtFreeCamera& freeCamera) {
-    const bool menuHolds = RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None;
+    const bool menuHolds = RtxOptions::blockInputToGameInUI() &&
+                           (RtxOptions::showUI() != UIType::None || freeCamera.isWindowOpen());
     const bool holds = m_prewarmScreenActive || menuHolds || freeCamera.holdsGameInput();
     if (m_holdsGameInput.exchange(holds, std::memory_order_relaxed) != holds) {
       // The bridge client holds back the game's keyboard and mouse input while the UI is active.
@@ -2161,7 +2199,10 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Camera", collapsingHeaderFlags)) {
       ImGui::Indent();
 
-      ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera().showImguiSettings();
+      RtFreeCamera& freeCamera = ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera();
+      if (freeCamera.showMenuSection()) {
+        openCameraWindow(freeCamera);
+      }
       WorldOrigin::showImguiSettings();  // rtx.worldOrigin.enable
 
       {

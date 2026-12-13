@@ -27,6 +27,7 @@
 #include <atomic>
 #include <chrono>
 #include <iterator>
+#include <optional>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -209,6 +210,8 @@ namespace dxvk {
     // The shader prewarm wait screen (rtx.shader.blockUntilPrewarmed) is up, and the game's input is held back.
     bool m_prewarmScreenActive = false;
     std::atomic<bool> m_holdsGameInput = false;
+    // Where the cursor was when the right mouse button started to turn the free camera.
+    std::optional<POINT> m_lookCursor;
     bool m_reflexRangesInitialized = false;
     float m_currentGameToRenderDurationMin;
     float m_currentGameToRenderDurationMax;
@@ -229,6 +232,8 @@ namespace dxvk {
 
     void update(const Rc<DxvkContext>& ctx);
 
+    // Opens the camera window in place of the menu.
+    void openCameraWindow(RtFreeCamera& freeCamera);
     void updateFreeCameraInput(RtFreeCamera& freeCamera);
     // Keeps the cursor away from the window's edges, so that it cannot leave the game while it is hidden.
     void keepCursorInWindow();

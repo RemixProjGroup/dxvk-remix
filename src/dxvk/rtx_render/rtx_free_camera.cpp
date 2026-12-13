@@ -24,8 +24,6 @@
 
 #include "rtx_free_camera.h"
 #include "rtx_camera.h"
-#include "rtx_imgui.h"
-#include "rtx_option_layer.h"
 #include "rtx_options.h"
 #include "rtx_overlay_window.h"
 #include "rtx_postFx.h"
@@ -44,42 +42,31 @@ namespace dxvk {
     constexpr double kWheelFactor = 1.2;
     constexpr double kMinSpeedFactor = 0.001;
     constexpr double kMaxSpeedFactor = 1000.0;
-    constexpr float kMaxBlendBackSeconds = 3.f;
     constexpr std::chrono::milliseconds kHudMessageDuration { 2500 };
     // After this many menu frames without a rendered view, the game shows a menu or a loading screen.
     constexpr uint32_t kMaxFramesWithoutView = 10;
-
-    RemixGui::ComboWithKey<RtFreeCamera::WorldUp> worldUpCombo {
-      "World Up Direction",
-      RemixGui::ComboWithKey<RtFreeCamera::WorldUp>::ComboEntries { {
-        { RtFreeCamera::WorldUp::GameSettings, "From the Game Settings" },
-        { RtFreeCamera::WorldUp::Y, "Y" },
-        { RtFreeCamera::WorldUp::Z, "Z" },
-      } }
-    };
 
     bool isZUp() {
       return RtFreeCamera::worldUp() == RtFreeCamera::WorldUp::GameSettings
         ? RtxOptions::zUp()
         : RtFreeCamera::worldUp() == RtFreeCamera::WorldUp::Z;
     }
+  }
 
-    bool hasStartOffset() {
-      return RtCamera::freeCameraPosition() != Vector3(0.f) || RtCamera::freeCameraYaw() != 0.f || RtCamera::freeCameraPitch() != 0.f;
-    }
+  bool RtFreeCamera::hasStartOffset() {
+    return RtCamera::freeCameraPosition() != Vector3(0.f) || RtCamera::freeCameraYaw() != 0.f || RtCamera::freeCameraPitch() != 0.f;
+  }
 
+  bool RtFreeCamera::canHoldGameInput() {
     // The bridge holds back the game's input by itself. Other games need an option that is read when they start.
-    bool canHoldGameInput() {
-      return env::isRemixBridgeActive() || GameOverlay::holdsNativeGameInput();
-    }
+    return env::isRemixBridgeActive() || GameOverlay::holdsNativeGameInput();
+  }
 
-    std::string describeSwitchKey() {
-      const VirtualKeys& keys = RtFreeCamera::keySwitchControls();
-      if (keys.size() == 1 && keys[0].val == VK_MBUTTON) {
-        return "the middle mouse button";
-      }
-      return buildKeyBindDescriptorStringForDisplay(keys);
+  std::string RtFreeCamera::describeKeys(const VirtualKeys& keys) {
+    if (keys.size() == 1 && keys[0].val == VK_MBUTTON) {
+      return "the middle mouse button";
     }
+    return buildKeyBindDescriptorStringForDisplay(keys);
   }
 
   void RtFreeCamera::readInput(const WindowInput& window) {
@@ -92,16 +79,26 @@ namespace dxvk {
 
     // A combination with Ctrl or Alt belongs to the menu.
     const bool keysAvailable = available && window.gameInForeground && !io.WantTextInput && !io.KeyCtrl && !io.KeyAlt;
-    const bool mouseOverMenu = window.menuOpen && io.WantCaptureMouse;
+    const bool mouseOverMenu = (window.menuOpen || m_isWindowOpen) && !m_isLooking && io.WantCaptureMouse;
 
     if (keysAvailable && !mouseOverMenu && ImGUI::checkHotkeyState(keySwitchControls())) {
       switchControls();
     }
 
     const bool controlsCamera = available && !m_playsGame;
-    m_holdsMouse = controlsCamera && window.gameInForeground && !window.menuOpen;
-    // The menu holds back the game's input itself while it is open.
-    m_holdsGameInput = controlsCamera && !window.menuOpen && holdGameInput();
+    const bool showsCursor = window.menuOpen || m_isWindowOpen;
+
+    // While the cursor is shown, the right mouse button turns the camera from where it is pressed until its release.
+    if (!controlsCamera || !window.gameInForeground || !showsCursor || !ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+      m_isLooking = false;
+    } else if (!mouseOverMenu && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+      m_isLooking = true;
+      // A text field stops taking the keys.
+      ImGui::SetWindowFocus(nullptr);
+    }
+    m_holdsMouse = controlsCamera && window.gameInForeground && (!showsCursor || m_isLooking);
+    // The menu alone holds back the game's input with its own setting.
+    m_holdsGameInput = controlsCamera && holdGameInput() && (m_isWindowOpen || !window.menuOpen);
 
     if (!controlsCamera || !window.gameInForeground) {
       m_input = {};
@@ -134,7 +131,7 @@ namespace dxvk {
     if (m_holdsMouse && window.hasRawMouse) {
       m_input.mouseRight += window.rawMouseRight;
       m_input.mouseDown += tiltSign * window.rawMouseDown;
-    } else if (m_holdsMouse || (!mouseOverMenu && ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+    } else if (m_holdsMouse) {
       m_input.mouseRight += io.MouseDelta.x;
       m_input.mouseDown += tiltSign * io.MouseDelta.y;
     }
@@ -147,16 +144,38 @@ namespace dxvk {
 
   void RtFreeCamera::switchControls() {
     m_playsGame = !m_playsGame;
+    if (m_playsGame) {
+      // The window would keep the cursor and the game's input.
+      m_reopensWindow = m_isWindowOpen;
+      m_isWindowOpen = false;
+    } else if (m_reopensWindow) {
+      openWindow();
+    }
     showControlsMessage();
+  }
+
+  void RtFreeCamera::openWindow() {
+    m_isWindowOpen = true;
+    m_playsGame = false;
+    m_reopensWindow = false;
+  }
+
+  void RtFreeCamera::closeWindow() {
+    m_isWindowOpen = false;
+    m_reopensWindow = false;
+    if (m_state == State::Flying && !RtCamera::lockFreeCamera()) {
+      showControlsMessage();
+    }
   }
 
   void RtFreeCamera::showControlsMessage() {
     if (m_playsGame) {
       setHudMessage("You are playing the game",
-                    str::format("The camera stays where it is. Press ", describeSwitchKey(), " to move the camera."));
+                    str::format("The camera stays where it is. Press ", describeKeys(keySwitchControls()), " to move the camera."));
     } else {
       setHudMessage("You are moving the camera",
-                    str::format("Press ", describeSwitchKey(), " to play the game.",
+                    str::format("Press ", describeKeys(keySwitchControls()), " to play the game, or ",
+                                describeKeys(keyToggleWindow()), " to open or close the camera window.",
                                 holdGameInput() && canHoldGameInput() ? "" : "\nThe game also gets your keys and mouse."));
     }
   }
@@ -213,6 +232,7 @@ namespace dxvk {
     jumpTo(gameViewToWorld);
     m_jumpToGameCamera = false;
     m_playsGame = false;
+    m_reopensWindow = false;
     m_speedFactor = 1.0;
     m_fieldOfView.reset();
     m_hasOwnFocus = false;
@@ -225,7 +245,9 @@ namespace dxvk {
   void RtFreeCamera::stop() {
     m_state = State::Off;
     m_holdsMouse = false;
+    m_isLooking = false;
     m_holdsGameInput = false;
+    m_reopensWindow = false;
     stopMotion();
   }
 
@@ -301,9 +323,9 @@ namespace dxvk {
       m_blendTime = 0.0;
       stopMotion();
     } else if (followGameCamera()) {
-      m_pose.position += gamePosition - m_lastGamePosition;
+      m_pose.position += m_gameMovement.movedTo(gamePosition);
     }
-    m_lastGamePosition = gamePosition;
+    m_gameMovement.lastPosition = gamePosition;
 
     if (m_state == State::BlendingBack) {
       if (m_blendTime >= m_blendSeconds) {
@@ -337,7 +359,7 @@ namespace dxvk {
     const Vector3d shift { offset };
     m_pose.position += shift;
     m_blendStart.position += shift;
-    m_lastGamePosition += shift;
+    m_gameMovement.lastPosition += shift;
   }
 
   std::optional<DofLens> RtFreeCamera::getDofLens() const {
@@ -350,182 +372,6 @@ namespace dxvk {
     lens.fNumber = m_fNumber;
     lens.heldFocus = m_heldFocus;
     return lens;
-  }
-
-  void RtFreeCamera::showLensSettings() {
-    if (!RemixGui::CollapsingHeader("Lens", ImGuiTreeNodeFlags_DefaultOpen)) {
-      return;
-    }
-    ImGui::Indent();
-    ImGui::TextWrapped("These settings last until the free camera is turned off.");
-    ImGui::BeginDisabled(m_state != State::Flying);
-
-    float degrees = static_cast<float>(getFieldOfView() / free_camera::kDegreesToRadians);
-    const std::string format = str::format("%.0f degrees (", std::lround(free_camera::focalLengthOf(getFieldOfView())), " mm)");
-    if (RemixGui::SliderFloat("Field of View", &degrees,
-                              static_cast<float>(free_camera::kMinFieldOfView / free_camera::kDegreesToRadians),
-                              static_cast<float>(free_camera::kMaxFieldOfView / free_camera::kDegreesToRadians),
-                              format.c_str(), ImGuiSliderFlags_AlwaysClamp)) {
-      m_fieldOfView = degrees * free_camera::kDegreesToRadians;
-    }
-    RemixGui::SetTooltipToLastWidgetOnHover("The height of the view as an angle. Beside it is the matching lens of a full-frame camera.");
-    ImGui::BeginDisabled(!m_fieldOfView.has_value());
-    if (ImGui::Button("Use the Game's Field of View")) {
-      m_fieldOfView.reset();
-    }
-    ImGui::EndDisabled();
-
-    RemixGui::Checkbox("Blur the Background (Depth of Field)", &DxvkPostFx::dofEnableObject());
-
-    ImGui::BeginDisabled(!DxvkPostFx::enable() || !DxvkPostFx::dofEnable());
-    if (RemixGui::Checkbox("Focus This Camera by Hand", &m_hasOwnFocus) && m_hasOwnFocus) {
-      m_focusMeters = DxvkPostFx::focusDistance() / std::max(RtxOptions::getMeterToWorldUnitScale(), 1e-4f);
-      m_fNumber = DxvkPostFx::fNumber();
-      m_heldFocus = 0;
-    }
-    RemixGui::SetTooltipToLastWidgetOnHover("Off, the depth of field settings of the post-processing section apply.");
-    if (ImGui::Button("Focus on the Center of the Screen")) {
-      if (!m_hasOwnFocus) {
-        m_fNumber = DxvkPostFx::fNumber();
-      }
-      m_hasOwnFocus = true;
-      m_heldFocus = ++m_focusMeasurements;
-    }
-    if (m_hasOwnFocus) {
-      if (m_heldFocus) {
-        ImGui::TextWrapped("The focus stays at the distance that the center of the screen had.");
-      }
-      if (RemixGui::DragFloat("Focus Distance (meters)", &m_focusMeters, 0.05f, 0.05f, 10000.f, "%.2f",
-                              ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic)) {
-        m_heldFocus = 0;
-      }
-      RemixGui::DragFloat("Aperture (f-number)", &m_fNumber, 0.05f, 1.f, 22.f, "f/%.1f", ImGuiSliderFlags_AlwaysClamp);
-    }
-    ImGui::EndDisabled();
-
-    ImGui::EndDisabled();
-    ImGui::Unindent();
-  }
-
-  void RtFreeCamera::showKeySettings() {
-    if (!RemixGui::CollapsingHeader("Free Camera Keys")) {
-      return;
-    }
-    ImGui::Indent();
-    using Keys = RtxOptions::FreeCam;
-    RemixGui::InputKeyBind("Move Forward", &Keys::keyMoveForwardObject());
-    RemixGui::InputKeyBind("Move Back", &Keys::keyMoveBackObject());
-    RemixGui::InputKeyBind("Move Left", &Keys::keyMoveLeftObject());
-    RemixGui::InputKeyBind("Move Right", &Keys::keyMoveRightObject());
-    RemixGui::InputKeyBind("Move Up", &Keys::keyMoveUpObject());
-    RemixGui::InputKeyBind("Move Down", &Keys::keyMoveDownObject());
-    RemixGui::InputKeyBind("Move Faster (Hold)", &Keys::keyMoveFasterObject());
-    RemixGui::InputKeyBind("Move Slower (Hold)", &keyMoveSlowerObject());
-    RemixGui::InputKeyBind("Look Up", &Keys::keyPitchDownObject());
-    RemixGui::InputKeyBind("Look Down", &Keys::keyPitchUpObject());
-    RemixGui::InputKeyBind("Look Left", &Keys::keyYawLeftObject());
-    RemixGui::InputKeyBind("Look Right", &Keys::keyYawRightObject());
-    RemixGui::InputKeyBind("Lean Left", &keyRollLeftObject());
-    RemixGui::InputKeyBind("Lean Right", &keyRollRightObject());
-    RemixGui::InputKeyBind("Level the Horizon", &keyLevelHorizonObject());
-    RemixGui::InputKeyBind("Jump to the Game's Camera", &keyJumpToGameCameraObject());
-    RemixGui::InputKeyBind("Switch Between Camera and Game", &keySwitchControlsObject());
-    ImGui::Unindent();
-  }
-
-  void RtFreeCamera::showImguiSettings() {
-    if (!RemixGui::CollapsingHeader("Free Camera", ImGuiTreeNodeFlags_DefaultOpen)) {
-      return;
-    }
-    ImGui::Indent();
-    const bool isFlying = m_state == State::Flying;
-
-    RemixGui::Checkbox("Free Camera On", &RtCamera::enableFreeCameraObject());
-    RemixGui::Checkbox("Lock the Camera in Place", &RtCamera::lockFreeCameraObject());
-
-    if (m_state == State::Off) {
-      ImGui::TextWrapped("You see the game's own camera.");
-    } else if (m_state == State::BlendingBack) {
-      ImGui::TextWrapped("The view is gliding back to the game's camera.");
-    } else if (RtCamera::lockFreeCamera()) {
-      ImGui::TextWrapped("The camera is locked in place. The keyboard and mouse play the game.");
-    } else if (m_playsGame) {
-      ImGui::TextWrapped("You are playing the game. The camera stays where it is.");
-    } else {
-      ImGui::TextWrapped("You are moving the camera. Close this menu to look around with the mouse, or hold the left "
-                         "mouse button outside of it.");
-    }
-
-    ImGui::BeginDisabled(!isFlying || RtCamera::lockFreeCamera());
-    if (ImGui::Button(m_playsGame ? "Move the Camera" : "Play the Game")) {
-      switchControls();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!isFlying);
-    if (ImGui::Button("Jump to Game Camera")) {
-      m_jumpToGameCamera = true;
-    }
-    ImGui::EndDisabled();
-
-    RemixGui::Checkbox("Hold Back Game Input While Moving the Camera", &holdGameInputObject());
-    if (!holdGameInput()) {
-      ImGui::TextWrapped("The game also gets your keys and mouse while you move the camera.");
-    } else if (!canHoldGameInput()) {
-      ImGui::TextWrapped("Remix cannot hold back input in this game at the moment, so your keys and mouse move the camera "
-                         "and the player. Turn on \"Hold Game Input in Native Hosts (restart)\" under \"Developer Options\" on this "
-                         "page and restart the game. A few games read the mouse and keyboard in a way that cannot be held back.");
-    }
-
-    RemixGui::Checkbox("Keep the Horizon Level", &keepHorizonLevelObject());
-    RemixGui::Checkbox("Stay at the Same Height When Moving Forward", &moveForwardLevelObject());
-    ImGui::BeginDisabled(!isFlying);
-    {
-      const Vector3d worldUp = getWorldUp();
-      const double roll = free_camera::rollOf(free_camera::axesOf(m_pose, m_convention), worldUp, m_convention);
-      float degrees = static_cast<float>(roll / free_camera::kDegreesToRadians);
-      if (RemixGui::SliderFloat("Lean", &degrees, -180.f, 180.f, "%.1f degrees", ImGuiSliderFlags_AlwaysClamp)) {
-        free_camera::turnLevel(m_pose, 0.0, 0.0, degrees * free_camera::kDegreesToRadians - roll, worldUp, m_convention);
-      }
-      if (ImGui::Button("Level the Horizon Now")) {
-        free_camera::levelHorizon(m_pose, worldUp, m_convention);
-      }
-    }
-    ImGui::EndDisabled();
-
-    RemixGui::DragFloat("Movement Speed", &RtCamera::freeCameraSpeedObject(), 0.1f, 0.f, 5000.0f, "%.3f");
-    if (isFlying && m_speedFactor != 1.0) {
-      ImGui::TextWrapped("The mouse wheel changed the speed to %.2f times this value.", m_speedFactor);
-      if (ImGui::Button("Reset the Mouse Wheel's Change")) {
-        m_speedFactor = 1.0;
-      }
-    }
-    RemixGui::DragFloat("Turning Speed With the Mouse", &mouseSensitivityObject(), 0.001f, 0.f, 2.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-    RemixGui::DragFloat("Turning Speed With Keys", &RtCamera::freeCameraTurningSpeedObject(), 0.01f, 0.f, 3.0f, "%.3f");
-    RemixGui::SliderFloat("Movement Smoothing (seconds)", &movementSmoothingObject(), 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    RemixGui::SliderFloat("Turn Smoothing (seconds)", &turnSmoothingObject(), 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    RemixGui::Checkbox("Invert Looking Up and Down", &RtCamera::freeCameraInvertYObject());
-    worldUpCombo.getKey(&worldUpObject());
-
-    RemixGui::Checkbox("Follow the Game Camera's Movement", &followGameCameraObject());
-    RemixGui::Checkbox("Hide the First-Person Weapon and Hands", &hideViewModelObject());
-    RemixGui::SliderFloat("Glide Back to the Game Camera (seconds)", &blendBackSecondsObject(), 0.f, kMaxBlendBackSeconds, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-    RemixGui::Checkbox("Remix Logic Uses the Free Camera", &RtCamera::useFreeCameraForComponentsObject());
-
-    if (hasStartOffset()) {
-      ImGui::TextWrapped("The saved settings hold a start offset, so the free camera starts away from the game's camera.");
-      if (ImGui::Button("Clear the Saved Start Offset")) {
-        RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::User);
-        RtCamera::freeCameraPosition.setDeferred(Vector3(0.f));
-        RtCamera::freeCameraYaw.setDeferred(0.f);
-        RtCamera::freeCameraPitch.setDeferred(0.f);
-      }
-    }
-
-    showLensSettings();
-    showKeySettings();
-
-    ImGui::Unindent();
   }
 
 }

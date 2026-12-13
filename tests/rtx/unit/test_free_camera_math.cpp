@@ -452,6 +452,27 @@ namespace dxvk {
       expect(length3(shifted.position + origin - still.position) < 1e-6, "an origin move keeps the place in the world");
     }
 
+    void testFollowedMovement() {
+      // The camera follows a character that walks one unit per frame while the host moves its render origin.
+      TrackedMovement tracked;
+      Vector3d character { 10.0, 0.0, 0.0 };
+      Vector3d origin { 0.0, 0.0, 0.0 };
+      Vector3d camera { 12.0, 3.0, 0.0 };
+      tracked.lastPosition = character - origin;
+      for (int frame = 0; frame < 100; frame++) {
+        if (frame % 10 == 5) {
+          const Vector3d offset { -4096.0, 512.0, 0.0 };
+          origin -= offset;
+          camera += offset;
+          tracked.lastPosition += offset;
+        }
+        character += Vector3d { 1.0, 0.0, 0.0 };
+        camera += tracked.movedTo(character - origin);
+      }
+      expect(length3(camera + origin - Vector3d { 112.0, 3.0, 0.0 }) < 1e-9,
+             "a camera that follows the game's camera moves once when the origin moves");
+    }
+
     void run() {
       testRoundTrip();
       testWorldUp();
@@ -467,6 +488,7 @@ namespace dxvk {
       testLens();
       testStartOffset();
       testOriginShift();
+      testFollowedMovement();
     }
   }
 }

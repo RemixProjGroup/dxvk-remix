@@ -109,6 +109,9 @@ namespace dxvk {
 
   void CameraManager::shiftCameraOrigin(CameraType::Enum type, const Vector3& offset) {
     RtCamera& camera = getCamera(type);
+    // A camera updated in this frame is already placed around the new origin. The free camera would then follow the
+    // game's camera by the origin move and be moved by it a second time here.
+    assert(camera.getLastUpdateFrame() != m_device->getCurrentFrameId());
     camera.applyArtificialWorldOffset(offset);
     if (type == CameraType::Main) {
       camera.shiftFreeCameraHistory(offset);

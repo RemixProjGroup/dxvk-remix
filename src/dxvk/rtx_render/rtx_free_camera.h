@@ -88,6 +88,11 @@ namespace dxvk {
     RTX_OPTION("rtx.freeCam", VirtualKeys, keyLevelHorizon, {VirtualKey{'R'}},
                "Levels the free camera's horizon again.\nExample override: 'rtx.freeCam.keyLevelHorizon = P'");
 
+    inline static const VirtualKeys kDefaultWindowKeys { VirtualKey { VK_CONTROL }, VirtualKey { VK_MENU }, VirtualKey { 'C' } };
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyToggleWindow, kDefaultWindowKeys,
+               "Opens and closes the camera window, which holds all controls of the free camera.\n"
+               "Example override: 'rtx.freeCam.keyToggleWindow = CTRL, F9'");
+
     struct View {
       bool active = false;
       // The view jumped, so the images of earlier frames are of no use.
@@ -101,6 +106,7 @@ namespace dxvk {
 
     // What the menu knows about the window and the mouse in this frame.
     struct WindowInput {
+      // The Remix menu is open. The camera window does not count.
       bool menuOpen = false;
       bool gameInForeground = false;
       // A wait screen covers the game.
@@ -116,6 +122,8 @@ namespace dxvk {
 
     // Whether the cursor is hidden and held, because the mouse turns the camera.
     bool holdsMouse() const { return m_holdsMouse; }
+    // Whether the mouse turns the camera only until its right button is released.
+    bool isLooking() const { return m_isLooking; }
     // Whether the game must not get keyboard and mouse input.
     bool holdsGameInput() const { return m_holdsGameInput; }
 
@@ -129,12 +137,31 @@ namespace dxvk {
     // Returns nothing while the effect keeps its own settings.
     std::optional<DofLens> getDofLens() const;
 
-    void showImguiSettings();
+    // The camera window shows the cursor and keeps the keyboard and mouse from the game, as the menu does.
+    // So it is never open while the user plays the game.
+    bool isWindowOpen() const { return m_isWindowOpen; }
+    void openWindow();
+    void closeWindow();
+
+    enum class MenuRequest {
+      None,
+      Show,
+      Hide,
+    };
+
+    // Draws the camera window and returns what it asks of the Remix menu.
+    MenuRequest showWindow(bool isMenuOpen);
+
+    // Draws the free camera's part of the Remix menu.
+    // Returns true when the user asks for the camera window.
+    bool showMenuSection() const;
 
     // Returns true while a short note about the camera is on the screen.
     bool getHudMessage(std::string& text, std::string& subText) const;
 
   private:
+    static constexpr float kMaxBlendBackSeconds = 3.f;
+
     enum class State {
       Off,
       Flying,
@@ -165,7 +192,18 @@ namespace dxvk {
     void switchControls();
     void showControlsMessage();
     void setHudMessage(const std::string& text, const std::string& subText);
-    void showLensSettings();
+
+    static bool hasStartOffset();
+    static bool canHoldGameInput();
+    static std::string describeKeys(const VirtualKeys& keys);
+
+    // The window's parts (rtx_free_camera_window.cpp).
+    std::string describeState() const;
+    MenuRequest showWindowHeader(bool isMenuOpen);
+    void showMoveTab();
+    void showLensTab();
+    void showViewTab();
+    void showGameInputSettings();
     static void showKeySettings();
 
     State m_state = State::Off;
@@ -173,7 +211,7 @@ namespace dxvk {
     free_camera::ViewConvention m_convention;
     // The game camera's up direction when the free camera started.
     Vector3d m_startUp { 0.0, 0.0, 1.0 };
-    Vector3d m_lastGamePosition { 0.0, 0.0, 0.0 };
+    free_camera::TrackedMovement m_gameMovement;
     bool m_wasLevel = true;
     bool m_jumpToGameCamera = false;
 
@@ -191,7 +229,12 @@ namespace dxvk {
     bool m_playsGame = false;
     uint32_t m_framesWithoutView = 0;
     bool m_holdsMouse = false;
+    bool m_isLooking = false;
     bool m_holdsGameInput = false;
+
+    bool m_isWindowOpen = false;
+    // The window closed because the user plays the game, and opens again afterwards.
+    bool m_reopensWindow = false;
 
     // The blend back to the game's camera.
     free_camera::CameraPose m_blendStart;
