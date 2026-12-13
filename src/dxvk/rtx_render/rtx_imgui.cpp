@@ -224,6 +224,16 @@ namespace RemixGui {
     IMGUI_RTXOPTION_WIDGET(Checkbox(label, &value, 0.9f))
   }
 
+  bool EditText(const char* label, const char* hint, std::string& text) {
+    std::array<char, 256> textBuffer {};
+    std::memcpy(textBuffer.data(), text.data(), std::min(text.size(), textBuffer.size() - 1));
+    if (!ImGui::InputTextWithHint(label, hint, textBuffer.data(), textBuffer.size())) {
+      return false;
+    }
+    text = textBuffer.data();
+    return true;
+  }
+
   bool InputKeyBind(const char* label, dxvk::RtxOption<dxvk::VirtualKeys>* rtxOption) {
     RemixGui::RtxOptionUxWrapper wrapper(rtxOption);
     std::array<char, 256> textBuffer {};

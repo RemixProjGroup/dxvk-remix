@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "rtx_camera_path_editor.h"
 #include "rtx_camera_shot.h"
 #include "rtx_free_camera_math.h"
 #include "rtx_option.h"
@@ -101,6 +102,18 @@ namespace dxvk {
     RTX_OPTION("rtx.freeCam", VirtualKeys, keyToggleWindow, kDefaultWindowKeys,
                "Opens and closes the camera window, which holds all controls of the free camera.\n"
                "Example override: 'rtx.freeCam.keyToggleWindow = CTRL, F9'");
+
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyPlayPath, {VirtualKey{'P'}},
+               "Plays the camera path from the marker in the timeline, and stops it.\nExample override: 'rtx.freeCam.keyPlayPath = F8'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyAddPathKey, {VirtualKey{'N'}},
+               "Adds the free camera's view as a key to the camera path.\nExample override: 'rtx.freeCam.keyAddPathKey = F8'");
+    RTX_OPTION("rtx.freeCam", VirtualKeys, keyRecordPath, {VirtualKey{'M'}},
+               "Starts and stops recording the free camera's movement as a camera path.\nExample override: 'rtx.freeCam.keyRecordPath = F8'");
+    RTX_OPTION("rtx.freeCam", float, secondsBetweenKeys, 3.f,
+               "How long the camera takes from the last key of a path to a new one, in seconds. Range 0.1 to 60.");
+    RTX_OPTION("rtx.freeCam", bool, showPathInWorld, true,
+               "Draws the camera path over the picture while the camera window is open and the path does not play.\n"
+               "Screenshots do not show it.");
 
     struct View {
       bool active = false;
@@ -218,6 +231,7 @@ namespace dxvk {
     void loadSavedPositions();
     void storeSavedPositions();
     void setHudMessage(const std::string& text, const std::string& subText);
+    CameraPathEditor::Camera getCameraForPath() const;
 
     static bool hasStartOffset();
     static bool canHoldGameInput();
@@ -231,6 +245,7 @@ namespace dxvk {
     void showViewTab();
     void showGameInputSettings();
     void showSavedPositions();
+    void showPathTab();
     static void showKeySettings();
 
     State m_state = State::Off;
@@ -280,6 +295,8 @@ namespace dxvk {
       double time = 0.0;
     };
     std::optional<Glide> m_glide;
+
+    CameraPathEditor m_pathEditor;
 
     std::vector<free_camera::SavedPosition> m_savedPositions;
     bool m_hasLoadedPositions = false;

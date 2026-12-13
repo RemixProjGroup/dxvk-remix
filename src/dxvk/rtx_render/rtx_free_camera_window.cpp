@@ -22,9 +22,7 @@
 // The camera window (documentation/FreeCamera.md, "The camera window").
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstring>
 
 #include "rtx_free_camera.h"
 #include "rtx_camera.h"
@@ -56,17 +54,6 @@ namespace dxvk {
       } }
     };
 
-    // Edits a text and returns true while it changes.
-    bool editText(const char* label, const char* hint, std::string& text) {
-      std::array<char, 256> buffer {};
-      std::memcpy(buffer.data(), text.data(), std::min(text.size(), buffer.size() - 1));
-      if (!ImGui::InputTextWithHint(label, hint, buffer.data(), buffer.size())) {
-        return false;
-      }
-      text = buffer.data();
-      return true;
-    }
-
     // Something that a key does, and the option with its keys.
     struct KeyFunction {
       const char* label;
@@ -95,6 +82,14 @@ namespace dxvk {
     }
     if (m_state == State::BlendingBack) {
       return "The view is gliding back to the game's camera.";
+    }
+    if (m_pathEditor.isPlaying()) {
+      return m_playsGame
+        ? "The camera moves along its path while you play the game."
+        : str::format("The camera moves along its path. Press ", describeKeys(keyPlayPath()), " to stop it.");
+    }
+    if (m_pathEditor.isRecording()) {
+      return str::format("Your movement is being recorded as a path. Press ", describeKeys(keyRecordPath()), " to stop.");
     }
     if (RtCamera::lockFreeCamera()) {
       return m_isWindowOpen
@@ -133,6 +128,10 @@ namespace dxvk {
       ImVec2(kWindowMinSize.x * em, kWindowMinSize.y * em),
       ImVec2(std::max(viewport->Size.x, kWindowMinSize.x * em), std::max(viewport->Size.y, kWindowMinSize.y * em)));
 
+    if (m_state == State::Flying && showPathInWorld()) {
+      m_pathEditor.showInWorld(getCameraForPath());
+    }
+
     MenuRequest request = MenuRequest::None;
     bool staysOpen = true;
     if (ImGui::Begin(kWindowTitle, &staysOpen)) {
@@ -154,6 +153,7 @@ namespace dxvk {
         };
         showTab("Move", &RtFreeCamera::showMoveTab);
         showTab("Lens", &RtFreeCamera::showLensTab);
+        showTab("Path", &RtFreeCamera::showPathTab);
         showTab("View", &RtFreeCamera::showViewTab);
         ImGui::EndTabBar();
       }
@@ -281,7 +281,7 @@ namespace dxvk {
     }
     const bool isFlying = m_state == State::Flying;
 
-    editText("##New Position", "Name of the new position", m_newPositionName);
+    RemixGui::EditText("##New Position", "Name of the new position", m_newPositionName);
     ImGui::SameLine();
     ImGui::BeginDisabled(!isFlying);
     if (ImGui::Button("Save This Position")) {
@@ -309,7 +309,7 @@ namespace dxvk {
     std::optional<size_t> deleted;
     for (size_t i = 0; i < m_savedPositions.size(); i++) {
       ImGui::PushID(static_cast<int>(i));
-      editText("##Name", "Name", m_savedPositions[i].name);
+      RemixGui::EditText("##Name", "Name", m_savedPositions[i].name);
       if (ImGui::IsItemDeactivatedAfterEdit()) {
         storeSavedPositions();
       }
@@ -412,6 +412,10 @@ namespace dxvk {
     ImGui::EndDisabled();
   }
 
+  void RtFreeCamera::showPathTab() {
+    m_pathEditor.show(getCameraForPath());
+  }
+
   void RtFreeCamera::showViewTab() {
     RemixGui::Checkbox("Hide the First-Person Weapon and Hands", &hideViewModelObject());
     RemixGui::Checkbox("Remix Logic Uses the Free Camera", &RtCamera::useFreeCameraForComponentsObject());
@@ -438,6 +442,9 @@ namespace dxvk {
       { "Jump to the Game's Camera", &keyJumpToGameCameraObject() },
       { "Switch Between Camera and Game", &keySwitchControlsObject() },
       { "Open or Close This Window", &keyToggleWindowObject() },
+      { "Play or Stop the Path", &keyPlayPathObject() },
+      { "Add a Key to the Path", &keyAddPathKeyObject() },
+      { "Start or Stop Recording a Path", &keyRecordPathObject() },
     };
     const KeyFunction otherKeys[] = {
       { "Take Screenshot", &RtxScreenshot::hotkeyObject() },

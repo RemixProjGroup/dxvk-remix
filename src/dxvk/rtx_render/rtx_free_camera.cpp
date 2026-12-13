@@ -128,6 +128,21 @@ namespace dxvk {
     if (keysAvailable && ImGUI::checkHotkeyState(keyLevelHorizon())) {
       free_camera::levelHorizon(m_pose, getWorldUp(), m_convention);
     }
+    if (keysAvailable && ImGUI::checkHotkeyState(keyPlayPath())) {
+      if (m_pathEditor.isEmpty()) {
+        setHudMessage("The camera path has no keys yet", str::format("Press ", describeKeys(keyAddPathKey()), " to add one."));
+      }
+      m_pathEditor.togglePlay(getCameraForPath());
+    }
+    if (keysAvailable && ImGUI::checkHotkeyState(keyAddPathKey())) {
+      setHudMessage(m_pathEditor.addKey(getCameraForPath()), "");
+    }
+    if (keysAvailable && ImGUI::checkHotkeyState(keyRecordPath())) {
+      m_pathEditor.toggleRecording(getCameraForPath());
+      if (!m_pathEditor.isRecording()) {
+        setHudMessage("Your movement is now a camera path", str::format("Press ", describeKeys(keyPlayPath()), " to play it."));
+      }
+    }
 
     // Mouse movement adds up, so none is lost when menu frames and rendered frames do not alternate.
     if (m_holdsMouse && window.hasRawMouse) {
@@ -189,7 +204,15 @@ namespace dxvk {
   }
 
   bool RtFreeCamera::getHudMessage(std::string& text, std::string& subText) const {
-    if (m_state == State::Off || std::chrono::steady_clock::now() >= m_hudMessageEnd) {
+    if (m_state == State::Off) {
+      return false;
+    }
+    if (m_pathEditor.isRecording()) {
+      text = str::format("Recording your movement: ", static_cast<int>(m_pathEditor.getRecordedSeconds()), " seconds");
+      subText = str::format("Press ", describeKeys(keyRecordPath()), " to stop.");
+      return true;
+    }
+    if (std::chrono::steady_clock::now() >= m_hudMessageEnd) {
       return false;
     }
     text = m_hudText;
@@ -258,8 +281,14 @@ namespace dxvk {
     setLens(shot.lens);
   }
 
+  CameraPathEditor::Camera RtFreeCamera::getCameraForPath() const {
+    return CameraPathEditor::Camera {
+      getShot(), getWorldUp(), m_convention, getWorldInfo(), RtxOptions::getMeterToWorldUnitScale(), m_state == State::Flying };
+  }
+
   void RtFreeCamera::goTo(const free_camera::CameraShot& shot, double glideSeconds) {
     stopMotion();
+    m_pathEditor.stop(getCameraForPath());
     m_glide = Glide { getShot(), shot, glideSeconds, 0.0 };
   }
 
@@ -331,6 +360,7 @@ namespace dxvk {
   }
 
   void RtFreeCamera::stop() {
+    m_pathEditor.stop(getCameraForPath());
     m_state = State::Off;
     m_holdsMouse = false;
     m_isLooking = false;
@@ -407,6 +437,7 @@ namespace dxvk {
       }
       m_state = State::BlendingBack;
       m_glide.reset();
+      m_pathEditor.stop(getCameraForPath());
       m_blendStart = m_pose;
       m_blendStartFieldOfView = getFieldOfView();
       m_blendSeconds = std::min(blendBackSeconds(), kMaxBlendBackSeconds);
@@ -433,13 +464,20 @@ namespace dxvk {
       if (m_jumpToGameCamera) {
         jumpTo(gameViewToWorld);
         m_glide.reset();
+        m_pathEditor.stop(getCameraForPath());
         view.cut = true;
       }
       if (m_glide.has_value()) {
         view.cut |= advanceGlide(seconds);
+      } else if (const std::optional<CameraPathEditor::Step> step = m_pathEditor.advance(seconds, getCameraForPath())) {
+        setShot(step->shot);
+        view.cut |= step->cut;
+        // The keys and the mouse do not disturb the path.
+        stopMotion();
       } else {
         fly(seconds);
       }
+      m_pathEditor.record(seconds, getCameraForPath());
     }
     m_jumpToGameCamera = false;
 

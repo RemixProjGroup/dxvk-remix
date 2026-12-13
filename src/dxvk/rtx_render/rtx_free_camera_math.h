@@ -377,6 +377,54 @@ namespace dxvk::free_camera {
     return result;
   }
 
+  // Finds where points of the world are on the screen, for lines that are drawn over the picture.
+  class ScreenProjection {
+  public:
+    struct Line {
+      // 0 to 1 from the left to the right and from the top to the bottom of the screen.
+      double startX = 0.0;
+      double startY = 0.0;
+      double endX = 0.0;
+      double endY = 0.0;
+    };
+
+    // Nothing that is nearer to the camera than nearDistance is drawn.
+    ScreenProjection(const CameraPose& pose, const ViewConvention& convention, double fieldOfView, double aspectRatio, double nearDistance)
+      : m_position { pose.position }
+      , m_axes { axesOf(pose, convention) }
+      , m_scaleY { 0.5 / std::tan(0.5 * fieldOfView) }
+      , m_scaleX { m_scaleY / aspectRatio }
+      , m_nearDistance { nearDistance } { }
+
+    // Returns false when nothing of the line is in front of the camera.
+    bool project(const Vector3d& start, const Vector3d& end, Line& line) const {
+      Vector3d a = toView(start);
+      Vector3d b = toView(end);
+      if (a.z < m_nearDistance && b.z < m_nearDistance) {
+        return false;
+      }
+      if (a.z < m_nearDistance) {
+        a = a + ((m_nearDistance - a.z) / (b.z - a.z)) * (b - a);
+      } else if (b.z < m_nearDistance) {
+        b = b + ((m_nearDistance - b.z) / (a.z - b.z)) * (a - b);
+      }
+      line = { 0.5 + m_scaleX * a.x / a.z, 0.5 - m_scaleY * a.y / a.z, 0.5 + m_scaleX * b.x / b.z, 0.5 - m_scaleY * b.y / b.z };
+      return true;
+    }
+
+  private:
+    Vector3d toView(const Vector3d& point) const {
+      const Vector3d offset = point - m_position;
+      return Vector3d { dot(offset, m_axes.right), dot(offset, m_axes.up), dot(offset, m_axes.forward) };
+    }
+
+    Vector3d m_position;
+    CameraAxes m_axes;
+    double m_scaleY;
+    double m_scaleX;
+    double m_nearDistance;
+  };
+
   // Applies a saved start offset (rtx.camera.freeCameraPosition, freeCameraYaw and freeCameraPitch).
   // The position is along the world's axes. The signs of the angles depend on the projection's handedness, as they
   // always have for these options.

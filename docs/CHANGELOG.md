@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Free camera: camera paths
+The camera window has a **Path** tab. A path moves the camera through keys that hold a time, a place, a view direction and a lens. Keys are added at the current view or come from a recording of your own movement, and a timeline plays, scrubs, selects and drags them. The camera passes every key on a smooth curve without overshooting, in a straight line, or with a cut, which restarts the temporal effects. A path can slow down at keys, move at one speed, and repeat without a jump. Changes can be undone. The path is drawn over the picture while you edit it, but not in screenshots. Paths are saved as `.campath` text files in the `CameraPaths` folder.
+- Options: added `rtx.freeCam.keyPlayPath` (P), `keyAddPathKey` (N), `keyRecordPath` (M), `secondsBetweenKeys` (3 s) and `showPathInWorld` (default on, only while the camera window is open). The keys only act while you move the free camera.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Copy a screenshot to the clipboard
 **Copy Screenshot to Clipboard** stands beside **Take Screenshot** in the graphics settings menu, in Dev Settings and in the camera window. It copies the image that the screenshot would save, at full output resolution and without Remix menus, and saves no file. With HDR output, the copy is the SDR version. The image is on the clipboard as PNG and as a bitmap. The camera window warns when a key of the free camera also does something else in Remix.
 - Options: added `rtx.screenshot.copyHotkey` (no key by default). When one screenshot key combination contains the other, such as Ctrl + F12 and F12, only the longer one acts.
