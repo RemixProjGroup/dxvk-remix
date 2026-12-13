@@ -22,10 +22,13 @@
 // The camera window (documentation/FreeCamera.md, "The camera window").
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 
 #include "rtx_free_camera.h"
 #include "rtx_camera.h"
+#include "rtx_camera_files.h"
 #include "rtx_imgui.h"
 #include "rtx_option_layer.h"
 #include "rtx_options.h"
@@ -50,6 +53,17 @@ namespace dxvk {
         { RtFreeCamera::WorldUp::Z, "Z" },
       } }
     };
+
+    // Edits a text and returns true while it changes.
+    bool editText(const char* label, const char* hint, std::string& text) {
+      std::array<char, 256> buffer {};
+      std::memcpy(buffer.data(), text.data(), std::min(text.size(), buffer.size() - 1));
+      if (!ImGui::InputTextWithHint(label, hint, buffer.data(), buffer.size())) {
+        return false;
+      }
+      text = buffer.data();
+      return true;
+    }
   }
 
   std::string RtFreeCamera::describeState() const {
@@ -65,6 +79,9 @@ namespace dxvk {
       return m_isWindowOpen
         ? "The camera is locked in place. Close this window to play the game."
         : "The camera is locked in place. The keyboard and mouse play the game.";
+    }
+    if (m_glide.has_value()) {
+      return "The camera is gliding to a saved position.";
     }
     if (m_playsGame) {
       return "You are playing the game. The camera stays where it is.";
@@ -187,6 +204,10 @@ namespace dxvk {
     }
     ImGui::EndDisabled();
 
+    if (RemixGui::CollapsingHeader("Saved Positions", ImGuiTreeNodeFlags_DefaultOpen)) {
+      showSavedPositions();
+    }
+
     if (RemixGui::CollapsingHeader("Speed", ImGuiTreeNodeFlags_DefaultOpen)) {
       RemixGui::DragFloat("Movement Speed", &RtCamera::freeCameraSpeedObject(), 0.1f, 0.f, 5000.0f, "%.3f");
       if (isFlying && m_speedFactor != 1.0) {
@@ -228,6 +249,80 @@ namespace dxvk {
     }
     if (RemixGui::CollapsingHeader("Keys")) {
       showKeySettings();
+    }
+  }
+
+  void RtFreeCamera::showSavedPositions() {
+    if (!m_hasLoadedPositions) {
+      loadSavedPositions();
+    }
+    const bool isFlying = m_state == State::Flying;
+
+    editText("##New Position", "Name of the new position", m_newPositionName);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!isFlying);
+    if (ImGui::Button("Save This Position")) {
+      m_savedPositions.push_back({ m_newPositionName.empty() ? str::format("Position ", m_savedPositions.size() + 1) : m_newPositionName, getShot() });
+      m_newPositionName.clear();
+      storeSavedPositions();
+    }
+    ImGui::EndDisabled();
+    RemixGui::SetTooltipToLastWidgetOnHover(
+      str::format("Keeps where the camera is, where it looks and its lens, in ", camera_files::resolveFolder(), ".").c_str());
+    if (isFlying && m_hasOwnFocus && m_heldFocus) {
+      ImGui::TextWrapped("The focus on the center of the screen is not saved with a position. Set the focus distance by hand to keep it.");
+    }
+
+    if (m_savedPositions.empty()) {
+      ImGui::TextWrapped("There are no saved positions yet.");
+    } else {
+      RemixGui::SliderFloat("Glide Time (seconds)", &glideSecondsObject(), 0.f, kMaxGlideSeconds, "%.1f",
+                            ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+      if (!isFlying) {
+        ImGui::TextWrapped("Start the free camera to go to a position.");
+      }
+    }
+
+    std::optional<size_t> deleted;
+    for (size_t i = 0; i < m_savedPositions.size(); i++) {
+      ImGui::PushID(static_cast<int>(i));
+      editText("##Name", "Name", m_savedPositions[i].name);
+      if (ImGui::IsItemDeactivatedAfterEdit()) {
+        storeSavedPositions();
+      }
+      ImGui::BeginDisabled(!isFlying);
+      ImGui::SameLine();
+      if (ImGui::Button("Jump")) {
+        goTo(m_savedPositions[i].shot, 0.0);
+      }
+      RemixGui::SetTooltipToLastWidgetOnHover("Moves the camera there at once.");
+      ImGui::SameLine();
+      if (ImGui::Button("Glide")) {
+        goTo(m_savedPositions[i].shot, glideSeconds());
+      }
+      RemixGui::SetTooltipToLastWidgetOnHover("Moves the camera there in a straight line over the glide time. Moving the camera with the keys stops the glide.");
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      if (ImGui::Button("Delete")) {
+        deleted = i;
+      }
+      ImGui::PopID();
+    }
+    if (deleted.has_value()) {
+      m_deletedPosition = { *deleted, m_savedPositions[*deleted] };
+      m_savedPositions.erase(m_savedPositions.begin() + *deleted);
+      storeSavedPositions();
+    }
+
+    if (m_deletedPosition.has_value() &&
+        ImGui::Button(str::format("Bring Back \"", m_deletedPosition->second.name, "\"###Bring Back").c_str())) {
+      const size_t index = std::min(m_deletedPosition->first, m_savedPositions.size());
+      m_savedPositions.insert(m_savedPositions.begin() + index, m_deletedPosition->second);
+      m_deletedPosition.reset();
+      storeSavedPositions();
+    }
+    if (!m_positionsProblem.empty()) {
+      ImGui::TextWrapped("%s", m_positionsProblem.c_str());
     }
   }
 

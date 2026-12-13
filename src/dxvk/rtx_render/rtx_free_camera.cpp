@@ -24,6 +24,7 @@
 
 #include "rtx_free_camera.h"
 #include "rtx_camera.h"
+#include "rtx_camera_files.h"
 #include "rtx_options.h"
 #include "rtx_overlay_window.h"
 #include "rtx_postFx.h"
@@ -42,6 +43,7 @@ namespace dxvk {
     constexpr double kWheelFactor = 1.2;
     constexpr double kMinSpeedFactor = 0.001;
     constexpr double kMaxSpeedFactor = 1000.0;
+    constexpr const char* kSavedPositionsFile = "Saved Positions.txt";
     constexpr std::chrono::milliseconds kHudMessageDuration { 2500 };
     // After this many menu frames without a rendered view, the game shows a menu or a loading screen.
     constexpr uint32_t kMaxFramesWithoutView = 10;
@@ -220,6 +222,91 @@ namespace dxvk {
     m_rollRight = {};
   }
 
+  free_camera::WorldInfo RtFreeCamera::getWorldInfo() const {
+    return free_camera::WorldInfo { isZUp(), m_convention.mirror, RtxOptions::sceneScale() };
+  }
+
+  free_camera::CameraLens RtFreeCamera::getLens() const {
+    free_camera::CameraLens lens;
+    lens.fieldOfView = getFieldOfView();
+    // A distance that was measured at the center of the screen is only known to the GPU.
+    lens.hasFocus = m_hasOwnFocus && !m_heldFocus;
+    lens.focusMeters = m_focusMeters;
+    lens.fNumber = m_fNumber;
+    return lens;
+  }
+
+  void RtFreeCamera::setLens(const free_camera::CameraLens& lens) {
+    m_fieldOfView = std::clamp(lens.fieldOfView, free_camera::kMinFieldOfView, free_camera::kMaxFieldOfView);
+    if (lens.hasFocus) {
+      m_hasOwnFocus = true;
+      m_heldFocus = 0;
+      m_focusMeters = static_cast<float>(lens.focusMeters);
+      m_fNumber = static_cast<float>(lens.fNumber);
+    }
+  }
+
+  free_camera::CameraShot RtFreeCamera::getShot() const {
+    free_camera::CameraShot shot { m_pose, getLens() };
+    shot.pose.position += m_worldOrigin;
+    return shot;
+  }
+
+  void RtFreeCamera::setShot(const free_camera::CameraShot& shot) {
+    m_pose = shot.pose;
+    m_pose.position -= m_worldOrigin;
+    setLens(shot.lens);
+  }
+
+  void RtFreeCamera::goTo(const free_camera::CameraShot& shot, double glideSeconds) {
+    stopMotion();
+    m_glide = Glide { getShot(), shot, glideSeconds, 0.0 };
+  }
+
+  bool RtFreeCamera::advanceGlide(double seconds) {
+    const bool isJump = m_glide->seconds <= 0.0;
+    if (!isJump && dot(m_input.move, m_input.move) > 0.0) {
+      // The user takes over.
+      m_glide.reset();
+      return false;
+    }
+    m_glide->time += seconds;
+    const double part = isJump ? 1.0 : std::min(m_glide->time / m_glide->seconds, 1.0);
+    setShot(free_camera::blendShot(m_glide->start, m_glide->end, free_camera::easeInOut(part)));
+    if (part >= 1.0) {
+      m_glide.reset();
+    }
+    // The mouse does not turn the view afterwards.
+    stopMotion();
+    return isJump;
+  }
+
+  void RtFreeCamera::loadSavedPositions() {
+    m_hasLoadedPositions = true;
+    m_positionsProblem.clear();
+    std::string text;
+    if (!camera_files::exists(kSavedPositionsFile)) {
+      return;
+    }
+    free_camera::WorldInfo world;
+    m_positionsProblem = camera_files::read(kSavedPositionsFile, text)
+      ? free_camera::readSavedPositions(text, m_savedPositions, world)
+      : "The file cannot be opened.";
+    if (!m_positionsProblem.empty()) {
+      Logger::warn(str::format("[Free camera] ", kSavedPositionsFile, ": ", m_positionsProblem));
+      m_positionsProblem = str::format("The saved positions in ", camera_files::resolveFolder(), "\\", kSavedPositionsFile,
+                                       " could not be read. ", m_positionsProblem, " Saving a position replaces the file.");
+    }
+  }
+
+  void RtFreeCamera::storeSavedPositions() {
+    m_positionsProblem.clear();
+    if (!camera_files::write(kSavedPositionsFile, free_camera::writeSavedPositions(m_savedPositions, getWorldInfo()))) {
+      m_positionsProblem = str::format("The positions could not be written to ", camera_files::resolveFolder(),
+                                       ". They last until the game closes.");
+    }
+  }
+
   void RtFreeCamera::jumpTo(const Matrix4d& gameViewToWorld) {
     m_pose = free_camera::poseFromViewToWorld(gameViewToWorld, m_convention);
     m_startUp = Vector3d { gameViewToWorld[1].xyz() };
@@ -231,6 +318,7 @@ namespace dxvk {
     m_state = State::Flying;
     jumpTo(gameViewToWorld);
     m_jumpToGameCamera = false;
+    m_glide.reset();
     m_playsGame = false;
     m_reopensWindow = false;
     m_speedFactor = 1.0;
@@ -248,6 +336,7 @@ namespace dxvk {
     m_isLooking = false;
     m_holdsGameInput = false;
     m_reopensWindow = false;
+    m_glide.reset();
     stopMotion();
   }
 
@@ -317,6 +406,7 @@ namespace dxvk {
         return view;
       }
       m_state = State::BlendingBack;
+      m_glide.reset();
       m_blendStart = m_pose;
       m_blendStartFieldOfView = getFieldOfView();
       m_blendSeconds = std::min(blendBackSeconds(), kMaxBlendBackSeconds);
@@ -342,9 +432,14 @@ namespace dxvk {
     } else {
       if (m_jumpToGameCamera) {
         jumpTo(gameViewToWorld);
+        m_glide.reset();
         view.cut = true;
       }
-      fly(seconds);
+      if (m_glide.has_value()) {
+        view.cut |= advanceGlide(seconds);
+      } else {
+        fly(seconds);
+      }
     }
     m_jumpToGameCamera = false;
 
@@ -357,6 +452,7 @@ namespace dxvk {
 
   void RtFreeCamera::shiftOrigin(const Vector3& offset) {
     const Vector3d shift { offset };
+    m_worldOrigin -= shift;
     m_pose.position += shift;
     m_blendStart.position += shift;
     m_gameMovement.lastPosition += shift;

@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-13
 
+### Free camera: saved positions
+The camera window keeps named positions with their view direction and lens. The camera can jump or glide to each of them. They are stored in a `CameraPaths` folder next to the game's executable.
+- Options: added `rtx.freeCam.glideSeconds` (1.5 s) and `rtx.freeCam.folder`.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Free camera: a window of its own
 All controls of the free camera moved from the developer menu into a small window that can be moved and resized and keeps its place. Opening it hides the developer menu, and a button brings the menu back beside it. The keys move the camera while the window is open, and the right mouse button, held outside of the window, turns it. The developer menu keeps a button that opens the window and a sentence about the camera. While the menu is open, the right mouse button now turns the camera instead of the left one.
 - Options: added `rtx.freeCam.keyToggleWindow` (Ctrl + Alt + C).

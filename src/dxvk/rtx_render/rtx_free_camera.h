@@ -24,7 +24,10 @@
 #include <chrono>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "rtx_camera_shot.h"
 #include "rtx_free_camera_math.h"
 #include "rtx_option.h"
 #include "../../util/util_keybind.h"
@@ -67,6 +70,11 @@ namespace dxvk {
     RTX_OPTION("rtx.freeCam", float, blendBackSeconds, 0.f,
                "How long the view takes to glide back to the game's camera when the free camera is turned off, in seconds.\n"
                "Range 0 to 3. 0 cuts back at once.");
+    RTX_OPTION("rtx.freeCam", float, glideSeconds, 1.5f,
+               "How long the free camera takes to glide to a saved position, in seconds. Range 0 to 60.");
+    RTX_OPTION("rtx.freeCam", std::string, folder, std::string(""),
+               "The folder for the free camera's saved positions and paths. A relative path is relative to the game's executable. "
+               "Empty = a CameraPaths folder next to the game's executable.");
     RTX_OPTION("rtx.freeCam", bool, hideViewModel, true,
                "Hides the first-person weapon and hands while the free camera is on.\n"
                "It needs Remix's view model support (rtx.viewModel.enable) to know them.");
@@ -132,6 +140,8 @@ namespace dxvk {
 
     // Moves the camera with the host's render origin.
     void shiftOrigin(const Vector3& offset);
+    // Tells where the host's render origin is in the world. A host that only reports its moves starts at zero.
+    void setWorldOrigin(const Vector3& origin) { m_worldOrigin = Vector3d { origin }; }
 
     // Returns the lens for the depth of field effect.
     // Returns nothing while the effect keeps its own settings.
@@ -161,6 +171,7 @@ namespace dxvk {
 
   private:
     static constexpr float kMaxBlendBackSeconds = 3.f;
+    static constexpr float kMaxGlideSeconds = 60.f;
 
     enum class State {
       Off,
@@ -191,6 +202,20 @@ namespace dxvk {
     double getProjectionScale() const;
     void switchControls();
     void showControlsMessage();
+
+    free_camera::WorldInfo getWorldInfo() const;
+    free_camera::CameraLens getLens() const;
+    void setLens(const free_camera::CameraLens& lens);
+    // The view with its place in the world, as files and lists hold it.
+    free_camera::CameraShot getShot() const;
+    void setShot(const free_camera::CameraShot& shot);
+    // Moves the view to a place in the world at the next rendered frame, at once or as a glide.
+    void goTo(const free_camera::CameraShot& shot, double glideSeconds);
+    // Returns true when the view jumped.
+    bool advanceGlide(double seconds);
+
+    void loadSavedPositions();
+    void storeSavedPositions();
     void setHudMessage(const std::string& text, const std::string& subText);
 
     static bool hasStartOffset();
@@ -204,6 +229,7 @@ namespace dxvk {
     void showLensTab();
     void showViewTab();
     void showGameInputSettings();
+    void showSavedPositions();
     static void showKeySettings();
 
     State m_state = State::Off;
@@ -241,6 +267,26 @@ namespace dxvk {
     double m_blendStartFieldOfView = 0.0;
     double m_blendSeconds = 0.0;
     double m_blendTime = 0.0;
+
+    // Where the host's render origin is in the world.
+    Vector3d m_worldOrigin { 0.0, 0.0, 0.0 };
+
+    // A glide to another place. The places are in the world.
+    struct Glide {
+      free_camera::CameraShot start;
+      free_camera::CameraShot end;
+      double seconds = 0.0;
+      double time = 0.0;
+    };
+    std::optional<Glide> m_glide;
+
+    std::vector<free_camera::SavedPosition> m_savedPositions;
+    bool m_hasLoadedPositions = false;
+    // The last position that the user deleted, and its place in the list.
+    std::optional<std::pair<size_t, free_camera::SavedPosition>> m_deletedPosition;
+    std::string m_newPositionName;
+    // Says what went wrong with the file of saved positions.
+    std::string m_positionsProblem;
 
     // The lens. Without a field of view of its own, the camera uses the game's.
     std::optional<double> m_fieldOfView;

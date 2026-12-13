@@ -83,6 +83,16 @@ These settings are on the window's Move tab.
 - **Jump to Game Camera** moves the free camera to where the game's camera is now and levels the horizon.
 - **World Up Direction** tells the free camera which way is up. Change it when turning left and right tilts the horizon.
 
+### Saved positions
+
+**Saved Positions** on the Move tab keeps places with their view direction and lens. Type a name and press **Save This Position**. Each position has its buttons:
+
+- **Jump** moves the camera there at once.
+- **Glide** moves it there in a straight line over the **Glide Time**. Moving the camera with the keys stops the glide.
+- **Delete** removes it. **Bring Back** restores the last one that you deleted.
+
+Click a name to change it. The positions are in the file `Saved Positions.txt`, so they are still there after a restart. A focus that was measured at the center of the screen is not saved, because only the GPU knows its distance. Set the focus distance by hand to keep it.
+
 ### Lens
 
 The **Lens** tab sets the field of view, from 5 to 150 degrees. The number in millimeters is the matching lens of a full-frame camera. The mouse turns the camera slower while it is zoomed in.
@@ -140,6 +150,24 @@ The free camera's projection is the game's projection with its x and y scale cha
 When the free camera starts, the last frames of the game's camera become its history, so the picture does not reset. A jump of the view restarts the temporal effects. A glide back does not, since it ends exactly at the game's view.
 
 When the host moves its render origin, the pose moves with it, so the camera keeps its place in the world. `CameraManager` moves it before the Main camera is updated for the frame. Afterwards, a camera that follows the game's camera would already have followed it into the new origin, and the move would count twice.
+
+### Files
+
+Saved positions are in a `CameraPaths` folder next to the game's executable. `rtx.freeCam.folder` names another folder. The file is plain text with one statement per line, and `#` starts a comment:
+
+```
+camera_positions 1
+up z
+mirror 1
+scene_scale 0.0142875
+position -78740 89130 7932  0 0 0.3827 0.9239  55 focus=3.2 f=2.8 name="Bridge"
+```
+
+A position has its place in the world, the quaternion of the view and the field of view in degrees. `focus` in meters and `f` are only there when the camera had a focus of its own. Readers skip statements and details that they do not know, so later versions can add some. A line that cannot be read refuses the whole file.
+
+Places are in the world: the place in the host's coordinates plus its render origin. A host that publishes its origin (`rtx.worldOrigin.enable`) gets the same places after a restart. A host that only reports how its origin moves starts at zero in every session, so its files only fit while the origin starts at the same place.
+
+The code is in `rtx_camera_shot.h`, which needs no device, and `rtx_camera_files.cpp`. `tests/rtx/unit/test_camera_path.cpp` covers the format.
 
 ### Input
 

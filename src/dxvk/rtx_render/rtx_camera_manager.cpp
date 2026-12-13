@@ -137,6 +137,9 @@ namespace dxvk {
         }
         m_externalCameraOrigins[type] = *worldOrigin;
         m_externalCameraOriginValid[type] = true;
+        if (type == CameraType::Main) {
+          m_freeCamera.setWorldOrigin(*worldOrigin);
+        }
       }
     }
     updateExternalCamera(type, worldToView, viewToProjection, preciseWorldToView);
