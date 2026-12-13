@@ -480,7 +480,7 @@ void calculateRussianRouletteOnFirstBounce(
     clamp(calcBt709Luminance(throughput), 
           cb.russianRoulette1stBounceMinContinueProbability,
           cb.russianRoulette1stBounceMaxContinueProbability);
-  const float continueSample = getNextSampleBlueNoise(randomState);
+  const float continueSample = getNextSampleFineBlueNoise(randomState);
   
   // Note: <= used to ensure path never continues if the probability is 0 (and to avoid NaNs in the
   // throughput when the probability is divided into it).

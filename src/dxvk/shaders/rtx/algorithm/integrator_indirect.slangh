@@ -1002,7 +1002,7 @@ void integratePathVertex(
         opaqueSurfaceMaterialInteraction.isotropicRoughness,
         rayInteraction.hitDistance / pathState.accumulatedHitDistance);
 
-      const float continueSample = getNextSampleBlueNoise(randomState);
+      const float continueSample = getNextSampleFineBlueNoise(randomState);
       // Note: <= used to ensure path never continues if the probability is 0 (and to avoid NaNs in the
       // throughput when the probability is divided into it).
       const bool terminate = continueProbability <= continueSample;

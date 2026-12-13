@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: Russian roulette no longer keeps very dark paths too often
+Russian roulette ends most bounce paths that carry little light and makes the survivors brighter to balance that. Its random number had steps of 1/256, so paths with a smaller chance than that survived far more often than the balance assumed. They added a little too much light, mostly as rare bright dots on dark materials. The number now has full precision.
+- Options: none. Dark scenes can be very slightly darker and have fewer stray bright dots.
+- Commits: this commit.
+
 ### Fix: every light can be picked in scenes with more than 255 lights
 Bounces pick lights from the whole light list with a random number that had only 255 values. With 400 lights about a third was never picked, and the ones that were counted too much. Lights were then missing from bounce light until the NEE cache had found them some other way. The triangles of emissive objects with more than 255 triangles had the same fault. These picks now use random numbers with full precision.
 - Options: none. Scenes with few lights look the same.
