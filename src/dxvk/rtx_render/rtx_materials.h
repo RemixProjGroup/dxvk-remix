@@ -465,10 +465,6 @@ struct RtSurface {
   bool isMotionBlurMaskOut = false;
   bool skipSurfaceInteractionSpritesheetAdjustment = false;
   bool spriteSheetEmissiveOnly = false;
-  // Facing in world space, from the flags of the instance (InstanceManager::updateInstance).
-  // Set when the instance is culled from behind, so emission leaves the front only.
-  bool isOneSided = false;
-  bool isFrontFaceFlipped = false;
 
   RtTextureArgSource textureColorArg1Source = RtTextureArgSource::Texture;
   RtTextureArgSource textureColorArg2Source = RtTextureArgSource::None;
@@ -637,6 +633,11 @@ struct RtSurface {
   std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
   // instancesToObject came from the host (Remix API instancing), not a USD PointInstancer.
   bool instancesFromHost = false;
+
+  // Facing in world space, from the flags of the instance (InstanceManager::updateInstance).
+  // Set when the instance is culled from behind, so emission leaves the front only.
+  bool isOneSided = false;
+  bool isFrontFaceFlipped = false;
   // on the GPU, multiple copies of this surface with different transforms will exist.  They will be in a continuous block, starting at surfaceIndexOfFirstInstance.
   size_t surfaceIndexOfFirstInstance = SIZE_MAX;
 };
