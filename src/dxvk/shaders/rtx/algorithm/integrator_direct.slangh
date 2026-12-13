@@ -634,8 +634,8 @@ void sampleAndStoreIndirectRayPathSample(
     totalPdf = NEECacheUtils.calculateBSDFSampleTotalPDF(opaqueSurfaceMaterialInteraction, primaryMinimalRayInteraction.viewDirection, sampledRay.direction, firstSampledSolidAnglePdf, firstSampledLobeIsSpecular);
   }
   
-  // Integrate NEE takes a NEE cache sample on an opaque primary surface only, and it cannot stand in for a ray
-  // that passes straight through a cutout.
+  // Integrate NEE takes a NEE cache sample on an opaque primary surface only, and it does not cover a camera ray
+  // that goes on through a cutout.
   const bool neeCacheSampled =
     geometryFlags.primarySelectedIntegrationSurface &&
     polymorphicSurfaceMaterialInteractionGetTypeHelper(primaryPolymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque &&

@@ -438,8 +438,9 @@ struct PathState : IBasePayloadState
       set { _segmentFlags = packedFlagAssign(_segmentFlags, 1 << 0, newValue); }
   }
 
-  // True when the vertex that launched the ray in flight also took a NEE cache sample that can stand in for this ray.
-  // Only then is emission the ray hits MIS weighted, because otherwise nothing adds the rest of it.
+  // True when a NEE cache sample covers the light the ray in flight may find. The sample was taken at the vertex that
+  // launched the ray, or before the glass and cutouts the ray went through since then, whose cell and solid angle PDF
+  // the path keeps. Only then is emission the ray hits MIS weighted, because otherwise nothing adds the rest of it.
   property bool neeCacheSampled
   {
       get { return packedFlagGet(_segmentFlags, 1 << 1); }

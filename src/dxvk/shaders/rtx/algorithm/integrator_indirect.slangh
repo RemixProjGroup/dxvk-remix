@@ -544,7 +544,7 @@ void integratePathVertex(
   {
 #endif // SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL
 
-    if (NEE_CACHE_ENABLE && cb.neeCacheArgs.enable && isNeeEnabledOnBounce && any(emissiveLight > 0))
+    if (NEE_CACHE_ENABLE && cb.neeCacheArgs.enable && (isNeeEnabledOnBounce || pathState.neeCacheSampled) && any(emissiveLight > 0))
     {
       NEECell cell = NEECache.getCell(pathState.neeCacheCellOffset);
 
@@ -554,7 +554,10 @@ void integratePathVertex(
       int surfaceIndex = rayInteraction.surfaceIndex;
       int prefixTask = NEECacheUtils.convertIDToPrefixSumID(surfaceIndex, primitiveIndex, PrimitiveIDPrefixSum);
 #if !SHARC_UPDATE
-      cell.insertSlotTask(prefixTask, emissiveLight * pathState.calculateFullThroughput(), false);
+      if (isNeeEnabledOnBounce)
+      {
+        cell.insertSlotTask(prefixTask, emissiveLight * pathState.calculateFullThroughput(), false);
+      }
 #endif
 
       if (pathState.neeCacheSampled)
@@ -647,10 +650,13 @@ void integratePathVertex(
     const bool oldInsideMedium = pathState.insideMedium;
     vec3 continuationThroughput = vec3(1.0);
     uint8_t continuationLobe = 0;
+    float solidAnglePdf;
+    bool passesThrough;
+    const uint16_t previousNeeCacheCellOffset = pathState.neeCacheCellOffset;
     vec3 incomingDirection = pathState.direction;
     {
       // Sample a new direction
-      float sampledLobePdf, solidAnglePdf;
+      float sampledLobePdf;
 
       // Note: If this sample is invalid the throughput and solid angle pdf will be set to 0.
       const Ray sampledRay = sampleDirection(
@@ -670,7 +676,18 @@ void integratePathVertex(
       pathState.origin = sampledRay.origin;
       pathState.coneRadius = sampledRay.coneRadius;
       pathState.direction = sampledRay.direction;
-      pathState.solidAnglePdf = solidAnglePdf;
+
+      // Note: The shadow ray of the previous vertex's NEE cache sample goes through glass and cutouts as well, so a ray
+      // that goes on through them is still MIS weighted against that sample.
+      passesThrough = materialType == surfaceMaterialTypeOpaque ?
+        continuationLobe == opaqueLobeTypeOpacityTransmission :
+        continuationLobe == translucentLobeTypeSpecularTransmission;
+
+      if (!passesThrough)
+      {
+        pathState.solidAnglePdf = solidAnglePdf;
+        pathState.neeCacheSampled = false;
+      }
 
       // Classifies the lobe that generated this ray for skyIndirectRadianceScale. Only an opaque diffuse
       // reflection or transmission opts in. Translucent (glass, water) lobes use a different enum and are
@@ -701,8 +718,6 @@ void integratePathVertex(
 
     // Perform NEE
     
-    pathState.neeCacheSampled = false;
-
     if (isOpaqueMaterial)
     {
       LightSample lightSample;
@@ -821,8 +836,7 @@ void integratePathVertex(
         bool reshuffleResilience = cb.neeCacheArgs.enableReshuffleResilience;
         if (cell.isValid() && (reshuffleResilience || cell.getCandidateCount() > 0))
         {
-          // The sample covers every lobe except the straight pass through a cutout.
-          pathState.neeCacheSampled = continuationLobe != opaqueLobeTypeOpacityTransmission;
+          pathState.neeCacheSampled = pathState.neeCacheSampled || !passesThrough;
 
           float randomNumber = RAB_GetNextRandom(rtxdiRNG);
           uint triangleID;
@@ -924,6 +938,11 @@ void integratePathVertex(
       
           updateReSTIRGIHitDistance(oldLuminance, calcBt709Luminance(pathState.radiance), restirHitT, min(hitT, float16Max));
         }
+      }
+
+      if (passesThrough)
+      {
+        pathState.neeCacheCellOffset = previousNeeCacheCellOffset;
       }
     }
 
@@ -1129,7 +1148,7 @@ void integratePathVertex(
     }
 
 #if ENABLE_NRC
-    NrcSetBrdfPdf(pathState.nrcPathState, pathState.solidAnglePdf);
+    NrcSetBrdfPdf(pathState.nrcPathState, solidAnglePdf);
 #endif
 
     accumulateThroughput(pathState, continuationThroughput);
