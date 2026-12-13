@@ -1009,8 +1009,9 @@ namespace dxvk {
     bool worldSpaceCaptureEnabled() const;
     bool resolveWorldSpaceCapture(DrawCallTransforms& transformData, XXH64_hash_t meshKey);
 
-    // True when every vertex element the draw reads lies inside its stream's buffer.
-    bool verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, uint32_t vertexCount) const;
+    // True when every vertex element the draw reads lies inside its stream's buffer,
+    // and a stream with a stride holds the whole range.
+    bool verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int64_t firstVertex, uint32_t vertexCount) const;
     void processVertices(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, RasterGeometry& geoData);
 
     bool processRenderState(XXH64_hash_t meshKey);

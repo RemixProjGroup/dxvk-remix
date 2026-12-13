@@ -1838,8 +1838,8 @@ namespace dxvk {
     ScopedCpuProfileZone();
 
     const uint32_t indexStride = sizeof(T);
-    const size_t numIndexBytes = indexCount * indexStride;
-    const size_t indexOffset = indexStride * startIndex;
+    const size_t numIndexBytes = size_t(indexCount) * indexStride;
+    const size_t indexOffset = size_t(indexStride) * startIndex;
 
     auto processing = [this, &indexCtx, indexCount](const size_t offset, const size_t size) -> D3D9CommonBuffer::RemixIndexBufferMemoizationData {
       D3D9CommonBuffer::RemixIndexBufferMemoizationData result;
@@ -1963,7 +1963,7 @@ namespace dxvk {
 
     // Known stride for vertex capture buffers
     const uint32_t stride = sizeof(CapturedVertex);
-    const size_t vertexCaptureDataSize = align(geoData.vertexCount * stride, CACHE_LINE_SIZE);
+    const size_t vertexCaptureDataSize = align(size_t(geoData.vertexCount) * stride, CACHE_LINE_SIZE);
 
     DxvkBufferSlice slice = allocVertexCaptureBuffer(vertexCaptureDataSize);
 
@@ -2039,25 +2039,36 @@ namespace dxvk {
     });
   }
 
-  bool D3D9Rtx::verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, uint32_t vertexCount) const {
+  bool D3D9Rtx::verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int64_t firstVertex, uint32_t vertexCount) const {
     if (vertexCount == 0) {
       return true;
     }
+    // The vertex offset is passed on as an int.
+    if (firstVertex < std::numeric_limits<int32_t>::min() || firstVertex > std::numeric_limits<int32_t>::max()) {
+      return false;
+    }
+    // A stream with a stride that holds the range limits the vertex count to its buffer's size. Without one, a corrupt
+    // index can make the count, and the allocations sized by it, up to 4 billion vertices.
+    bool bounded = false;
     for (const auto& element : d3d9State().vertexDecl->GetElements()) {
       const VertexContext& ctx = vertexContext[element.Stream];
-      if (ctx.mappedSlice.handle == VK_NULL_HANDLE || !takenForRayTracing(element, m_texcoordIndex)) {
+      if (ctx.mappedSlice.handle == VK_NULL_HANDLE) {
         continue;
       }
       // 64-bit, so a large index or a negative base vertex cannot wrap around. The last vertex has to hold the element,
-      // not a whole stride.
-      const int64_t first = int64_t(ctx.offset) + int64_t(ctx.stride) * vertexIndexOffset;
+      // not a whole stride. processVertices copies whole strides in 32-bit sizes, so those have to fit as well.
+      const int64_t first = int64_t(ctx.offset) + int64_t(ctx.stride) * firstVertex;
       const int64_t end = first + int64_t(ctx.stride) * (int64_t(vertexCount) - 1) + int64_t(element.Offset) +
                           int64_t(GetDecltypeSize(D3DDECLTYPE(element.Type)));
-      if (first < 0 || end > int64_t(ctx.mappedSlice.length) || end - first > int64_t(UINT32_MAX)) {
+      const bool inRange = first >= 0 && end <= int64_t(ctx.mappedSlice.length) && end - first <= int64_t(UINT32_MAX) &&
+                           int64_t(ctx.stride) * int64_t(vertexCount) <= int64_t(UINT32_MAX);
+      // An element ray tracing does not read may be shorter than the range, as a per-instance stream is.
+      if (!inRange && takenForRayTracing(element, m_texcoordIndex)) {
         return false;
       }
+      bounded |= inRange && ctx.stride > 0;
     }
-    return true;
+    return bounded;
   }
 
   void D3D9Rtx::processVertices(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, RasterGeometry& geoData) {
@@ -2745,14 +2756,22 @@ namespace dxvk {
     geoData.frontFace = VK_FRONT_FACE_CLOCKWISE;
     geoData.topology = DecodeInputAssemblyState(drawContext.PrimitiveType).primitiveTopology;
 
-    // This can be negative!!
-    int vertexIndexOffset = drawContext.BaseVertexIndex;
+    // This can be negative!! 64-bit, so adding the minimum index cannot wrap around (verticesInRange checks the sum).
+    int64_t firstVertex = drawContext.BaseVertexIndex;
 
     // Process index buffer
     uint32_t minIndex = 0, maxIndex = 0;
     perf::ApiScope perfIndexScope { perf::Api::D3D9Index }; // [PerfApi] rtx.profile.detailedLogging
     if (indexContext.indexType != VK_INDEX_TYPE_NONE_KHR) {
       geoData.indexCount = GetVertexCount(drawContext.PrimitiveType, drawContext.PrimitiveCount);
+
+      // D3D9 does not check the index range against the index buffer, and the copy below would read past it.
+      const size_t indexStride = indexContext.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+      if ((size_t(drawContext.StartIndex) + geoData.indexCount) * indexStride > indexContext.indexBuffer.length) {
+        ONCE(Logger::info("[RTX-Compatibility-Info] Rasterized a draw without ray tracing it: its index range reaches past its index buffer."));
+        frontend::reportInput(*m_parent->GetDXVKDevice(), SceneInput::IndexRange);
+        return PrepareDrawFlag::PreserveDrawCallAndItsState;
+      }
 
       if (indexContext.indexType == VK_INDEX_TYPE_UINT16)
         geoData.indexBuffer = RasterBuffer(processIndexBuffer<uint16_t>(geoData.indexCount, drawContext.StartIndex, indexContext, minIndex, maxIndex), 0, 2, indexContext.indexType);
@@ -2766,7 +2785,7 @@ namespace dxvk {
       }
 
       geoData.vertexCount = maxIndex - minIndex + 1;
-      vertexIndexOffset += minIndex;
+      firstVertex += minIndex;
     } else {
       geoData.vertexCount = GetVertexCount(drawContext.PrimitiveType, drawContext.PrimitiveCount);
     }
@@ -2971,11 +2990,12 @@ namespace dxvk {
 
     // A draw whose indices reach past its vertex buffers would read past them here and on the GPU, so it is not ray
     // traced. D3D9 draws it, so it stays a raster draw.
-    if (!verticesInRange(vertexContext, vertexIndexOffset, geoData.vertexCount)) {
+    if (!verticesInRange(vertexContext, firstVertex, geoData.vertexCount)) {
       ONCE(Logger::info("[RTX-Compatibility-Info] Rasterized a draw without ray tracing it: its indices reach past its vertex buffer."));
       frontend::reportInput(*m_parent->GetDXVKDevice(), SceneInput::VertexRange);
       return PrepareDrawFlag::PreserveDrawCallAndItsState;
     }
+    const int vertexIndexOffset = int(firstVertex);
 
     // Copy all the vertices into a staging buffer.  Assign fields of the geoData structure.
     {
