@@ -201,7 +201,7 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `715255f3170` | 12-08 | Two use-after-free VRAM bugs | taken → `521bb5de9ac` | Crash fixes in accel and scene managers. Small. Our dynamic BLAS retirement also covers the retained scene's geometry (`RetainedScene::freeUnusedGeometry`), which upstream does not have. The pooled-BLAS tracking on frames without instances is ported with the empty-frame clear on `port/20261210-bucket-cache-v2`. |
 | `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | take | Avoids an assert on USD layers in packages. Small. |
 | `723d90d6c4c` | 12-08 | AGENTS.md personal-information rule | skip | Upstream's agent docs. |
-| `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | take | Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day. |
+| `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | taken → `ae5204d7682` | As a window on our volatility split, `rtx.accel.volatileGeometryFrames` (default off), not a new bucket key; our young clusters cover upstream's new-geometry window. Not measured yet. |
 | `3cecc1c672c` | 12-07 | Docs for targeting invisible meshes | take | Docs and .ogn text for four components we have. Trivial. |
 | `702890be460` | 12-07 | Nsight Graphics capture fixes, debug shader compilation | take | Dev tooling. Meson and `compile_shaders.py` conflicts likely. Half a day. |
 | `07bdf667b7d` | 12-07 | Crash reports on next launch without Crashpad | maybe | With `b78718f9c26`. |

@@ -1008,6 +1008,7 @@ namespace dxvk {
     const uint32_t optOwnBlasToggledFrames = RtxOptions::ownBlasForToggledInstancesFrames();
     const bool optSplitByPreserveState = RtxOptions::splitBlasBucketsByPreserveState();
     const bool optSplitByVolatility = RtxOptions::splitBlasBucketsByVolatility();
+    const uint32_t optVolatileFrames = optSplitByVolatility ? AccelManager::volatileGeometryFrames() : 0;
     const uint32_t optMaxPrimsPerMergedBucket = RtxOptions::maxPrimsPerMergedBucket();
     const float optMergedBucketCellSize = RtxOptions::effectiveMergedBucketCellSize();
     const uint32_t optClusterYoungFrames = RtxOptions::clusterYoungFrames();
@@ -1405,7 +1406,10 @@ namespace dxvk {
           continue;
         }
         const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-        if (since > currentFrame || currentFrame - since < optClusterYoungFrames) {
+        // A volatile bucket folds no sooner than its members lose the volatile key
+        // (rtx.accel.volatileGeometryFrames), or the fold would only rebuild it as it is.
+        const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+        if (since > currentFrame || currentFrame - since < foldFrames) {
           continue;
         }
         BlasBucketKey base = cached.key;
@@ -1848,8 +1852,13 @@ namespace dxvk {
         // Keep geometry that changes by itself (skinned, or refit this frame) out of the
         // buckets holding static geometry, so a single small skinned mesh does not rebuild
         // a merged BLAS full of static clutter every frame.
+        // rtx.accel.volatileGeometryFrames: geometry that changed recently stays volatile, so geometry
+        // that changes every few frames does not move between the static and volatile buckets and rebuild both.
+        // The first upload (frameLastUpdated == frameCreated) does not count, since the young key keeps new geometry apart.
+        const bool changedRecently = optVolatileFrames != 0 && blasEntry->frameLastUpdated != blasEntry->frameCreated &&
+          withinFrames(blasEntry->frameLastUpdated, optVolatileFrames);
         bucketKey.isVolatile = optSplitByVolatility
-          && (blasEntry->input.getSkinningState().numBones != 0 || blasGeometryChanged);
+          && (blasEntry->input.getSkinningState().numBones != 0 || blasGeometryChanged || changedRecently);
         // rtx.mergedBucketCellSize: without it, buckets take instances in table order from the whole
         // world, so the merged BLASes overlap and the TLAS cannot cull them.
         bucketKey.spatialCell = mergedBucketCellOf(*instance, optMergedBucketCellSize, m_originShift);
@@ -2589,7 +2598,10 @@ namespace dxvk {
         for (const CachedBucketState& cached : m_cachedBuckets) {
           if (cached.key.young || (cached.key.isVolatile && !cached.noFold)) {
             const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + optClusterYoungFrames);
+            // Same wait as the fold check above, or a volatile bucket would end the full-skip fast path every frame
+            // from since + young until it may fold.
+            const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + foldFrames);
           }
         }
       }
