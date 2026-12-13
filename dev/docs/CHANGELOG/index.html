@@ -4211,6 +4211,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#2026-12-13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-13
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-13">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-the-sky-tables-are-no-longer-rebuilt-every-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: the sky tables are no longer rebuilt every frame
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#2026-12-10" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10296,6 +10324,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-12-13" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-13
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-13">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-the-sky-tables-are-no-longer-rebuilt-every-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: the sky tables are no longer rebuilt every frame
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#2026-12-10" class="md-nav__link">
@@ -16398,6 +16454,12 @@
 - Commits: abc1234, def5678.
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
+<h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
+<h3 id="fix-the-sky-tables-are-no-longer-rebuilt-every-frame">Fix: the sky tables are no longer rebuilt every frame<a class="headerlink" href="#fix-the-sky-tables-are-no-longer-rebuilt-every-frame" title="Permanent link">&para;</a></h3>
+<p>NUMOS keeps its transmittance, multiple scattering and sky view tables while a copy of the sky settings stays the same. The rolling fog's wind offset (Haze v3) was part of that copy and moves every frame, also with rolling fog off, so all three tables were rebuilt every frame and the interleaved cloud dome update was reset each time. The haze settings, which those tables do not read, are now left out of the comparison.
+- Options: none.
+- Measured: sky step 4.24 ms to 0.38 ms, GPU frame time 12.9 ms to 8.9 ms (one open-world scene from an API host, 1080p, RTX 5080, before and after runs on a branch with Haze v3 on).
+- Commits: this commit; NUMOS 176a52c (unit test <code>testSkyLutsStayCached</code>).</p>
 <h2 id="2026-12-10">2026-12-10<a class="headerlink" href="#2026-12-10" title="Permanent link">&para;</a></h2>
 <h3 id="fix-crash-at-exit-after-loading-the-runtime-on-windows-server-2022">Fix: crash at exit after loading the runtime on Windows Server 2022<a class="headerlink" href="#fix-crash-at-exit-after-loading-the-runtime-on-windows-server-2022" title="Permanent link">&para;</a></h3>
 <p>A process that loaded <code>d3d9.dll</code> crashed with an access violation when it exited on Windows Server 2022 (the GitHub Actions runner), in the cleanup of the input hooks that the input hold for native hosts installs. The check for process exit initialized a function-local static on DLL detach, and that initialization reads the module's thread-local storage. The check now keeps no static, and the cleanup does nothing when the hooks were never installed.
