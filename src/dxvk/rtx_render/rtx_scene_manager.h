@@ -420,6 +420,8 @@ public:
   // Clears the scene after flushing the context and waiting for the GPU, if a clear was requested.
   // The context may be null only before anything has been rendered, and then the clear does not wait.
   void clearIfRequested(const Rc<DxvkContext>& ctx);
+  // Unbinds the resources released by a clear() that had no context, such as the one during initialization.
+  void releaseClearedBindings(DxvkContext& ctx) { m_accelManager.releaseClearedBindings(ctx); }
   // Clears only the ReplacementInstances whose buckets changed; unchanged RIs keep their
   // RtInstances, RtLights and graphs. Every consumer owns what it points at, so nothing
   // global needs clearing.

@@ -776,8 +776,8 @@ namespace dxvk {
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(secondaryView);
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(secondaryView->image());
     ctx->bindResourceSampler(BINDING_BAKE_OPACITY_MICROMAP_SECONDARY_OPACITY_INPUT, secondaryOpacitySampler);
-    ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_BINDING_SURFACE_DATA_INPUT,
-                            DxvkBufferSlice(device()->getCommon()->getSceneManager().getSurfaceBuffer()));
+    // The bake reads no surface data, and a cleared scene has no surface buffer.
+    ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_BINDING_SURFACE_DATA_INPUT, DxvkBufferSlice());
     ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT,
                             DxvkBufferSlice(opacityMicromapBuffer, 0, opacityMicromapBuffer->info().size));
 
