@@ -554,7 +554,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
       g_meshHashById[id] = info->hash;
     }
   }
-  const MeshHandle newHandle(reinterpret_cast<remixapi_MeshHandle>(static_cast<uintptr_t>(id)));
+  MeshHandle newHandle(reinterpret_cast<remixapi_MeshHandle>(static_cast<uintptr_t>(id)));
   {
     ClientMessage c(Commands::RemixApi_CreateMesh);
     
