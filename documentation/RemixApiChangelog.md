@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
+- 2026-12-13: the 32-bit bridge client exports `remixapi_RegisterHostSetting`,
+  `remixapi_GetHostSettingsGeneration`, `remixapi_GetHostSettingValue`,
+  `remixapi_SetHostSettingValue` and `remixapi_ClearHostSettings` by name, as
+  the runtime does, and adds `remixapi_PollHostSettings`, which only the bridge
+  client exports. One poll returns the generation and every value that changed,
+  and an unchanged generation is answered without a round trip. No interface
+  change.
 - 2026-12-13: the 32-bit bridge client exports
   `remixapi_CreateRetainedInstance(s)`, `remixapi_UpdateRetainedInstance(s)`,
   `remixapi_DestroyRetainedInstances` and `remixapi_DrawRetainedInstances` by

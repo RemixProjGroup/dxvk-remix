@@ -55,6 +55,7 @@
 #include "../../../src/util/util_remix_api_discovery.h"
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <d3d9.h>
 #include <assert.h>
 #include <map>
@@ -519,6 +520,36 @@ std::unordered_map<uint64_t, uint64_t> gRetainedHandles;
 uint64_t mapRetained(uint64_t clientHandle) {
   const auto found = gRetainedHandles.find(clientHandle);
   return found != gRetainedHandles.end() ? found->second : 0;
+}
+
+// Maps the client's host-setting handles to the runtime's.
+std::unordered_map<uint32_t, remixapi_HostSettingHandle> gHostSettingHandles;
+
+// Set by the first poll. The generation is published from then on.
+bool gHostSettingsPolled = false;
+
+// Publishes the runtime's host-settings generation in the block that the client reads without a round trip
+// (util_queryresults.h).
+void publishHostSettingsGeneration() {
+  auto* const pBlock = bridge_util::QueryResults::block();
+  if (!gHostSettingsPolled || pBlock == nullptr) {
+    return;
+  }
+  if (const auto fn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingsGeneration>("remixapi_GetHostSettingsGeneration")) {
+    pBlock->hostSettingsGeneration.store(static_cast<uint32_t>(fn()), std::memory_order_relaxed);
+    pBlock->hostSettingsPublished.store(1, std::memory_order_release);
+  }
+}
+
+// Reads a string that the client sent with its terminator. An empty item reads as an empty string.
+std::string pullString() {
+  void* pChars = nullptr;
+  const uint32_t size = DeviceBridge::get_data(&pChars);
+  if (pChars == nullptr || size == 0) {
+    return std::string();
+  }
+  const char* const pStr = static_cast<const char*>(pChars);
+  return std::string(pStr, strnlen(pStr, size));
 }
 }
 
@@ -1150,6 +1181,7 @@ void ProcessDeviceCommandQueue() {
           Logger::trace("Present semaphore released successfully.");
 #endif
         }
+        publishHostSettingsGeneration();
         DeviceBridge::perfOnFrame();
         break;
       }
@@ -2219,6 +2251,7 @@ void ProcessDeviceCommandQueue() {
           Logger::trace("Present semaphore released successfully.");
 #endif
         }
+        publishHostSettingsGeneration();
         DeviceBridge::perfOnFrame();
         break;
       }
@@ -3692,6 +3725,118 @@ void ProcessDeviceCommandQueue() {
             Logger::err(format_string("[RemixApi_DrawRetainedInstances] Remix API call failed with %d.", result));
           }
         }
+        break;
+      }
+
+      case RemixApi_RegisterHostSetting:
+      {
+        const uint32_t clientHandle = DeviceBridge::get_data();
+        const uint32_t type = DeviceBridge::get_data();
+        const uint32_t flags = DeviceBridge::get_data();
+        double values[5] = {};
+        void* pValues = nullptr;
+        if (DeviceBridge::get_data(&pValues) == sizeof(values) && pValues != nullptr) {
+          memcpy(values, pValues, sizeof(values));
+        }
+        const std::string key = pullString();
+        const std::string label = pullString();
+        const std::string section = pullString();
+        const std::string tooltip = pullString();
+        const uint32_t enumCount = DeviceBridge::get_data();
+        std::vector<std::string> labels;
+        for (uint32_t i = 0; i < enumCount; ++i) {
+          labels.push_back(pullString());
+        }
+        std::vector<const char*> labelPointers;
+        for (const auto& enumLabel : labels) {
+          labelPointers.push_back(enumLabel.c_str());
+        }
+
+        remixapi_HostSettingInfo info = {};
+        info.structSize = sizeof(info);
+        info.key = key.c_str();
+        info.label = label.empty() ? nullptr : label.c_str();
+        info.section = section.empty() ? nullptr : section.c_str();
+        info.tooltip = tooltip.empty() ? nullptr : tooltip.c_str();
+        info.type = static_cast<remixapi_HostSettingType>(type);
+        info.flags = flags;
+        info.minValue = values[0];
+        info.maxValue = values[1];
+        info.step = values[2];
+        info.defaultValue = values[3];
+        info.currentValue = values[4];
+        info.enumLabels = labelPointers.empty() ? nullptr : labelPointers.data();
+        info.enumCount = enumCount;
+
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_RegisterHostSetting>("remixapi_RegisterHostSetting")) {
+          remixapi_HostSettingHandle runtimeHandle = 0;
+          const remixapi_ErrorCode result = fn(&info, &runtimeHandle);
+          if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+            gHostSettingHandles[clientHandle] = runtimeHandle;
+          } else {
+            Logger::err(format_string("[RemixApi_RegisterHostSetting] Remix API call failed with %d for %s.", result, key.c_str()));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_SetHostSettingValue:
+      {
+        const uint32_t clientHandle = DeviceBridge::get_data();
+        void* pValue = nullptr;
+        const uint32_t size = DeviceBridge::get_data(&pValue);
+        const auto found = gHostSettingHandles.find(clientHandle);
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_SetHostSettingValue>("remixapi_SetHostSettingValue");
+        if (fn != nullptr && found != gHostSettingHandles.end() && pValue != nullptr && size == sizeof(double)) {
+          double value = 0.0;
+          memcpy(&value, pValue, sizeof(value));
+          fn(found->second, value);
+        }
+        break;
+      }
+
+      case RemixApi_ClearHostSettings:
+      {
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_ClearHostSettings>("remixapi_ClearHostSettings")) {
+          fn();
+        }
+        gHostSettingHandles.clear();
+        break;
+      }
+
+      case RemixApi_PollHostSettings:
+      {
+        const uint64_t lastGeneration = pullU64();
+        const uint32_t count = DeviceBridge::get_data();
+        void* pHandles = nullptr;
+        const uint32_t handlesSize = DeviceBridge::get_data(&pHandles);
+        gHostSettingsPolled = true;
+
+        const auto generationFn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingsGeneration>("remixapi_GetHostSettingsGeneration");
+        const auto valueFn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingValue>("remixapi_GetHostSettingValue");
+        const bool supported = generationFn != nullptr && valueFn != nullptr;
+        const uint64_t generation = supported ? generationFn() : lastGeneration;
+        std::vector<double> values;
+        if (supported && generation != lastGeneration && count != 0 && pHandles != nullptr &&
+            handlesSize == count * sizeof(uint32_t)) {
+          // An unknown handle reads as NaN.
+          values.assign(count, std::numeric_limits<double>::quiet_NaN());
+          std::vector<uint32_t> clientHandles(count);
+          memcpy(clientHandles.data(), pHandles, handlesSize);
+          for (uint32_t i = 0; i < count; ++i) {
+            const auto found = gHostSettingHandles.find(clientHandles[i]);
+            double value = 0.0;
+            if (found != gHostSettingHandles.end() && valueFn(found->second, &value) == REMIXAPI_ERROR_CODE_SUCCESS) {
+              values[i] = value;
+            }
+          }
+        }
+
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(supported ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_GENERAL_FAILURE));
+        c.send_data(static_cast<uint32_t>(generation & 0xFFFFFFFFull));
+        c.send_data(static_cast<uint32_t>(generation >> 32));
+        c.send_data(static_cast<uint32_t>(values.size() * sizeof(double)), values.empty() ? nullptr : values.data());
         break;
       }
 
