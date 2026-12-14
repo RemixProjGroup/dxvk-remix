@@ -72,6 +72,14 @@ namespace dxvk {
     // The Main camera's current host world origin (zero when none has been published).
     const Vector3& getWorldOrigin() const { return m_externalCameraOrigins[CameraType::Main]; }
     bool hasWorldOrigin() const { return m_externalCameraOriginValid[CameraType::Main]; }
+    // rtx.worldOrigin.enable: the history half of processExternalCamera's origin handling, for a camera that does not
+    // come through SetupCamera (SceneManager::applyPendingHostWorldOrigin).
+    // Returns false and does nothing when the camera was already updated this frame, since the shift must precede the
+    // update that turns the current camera into the previous one.
+    bool applyHostWorldOrigin(CameraType::Enum type, const Vector3& worldOrigin);
+    // True once a Main-camera SetupCamera call has carried an origin. The D3D9 camera path then leaves the origin alone.
+    // An origin on another camera does not count, since the Main camera may still come from D3D9 draws.
+    bool apiWorldOriginSeen() const { return m_apiWorldOriginSeen; }
 
     uint32_t getLastCameraCutFrameId() const { return m_lastCameraCutFrameId; }
     bool isCameraCutThisFrame() const;
@@ -109,6 +117,7 @@ namespace dxvk {
     fast_unordered_cache<DecomposeProjectionParams> m_decompositionCache;
     std::array<Vector3, CameraType::Count> m_externalCameraOrigins {};
     std::array<bool, CameraType::Count> m_externalCameraOriginValid {};
+    bool m_apiWorldOriginSeen = false;
 
     DecomposeProjectionParams getOrDecomposeProjection(const Matrix4& viewToProjection);
     void shiftCameraOrigin(CameraType::Enum type, const Vector3& offset);

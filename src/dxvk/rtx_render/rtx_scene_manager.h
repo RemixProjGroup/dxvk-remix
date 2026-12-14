@@ -288,6 +288,16 @@ public:
   // (render position + origin = world position), so this frame's draws move them from there and motion
   // vectors see no jump. Called before the Main camera update, ahead of the frame's draws.
   void applyWorldOrigin(const Vector3& origin);
+  // rtx.worldOrigin.enable for a host whose Main camera comes from its D3D9 draws: SetGameValue records the origin
+  // the host publishes in __mcrtx.world_origin.* here, through the command stream in order with the host's draws.
+  // applyPendingHostWorldOrigin runs ahead of each draw camera and each API draw. Before the frame's Main camera
+  // update it does what SetupCamera does for an API camera, applyWorldOrigin plus the Main camera's history shift.
+  // After that update it keeps the origin for the next frame. A host that sends its origin on SetupCamera wins.
+  void setPendingHostWorldOrigin(const Vector3& origin) {
+    m_pendingHostWorldOrigin = origin;
+    m_pendingHostWorldOriginValid = true;
+  }
+  void applyPendingHostWorldOrigin();
 
   // The scene owns the retained instances (rtx_retained_scene.h), so the retained commands above go to it.
   // It keeps what needs per-frame work on the legacy lane (the *Legacy functions).
@@ -903,6 +913,8 @@ private:
   Vector3 m_retainedSceneOrigin { 0.f, 0.f, 0.f };
   Vector3 m_worldOrigin { 0.f, 0.f, 0.f };
   bool m_worldOriginValid = false;
+  Vector3 m_pendingHostWorldOrigin { 0.f, 0.f, 0.f };
+  bool m_pendingHostWorldOriginValid = false;
 
   // Identity hash computed by the most recent submitExternalDraw (0 when it bailed
   // out before computing one); the retained replay records it per entry.

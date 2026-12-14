@@ -4925,6 +4925,21 @@ extern "C"
 
     dxvk::fork_game_state::GameStateStore::get().set(
       std::string{ key }, std::string{ value });
+
+    // rtx.worldOrigin.enable: a host whose camera comes from D3D9 draws has no SetupCamera to carry its origin, so the
+    // origin travels through the command stream from here, in order with the draws around it
+    // (SceneManager::applyPendingHostWorldOrigin). Every component write sends the whole origin again.
+    if (std::strncmp(key, "__mcrtx.world_origin.", 21) == 0 && dxvk::WorldOrigin::enable()) {
+      dxvk::Vector3 worldOrigin { 0.f, 0.f, 0.f };
+      dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+      if (remixDevice && dxvk::fork_camera_origin::tryReadWorldOriginOffsetFromGameState(worldOrigin)) {
+        std::lock_guard lock { s_mutex };
+        auto devLock = remixDevice->LockDevice();
+        remixDevice->EmitCs([worldOrigin](dxvk::DxvkContext* ctx) {
+          ctx->getCommonObjects()->getSceneManager().setPendingHostWorldOrigin(worldOrigin);
+        });
+      }
+    }
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 

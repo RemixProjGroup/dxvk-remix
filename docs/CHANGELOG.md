@@ -75,6 +75,12 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### World origin for hosts whose camera comes from D3D9 draws
+With `rtx.worldOrigin.enable`, the origin a host publishes in `__mcrtx.world_origin.*` also moves the camera and instance history when the main camera comes from the host's D3D9 draws, not only when it comes from `SetupCamera`. A 32-bit game that draws its world through D3D9 and its objects through the API needed this to keep motion vectors steady across origin moves. From New Vegas RTX.
+- Options: `rtx.worldOrigin.enable` description only (default unchanged, off).
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi-Migration.md](RemixApi-Migration.md#49-game-values)
+
 ### Bridge: GetUIState answers, and the client reports its CPU copies
 `GetUIState` through the 32-bit bridge says whether a Remix menu is open instead of always saying none. The client exports `BridgeClient_GetMemoryStats`, the size and number of its CPU copies of surfaces and buffers, for hosts that watch the address space of a 32-bit game.
 - Options: none.

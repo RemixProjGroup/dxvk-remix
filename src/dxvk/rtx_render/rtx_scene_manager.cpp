@@ -32,6 +32,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_fork_hooks.h"
 #include "rtx_fork_material_census.h"
+#include "rtx_fork_camera_origin.h"
 #include "rtx_fork_core_material.h"
 #include "rtx_scene_manager.h"
 #include "rtx_game_lights.h"
@@ -823,6 +824,26 @@ namespace dxvk {
     }
     m_worldOrigin = origin;
     m_worldOriginValid = true;
+  }
+
+  void SceneManager::applyPendingHostWorldOrigin() {
+    if (!m_pendingHostWorldOriginValid) {
+      return;
+    }
+    if (!WorldOrigin::enable() || m_cameraManager.apiWorldOriginSeen()) {
+      m_pendingHostWorldOriginValid = false;
+      return;
+    }
+    if (!m_cameraManager.applyHostWorldOrigin(CameraType::Main, m_pendingHostWorldOrigin)) {
+      return;
+    }
+    const bool firstOrigin = !m_worldOriginValid;
+    applyWorldOrigin(m_pendingHostWorldOrigin);
+    m_pendingHostWorldOriginValid = false;
+    if (firstOrigin) {
+      Logger::info(str::format("[WorldOrigin] D3D9 camera: host world origin (", m_worldOrigin.x, ", ",
+                               m_worldOrigin.y, ", ", m_worldOrigin.z, ") render units"));
+    }
   }
 
   void SceneManager::onFrameEnd(Rc<DxvkContext> ctx, bool raytracedThisFrame) {
@@ -5187,6 +5208,7 @@ namespace dxvk {
 
   void SceneManager::submitExternalDraw(const Rc<DxvkContext>& ctx, std::unique_ptr<ExternalDrawState> pstate) {
     ScopedCpuProfileZone();
+    applyPendingHostWorldOrigin();
     m_lastExternalDrawIdentityHash = 0;
 
     auto& state = *pstate;

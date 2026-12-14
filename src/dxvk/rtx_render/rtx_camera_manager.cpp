@@ -125,24 +125,33 @@ namespace dxvk {
                                             const Vector3* worldOrigin,
                                             const Matrix4d* preciseWorldToView) {
     if (worldOrigin != nullptr && type < CameraType::Count) {
-      // Ported from BetaRT (sambow23/dxvk-remix-gmod, commit 11761453a). Shift last frame's camera
-      // into this frame's render origin before update() turns it into the previous camera, so an origin move is
-      // neither motion nor a camera cut. Only once per frame: update() ignores a second call in the same frame.
-      RtCamera& camera = getCamera(type);
-      if (camera.getLastUpdateFrame() != m_device->getCurrentFrameId()) {
-        const Vector3 previousHistoryOffset = fork_camera_origin::calculatePreviousCameraHistoryOffset(
-          m_externalCameraOriginValid[type], m_externalCameraOrigins[type], *worldOrigin);
-        if (previousHistoryOffset != Vector3(0.0f)) {
-          shiftCameraOrigin(type, previousHistoryOffset);
-        }
-        m_externalCameraOrigins[type] = *worldOrigin;
-        m_externalCameraOriginValid[type] = true;
-        if (type == CameraType::Main) {
-          m_freeCamera.setWorldOrigin(*worldOrigin);
-        }
+      if (type == CameraType::Main) {
+        m_apiWorldOriginSeen = true;
       }
+      applyHostWorldOrigin(type, *worldOrigin);
     }
     updateExternalCamera(type, worldToView, viewToProjection, preciseWorldToView);
+  }
+
+  bool CameraManager::applyHostWorldOrigin(CameraType::Enum type, const Vector3& worldOrigin) {
+    // Ported from BetaRT (sambow23/dxvk-remix-gmod, commit 11761453a). Shift last frame's camera
+    // into this frame's render origin before update() turns it into the previous camera, so an origin move is
+    // neither motion nor a camera cut. Only once per frame: update() ignores a second call in the same frame.
+    RtCamera& camera = getCamera(type);
+    if (camera.getLastUpdateFrame() == m_device->getCurrentFrameId()) {
+      return false;
+    }
+    const Vector3 previousHistoryOffset = fork_camera_origin::calculatePreviousCameraHistoryOffset(
+      m_externalCameraOriginValid[type], m_externalCameraOrigins[type], worldOrigin);
+    if (previousHistoryOffset != Vector3(0.0f)) {
+      shiftCameraOrigin(type, previousHistoryOffset);
+    }
+    m_externalCameraOrigins[type] = worldOrigin;
+    m_externalCameraOriginValid[type] = true;
+    if (type == CameraType::Main) {
+      m_freeCamera.setWorldOrigin(worldOrigin);
+    }
+    return true;
   }
 
   void CameraManager::processExternalCamera(CameraType::Enum type,
