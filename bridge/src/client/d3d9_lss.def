@@ -43,3 +43,6 @@ EXPORTS
   remixapi_SetHostSettingValue @ 56
   remixapi_ClearHostSettings @ 57
   remixapi_PollHostSettings @ 58
+
+  ; The client's CPU copies of surfaces and buffers (resolve by name).
+  BridgeClient_GetMemoryStats @ 59

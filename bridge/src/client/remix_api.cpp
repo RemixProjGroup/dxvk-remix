@@ -32,6 +32,7 @@
 #include "d3d9_texture.h"
 #include "d3d9_vertexbuffer.h"
 #include "log/log.h"
+#include "remix_state.h"
 #include "util_bridgecommand.h"
 #include "util_devicecommand.h"
 #include "util_queryresults.h"
@@ -1455,7 +1456,7 @@ extern "C" {
       interf.SetConfigVariable = remixapi_SetConfigVariable;
       interf.dxvk_CreateD3D9 = remixapi_dxvk_CreateD3D9;
       interf.dxvk_RegisterD3D9Device = remixapi_dxvk_RegisterD3D9Device;
-      // GetUIState and SetUIState are stubs that return safe defaults, so that the slots are not null.
+      // SetUIState is a stub that returns a safe default, so that the slot is not null.
       // AutoInstancePersistentLights, UpdateLightDefinition, SetGameValue and GetGameValue are forwarded.
       interf.GetUIState                   = remixapi_GetUIState;
       interf.SetUIState                   = remixapi_SetUIState;
@@ -1517,14 +1518,9 @@ extern "C" {
   // They fill slots of remixapi_Interface that the runtime also has (rtx_remix_api.cpp).
   // A stub logs once, the first time it is called.
 
+  // The server tells the client only whether a menu is open, so any open menu reports ADVANCED.
   DLLEXPORT remixapi_UIState __stdcall remixapi_GetUIState(void) {
-    static bool warned = false;
-    if (!warned) {
-      Logger::warn("[remixapi_GetUIState] Bridge stub: returning REMIXAPI_UI_STATE_NONE. "
-                   "Remix UI state queries are not yet plumbed through the bridge.");
-      warned = true;
-    }
-    return REMIXAPI_UI_STATE_NONE;
+    return RemixState::isUIActive() ? REMIXAPI_UI_STATE_ADVANCED : REMIXAPI_UI_STATE_NONE;
   }
 
   DLLEXPORT remixapi_ErrorCode __stdcall remixapi_SetUIState(remixapi_UIState state) {
