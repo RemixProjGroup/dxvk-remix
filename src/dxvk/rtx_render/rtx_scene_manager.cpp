@@ -826,6 +826,22 @@ namespace dxvk {
     m_worldOriginValid = true;
   }
 
+  void SceneManager::applyFallbackMainCamera() {
+    Matrix4 worldToView;
+    Matrix4 viewToProjection;
+    if (!m_cameraManager.takeFallbackCamera(worldToView, viewToProjection) ||
+        m_cameraManager.isCameraValid(CameraType::Main)) {
+      return;
+    }
+    applyPendingHostWorldOrigin();
+    m_cameraManager.applyFrameCamera(CameraType::Main, worldToView, viewToProjection);
+    static uint32_t s_logs = 0;
+    if (s_logs++ < 8) {
+      Logger::info(str::format("[RTX] Frame ", m_device->getCurrentFrameId(),
+                               ": no draw set the Main camera, so the host's fallback camera (SetupCamera) is used."));
+    }
+  }
+
   void SceneManager::applyPendingHostWorldOrigin() {
     if (!m_pendingHostWorldOriginValid) {
       return;

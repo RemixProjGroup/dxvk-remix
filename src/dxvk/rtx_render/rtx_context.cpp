@@ -563,6 +563,11 @@ namespace dxvk {
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
     const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
 
+    // A frame whose draws set no Main camera takes the host's fallback camera (REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK).
+    if (m_frameLastInjected != m_device->getCurrentFrameId()) {
+      getSceneManager().applyFallbackMainCamera();
+    }
+
     // Whether a ray-traced scene is actually being rendered this frame.
     const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
 

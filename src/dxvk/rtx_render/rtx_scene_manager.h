@@ -298,6 +298,9 @@ public:
     m_pendingHostWorldOriginValid = true;
   }
   void applyPendingHostWorldOrigin();
+  // REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK: at the frame's ray tracing, when no draw set the Main camera this frame, the
+  // host's held fallback camera becomes it, with the pending host origin first, as a draw camera would.
+  void applyFallbackMainCamera();
 
   // The scene owns the retained instances (rtx_retained_scene.h), so the retained commands above go to it.
   // It keeps what needs per-frame work on the legacy lane (the *Legacy functions).

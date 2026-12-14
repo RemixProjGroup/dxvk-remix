@@ -208,8 +208,8 @@ namespace {
     for (const bool vnextClient : { false, true }) {
       check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO, vnextClient) == 1 &&
             bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT, vnextClient) == 1 &&
-            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT, vnextClient) == 1,
-            "the bridge forwards SetupCamera with its parameters and frame events");
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT, vnextClient) == 2,
+            "the bridge forwards SetupCamera with its parameters and frame events, the fallback flag included");
     }
     for (const bool vnextClient : { false, true }) {
       for (uint32_t s = 0; s <= 64; ++s) {

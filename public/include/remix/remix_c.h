@@ -818,10 +818,18 @@ extern "C" {
   //   ORIGIN_SHIFT: every render-space position moved by originShift this frame (new = old + originShift), because
   //     the host moved its render origin. The camera history is shifted with it, so the move is neither camera
   //     motion nor a camera cut. (Retained instances follow the origin given to DrawRetainedInstances.)
+  //   FALLBACK: the camera only states the frame's view, for a frame whose draws may give the runtime no Main camera of
+  //     their own (a D3D9 host that sent its world through the API). WORLD type only. The runtime holds it and, at the
+  //     frame's ray tracing, makes it the Main camera as a D3D9 draw's camera would be, only if no draw set one this
+  //     frame. A Main or view-model draw with another field of view that comes first finds the held camera already
+  //     applied. It never replaces a draw's camera. It carries no origin, and the other flags are ignored with it.
+  //     A held camera expires after one frame. Runtimes report revision 2 of this struct for SETUP_CAMERA in
+  //     QueryStructSupport when they know the flag. Older ones treat the camera as an ordinary one, so check first.
   // A runtime that predates the struct ignores it.
   #define REMIXAPI_CAMERA_FRAME_EVENT_CAMERA_CUT      0x1u
   #define REMIXAPI_CAMERA_FRAME_EVENT_HISTORY_INVALID 0x2u
   #define REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT    0x8u
+  #define REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK        0x10u
   typedef struct remixapi_CameraInfoFrameEventsEXT {
     remixapi_StructType sType;
     void*               pNext;

@@ -543,7 +543,7 @@ namespace dxvk {
         return;
       }
       m_ctx.getSceneManager().applyPendingHostWorldOrigin();
-      m_ctx.getSceneManager().getCameraManager().applyFrameCamera(toCameraType(view), worldToView, viewToProjection);
+      m_ctx.getSceneManager().getCameraManager().applyDrawCamera(toCameraType(view), worldToView, viewToProjection);
     }
 
     CameraView SceneInterface::lastSetupCamera() const {

@@ -327,6 +327,7 @@ to guess. `flags` takes `REMIXAPI_CAMERA_FRAME_EVENT_*`:
 | :-- | :-- |
 | `CAMERA_CUT`, `HISTORY_INVALID` | Temporal history (denoiser, upscaler, ReSTIR) restarts this frame. The scene is not cleared. |
 | `ORIGIN_SHIFT` | Every render-space position moved by `originShift` this frame (new = old + `originShift`). The camera history moves with it, so the shift is neither camera motion nor a cut. |
+| `FALLBACK` | The camera only states the frame's view, for a host whose draws may set no Main camera (a D3D9 game that sends its world through the API). `WORLD` type only. The runtime holds it and makes it the Main camera at the frame's ray tracing only when no draw set one; a Main or view-model draw with another field of view finds it already applied. It carries no origin, the other flags are ignored with it, and it expires after one frame. Check `QueryStructSupport(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT)` >= 2 first: an older runtime treats it as an ordinary camera that competes with the draws. |
 
 Retained instances follow the origin given to `DrawRetainedInstances`.
 A runtime that predates the struct ignores it.

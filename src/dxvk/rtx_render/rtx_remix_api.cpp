@@ -2566,6 +2566,19 @@ namespace {
       const_cast<bool&>(dxvk::RtxOptions::enableNearPlaneOverride()) = false;
     }
     dxvk::frontend::CameraSetup camera = convert::toCameraSetup(*info);
+    // REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK: the camera is only held. SceneManager::applyFallbackMainCamera makes it the
+    // Main camera at the frame's ray tracing if no draw set one. It takes no origin and no other events (remix_c.h).
+    if (auto events = pnext::find<remixapi_CameraInfoFrameEventsEXT>(info);
+        events && (events->flags & REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK)) {
+      if (info->type != REMIXAPI_CAMERA_TYPE_WORLD) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      auto devLock = remixDevice->LockDevice();
+      remixDevice->EmitCs([cWorldToView = camera.worldToView, cViewToProjection = camera.viewToProjection](dxvk::DxvkContext* ctx) {
+        ctx->getCommonObjects()->getSceneManager().getCameraManager().holdFallbackCamera(cWorldToView, cViewToProjection);
+      });
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
     // rtx.worldOrigin.enable (rtx_fork_camera_origin.h): the host's render origin is read here, on the host's thread,
     // so it travels with this camera through the command stream in order with the host's draws.
     dxvk::Vector3 worldOrigin { 0.f, 0.f, 0.f };

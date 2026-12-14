@@ -177,8 +177,10 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     switch (sType) {
     case REMIXAPI_STRUCT_TYPE_CAMERA_INFO:
     case REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT:
-    case REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT:
       return 1;
+    // Revision 2 takes REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK.
+    case REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT:
+      return 2;
     default:
       return 0;
     }

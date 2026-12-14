@@ -61,6 +61,9 @@ namespace dxvk {
     // first call per camera and frame wins, as RtCamera::update does), with camera-sequence playback / browse / record,
     // the Main camera's cut registration and the last-set camera type.
     void applyFrameCamera(CameraType::Enum cameraType, const Matrix4& worldToView, const Matrix4& viewToProjection);
+    // applyFrameCamera for a frontend's draw camera. When the host holds a fallback camera for this frame and no draw
+    // set Main yet, a Main or view-model draw with another field of view first makes the fallback camera Main.
+    void applyDrawCamera(CameraType::Enum cameraType, const Matrix4& worldToView, const Matrix4& viewToProjection);
     void processExternalCamera(CameraType::Enum type, const Matrix4& worldToView, const Matrix4& viewToProjection);
     // rtx.worldOrigin.enable: worldOrigin is the host's render origin for this camera (render units,
     // render position + origin = world position), or null. When it moved since this camera's last update, the
@@ -91,6 +94,13 @@ namespace dxvk {
     // render position = old + offset). Before the camera's update this frame; a second call in a frame is ignored.
     void shiftCameraHistory(CameraType::Enum type, const Vector3& offset);
 
+    // REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK: the host's Main camera for a frame whose draws set none. The latest one
+    // wins. SceneManager::applyFallbackMainCamera applies it at the frame's ray tracing.
+    void holdFallbackCamera(const Matrix4& worldToView, const Matrix4& viewToProjection);
+    // Takes the held camera and clears it.
+    // Returns false when none is held, or when it was held before the previous frame.
+    bool takeFallbackCamera(Matrix4& worldToView, Matrix4& viewToProjection);
+
   private:
     template<
       typename T,
@@ -118,6 +128,16 @@ namespace dxvk {
     std::array<Vector3, CameraType::Count> m_externalCameraOrigins {};
     std::array<bool, CameraType::Count> m_externalCameraOriginValid {};
     bool m_apiWorldOriginSeen = false;
+    bool m_fallbackCameraHeld = false;
+    uint32_t m_fallbackCameraFrameId = 0;
+    Matrix4 m_fallbackWorldToView {};
+    Matrix4 m_fallbackViewToProjection {};
+    float m_fallbackFov = 0.f;
+    uint32_t m_fallbackAheadLogs = 0;
+
+    // Makes the held fallback camera Main ahead of a draw camera with the given field of view (applyDrawCamera).
+    // Returns true when it did.
+    bool applyHeldFallbackCamera(float drawFov);
 
     DecomposeProjectionParams getOrDecomposeProjection(const Matrix4& viewToProjection);
     void shiftCameraOrigin(CameraType::Enum type, const Vector3& offset);
