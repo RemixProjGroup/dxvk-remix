@@ -97,6 +97,13 @@ std::unordered_map<uint64_t, ClientBuffer> g_buffers;
 bool g_conventionsSent = false;
 bool g_vnextContentSent = false;
 
+// The next retained-instance handle. The client names them, so no create waits for the server.
+std::atomic<uint64_t> g_nextRetainedHandle { 1 };
+
+bool isRetainedHandle(uint64_t handle) {
+  return handle != 0 && handle < g_nextRetainedHandle.load(std::memory_order_relaxed);
+}
+
 }
 
 bool g_bInterfaceInitialized = false;
@@ -515,37 +522,38 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyMesh(remixapi_MeshHandle handle
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// Sends an instance description as DrawInstance and the retained-instance calls take it: the InstanceInfo, then each
+// forwarded extension after a true Bool, then a false Bool. caller names the API function in the log, and function
+// (REMIXAPI_FUNCTION_*) is the one a skipped extension is noted for.
+// Clients of version 1.5 or later also get their bone palettes and material overrides forwarded, and clients of
+// 1.6 or later their flat structs (remixapi_InstanceTintEXT among them).
+static void sendInstanceInfo(ClientMessage& c, const remixapi_InstanceInfo& info, const char* caller, uint32_t function) {
+  serializeAndSend<serialize::InstanceInfo>(c, info);
+
+  const void* infoItr = &info;
+  uint32_t walked = 0;
+  while (auto* const pNext = getPNext(infoItr)) {
+    if (walked++ == remixapi_discovery::kMaxChainLength) {
+      static std::atomic<bool> s_warned { false };
+      warnChainTooLong(s_warned, "remixapi_InstanceInfo");
+      break;
+    }
+    infoItr = pNext;
+    if (chainedStructForwarded(function, pNext)) {
+      sendInstanceExtension(c, pNext);
+    } else {
+      Logger::warn(std::string("[") + caller + "] Unknown sType. Skipping.");
+      g_ignoredStructs.note(function, getSType(pNext), true);
+    }
+  }
+  send(c, Bool::False);
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(const remixapi_InstanceInfo* info) {
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_DrawInstance);
   {
     ClientMessage c(Commands::RemixApi_DrawInstance);
-
-    serializeAndSend<serialize::InstanceInfo>(c, *info);
-
-    // For each valid pNext, we will send a true-valued bool to indicate that
-    // server must read another extension. If it reads false, it knows that it
-    // is done reading.
-    // send(c, Bool::True); -> CONTINUE
-    // send(c, Bool::False); -> STOP
-    // Clients of version 1.5 or later also get their bone palettes and material overrides forwarded, and clients of
-    // 1.6 or later their flat structs (remixapi_InstanceTintEXT among them).
-    const void* infoItr = info;
-    uint32_t walked = 0;
-    while (auto* const pNext = getPNext(infoItr)) {
-      if (walked++ == remixapi_discovery::kMaxChainLength) {
-        static std::atomic<bool> s_warned { false };
-        warnChainTooLong(s_warned, "remixapi_DrawInstance");
-        break;
-      }
-      infoItr = pNext;
-      if (chainedStructForwarded(REMIXAPI_FUNCTION_DRAW_INSTANCE, pNext)) {
-        sendInstanceExtension(c, pNext);
-      } else {
-        Logger::warn("[remixapi_DrawInstance] Unknown sType. Skipping.");
-        g_ignoredStructs.note(REMIXAPI_FUNCTION_DRAW_INSTANCE, getSType(pNext), true);
-      }
-    }
-    send(c, Bool::False);
+    sendInstanceInfo(c, *info, "remixapi_DrawInstance", REMIXAPI_FUNCTION_DRAW_INSTANCE);
   }
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
@@ -1492,6 +1500,106 @@ extern "C" {
     }
     DeviceBridge::pop_front();
     return result;
+  }
+
+  // ---- Retained instances (remix_c.h, "Retained instances") ----
+  // Every call is one asynchronous message. The client names the handles itself, so a create does not wait for the
+  // server, which maps each one to the runtime's handle. A failure that only the runtime finds shows only in the
+  // server's log, and later calls with that handle are dropped there.
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_CreateRetainedInstances(
+    const remixapi_InstanceInfo* infos,
+    uint32_t                     count,
+    uint64_t*                    out_handles) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateRetainedInstances);
+    if (count == 0) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!infos || !out_handles) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+      if (infos[i].sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO || !infos[i].mesh) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+    }
+    const uint64_t firstHandle = g_nextRetainedHandle.fetch_add(count, std::memory_order_relaxed);
+    ClientMessage c(Commands::RemixApi_CreateRetainedInstances);
+    sendU64(c, firstHandle);
+    c.send_data(count);
+    for (uint32_t i = 0; i < count; ++i) {
+      sendInstanceInfo(c, infos[i], "remixapi_CreateRetainedInstances", REMIXAPI_FUNCTION_RETAINED_INSTANCE);
+      out_handles[i] = firstHandle + i;
+    }
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_CreateRetainedInstance(
+    const remixapi_InstanceInfo* info,
+    uint64_t*                    out_handle) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateRetainedInstance);
+    return remixapi_CreateRetainedInstances(info, 1, out_handle);
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_UpdateRetainedInstance(
+    uint64_t                     handle,
+    const remixapi_InstanceInfo* info) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_UpdateRetainedInstance);
+    if (!isRetainedHandle(handle) || !info || info->sType != REMIXAPI_STRUCT_TYPE_INSTANCE_INFO || !info->mesh) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    ClientMessage c(Commands::RemixApi_UpdateRetainedInstance);
+    sendU64(c, handle);
+    sendInstanceInfo(c, *info, "remixapi_UpdateRetainedInstance", REMIXAPI_FUNCTION_RETAINED_INSTANCE);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_UpdateRetainedInstances(
+    const remixapi_RetainedInstanceUpdate* updates,
+    uint32_t                               count) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_UpdateRetainedInstances);
+    // The array crosses as its bytes.
+    static_assert(sizeof(remixapi_RetainedInstanceUpdate) == 64 && offsetof(remixapi_RetainedInstanceUpdate, visible) == 60,
+                  "remixapi_RetainedInstanceUpdate must have the same layout on x86 and x64");
+    if (count == 0) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!updates) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+      if (!isRetainedHandle(updates[i].handle)) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+    }
+    ClientMessage c(Commands::RemixApi_UpdateRetainedInstances);
+    c.send_data(count);
+    c.send_data(count * static_cast<uint32_t>(sizeof(remixapi_RetainedInstanceUpdate)), updates);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_DestroyRetainedInstances(
+    const uint64_t* handles,
+    uint32_t        count) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_DestroyRetainedInstances);
+    if (count == 0) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!handles) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    ClientMessage c(Commands::RemixApi_DestroyRetainedInstances);
+    c.send_data(count);
+    c.send_data(count * static_cast<uint32_t>(sizeof(uint64_t)), handles);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // The origin crosses as three floats, or as an empty item when the host passes none.
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_DrawRetainedInstances(const float* sceneOrigin) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_DrawRetainedInstances);
+    ClientMessage c(Commands::RemixApi_DrawRetainedInstances);
+    c.send_data(sceneOrigin != nullptr ? 3u * static_cast<uint32_t>(sizeof(float)) : 0u, sceneOrigin);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
   // ---- Color grading (remix_c.h, "Color grading") ----

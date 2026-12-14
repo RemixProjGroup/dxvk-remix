@@ -131,8 +131,8 @@ and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
   info struct, and 0 when it would skip it. The function's root struct reports
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
-  not forward, and for functions it does not forward at all (`SetupCamera`,
-  the retained calls, and before 1.5 every v-next function).
+  not forward, and for functions it does not forward at all (before 1.5 every
+  v-next function).
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -1385,6 +1385,19 @@ hash in hexadecimal), and `DestroyTexture` frees it.
 **Through the bridge** only the object's id crosses to the server, which
 resolves it to its own D3D9 object, so no bytes are copied. See "v-next
 through the bridge" below.
+
+---
+
+## Retained instances through the bridge
+
+The 32-bit bridge client exports the retained-instance calls by name, as the
+runtime does. A missing export means a bridge that predates them.
+
+- Every call returns without waiting for the server. The client names the
+  handles itself, and the server maps them to the runtime's.
+- The client returns argument errors. Errors that only the runtime finds are
+  logged by the server, and later calls with that handle are dropped.
+- The chained structs are the ones that `DrawInstance` forwards.
 
 ---
 

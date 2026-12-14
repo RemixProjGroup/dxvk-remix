@@ -284,6 +284,7 @@ constexpr bool bridgeForwardsStructForVersion(uint32_t function, remixapi_Struct
   case REMIXAPI_FUNCTION_CREATE_MESH:
     return sType == REMIXAPI_STRUCT_TYPE_MESH_INFO;
   case REMIXAPI_FUNCTION_DRAW_INSTANCE:
+  case REMIXAPI_FUNCTION_RETAINED_INSTANCE:
     switch (sType) {
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:

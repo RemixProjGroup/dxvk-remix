@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
+- 2026-12-13: the 32-bit bridge client exports
+  `remixapi_CreateRetainedInstance(s)`, `remixapi_UpdateRetainedInstance(s)`,
+  `remixapi_DestroyRetainedInstances` and `remixapi_DrawRetainedInstances` by
+  name, as the runtime does. No call waits for the server. They forward the
+  extension structs that `DrawInstance` forwards, and `QueryStructSupport`
+  answers for `REMIXAPI_FUNCTION_RETAINED_INSTANCE`. No interface change.
 - 2026-12-13: the 32-bit bridge forwards `SetupCamera` and
   `SetCameraMediumMaterial`. Both slots were null there. `SetupCamera` carries
   `remixapi_CameraInfoParameterizedEXT` and `remixapi_CameraInfoFrameEventsEXT`;

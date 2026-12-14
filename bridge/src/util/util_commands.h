@@ -70,6 +70,12 @@ namespace Commands {
     RemixApi_SetupCamera,
     // SetCameraMediumMaterial (async; the material handle's uid, 0 clears the medium).
     RemixApi_SetCameraMediumMaterial,
+    // Retained instances. All are asynchronous: the client names the handles.
+    RemixApi_CreateRetainedInstances,
+    RemixApi_UpdateRetainedInstance,
+    RemixApi_UpdateRetainedInstances,
+    RemixApi_DestroyRetainedInstances,
+    RemixApi_DrawRetainedInstances,
     // The v-next calls, sent only for clients that initialized with version 1.5 or later
     // (docs/api-vnext-design.md, section 6.6). All are asynchronous, except an ImportD3D9TextureVNext that asks for
     // the runtime's hash, which waits for the server's answer.
@@ -538,6 +544,11 @@ namespace Commands {
     case RemixApi_AutoInstancePersistentLights: return "RemixApi_AutoInstancePersistentLights";
     case RemixApi_SetupCamera: return "RemixApi_SetupCamera";
     case RemixApi_SetCameraMediumMaterial: return "RemixApi_SetCameraMediumMaterial";
+    case RemixApi_CreateRetainedInstances: return "RemixApi_CreateRetainedInstances";
+    case RemixApi_UpdateRetainedInstance: return "RemixApi_UpdateRetainedInstance";
+    case RemixApi_UpdateRetainedInstances: return "RemixApi_UpdateRetainedInstances";
+    case RemixApi_DestroyRetainedInstances: return "RemixApi_DestroyRetainedInstances";
+    case RemixApi_DrawRetainedInstances: return "RemixApi_DrawRetainedInstances";
     case RemixApi_CreateBufferFromData: return "RemixApi_CreateBufferFromData";
     case RemixApi_ImportD3D9Buffer: return "RemixApi_ImportD3D9Buffer";
     case RemixApi_ReleaseBuffer: return "RemixApi_ReleaseBuffer";
