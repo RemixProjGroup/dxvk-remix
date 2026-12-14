@@ -93,7 +93,7 @@ namespace {
     if constexpr (function == 0) {
       return true;
     } else {
-      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) == 1;
+      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) >= 1;
     }
   }
 
