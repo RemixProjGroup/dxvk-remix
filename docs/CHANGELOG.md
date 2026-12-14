@@ -75,6 +75,12 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Bridge: GPU instancing, albedo tints, geometry refreshes and mesh asset keys
+The 32-bit bridge forwards `remixapi_InstanceInfoGpuInstancingEXT`, `remixapi_MaterialInfoOpaqueAlbedoTintEXT`, `remixapi_MeshInfoRefreshGeometryEXT` and the `remixapi_AssetKeyEXT` of a mesh. They were dropped before, so a 32-bit host could not instance on the GPU, tint a shared texture, morph a mesh in place or name its meshes for replacements.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Remix API 1.13: D3D9 textures sampled in place; batched meshes and VRAM stats through the bridge
 - `ImportD3D9TextureVNext` takes three more flags: sample the game's own image instead of a copy, read it as sRGB, and read alpha as 1. A host that will not rewrite a texture saves its second copy in VRAM.
 - The 32-bit bridge forwards `CreateMeshBatched` and `GetVramStats`.

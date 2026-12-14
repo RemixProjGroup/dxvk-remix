@@ -1405,6 +1405,9 @@ neither waits for the server. A create of a hash that is still live returns the
 handle that the hash already has. Skinning arrays shorter than
 `bonesPerVertex * vertices_count` return `INVALID_ARGUMENTS`.
 
+The client forwards `remixapi_MeshInfoRefreshGeometryEXT` and
+`remixapi_AssetKeyEXT` on both calls, for callers of every version.
+
 ---
 
 ## Retained instances through the bridge
@@ -1481,8 +1484,8 @@ the runtime's. Buffer and instance ids cross unchanged.
 
 **Chained structs.** The client forwards `remixapi_AssetKeyEXT` on
 `CreateMeshFromBuffers`; on `DescribeInstances` the object picking, blend,
-bone transform, particle system, bone palette and material override
-extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
+bone transform, particle system, GPU instancing, bone palette and material
+override extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
 the four v-next functions, as its body bytes, even one it does not know. Since
 1.5, `DrawInstance` also forwards bone palettes and material overrides.
 `QueryStructSupport` reports these, and `TakeIgnoredStructs` the structs the

@@ -359,12 +359,14 @@ struct ServerHostBuffer {
 };
 std::unordered_map<uint64_t, ServerHostBuffer> gHostBuffers;
 
-// The chained structs of one v-next call or one instance, kept here until the call returns.
+// The chained structs of one v-next call, one mesh or one instance, kept here until the call returns.
 struct VNextChain {
   serialize::InstanceInfoObjectPicking objectPicking;
   serialize::InstanceInfoBlend blend;
   serialize::InstanceInfoTransforms boneXforms;
   serialize::InstanceInfoParticleSystem particleSystem;
+  serialize::InstanceInfoGpuInstancing gpuInstancing;
+  remixapi_MeshInfoRefreshGeometryEXT refreshGeometry {};
   remixapi_InstanceInfoBonePaletteEXT palette {};
   remixapi_InstanceInfoMaterialOverrideEXT materialOverride {};
   remixapi_AssetKeyEXT assetKey {};
@@ -388,7 +390,7 @@ void* rebuildFlatStruct(remixapi_StructType sType, const void* pBody, uint32_t b
   return pBytes;
 }
 
-// Reads the extensions the client sends after a v-next struct or an instance (each after a true Bool, then a false
+// Reads the extensions the client sends after a v-next struct, a mesh or an instance (each after a true Bool, then a false
 // Bool) and chains them from pRoot. The structs live in chain.
 void pullVNextChain(const char* command, AnyInfoPrototype* pRoot, VNextChain& chain) {
   AnyInfoPrototype* pTail = pRoot;
@@ -412,6 +414,14 @@ void pullVNextChain(const char* command, AnyInfoPrototype* pRoot, VNextChain& ch
       case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
         deserializeFromQueue(chain.particleSystem);
         pStruct = &chain.particleSystem;
+        break;
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT:
+        deserializeFromQueue(chain.gpuInstancing);
+        pStruct = &chain.gpuInstancing;
+        break;
+      case REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT:
+        chain.refreshGeometry.sType = extSType;
+        pStruct = &chain.refreshGeometry;
         break;
       case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
       {
@@ -3386,6 +3396,7 @@ void ProcessDeviceCommandQueue() {
           serialize::MaterialInfoTranslucent translucent;
           serialize::MaterialInfoPortal portal;
           serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
+          serialize::MaterialInfoOpaqueAlbedoTint albedoTint;
         } exts;
         memset(&exts, 0, sizeof(MaterialExtensions));
         // Flat structs (remixapi_MaterialInfoMappingEXT among them), rebuilt with this process's header.
@@ -3441,6 +3452,14 @@ void ProcessDeviceCommandQueue() {
               deserializeFromQueue(exts.skyLitParticle);
               pInfoProto->pNext = &(exts.skyLitParticle);
               pInfoProto = &getInfoProto(exts.skyLitParticle);
+              break;
+            }
+            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT:
+            {
+              assert(!exts.albedoTint.pNext);
+              deserializeFromQueue(exts.albedoTint);
+              pInfoProto->pNext = &(exts.albedoTint);
+              pInfoProto = &getInfoProto(exts.albedoTint);
               break;
             }
             default:
@@ -3566,6 +3585,9 @@ void ProcessDeviceCommandQueue() {
           MaterialHandle matHandle(surf.material);
           surf.material = matHandle;
         }
+
+        VNextChain chain;
+        pullVNextChain("RemixApi_CreateMesh", &getInfoProto(meshInfo), chain);
 
         auto bridgeHandle = DeviceBridge::get_data();
         remixapi_MeshHandle remixApiHandle = nullptr;
