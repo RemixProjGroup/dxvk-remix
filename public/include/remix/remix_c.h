@@ -195,6 +195,7 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT           = 0x4E56100A,
     // Added in 1.13.
     REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT                 = 0x4E560107,
+    REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT     = 0x4E560106,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -408,6 +409,46 @@ extern "C" {
   // (currently 1). Optional named export; absent on older runtimes.
   typedef uint32_t(REMIXAPI_PTR* PFN_remixapi_GetMaterialAlbedoTintVersion)(void);
   REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetMaterialAlbedoTintVersion(void);
+
+#define REMIXAPI_TERRAIN_MAX_LAYERS 8
+
+  // Up to 8 texture layers blended per ray hit, as a terrain shader blends them. Valid only if remixapi_MaterialInfo
+  // contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. Added in 1.13.
+  // Per hit, with uv the mesh texture coordinate and weightUV = uv * weightUvScale + weightUvOffset:
+  //   w0123 = weightTextures[0](weightUV), w4567 = weightTextures[1](weightUV)   (bilinear, clamped to the edge)
+  //   albedo = sum_i w_i * albedoTextures[i](uv)                                (not renormalized)
+  //   albedo *= tintTexture(weightUV).rgb                                        (when there is one)
+  //   albedo = max(albedo, 0)            (layers and the tint may be float textures)
+  //   normal = normalize(sum_i w_i * decode(normalTextures[i](uv)))             (a missing normal map counts as (0, 0, 1))
+  // Roughness is the OpaqueEXT roughness constant. A layer normal map whose format has an alpha channel (not BC1)
+  // gives its layer a roughness from that alpha, read as gloss, when rtx.fnvProtocol.normalAlphaMode is 1.
+  // Metallic comes from OpaqueEXT. Set MaterialInfo.albedoTexture to layer 0: opacity comes from it, and a runtime
+  // without this struct shows it.
+  // Parallax, when any heightTextures[i] is set and OpaqueEXT.displaceIn or displaceOut is above 0, marches the
+  // blended height field depth(uv) = sum_i w_i * (1 - heightTextures[i](uv).r) / sum_i w_i, with the weights read
+  // once where the march starts. A layer without a height map counts as flat. It is always the raymarched POM.
+  // Textures: "0x%016llX" of a remixapi_TextureInfo.hash passed to CreateTexture, or file paths. NULL or "" means none.
+  // The 32-bit bridge forwards every field, so client, bridge and runtime must be built from the same header.
+  // QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT)
+  // returns 1 when the runtime has it.
+  typedef struct remixapi_MaterialInfoTerrainLayersEXT {
+    remixapi_StructType sType;
+    void*               pNext;
+    // 1 to REMIXAPI_TERRAIN_MAX_LAYERS.
+    uint32_t            layerCount;
+    remixapi_Path       albedoTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+    remixapi_Path       normalTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+    // RGBA UNORM: [0] weights layers 0-3, [1] weights layers 4-7.
+    remixapi_Path       weightTextures[2];
+    // An optional RGB multiplier (UNORM).
+    remixapi_Path       tintTexture;
+    remixapi_Float2D    weightUvScale;
+    remixapi_Float2D    weightUvOffset;
+    // 1: RGB tangent-space normal maps, 0.5-biased, DirectX convention. 0: octahedral.
+    remixapi_Bool       normalsRgbTangentSpace;
+    // Optional per-layer height maps, red channel, white = top.
+    remixapi_Path       heightTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+  } remixapi_MaterialInfoTerrainLayersEXT;
 
   // Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. Two layers over
   // the base material, both read with the mesh's second texture coordinate set (remixapi_MeshInfoSecondaryTexcoordEXT).

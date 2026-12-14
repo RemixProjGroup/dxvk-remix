@@ -272,10 +272,19 @@ namespace dxvk {
     if (instance.surface.isHexTiled) {
       return Eligibility::NotDisplaced;
     }
-    const Eligibility material =
-      classifyMaterial(sceneManager.getSurfaceMaterialOrNull(instance.surface.surfaceMaterialIndex));
+    const RtSurfaceMaterial* surfaceMaterial = sceneManager.getSurfaceMaterialOrNull(instance.surface.surfaceMaterialIndex);
+    const Eligibility material = classifyMaterial(surfaceMaterial);
     if (material != Eligibility::Eligible) {
       return material;
+    }
+    // Blended terrain layer heights are always raymarched, so a shell of the borrowed layer height would not match them.
+    const RtSurfaceMaterial* extension =
+      sceneManager.getSurfaceMaterialExtensionOrNull(surfaceMaterial->getOpaqueSurfaceMaterial().getSubsurfaceMaterialIndex());
+    if (extension != nullptr && extension->getType() == RtSurfaceMaterialType::Subsurface) {
+      const auto& terrainLayers = extension->getSubsurfaceMaterial().getTerrainLayers();
+      if (extension->getSubsurfaceMaterial().hasTerrainLayers() && terrainLayers->hasHeights()) {
+        return Eligibility::NotDisplaced;
+      }
     }
     return classifyGeometry(*blas);
   }

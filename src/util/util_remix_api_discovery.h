@@ -151,6 +151,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT:
+    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT:
       return 1;
     // Revision 2 takes REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY.
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT:
@@ -282,6 +283,9 @@ constexpr bool bridgeForwardsStructForVersion(uint32_t function, remixapi_Struct
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT:
       return true;
+    // The terrain layers carry texture paths, so the bridge serializes them field by field.
+    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT:
+      return vnextClient;
     default:
       return materialClient && isFlatStruct(sType);
     }

@@ -763,6 +763,144 @@ vec3 opaqueSurfaceMaterialInteractionEvalEnergyConservingDiffuse(
     (vec3(1.0f) - specularEnergy.albedo);
 }
 
+// Terrain layers (remixapi_MaterialInfoTerrainLayersEXT, documentation/SurfaceMaterialExtension.md, "Entry T").
+
+// Returns the index of the material's terrain layers entry (entry T).
+// Returns SURFACE_INDEX_INVALID when the material has none.
+uint opaqueSurfaceMaterialTerrainLayersIndex(OpaqueSurfaceMaterial opaqueSurfaceMaterial)
+{
+  const uint extensionIndex = opaqueSurfaceMaterial.subsurfaceMaterialIndex;
+  if (extensionIndex == SURFACE_INDEX_INVALID)
+  {
+    return SURFACE_INDEX_INVALID;
+  }
+  const uint flags = surfaceMaterialExtensions[extensionIndex].data[0].x & 0xFFFFu;
+  if ((flags & SURFACE_MATERIAL_EXTENSION_FLAG_TERRAIN_LAYERS) == 0)
+  {
+    return SURFACE_INDEX_INVALID;
+  }
+  return extensionIndex + ((flags & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 ? 2u : 1u);
+}
+
+// Decodes a layer normal map sample to a tangent-space direction.
+vec3 terrainLayersDecodeNormal(vec4 normalSample, bool rgbTangentSpace, float strength)
+{
+  if (rgbTangentSpace)
+  {
+    vec3 n = vec3(normalSample.xyz) * 2.0f - 1.0f;
+    n.xy *= strength;
+    // Block compression can push z slightly negative, so the normal is kept in the upper hemisphere.
+    n.z = abs(n.z);
+    const float len = length(n);
+    return len > 1e-5f ? n / len : vec3(0.0f, 0.0f, 1.0f);
+  }
+
+  return unsignedOctahedralToHemisphereDirection(vec2(normalSample.xy), strength);
+}
+
+// Reads a normal map alpha as gloss, the inverse of perceptual roughness, within rtx.fnvProtocol.glossRoughnessMin/Max.
+float terrainLayersGlossToRoughness(float gloss)
+{
+  return lerp(cb.opaqueMaterialArgs.glossRoughnessMin, cb.opaqueMaterialArgs.glossRoughnessMax, 1.0f - saturate(gloss));
+}
+
+// Returns the weights of the layers at the weight texture coordinate.
+void terrainLayersReadWeights(TerrainLayersMaterial terrainLayers, SurfaceInteraction weightInteraction, out vec4 w0123, out vec4 w4567)
+{
+  w0123 = vec4(0.0f);
+  w4567 = vec4(0.0f);
+  surfaceMaterialInteractionTextureReadHelper(terrainLayers.weightTextureIndex0, terrainLayers.weightSamplerIndex, weightInteraction, w0123);
+  surfaceMaterialInteractionTextureReadHelper(terrainLayers.weightTextureIndex1, terrainLayers.weightSamplerIndex, weightInteraction, w4567);
+}
+
+// The number of layers the shader blends, at most rtx.displacement.terrainMaxLayers (0 means all).
+uint terrainLayersBlendCount(TerrainLayersMaterial terrainLayers)
+{
+  const uint layerCount = min(uint(terrainLayers.layerCount), uint(TERRAIN_LAYERS_MATERIAL_MAX_LAYERS));
+  return cb.terrainMaxLayers != 0 ? min(layerCount, cb.terrainMaxLayers) : layerCount;
+}
+
+// Blends the layers at a hit:
+//   albedo = sum_i w_i * albedo_i, not renormalized, times the tint texture when there is one
+//   normal = normalize(sum_i w_i * normal_i), a layer without a normal map counting as (0, 0, 1)
+//   roughness = sum_i w_i * r_i / sum_i w_i, where r_i is the layer's gloss roughness or the material's constant
+// albedo keeps the layer textures' encoding.
+void terrainLayersBlend(
+  TerrainLayersMaterial terrainLayers,
+  uint16_t samplerIndex,
+  SurfaceInteraction surfaceInteraction,
+  float lodBias,
+  float roughnessConstant,
+  out vec3 albedo,
+  out vec3 tangentNormal,
+  out float roughness)
+{
+  SurfaceInteraction weightInteraction = surfaceInteraction;
+  const vec2 weightUvScale = vec2(terrainLayers.weightUvScaleX, terrainLayers.weightUvScaleY);
+  const vec2 weightUvOffset = vec2(terrainLayers.weightUvOffsetX, terrainLayers.weightUvOffsetY);
+  weightInteraction.textureCoordinates = surfaceInteraction.textureCoordinates * weightUvScale + weightUvOffset;
+  weightInteraction.textureGradientX = surfaceInteraction.textureGradientX * weightUvScale;
+  weightInteraction.textureGradientY = surfaceInteraction.textureGradientY * weightUvScale;
+
+  vec4 w0123;
+  vec4 w4567;
+  terrainLayersReadWeights(terrainLayers, weightInteraction, w0123, w4567);
+
+  const bool rgbNormals = (terrainLayers.flags & TERRAIN_LAYERS_MATERIAL_FLAG_NORMALS_RGB_TANGENT_SPACE) != 0;
+  const uint layerCount = terrainLayersBlendCount(terrainLayers);
+  const uint layerGlossMask = (uint(terrainLayers.flags) >> TERRAIN_LAYERS_MATERIAL_FLAG_LAYER_GLOSS_SHIFT) & 0xFFu;
+
+  vec3 blendedAlbedo = vec3(0.0f);
+  vec3 blendedNormal = vec3(0.0f);
+  float blendedRoughness = 0.0f;
+  float weightSum = 0.0f;
+
+  for (uint i = 0; i < layerCount; ++i)
+  {
+    // The & 3 keeps both operands of the select in bounds.
+    const float w = i < 4 ? w0123[i & 3] : w4567[i & 3];
+    if (w <= 0.0f)
+    {
+      continue;
+    }
+
+    vec4 layerAlbedo;
+    if (surfaceMaterialInteractionTextureReadHelper(terrainLayers.albedoTextureIndices[i], samplerIndex, surfaceInteraction, layerAlbedo, lodBias))
+    {
+      blendedAlbedo += w * layerAlbedo.rgb;
+    }
+
+    vec4 layerNormalSample;
+    vec3 layerNormal = vec3(0.0f, 0.0f, 1.0f);
+    float layerRoughness = roughnessConstant;
+    if (surfaceMaterialInteractionTextureReadHelper(terrainLayers.normalTextureIndices[i], samplerIndex, surfaceInteraction, layerNormalSample, lodBias))
+    {
+      layerNormal = terrainLayersDecodeNormal(layerNormalSample, rgbNormals, cb.opaqueMaterialArgs.normalIntensity);
+      if ((layerGlossMask & (1u << i)) != 0)
+      {
+        layerRoughness = terrainLayersGlossToRoughness(layerNormalSample.a);
+      }
+    }
+    blendedNormal += w * layerNormal;
+    blendedRoughness += w * layerRoughness;
+    weightSum += w;
+  }
+
+  roughness = weightSum > 1e-5f ? blendedRoughness / weightSum : roughnessConstant;
+
+  vec4 tintSample;
+  if (surfaceMaterialInteractionTextureReadHelper(terrainLayers.tintTextureIndex, terrainLayers.weightSamplerIndex, weightInteraction, tintSample))
+  {
+    blendedAlbedo *= tintSample.rgb;
+  }
+
+  // A layer with signed texels (a float offset layer) can take the sum below zero, and the gamma decode needs it non-negative.
+  albedo = max(blendedAlbedo, vec3(0.0f));
+
+  const float normalLength = length(blendedNormal);
+  tangentNormal = normalLength > 1e-5f ? blendedNormal / normalLength : vec3(0.0f, 0.0f, 1.0f);
+}
+
 #ifdef OPAQUE_MATERIAL_USE_POM
 // Parallax Occlusion Mapping Helper Functions
 // Define a `box` as a region in tangent space that corresponds to a pixel in a mipmap level, with min_z = 0 and max_z equal to the max height in that region.
@@ -963,6 +1101,110 @@ float pomSampleHeight(uint16_t idx, uint16_t samplerIndex, float2 texcoord)
   return 1.0f - textures[nonuniformEXT(uint(idx))].SampleLevel(samplers[nonuniformEXT(uint(samplerIndex))], texcoord, 0).r;
 }
 
+// What a POM march samples: the material's own height map, or the blended height field of its terrain layers,
+//   depth(uv) = sum_i w_i * (1 - height_i(uv).r) / sum_i w_i
+// with the layer weights of terrainLayersBlend. A layer without a height map counts as flat. The weights are read once,
+// at the texture coordinate the march starts from, since they vary over metres and a march spans centimetres.
+// The blended field has no cone or max mip chain, so it is always raymarched.
+struct PomHeightSource
+{
+  uint16_t samplerIndex;
+  uint16_t heightTextureIndex;
+  bool layered;
+  // Layered: the layers with a height map and a weight above 0.
+  uint layerMask;
+  // Layered: 1 / the sum of all layer weights, or 0 when there is none.
+  float invWeightSum;
+  uint16_t layerHeightTextureIndices[TERRAIN_LAYERS_MATERIAL_MAX_LAYERS];
+  float layerWeights[TERRAIN_LAYERS_MATERIAL_MAX_LAYERS];
+};
+
+PomHeightSource pomHeightSourceCreate(OpaqueSurfaceMaterial opaqueSurfaceMaterial, float2 texcoord)
+{
+  PomHeightSource source;
+  source.samplerIndex = opaqueSurfaceMaterial.samplerIndex;
+  source.heightTextureIndex = opaqueSurfaceMaterial.heightTextureIndex;
+  source.layered = false;
+  source.layerMask = 0u;
+  source.invWeightSum = 0.0f;
+  [unroll]
+  for (uint i = 0; i < TERRAIN_LAYERS_MATERIAL_MAX_LAYERS; ++i)
+  {
+    source.layerHeightTextureIndices[i] = BINDING_INDEX_INVALID;
+    source.layerWeights[i] = 0.0f;
+  }
+
+  const uint terrainLayersIndex = opaqueSurfaceMaterialTerrainLayersIndex(opaqueSurfaceMaterial);
+  if (terrainLayersIndex == SURFACE_INDEX_INVALID)
+  {
+    return source;
+  }
+  const TerrainLayersMaterial terrainLayers = terrainLayersMaterialCreate(surfaceMaterialExtensions[terrainLayersIndex]);
+  if ((terrainLayers.flags & TERRAIN_LAYERS_MATERIAL_FLAG_HEIGHTS) == 0)
+  {
+    return source;
+  }
+  const TerrainLayersHeightMaterial layerHeights = terrainLayersHeightMaterialCreate(surfaceMaterialExtensions[terrainLayersIndex + 1]);
+  source.layered = true;
+
+  const vec2 weightUv = texcoord * vec2(terrainLayers.weightUvScaleX, terrainLayers.weightUvScaleY) +
+                        vec2(terrainLayers.weightUvOffsetX, terrainLayers.weightUvOffsetY);
+  vec4 w0123 = vec4(0.0f);
+  vec4 w4567 = vec4(0.0f);
+  if (terrainLayers.weightTextureIndex0 != BINDING_INDEX_INVALID)
+  {
+    w0123 = textures[nonuniformEXT(uint(terrainLayers.weightTextureIndex0))].SampleLevel(
+      samplers[nonuniformEXT(uint(terrainLayers.weightSamplerIndex))], weightUv, 0);
+  }
+  if (terrainLayers.weightTextureIndex1 != BINDING_INDEX_INVALID)
+  {
+    w4567 = textures[nonuniformEXT(uint(terrainLayers.weightTextureIndex1))].SampleLevel(
+      samplers[nonuniformEXT(uint(terrainLayers.weightSamplerIndex))], weightUv, 0);
+  }
+
+  const uint layerCount = terrainLayersBlendCount(terrainLayers);
+  const uint heightMask = uint(layerHeights.layerMask);
+  float weightSum = 0.0f;
+  [unroll]
+  for (uint i = 0; i < TERRAIN_LAYERS_MATERIAL_MAX_LAYERS; ++i)
+  {
+    const float w = i < 4 ? w0123[i & 3] : w4567[i & 3];
+    if (i >= layerCount || w <= 0.0f)
+    {
+      continue;
+    }
+    weightSum += w;
+    if ((heightMask & (1u << i)) != 0)
+    {
+      source.layerMask |= 1u << i;
+      source.layerWeights[i] = w;
+      source.layerHeightTextureIndices[i] = layerHeights.heightTextureIndices[i];
+    }
+  }
+  source.invWeightSum = weightSum > 1e-5f ? 1.0f / weightSum : 0.0f;
+  return source;
+}
+
+// Returns the depth below the top of the height field: 0 at its top (white), 1 at its bottom, as pomSampleHeight does.
+float pomHeightSourceSample(PomHeightSource source, float2 texcoord)
+{
+  if (!source.layered)
+  {
+    return pomSampleHeight(source.heightTextureIndex, source.samplerIndex, texcoord);
+  }
+
+  float depth = 0.0f;
+  [unroll]
+  for (uint i = 0; i < TERRAIN_LAYERS_MATERIAL_MAX_LAYERS; ++i)
+  {
+    if ((source.layerMask & (1u << i)) != 0)
+    {
+      depth += source.layerWeights[i] * pomSampleHeight(source.layerHeightTextureIndices[i], source.samplerIndex, texcoord);
+    }
+  }
+  return depth * source.invWeightSum;
+}
+
 float2 pomGetStep(float3 direction, float layerSize, float totalHeight)
 {
   // convert tangent space direction to texcoord
@@ -986,7 +1228,9 @@ float3 pomCalculateTexcoord(
   float3 viewDir,
   inout uint iterations)
 {
-  if (cb.pomMode == DisplacementMode::SCCR) {
+  // Blended terrain layer heights, or the material's own height map.
+  const PomHeightSource heightSource = pomHeightSourceCreate(opaqueSurfaceMaterial, surfaceInteraction.textureCoordinates);
+  if (cb.pomMode == DisplacementMode::SCCR && !heightSource.layered) {
     return sccrCalculateTexcoord(opaqueSurfaceMaterial, surfaceInteraction, viewDir, iterations);
   }
   // The sign bit of displaceIn marks a height texture with a cone channel (SCCR), so its magnitude is the depth.
@@ -995,7 +1239,7 @@ float3 pomCalculateTexcoord(
   // TODO if the ray origin is below the displaceOut height, bad results happen.
   // need to account for that case.
   float3 direction = -float3(viewDir.xy, viewDir.z / totalHeight);
-  if (cb.pomMode == DisplacementMode::RaymarchPOM) {
+  if (cb.pomMode == DisplacementMode::RaymarchPOM || (heightSource.layered && cb.pomMode != DisplacementMode::Off)) {
     float numLayers = pomGetNumSamples(viewDir);
     float layerSize = rcp(numLayers);
     float2 step = pomGetStep(viewDir, layerSize, totalHeight);
@@ -1003,7 +1247,7 @@ float3 pomCalculateTexcoord(
     float2 currTexcoord = surfaceInteraction.textureCoordinates;
 
     currTexcoord = currTexcoord + (step * numLayers * (1.f - neutralHeight));
-    float currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+    float currHeight = pomHeightSourceSample(heightSource, currTexcoord);
 
     // raymarch to find intersection
     float currDepth = 0.0f, prevHeight = 0.0f;
@@ -1013,7 +1257,7 @@ float3 pomCalculateTexcoord(
       iterations++;
       currTexcoord -= step;
       prevHeight = currHeight;
-      currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+      currHeight = pomHeightSourceSample(heightSource, currTexcoord);
       currDepth += layerSize;
     }
 
@@ -1046,7 +1290,9 @@ float pomSampleVisibility(
   float depthScale = 1.0f,
   float shadowFootprintUv = kSccrFullShadow)
 {
-  if (cb.pomMode == DisplacementMode::SCCR) {
+  // Blended terrain layer heights, or the material's own height map.
+  const PomHeightSource heightSource = pomHeightSourceCreate(opaqueSurfaceMaterial, texcoord);
+  if (cb.pomMode == DisplacementMode::SCCR && !heightSource.layered) {
     return sccrSampleVisibility(opaqueSurfaceMaterial, texcoord, rayDirection, depthScale, shadowFootprintUv);
   }
   // Don't actually care about neutral height here - this function just checks if a ray from a texcoord successfully exits
@@ -1055,7 +1301,7 @@ float pomSampleVisibility(
   // NOTE: pomTraceRay could be used here, but testing found it was more expensive and had worse artifacts when
   // doing visibility testing.
   float2 currTexcoord = texcoord;
-  float currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+  float currHeight = pomHeightSourceSample(heightSource, currTexcoord);
   float currDepth = currHeight;
   float numLayers = pomGetNumSamples(rayDirection);
   float layerSize = rcp(numLayers);
@@ -1065,7 +1311,7 @@ float pomSampleVisibility(
   while (currDepth > 0.0f)
   {
     currTexcoord += step;
-    currHeight = pomSampleHeight(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, currTexcoord);
+    currHeight = pomHeightSourceSample(heightSource, currTexcoord);
     currDepth -= layerSize;
 
     if (currHeight < currDepth)
@@ -1982,6 +2228,25 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   opaqueSurfaceMaterialLoadAlbedoOpacity(opaqueSurfaceMaterial, thinFilmEnabled, albedoOpacityLoaded, albedoOpacitySample,
     albedo, opacity, thinFilmThickness);
 
+  // Terrain layers replace the albedo, the normal and the roughness. Opacity still comes from the base albedo texture.
+  const uint terrainLayersIndex = opaqueSurfaceMaterialTerrainLayersIndex(opaqueSurfaceMaterial);
+  const bool terrainLayersActive = terrainLayersIndex != SURFACE_INDEX_INVALID;
+  vec3 terrainTangentNormal = vec3(0.0f, 0.0f, 1.0f);
+  float terrainRoughness = opaqueSurfaceMaterial.roughnessConstant;
+  if (terrainLayersActive)
+  {
+    const TerrainLayersMaterial terrainLayers = terrainLayersMaterialCreate(surfaceMaterialExtensions[terrainLayersIndex]);
+    terrainLayersBlend(terrainLayers, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, materialLodBias,
+                       opaqueSurfaceMaterial.roughnessConstant, albedo, terrainTangentNormal, terrainRoughness);
+
+    // The albedo tint of entry A applies to the blend as it does to the base texture.
+    const SubsurfaceMaterial extensionMaterial = subsurfaceMaterialCreate(surfaceMaterialExtensions[opaqueSurfaceMaterial.subsurfaceMaterialIndex]);
+    if (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_ALBEDO_TINT)
+    {
+      albedo *= vec3(extensionMaterial.albedoTint);
+    }
+  }
+
 #if defined(RAY_TRACING_PRIMARY_RAY)
   if (cb.debugView == DEBUG_VIEW_RAW_ALBEDO) 
   {
@@ -2028,7 +2293,13 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   // Note: Defaults to 0 as this indicates no normal detail (which should be the case when a normal map is not present).
   float normalDetail = 0.0f;
 
-  if (normalLoaded)
+  if (terrainLayersActive)
+  {
+    const f16mat3 tangentToWorld = transpose(worldToTangent);
+    normal = normalize(mul(tangentToWorld, terrainTangentNormal));
+    normalDetail = 1.0f - terrainTangentNormal.z;
+  }
+  else if (normalLoaded)
   {
     vec3 tangentNormal;
 
@@ -2111,6 +2382,10 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
         ? roughnessSample.y : roughnessSample.x;
       roughness = max(1.0f - smoothness, float(opaqueSurfaceMaterial.roughnessFloor));
     }
+  }
+  else if (terrainLayersActive)
+  {
+    roughness = terrainRoughness;
   }
 
 #if defined(RAY_TRACING_PRIMARY_RAY)

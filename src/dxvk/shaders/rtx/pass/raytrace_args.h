@@ -649,6 +649,9 @@ struct RaytraceArgs {
   // triangle passed instead of starting behind its plane (resolve_expanded.slangh).
   uint resolveKeepsCoplanarSurfaces;
 
+  // rtx.displacement.terrainMaxLayers: the most terrain layers a hit blends. 0 = all.
+  uint terrainMaxLayers;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

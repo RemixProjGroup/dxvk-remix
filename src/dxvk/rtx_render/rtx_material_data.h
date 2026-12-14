@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <bitset>
 #include <cmath>
+#include <memory>
 #include <string_view>
 
 #include "../../lssusd/mdl_helpers.h"
@@ -461,6 +462,72 @@ namespace dxvk {
     }
   };
 
+  // The texture layers of a terrain material (remixapi_MaterialInfoTerrainLayersEXT), blended per hit.
+  // Immutable once built, so copies of a material share it. See documentation/SurfaceMaterialExtension.md, "Entry T".
+  struct TerrainLayersMaterialData {
+    static constexpr uint32_t kMaxLayers = 8;
+
+    uint32_t layerCount = 0;
+    TextureRef albedoTextures[kMaxLayers];
+    TextureRef normalTextures[kMaxLayers];
+    TextureRef heightTextures[kMaxLayers];
+    TextureRef weightTextures[2];
+    TextureRef tintTexture;
+    Vector2 weightUvScale = Vector2(1.f);
+    Vector2 weightUvOffset = Vector2(0.f);
+    bool normalsRgbTangentSpace = false;
+    // Bit i means normalTextures[i] has an alpha channel that can hold gloss (rtx.fnvProtocol.normalAlphaMode).
+    uint32_t normalHasAlphaMask = 0;
+
+    XXH64_hash_t getHash() const {
+      XXH64_hash_t h = XXH64(&layerCount, sizeof(layerCount), 0);
+      const auto addTexture = [&h](const TextureRef& texture) {
+        const XXH64_hash_t textureHash = texture.getImageHash();
+        h = XXH64(&textureHash, sizeof(textureHash), h);
+      };
+      for (uint32_t i = 0; i < kMaxLayers; ++i) {
+        addTexture(albedoTextures[i]);
+        addTexture(normalTextures[i]);
+        addTexture(heightTextures[i]);
+      }
+      addTexture(weightTextures[0]);
+      addTexture(weightTextures[1]);
+      addTexture(tintTexture);
+      const float uv[4] = { weightUvScale.x, weightUvScale.y, weightUvOffset.x, weightUvOffset.y };
+      h = XXH64(uv, sizeof(uv), h);
+      const uint32_t flags[2] = { normalsRgbTangentSpace ? 1u : 0u, normalHasAlphaMask };
+      return XXH64(flags, sizeof(flags), h);
+    }
+
+    // Returns one bit per texture that is loaded, in the order of getHash, so a material is rebuilt once a texture resolves.
+    uint64_t presenceMask() const {
+      uint64_t mask = 0;
+      uint32_t bit = 0;
+      const auto add = [&](const TextureRef& texture) {
+        mask |= texture.isImageEmpty() ? 0ull : (1ull << bit);
+        ++bit;
+      };
+      for (uint32_t i = 0; i < kMaxLayers; ++i) {
+        add(albedoTextures[i]);
+        add(normalTextures[i]);
+        add(heightTextures[i]);
+      }
+      add(weightTextures[0]);
+      add(weightTextures[1]);
+      add(tintTexture);
+      return mask;
+    }
+
+    bool hasHeights() const {
+      for (uint32_t i = 0; i < layerCount && i < kMaxLayers; ++i) {
+        if (heightTextures[i].isValid()) {
+          return true;
+        }
+      }
+      return false;
+    }
+  };
+
   // The opaque material's layers: the detail normal and the masked layer read with the second texture coordinate set
   // (remixapi_MaterialInfoOpaqueDetailLayersEXT, documentation/SecondaryTexcoordLayers.md), and the clear coat and the
   // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md). The clear coat and
@@ -510,6 +577,9 @@ namespace dxvk {
     // The width of the layer mask's fade around the threshold, 0..1. 0 is a hard step.
     float layerMaskEdgeWidth = 0.f;
 
+    // The terrain layers (remixapi_MaterialInfoTerrainLayersEXT), or null.
+    std::shared_ptr<const TerrainLayersMaterialData> terrainLayers;
+
     bool hasDetailNormal() const {
       return detailNormalStrength > 0.f;
     }
@@ -535,7 +605,7 @@ namespace dxvk {
     }
 
     bool isSet() const {
-      return hasDetailNormal() || hasMaskedLayer() || hasClearCoat() || hasPearlescent();
+      return hasDetailNormal() || hasMaskedLayer() || hasClearCoat() || hasPearlescent() || terrainLayers != nullptr;
     }
 
     // Clamps the values to the ranges the GPU encoding holds.
@@ -603,6 +673,10 @@ namespace dxvk {
 
       h += detailNormalTexture.getImageHash();
       h += layerMaskTexture.getImageHash() * 3;
+      if (terrainLayers != nullptr) {
+        const XXH64_hash_t terrainHash = terrainLayers->getHash();
+        h = XXH64(&terrainHash, sizeof(terrainHash), h);
+      }
       return h;
     }
   };

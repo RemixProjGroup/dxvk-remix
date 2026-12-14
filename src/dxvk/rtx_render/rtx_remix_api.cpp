@@ -678,7 +678,70 @@ namespace {
       std::filesystem::path layerMaskTexture;
       // The coat-weight texture of remixapi_MaterialInfoOpenPbrEXT, by hash; empty without one.
       std::filesystem::path coatWeightTexture;
+
+      // remixapi_MaterialInfoTerrainLayersEXT, with its textures still unresolved.
+      struct TerrainLayers {
+        uint32_t layerCount = 0;
+        std::filesystem::path albedoTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+        std::filesystem::path normalTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+        std::filesystem::path heightTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+        std::filesystem::path weightTextures[2];
+        std::filesystem::path tintTexture;
+        Vector2 weightUvScale = Vector2(1.f);
+        Vector2 weightUvOffset = Vector2(0.f);
+        bool normalsRgbTangentSpace = false;
+      };
+      std::shared_ptr<const TerrainLayers> terrainLayers;
     };
+
+    // Copies remixapi_MaterialInfoTerrainLayersEXT out of an opaque material's chain.
+    // Returns null when the chain has none or it has no layer.
+    std::shared_ptr<const PreloadSource::TerrainLayers> makeTerrainLayersSource(const remixapi_MaterialInfo& info) {
+      const auto* ext = pnext::find<remixapi_MaterialInfoTerrainLayersEXT>(&info);
+      if (ext == nullptr || ext->layerCount == 0) {
+        return nullptr;
+      }
+      auto source = std::make_shared<PreloadSource::TerrainLayers>();
+      source->layerCount = std::min<uint32_t>(ext->layerCount, REMIXAPI_TERRAIN_MAX_LAYERS);
+      for (uint32_t i = 0; i < source->layerCount; ++i) {
+        source->albedoTextures[i] = topath(ext->albedoTextures[i]);
+        source->normalTextures[i] = topath(ext->normalTextures[i]);
+        source->heightTextures[i] = topath(ext->heightTextures[i]);
+      }
+      source->weightTextures[0] = topath(ext->weightTextures[0]);
+      source->weightTextures[1] = topath(ext->weightTextures[1]);
+      source->tintTexture = topath(ext->tintTexture);
+      source->weightUvScale = Vector2(ext->weightUvScale.x, ext->weightUvScale.y);
+      source->weightUvOffset = Vector2(ext->weightUvOffset.x, ext->weightUvOffset.y);
+      source->normalsRgbTangentSpace = ext->normalsRgbTangentSpace != 0;
+      return source;
+    }
+
+    // Returns true when the texture has an alpha channel fine enough to hold gloss.
+    // BC1 has 1-bit alpha at most, and a swizzle that fills or copies alpha holds no gloss.
+    bool textureHasGlossAlpha(const TextureRef& texture) {
+      const DxvkImageView* view = texture.getImageView();
+      if (view == nullptr) {
+        return false;
+      }
+      const VkComponentSwizzle alpha = view->info().swizzle.a;
+      if (alpha != VK_COMPONENT_SWIZZLE_IDENTITY && alpha != VK_COMPONENT_SWIZZLE_A) {
+        return false;
+      }
+      switch (view->info().format) {
+      case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB:
+      case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB:
+      case VK_FORMAT_A8B8G8R8_UNORM_PACK32: case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+      case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SFLOAT: case VK_FORMAT_R32G32B32A32_SFLOAT:
+      case VK_FORMAT_B4G4R4A4_UNORM_PACK16: case VK_FORMAT_R4G4B4A4_UNORM_PACK16:
+      case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK:
+      case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK:
+      case VK_FORMAT_BC7_UNORM_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK:
+        return true;
+      default:
+        return false;
+      }
+    }
 
     // The "0x<hex>" pseudo-path of an API texture (remixapi_CreateTexture), which the preload resolves by image hash.
     std::filesystem::path textureHashPath(uint64_t hash) {
@@ -712,6 +775,7 @@ namespace {
         if (openPbr != nullptr && (openPbr->flags & REMIXAPI_OPEN_PBR_FLAG_COAT) != 0 && openPbr->coatWeightTexture != 0) {
           preload.coatWeightTexture = textureHashPath(openPbr->coatWeightTexture);
         }
+        preload.terrainLayers = makeTerrainLayersSource(info);
         return preload;
       }
       if (auto extTranslucent = pnext::find<remixapi_MaterialInfoTranslucentEXT>(&info)) {
@@ -876,10 +940,30 @@ namespace {
           src.getFuzzRoughness(),
           src.getThinFilmIor()
         };
-        if (src.getLayers().isSet()) {
+        if (src.getLayers().isSet() || preload.terrainLayers != nullptr) {
           OpaqueMaterialLayers layers = src.getLayers();
           layers.detailNormalTexture = preloadTexture(preload.detailNormalTexture);
           layers.layerMaskTexture = preloadTexture(preload.layerMaskTexture);
+          if (preload.terrainLayers != nullptr) {
+            const auto& source = *preload.terrainLayers;
+            auto terrain = std::make_shared<TerrainLayersMaterialData>();
+            terrain->layerCount = std::min<uint32_t>(source.layerCount, TerrainLayersMaterialData::kMaxLayers);
+            for (uint32_t i = 0; i < terrain->layerCount; ++i) {
+              terrain->albedoTextures[i] = preloadTexture(source.albedoTextures[i]);
+              terrain->normalTextures[i] = preloadTexture(source.normalTextures[i]);
+              terrain->heightTextures[i] = preloadTexture(source.heightTextures[i]);
+              if (textureHasGlossAlpha(terrain->normalTextures[i])) {
+                terrain->normalHasAlphaMask |= 1u << i;
+              }
+            }
+            terrain->weightTextures[0] = preloadTexture(source.weightTextures[0]);
+            terrain->weightTextures[1] = preloadTexture(source.weightTextures[1]);
+            terrain->tintTexture = preloadTexture(source.tintTexture);
+            terrain->weightUvScale = source.weightUvScale;
+            terrain->weightUvOffset = source.weightUvOffset;
+            terrain->normalsRgbTangentSpace = source.normalsRgbTangentSpace;
+            layers.terrainLayers = std::move(terrain);
+          }
           opaque.setLayers(layers);
         }
         return MaterialData { opaque };
@@ -1811,6 +1895,21 @@ namespace {
         pod(detailLayers->layerRoughness);
         pod(detailLayers->layerMetallic);
         pod(detailLayers->layerTexcoordScale);
+      }
+      if (auto terrain = pnext::find<remixapi_MaterialInfoTerrainLayersEXT>(&info)) {
+        pod(terrain->sType);
+        pod(terrain->layerCount);
+        for (uint32_t i = 0; i < std::min<uint32_t>(terrain->layerCount, REMIXAPI_TERRAIN_MAX_LAYERS); ++i) {
+          path(terrain->albedoTextures[i]);
+          path(terrain->normalTextures[i]);
+          path(terrain->heightTextures[i]);
+        }
+        path(terrain->weightTextures[0]);
+        path(terrain->weightTextures[1]);
+        path(terrain->tintTexture);
+        pod(terrain->weightUvScale);
+        pod(terrain->weightUvOffset);
+        pod(terrain->normalsRgbTangentSpace);
       }
       if (auto detailLayerWeights = pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info)) {
         pod(detailLayerWeights->sType);

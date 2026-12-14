@@ -58,9 +58,15 @@ struct OpaqueMaterialArgs {
   // (hex_tiling.h).
   float hexTilingCellsPerUnit = 0.f;
   uint hexTilingSettings = 0;
+  // The perceptual roughness of a terrain layer's normal map alpha at gloss 1 and at gloss 0
+  // (rtx.fnvProtocol.glossRoughnessMin and glossRoughnessMax).
+  float glossRoughnessMin = 0.f;
+  float glossRoughnessMax = 1.f;
   // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr (documentation/EnergyConservingBsdf.md, "Split coat PSR").
   // Cleared on frames without the layers kernels, since only they write the split flag bits.
   uint enableSplitCoatPsr = 0;
+  uint pad0 = 0;
+  uint pad1 = 0;
 };
 
 struct TranslucentMaterialArgs {
@@ -118,6 +124,23 @@ public:
   static uint32_t shaderMode() {
     return enable() ? uint32_t(std::clamp(estimator(), 0, 1)) + 1u : 0u;
   }
+};
+
+// Options for materials whose game packs several inputs into one texture, as older engines do.
+struct LegacyMaterialProtocolOptions {
+  friend class ImGUI;
+
+  RTX_OPTION_ARGS("rtx.fnvProtocol", int, normalAlphaMode, 0,
+             "What the alpha channel of a terrain layer's normal map holds (remixapi_MaterialInfoTerrainLayersEXT). "
+             "0: a specular mask, which is ignored, so the layer takes the material's roughness constant. "
+             "1: gloss, read as roughness between rtx.fnvProtocol.glossRoughnessMin and glossRoughnessMax. "
+             "A normal map without an alpha channel always takes the roughness constant.",
+             // Decides what the material's extension entry carries, so a change rebuilds every instance.
+             args.flags = RtxOptionFlags::InvalidatesDrawcallTranslation);
+  RTX_OPTION("rtx.fnvProtocol", float, glossRoughnessMin, 0.f,
+             "The perceptual roughness that gloss 1 (white) in a normal map alpha maps to, 0 to 1.");
+  RTX_OPTION("rtx.fnvProtocol", float, glossRoughnessMax, 1.f,
+             "The perceptual roughness that gloss 0 (black) in a normal map alpha maps to, 0 to 1.");
 };
 
 enum class EnergyConservingBsdfMode : int {

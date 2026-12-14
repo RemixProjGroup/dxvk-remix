@@ -313,6 +313,11 @@ exe = executable('test_bsdf_fuzz', files('test_bsdf_fuzz.cpp'),
 test('test_bsdf_fuzz', exe, env: test_env)
 tests += exe
 
+exe = executable('test_terrain_layers_entry', files('test_terrain_layers_entry.cpp'),
+  include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_terrain_layers_entry', exe, env: test_env)
+tests += exe
+
 exe = executable('test_bsdf_thin_film', files('test_bsdf_thin_film.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_bsdf_thin_film', exe, env: test_env)

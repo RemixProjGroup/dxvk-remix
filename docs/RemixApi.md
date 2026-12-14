@@ -772,6 +772,29 @@ typedef struct remixapi_MaterialInfoOpenPbrEXT {
 - Setup, every input with its USD name, and a C example:
   [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
 
+### Terrain layers (`remixapi_MaterialInfoTerrainLayersEXT`, 1.13)
+
+Chain `remixapi_MaterialInfoTerrainLayersEXT` on an opaque material to blend up to `REMIXAPI_TERRAIN_MAX_LAYERS` (8)
+texture layers per ray hit, as a terrain shader blends them. The header comment gives the blend in full. In short:
+
+- Two RGBA weight textures (`weightTextures[0]` for layers 0-3, `[1]` for layers 4-7), read at
+  `uv * weightUvScale + weightUvOffset`, bilinear and clamped to the edge, weigh the layers.
+- The albedo is the weighted sum of the layer albedo textures, not renormalized, times the optional `tintTexture`.
+- The normal is the normalized weighted sum of the layer normal maps. `normalsRgbTangentSpace` 1 reads them as RGB
+  tangent-space maps, 0 as octahedral ones. A layer without a normal map counts as flat.
+- The roughness is the material's roughness constant. With `rtx.fnvProtocol.normalAlphaMode` 1, a layer whose normal
+  map has an alpha channel (not BC1) reads it as gloss instead, mapped between `rtx.fnvProtocol.glossRoughnessMin` and
+  `glossRoughnessMax`.
+- With `displaceIn` or `displaceOut` above 0 on the opaque struct and any `heightTextures[i]`, the parallax march
+  samples the weighted layer heights. It always raymarches, whatever `rtx.displacement.mode` is, unless that is Off.
+- `rtx.displacement.terrainMaxLayers` caps the layers blended per hit (0 = all).
+- Set `MaterialInfo.albedoTexture` to layer 0: opacity comes from it, and a runtime without the struct shows it.
+- Textures are `"0x%016llX"` names of textures created with `CreateTexture`, or file paths.
+
+`QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT)`
+returns 1. The 32-bit bridge forwards every field for clients of 1.5 or later, and `rtx.apiRecord` records it. The
+GPU layout is in [SurfaceMaterialExtension.md](../documentation/SurfaceMaterialExtension.md), "Entry T".
+
 ## Meshes
 
 ### `CreateMesh` / `CreateMeshBatched` / `DestroyMesh`

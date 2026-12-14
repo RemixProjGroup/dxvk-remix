@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
 - 2026-12-13: version 1.13.0, D3D9 texture import flags. `ImportD3D9TextureVNext` takes
+- 2026-12-13: terrain layers. `remixapi_MaterialInfoTerrainLayersEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT` = 0x4E560106) and
+  `REMIXAPI_TERRAIN_MAX_LAYERS` (8), chained on an opaque material: up to 8
+  albedo, normal and height layers blended per hit by two weight textures, with
+  an optional tint texture. `QueryStructSupport` reports revision 1 on
+  `CREATE_MATERIAL`, and the 32-bit bridge forwards every field for clients of
+  1.5 or later. See `docs/RemixApi.md`, "Terrain layers".
 - 2026-12-13: lenses. `remixapi_CameraInfoLensEXT`
   (`REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT` = 0x4E560107), chained on a world
   camera's `remixapi_CameraInfo`, with its `REMIXAPI_CAMERA_LENS_*` values, and the

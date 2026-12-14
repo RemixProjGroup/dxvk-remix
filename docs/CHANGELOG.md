@@ -75,6 +75,12 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Terrain layers for API materials
+`remixapi_MaterialInfoTerrainLayersEXT` (sType 0x4E560106) lets a host describe a terrain material as up to 8 texture layers that the path tracer blends per hit by two weight textures: albedo, normal and, for displaced materials, the parallax height. A layer normal map's alpha can be read as gloss. The layers live in their own extension entry after the material's entry, so no material record changed shape and materials without layers are untouched. From New Vegas RTX, with a new layout for dev.
+- Options: added `rtx.displacement.terrainMaxLayers` (default 0, all layers), and `rtx.fnvProtocol.normalAlphaMode` (default 0, alpha ignored), `rtx.fnvProtocol.glossRoughnessMin` (0) and `rtx.fnvProtocol.glossRoughnessMax` (1). Preset-independent: they shape a host's terrain look, and a material without layers never reads them.
+- The surface material extension gets entry T and a height entry after it (flag bit 14 of entry A). See `documentation/SurfaceMaterialExtension.md`, "Entry T". The 32-bit bridge forwards the struct for clients of 1.5 or later, and `rtx.apiRecord` records it.
+- Commits: the commit that adds this entry.
+
 ### VRAM: game textures leave the texture cache when the game releases them, and an allocation trace
 The texture cache let go of a game texture only at a scene clear, and dev keeps the scene through camera cuts, so every render target or texture a ray traced D3D9 draw had sampled stayed in VRAM for the whole session (in New Vegas about 16 MiB per pause-menu opening at 2560x1600, and about 9 GB over an hour in one tester's log). When the game releases a D3D9 texture, its cache entry is now freed a few frames later, once no instance's material uses it, and resource slots that still hold its views let go of them. Host imports are left to `remixapi_DestroyTexture`. From New Vegas RTX.
 

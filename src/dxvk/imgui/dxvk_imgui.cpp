@@ -5501,6 +5501,13 @@ namespace dxvk {
         RemixGui::Combo("Specular Occlusion Estimator", &SpecularOcclusionOptions::estimatorObject(), "Cone-Cone\0Lagarde\0");
         ImGui::Unindent();
       }
+      RemixGui::Combo("Terrain Layer Normal Map Alpha", &LegacyMaterialProtocolOptions::normalAlphaModeObject(), "Specular Mask (Ignored)\0Gloss\0");
+      if (LegacyMaterialProtocolOptions::normalAlphaMode() == 1) {
+        ImGui::Indent();
+        RemixGui::SliderFloat("Roughness at Full Gloss", &LegacyMaterialProtocolOptions::glossRoughnessMinObject(), 0.0f, 1.0f, "%.2f");
+        RemixGui::SliderFloat("Roughness at No Gloss", &LegacyMaterialProtocolOptions::glossRoughnessMaxObject(), 0.0f, 1.0f, "%.2f");
+        ImGui::Unindent();
+      }
       energyConservingBsdfModeCombo.getKey(&EnergyConservingBsdfOptions::modeObject());
       if (EnergyConservingBsdfOptions::mode() != EnergyConservingBsdfMode::Legacy) {
         ImGui::Indent();
@@ -5731,6 +5738,7 @@ namespace dxvk {
       RemixGui::DragFloat("Displacement In Factor", &RtxOptions::Displacement::displacementInFactorObject(), 0.01f, 0.0f, 20.0f);
       RemixGui::DragFloat("Displacement Out Factor", &RtxOptions::Displacement::displacementOutFactorObject(), 0.01f, 0.0f, 20.0f);
       RemixGui::DragInt("Max Iterations", &RtxOptions::Displacement::maxIterationsObject(), 1.f, 1, 256, "%d", sliderFlags);
+      RemixGui::DragInt("Terrain Layers Blended (0 = All)", &RtxOptions::Displacement::terrainMaxLayersObject(), 1.f, 0, 8, "%d", sliderFlags);
       if (RtxOptions::Displacement::mode() == DisplacementMode::SCCR) {
         showSccrSettings(common);
       }

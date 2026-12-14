@@ -363,6 +363,22 @@ uint32_t AssetReplacer::applyTextureRefreshes() {
       refresh(m.getCoatWeightTexture());
       refresh(m.getLayers().detailNormalTexture);
       refresh(m.getLayers().layerMaskTexture);
+      // The terrain layers are shared between copies of the material, so they are refreshed on a copy.
+      if (m.getLayers().terrainLayers != nullptr) {
+        auto terrain = std::make_shared<TerrainLayersMaterialData>(*m.getLayers().terrainLayers);
+        const uint32_t before = refreshed;
+        for (uint32_t i = 0; i < TerrainLayersMaterialData::kMaxLayers; ++i) {
+          refresh(terrain->albedoTextures[i]);
+          refresh(terrain->normalTextures[i]);
+          refresh(terrain->heightTextures[i]);
+        }
+        refresh(terrain->weightTextures[0]);
+        refresh(terrain->weightTextures[1]);
+        refresh(terrain->tintTexture);
+        if (refreshed != before) {
+          m.getLayers().terrainLayers = std::move(terrain);
+        }
+      }
       break;
     }
     case MaterialDataType::Translucent: {

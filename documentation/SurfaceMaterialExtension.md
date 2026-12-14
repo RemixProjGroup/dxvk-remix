@@ -3,7 +3,8 @@
 An opaque material can name one entry in the surface material extension table
 (`OpaqueSurfaceMaterial::subsurfaceMaterialIndex`, `surfaceMaterialExtensions` in the shaders, `RtSubsurfaceMaterial` on
 the CPU). Each entry is 64 bytes, read as 32 16-bit words. A material that needs more than one entry's worth of inputs
-gets a second entry, its BSDF entry, at the next index.
+gets a second entry, its BSDF entry, at the next index. A terrain material also gets its layers entry (entry T) and,
+with layer heights, a height entry after that.
 
 This page lists which words hold what. The features themselves are described in their own pages:
 [ClearCoatMaterial.md](ClearCoatMaterial.md), [SecondaryTexcoordLayers.md](SecondaryTexcoordLayers.md) and
@@ -26,7 +27,8 @@ Word 0 is the flags word (`SURFACE_MATERIAL_EXTENSION_FLAG_*` in `shared_constan
 | 31 | vertex weight channels | `DETAIL_NORMAL_VERTEX_WEIGHT` (11), (12) |
 
 Bits 2-3 are the transmittance flags. Bit 13, `SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY`, says that entry B follows
-at the entry's index + 1. Bits 14 and 15 are free.
+at the entry's index + 1. Bit 14, `SURFACE_MATERIAL_EXTENSION_FLAG_TERRAIN_LAYERS`, says that entry T follows entry
+B, or entry A when there is no entry B. Bit 15 is free.
 
 The core material side table copies words 0-15 of entry A, so a flag in word 0 is visible there too.
 
@@ -62,15 +64,49 @@ sources. A material without
 entry B reads nothing more than before. Entry A reports B's coat-weight texture with its own textures
 (`forEachTextureIndex`), so it is retained and released with the material.
 
-## How the CPU keeps the pair together
+## Entry T: the terrain layers entry
+
+Entry T holds the layers of `remixapi_MaterialInfoTerrainLayersEXT` (`docs/RemixApi.md`, "Terrain layers"), as
+`TerrainLayersMaterial` in `surface_material.h`. Word 0 is its own flags word (`TERRAIN_LAYERS_MATERIAL_FLAG_*`).
+
+| Words | Content |
+| :-- | :-- |
+| 0 | T flags: RGB tangent-space normal maps (bit 0), gloss in layer i's normal map alpha (bit 1 + i), a height entry follows (bit 9) |
+| 1 | layer count, 1-8 |
+| 2-9 | albedo texture index of layers 0-7 |
+| 10-17 | normal texture index of layers 0-7 |
+| 18-19 | weight texture indices: layers 0-3, layers 4-7 |
+| 20 | tint texture index |
+| 21 | sampler index of the weights and the tint, clamped to the edge |
+| 22-29 | weight texture coordinate scale X and Y, offset X and Y, f32 each |
+| 30-31 | reserved |
+
+The height entry (`TerrainLayersHeightMaterial`) follows entry T when T has the heights flag. Word 0 has one bit per
+layer with a height map, and words 2-9 hold the height texture index of layers 0-7. The rest is reserved.
+
+A layer's gloss bit is set only while `rtx.fnvProtocol.normalAlphaMode` is 1 and the layer's normal map has an alpha
+channel that can hold gloss (not BC1, no swizzled alpha). The height entry is written only for a displaced material
+(displace-in or displace-out above 0). Such a material without a height texture of its own takes the first layer height
+as its height texture index, since the parallax march only runs for a material with one. The march then samples the
+blended layer heights, always as a raymarch, and SCCR shells leave the material out.
+
+The shader reads entry T in `opaqueSurfaceMaterialInteractionCreate` and in the parallax march (`pomHeightSourceCreate`),
+only when entry A has the `TERRAIN_LAYERS` flag. Entry A reports the textures of entry T and of the height entry with
+its own textures (`forEachTextureIndex`).
+
+## How the CPU keeps the entries together
 
 - `RtSubsurfaceMaterial` keeps B's words with entry A (`setDielectricSpecular`, `setSpecularOcclusion`, `setOpenPbr`, `setCoat`, `setCoatWeightSources`) and makes the
   B entry with `bsdfEntry()`. Entry A has a B entry when any B flag is set.
-- `SceneManager::trackSurfaceExtension` stores the pair with `SparseUniqueCache::trackWithSuccessor`: entry A goes in
-  the cache's map, and entry B is appended right after it without a map entry. Entry A's hash folds in B's words, so two
-  materials share a pair only when both entries match. The extension cache is never freed entry by entry, so a pair is
-  never split.
+- `RtSubsurfaceMaterial::setTerrainLayers` keeps entry T and the height entry with entry A, already in their GPU
+  encoding (`RtTerrainLayersEntries`). `successorEntries()` returns the entries that follow A, in order: B, T, the
+  height entry, each when present.
+- `SceneManager::trackSurfaceExtension` stores the run with `SparseUniqueCache::trackWithSuccessors`: entry A goes in
+  the cache's map, and the entries after it are appended right after it without a map entry. Entry A's hash folds in
+  their words, so two materials share a run only when all its entries match. The extension cache is never freed entry
+  by entry, so a run is never split.
 - A live material update (`remixapi_UpdateMaterial`) writes entry A in place and, when it has a B entry, writes B into
-  the slot after it. If that slot holds no B entry, the material is built again instead of patched.
+  the slot after it. If that slot holds no entry of the run, the material is built again instead of patched. A
+  material with terrain layers is always built again, since the run after its slot may be shorter than the new one.
 - Entry B names no texture, so it adds nothing to texture residency. An entry without B flags keeps the hash it had
   before entry B existed.

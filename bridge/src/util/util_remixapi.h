@@ -115,6 +115,7 @@ template<> constexpr auto ToRemixApiStructEnum< remixapi_MaterialInfoOpaqueEXT  
 template<> constexpr auto ToRemixApiStructEnum< remixapi_MaterialInfoOpaqueSubsurfaceEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_MaterialInfoOpaqueSkyLitParticleEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_MaterialInfoOpaqueAlbedoTintEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT;
+template<> constexpr auto ToRemixApiStructEnum< remixapi_MaterialInfoTerrainLayersEXT  > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_LightInfoSphereEXT             > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_LightInfoRectEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT;
 template<> constexpr auto ToRemixApiStructEnum< remixapi_LightInfoDiskEXT               > = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT;
@@ -149,6 +150,7 @@ using MaterialInfoTranslucent = bridge_util::Serializable<remixapi_MaterialInfoT
 using MaterialInfoPortal = bridge_util::Serializable<remixapi_MaterialInfoPortalEXT,true>;
 using MaterialInfoOpaqueSkyLitParticle = bridge_util::Serializable<remixapi_MaterialInfoOpaqueSkyLitParticleEXT,true>;
 using MaterialInfoOpaqueAlbedoTint = bridge_util::Serializable<remixapi_MaterialInfoOpaqueAlbedoTintEXT,true>;
+using MaterialInfoTerrainLayers = bridge_util::Serializable<remixapi_MaterialInfoTerrainLayersEXT,false>;
 
 // MeshInfo
 using MeshInfo = bridge_util::Serializable<remixapi_MeshInfo,false>;

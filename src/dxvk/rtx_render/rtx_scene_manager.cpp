@@ -2836,6 +2836,13 @@ namespace dxvk {
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
+      // And the terrain layers: which of their textures are loaded, and whether a normal map alpha is gloss.
+      if (opaqueMaterialData.getLayers().terrainLayers != nullptr) {
+        const uint64_t terrainPresence = opaqueMaterialData.getLayers().terrainLayers->presenceMask();
+        preCreationHash = XXH64(&terrainPresence, sizeof(terrainPresence), preCreationHash);
+        const int32_t normalAlphaMode = LegacyMaterialProtocolOptions::normalAlphaMode();
+        preCreationHash = XXH64(&normalAlphaMode, sizeof(normalAlphaMode), preCreationHash);
+      }
       // And the emissive scale (rtx.emissiveIntensity x rtx.hostCalibration.*), so calibrating is live.
       const float emissiveScale = RtxOptions::emissiveIntensity() * HostCalibration::emissiveScale();
       preCreationHash = XXH64(&emissiveScale, sizeof(emissiveScale), preCreationHash);
@@ -2869,13 +2876,16 @@ namespace dxvk {
       patch->pending.emplace(extension);
       return patch->slot;
     }
-    // An entry with a BSDF entry keeps it at its index + 1.
+    // An entry keeps its BSDF entry and its terrain layers entries right after it.
     const RtSubsurfaceMaterial& entry = extension.getSubsurfaceMaterial();
     uint32_t slot;
-    if (entry.hasBsdfEntry()) {
-      RtSurfaceMaterial successor { entry.bsdfEntry() };
-      successor.setLiveKey(liveKey);
-      slot = m_surfaceMaterialExtensionCache.trackWithSuccessor(extension, successor);
+    if (entry.hasBsdfEntry() || entry.hasTerrainLayers()) {
+      std::vector<RtSurfaceMaterial> successors;
+      for (const RtSubsurfaceMaterial& successorEntry : entry.successorEntries()) {
+        successors.emplace_back(successorEntry);
+        successors.back().setLiveKey(liveKey);
+      }
+      slot = m_surfaceMaterialExtensionCache.trackWithSuccessors(extension, successors);
     } else {
       slot = m_surfaceMaterialExtensionCache.track(extension);
     }
@@ -2883,6 +2893,76 @@ namespace dxvk {
       patch->slot = slot;
     }
     return slot;
+  }
+
+  std::shared_ptr<const RtTerrainLayersEntries> SceneManager::buildTerrainLayersEntries(const TerrainLayersMaterialData& terrain,
+                                                                                       bool hasTexcoords, bool displaced,
+                                                                                       uint16_t& samplerFeedbackStamp,
+                                                                                       uint32_t& heightTextureIndex) {
+    using Entries = RtTerrainLayersEntries;
+    constexpr uint16_t kInvalid = uint16_t(kSurfaceMaterialInvalidTextureIndex);
+    auto entries = std::make_shared<Entries>();
+    uint16_t* words = entries->words.data();
+    uint16_t* heightWords = entries->heightWords.data();
+    for (uint32_t i = Entries::kAlbedoTextureIndices; i <= Entries::kTintTextureIndex; ++i) {
+      words[i] = kInvalid;
+    }
+    for (uint32_t i = 0; i < TERRAIN_LAYERS_MATERIAL_MAX_LAYERS; ++i) {
+      heightWords[Entries::kHeightTextureIndices + i] = kInvalid;
+    }
+
+    const auto track = [&](const TextureRef& texture) {
+      uint32_t index = kSurfaceMaterialInvalidTextureIndex;
+      trackTexture(texture, index, hasTexcoords, true, &samplerFeedbackStamp);
+      return index;
+    };
+
+    const uint32_t layerCount = std::min(terrain.layerCount, TerrainLayersMaterialData::kMaxLayers);
+    const bool normalAlphaIsGloss = LegacyMaterialProtocolOptions::normalAlphaMode() == 1;
+    uint16_t flags = terrain.normalsRgbTangentSpace ? TERRAIN_LAYERS_MATERIAL_FLAG_NORMALS_RGB_TANGENT_SPACE : 0;
+    uint16_t heightLayerMask = 0;
+    uint32_t firstHeightTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+    for (uint32_t i = 0; i < layerCount; ++i) {
+      words[Entries::kAlbedoTextureIndices + i] = uint16_t(track(terrain.albedoTextures[i]));
+      const uint32_t normalTextureIndex = track(terrain.normalTextures[i]);
+      words[Entries::kNormalTextureIndices + i] = uint16_t(normalTextureIndex);
+      if (normalAlphaIsGloss && normalTextureIndex != kSurfaceMaterialInvalidTextureIndex && (terrain.normalHasAlphaMask & (1u << i))) {
+        flags |= uint16_t(1u << (TERRAIN_LAYERS_MATERIAL_FLAG_LAYER_GLOSS_SHIFT + i));
+      }
+      // The layer heights are only read by a displaced material, so an undisplaced one does not load them.
+      if (displaced && terrain.heightTextures[i].isValid()) {
+        const uint32_t heightIndex = track(terrain.heightTextures[i]);
+        if (heightIndex != kSurfaceMaterialInvalidTextureIndex) {
+          heightWords[Entries::kHeightTextureIndices + i] = uint16_t(heightIndex);
+          heightLayerMask |= uint16_t(1u << i);
+          if (firstHeightTextureIndex == kSurfaceMaterialInvalidTextureIndex) {
+            firstHeightTextureIndex = heightIndex;
+          }
+        }
+      }
+    }
+    words[Entries::kWeightTextureIndices + 0] = uint16_t(track(terrain.weightTextures[0]));
+    words[Entries::kWeightTextureIndices + 1] = uint16_t(track(terrain.weightTextures[1]));
+    words[Entries::kTintTextureIndex] = uint16_t(track(terrain.tintTexture));
+
+    // The weights and the tint cover the whole terrain cell once, so they are clamped at its edges.
+    const Rc<DxvkSampler> weightSampler = patchSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, {});
+    words[Entries::kWeightSamplerIndex] = uint16_t(trackSampler(weightSampler));
+    const float uv[4] = { terrain.weightUvScale.x, terrain.weightUvScale.y, terrain.weightUvOffset.x, terrain.weightUvOffset.y };
+    std::memcpy(words + Entries::kWeightUvScaleOffset, uv, sizeof(uv));
+
+    if (heightLayerMask != 0) {
+      flags |= TERRAIN_LAYERS_MATERIAL_FLAG_HEIGHTS;
+      heightWords[Entries::kHeightLayerMask] = heightLayerMask;
+      // The parallax march runs only for a material with a height texture. It samples the layer heights instead.
+      if (heightTextureIndex == kSurfaceMaterialInvalidTextureIndex) {
+        heightTextureIndex = firstHeightTextureIndex;
+      }
+    }
+    words[Entries::kFlags] = flags;
+    words[Entries::kLayerCount] = uint16_t(layerCount);
+    return entries;
   }
 
   RtSurfaceMaterial SceneManager::buildSurfaceMaterial(const MaterialData& renderMaterialData, const SurfaceMaterialBuild& build,
@@ -3124,6 +3204,14 @@ namespace dxvk {
         }
       }
 
+      // The terrain layers (remixapi_MaterialInfoTerrainLayersEXT), carried by entry T after the extension entry.
+      // White mode drops them with the other textures. See documentation/SurfaceMaterialExtension.md, "Entry T".
+      std::shared_ptr<const RtTerrainLayersEntries> terrainEntries;
+      if (layers.terrainLayers != nullptr && !RtxOptions::useWhiteMaterialMode()) {
+        terrainEntries = buildTerrainLayersEntries(*layers.terrainLayers, hasTexcoords, displaceIn > 0.0f || displaceOut > 0.0f,
+                                                   samplerFeedbackStamp, heightTextureIndex);
+      }
+
       // The OpenPBR coat inputs (clear_coat_color, clear_coat_ior, clear_coat_darkening) of a coated material, carried by
       // the BSDF entry only where the energy-conserving BSDF shades it (the same modes as the OpenPBR inputs above) and
       // only when one differs from its default: a coat without them gets the defaults in the shader (white, IOR 1.5, no
@@ -3269,9 +3357,13 @@ namespace dxvk {
         }
         setCoatWeightSources(subsurfaceMaterial);
         setMetalTintAndThinFilmIor(subsurfaceMaterial);
+        if (terrainEntries != nullptr) {
+          subsurfaceMaterial.setTerrainLayers(terrainEntries);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
-        // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr ||
+                 terrainEntries != nullptr) {
+        // An extension entry that carries only the albedo tint, the layers, the BSDF entry's inputs or the terrain layers.
         auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
           kSurfaceMaterialInvalidTextureIndex,
@@ -3302,6 +3394,9 @@ namespace dxvk {
         }
         setCoatWeightSources(tintOnlyMaterial);
         setMetalTintAndThinFilmIor(tintOnlyMaterial);
+        if (terrainEntries != nullptr) {
+          tintOnlyMaterial.setTerrainLayers(terrainEntries);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 
@@ -3543,16 +3638,18 @@ namespace dxvk {
       // Two slots of one material can end up equal after an option changed, and only one slot can hold that content.
       // A slot without users gives way. Its old content stays correct for the inputs it was built from, and the
       // per-frame lookup, which may still name it, is cleared.
-      // A BSDF entry can only be written in place where the slot already has one after it.
+      // A BSDF entry can only be written in place where the slot already has an entry after it. Terrain layers entries
+      // are never written in place, since the run after the slot may be shorter.
       uint32_t other = 0;
       const bool needsSuccessor = extension.pending.has_value() && extension.pending->getSubsurfaceMaterial().hasBsdfEntry();
+      const bool needsTerrainLayers = extension.pending.has_value() && extension.pending->getSubsurfaceMaterial().hasTerrainLayers();
       const auto& extensions = m_surfaceMaterialExtensionCache.getObjectTable();
       const bool hasSuccessor = extension.slot + 1 < extensions.size() &&
         extensions[extension.slot + 1].getType() == RtSurfaceMaterialType::Subsurface &&
-        extensions[extension.slot + 1].getSubsurfaceMaterial().isBsdfEntry();
+        extensions[extension.slot + 1].getSubsurfaceMaterial().isRawEntry();
       const bool conflict = (m_surfaceMaterialCache.find(next, other) && other != live.slot) ||
         (extension.pending.has_value() && m_surfaceMaterialExtensionCache.find(*extension.pending, other) && other != extension.slot) ||
-        (needsSuccessor && !hasSuccessor);
+        (needsSuccessor && !hasSuccessor) || needsTerrainLayers;
       if (conflict) {
         if (users != 0) {
           return false;

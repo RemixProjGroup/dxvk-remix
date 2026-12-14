@@ -358,6 +358,10 @@ public:
   const RtSurfaceMaterial* getSurfaceMaterialOrNull(uint32_t index) const {
     return index < m_surfaceMaterialCache.getTotalCount() ? &m_surfaceMaterialCache.getObjectTable()[index] : nullptr;
   }
+  // For SccrShellManager: an entry of the surface material extension cache, or null for an index outside it.
+  const RtSurfaceMaterial* getSurfaceMaterialExtensionOrNull(uint32_t index) const {
+    return index < m_surfaceMaterialExtensionCache.getTotalCount() ? &m_surfaceMaterialExtensionCache.getObjectTable()[index] : nullptr;
+  }
   // For SccrShellManager: a bindless buffer slot of its own for each cached shell buffer, held from its build until the
   // cache drops it, independent of any geometry's slots.
   uint32_t acquireBufferSlot(const RaytraceBuffer& buffer) { return m_bufferCache.acquire(buffer); }
@@ -634,6 +638,11 @@ private:
   RtSurfaceMaterial buildSurfaceMaterial(const MaterialData& renderMaterialData, const SurfaceMaterialBuild& build,
                                          SurfaceExtensionPatch* extensionPatch);
   uint32_t trackSurfaceExtension(RtSurfaceMaterial extension, uint64_t liveKey, SurfaceExtensionPatch* patch);
+  // Builds entry T and its height entry. Gives heightTextureIndex the first layer height when it has none and a layer
+  // has one.
+  std::shared_ptr<const RtTerrainLayersEntries> buildTerrainLayersEntries(const TerrainLayersMaterialData& terrain, bool hasTexcoords,
+                                                                          bool displaced, uint16_t& samplerFeedbackStamp,
+                                                                          uint32_t& heightTextureIndex);
   void noteLiveMaterialSlot(uint64_t handle, uint32_t slot, XXH64_hash_t materialHash, const SurfaceMaterialBuild& build,
                             const RtSurfaceMaterial& material);
   // Writes the surface materials of a live material in place, and returns false when one has to be rebuilt instead.

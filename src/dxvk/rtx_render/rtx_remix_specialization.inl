@@ -80,6 +80,7 @@ namespace pnext::detail {
     remixapi_MaterialInfoOpaqueSubsurfaceEXT,
     remixapi_MaterialInfoOpaqueSpecGlossEXT,
     remixapi_MaterialInfoOpaqueAlbedoTintEXT,
+    remixapi_MaterialInfoTerrainLayersEXT,
     remixapi_MaterialInfoTextureTransformEXT,
     remixapi_MaterialInfoSpriteSheetEXT,
     remixapi_MaterialInfoOpaqueDetailLayersEXT,
@@ -125,6 +126,7 @@ namespace pnext::detail {
   template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSubsurfaceEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT;
   template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueSpecGlossEXT > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SPEC_GLOSS_EXT;
   template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueAlbedoTintEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT;
+  template<> inline constexpr auto ToEnum< remixapi_MaterialInfoTerrainLayersEXT  > = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT;
   template<> inline constexpr auto ToEnum< remixapi_MaterialInfoTextureTransformEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TEXTURE_TRANSFORM_EXT;
   template<> inline constexpr auto ToEnum< remixapi_MaterialInfoSpriteSheetEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPRITE_SHEET_EXT;
   template<> inline constexpr auto ToEnum< remixapi_MaterialInfoOpaqueDetailLayersEXT> = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYERS_EXT;
@@ -168,6 +170,7 @@ namespace pnext::detail {
   template<>           struct Root< remixapi_MaterialInfoOpaqueSubsurfaceEXT>{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueSpecGlossEXT >{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueAlbedoTintEXT>{ using Type = remixapi_MaterialInfo;              };
+  template<>           struct Root< remixapi_MaterialInfoTerrainLayersEXT  >{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoTextureTransformEXT>{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoSpriteSheetEXT>{ using Type = remixapi_MaterialInfo;              };
   template<>           struct Root< remixapi_MaterialInfoOpaqueDetailLayersEXT>{ using Type = remixapi_MaterialInfo;            };

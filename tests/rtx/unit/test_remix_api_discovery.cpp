@@ -228,6 +228,9 @@ namespace {
             bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT, vnextClient) == 1,
             "the bridge forwards albedo tints, geometry refreshes, mesh asset keys and GPU instancing");
     }
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT, true) == 1 &&
+          bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT, false) == 0,
+          "the bridge forwards terrain layers to current clients only");
     // Clients before 1.5 keep the forwarding they had.
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, false) == 0,
           "the bridge does not forward CreateMeshFromBuffers for old clients");

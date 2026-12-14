@@ -402,6 +402,17 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
           serializeAndSend<serialize::MaterialInfoOpaqueAlbedoTint>(c, *pAlbedoTint);
           break;
         }
+        case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT:
+        {
+          if (!chainedStructForwarded(REMIXAPI_FUNCTION_CREATE_MATERIAL, pNext)) {
+            g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_MATERIAL, getSType(pNext), true);
+            break;
+          }
+          auto* pTerrainLayers = static_cast<const remixapi_MaterialInfoTerrainLayersEXT* const>(infoItr);
+          send(c, Bool::True);
+          serializeAndSend<serialize::MaterialInfoTerrainLayers>(c, *pTerrainLayers);
+          break;
+        }
         default:
         {
           // Flat structs (remixapi_MaterialInfoMappingEXT among them) cross as their bytes for clients of 1.6 or later.

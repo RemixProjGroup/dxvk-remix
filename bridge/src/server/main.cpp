@@ -3397,6 +3397,7 @@ void ProcessDeviceCommandQueue() {
           serialize::MaterialInfoPortal portal;
           serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
           serialize::MaterialInfoOpaqueAlbedoTint albedoTint;
+          serialize::MaterialInfoTerrainLayers terrainLayers;
         } exts;
         memset(&exts, 0, sizeof(MaterialExtensions));
         // Flat structs (remixapi_MaterialInfoMappingEXT among them), rebuilt with this process's header.
@@ -3460,6 +3461,14 @@ void ProcessDeviceCommandQueue() {
               deserializeFromQueue(exts.albedoTint);
               pInfoProto->pNext = &(exts.albedoTint);
               pInfoProto = &getInfoProto(exts.albedoTint);
+              break;
+            }
+            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT:
+            {
+              assert(!exts.terrainLayers.pNext);
+              deserializeFromQueue(exts.terrainLayers);
+              pInfoProto->pNext = &(exts.terrainLayers);
+              pInfoProto = &getInfoProto(exts.terrainLayers);
               break;
             }
             default:

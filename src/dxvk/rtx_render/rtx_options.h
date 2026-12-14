@@ -523,6 +523,10 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", float, displacementInFactor, 1.0f, "Scale factor for inwards displacement");
       RTX_OPTION("rtx.displacement", float, displacementOutFactor, 1.0f, "Scale factor for outwards displacement");
       RTX_OPTION("rtx.displacement", uint, maxIterations, 64, "The max number of times the POM raymarch will iterate.");
+      RTX_OPTION("rtx.displacement", uint, terrainMaxLayers, 0,
+                 "The most texture layers a terrain material (remixapi_MaterialInfoTerrainLayersEXT) blends per hit, "
+                 "for its colour, normal and parallax height. 0 blends all of them. Fewer layers cost less, and the "
+                 "layers left out drop from the blend.");
       RTX_OPTION("rtx.displacement", uint, coneSteps, 16,
                  "SCCR: the maximum number of cone steps per march. After that, and where a texel has no cone yet, the "
                  "march continues in linear steps like RaymarchPOM. Higher values resolve deep relief better at a "
