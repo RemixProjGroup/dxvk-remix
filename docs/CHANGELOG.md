@@ -75,6 +75,12 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Auto exposure: steady when the first-person weapon fills the view
+The Halo meter now ignores first-person surfaces even without view model copies, holds the exposure for a moment when the weapon's share of the frame spikes (aiming, recoil, reloading, looking down) instead of jumping, and meters before the lens overlay so a scope's own darkening does not count. Walking into a dark building with a weapon out still adapts. From New Vegas RTX.
+- Options: added `rtx.autoExposure.halo.excludeViewModelHoldThreshold` and `rtx.autoExposure.halo.excludeViewModelSpikeMargin`, both default 1 (never hold). New Vegas RTX sets 0.85 and 0.15. Preset-independent: a behaviour setting, not a quality trade.
+- Auto exposure now runs once per frame, right after upscaling, instead of inside DLSS-NR or the tone mapper. The first-person mark is bit 8 of the surface's first flags word and bit 4 of the primary surface flags.
+- Commits: the commit that adds this entry.
+
 ### Legacy specular level and Fresnel for API materials
 With `rtx.legacyMaterial.applyToApiMaterials`, materials a host creates through the Remix API (and replacement materials) use `rtx.legacyMaterial.specularLevel` and `rtx.legacyMaterial.fresnelGrazing` too, so a game that sends some draws through D3D9 and converts others to API materials gets one look for both. From New Vegas RTX. Off by default, so other games are unchanged.
 - Options: added `rtx.legacyMaterial.applyToApiMaterials` (default off). Preset-independent: a look setting, not a quality trade.
