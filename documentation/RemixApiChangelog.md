@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
+- 2026-12-13: the 32-bit bridge forwards `SetupCamera` and
+  `SetCameraMediumMaterial`. Both slots were null there. `SetupCamera` carries
+  `remixapi_CameraInfoParameterizedEXT` and `remixapi_CameraInfoFrameEventsEXT`;
+  other chained structs are skipped and reported by `TakeIgnoredStructs`. No
+  interface change.
 - 2026-12-11: `__sky.sealed` game value. `"1"` while `__sky.interior` is `"1"`
   tells NUMOS that the plugin verified the space has no openings to the
   outside, and the v3 haze then gets no sun or sky light. Optional. No interface

@@ -205,8 +205,12 @@ namespace {
               bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, sType),
             "the bridge forwards the same light structs on UpdateLightDefinition as on CreateLight");
     }
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO) == 0,
-          "the bridge does not forward SetupCamera");
+    for (const bool vnextClient : { false, true }) {
+      check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT, vnextClient) == 1,
+            "the bridge forwards SetupCamera with its parameters and frame events");
+    }
     // Clients before 1.5 keep the forwarding they had.
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, false) == 0,
           "the bridge does not forward CreateMeshFromBuffers for old clients");

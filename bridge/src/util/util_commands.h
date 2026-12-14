@@ -66,6 +66,10 @@ namespace Commands {
     // Light updates. Both are asynchronous.
     RemixApi_UpdateLightDefinition,
     RemixApi_AutoInstancePersistentLights,
+    // SetupCamera (async; type, view, projection, ParameterizedEXT, FrameEventsEXT: a fixed layout).
+    RemixApi_SetupCamera,
+    // SetCameraMediumMaterial (async; the material handle's uid, 0 clears the medium).
+    RemixApi_SetCameraMediumMaterial,
     // The v-next calls, sent only for clients that initialized with version 1.5 or later
     // (docs/api-vnext-design.md, section 6.6). All are asynchronous, except an ImportD3D9TextureVNext that asks for
     // the runtime's hash, which waits for the server's answer.
@@ -532,6 +536,8 @@ namespace Commands {
     case RemixApi_SaveColorGradePreset: return "RemixApi_SaveColorGradePreset";
     case RemixApi_UpdateLightDefinition: return "RemixApi_UpdateLightDefinition";
     case RemixApi_AutoInstancePersistentLights: return "RemixApi_AutoInstancePersistentLights";
+    case RemixApi_SetupCamera: return "RemixApi_SetupCamera";
+    case RemixApi_SetCameraMediumMaterial: return "RemixApi_SetCameraMediumMaterial";
     case RemixApi_CreateBufferFromData: return "RemixApi_CreateBufferFromData";
     case RemixApi_ImportD3D9Buffer: return "RemixApi_ImportD3D9Buffer";
     case RemixApi_ReleaseBuffer: return "RemixApi_ReleaseBuffer";
