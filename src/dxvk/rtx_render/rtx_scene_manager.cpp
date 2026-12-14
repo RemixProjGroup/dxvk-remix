@@ -4548,8 +4548,10 @@ namespace dxvk {
     if (steady && verifySteady && replacementInstance != entry.steadyRI) {
       steadyMismatch("found a different replacement instance");
     }
+    // A prim of a USD replacement takes the full replay, which rebuilds it when the replacement has gone.
     if (replacementInstance == nullptr ||
         replacementInstance->prims.size() != 1 ||
+        replacementInstance->activeReplacements != nullptr ||
         !replacementInstance->dirtyFlags.isClear()) {
       return reject();
     }
@@ -5234,6 +5236,14 @@ namespace dxvk {
     // A frontend-resolved description has no mesh replacement here: the frontend resolved it, and its `mesh` only keys
     // geometry sharing.
     auto pReplacements = state.frontendResolved ? nullptr : fork_hooks::externalDrawMeshReplacement(*m_pReplacer, meshHash);
+
+    // A plain draw owns one prim per submesh, and an instance without a slot is never collected.
+    // Prims of a replacement or of another submesh count therefore go first.
+    if (pReplacements == nullptr &&
+        (replacementInstance->activeReplacements != nullptr ||
+         (!replacementInstance->prims.empty() && replacementInstance->prims.size() != submeshes.size()))) {
+      replacementInstance->clear();
+    }
 
     // An external draw that has not drifted since its last full submission reuses the instances it produced
     // instead of re-deriving their draw state, as submitDrawState does for D3D9 draws.
