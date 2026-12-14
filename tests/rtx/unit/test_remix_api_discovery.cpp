@@ -211,6 +211,14 @@ namespace {
             bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT, vnextClient) == 1,
             "the bridge forwards SetupCamera with its parameters and frame events");
     }
+    for (const bool vnextClient : { false, true }) {
+      for (uint32_t s = 0; s <= 64; ++s) {
+        const auto sType = static_cast<remixapi_StructType>(s);
+        check(bridgeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, sType, vnextClient) ==
+                bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType, vnextClient),
+              "the bridge forwards the same structs on retained instances as on DrawInstance");
+      }
+    }
     // Clients before 1.5 keep the forwarding they had.
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, false) == 0,
           "the bridge does not forward CreateMeshFromBuffers for old clients");
