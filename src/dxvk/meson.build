@@ -342,6 +342,7 @@ dxvk_src = files([
   'rtx_render/rtx_intersection_test_helpers.h',
   'rtx_render/rtx_io.cpp',
   'rtx_render/rtx_io.h',
+  'rtx_render/rtx_legacy_material_protocol.h',
   'rtx_render/rtx_lens.cpp',
   'rtx_render/rtx_lens.h',
   'rtx_render/rtx_lens_types.h',

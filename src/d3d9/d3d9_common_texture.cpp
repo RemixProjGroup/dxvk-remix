@@ -741,6 +741,25 @@ namespace dxvk {
     }
   }
 
+  const Rc<DxvkImageView>& D3D9CommonTexture::GetAlphaInRedView() {
+    const Rc<DxvkImageView>& source = GetSampleView(false);
+    if (source == nullptr) {
+      return source;
+    }
+    if (m_alphaInRedView == nullptr || m_alphaInRedSource != source) {
+      // The new swizzle composes with the view's own, which maps D3D9 formats onto Vulkan ones.
+      DxvkImageViewCreateInfo info = source->info();
+      const VkComponentSwizzle alpha = info.swizzle.a;
+      info.swizzle.r = alpha == VK_COMPONENT_SWIZZLE_IDENTITY ? VK_COMPONENT_SWIZZLE_A : alpha;
+      info.swizzle.g = VK_COMPONENT_SWIZZLE_ZERO;
+      info.swizzle.b = VK_COMPONENT_SWIZZLE_ZERO;
+      info.swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
+      m_alphaInRedView = m_device->GetDXVKDevice()->createImageView(source->image(), info);
+      m_alphaInRedSource = source;
+    }
+    return m_alphaInRedView;
+  }
+
   void D3D9CommonTexture::SetupForRtxFrom(const D3D9CommonTexture* source) {
     ScopedCpuProfileZone();
 

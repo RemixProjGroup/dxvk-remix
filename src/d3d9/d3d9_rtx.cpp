@@ -24,6 +24,7 @@
 #include "../dxvk/rtx_render/rtx_types.h"
 #include "../dxvk/rtx_render/rtx_geometry_utils.h"
 #include "../dxvk/rtx_render/rtx_image_utils.h"
+#include "../dxvk/rtx_render/rtx_legacy_material_protocol.h"
 #include "../dxvk/dxvk_perf_counters.h"
 #if REMIX_D3D9_FRONTEND
 #include "../frontends/d3d9/d3d9_camera.h"
@@ -4212,6 +4213,63 @@ namespace dxvk {
     material.emissiveIntensity = Glow::intensity();
   }
 
+  void D3D9Rtx::applyLegacyMaterialProtocol() {
+    namespace protocol = legacy_material_protocol;
+    if (!LegacyMaterialProtocolReader::enable()) {
+      return;
+    }
+    const uint32_t modifier = protocol::readState(d3d9State().renderStates[protocol::kRsModifier]);
+    if (modifier == 0) {
+      return;
+    }
+
+    // The stages are read from device state, since the fixed-function binning stops at the first disabled stage.
+    const auto stageTexture = [&](uint32_t shift) -> D3D9CommonTexture* {
+      const uint32_t stage = protocol::stage(modifier, shift);
+      if (stage >= caps::TextureStageCount || d3d9State().textures[stage] == nullptr) {
+        return nullptr;
+      }
+      D3D9CommonTexture* pTexture = GetCommonTexture(d3d9State().textures[stage]);
+      return pTexture != nullptr && pTexture->GetType() == D3DRTYPE_TEXTURE ? pTexture : nullptr;
+    };
+    const auto srgb = [&](uint32_t shift) {
+      return (d3d9State().samplerStates[protocol::stage(modifier, shift)][D3DSAMP_SRGBTEXTURE] & 0x1) != 0;
+    };
+
+    // The albedo stays the colour texture of the draw: the wrapper binds the diffuse map at the first stage as well.
+    D3D9CommonTexture* pDiffuse = stageTexture(protocol::kDiffuseShift);
+    if (pDiffuse == nullptr || pDiffuse->GetSampleView(false) == nullptr || pDiffuse->GetImage()->getHash() == kEmptyHash) {
+      return;
+    }
+
+    protocol::Textures textures;
+    if (D3D9CommonTexture* pNormal = stageTexture(protocol::kNormalShift); pNormal != nullptr && pNormal->GetSampleView(false) != nullptr) {
+      const HostTextureEncoding encoding = (modifier & protocol::kNormalRgbTangentSpace)
+        ? HostTextureEncoding::NormalTangentXY
+        : HostTextureEncoding::None;
+      textures.normal = TextureRef(pNormal->GetSampleView(false), kInvalidTextureKey, 0, encoding);
+      if (protocol::d3d9FormatHasGlossAlpha(uint32_t(pNormal->Desc()->Format))) {
+        if (const Rc<DxvkImageView>& alphaInRed = pNormal->GetAlphaInRedView(); alphaInRed != nullptr) {
+          textures.normalAlphaInRed = TextureRef(alphaInRed);
+        }
+      }
+    }
+    if (D3D9CommonTexture* pGlow = stageTexture(protocol::kGlowShift); pGlow != nullptr && pGlow->GetSampleView(false) != nullptr) {
+      textures.glow = TextureRef(pGlow->GetSampleView(srgb(protocol::kGlowShift)));
+    }
+    if (D3D9CommonTexture* pHeight = stageTexture(protocol::kHeightShift); pHeight != nullptr && pHeight->GetSampleView(false) != nullptr) {
+      textures.height = TextureRef(pHeight->GetSampleView(false));
+    }
+
+    protocol::Settings settings;
+    settings.normalAlphaMode = LegacyMaterialProtocolOptions::normalAlphaMode();
+    settings.glossRoughnessMin = LegacyMaterialProtocolOptions::glossRoughnessMin();
+    settings.glowEmissiveIntensity = LegacyMaterialProtocolReader::glowEmissiveIntensity();
+    settings.heightDisplaceIn = LegacyMaterialProtocolReader::heightDisplaceIn();
+    protocol::apply(modifier, d3d9State().renderStates[protocol::kRsGloss], d3d9State().renderStates[protocol::kRsEmittance],
+                    textures, settings, m_activeDrawCallState.materialData);
+  }
+
   void D3D9Rtx::applyPbrTextures() {
     PbrStages stages = findPbrStages();
     if (stages.normal == kNoAlbedoStage && m_worldSpaceDraw.active && WorldSpaceCapture::autoDetect() &&
@@ -5233,6 +5291,14 @@ namespace dxvk {
       const CategoryFlags& textureCategories = getTextureListInfo(categoryHash)->categories;
       m_activeDrawCallState.setupCategoriesForTexture(&textureCategories);
 
+      if (LegacyMaterialProtocolReader::enable()) {
+        const uint32_t protocolCategories =
+          legacy_material_protocol::categoryBits(d3d9State().renderStates[legacy_material_protocol::kRsCategories]);
+        if (protocolCategories) {
+          m_activeDrawCallState.modifyCategoryFlags().set(CategoryFlags(protocolCategories));
+        }
+      }
+
       if (textureHash != kEmptyHash && lookupHash(RtxOptions::glowTextures(), textureHash)) {
         applyGlow();
       }
@@ -5273,6 +5339,8 @@ namespace dxvk {
         m_forceGeometryCopy |= m_activeDrawCallState.testCategoryFlags(CATEGORIES_REQUIRE_GEOMETRY_COPY);
       }
     }
+
+    applyLegacyMaterialProtocol();
 
     m_texcoordIndex = shaderMaterial ? 0 : d3d9State().textureStages[firstStage][DXVK_TSS_TEXCOORDINDEX];
 

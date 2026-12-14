@@ -354,6 +354,10 @@ namespace dxvk {
       return m_sampleView.Pick(srgb && IsSrgbCompatible());
     }
 
+    // Returns a view of the linear sample view whose red channel reads the texture's alpha, made on first use.
+    // The legacy material protocol samples a gloss map kept in a normal map's alpha through it.
+    const Rc<DxvkImageView>& GetAlphaInRedView();
+
     VkImageLayout DetermineRenderTargetLayout() const {
       return m_image != nullptr &&
              m_image->info().tiling == VK_IMAGE_TILING_OPTIMAL &&
@@ -509,6 +513,9 @@ namespace dxvk {
     bool                          m_hazardous = false;
 
     D3D9ColorView                 m_sampleView;
+
+    Rc<DxvkImageView>             m_alphaInRedSource;
+    Rc<DxvkImageView>             m_alphaInRedView;
 
     D3D9SubresourceBitset         m_locked = { };
 

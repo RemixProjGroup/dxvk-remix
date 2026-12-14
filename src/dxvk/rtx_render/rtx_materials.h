@@ -2830,6 +2830,12 @@ struct LegacyMaterialData {
   // An optional self-illumination map, whose color times emissiveIntensity is the surface's emitted radiance.
   TextureRef emissiveTexture;
   float emissiveIntensity = 0.f;
+  // Values a frontend read from the game for this draw (the legacy material protocol). A negative constant keeps the
+  // rtx.legacyMaterial default. A height texture is used with displaceIn as its depth (displaceOut 0).
+  float roughnessConstant = -1.f;
+  float metallicConstant = -1.f;
+  TextureRef heightTexture;
+  float displaceIn = 0.f;
 
   Vector3 shaderEmissionColor = Vector3(1.f);
   bool hasShaderEmission = false;

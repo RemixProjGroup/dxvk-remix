@@ -692,6 +692,8 @@ namespace dxvk {
     void applyPbrTextures();
     // Gives a draw whose color texture is in rtx.glowTextures that texture's bright texels as its emissive map.
     void applyGlow();
+    // rtx.fnvProtocol.enable: the material hints of render states 149, 169 and 177 (rtx_legacy_material_protocol.h).
+    void applyLegacyMaterialProtocol();
     struct GlowTexture {
       Rc<DxvkImageView> view;
       RtxImageUtils::GlowShape shape;

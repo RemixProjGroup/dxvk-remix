@@ -65,6 +65,7 @@
 #include "rtx_render/rtx_neural_radiance_cache.h"
 #include "rtx_render/rtx_nsight_capture.h"
 #include "rtx_render/rtx_ray_reconstruction.h"
+#include "rtx_render/rtx_legacy_material_protocol.h"
 #include "rtx_render/rtx_lens.h"
 #include "rtx_render/rtx_xess.h"
 #include "rtx_render/rtx_rtxdi_rayquery.h"
@@ -948,6 +949,23 @@ namespace dxvk {
         RemixGui::Checkbox("Apply to API and Replacement Materials", &LegacyMaterialDefaults::applyToApiMaterialsObject());
         // NV-DXVK end
 
+        ImGui::Unindent();
+      }
+
+      if (RemixGui::CollapsingHeader("Material Hints From the Game", collapsingHeaderClosedFlags)) {
+        ImGui::Indent();
+        RemixGui::Checkbox("Read Texture Roles From D3D9 Render States", &LegacyMaterialProtocolReader::enableObject());
+        ImGui::BeginDisabled(!LegacyMaterialProtocolReader::enable());
+        RemixGui::DragFloat("Glow Map Brightness", &LegacyMaterialProtocolReader::glowEmissiveIntensityObject(), 0.01f, 0.f, 100.f, "%.2f");
+        RemixGui::DragFloat("Height Map Parallax Depth", &LegacyMaterialProtocolReader::heightDisplaceInObject(), 0.001f, 0.f, 1.f, "%.3f");
+        ImGui::EndDisabled();
+        RemixGui::Combo("Normal Map Alpha", &LegacyMaterialProtocolOptions::normalAlphaModeObject(), "Specular Mask (Ignored)\0Gloss\0");
+        if (LegacyMaterialProtocolOptions::normalAlphaMode() == 1) {
+          ImGui::Indent();
+          RemixGui::SliderFloat("Roughness at Full Gloss", &LegacyMaterialProtocolOptions::glossRoughnessMinObject(), 0.0f, 1.0f, "%.2f");
+          RemixGui::SliderFloat("Roughness at No Gloss (Terrain Layers)", &LegacyMaterialProtocolOptions::glossRoughnessMaxObject(), 0.0f, 1.0f, "%.2f");
+          ImGui::Unindent();
+        }
         ImGui::Unindent();
       }
 
@@ -5499,13 +5517,6 @@ namespace dxvk {
         ImGui::Indent();
         RemixGui::SliderFloat("Specular Occlusion Strength", &SpecularOcclusionOptions::strengthObject(), 0.0f, 1.0f, "%.2f");
         RemixGui::Combo("Specular Occlusion Estimator", &SpecularOcclusionOptions::estimatorObject(), "Cone-Cone\0Lagarde\0");
-        ImGui::Unindent();
-      }
-      RemixGui::Combo("Terrain Layer Normal Map Alpha", &LegacyMaterialProtocolOptions::normalAlphaModeObject(), "Specular Mask (Ignored)\0Gloss\0");
-      if (LegacyMaterialProtocolOptions::normalAlphaMode() == 1) {
-        ImGui::Indent();
-        RemixGui::SliderFloat("Roughness at Full Gloss", &LegacyMaterialProtocolOptions::glossRoughnessMinObject(), 0.0f, 1.0f, "%.2f");
-        RemixGui::SliderFloat("Roughness at No Gloss", &LegacyMaterialProtocolOptions::glossRoughnessMaxObject(), 0.0f, 1.0f, "%.2f");
         ImGui::Unindent();
       }
       energyConservingBsdfModeCombo.getKey(&EnergyConservingBsdfOptions::modeObject());
