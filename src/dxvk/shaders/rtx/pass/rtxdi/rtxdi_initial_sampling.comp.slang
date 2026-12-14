@@ -53,6 +53,7 @@
 #include "rtx/algorithm/resolve.slangh"
 #include "rtx/algorithm/rtxdi/rtxdi.slangh"
 #include "rtx/pass/rtxdi/rtxdi_best_light.slangh"
+#include "rtx/pass/rtxdi/rtxdi_distant_lights.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
 
 // The pass can be launched over the active-pixel list, which counts groups of the consumer group size.
@@ -93,16 +94,22 @@ void main(int2 threadIndex : SV_DispatchThreadID)
   RTXDI_Reservoir state = RTXDI_EmptyReservoir();
   if (cb.lightCount != 0)
   {
-    RTXDI_SampleRandomLights(state, rng, surface, previousBestLightIndex, previousBestLightPortalIdx,
+    bool selectionTraced = sampleRandomLights(state, rng, surface, previousBestLightIndex, previousBestLightPortalIdx,
       cb.enableRtxdiInitialVisibility && !RTXDI_DEFER_INITIAL_VISIBILITY);
 
+    // A distant best light gets the same shadow ray as the distant candidates, see rtxdi_distant_lights.slangh.
+    const bool traceBestLight = (cb.enableRtxdiInitialVisibility && !RTXDI_DEFER_INITIAL_VISIBILITY) ||
+      (cb.enableRtxdiDistantLightVisibility && isDistantLight(previousBestLightIndex) && RTXDI_IsValidReservoir(state));
     RTXDI_Reservoir bestLightReservoir = RTXDI_SampleSingleLight(rng, surface, previousBestLightIndex, previousBestLightPortalIdx,
-      cb.enableRtxdiInitialVisibility && !RTXDI_DEFER_INITIAL_VISIBILITY);
+      traceBestLight);
     float random = RAB_GetNextRandom(rng);
-    RTXDI_CombineReservoirs(state, bestLightReservoir, random, bestLightReservoir.targetPdf);
+    if (RTXDI_CombineReservoirs(state, bestLightReservoir, random, bestLightReservoir.targetPdf))
+    {
+      selectionTraced = traceBestLight;
+    }
 
 #if RTXDI_DEFER_INITIAL_VISIBILITY
-    if (cb.enableRtxdiInitialVisibility)
+    if (cb.enableRtxdiInitialVisibility && !selectionTraced)
     {
       RTXDI_UpdateSelectedReservoirVisibility(state, surface);
     }

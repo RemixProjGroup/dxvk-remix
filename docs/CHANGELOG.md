@@ -43,6 +43,11 @@ Performance mode's reduced direct light no longer turns off RTXDI's initial visi
 A presenter that recreates its own swap chain (a resize, a lost swap chain, or the DLSS frame generation presenter matching its image count to the frame multiplier) now passes the current swap chain as `oldSwapchain` instead of destroying it first. On a tester's RTX 5070 Ti, a window whose swap chain had been destroyed after showing frames stayed in use for the rest of the session: every later create failed with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` and the game showed no picture. The presenter switch from the 2026-12-10 fix already retired the old swap chain this way, and that create succeeded on the same machine.
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
+### RTXDI: shadow ray for the distant light candidate
+RTXDI's initial candidates rank lights without visibility, so a sun that is blocked everywhere, as in an interior that keeps the outdoor sun, wins against the lamps in many pixels, the shadow ray then leaves those pixels dark, and the lost lamp sample also leaves the temporal history. With the new option the distant lights are sampled apart from the local lights in initial sampling, and a blocked distant candidate (or best light) is dropped before it can replace a local one. In a lamp-lit interior with the sun present (sun chosen for 38% of the primary samples, all of them blocked), lamp light was sparse specks; with the option RTXDI matches the light BVH there.
+- Options: added `rtx.di.distantLightVisibility` (default off), under the RTXDI settings as Distant Light Visibility. Preset-independent: it fixes a sampling failure rather than trading quality for speed, and costs at most one shadow ray per pixel only where a distant and a local light both reach the pixel.
+- Measured: that interior on the Medium preset (performance mode), RTXDI with the option off / on / light BVH: final image mean luma 24.5 / 27.4 / 27.9, frame-to-frame p99 change 1.7 / 1.0 / 1.0, pixels lit in the noisy direct diffuse view 10% / 26% / 28%.
+- Commits: the commit that adds this entry.
 
 ## 2026-12-13
 

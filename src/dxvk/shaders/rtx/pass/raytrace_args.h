@@ -652,6 +652,10 @@ struct RaytraceArgs {
   // rtx.displacement.terrainMaxLayers: the most terrain layers a hit blends. 0 = all.
   uint terrainMaxLayers;
 
+  // rtx.di.distantLightVisibility: 1 = RTXDI initial sampling traces the distant light candidate before it competes with
+  // the local lights (rtxdi_distant_lights.slangh).
+  uint enableRtxdiDistantLightVisibility;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

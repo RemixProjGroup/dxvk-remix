@@ -57,7 +57,8 @@ Each of these bounds the preset's option it applies to, so it never costs more t
 - `rtx.ptPerformance.reducedDirectLight` (default on) samples RTXDI with at most 2 initial light samples, at most 1
   spatial reuse sample (2 in disocclusions) and basic bias correction. The initial visibility ray stays on, so a
   light hidden from the surface does not win the pick. Light BVH sampling ignores it and uses `lightCandidates` and
-  `localShadowCullRatio` instead.
+  `localShadowCullRatio` instead. The shadow ray of `rtx.di.distantLightVisibility` for the distant light candidate
+  stays in performance mode.
 - `rtx.ptPerformance.reducedVolumetrics` (default off) coarsens the froxel grid (at least 16 render pixels per froxel,
   at most 32 depth slices, 64 in the ReSTIR grid) and lowers the ReSTIR samples (at most 8 initial, 4 spatial).
 - `rtx.ptPerformance.combinedDenoiser` (default on) denoises direct and indirect light with one NRD instance, as with

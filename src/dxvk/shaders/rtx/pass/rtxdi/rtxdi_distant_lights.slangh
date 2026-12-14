@@ -1,0 +1,146 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// rtx.di.distantLightVisibility: RTXDI initial sampling with a shadow ray for the distant light candidate.
+// The candidate's target ignores visibility, so a sun that is blocked everywhere, as indoors, wins against the local lights
+// in many pixels. The shadow ray in direct lighting then leaves those pixels without light, and the lost local sample
+// also leaves the temporal history. With the option, the distant lights are sampled apart from the local lights,
+// and a blocked distant candidate is dropped before it can replace a local one.
+
+bool isDistantLight(uint16_t lightIdx)
+{
+  const LightRangeInfo range = cb.lightRanges[lightTypeDistant];
+  return lightIdx != RTXDI_INVALID_LIGHT_INDEX && uint(lightIdx) >= range.offset && uint(lightIdx) < range.offset + range.count;
+}
+
+// Draws the random numbers of sampleDistantLights.
+void skipDistantLightsRng(inout RAB_RandomSamplerState rng)
+{
+  const LightRangeInfo range = cb.lightRanges[lightTypeDistant];
+  if (range.count == 0)
+  {
+    return;
+  }
+
+  RAB_SkipRandoms(rng, 2 + range.rtxdiSampleCount * 3);
+}
+
+// Streams the distant light candidates into their own reservoir and combines it into state.
+// When state already holds a local light, the chosen distant candidate is traced first and dropped if it is blocked.
+// Returns true when state ends up with a distant light that passed this shadow ray.
+bool sampleDistantLights(
+  inout RTXDI_Reservoir state,
+  inout RAB_RandomSamplerState rng,
+  RAB_Surface surface,
+  uint16_t excludeLightIdx,
+  uint8_t excludePortalIdx)
+{
+  const LightRangeInfo range = cb.lightRanges[lightTypeDistant];
+  if (range.count == 0)
+  {
+    return false;
+  }
+
+  RTXDI_Reservoir distant = RTXDI_EmptyReservoir();
+  RAB_LightSample distantSample = RAB_EmptyLightSample();
+  const float invSourcePdf = float(range.count);
+  const uint firstLight = min(uint(RAB_GetNextRandom(rng) * range.count), range.count - 1);
+
+  for (uint i = 0; i < range.rtxdiSampleCount; ++i)
+  {
+    const uint lightIdx = range.offset + (firstLight + i) % range.count;
+    const float2 uv = float2(RAB_GetNextRandom(rng), RAB_GetNextRandom(rng));
+    const float risRnd = RAB_GetNextRandom(rng);
+
+    // The best light is sampled on its own, so here it counts as an empty candidate.
+    if (lightIdx == excludeLightIdx && excludePortalIdx == RTXDI_INVALID_PORTAL_INDEX)
+    {
+      distant.M += uint16_t(1);
+      continue;
+    }
+
+    const RAB_LightSample candidate = RAB_GetLightSampleWithTypeHint(lightIdx, uv, lightTypeDistant, surface);
+    const float targetPdf = RAB_GetLightSampleTargetPdfForSurface(candidate, surface);
+    if (RTXDI_StreamSample(distant, lightIdx, RTXDI_INVALID_PORTAL_INDEX, uv, risRnd, targetPdf, invSourcePdf))
+    {
+      distantSample = candidate;
+    }
+  }
+
+  RTXDI_FinalizeResampling(distant, 1.0, distant.M);
+  distant.M = 1;
+
+  // Without a local light in state the distant light wins anyway, and the later shadow rays handle it.
+  const bool traced = RTXDI_IsValidReservoir(distant) && RTXDI_IsValidReservoir(state);
+  if (traced)
+  {
+    RTXDI_UpdateReservoirVisibility(distant, distantSample, surface);
+  }
+
+  const bool selected = RTXDI_CombineReservoirs(state, distant, RAB_GetNextRandom(rng), distant.targetPdf);
+  return selected && traced;
+}
+
+// Samples the initial light candidates like RTXDI_SampleRandomLights.
+// With rtx.di.distantLightVisibility, RTXDI samples the local lights and sampleDistantLights the distant ones.
+// Returns true when state ends up with a light that a shadow ray already found visible.
+bool sampleRandomLights(
+  inout RTXDI_Reservoir state,
+  inout RAB_RandomSamplerState rng,
+  RAB_Surface surface,
+  uint16_t excludeLightIdx,
+  uint8_t excludePortalIdx,
+  bool testVisibility)
+{
+  if (!cb.enableRtxdiDistantLightVisibility)
+  {
+    RTXDI_SampleRandomLights(state, rng, surface, excludeLightIdx, excludePortalIdx, testVisibility);
+    return testVisibility && RTXDI_IsValidReservoir(state);
+  }
+
+  g_rtxdiSkipDistantLights = true;
+  RTXDI_SampleRandomLights(state, rng, surface, excludeLightIdx, excludePortalIdx, false);
+  g_rtxdiSkipDistantLights = false;
+
+  const bool distantTraced = sampleDistantLights(state, rng, surface, excludeLightIdx, excludePortalIdx);
+  if (testVisibility && !distantTraced)
+  {
+    RTXDI_UpdateSelectedReservoirVisibility(state, surface);
+  }
+  return (testVisibility || distantTraced) && RTXDI_IsValidReservoir(state);
+}
+
+// Draws the random numbers of sampleRandomLights.
+void skipRandomLightsRng(inout RAB_RandomSamplerState rng)
+{
+  if (!cb.enableRtxdiDistantLightVisibility)
+  {
+    RTXDI_SkipRandomLightsRng(rng);
+    return;
+  }
+
+  g_rtxdiSkipDistantLights = true;
+  RTXDI_SkipRandomLightsRng(rng);
+  g_rtxdiSkipDistantLights = false;
+  skipDistantLightsRng(rng);
+}
