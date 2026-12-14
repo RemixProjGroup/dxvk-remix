@@ -81,6 +81,8 @@ namespace Commands {
     RemixApi_SetHostSettingValue,
     RemixApi_ClearHostSettings,
     RemixApi_PollHostSettings,
+    // GetVramStats (waits: the result, then the stats as one item).
+    RemixApi_GetVramStats,
     // The v-next calls, sent only for clients that initialized with version 1.5 or later
     // (docs/api-vnext-design.md, section 6.6). All are asynchronous, except an ImportD3D9TextureVNext that asks for
     // the runtime's hash, which waits for the server's answer.
@@ -558,6 +560,7 @@ namespace Commands {
     case RemixApi_SetHostSettingValue: return "RemixApi_SetHostSettingValue";
     case RemixApi_ClearHostSettings: return "RemixApi_ClearHostSettings";
     case RemixApi_PollHostSettings: return "RemixApi_PollHostSettings";
+    case RemixApi_GetVramStats: return "RemixApi_GetVramStats";
     case RemixApi_CreateBufferFromData: return "RemixApi_CreateBufferFromData";
     case RemixApi_ImportD3D9Buffer: return "RemixApi_ImportD3D9Buffer";
     case RemixApi_ReleaseBuffer: return "RemixApi_ReleaseBuffer";

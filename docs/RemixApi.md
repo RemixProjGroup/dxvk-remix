@@ -1329,6 +1329,9 @@ remixapi_ErrorCode ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint
 remixapi_ErrorCode ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding, uint32_t flags,
                                           uint64_t* out_hash, remixapi_TextureHandle* out_handle);
 #define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE     0x2u  // 1.13
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB         0x4u  // 1.13
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA 0x8u  // 1.13
 ```
 
 Phase 4 of the v-next API ([api-vnext-design.md](api-vnext-design.md),
@@ -1379,12 +1382,28 @@ hash in hexadecimal), and `DestroyTexture` frees it.
   copies the image on the GPU in the device's command stream order, so later
   writes by the host do not change the texture. The copy follows the mip cap
   and the memory-pressure rules of a D3D11 import.
+- `REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE` promises that the host will not write
+  the texture again. The runtime then samples the host's own image, so the
+  texture takes VRAM once. Render targets and `DYNAMIC` or `AUTOGENMIPMAP`
+  textures are still copied, and so is every import while
+  `rtx.hostImport.shareImmutableTextures` is off.
+- `REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB` reads the texels as sRGB, and
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA` reads alpha as 1.
 - A texture with no image data yet (no upload, so no hash) returns
   `GENERAL_FAILURE`. Only 2D textures are accepted.
 
 **Through the bridge** only the object's id crosses to the server, which
 resolves it to its own D3D9 object, so no bytes are copied. See "v-next
 through the bridge" below.
+
+---
+
+## Meshes through the bridge
+
+`CreateMeshBatched` is the same call as `CreateMesh` through the bridge, since
+neither waits for the server. A create of a hash that is still live returns the
+handle that the hash already has. Skinning arrays shorter than
+`bonesPerVertex * vertices_count` return `INVALID_ARGUMENTS`.
 
 ---
 
@@ -2123,6 +2142,9 @@ allocation from `VK_EXT_memory_budget`. Includes
 `forkTextureCacheCount`, the size of the fork-side
 `RtxTextureManager`'s sparse cache — useful for diagnosing whether
 texture cache growth is in plugin uploads or fork-side streaming.
+
+Through the bridge the call waits for the server, and the numbers are those of
+the server's process. Do not call it every frame.
 
 ### `RequestVramCompaction`
 

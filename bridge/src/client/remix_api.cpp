@@ -478,14 +478,54 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyTexture(remixapi_TextureHandle 
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// The runtime's mesh handle is the mesh's hash, so a create of a live hash gets the id that the hash already has.
+// Both maps name the live meshes of CreateMesh. g_meshIdMutex is held across the sends, so the server sees creates and
+// destroys in the order of the maps' changes.
+static std::mutex g_meshIdMutex;
+static std::unordered_map<uint64_t, uint32_t> g_meshIdByHash;
+static std::unordered_map<uint32_t, uint64_t> g_meshHashById;
+
+// The server reads bonesPerVertex * vertices_count elements of both blend arrays.
+static bool validateSkinning(const remixapi_MeshInfo& info) {
+  for (uint32_t i = 0; i < info.surfaces_count; ++i) {
+    const remixapi_MeshInfoSurfaceTriangles& surface = info.surfaces_values[i];
+    if (!surface.skinning_hasvalue) {
+      continue;
+    }
+    const remixapi_MeshInfoSkinning& skinning = surface.skinning_value;
+    const uint64_t needed = uint64_t(skinning.bonesPerVertex) * surface.vertices_count;
+    if (skinning.blendWeights_count < needed || skinning.blendIndices_count < needed ||
+        (needed != 0 && (!skinning.blendWeights_values || !skinning.blendIndices_values))) {
+      Logger::err(format_string("[remixapi_CreateMesh] Surface %u has %u blend weights and %u blend indices, and needs "
+                                "%llu of each.", i, skinning.blendWeights_count, skinning.blendIndices_count, needed));
+      return false;
+    }
+  }
+  return true;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
   const remixapi_MeshInfo* info,
   remixapi_MeshHandle*     out_handle) {
 
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_CreateMesh);
-  assert(info->sType == REMIXAPI_STRUCT_TYPE_MESH_INFO);
+  if (!info || !out_handle || info->sType != REMIXAPI_STRUCT_TYPE_MESH_INFO || !validateSkinning(*info)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
 
-  MeshHandle newHandle;
+  const std::lock_guard<std::mutex> lock(g_meshIdMutex);
+  uint32_t id = 0;
+  if (const auto live = g_meshIdByHash.find(info->hash); live != g_meshIdByHash.end()) {
+    id = live->second;
+  } else {
+    const MeshHandle fresh;
+    id = fresh.uid;
+    if (info->hash != 0) {
+      g_meshIdByHash[info->hash] = id;
+      g_meshHashById[id] = info->hash;
+    }
+  }
+  const MeshHandle newHandle(reinterpret_cast<remixapi_MeshHandle>(static_cast<uintptr_t>(id)));
   {
     ClientMessage c(Commands::RemixApi_CreateMesh);
     
@@ -517,11 +557,24 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// CreateMesh already returns before the server has made the mesh, so a batched create is the same call here.
+remixapi_ErrorCode REMIXAPI_CALL bridge_CreateMeshBatched(
+  const remixapi_MeshInfo* info,
+  remixapi_MeshHandle*     out_handle) {
+  static_assert(std::is_same_v<decltype(&bridge_CreateMeshBatched), PFN_remixapi_CreateMeshBatched>);
+  return remixapi_CreateMesh(info, out_handle);
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyMesh(remixapi_MeshHandle handle) {
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_DestroyMesh);
   MeshHandle meshHandle(handle);
   if(!meshHandle.isValid()) {
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const std::lock_guard<std::mutex> lock(g_meshIdMutex);
+  if (const auto live = g_meshHashById.find(meshHandle.uid); live != g_meshHashById.end()) {
+    g_meshIdByHash.erase(live->second);
+    g_meshHashById.erase(live);
   }
   {
     ClientMessage c(Commands::RemixApi_DestroyMesh);
@@ -1206,7 +1259,9 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_ImportD3D9TextureVNext(
   uint64_t*               out_hash,
   remixapi_TextureHandle* out_handle) {
   static_assert(std::is_same_v<decltype(&bridge_ImportD3D9TextureVNext), PFN_remixapi_ImportD3D9TextureVNext>);
-  if (!d3d9Texture || !out_handle || (flags & ~REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH) != 0 ||
+  constexpr uint32_t kKnownFlags = REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH | REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE |
+                                   REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB | REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA;
+  if (!d3d9Texture || !out_handle || (flags & ~kKnownFlags) != 0 ||
       encoding > REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_GREEN) {
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
@@ -1260,6 +1315,30 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_ImportD3D9TextureVNext(
     *out_hash = (uint64_t(hashHi) << 32) | uint64_t(hashLo);
   }
   return result;
+}
+
+remixapi_ErrorCode REMIXAPI_CALL bridge_GetVramStats(remixapi_VramStats* out_stats) {
+  static_assert(std::is_same_v<decltype(&bridge_GetVramStats), PFN_remixapi_GetVramStats>);
+  if (!out_stats) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  *out_stats = {};
+  DeviceBridge::ResponseTransaction responseTransaction;
+  UID currentUID = 0;
+  {
+    ClientMessage c(Commands::RemixApi_GetVramStats);
+    currentUID = c.get_uid();
+  }
+  WAIT_FOR_SERVER_RESPONSE("remixapi_GetVramStats", REMIXAPI_ERROR_CODE_GENERAL_FAILURE, currentUID);
+  const auto result = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+  void* pStats = nullptr;
+  const uint32_t statsSize = DeviceBridge::get_data(&pStats);
+  const bool valid = pStats != nullptr && statsSize == sizeof(*out_stats);
+  if (valid) {
+    memcpy(out_stats, pStats, sizeof(*out_stats));
+  }
+  DeviceBridge::pop_front();
+  return valid ? result : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
 }
 
 remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_CreateD3D9(
@@ -1322,7 +1401,9 @@ extern "C" {
       interf.CreateTexture = remixapi_CreateTexture;
       interf.DestroyTexture = remixapi_DestroyTexture;
       interf.CreateMesh = remixapi_CreateMesh;
+      interf.CreateMeshBatched = bridge_CreateMeshBatched;
       interf.DestroyMesh = remixapi_DestroyMesh;
+      interf.GetVramStats = bridge_GetVramStats;
       interf.SetupCamera = remixapi_SetupCamera;
       interf.SetCameraMediumMaterial = remixapi_SetCameraMediumMaterial;
       interf.DrawInstance = remixapi_DrawInstance;

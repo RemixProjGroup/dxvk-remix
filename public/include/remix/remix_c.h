@@ -2411,6 +2411,15 @@ extern "C" {
   // The texture's hash is the one the D3D9 path gives the image, so replacements, captures and rtx.conf texture lists
   // made for the game's own draws name it. hash must be 0.
   #define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u
+  // The host will not write the texture again, so the runtime samples the host's own image and makes no second copy in
+  // VRAM. The host may release the texture, and the image lives until DestroyTexture. A later write by the host would
+  // show in Remix. An image that the runtime cannot sample in place (a render target, a DYNAMIC or AUTOGENMIPMAP
+  // texture) is copied as without the flag. Added in 1.13.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE     0x2u
+  // The texels are read as sRGB. A format without an sRGB variant returns INVALID_ARGUMENTS. Added in 1.13.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB         0x4u
+  // Alpha reads as 1, for example for a DXT1 texture whose alpha is not meant. Added in 1.13.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA 0x8u
 
   // Makes a texture from an IDirect3DTexture9 of the registered D3D9 device under hash, or under the runtime's hash of
   // the image with REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH. Materials name it as they name a CreateTexture texture

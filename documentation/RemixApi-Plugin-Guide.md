@@ -133,17 +133,18 @@ client forwards:
 
 | Table slot | Through the bridge |
 | :-- | :-- |
-| `CreateMaterial`, `DestroyMaterial`, `CreateTexture`, `DestroyTexture`, `CreateMesh`, `DestroyMesh`, `DrawInstance`, `CreateLight`, `DestroyLight`, `DrawLightInstance`, `UpdateLightDefinition`, `AutoInstancePersistentLights`, `SetConfigVariable` | Forwarded. The client checks a few arguments and returns without waiting for the server, so a failure on the server shows only in the server's log. `UpdateLightDefinition` forwards every light shape, as `CreateLight` does. |
-| `SetGameValue`, `GetGameValue` | Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as `GENERAL_FAILURE`. |
+| `CreateMaterial`, `DestroyMaterial`, `CreateTexture`, `DestroyTexture`, `CreateMesh`, `CreateMeshBatched`, `DestroyMesh`, `SetupCamera`, `SetCameraMediumMaterial`, `DrawInstance`, `CreateLight`, `DestroyLight`, `DrawLightInstance`, `UpdateLightDefinition`, `AutoInstancePersistentLights`, `SetConfigVariable` | Forwarded. The client checks a few arguments and returns without waiting for the server, so a failure on the server shows only in the server's log. `UpdateLightDefinition` forwards every light shape, as `CreateLight` does. |
+| `SetGameValue`, `GetGameValue`, `GetVramStats` | Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as `GENERAL_FAILURE`. |
 | `GetUIState`, `SetUIState` | Stubs that log a warning once and do nothing. |
 | `dxvk_CreateD3D9`, `dxvk_RegisterD3D9Device` | Return `GENERAL_FAILURE`: the server registers the game's device itself. The other `dxvk_` slots are null. `dxvk_GetExternalSwapchain`, `dxvk_GetVkImage` and `dxvk_GetSharedD3D11TextureHandle` could not work through the bridge, because the handles they return belong to the server's process. |
 | `QueryStructSupport`, `TakeIgnoredStructs`, `QueryFormatSupport` | Answered by the client from the tables it shares with the server. Before 1.5, `QueryFormatSupport` answers 0 for every format, since the v-next slots are null. From 1.5 it answers as the runtime does. |
 | The v-next slots of 1.2 to 1.5: `CreateBufferFromData`, `ReleaseBuffer`, `CreateMeshFromBuffers`, `CreateHostBuffer`, `BufferWritten`, `UpdateMeshFromBuffers`, `SetSceneConventions`, `DescribeInstances`, `UpdateInstances`, `DestroyInstances`, `ImportD3D9Buffer`, `ImportD3D9TextureVNext` | Forwarded when you pass version 1.5 or later, and null before (1.5). See "v-next through the bridge" below. |
-| Every other slot, `Startup`, `Shutdown`, `Present`, `SetupCamera`, `CreateMeshBatched` and `ImportD3D11Buffer` among them | Null. Check a slot before you call it. |
+| Every other slot, `Startup`, `Shutdown`, `Present` and `ImportD3D11Buffer` among them | Null. Check a slot before you call it. |
 
 The client also exports `remixapi_RegisterCallbacks` and the color grading functions (`remixapi_SetColorGradePreset`
-and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)). It exports none of the other named
-exports, such as retained instances or host settings.
+and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)), the
+[retained-instance calls](../docs/RemixApi.md#retained-instances-through-the-bridge) and the
+[host-settings calls](../docs/RemixApi.md#host-settings-through-the-bridge). It exports none of the other named exports.
 
 Chained structs: the client forwards the opaque, subsurface, translucent, portal and sky-lit particle
 (`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the object picking, blend, bone transform
