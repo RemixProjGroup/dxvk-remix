@@ -247,6 +247,12 @@ namespace dxvk {
                   "Tagged surfaces show the texture as irregular patches, each taken from another place in it, that fade into each other. The controls are in the rtx.hexTiling options.\n"
                   "Do not tag textures with a regular pattern, such as bricks, planks, tiles or text: their lines break at the patch borders. It also does not suit textures that hold several unrelated images.\n"
                   "It works on solid surfaces. Cutouts, blended surfaces, decals, water, UI, sky, hair, eyes, baked terrain and animated textures stay as they are.");
+    RTX_OPTION("rtx", fast_unordered_set, highlightHostileTextures, {},
+                  "Textures on draw calls whose directly visible surfaces are outlined in lenses that highlight.\n"
+                  "See rtx.lens.highlightOnAllLenses and documentation/Lens.md.");
+    RTX_OPTION("rtx", fast_unordered_set, heatSourceTextures, {},
+                  "Textures on draw calls that are hot in thermal lens images.\n"
+                  "Other surfaces are warm when emissive and otherwise at ambient temperature with a small sun term.");
     RTX_OPTION("rtx", float, hairCardMipBias, -32.0f,
                "The mip level bias applied to textures on materials tagged as hair cards. Large negative values preserve thin strand detail at a distance.");
     RTX_OPTION("rtx", float, hairCardRoughnessScale, 1.0f,

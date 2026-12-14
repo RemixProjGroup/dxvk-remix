@@ -145,4 +145,11 @@ struct CompositeArgs {
   uint alphaBlendSearchPad0;
   uint alphaBlendSearchPad1;
   uint alphaBlendSearchPad2;
+
+  // The lenses of this frame and the previous frame (RaytraceArgs::lenses), for the functions in lens.slangh.
+  LensArgs lenses[kMaxLenses * 2];
+  uint lensMask;
+  uint previousLensMask;
+  uint lensFeatureMask;
+  uint lensPad;
 };

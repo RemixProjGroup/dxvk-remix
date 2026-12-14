@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
 - 2026-12-13: version 1.13.0, D3D9 texture import flags. `ImportD3D9TextureVNext` takes
+- 2026-12-13: lenses. `remixapi_CameraInfoLensEXT`
+  (`REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT` = 0x4E560107), chained on a world
+  camera's `remixapi_CameraInfo`, with its `REMIXAPI_CAMERA_LENS_*` values, and the
+  instance categories `REMIXAPI_INSTANCE_CATEGORY_BIT_HIGHLIGHT_HOSTILE` (1 << 28)
+  and `REMIXAPI_INSTANCE_CATEGORY_BIT_HEAT_SOURCE` (1 << 29). `QueryStructSupport`
+  reports the struct on `SETUP_CAMERA`, and the 32-bit bridge forwards it. Mods
+  place lenses on replacement meshes with the `RemixLensAPI` USD schema. See
+  `documentation/Lens.md`.
 - 2026-12-13: `REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK` (0x10) on
   `remixapi_CameraInfoFrameEventsEXT`: a world camera that becomes the Main
   camera only in a frame whose draws set none. `QueryStructSupport` reports

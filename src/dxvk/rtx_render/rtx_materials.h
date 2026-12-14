@@ -227,6 +227,8 @@ struct RtSurface {
     flags0 |= isVertexColorBakedLighting ? (1 << 1) : 0;
     assert(texcoord1DwordOffset <= SURFACE_TEXCOORD1_DWORD_OFFSET_MAX);
     flags0 |= uint16_t(texcoord1DwordOffset << SURFACE_TEXCOORD1_DWORD_OFFSET_SHIFT);
+    flags0 |= isHighlightHostile ? (1 << 14) : 0;
+    flags0 |= isHeatSource ? (1 << 15) : 0;
     // NOTE: Spare flags bits here
 
     writeGPUHelper(data, offset, flags0);
@@ -464,6 +466,9 @@ struct RtSurface {
   bool isTextureFactorBlend = false;
   bool isVertexColorBakedLighting = true;
   bool isMotionBlurMaskOut = false;
+  // The lens highlight and thermal categories (InstanceCategories::HighlightHostile and HeatSource).
+  bool isHighlightHostile = false;
+  bool isHeatSource = false;
   bool skipSurfaceInteractionSpritesheetAdjustment = false;
   bool spriteSheetEmissiveOnly = false;
   // Set on view-model instances, which the view-model perspective correction shrinks around the camera.

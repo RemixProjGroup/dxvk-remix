@@ -282,6 +282,8 @@ enum class InstanceCategories : uint32_t {
   SmoothNormals,
   HairCards,
   HexTiling,
+  HighlightHostile,
+  HeatSource,
 
   Count,
 };

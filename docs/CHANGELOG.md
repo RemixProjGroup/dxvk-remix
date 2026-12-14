@@ -75,6 +75,12 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Lenses: path-traced scopes, sights and binoculars
+Camera rays that hit a lens are traced as magnified rays, so a scope, reflex sight or binocular shows a magnified, path-traced view with its own motion vectors and history. Hosts send lenses with the main camera (`remixapi_CameraInfoLensEXT`), and mods place them on replacement meshes in USD (`RemixLensAPI`). Reticles, markings, night and thermal vision, glare, dirt, parallax and binocular apertures are part of the lens, and a dark eyepiece has no bright rim. From New Vegas RTX. Off unless `rtx.lens.enable` is set, so other games are unchanged.
+- Options: added `rtx.lens.*` (`rtx.lens.enable` default off), `rtx.highlightHostileTextures`, `rtx.heatSourceTextures`.
+- Commits: the commit that adds this entry.
+- Docs: [Lens.md](../documentation/Lens.md), [RemixApi.md](RemixApi.md#lenses-remixapi_camerainfolensext), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Remix API: fallback camera for frames without a draw camera
 A host can send its view with `REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK`. The runtime uses it as the main camera only in a frame whose D3D9 draws set none, so a game that sends its whole world through the API still gets ray traced, and the camera never competes with the game's own draws. From New Vegas RTX.
 - Options: none.

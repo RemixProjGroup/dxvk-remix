@@ -332,6 +332,15 @@ to guess. `flags` takes `REMIXAPI_CAMERA_FRAME_EVENT_*`:
 Retained instances follow the origin given to `DrawRetainedInstances`.
 A runtime that predates the struct ignores it.
 
+### Lenses (`remixapi_CameraInfoLensEXT`)
+
+Chain one or more `remixapi_CameraInfoLensEXT` on a `WORLD` camera to trace path-traced scopes, sights and
+binoculars: camera rays through the eyepiece are traced as magnified rays from the objective. A lens exists only in
+the frames whose `SetupCamera` carries it, and needs `rtx.lens.enable`. Instances with
+`REMIXAPI_INSTANCE_CATEGORY_BIT_HIGHLIGHT_HOSTILE` (bit 28) are outlined in lenses that highlight, and instances with
+`REMIXAPI_INSTANCE_CATEGORY_BIT_HEAT_SOURCE` (bit 29) are hot in thermal lens images. The 32-bit bridge forwards
+every field. See [Lens.md](../documentation/Lens.md) for the fields, the vision modes and lenses in mod USD.
+
 ### `SetCameraMediumMaterial`
 
 ```c
