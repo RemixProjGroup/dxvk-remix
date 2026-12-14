@@ -966,6 +966,9 @@ namespace dxvk {
           blitImageHelper(this, srcImage, targetImage, VkFilter::VK_FILTER_NEAREST);
         }
 
+        // Thumbnails are of the frame without the game's interface, which is drawn after this.
+        m_common->metaScreenshot().captureThumbnail(this, targetImage);
+
         // Log stats when an image is taken
         if (captureScreenImage) {
           getSceneManager().logStatistics();
@@ -1657,6 +1660,7 @@ namespace dxvk {
     constants.psrRayMaxInteractions = RtxOptions::psrRayMaxInteractions();
     constants.secondaryRayMaxInteractions = RtxOptions::secondaryRayMaxInteractions();
     constants.resolveFinalInteractionSkipsNonOpaque = RtxOptions::resolveFinalInteractionSkipsNonOpaque() ? 1u : 0u;
+    constants.resolveKeepsCoplanarSurfaces = RtxOptions::resolveKeepsCoplanarSurfaces();
     // Cheaper foliage in secondary rays (rtx.foliageRays.*).
     constants.foliageRaysCullNonOpaqueFromBounce =
       RtxOptions::cullNonOpaqueFromBounce() < 0 ? 0xFFu : static_cast<uint32_t>(RtxOptions::cullNonOpaqueFromBounce());

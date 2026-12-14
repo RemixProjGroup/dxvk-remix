@@ -645,6 +645,10 @@ struct RaytraceArgs {
   // The G-buffer pass writes the features for every pixel while it is nonzero.
   uint lensFeatureMask;
 
+  // rtx.resolveKeepsCoplanarSurfaces. 1 = a ray query resolve iteration after a cut-out texel skips only the
+  // triangle passed instead of starting behind its plane (resolve_expanded.slangh).
+  uint resolveKeepsCoplanarSurfaces;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

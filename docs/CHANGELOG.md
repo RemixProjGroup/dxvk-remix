@@ -75,6 +75,11 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Save thumbnails, world space UI brightness and coplanar cutouts
+Three small features from New Vegas RTX. A game integration can ask for a thumbnail of the last ray traced frame without its interface by writing a new value to `rtx.screenshot.thumbnailRequest`; the runtime writes `rtx-remix\thumbnail.rgb` at the next present. The emissive intensity of world space UI, fixed at 2 before, is now an option with the same default. A resolver ray that continues past a cutout texel can skip only the triangle it passed, so a surface lying in the same plane (the wall under a poster or sign) is still hit instead of showing through. Defaults keep other games unchanged.
+- Options: added `rtx.screenshot.thumbnailRequest` (empty, not saved), `rtx.screenshot.thumbnailWidth` (512), `rtx.worldSpaceUiEmissiveIntensity` (2, the old fixed value), `rtx.resolveKeepsCoplanarSurfaces` (default off). Preset-independent: none trades quality for speed.
+- Commits: the commit that adds this entry.
+
 ### Lenses: path-traced scopes, sights and binoculars
 Camera rays that hit a lens are traced as magnified rays, so a scope, reflex sight or binocular shows a magnified, path-traced view with its own motion vectors and history. Hosts send lenses with the main camera (`remixapi_CameraInfoLensEXT`), and mods place them on replacement meshes in USD (`RemixLensAPI`). Reticles, markings, night and thermal vision, glare, dirt, parallax and binocular apertures are part of the lens, and a dark eyepiece has no bright rim. From New Vegas RTX. Off unless `rtx.lens.enable` is set, so other games are unchanged.
 - Options: added `rtx.lens.*` (`rtx.lens.enable` default off), `rtx.highlightHostileTextures`, `rtx.heatSourceTextures`.

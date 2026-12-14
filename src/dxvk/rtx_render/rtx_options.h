@@ -950,6 +950,13 @@ namespace dxvk {
                "Without this, a ray that crosses more cutout texels than it has interactions, such as dense grass or "
                "foliage seen at a low angle, treats the last card it hits as solid, which shows as sharp triangles of "
                "texture and background colour. Rays that do not run out of interactions are unaffected.");
+    RTX_OPTION("rtx", bool, resolveKeepsCoplanarSurfaces, false,
+               "When a resolver ray continues past a cutout or see-through texel, it skips only the triangle it passed "
+               "instead of restarting just behind that triangle's plane, so a surface lying in the same plane is still hit.\n"
+               "Without this, an alpha-tested or alpha-blended overlay drawn flush on a surface (a sign face, poster, crack "
+               "or road marking that is not tagged as a decal) makes the surface under each of its cutout texels see-through.\n"
+               "Applies to resolver rays traced with ray queries: primary and PSR rays by default, and indirect rays when "
+               "rtx.renderPassIntegrateIndirectRaytraceMode is RayQuery.");
     // Cheaper foliage in secondary (indirect) rays. Both default off.
     RTX_OPTION_ARGS("rtx.foliageRays", int, cullNonOpaqueFromBounce, -1,
                "Indirect rays at this bounce and later skip non-opaque geometry instead of alpha testing it. -1: off. "
@@ -1169,6 +1176,9 @@ namespace dxvk {
                "This is generally needed as albedo values for decals may be fairly low when dealing with opaque surfaces, but the translucent diffuse layer requires a fairly high albedo value to result in an expected look.\n"
                "The need for this option could be avoided by simply authoring decals applied to translucent materials with a higher albedo to begin with, but sometimes applications may share decals between different material types.");
 
+    RTX_OPTION("rtx", float, worldSpaceUiEmissiveIntensity, 2.0f,
+               "Emissive intensity of objects rendered as world space UI (rtx.worldSpaceUiTextures, or the WorldUI instance category).\n"
+               "These objects emit their own albedo texture at this intensity. Raise it for screens that should glow brighter.");
     RTX_OPTION("rtx", float, worldSpaceUiBackgroundOffset, -0.01f, "Distance along normal to offset objects rendered as worldspace UI, specifically for the background of screens.");
 
     struct ShadowTerminator {

@@ -2010,6 +2010,7 @@ namespace dxvk {
     ctx->getCommonObjects()->metaScreenshot().showButtons();
     RtxScreenshot::showKeySettings();
     RemixGui::InputText("Screenshot Folder", &RtxScreenshot::folderObject());
+    RemixGui::DragInt("Thumbnail Width", &RtxScreenshot::thumbnailWidthObject(), 1.f, 16, 4096);
 
     {
       const FrameExportStatus exportStatus = ctx->getCommonObjects()->metaFrameExport().status();
@@ -3645,6 +3646,7 @@ namespace dxvk {
       if (RemixGui::CollapsingHeader("Texture Parameters", collapsingHeaderClosedFlags)) {
         ImGui::Indent();
         RemixGui::DragFloat("Force Cutout Alpha", &RtxOptions::forceCutoutAlphaObject(), 0.01f, 0.0f, 1.0f, "%.3f", sliderFlags);
+        RemixGui::DragFloat("World Space UI Emissive Intensity", &RtxOptions::worldSpaceUiEmissiveIntensityObject(), 0.05f, 0.f, 1000.f, "%.2f", sliderFlags);
         RemixGui::DragFloat("World Space UI Background Offset", &RtxOptions::worldSpaceUiBackgroundOffsetObject(), 0.01f, -FLT_MAX, FLT_MAX, "%.3f", sliderFlags);
         RemixGui::Checkbox("Ignore last texture stage", &RtxOptions::ignoreLastTextureStageObject());
         RemixGui::Checkbox("Enable Multiple Stage Texture Factor Blending", &RtxOptions::enableMultiStageTextureFactorBlendingObject());
@@ -5003,6 +5005,7 @@ namespace dxvk {
         RemixGui::DragInt("Max PSR Interactions", &RtxOptions::psrRayMaxInteractionsObject(), 1.0f, 1, 255, "%d", sliderFlags);
         RemixGui::DragInt("Max Secondary Interactions", &RtxOptions::secondaryRayMaxInteractionsObject(), 1.0f, 1, 255, "%d", sliderFlags);
         RemixGui::Checkbox("Last Interaction Skips Cutouts", &RtxOptions::resolveFinalInteractionSkipsNonOpaqueObject());
+        RemixGui::Checkbox("Cutouts Keep Coplanar Surfaces", &RtxOptions::resolveKeepsCoplanarSurfacesObject());
         RemixGui::Checkbox("Separate Unordered Approximations", &RtxOptions::enableSeparateUnorderedApproximationsObject());
         RemixGui::Checkbox("Direct Translucent Shadows", &RtxOptions::enableDirectTranslucentShadowsObject());
         RemixGui::Checkbox("Direct Alpha Blended Shadows", &RtxOptions::enableDirectAlphaBlendShadowsObject());
