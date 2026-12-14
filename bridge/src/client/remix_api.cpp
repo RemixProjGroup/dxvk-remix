@@ -25,6 +25,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
 #include "d3d9_indexbuffer.h"
@@ -33,6 +34,7 @@
 #include "log/log.h"
 #include "util_bridgecommand.h"
 #include "util_devicecommand.h"
+#include "util_queryresults.h"
 #include "util_remixapi.h"
 #include "util_sharedheap.h"
 #include "../../../src/util/util_remix_api_discovery.h"
@@ -103,6 +105,12 @@ std::atomic<uint64_t> g_nextRetainedHandle { 1 };
 bool isRetainedHandle(uint64_t handle) {
   return handle != 0 && handle < g_nextRetainedHandle.load(std::memory_order_relaxed);
 }
+
+// The host-setting handles by key. The client names them, and a key keeps its handle, as in the runtime.
+// Handles are not used again after remixapi_ClearHostSettings.
+std::mutex g_hostSettingsMutex;
+std::unordered_map<std::string, remixapi_HostSettingHandle> g_hostSettingHandles;
+remixapi_HostSettingHandle g_nextHostSettingHandle = 1;
 
 }
 
@@ -1599,6 +1607,146 @@ extern "C" {
     ASSERT_REMIXAPI_PFN_TYPE(remixapi_DrawRetainedInstances);
     ClientMessage c(Commands::RemixApi_DrawRetainedInstances);
     c.send_data(sceneOrigin != nullptr ? 3u * static_cast<uint32_t>(sizeof(float)) : 0u, sceneOrigin);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // ---- Host settings (remix_c.h, "Host settings") ----
+  // Register, Set and Clear are asynchronous messages. The reads are all answered by PollHostSettings.
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_RegisterHostSetting(
+    const remixapi_HostSettingInfo* info,
+    remixapi_HostSettingHandle*     out_handle) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_RegisterHostSetting);
+    if (out_handle) {
+      *out_handle = 0;
+    }
+    // The checks the runtime makes, so that a setting it refuses gets no handle.
+    if (!info || !out_handle || info->structSize < sizeof(remixapi_HostSettingInfo) || !info->key || !info->key[0] ||
+        info->type > REMIXAPI_HOST_SETTING_TYPE_ACTION ||
+        (info->type == REMIXAPI_HOST_SETTING_TYPE_ENUM && (!info->enumLabels || info->enumCount == 0))) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    std::lock_guard<std::mutex> lock { g_hostSettingsMutex };
+    const auto named = g_hostSettingHandles.try_emplace(info->key, g_nextHostSettingHandle);
+    if (named.second) {
+      ++g_nextHostSettingHandle;
+    }
+    const remixapi_HostSettingHandle handle = named.first->second;
+    const uint32_t enumCount = info->type == REMIXAPI_HOST_SETTING_TYPE_ENUM ? info->enumCount : 0u;
+    const double values[5] = { info->minValue, info->maxValue, info->step, info->defaultValue, info->currentValue };
+    // An absent string crosses as an empty item.
+    const auto sendString = [](ClientMessage& c, const char* str) {
+      c.send_data(str != nullptr ? static_cast<uint32_t>(strlen(str)) + 1 : 0u, str);
+    };
+    {
+      ClientMessage c(Commands::RemixApi_RegisterHostSetting);
+      c.send_many(handle, static_cast<uint32_t>(info->type), info->flags);
+      c.send_data(static_cast<uint32_t>(sizeof(values)), values);
+      sendString(c, info->key);
+      sendString(c, info->label);
+      sendString(c, info->section);
+      sendString(c, info->tooltip);
+      c.send_data(enumCount);
+      for (uint32_t i = 0; i < enumCount; ++i) {
+        sendString(c, info->enumLabels[i]);
+      }
+    }
+    *out_handle = handle;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_SetHostSettingValue(
+    remixapi_HostSettingHandle handle,
+    double                     value) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetHostSettingValue);
+    std::lock_guard<std::mutex> lock { g_hostSettingsMutex };
+    if (handle == 0 || handle >= g_nextHostSettingHandle) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    ClientMessage c(Commands::RemixApi_SetHostSettingValue);
+    c.send_data(handle);
+    c.send_data(static_cast<uint32_t>(sizeof(value)), &value);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  DLLEXPORT void __stdcall remixapi_ClearHostSettings(void) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_ClearHostSettings);
+    std::lock_guard<std::mutex> lock { g_hostSettingsMutex };
+    g_hostSettingHandles.clear();
+    ClientMessage c(Commands::RemixApi_ClearHostSettings);
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_PollHostSettings(
+    uint64_t                          last_generation,
+    uint64_t*                         out_generation,
+    double*                           out_values,
+    const remixapi_HostSettingHandle* handles,
+    uint32_t                          count) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_PollHostSettings);
+    if (!out_generation || (count != 0 && (!out_values || !handles))) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    // A round trip waits for the server to work through every command before it, so the generation that the server
+    // published at its last Present answers the common case of no change.
+    if (const auto* const pBlock = bridge_util::QueryResults::block()) {
+      if (last_generation != ~0ull && pBlock->hostSettingsPublished.load(std::memory_order_acquire) &&
+          pBlock->hostSettingsGeneration.load(std::memory_order_relaxed) == static_cast<uint32_t>(last_generation)) {
+        *out_generation = last_generation;
+        return REMIXAPI_ERROR_CODE_SUCCESS;
+      }
+    }
+
+    DeviceBridge::ResponseTransaction responseTransaction;
+    UID currentUID = 0;
+    {
+      ClientMessage c(Commands::RemixApi_PollHostSettings);
+      currentUID = c.get_uid();
+      sendU64(c, last_generation);
+      c.send_data(count);
+      c.send_data(count * static_cast<uint32_t>(sizeof(remixapi_HostSettingHandle)), handles);
+    }
+    WAIT_FOR_SERVER_RESPONSE("remixapi_PollHostSettings", REMIXAPI_ERROR_CODE_GENERAL_FAILURE, currentUID);
+    const auto result = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+    const uint32_t generationLo = DeviceBridge::get_data();
+    const uint32_t generationHi = DeviceBridge::get_data();
+    // The values are an empty item when the generation did not change.
+    void* pValues = nullptr;
+    const uint32_t valuesSize = DeviceBridge::get_data(&pValues);
+    if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+      *out_generation = (uint64_t(generationHi) << 32) | uint64_t(generationLo);
+      if (count != 0 && pValues != nullptr && valuesSize == count * sizeof(double)) {
+        memcpy(out_values, pValues, valuesSize);
+      }
+    }
+    DeviceBridge::pop_front();
+    return result;
+  }
+
+  DLLEXPORT uint64_t __stdcall remixapi_GetHostSettingsGeneration(void) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_GetHostSettingsGeneration);
+    uint64_t generation = 0;
+    remixapi_PollHostSettings(~0ull, &generation, nullptr, nullptr, 0);
+    return generation;
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_GetHostSettingValue(
+    remixapi_HostSettingHandle handle,
+    double*                    out_value) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_GetHostSettingValue);
+    if (!out_value || handle == 0) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    uint64_t generation = 0;
+    double value = NAN;
+    const remixapi_ErrorCode result = remixapi_PollHostSettings(~0ull, &generation, &value, &handle, 1);
+    if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+      return result;
+    }
+    // An unknown handle reads as NaN.
+    if (std::isnan(value)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    *out_value = value;
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 

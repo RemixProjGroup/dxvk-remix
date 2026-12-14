@@ -2298,6 +2298,18 @@ Parameters:
 
 - *(none)*
 
+### `PFN_remixapi_PollHostSettings`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint64_t last_generation`
+- `uint64_t* out_generation`
+- `double* out_values`
+- `const remixapi_HostSettingHandle* handles`
+- `uint32_t count`
+
 ### `PFN_remixapi_SetColorGradePreset`
 
 Returns: `remixapi_ErrorCode`

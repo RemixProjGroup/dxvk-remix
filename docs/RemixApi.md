@@ -1401,6 +1401,21 @@ runtime does. A missing export means a bridge that predates them.
 
 ---
 
+## Host settings through the bridge
+
+The 32-bit bridge client exports the host-settings calls by name, as the
+runtime does, and `remixapi_PollHostSettings`, which only it exports.
+`RegisterHostSetting`, `SetHostSettingValue` and `ClearHostSettings` return
+without waiting for the server. `GetHostSettingsGeneration` and
+`GetHostSettingValue` each wait for it.
+
+Call `PollHostSettings` once per frame instead, with the generation it last
+returned. An unchanged generation is answered from a copy that the server
+publishes at each Present, without a wait. A changed one costs one wait and
+brings every value along.
+
+---
+
 ## v-next through the bridge (1.5)
 
 The 32-bit bridge carries the v-next calls of 1.2 to 1.5 for callers that pass

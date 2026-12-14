@@ -35,3 +35,11 @@ EXPORTS
   remixapi_UpdateRetainedInstances @ 50
   remixapi_DestroyRetainedInstances @ 51
   remixapi_DrawRetainedInstances @ 52
+
+  ; Host settings (resolve by name). PollHostSettings exists only here.
+  remixapi_RegisterHostSetting @ 53
+  remixapi_GetHostSettingsGeneration @ 54
+  remixapi_GetHostSettingValue @ 55
+  remixapi_SetHostSettingValue @ 56
+  remixapi_ClearHostSettings @ 57
+  remixapi_PollHostSettings @ 58

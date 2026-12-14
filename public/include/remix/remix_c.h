@@ -1522,6 +1522,20 @@ extern "C" {
     remixapi_HostSettingHandle handle, double value);
   REMIXAPI void REMIXAPI_CALL remixapi_ClearHostSettings(void);
 
+  // Exported only by the 32-bit bridge client, where GetHostSettingsGeneration and GetHostSettingValue each wait for
+  // the server. The runtime does not export it.
+  // Writes the current generation to *out_generation. When it differs from last_generation, out_values[i] gets the
+  // value of handles[i], or NaN for a handle the runtime does not know. Otherwise out_values is left as it is.
+  // An unchanged generation is answered without waiting, from the copy that the server publishes at each Present.
+  // A last_generation of ~0 always reads the values.
+  // Returns REMIXAPI_ERROR_CODE_GENERAL_FAILURE when the server's runtime has no host settings.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_PollHostSettings)(
+    uint64_t last_generation, uint64_t* out_generation, double* out_values,
+    const remixapi_HostSettingHandle* handles, uint32_t count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_PollHostSettings(
+    uint64_t last_generation, uint64_t* out_generation, double* out_values,
+    const remixapi_HostSettingHandle* handles, uint32_t count);
+
   // Color grading: the grade the tone mapper applies to the linear scene color before the tone curve.
   // Optional named exports; the versioned Interface table is unchanged. Probe with
   // GetProcAddress(dll, "remixapi_SetColorGradePreset") and so on. See docs/RemixApi.md, "Color grading".
