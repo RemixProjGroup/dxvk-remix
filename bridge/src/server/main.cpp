@@ -4368,6 +4368,20 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_GetVramStats:
+      {
+        // The struct has the same layout on x86 and x64.
+        static_assert(sizeof(remixapi_VramStats) == 96);
+        remixapi_VramStats stats = {};
+        const remixapi_ErrorCode result = remixapi::g_remix.GetVramStats
+          ? remixapi::g_remix.GetVramStats(&stats)
+          : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(result));
+        c.send_data(static_cast<uint32_t>(sizeof(stats)), &stats);
+        break;
+      }
+
       case RemixApi_ImportD3D9TextureVNext:
       {
         GET_HND(pHandle);
@@ -4376,7 +4390,7 @@ void ProcessDeviceCommandQueue() {
         PULL_U(flags);
         PULL_U(respond);
         const auto bridgeHandle = DeviceBridge::get_data();
-        // The game's texture object of this process, which the runtime copies.
+        // The game's texture object of this process, which the runtime copies or samples in place.
         IDirect3DResource9* const pResource = findOrNull(gpD3DResources, pHandle);
         remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
         uint64_t textureHash = 0;
