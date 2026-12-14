@@ -146,10 +146,10 @@ and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)
 [retained-instance calls](../docs/RemixApi.md#retained-instances-through-the-bridge) and the
 [host-settings calls](../docs/RemixApi.md#host-settings-through-the-bridge). It exports none of the other named exports.
 
-Chained structs: the client forwards the opaque, subsurface, translucent, portal and sky-lit particle
-(`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the object picking, blend, bone transform
-and particle system extensions of an instance, and from 1.5 its bone palette and material override; and every light
-shape. It drops every other extension with a warning, including every extension chained to `remixapi_MeshInfo::pNext`.
+Chained structs: the client forwards the opaque, subsurface, translucent, portal, albedo tint and sky-lit particle
+(`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the geometry refresh and asset key of a mesh;
+the object picking, blend, bone transform, particle system and GPU instancing extensions of an instance, and from 1.5
+its bone palette and material override; and every light shape. It drops every other extension with a warning.
 The client forwards each surface's skinning data (`remixapi_MeshInfoSkinning`), with `blendWeights_count` and
 `blendIndices_count` set to `bonesPerVertex * vertices_count` as `remix_c.h` requires.
 
@@ -185,7 +185,7 @@ the full rules.
   they are.
 - **Chained structs.** `remixapi_AssetKeyEXT` is forwarded on `CreateMeshFromBuffers`, and every flat struct
   (`remixapi_ObjectIdentityEXT`, `remixapi_InstanceStreamEXT` and later ones) on the v-next calls, as its bytes.
-  `InstanceInfoGpuInstancingEXT` is not forwarded; use an instance stream. With `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`, a
+  `InstanceInfoGpuInstancingEXT` sends every transform each time; an instance stream sends them once. With `REMIXAPI_VNEXT_FLAG_STRICT_CHAIN`, a
   struct the client does not forward fails the call with `UNSUPPORTED_STRUCT`, as on the 64-bit path.
 - **Instance streams** read the bytes of the last `BufferWritten` of a host buffer, not the memory as you last wrote
   it, since the runtime reads them on the server later than your call.

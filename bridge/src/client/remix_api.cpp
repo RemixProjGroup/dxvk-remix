@@ -186,6 +186,14 @@ bool chainedStructForwarded(uint32_t function, const void* pStruct) {
   return true;
 }
 
+// Logs once that the client forwards a struct. Hosts written before QueryStructSupport look for these texts in the
+// client's image to learn what it forwards, so the texts stay as they are.
+void logForwardedOnce(std::atomic<bool>& logged, const char* text) {
+  if (!logged.exchange(true, std::memory_order_relaxed)) {
+    Logger::info(text);
+  }
+}
+
 // Calls onStruct for each struct chained from pNext, in order, as remixapi_discovery::forEachChained walks a chain.
 template<typename Fn>
 void forEachChainedStruct(const void* pNext, Fn&& onStruct) {
@@ -267,6 +275,14 @@ void sendInstanceExtension(ClientMessage& c, const void* pStruct) {
       send(c, Bool::True);
       serializeAndSend<serialize::InstanceInfoParticleSystem>(c, *static_cast<const remixapi_InstanceInfoParticleSystemEXT*>(pStruct));
       break;
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT:
+    {
+      static std::atomic<bool> s_logged { false };
+      logForwardedOnce(s_logged, "[remixapi_InstanceInfo] Forwarding InstanceInfoGpuInstancingEXT");
+      send(c, Bool::True);
+      serializeAndSend<serialize::InstanceInfoGpuInstancing>(c, *static_cast<const remixapi_InstanceInfoGpuInstancingEXT*>(pStruct));
+      break;
+    }
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
     {
       // The fields as words, then the bones' bytes.
@@ -375,6 +391,15 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
           serializeAndSend<serialize::MaterialInfoOpaqueSkyLitParticle>(c, *pSkyLitParticle);
           break;
         }
+        case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT:
+        {
+          static std::atomic<bool> s_logged { false };
+          logForwardedOnce(s_logged, "[remixapi_CreateMaterial] Forwarding MaterialInfoOpaqueAlbedoTintEXT");
+          auto* pAlbedoTint = static_cast<const remixapi_MaterialInfoOpaqueAlbedoTintEXT* const>(infoItr);
+          send(c, Bool::True);
+          serializeAndSend<serialize::MaterialInfoOpaqueAlbedoTint>(c, *pAlbedoTint);
+          break;
+        }
         default:
         {
           // Flat structs (remixapi_MaterialInfoMappingEXT among them) cross as their bytes for clients of 1.6 or later.
@@ -437,6 +462,8 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
       }
       if (hostImport == nullptr && sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT &&
           remixapi_discovery::bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, g_appRemixApiVersion)) {
+        static std::atomic<bool> s_logged { false };
+        logForwardedOnce(s_logged, "[remixapi_CreateTexture] Forwarding remixapi_TextureInfoHostImportEXT");
         hostImport = static_cast<const remixapi_TextureInfoHostImportEXT*>(pStruct);
       } else {
         g_ignoredStructs.note(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, true);
@@ -496,8 +523,9 @@ static bool validateSkinning(const remixapi_MeshInfo& info) {
     const uint64_t needed = uint64_t(skinning.bonesPerVertex) * surface.vertices_count;
     if (skinning.blendWeights_count < needed || skinning.blendIndices_count < needed ||
         (needed != 0 && (!skinning.blendWeights_values || !skinning.blendIndices_values))) {
-      Logger::err(format_string("[remixapi_CreateMesh] Surface %u has %u blend weights and %u blend indices, and needs "
-                                "%llu of each.", i, skinning.blendWeights_count, skinning.blendIndices_count, needed));
+      Logger::err(format_string("[remixapi_CreateMesh] Invalid skinning on surface %u: %u blend weights and %u blend "
+                                "indices, where %llu of each are needed.", i, skinning.blendWeights_count,
+                                skinning.blendIndices_count, needed));
       return false;
     }
   }
@@ -540,6 +568,19 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
         break;
       }
       switch (getSType(pNext)) {
+        case REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT:
+        {
+          send(c, Bool::True);
+          c.send_data(static_cast<uint32_t>(REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT));
+          break;
+        }
+        case REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT:
+        {
+          static std::atomic<bool> s_logged { false };
+          logForwardedOnce(s_logged, "[remixapi_CreateMesh] Forwarding AssetKeyEXT");
+          sendAssetKey(c, *static_cast<const remixapi_AssetKeyEXT*>(pNext));
+          break;
+        }
         default:
         {
           Logger::warn("[remixapi_CreateMesh] Unknown sType. Skipping.");
@@ -549,6 +590,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
       }
       infoItr = pNext;
     }
+    send(c, Bool::False);
     sendHandle(c, newHandle);
   }
   
