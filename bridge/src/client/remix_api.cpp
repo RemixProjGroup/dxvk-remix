@@ -677,6 +677,100 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawLightInstance(remixapi_LightHandle
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
+// One async message with a fixed layout, field by field (the x86 and x64 struct layouts need not agree):
+// type, view, projection, then ParameterizedEXT and FrameEventsEXT each as a presence word plus its data,
+// sent zeroed when absent. Other extensions are skipped.
+remixapi_ErrorCode REMIXAPI_CALL remixapi_SetupCamera(const remixapi_CameraInfo* info) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetupCamera);
+  if (!info || info->sType != REMIXAPI_STRUCT_TYPE_CAMERA_INFO) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  const remixapi_CameraInfoParameterizedEXT* params = nullptr;
+  const remixapi_CameraInfoFrameEventsEXT* events = nullptr;
+  {
+    const void* infoItr = info;
+    uint32_t walked = 0;
+    while (auto* const pNext = getPNext(infoItr)) {
+      if (walked++ == remixapi_discovery::kMaxChainLength) {
+        static std::atomic<bool> s_warned { false };
+        warnChainTooLong(s_warned, "remixapi_SetupCamera");
+        break;
+      }
+      infoItr = pNext;
+      switch (getSType(pNext)) {
+        case REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT:
+          params = static_cast<const remixapi_CameraInfoParameterizedEXT*>(pNext);
+          break;
+        case REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT:
+          events = static_cast<const remixapi_CameraInfoFrameEventsEXT*>(pNext);
+          break;
+        default:
+        {
+          // Cameras come every frame, so the log names the problem once.
+          static std::atomic<bool> s_warned { false };
+          if (!s_warned.exchange(true)) {
+            Logger::warn("[remixapi_SetupCamera] Unsupported pNext sType. Skipping.");
+          }
+          g_ignoredStructs.note(REMIXAPI_FUNCTION_SETUP_CAMERA, getSType(pNext), true);
+          break;
+        }
+      }
+    }
+  }
+  float paramValues[16] = {};   // position, forward, up, right (xyz each), fovY, aspect, near, far
+  if (params) {
+    const remixapi_Float3D* const vecs[4] = { &params->position, &params->forward, &params->up, &params->right };
+    for (int i = 0; i < 4; ++i) {
+      paramValues[i * 3 + 0] = vecs[i]->x;
+      paramValues[i * 3 + 1] = vecs[i]->y;
+      paramValues[i * 3 + 2] = vecs[i]->z;
+    }
+    paramValues[12] = params->fovYInDegrees;
+    paramValues[13] = params->aspect;
+    paramValues[14] = params->nearPlane;
+    paramValues[15] = params->farPlane;
+  }
+  float originShift[3] = {};
+  if (events) {
+    originShift[0] = events->originShift.x;
+    originShift[1] = events->originShift.y;
+    originShift[2] = events->originShift.z;
+  }
+  {
+    ClientMessage c(Commands::RemixApi_SetupCamera);
+    c.send_data(static_cast<uint32_t>(info->type));
+    c.send_data(static_cast<uint32_t>(sizeof(info->view)), &info->view[0][0]);
+    c.send_data(static_cast<uint32_t>(sizeof(info->projection)), &info->projection[0][0]);
+    c.send_data(params ? 1u : 0u);
+    c.send_data(static_cast<uint32_t>(sizeof(paramValues)), paramValues);
+    c.send_data(events ? 1u : 0u);
+    c.send_data(events ? static_cast<uint32_t>(events->flags) : 0u);
+    c.send_data(static_cast<uint32_t>(sizeof(originShift)), originShift);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
+// Sends the material's handle uid; uid 0 is a null medium, which clears it.
+remixapi_ErrorCode REMIXAPI_CALL remixapi_SetCameraMediumMaterial(const remixapi_CameraMediumInfo* info) {
+  ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetCameraMediumMaterial);
+  if (!info || info->sType != REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  uint32_t uid = 0;
+  if (info->medium) {
+    MaterialHandle materialHandle(info->medium);
+    if (!materialHandle.isValid()) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    uid = materialHandle.uid;
+  }
+  {
+    ClientMessage c(Commands::RemixApi_SetCameraMediumMaterial);
+    c.send_data(uid);
+  }
+  return REMIXAPI_ERROR_CODE_SUCCESS;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, const char* value) {
   ASSERT_REMIXAPI_PFN_TYPE(remixapi_SetConfigVariable);
   if (!var || !value) {
@@ -1213,7 +1307,8 @@ extern "C" {
       interf.DestroyTexture = remixapi_DestroyTexture;
       interf.CreateMesh = remixapi_CreateMesh;
       interf.DestroyMesh = remixapi_DestroyMesh;
-      // interf.SetupCamera = remixapi_SetupCamera;
+      interf.SetupCamera = remixapi_SetupCamera;
+      interf.SetCameraMediumMaterial = remixapi_SetCameraMediumMaterial;
       interf.DrawInstance = remixapi_DrawInstance;
       interf.CreateLight = remixapi_CreateLight;
       interf.DestroyLight = remixapi_DestroyLight;

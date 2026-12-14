@@ -75,6 +75,21 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Bridge: 32-bit games can set the camera through the Remix API
+`SetupCamera` and `SetCameraMediumMaterial` now reach the runtime through the 32-bit bridge, where both were missing. A 32-bit plugin can send its own camera, with camera cuts and origin shifts, and say what the camera is inside, such as water. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Fix: a failed texture read no longer shows uninitialized memory
+When a mip could not be read from disk, the texture manager still swapped in a new image with nothing copied into it. The texture now keeps the mips it has and asks again later, and the log names up to 64 such files instead of one. From New Vegas RTX 1.2.0.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: turning replacements off no longer leaves replacement instances on API draws
+When a mesh replacement went away, an external draw kept the replacement's prim slots. With a different number of submeshes, instances had no slot and were never collected, so the game slowed down over time. External draws now start over when the replacement is gone or the submesh count changed. From New Vegas RTX 1.2.0; the other direction was already handled.
+- Options: none.
+- Commits: the commit that adds this entry.
 
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.

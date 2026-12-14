@@ -3591,6 +3591,106 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_SetupCamera:
+      {
+        // Read exactly what the client's remixapi_SetupCamera wrote, whatever is used of it.
+        remixapi_CameraInfo info = {};
+        info.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO;
+        info.type = static_cast<remixapi_CameraType>(DeviceBridge::get_data());
+        float* view = nullptr;
+        const uint32_t viewLen = DeviceBridge::get_data((void**) &view);
+        float* projection = nullptr;
+        const uint32_t projectionLen = DeviceBridge::get_data((void**) &projection);
+        const uint32_t hasParams = DeviceBridge::get_data();
+        float* paramValues = nullptr;
+        const uint32_t paramLen = DeviceBridge::get_data((void**) &paramValues);
+        const uint32_t hasEvents = DeviceBridge::get_data();
+        const uint32_t eventFlags = DeviceBridge::get_data();
+        float* originShift = nullptr;
+        const uint32_t originShiftLen = DeviceBridge::get_data((void**) &originShift);
+
+        if (!view || viewLen != sizeof(info.view) || !projection || projectionLen != sizeof(info.projection)) {
+          Logger::err("[RemixApi_SetupCamera] Malformed camera matrices; call dropped.");
+          break;
+        }
+        memcpy(&info.view[0][0], view, sizeof(info.view));
+        memcpy(&info.projection[0][0], projection, sizeof(info.projection));
+
+        void** tail = &info.pNext;
+        remixapi_CameraInfoParameterizedEXT params = {};
+        if (hasParams && paramValues && paramLen == 16 * sizeof(float)) {
+          params.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
+          remixapi_Float3D* const vecs[4] = { &params.position, &params.forward, &params.up, &params.right };
+          for (int i = 0; i < 4; ++i) {
+            *vecs[i] = remixapi_Float3D { paramValues[i * 3 + 0], paramValues[i * 3 + 1], paramValues[i * 3 + 2] };
+          }
+          params.fovYInDegrees = paramValues[12];
+          params.aspect = paramValues[13];
+          params.nearPlane = paramValues[14];
+          params.farPlane = paramValues[15];
+          *tail = &params;
+          tail = &params.pNext;
+        }
+        remixapi_CameraInfoFrameEventsEXT events = {};
+        if (hasEvents && originShift && originShiftLen == 3 * sizeof(float)) {
+          events.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
+          events.flags = eventFlags;
+          events.originShift = remixapi_Float3D { originShift[0], originShift[1], originShift[2] };
+          *tail = &events;
+          tail = &events.pNext;
+        }
+
+        if (!remixapi::g_remix.SetupCamera) {
+          static bool s_warned = false;
+          if (!s_warned) {
+            s_warned = true;
+            Logger::err("[RemixApi_SetupCamera] SetupCamera function pointer is null in g_remix; calls dropped.");
+          }
+          break;
+        }
+        const remixapi_ErrorCode result = remixapi::g_remix.SetupCamera(&info);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          static uint32_t s_failures = 0;
+          if (s_failures++ < 8) {
+            Logger::err(format_string("[RemixApi_SetupCamera] Remix API call failed (error %d)!", static_cast<int>(result)));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_SetCameraMediumMaterial:
+      {
+        const uint32_t uid = DeviceBridge::get_data();
+        remixapi_CameraMediumInfo info = {};
+        info.sType = REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO;
+        if (uid != 0) {
+          // An unknown handle (its CreateMaterial failed, or it was destroyed) is dropped
+          // rather than sent as null, which would clear the medium.
+          const auto it = MaterialHandle::s_handleMap.find(uid);
+          if (it == MaterialHandle::s_handleMap.cend()) {
+            Logger::err("[RemixApi_SetCameraMediumMaterial] Invalid material handle!");
+            break;
+          }
+          info.medium = it->second;
+        }
+        if (!remixapi::g_remix.SetCameraMediumMaterial) {
+          static bool s_warned = false;
+          if (!s_warned) {
+            s_warned = true;
+            Logger::err("[RemixApi_SetCameraMediumMaterial] SetCameraMediumMaterial function pointer is null in g_remix; calls dropped.");
+          }
+          break;
+        }
+        const remixapi_ErrorCode result = remixapi::g_remix.SetCameraMediumMaterial(&info);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          static uint32_t s_failures = 0;
+          if (s_failures++ < 8) {
+            Logger::err(format_string("[RemixApi_SetCameraMediumMaterial] Remix API call failed (error %d)!", static_cast<int>(result)));
+          }
+        }
+        break;
+      }
+
       case RemixApi_UpdateLightDefinition:
       {
         LightExtensions exts;

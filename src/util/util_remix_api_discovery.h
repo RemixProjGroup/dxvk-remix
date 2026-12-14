@@ -312,6 +312,9 @@ constexpr bool bridgeForwardsStructForVersion(uint32_t function, remixapi_Struct
     default:
       return false;
     }
+  case REMIXAPI_FUNCTION_SETUP_CAMERA:
+    return sType == REMIXAPI_STRUCT_TYPE_CAMERA_INFO || sType == REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT ||
+           sType == REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
   case REMIXAPI_FUNCTION_CREATE_TEXTURE:
     return sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO ||
            (materialClient && sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT);
