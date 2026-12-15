@@ -36,8 +36,8 @@ interface IPomConeField
 };
 
 // The material's height texture. With a cone map it is PomConeMapManager's derived texture (R = height,
-// G = sqrt(cone ratio)), and without one G is ignored. lod is 0 except for coarse self-shadows, which then clear
-// hasCone, since the cones bound mip 0 only.
+// G = sqrt(cone ratio) at mip 0), and without one G is ignored. lod is 0 except for footprint and coarse reads, which then
+// clear hasCone, since the cones bound mip 0 only.
 struct PomSingleConeField : IPomConeField
 {
   uint16_t textureIndex;
@@ -50,7 +50,15 @@ struct PomSingleConeField : IPomConeField
     const float2 heightCone = textures[nonuniformEXT(uint(textureIndex))].SampleLevel(samplers[nonuniformEXT(uint(samplerIndex))], uv, lod).rg;
     return float2(1.0f - heightCone.x, hasCone ? heightCone.y * heightCone.y : 0.0f);
   }
+
 };
+
+// Sets the field's lod, and with it the cones (mip 0 only).
+void pomSingleConeFieldSetLod(inout PomSingleConeField field, bool hasConeMap, float lod)
+{
+  field.lod = lod;
+  field.hasCone = hasConeMap && lod <= 0.0f;
+}
 
 // The sign bit of displaceIn marks a height texture with a cone map (RtOpaqueSurfaceMaterial::writeGPUData).
 // It is read as bits, since displaceIn can be -0.
@@ -64,9 +72,46 @@ PomSingleConeField pomSingleConeFieldCreate(OpaqueSurfaceMaterial opaqueSurfaceM
   PomSingleConeField field;
   field.textureIndex = opaqueSurfaceMaterial.heightTextureIndex;
   field.samplerIndex = opaqueSurfaceMaterial.samplerIndex;
-  field.hasCone = pomMaterialHasConeMap(opaqueSurfaceMaterial);
-  field.lod = 0.0f;
+  pomSingleConeFieldSetLod(field, pomMaterialHasConeMap(opaqueSurfaceMaterial), 0.0f);
   return field;
+}
+
+// The material's relief depth in UV units: displaceIn + displaceOut.
+float sccrTotalHeight(OpaqueSurfaceMaterial opaqueSurfaceMaterial)
+{
+  return abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut);
+}
+
+// The height map's finest texel in UV, along its longer side.
+float sccrHeightTexelUv(OpaqueSurfaceMaterial opaqueSurfaceMaterial)
+{
+  uint width, height, mipLevels;
+  textures[nonuniformEXT(uint(opaqueSurfaceMaterial.heightTextureIndex))].GetDimensions(0, width, height, mipLevels);
+  return rcp(float(max(max(width, height), 1u)));
+}
+
+// How a crossing bracketed over `bracket` is refined: binarySteps - 1 bisections and a false-position step. With a
+// refinePrecision (> 0, in the bracket's unit) the bisections stop once the bracket is under it, without that last step.
+void pomRefinementPlan(uint binarySteps, float bracket, float refinePrecision, out uint bisections, out bool falsePosition)
+{
+  bisections = binarySteps > 0u ? binarySteps - 1u : 0u;
+  falsePosition = binarySteps > 0u;
+  if (refinePrecision > 0.0f)
+  {
+    const uint needed = bracket > refinePrecision ? uint(ceil(log2(bracket / refinePrecision))) : 0u;
+    if (needed <= bisections)
+    {
+      bisections = needed;
+      falsePosition = false;
+    }
+  }
+}
+
+// Where the secant through a bracket's ends crosses the field, as the weight of the end below it. aboveGap > 0 is the
+// margin of the end above the field, belowGap <= 0 that of the end below.
+float pomSecantWeight(float aboveGap, float belowGap)
+{
+  return saturate(aboveGap / max(aboveGap - belowGap, 1e-6f));
 }
 
 // Curvature correction (rtx.displacement.enableCurvatureCorrection): the quadratic term of the smooth base surface
@@ -178,18 +223,9 @@ float3 pomConeStepMarchRefined<Field : IPomConeField>(
   float belowGap = gap;
   // The last refinement step samples at the secant between the bracket ends instead of the middle. The field is
   // bilinear per texel, so that sample lands next to the crossing.
-  uint bisections = binarySteps > 0u ? binarySteps - 1u : 0u;
-  bool falsePosition = binarySteps > 0u;
-  if (refinePrecision > 0.0f)
-  {
-    const float bracket = below.z - above.z;
-    const uint needed = bracket > refinePrecision ? uint(ceil(log2(bracket / refinePrecision))) : 0u;
-    if (needed <= bisections)
-    {
-      bisections = needed;
-      falsePosition = false;
-    }
-  }
+  uint bisections;
+  bool falsePosition;
+  pomRefinementPlan(binarySteps, below.z - above.z, refinePrecision, bisections, falsePosition);
   for (uint j = 0; j < bisections; ++j)
   {
     const float3 middle = 0.5f * (above + below);
@@ -208,7 +244,7 @@ float3 pomConeStepMarchRefined<Field : IPomConeField>(
   iterations += bisections;
   if (falsePosition)
   {
-    const float3 secant = lerp(above, below, saturate(aboveGap / max(aboveGap - belowGap, 1e-6f)));
+    const float3 secant = lerp(above, below, pomSecantWeight(aboveGap, belowGap));
     const float secantGap = field.sampleDepthCone(secant.xy).x - secant.z;
     if (secantGap > 0.0f)
     {
@@ -222,7 +258,7 @@ float3 pomConeStepMarchRefined<Field : IPomConeField>(
     }
     iterations++;
   }
-  return lerp(above, below, saturate(aboveGap / max(aboveGap - belowGap, 1e-6f)));
+  return lerp(above, below, pomSecantWeight(aboveGap, belowGap));
 }
 
 // pomConeStepMarchRefined without a refinePrecision.
@@ -242,6 +278,19 @@ float3 pomConeStepMarch<Field : IPomConeField>(
     field, start, dirUv, minStep, coneSteps, maxSteps, binarySteps, 0.0f, maxDepth, crossed, iterations);
 }
 
+// One sample of the soft self-shadow (sccrShadowSoftness): a ray passing gap (depth) above the field, remaining (depth)
+// before the texel, is lit at gap >= remaining x softPenumbra + softFloor. Samples within two steps of the texel are the
+// texel's own surroundings and count as lit.
+float sccrSoftTerm(float gap, float remaining, float minStep, float softPenumbra, float softFloor)
+{
+  if (!(remaining > 2.0f * minStep))
+  {
+    return 1.0f;
+  }
+  const float width = remaining * softPenumbra + softFloor;
+  return width > 0.0f ? saturate(gap / width) : 1.0f;
+}
+
 // The self-shadow march: the light ray from start (depth 0) down to the texel at texelDepth, in the steps of
 // pomConeStepMarchRefined. Returns saturate(1.5 - (texelDepth - hit) / minStep) for the first crossing, or 1 without one.
 // The march ends lit on reaching the texel, without sampling it, since the texel lies on the field.
@@ -256,12 +305,18 @@ float pomConeStepVisibility<Field : IPomConeField>(
   uint binarySteps,
   float refinePrecision,
   float texelDepth,
-  inout uint iterations)
+  inout uint iterations,
+  float softPenumbra = 0.0f,
+  float softFloor = 0.0f)
 {
   // Brackets ending at or above occludedDepth give 0, and brackets starting at or below litDepth give 1.
   const float occludedDepth = texelDepth - 1.5f * minStep;
   const float litDepth = texelDepth - 0.5f * minStep;
   const float rayRatio = length(dirUv);
+  // Soft shadows (sccrShadowSoftness): every sample the ray passes above, more than two steps from the texel, darkens the
+  // result to gap / (distance to the texel x softPenumbra + softFloor), all in depth. Off when both are 0.
+  const bool softShadows = softPenumbra > 0.0f || softFloor > 0.0f;
+  float soft = 1.0f;
   float3 position = start;
   float gap = 1.0f; // The field's depth minus the ray's, positive above the field.
   float3 above = start;
@@ -271,7 +326,7 @@ float pomConeStepVisibility<Field : IPomConeField>(
   {
     if (position.z >= texelDepth)
     {
-      return 1.0f;
+      return soft;
     }
     const float2 depthCone = field.sampleDepthCone(position.xy);
     gap = depthCone.x - position.z;
@@ -280,11 +335,15 @@ float pomConeStepVisibility<Field : IPomConeField>(
       break;
     }
     float advance = minStep;
+    const float remaining = texelDepth - position.z;
+    if (softShadows)
+    {
+      soft = min(soft, sccrSoftTerm(gap, remaining, minStep, softPenumbra, softFloor));
+    }
     if (i < coneSteps && depthCone.y > 0.0f)
     {
       advance = max(depthCone.y * gap / (rayRatio + depthCone.y), minStep);
     }
-    const float remaining = texelDepth - position.z;
     above = position;
     aboveGap = gap;
     hasPrev = true;
@@ -299,7 +358,7 @@ float pomConeStepVisibility<Field : IPomConeField>(
   if (gap > 0.0f)
   {
     // Out of steps without a crossing.
-    return 1.0f;
+    return soft;
   }
   if (!hasPrev)
   {
@@ -315,21 +374,12 @@ float pomConeStepVisibility<Field : IPomConeField>(
   }
   if (above.z >= litDepth)
   {
-    return 1.0f;
+    return soft;
   }
   // pomConeStepMarchRefined's refinement, with the same two checks after each step.
-  uint bisections = binarySteps > 0u ? binarySteps - 1u : 0u;
-  bool falsePosition = binarySteps > 0u;
-  if (refinePrecision > 0.0f)
-  {
-    const float bracket = below.z - above.z;
-    const uint needed = bracket > refinePrecision ? uint(ceil(log2(bracket / refinePrecision))) : 0u;
-    if (needed <= bisections)
-    {
-      bisections = needed;
-      falsePosition = false;
-    }
-  }
+  uint bisections;
+  bool falsePosition;
+  pomRefinementPlan(binarySteps, below.z - above.z, refinePrecision, bisections, falsePosition);
   for (uint j = 0; j < bisections; ++j)
   {
     const float3 middle = 0.5f * (above + below);
@@ -339,9 +389,14 @@ float pomConeStepVisibility<Field : IPomConeField>(
     {
       above = middle;
       aboveGap = middleGap;
+      // The refinement's samples above the field also count for the penumbra (closer to the closest pass).
+      if (softShadows)
+      {
+        soft = min(soft, sccrSoftTerm(middleGap, texelDepth - middle.z, minStep, softPenumbra, softFloor));
+      }
       if (above.z >= litDepth)
       {
-        return 1.0f;
+        return soft;
       }
     }
     else
@@ -356,7 +411,7 @@ float pomConeStepVisibility<Field : IPomConeField>(
   }
   if (falsePosition)
   {
-    const float3 secant = lerp(above, below, saturate(aboveGap / max(aboveGap - belowGap, 1e-6f)));
+    const float3 secant = lerp(above, below, pomSecantWeight(aboveGap, belowGap));
     const float secantGap = field.sampleDepthCone(secant.xy).x - secant.z;
     iterations++;
     if (secantGap > 0.0f)
@@ -370,8 +425,8 @@ float pomConeStepVisibility<Field : IPomConeField>(
       belowGap = secantGap;
     }
   }
-  const float3 hit = lerp(above, below, saturate(aboveGap / max(aboveGap - belowGap, 1e-6f)));
-  return saturate(1.5f - (texelDepth - hit.z) / minStep);
+  const float3 hit = lerp(above, below, pomSecantWeight(aboveGap, belowGap));
+  return min(saturate(1.5f - (texelDepth - hit.z) / minStep), soft);
 }
 
 // Step LOD (rtx.displacement.enableStepLod, cb.pomStepLodScale, 0 when off). A march only resolves its footprint, a
@@ -446,30 +501,115 @@ float sccrIndirectShadowFootprint(float coneRadius, float4 pomCoords)
 // A self-shadow march's footprint in UV and the mip it reads. coarse is set for an indirect-light query
 // (footprintArg >= 0) with the option on. texelUv is the height map's finest texel in UV, 0 when unknown, and
 // parallaxUv the light ray's UV travel over the whole depth range.
+// footprintUv is the step LOD's footprint and lod the field's mip. pixelUv is the UV footprint the shadow is seen at (0
+// when unknown), for the soft shadows' floor (sccrShadowSoftness).
 struct SccrShadowFootprint
 {
   bool coarse;
   float footprintUv;
   float lod;
+  float pixelUv;
 };
 
-SccrShadowFootprint sccrShadowFootprint(float footprintArg, float texelUv, float parallaxUv)
+// directFootprintUv is the camera pixel's UV footprint at a full-detail query (sccrCameraFootprintUv; 0 when unknown), for
+// the soft shadows' floor. A full-detail query reads mip 0 and steps at the height map's texel.
+SccrShadowFootprint sccrShadowFootprint(float footprintArg, float texelUv, float parallaxUv, float directFootprintUv = 0.0f)
 {
   SccrShadowFootprint footprint;
   footprint.coarse = footprintArg >= 0.0f && cb.pomSccrIndirectShadowSteps > 0u;
   footprint.footprintUv = texelUv;
   footprint.lod = 0.0f;
+  footprint.pixelUv = 0.0f;
   if (!footprint.coarse)
   {
+    footprint.pixelUv = max(directFootprintUv, 0.0f);
     return footprint;
   }
   footprint.footprintUv = max(max(footprintArg, parallaxUv / float(cb.pomSccrIndirectShadowSteps)), texelUv);
+  footprint.pixelUv = footprint.footprintUv;
   if (texelUv > 0.0f)
   {
     // The mip whose texel is half the footprint.
     footprint.lod = max(log2(footprint.footprintUv / texelUv) - 1.0f, 0.0f);
   }
   return footprint;
+}
+
+// Soft self-shadows (rtx.displacement.shadowSoftness, cb.pomSccrShadowSoftTan = tan of the added angular radius, 0 for hard
+// shadows): the softPenumbra and softFloor of pomConeStepVisibility for a light ray with dirUv per unit of depth. An
+// occluder a vertical gap g above the ray, a depth d before the texel, lies g cos(e) from the ray, whose penumbra there is
+// d / sin(e) x tan(a) wide (e: the light's elevation), so the shadow is lit at g >= d tan(a) / (sin(e) cos(e)). The
+// elevation is limited to 60 degrees, where the vertical gap stops measuring the distance to the ray. The floor keeps a
+// penumbra of at least half a pixel footprint (footprint.pixelUv) of travel, so distant shadows stay soft, not aliased.
+void sccrShadowSoftness(float3 rayDirection, float2 dirUv, SccrShadowFootprint footprint,
+                        out float softPenumbra, out float softFloor)
+{
+  softPenumbra = 0.0f;
+  softFloor = 0.0f;
+  if (!(cb.pomSccrShadowSoftTan > 0.0f))
+  {
+    return;
+  }
+  // cot(e), at least cot(60 degrees).
+  const float cotElevation = max(length(rayDirection.xy) / max(rayDirection.z, 1e-4f), 0.57735f);
+  softPenumbra = cb.pomSccrShadowSoftTan * (1.0f + cotElevation * cotElevation) / cotElevation;
+  const float dirLength = length(dirUv);
+  if (footprint.pixelUv > 0.0f && dirLength > 0.0f)
+  {
+    softFloor = 0.5f * footprint.pixelUv / dirLength;
+  }
+}
+
+// A camera pixel's UV footprint at position, from the camera distance and spread angle only (no view angle), for marches
+// that know no pixel footprint (self-shadows) and for the distance fade. 0 when uvToWorld is unknown.
+float sccrCameraFootprintUv(float3 position, float uvToWorld)
+{
+  if (!(uvToWorld > 0.0f))
+  {
+    return 0.0f;
+  }
+  return 2.0f * length(position - cameraGetWorldPosition(cb.camera)) * cb.screenSpacePixelSpreadHalfAngle / uvToWorld;
+}
+
+// The most a march travels sideways per unit of depth when the distance fade measures the relief, so a near-silhouette
+// view does not keep relief alive forever.
+static const float kSccrFadeMaxSlope = 10.0f;
+
+// Distance fade (rtx.displacement.distanceFadeStartPixels / EndPixels): fades the relief once it is too small to see.
+// Its on-screen size is the parallax it can show, in camera pixels: the relief's world depth (sccrWorldDepth), times the
+// view's slope over the surface (at least 1, at most kSccrFadeMaxSlope), over a camera pixel's world size at position.
+// 1 at distanceFadeStartPixels or more, falling linearly to 0 (flat) at distanceFadeEndPixels. Independent of the
+// texture's resolution, and from the camera position only, so the relief and its self-shadows fade alike and plain SCCR
+// keeps the shell's depth wherever the depth is visible. 1 when the option is off or uvToWorld unknown.
+float sccrDistanceFade(OpaqueSurfaceMaterial opaqueSurfaceMaterial, float3 position, float uvToWorld, float3 normal)
+{
+  if (!(cb.pomSccrFadeStart > cb.pomSccrFadeEnd) || !(uvToWorld > 0.0f))
+  {
+    return 1.0f;
+  }
+  const float3 toCamera = cameraGetWorldPosition(cb.camera) - position;
+  const float pixelWorld = 2.0f * length(toCamera) * cb.screenSpacePixelSpreadHalfAngle;
+  if (!(pixelWorld > 0.0f))
+  {
+    return 1.0f;
+  }
+  const float worldDepth = sccrWorldDepth(sccrTotalHeight(opaqueSurfaceMaterial), uvToWorld);
+  const float cosView = abs(dot(normal, safeNormalize(toCamera, normal)));
+  const float slope = sqrt(max(1.0f - cosView * cosView, 0.0f)) / max(cosView, 1.0f / kSccrFadeMaxSlope);
+  const float pixels = worldDepth * clamp(slope, 1.0f, kSccrFadeMaxSlope) / pixelWorld;
+  return saturate((pixels - cb.pomSccrFadeEnd) / (cb.pomSccrFadeStart - cb.pomSccrFadeEnd));
+}
+
+// The view direction's z in the parallax frame as the march divides by it: at least 1e-4.
+float sccrViewZ(float z)
+{
+  return max(z, 1e-4f);
+}
+
+// sccrDepthScale times the distance fade: the depth scale of a plain SCCR hit's relief and of its self-shadows.
+float sccrFadedDepthScale(OpaqueSurfaceMaterial opaqueSurfaceMaterial, float3 position, float uvToWorld, float3 normal)
+{
+  return sccrDepthScale(uvToWorld) * sccrDistanceFade(opaqueSurfaceMaterial, position, uvToWorld, normal);
 }
 
 // A pixel's UV extent along dirUv, from the ray-cone footprint ellipse (textureGradientX / Y), at output resolution
@@ -500,7 +640,7 @@ bool sccrViewRayScaled(
 {
   const float displaceIn = abs(float(opaqueSurfaceMaterial.displaceIn));
   const float totalHeight = displaceIn + float(opaqueSurfaceMaterial.displaceOut);
-  dirUv = -viewDir.xy / max(viewDir.z, 1e-4f) * (totalHeight * depthScale);
+  dirUv = -viewDir.xy / sccrViewZ(viewDir.z) * (totalHeight * depthScale);
   // The mesh surface lies (1 - neutralHeight) units of depth below the top of the field.
   // rtx.displacement.zeroPlane overrides the material's split when set (cb.pomSccrZeroPlane >= 0).
   const float neutralHeight = cb.pomSccrZeroPlane >= 0.0f ? cb.pomSccrZeroPlane : (totalHeight > 0.0f ? displaceIn / totalHeight : 1.0f);
@@ -525,8 +665,14 @@ bool sccrViewRay(
 // With rtx.displacement.enableStableFrame in SCCR mode it is the triangle normal, so the relief moves rigidly with the
 // triangle. Otherwise it is the interpolated geometry normal, which shears the frame across smoothed triangles.
 // The frame is inverted as a whole, so mirrored UVs need nothing.
+// A flat-skipped pixel with rtx.displacement.shell.flatSkipShellFrame takes the shell's direction at the hit
+// (SurfaceInteraction.pomFlatShellNormal, set by sccrShellResolve), so plain SCCR there extends the relief as the shell does.
 vec3 pomParallaxFrameNormal(SurfaceInteraction surfaceInteraction)
 {
+  if (dot(surfaceInteraction.pomFlatShellNormal, surfaceInteraction.pomFlatShellNormal) > 0.0f)
+  {
+    return surfaceInteraction.pomFlatShellNormal;
+  }
   if (cb.pomMode != DisplacementMode::SCCR || cb.pomSccrStableFrame == 0u)
   {
     return surfaceInteraction.geometryNormal;
@@ -625,7 +771,8 @@ bool sccrPrimaryRay(
   float3 viewDir,
   out SccrPrimaryRay ray)
 {
-  const float depthScale = sccrDepthScale(surfaceInteraction.pomUvToWorld);
+  const float depthScale = sccrFadedDepthScale(opaqueSurfaceMaterial, surfaceInteraction.position,
+                                               surfaceInteraction.pomUvToWorld, surfaceInteraction.geometryNormal);
   float meshDepth;
   ray.curve = sccrBaseCurveFlat(surfaceInteraction.textureCoordinates);
   ray.depthAlpha = 0.0f;
@@ -638,12 +785,14 @@ bool sccrPrimaryRay(
     return false;
   }
   // The world size of one unit of march depth.
-  const float totalHeight = (abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut)) * depthScale;
+  const float totalHeight = sccrTotalHeight(opaqueSurfaceMaterial) * depthScale;
   const float worldPerDepth = totalHeight * surfaceInteraction.pomUvToWorld;
   ray.meshDepth = meshDepth;
   ray.worldPerDepth = worldPerDepth;
   const float baseBound = surfaceInteraction.pomBaseLinear.w;
-  if (cb.pomSccrCurvatureScale <= 0.0f || !(worldPerDepth > 0.0f) || !(baseBound > 0.0f))
+  // The base surface is laid over the flat triangle, so a flat-skipped pixel in the shell's frame takes none.
+  const bool shellFrame = dot(surfaceInteraction.pomFlatShellNormal, surfaceInteraction.pomFlatShellNormal) > 0.0f;
+  if (shellFrame || cb.pomSccrCurvatureScale <= 0.0f || !(worldPerDepth > 0.0f) || !(baseBound > 0.0f))
   {
     return true;
   }
@@ -683,7 +832,7 @@ float sccrDepthOffset(
   }
   const float meshRelativeDepth = (hitDepth - ray.depthAlpha) / ray.depthBeta - ray.meshDepth;
   // The same clamp on the view angle as sccrViewRayScaled.
-  const float normalPerDistance = max(viewDir.z, 1e-4f) * viewDirFrameLength;
+  const float normalPerDistance = sccrViewZ(viewDir.z) * viewDirFrameLength;
   const float offset = meshRelativeDepth * ray.worldPerDepth / normalPerDistance;
   return (isinf(offset) || isnan(offset)) ? 0.0f : offset;
 }
@@ -704,11 +853,11 @@ float3 sccrCalculateTexcoord(
   SccrCurvedField<PomSingleConeField> field;
   field.field = pomSingleConeFieldCreate(opaqueSurfaceMaterial);
   field.curve = ray.curve;
+  const float viewFootprintUv = sccrViewFootprint(surfaceInteraction, ray.dirUv);
   const float numSamples = pomGetNumSamples(viewDir);
   // 1 unless the curvature correction starts the march above the top of the field.
   const float marchDepth = 1.0f - ray.start.z;
-  const SccrStepLod lod = sccrStepLod(length(ray.dirUv) * marchDepth, sccrViewFootprint(surfaceInteraction, ray.dirUv),
-                                      marchDepth, rcp(numSamples));
+  const SccrStepLod lod = sccrStepLod(length(ray.dirUv) * marchDepth, viewFootprintUv, marchDepth, rcp(numSamples));
   if (lod.skip)
   {
     // The march moves less than a fraction of a pixel, so the depth at the mesh's texcoord places the hit.
@@ -724,14 +873,16 @@ float3 sccrCalculateTexcoord(
 // Same contract as pomSampleVisibility. The light ray is marched backwards from the top of the field down to the texel,
 // since relaxed cones only hold for rays entering the field from above. depthScale is the primary march's, so shadows
 // match the relief. footprintUv is >= 0 for a coarse indirect-light query and kSccrFullShadow for full detail.
+// directFootprintUv (sccrCameraFootprintUv, 0 when unknown) sets the soft shadows' floor of a full-detail query.
 float sccrSampleVisibility(
   OpaqueSurfaceMaterial opaqueSurfaceMaterial,
   float2 texcoord,
   float3 rayDirection,
   float depthScale = 1.0f,
-  float footprintUv = kSccrFullShadow)
+  float footprintUv = kSccrFullShadow,
+  float directFootprintUv = 0.0f)
 {
-  const float totalHeight = (abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut)) * depthScale;
+  const float totalHeight = sccrTotalHeight(opaqueSurfaceMaterial) * depthScale;
   if (totalHeight <= 0.0f)
   {
     return 1.0f;
@@ -739,13 +890,10 @@ float sccrSampleVisibility(
   const float2 dirUv = -rayDirection.xy / max(rayDirection.z, 1e-4f) * totalHeight;
   // Step LOD uses the height map's texels, since a shadow ray has no pixel footprint here.
   // Coarse queries use their own footprint and its mip.
-  uint width, height, mipLevels;
-  textures[nonuniformEXT(uint(opaqueSurfaceMaterial.heightTextureIndex))].GetDimensions(0, width, height, mipLevels);
-  const float texelUv = rcp(float(max(max(width, height), 1u)));
-  const SccrShadowFootprint footprint = sccrShadowFootprint(footprintUv, texelUv, length(dirUv));
+  const float texelUv = sccrHeightTexelUv(opaqueSurfaceMaterial);
+  const SccrShadowFootprint footprint = sccrShadowFootprint(footprintUv, texelUv, length(dirUv), directFootprintUv);
   PomSingleConeField field = pomSingleConeFieldCreate(opaqueSurfaceMaterial);
-  field.lod = footprint.lod;
-  field.hasCone = field.hasCone && footprint.lod <= 0.0f;
+  pomSingleConeFieldSetLod(field, pomMaterialHasConeMap(opaqueSurfaceMaterial), footprint.lod);
   // The texel is read at the march's mip, so it lies on the field the march sees.
   const float texelDepth = field.sampleDepthCone(texcoord).x;
   if (texelDepth <= 0.0f)
@@ -753,6 +901,7 @@ float sccrSampleVisibility(
     return 1.0f;
   }
   const float numSamples = pomGetNumSamples(rayDirection);
+  // Full-detail queries step at the height map's texel (their footprint), coarse ones at their own footprint.
   const SccrStepLod lod = footprint.coarse ?
     sccrFootprintLod(length(dirUv) * texelDepth, footprint.footprintUv, texelDepth, rcp(numSamples), 1.0f) :
     sccrStepLod(length(dirUv) * texelDepth, texelUv, texelDepth, rcp(numSamples));
@@ -764,12 +913,14 @@ float sccrSampleVisibility(
   // The result below ramps over one step, so an eighth of one is precise enough.
   const float refinePrecision = lod.refinePrecision > 0.0f ? 0.125f * minStep : 0.0f;
   const float3 start = float3(texcoord - dirUv * texelDepth, 0.0f);
+  float softPenumbra, softFloor;
+  sccrShadowSoftness(rayDirection, dirUv, footprint, softPenumbra, softFloor);
   uint iterations = 0;
   // A crossing within half a step of the texel is the texel itself, and one a step and a half short of it is an occluder.
   return pomConeStepVisibility(
     field, start, dirUv, minStep, cb.pomConeShadowSteps,
     cb.pomConeShadowSteps + uint(ceil(texelDepth / minStep)) + 1u, footprint.coarse ? 0u : cb.pomBinarySteps,
-    refinePrecision, texelDepth, iterations);
+    refinePrecision, texelDepth, iterations, softPenumbra, softFloor);
 }
 
 // DEBUG_VIEW_POM_CONE_RATIO: sqrt(cone ratio) as grey, blue where the cone is not generated yet, red for a displaced

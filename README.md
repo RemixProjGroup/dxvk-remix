@@ -343,5 +343,6 @@ DLSS) are used unmodified under their own licenses.
 - [CR](https://github.com/sambow23): maintainer
 - [TheGreatHMMMM](https://github.com/TheGreatHMMMM): contributor
 - [Gokuwashere](https://github.com/BrunchyChineapple): contributor
+- [TommyCreo](https://github.com/TommyCreo21): contributor
 
 Questions? Open an issue or ask on the [RTX Remix Discord](https://discord.gg/c7J6gUhXMk).
