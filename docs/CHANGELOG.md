@@ -52,6 +52,7 @@ RTXDI's initial candidates rank lights without visibility, so a sun that is bloc
 - Options: added `rtx.di.distantLightVisibility` (default off), under the RTXDI settings as Distant Light Visibility. Preset-independent: it fixes a sampling failure rather than trading quality for speed, and costs at most one shadow ray per pixel only where a distant and a local light both reach the pixel.
 - Measured: that interior on the Medium preset (performance mode), RTXDI with the option off / on / light BVH: final image mean luma 24.5 / 27.4 / 27.9, frame-to-frame p99 change 1.7 / 1.0 / 1.0, pixels lit in the noisy direct diffuse view 10% / 26% / 28%.
 - Compile time: the initial sampling pass traces all its shadow rays from one call site, so the option adds little shader code. Cold compile on an RTX 5080, base / with the option: `rtxdi_initial_sampling` 0.53 / 0.63 s, `rtxdi_initial_sampling_layers` 0.78 / 0.94 s, all 28 RTXDI and light BVH pipelines 10.7 / 11.2 s. With a separate trace for each case it had been 1.38 s and 2.14 s.
+- Compile time, all 702 pipelines: 655 timed on the RTX 5080 under Linux, 2270.0 / 2269.6 s in total. The other 47 crash that Linux driver on both sides and were timed on an RTX 5080 Laptop GPU under Windows, 681.6 / 680.8 s. No pipeline is more than 20 % or 2 s slower than base. The pipelines over 30 s (`integrate_direct` ray-query variants, 31-51 s) are as slow at base.
 - Commits: the commit that adds this entry, and the commit that moves the shadow rays to one call site.
 
 ## 2026-12-13
