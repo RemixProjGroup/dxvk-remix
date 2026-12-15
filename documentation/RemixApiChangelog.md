@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-13: version 1.13.0, hex tiling. New category bit
+  `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
+  repetition of the instance's tiled textures, like the texture list
+  `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
+  bits from 27 to upstream, which assigns its own upward. No struct or interface
+  slot changes. See `documentation/HexTiling.md`.
 - 2026-12-11: `__sky.sealed` game value. `"1"` while `__sky.interior` is `"1"`
   tells NUMOS that the plugin verified the space has no openings to the
   outside, and the v3 haze then gets no sun or sky light. Optional. No interface

@@ -216,6 +216,7 @@ namespace dxvk {
     {"ignorelights", "Ignore Lights (optional)", &RtxOptions::ignoreLightsObject()},
     {"particletextures", "Particle Texture (optional)", &RtxOptions::particleTexturesObject()},
     {"haircardtextures", "Hair Cards Texture (optional)", &RtxOptions::hairCardTexturesObject()},
+    {"hextilingtextures", "Hide Texture Repetition (optional)", &RtxOptions::hexTilingTexturesObject()},
     {"beamtextures", "Beam Texture (optional)", &RtxOptions::beamTexturesObject()},
     {"lightconvertertextures", "Add Light to Textures (optional)", &RtxOptions::lightConverterObject()},
     {"decaltextures", "Decal Texture (optional)", &RtxOptions::decalTexturesObject()},
@@ -974,6 +975,20 @@ namespace dxvk {
             RemixGui::SliderFloat2("Layered Motion Direction", &OpaqueMaterialOptions::layeredWaterNormalMotionObject(), -1.0f, 1.0f, "%.3f", sliderFlags);
             RemixGui::SliderFloat("Layered Motion Scale", &OpaqueMaterialOptions::layeredWaterNormalMotionScaleObject(), -10.0f, 10.0f, "%.3f", sliderFlags);
             RemixGui::SliderFloat("LOD bias", &OpaqueMaterialOptions::layeredWaterNormalLodBiasObject(), 0.0f, 16.0f, "%.3f", sliderFlags);
+          }
+
+          RemixGui::Checkbox("Hide Texture Repetition", &HexTilingOptions::enableObject());
+
+          if (HexTilingOptions::enable()) {
+            ImGui::Indent();
+            ImGui::TextWrapped("Applies to the textures tagged \"Hide Texture Repetition\" in Step 1: Categorize Textures of the Game Setup tab. "
+                               "Good for ground, rock and dirt. Bricks, planks and tiles would look broken.");
+            RemixGui::DragFloat("Patch Size (texture repeats)", &HexTilingOptions::cellSizeObject(), 0.01f, 0.1f, 10.0f, "%.2f", sliderFlags);
+            RemixGui::DragFloat("Patch Border Sharpness", &HexTilingOptions::blendSharpnessObject(), 0.1f, 1.0f, 64.0f, "%.1f", sliderFlags);
+            RemixGui::DragFloat("Height Map Decides Borders", &HexTilingOptions::heightInfluenceObject(), 0.1f, 0.0f, 63.0f, "%.1f", sliderFlags);
+            RemixGui::Checkbox("Turn Patches Randomly", &HexTilingOptions::enableRotationObject());
+            RemixGui::Checkbox("Smooth Patch Borders (less noise)", &HexTilingOptions::blendPrimarySurfacesObject());
+            ImGui::Unindent();
           }
 
           ImGui::Unindent();
