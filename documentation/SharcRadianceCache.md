@@ -26,6 +26,9 @@ Two behaviours extend the SDK integration guide:
   specular lobe toward the camera is left out because a cell is read from every direction; with it,
   glossy cells held highlights and mirror images that cache resampling fed back. Without the
   primary, a path whose first bounce escapes to the sky contributes nothing at all.
+  The NEE cache sample of the primary is taken later, in the Integrate NEE pass, and never reaches a
+  cell. So an emissive surface that the first bounce of an update path hits counts in full there,
+  without the MIS weight the query path gives it.
 - A first bounce that escapes to the sky is re-sampled from a cosine lobe about the primary normal
   (`rtx.sharc.updateSkyRetries`), so the update budget lands on geometry more often outdoors. What a
   cell stores does not depend on how a ray reached it, so this changes which cells receive samples,
