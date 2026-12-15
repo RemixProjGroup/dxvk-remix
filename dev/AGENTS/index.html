@@ -5370,6 +5370,7 @@
 <li><code>docs/</code> holds plans, handoffs, <code>CHANGELOG.md</code>, <code>BRANCHING.md</code>, <code>CONTRIBUTING.md</code> and <code>upstream-sync.md</code>. Some feature documents still live in <code>docs/</code> (<code>RemixApi.md</code>, <code>RemixSkyAPI.md</code>, <code>RemixFx.md</code>, <code>PostProcessingStack.md</code>, <code>ShaderVariants.md</code>); they move to <code>documentation/</code> in the cleanup before release. New feature documents go in <code>documentation/</code>.</li>
 <li><code>docs/archive/</code> holds retired documents, kept for history. They are not rules.</li>
 <li>Rationale for a change goes in the commit message, not in comments or feature documents.</li>
+<li>The documentation site builds with <code>mkdocs build --strict</code>, which fails on a page that is not in the <code>nav</code> of <code>mkdocs.yml</code>. A new page under <code>documentation/</code>, <code>docs/</code> or <code>wiki/</code> gets its <code>nav</code> line in the same commit. Check with <code>pip install -r wiki/requirements.txt</code> and <code>mkdocs build --strict --site-dir &lt;temporary folder&gt;</code> before pushing.</li>
 </ul>
 <h3 id="api-documentation">API Documentation<a class="headerlink" href="#api-documentation" title="Permanent link">&para;</a></h3>
 <p>The Remix C API is the integration contract for plugins and host applications. Any change to the surface updates the matching documents in the same commit. Reviewers reject API changes that ship without them.</p>
