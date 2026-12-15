@@ -332,6 +332,13 @@ namespace dxvk {
     }
   }
 
+  void AccelManager::retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry) {
+    if (blasEntry.dynamicBlas != nullptr) {
+      retireActiveDynamicBlas(ctx, blasEntry.dynamicBlas);
+      blasEntry.dynamicBlas = nullptr;
+    }
+  }
+
   VkDeviceSize AccelManager::releaseIdlePooledBlas() {
     // Touched this frame = current TLAS; last frame = previous TLAS. One extra frame of
     // margin, as garbageCollection() keeps at least two.
@@ -1007,6 +1014,7 @@ namespace dxvk {
     const uint32_t optOwnBlasToggledFrames = RtxOptions::ownBlasForToggledInstancesFrames();
     const bool optSplitByPreserveState = RtxOptions::splitBlasBucketsByPreserveState();
     const bool optSplitByVolatility = RtxOptions::splitBlasBucketsByVolatility();
+    const uint32_t optVolatileFrames = optSplitByVolatility ? AccelManager::volatileGeometryFrames() : 0;
     const uint32_t optMaxPrimsPerMergedBucket = RtxOptions::maxPrimsPerMergedBucket();
     const float optMergedBucketCellSize = RtxOptions::effectiveMergedBucketCellSize();
     const uint32_t optClusterYoungFrames = RtxOptions::clusterYoungFrames();
@@ -1424,7 +1432,10 @@ namespace dxvk {
           continue;
         }
         const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-        if (since > currentFrame || currentFrame - since < optClusterYoungFrames) {
+        // A volatile bucket folds no sooner than its members lose the volatile key
+        // (rtx.accel.volatileGeometryFrames), or the fold would only rebuild it as it is.
+        const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+        if (since > currentFrame || currentFrame - since < foldFrames) {
           continue;
         }
         BlasBucketKey base = cached.key;
@@ -1867,8 +1878,13 @@ namespace dxvk {
         // Keep geometry that changes by itself (skinned, or refit this frame) out of the
         // buckets holding static geometry, so a single small skinned mesh does not rebuild
         // a merged BLAS full of static clutter every frame.
+        // rtx.accel.volatileGeometryFrames: geometry that changed recently stays volatile, so geometry
+        // that changes every few frames does not move between the static and volatile buckets and rebuild both.
+        // The first upload (frameLastUpdated == frameCreated) does not count, since the young key keeps new geometry apart.
+        const bool changedRecently = optVolatileFrames != 0 && blasEntry->frameLastUpdated != blasEntry->frameCreated &&
+          withinFrames(blasEntry->frameLastUpdated, optVolatileFrames);
         bucketKey.isVolatile = optSplitByVolatility
-          && (blasEntry->input.getSkinningState().numBones != 0 || blasGeometryChanged);
+          && (blasEntry->input.getSkinningState().numBones != 0 || blasGeometryChanged || changedRecently);
         // rtx.mergedBucketCellSize: without it, buckets take instances in table order from the whole
         // world, so the merged BLASes overlap and the TLAS cannot cull them.
         bucketKey.spatialCell = mergedBucketCellOf(*instance, optMergedBucketCellSize, m_originShift);
@@ -2272,6 +2288,13 @@ namespace dxvk {
         build = true;
       }
 
+      // An opacity micromap bound before or after the update requires a full build: updating a BLAS that contains
+      // opacity micromaps leads to sporadic device lost errors.
+      if (update && !build && (selectedBlas->hasOmm || blasEntry->buildGeometries[0].geometry.triangles.pNext != nullptr)) {
+        update = false;
+        build = true;
+      }
+
       // rtx.compactStableBlas: a compacted BLAS has no room for a build and is not refit.
       // Any GPU work on it goes into a fresh full-size BLAS instead (build always allocates one).
       if (selectedBlas.ptr() && selectedBlas->isCompacted() && update) {
@@ -2601,7 +2624,10 @@ namespace dxvk {
         for (const CachedBucketState& cached : m_cachedBuckets) {
           if (cached.key.young || (cached.key.isVolatile && !cached.noFold)) {
             const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + optClusterYoungFrames);
+            // Same wait as the fold check above, or a volatile bucket would end the full-skip fast path every frame
+            // from since + young until it may fold.
+            const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + foldFrames);
           }
         }
       }
@@ -3511,6 +3537,10 @@ namespace dxvk {
         typeBaseOffset[batch.tlasType]
         + m_mergedInstances[batch.tlasType].size() * sizeof(VkAccelerationStructureInstanceKHR)
         + batch.firstIndexInType * sizeof(VkAccelerationStructureInstanceKHR));
+
+      // The full-skip fast path in mergeInstancesIntoBlas keeps the batches of the last rebuild, but the surface's
+      // previous transform moves on every frame, so take it from the template surface the CPU uploads this frame.
+      batch.prevObjectToWorld = m_reorderedSurfaces[batch.baseSurfaceIndex]->surface.prevObjectToWorld;
     }
 
     // Dispatch the GPU culling compute shader via PointInstancerSystem
@@ -4067,7 +4097,8 @@ namespace dxvk {
     info.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
+    // The point instancer culling pass reads and writes surface records in a compute shader.
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     info.size = align(surfacesGPUSize, kBufferAlignment);
     if (m_surfaceBuffer == nullptr || info.size > m_surfaceBuffer->info().size) {
       m_surfaceBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Buffer");
@@ -4258,6 +4289,7 @@ namespace dxvk {
     }
 
     // Create and upload the primitive id prefix sum buffer
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
     auto updatePrefixSumBuffer = [&info, this, ctx](std::vector<uint32_t>& prefixSumList, Rc<DxvkBuffer>& prefixSumBuffer) {
       info.size = std::max(prefixSumList.size(), 1llu) * sizeof(prefixSumList[0]);
 

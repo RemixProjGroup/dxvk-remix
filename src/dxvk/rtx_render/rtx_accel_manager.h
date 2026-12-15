@@ -166,6 +166,12 @@ public:
   RTX_OPTION("rtx.accel", float, tlasRefitMovedFraction, 0.25f,
              "With rtx.accel.tlasRefit: a TLAS is fully built again when more than this fraction (0 to 1) of its "
              "instances moved since its last full build.");
+  RTX_OPTION("rtx.accel", uint32_t, volatileGeometryFrames, 0,
+             "With rtx.splitBlasBucketsByVolatility, geometry whose vertex data changed within this many frames also "
+             "stays in the volatile merged BLAS buckets, not only geometry refit this frame. Geometry that changes "
+             "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
+             "the static geometry they hold. The first upload of new geometry does not count. Volatile buckets fold back "
+             "into their static cluster only while rtx.accel.clusterYoungFrames is above 0. 0 = off.");
 
   AccelManager(AccelManager const&) = delete;
   AccelManager& operator=(AccelManager const&) = delete;
@@ -201,6 +207,11 @@ public:
 
   // Clean up instances which are deemed as no longer required
   void garbageCollection();
+
+  // Hands a BLAS entry's dynamic BLAS and its micromaps to the context's command list before the entry is destroyed.
+  // With rtx.trackDynamicBlasOnChange off, no command list after the entry's last frame tracks them, but the next
+  // frame may still trace that frame's TLAS, which references them.
+  void retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry);
 
   // Prepares instance buffers for rendering by the GPU
   void prepareSceneData(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers, InstanceManager& instanceManager);

@@ -740,6 +740,14 @@ namespace dxvk {
       return D3D_OK;
     } catch (const DxvkError& e) {
       Logger::err(e.message());
+
+      // NV-DXVK start: Discard the interrupted present
+      // Pending barriers can reference resources that were released during unwinding, and the next frame's
+      // SyncFrameLatency waits for this frame's signal.
+      m_context->discardRecording();
+      SignalFrameLatency();
+      // NV-DXVK end
+
       return D3DERR_DEVICEREMOVED;
     }
   }
@@ -1401,27 +1409,34 @@ namespace dxvk {
 
       uint32_t imageIndex = 0;
 
-      // NV-DXVK start: DLFG integration
+      // NV-DXVK start: DLFG integration, and bounded acquire retries
       VkResult status = presenter->acquireNextImage(sync, imageIndex);
-      // NV-DXVK end
 
-      while (status != VK_SUCCESS) {
+      // A swap chain that keeps failing to hand out an image (for example out of memory) is recreated a few times,
+      // then the frame skips its present instead of retrying forever.
+      constexpr uint32_t kMaxSwapChainRecreations = 3;
+      for (uint32_t recreateCount = 0; status != VK_SUCCESS && recreateCount < kMaxSwapChainRecreations; recreateCount++) {
         RecreateSwapChain(m_vsync);
 
         // A window with a zero-sized client area, such as a minimized one, gets no swap chain until it is restored.
         if (!presenter->hasSwapChain())
           break;
 
-        // NV-DXVK start: DLFG integration
         info = presenter->info();
         status = presenter->acquireNextImage(sync, imageIndex);
-        // NV-DXVK end
 
         if (status == VK_SUBOPTIMAL_KHR)
           break;
       }
 
-      if (!presenter->hasSwapChain()) {
+      const bool acquired = presenter->hasSwapChain() && (status == VK_SUCCESS || status == VK_SUBOPTIMAL_KHR);
+      if (!acquired && presenter->hasSwapChain()) {
+        // Only a failed acquire warns: a minimized window has no swap chain, which is expected.
+        Logger::warn(str::format("D3D9SwapChainEx: Skipping present without a swap chain image: ", status));
+      }
+      // NV-DXVK end
+
+      if (!acquired) {
         // The frame is not presented, but its frame latency signal still fires, because the next frame's
         // SyncFrameLatency waits for it.
         m_context->beginRecording(
@@ -1950,6 +1965,19 @@ namespace dxvk {
     }
     // NV-DXVK end
   }
+
+
+  // NV-DXVK start: Signal the frame latency fence for a skipped present
+  void D3D9SwapChainEx::SignalFrameLatency() {
+    // Signaling through the CS thread keeps the fence ordered after earlier frames' signals.
+    m_parent->EmitCs([
+      cSignal  = m_frameLatencySignal,
+      cFrameId = m_frameId
+    ] (DxvkContext* ctx) {
+      ctx->signal(cSignal, cFrameId);
+    });
+  }
+  // NV-DXVK end
 
 
   // NV-DXVK start

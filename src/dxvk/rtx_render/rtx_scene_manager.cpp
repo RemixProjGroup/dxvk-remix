@@ -440,7 +440,7 @@ namespace dxvk {
     }
   }
 
-  void SceneManager::garbageCollection() {
+  void SceneManager::garbageCollection(const Rc<DxvkContext>& ctx) {
     ScopedCpuProfileZone();
     // rtx.parallelScenePrepScans: each collection below first finds what it acts on with a scan of
     // every entry on worker threads, then acts on those alone, in its original order.
@@ -484,7 +484,8 @@ namespace dxvk {
             for (auto it = range.first; it != range.second; ++it) {
               if (&it->second == candidate.second) {
                 unregisterGeometryBuffers(it->second.modifiedGeometryData);
-                entries.erase(it);
+                m_accelManager.retireDynamicBlas(ctx, it->second);
+                m_drawCallCache.erase(it);
                 break;
               }
             }
@@ -495,7 +496,8 @@ namespace dxvk {
           if (iter->second.frameLastTouched < oldestFrame &&
               iter->second.getLinkedInstances().empty()) {
             unregisterGeometryBuffers(iter->second.modifiedGeometryData);
-            iter = entries.erase(iter);
+            m_accelManager.retireDynamicBlas(ctx, iter->second);
+            iter = m_drawCallCache.erase(iter);
           } else {
             ++iter;
           }
@@ -568,6 +570,17 @@ namespace dxvk {
       }
     }
 
+    // These checks run before any write to the cached output, so a rejected draw leaves an existing entry intact.
+    if (!input.positionBuffer.defined()) {
+      ONCE(Logger::err("processGeometryInfo: no position data on input detected"));
+      return ObjectCacheState::kInvalid;
+    }
+
+    if (input.vertexCount == 0) {
+      ONCE(Logger::err("processGeometryInfo: input data is violating some assumptions"));
+      return ObjectCacheState::kInvalid;
+    }
+
     RaytraceGeometry& output = inOutGeometry;
 
     output.lastBoneHash = drawCallState.getSkinningState().boneHash;
@@ -578,16 +591,6 @@ namespace dxvk {
 
     // Copy the hashes over
     output.hashes = input.hashes;
-
-    if (!input.positionBuffer.defined()) {
-      ONCE(Logger::err("processGeometryInfo: no position data on input detected"));
-      return ObjectCacheState::kInvalid;
-    }
-
-    if (input.vertexCount == 0) {
-      ONCE(Logger::err("processGeometryInfo: input data is violating some assumptions"));
-      return ObjectCacheState::kInvalid;
-    }
 
     // Set to 1 if inspection of the GeometryData structures contents on CPU is desired
     #define DEBUG_GEOMETRY_MEMORY 0
@@ -1080,11 +1083,9 @@ namespace dxvk {
     const bool overrideMaterialHasParticles = overrideMaterialData != nullptr
         && overrideMaterialData->getParticleSystemDesc() != nullptr;
 
-    // The RI's prims must already be wired up for this exact replacements bucket.
-    // drawReplacements re-initializes prims when activeReplacements changes (e.g. async
-    // replacement load completes after the RI was created without replacements, hot-reload
-    // swaps the bucket, or a variant toggle changes the lookup key). The preserve path has
-    // no equivalent reinitialization, so fall back to dynamic for that transition.
+    // Preserve can only reuse prims from the current bucket (it changes when an async
+    // replacement load completes, hot reload swaps the bucket, or a variant toggle changes the
+    // lookup key). The dynamic path installs the new bucket before processing any of its children.
     const bool activeReplacementsMatch =
         replacementInstance->activeReplacements.get() == pReplacements.get();
 
@@ -1111,7 +1112,7 @@ namespace dxvk {
 
     const bool usePreservePath =
         RtxOptions::enablePreservePath() &&
-        !replacementInstance->prims.empty() &&
+        replacementInstance->root.getInstance() != nullptr &&
         replacementInstance->dirtyFlags.isClear() &&
         !RtxOptionManager::isDrawcallTranslationInvalid() &&
         !secondSubmissionThisFrame &&
@@ -1133,7 +1134,9 @@ namespace dxvk {
       RTX_OPTION_INVALIDATION_SCOPE(RtxOptionFlags::InvalidatesDrawcallTranslation);
       MaterialData renderMaterialData = determineMaterialData(overrideMaterialData, input.getMaterialData());
       if (!activeReplacementsMatch) {
-        replacementInstance->clear();
+        // Every slot exists before a child attaches, so a graph or light of a replacement whose meshes
+        // are not drawn yet still links back to its slot, and the replacement's teardown detaches it.
+        replacementInstance->setup({}, pReplacements ? pReplacements->replacements.size() : 0, pReplacements);
       }
 
       // Recompute dynamic-feature bits on each dynamic update.
@@ -1430,15 +1433,18 @@ namespace dxvk {
       ONCE(Logger::err("pReplacements should never be nullptr in SceneManager::drawReplacements"));
       return;
     }
-    // If the index contains an RtInstance, get a pointer to it.
-    auto getExistingInstance = [replacementInstance](size_t idx) -> RtInstance* {
-      if (replacementInstance->prims.size() <= idx) {
-        return nullptr;
-      }
-      return replacementInstance->prims[idx].getInstance();
-    };
 
     const std::vector<AssetReplacement>& replacements = pReplacements->replacements;
+    // The callers install the bucket with ReplacementInstance::setup before drawing it.
+    if (replacementInstance->prims.size() != replacements.size()) {
+      ONCE(Logger::err(str::format(
+        "SceneManager::drawReplacements: Expected ", replacements.size(),
+        " replacement slots, found ", replacementInstance->prims.size(),
+        " for mesh hash 0x", std::hex, input->getHash(RtxOptions::geometryAssetHashRule()), ".")));
+      assert(false && "Replacement slot count does not match the replacement bucket");
+      return;
+    }
+
     for (size_t i = 0; i < replacements.size(); i++) {
       auto& replacement = replacements[i];
       RtInstance* instance = nullptr;
@@ -1454,18 +1460,16 @@ namespace dxvk {
         }
 
         const RtxParticleSystemDesc* pParticleSystemDesc = replacement.particleSystem.has_value() ? &replacement.particleSystem.value() : nullptr;
-        instance = processDrawCallState(ctx, *newDrawCallState, renderMaterialData, *replacementInstance, getExistingInstance(i), pParticleSystemDesc);
+        RtInstance* existingInstance = replacementInstance->prims[i].getInstance();
+        instance = processDrawCallState(ctx, *newDrawCallState, renderMaterialData, *replacementInstance, existingInstance, pParticleSystemDesc);
       }
 
       if (instance != nullptr) {
-        if (replacementInstance->root.getUntyped() == nullptr) {
-          // This is the first time this replacementInstance is used, and the first mesh drawn
-          //  as part of this replacementInstance, so invoke setup and set the root.
-          replacementInstance->setup(PrimInstance(instance, PrimInstance::Type::Instance), replacements.size(), pReplacements);
-          instance->getPrimInstanceOwner().setReplacementInstance(replacementInstance, i, instance, PrimInstance::Type::Instance);
-        } else if (replacementInstance->prims[i].getUntyped() != instance) {
+        if (replacementInstance->prims[i].getUntyped() != instance) {
           instance->getPrimInstanceOwner().setReplacementInstance(replacementInstance, i, instance, PrimInstance::Type::Instance);
         }
+        // The first mesh drawn becomes the root, without resetting the slots, so graphs already attached stay.
+        replacementInstance->promoteMeshRoot(i);
       }
     }
 
@@ -2074,6 +2078,9 @@ namespace dxvk {
   SceneManager::ObjectCacheState SceneManager::onSceneObjectAdded(Rc<DxvkContext> ctx, const SceneDraw& drawCallState, BlasEntry* pBlas) {
     // This is a new object.
     ObjectCacheState result = processGeometryInfo<true>(ctx, drawCallState, pBlas);
+    if (result == ObjectCacheState::kInvalid) {
+      return result;
+    }
     
     assert(result == ObjectCacheState::KBuildBVH);
 
@@ -2121,6 +2128,9 @@ namespace dxvk {
         fresh.indexBufferIndex = geometry.indexBufferIndex;
         geometry = std::move(fresh);
         result = processGeometryInfo<true>(ctx, drawCallState, pBlas);
+        if (result == ObjectCacheState::kInvalid) {
+          return result;
+        }
         rebuiltInPlace = true;
         if (m_opacityMicromapManager != nullptr) {
           for (const RtInstance* linked : pBlas->getLinkedInstances()) {
@@ -2138,6 +2148,9 @@ namespace dxvk {
     // TODO: If mesh is static, no need to do any of the below, just use the existing modifiedGeometryData and set result to kInstanceUpdate.
     if (!rebuiltInPlace) {
       result = processGeometryInfo<false>(ctx, drawCallState, pBlas);
+      if (result == ObjectCacheState::kInvalid) {
+        return result;
+      }
     }
 
     // We dont expect to hit the rebuild path here - since this would indicate an index buffer or other topological change, and that *should* trigger a new scene object (since the hash would change).
@@ -2382,7 +2395,25 @@ namespace dxvk {
     }
     
     assert(pBlas != nullptr);
-    assert(result != ObjectCacheState::kInvalid);
+
+    if (result == ObjectCacheState::kInvalid) {
+      ONCE(Logger::err("[RTX] processDrawCallState: dropped a draw call with geometry that cannot be ray traced."));
+
+      // Garbage collection never removes an entry that was never touched, so a new entry is erased here.
+      if (!cacheExisted) {
+        auto& entries = m_drawCallCache.getEntries();
+        auto range = entries.equal_range(drawCallState.getGeometryData().getHashForRule<rules::TopologicalHash>());
+        for (auto iter = range.first; iter != range.second; ++iter) {
+          if (&iter->second == pBlas) {
+            unregisterGeometryBuffers(iter->second.modifiedGeometryData);
+            // Through the cache, which also drops the entry from its exact match index.
+            m_drawCallCache.erase(iter);
+            break;
+          }
+        }
+      }
+      return nullptr;
+    }
 
     // Update the input state, so we always have a reference to the original draw call state
     pBlas->frameLastTouched = m_device->getCurrentFrameId();
@@ -3710,7 +3741,7 @@ namespace dxvk {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lightMatchStart).count());
     }
 
-    garbageCollection();
+    garbageCollection(ctx);
     prepPhase(0);
 
     // Re-register buffers, textures, and materials for anti-culled instances.
@@ -5245,6 +5276,9 @@ namespace dxvk {
           fork_hooks::externalDrawMaterialReplacement(*m_pReplacer, ownMaterial);
         renderMaterialData = *ownMaterial;
       }
+      if (replacementInstance->activeReplacements != pReplacements) {
+        replacementInstance->setup({}, pReplacements->replacements.size(), pReplacements);
+      }
       drawReplacements(ctx, &replacementDrawCall, pReplacements, renderMaterialData, replacementInstance);
       // drawReplacements does not mark the replacement instance seen, so a second
       // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match
@@ -5345,6 +5379,16 @@ namespace dxvk {
 
   void SceneManager::requestVramCompaction() {
     m_forceFreeUnusedDxvkAllocatorChunks.store(true);
+  }
+
+  void SceneManager::requestClear() {
+    m_clearRequested.store(true);
+  }
+
+  void SceneManager::clearIfRequested(const Rc<DxvkContext>& ctx) {
+    if (ifTrue_andThenSetFalse(m_clearRequested)) {
+      clear(ctx, /* needWfi = */ ctx != nullptr);
+    }
   }
 
   void SceneManager::manageTextureVram() {

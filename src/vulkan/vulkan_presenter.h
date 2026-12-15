@@ -388,6 +388,13 @@ namespace dxvk::vk {
     VkResult adoptWindow(PresenterHandoff handoff);
 
     /**
+     * \brief Keeps the current swap chain as the next create's oldSwapchain
+     *
+     * Releases the views, the semaphores and app-owned exclusive fullscreen.
+     */
+    void retireSwapchain();
+
+    /**
      * \brief Destroys a handed-over swap chain that was never retired
      */
     void destroyOldSwapchain();
