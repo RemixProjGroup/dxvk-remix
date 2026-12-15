@@ -31,6 +31,7 @@
 #include "rtx_replacement_material_texture_type.h"
 #include "rtx_texture.h"
 #include "rtx_texture_manager.h"
+#include "rtx_matrix_helpers.h"
 
 
 namespace {
@@ -1084,8 +1085,9 @@ namespace dxvk {
       }
 
       // Setup orthographic projection top-down that maps <-halfWidth, halfWidth> around camera to <0, 1> in clip space
-      float4x4& newProjection = *reinterpret_cast<float4x4*>(&m_bakingParams.bakingCameraOrthoProjection[iCascade]);
+      float4x4 newProjection;
       newProjection.SetupByOrthoProjection(-halfWidth, halfWidth, -halfWidth, halfWidth, zNear, zFar);
+      m_bakingParams.bakingCameraOrthoProjection[iCascade] = toMatrix4(newProjection);
 
       if (iCascade == 0) {
         // Convert from clip space <-1, 1> to <0, 1> and flip y coordinate for Vulkan

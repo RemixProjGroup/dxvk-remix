@@ -27,6 +27,7 @@
 
 #include "../../dxvk/rtx_render/rtx_frontend_interface.h"
 #include "../../dxvk/rtx_render/rtx_options.h"
+#include "../../dxvk/rtx_render/rtx_matrix_helpers.h"
 
 namespace dxvk {
   namespace translator {
@@ -45,7 +46,7 @@ namespace dxvk {
         DecomposeProjection(
           NDC_D3D,
           NDC_D3D,
-          *reinterpret_cast<float4x4*>(&floatModifiedViewToProj),
+          toFloat4x4(floatModifiedViewToProj),
           &flags,
           cameraParams,
           nullptr,

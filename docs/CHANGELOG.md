@@ -37,6 +37,10 @@ A presenter that recreates its own swap chain (a resize, a lost swap chain, or t
 
 ## 2026-12-13
 
+### MathLib matrices are copied, not cast
+The camera, the sky rules, the terrain baker and the light debug view passed `Matrix4` values to MathLib by casting them to `float4x4`. `float4x4` is 16-byte aligned and `Matrix4` is not, and clang loads `float4x4` with aligned SSE moves, so the clang-cl build crashed in the light anti-culling frustum on the first world frame in New Vegas. They now go through `toFloat4x4` and `toMatrix4` in `rtx_matrix_helpers.h`, which copy the matrix. MSVC builds were not affected.
+- Commits: the commit that adds this entry.
+
 ### Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
 The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
 - Options: none. Only with `rtx.sharc.updatePrimaryVertex` (on by default) and the NEE cache on. `rtx.sharc.maxDepositRatio` still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.

@@ -93,7 +93,7 @@ namespace dxvk
     DecomposeProjection(
       NDC_D3D,
       NDC_D3D,
-      *reinterpret_cast<float4x4*>(&floatViewToProj),
+      toFloat4x4(floatViewToProj),
       &flags,
       cameraParams,
       nullptr,
@@ -593,7 +593,7 @@ namespace dxvk
       viewToProjection[1][1] *= projectionMatrixFovScale;
 
       const Matrix4 worldToProj = viewToProjection * getWorldToView(false);
-      m_lightAntiCullingFrustum.Setup(NDC_OGL, *reinterpret_cast<const float4x4*>(&worldToProj));
+      m_lightAntiCullingFrustum.Setup(NDC_OGL, toFloat4x4(worldToProj));
     }
   }
 
@@ -606,7 +606,7 @@ namespace dxvk
 
     uint32_t flags;
     float cameraParams[PROJ_NUM];
-    DecomposeProjection(NDC_D3D, NDC_D3D, *reinterpret_cast<float4x4*>(&floatModifiedViewToProj), &flags, cameraParams, nullptr, nullptr, nullptr, nullptr);
+    DecomposeProjection(NDC_D3D, NDC_D3D, toFloat4x4(floatModifiedViewToProj), &flags, cameraParams, nullptr, nullptr, nullptr, nullptr);
 
     // Prevent user controls exceeding the near plane distance from original projection
     const float minNearPlane = std::min(RtxOptions::nearPlaneOverride(), cameraParams[PROJ_ZNEAR]);
@@ -996,7 +996,7 @@ namespace dxvk
 
     uint32_t flags;
     float cameraParams[PROJ_NUM];
-    DecomposeProjection(NDC_D3D, NDC_D3D, *reinterpret_cast<float4x4*>(&floatModifiedViewToProj), &flags, cameraParams, nullptr, nullptr, nullptr, nullptr);
+    DecomposeProjection(NDC_D3D, NDC_D3D, toFloat4x4(floatModifiedViewToProj), &flags, cameraParams, nullptr, nullptr, nullptr, nullptr);
 
     // Prevent user controls exceeding the far plane distance from original projection
     const float minFarPlane = std::min(maxDistance, cameraParams[PROJ_ZFAR]);
@@ -1008,7 +1008,7 @@ namespace dxvk
 
     Matrix4 worldToProjection = floatModifiedViewToProj * translatedWorldToView;
 
-    MvpToPlanes(NDC_D3D, *reinterpret_cast<const float4x4*>(&worldToProjection), &camera.worldPlanes[0]);
+    MvpToPlanes(NDC_D3D, toFloat4x4(worldToProjection), &camera.worldPlanes[0]);
 
     return camera;
   }
