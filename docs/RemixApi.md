@@ -1091,7 +1091,9 @@ for additional behavior:
 
 The full list of category bits is `remixapi_InstanceCategoryBit` in the
 header. Most plugins only need `WORLD_MATTE`, `SKY`, `PARTICLE`, the
-decal bits, and the `IGNORE_*` modifiers.
+decal bits, and the `IGNORE_*` modifiers. `HEX_TILING` (1.13) hides the visible
+repetition of an instance's tiled textures, for ground, rock and similar
+(`documentation/HexTiling.md`). Older runtimes ignore the bit.
 
 ### Decal order (`remixapi_InstanceInfoDecalOrderEXT`)
 
