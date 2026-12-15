@@ -734,8 +734,11 @@ namespace dxvk {
       m_common->metaPomConeMaps().update(*this);
       recordGpuStageTiming("PomConeMaps");
 
-      // If we really don't have any RT to do, just bail early (could be UI/menus rendering)
-      if (getSceneManager().getSurfaceBuffer() != nullptr) {
+      // If we really don't have any RT to do, just bail early (could be UI/menus rendering).
+      // Surfaces with a zero instance mask can exist without any TLAS instances, which leaves the TLAS unbuilt
+      // (after a scene clear, unallocated).
+      if (getSceneManager().getSurfaceBuffer() != nullptr &&
+          getResourceManager().getTLAS(Tlas::Opaque).accelStructure != nullptr) {
 
         m_preGatePoint = (preGatePoint && !preGateHeavyFrame(preGateBuildBase)) ? preGatePoint : 0u;
         preGateFlush(1);
@@ -1004,6 +1007,10 @@ namespace dxvk {
 
     // apply changes to RtxOptions after the frame has ended
     RtxOptionManager::applyPendingValues(m_device.ptr(), /* forceOnChange */ false);
+    // Clears before the next frame, so that it does not render the old scene with the new options.
+    getSceneManager().clearIfRequested(this);
+    // The initializer's clear has no context, so release the bindings to its resources here.
+    getSceneManager().releaseClearedBindings(*this);
 
     // Update stats
     updateMetrics(gpuIdleTimeMilliseconds);
@@ -1830,6 +1837,7 @@ namespace dxvk {
     constants.sssTransmissionSingleScatteringSampleCount = RtxOptions::SubsurfaceScattering::transmissionSingleScatteringSampleCount();
     constants.enableTransmissionDiffusionProfileCorrection = RtxOptions::SubsurfaceScattering::enableTransmissionDiffusionProfileCorrection();
     constants.metersToWorldUnitScale = RtxOptions::getMeterToWorldUnitScale();
+    constants.viewModelDistanceScale = getSceneManager().getInstanceManager().getViewModelDistanceScale();
     constants.enableHeuristicSingleScatteringTransmission = RtxOptions::SubsurfaceScattering::enableHeuristicSingleScatteringTransmission();
     constants.sssArgs.diffusionProfileDebuggingPixel = u16vec2 {
       static_cast<uint16_t>(RtxOptions::SubsurfaceScattering::diffusionProfileDebugPixelPosition().x),
@@ -2135,6 +2143,7 @@ namespace dxvk {
     constants.eyeArgs.whitesAlbedoScale = RtxOptions::Eye::eyeWhitesAlbedoScale();
     constants.eyeArgs.irisRadius = RtxOptions::Eye::irisRadius();
     constants.eyeArgs.irisDepth = RtxOptions::Eye::irisDepth();
+    constants.eyeArgs.baseReflectivity = RtxOptions::Eye::baseReflectivity();
 
     constants.shadowTerminatorArgs.soften = RtxOptions::ShadowTerminator::soften();
 

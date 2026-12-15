@@ -138,6 +138,7 @@ struct NEECacheUtils
     surfaceInteraction = surfaceInteractionCreate<SurfaceIgnoreTangents>(surface, rayInteracton, ray, false, footprintMode);
     surfaceInteraction.textureGradientX *= cb.neeCacheArgs.emissiveTextureSampleFootprintScale;
     surfaceInteraction.textureGradientY *= cb.neeCacheArgs.emissiveTextureSampleFootprintScale;
+    surfaceInteractionApplyHexTiling(surface, rayInteracton, surfaceInteraction);
 
   #if USE_SIMPLIFIED_MODEL
     // surfaceInteraction.vertexColor = f16vec4(0);
