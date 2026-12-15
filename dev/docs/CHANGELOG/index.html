@@ -4281,6 +4281,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#mathlib-matrices-are-copied-not-cast" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MathLib matrices are copied, not cast
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10952,6 +10963,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#mathlib-matrices-are-copied-not-cast" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MathLib matrices are copied, not cast
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -17602,6 +17624,9 @@
 - Options: none.
 - Commits: the commits of branch <code>fix/20261211-recreate-retires-swapchain</code>.</p>
 <h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
+<h3 id="mathlib-matrices-are-copied-not-cast">MathLib matrices are copied, not cast<a class="headerlink" href="#mathlib-matrices-are-copied-not-cast" title="Permanent link">&para;</a></h3>
+<p>The camera, the sky rules, the terrain baker and the light debug view passed <code>Matrix4</code> values to MathLib by casting them to <code>float4x4</code>. <code>float4x4</code> is 16-byte aligned and <code>Matrix4</code> is not, and clang loads <code>float4x4</code> with aligned SSE moves, so the clang-cl build crashed in the light anti-culling frustum on the first world frame in New Vegas. They now go through <code>toFloat4x4</code> and <code>toMatrix4</code> in <code>rtx_matrix_helpers.h</code>, which copy the matrix. MSVC builds were not affected.
+- Commits: the commit that adds this entry.</p>
 <h3 id="fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces">Fix: SHaRC cells in view of the camera keep the light of emissive surfaces<a class="headerlink" href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" title="Permanent link">&para;</a></h3>
 <p>The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
 - Options: none. Only with <code>rtx.sharc.updatePrimaryVertex</code> (on by default) and the NEE cache on. <code>rtx.sharc.maxDepositRatio</code> still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.
