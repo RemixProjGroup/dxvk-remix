@@ -225,6 +225,11 @@ NUMOS keeps its transmittance, multiple scattering and sky view tables while a c
 
 ## 2026-12-10
 
+### Fix: the bridge no longer crashes on a failed create or an unknown handle
+The bridge server checks every object it looks up for a command, so a command naming an object whose create failed, or a handle it does not know, is skipped instead of crashing the server; a volume lock still reads its rows from the queue. A failed `CreateAdditionalSwapChain` drops the link the client made to the implicit swap chain, so destroying the client's swap chain no longer destroys the implicit one. With create responses on, a create that the server reports as failed releases the client's object and returns a null pointer with the error. Port of part of upstream `1b1c24bf787`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-bridge-invalid-input`.
+
 ### Less CPU time in bridge locks and the worker thread pool; 64 queued command buffers
 The bridge client's shared command mutex and the IPC writer channel mutex are now a light recursive mutex: one atomic operation to lock and one to unlock when uncontended, and a waiting thread sleeps in `WaitOnAddress`, instead of `std::recursive_mutex` / `std::mutex` bookkeeping on every D3D9 call. Idle thread pool workers check their queue without taking the pool lock, and the counters the scheduler and the workers write sit on separate cache lines. A Vulkan queue may hold 64 submitted command buffers instead of 18, so the CS thread no longer waits on the submit thread while the GPU is busy. Ported from upstream `f99c7ddf3d6`. Upstream's merging of each D3D9 setter's two locked sections into one was already done here (`SetterLock`, which also skips the lock on devices without `D3DCREATE_MULTITHREADED`).
 - Options: none.

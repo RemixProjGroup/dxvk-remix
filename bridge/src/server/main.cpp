@@ -1010,6 +1010,14 @@ void ProcessDeviceCommandQueue() {
         const auto hresult = pD3DDevice->CreateAdditionalSwapChain(&PresentationParameters, &pSwapChain);
         if (SUCCEEDED(hresult)) {
           gpD3DSwapChains[pHandle] = pSwapChain;
+        } else {
+          // The client wrapper's LinkSwapchain mapped this handle to the implicit swapchain.
+          // Drop that link so destroying the client wrapper cannot destroy the implicit swapchain.
+          IDirect3DSwapChain9* const pLinkedSwapChain = findOrNull(gpD3DSwapChains, pHandle);
+          if (pLinkedSwapChain != nullptr) {
+            pLinkedSwapChain->Release();
+            gpD3DSwapChains.erase(pHandle);
+          }
         }
         SEND_OPTIONAL_CREATE_FUNCTION_SERVER_RESPONSE(hresult, currentUID);
         break;
@@ -2108,6 +2116,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pSB = findOrNull(gpD3DStateBlocks, pHandle);
+        if (pSB == nullptr) {
+          break;
+        }
         const auto hresult = pSB->Capture();
         assert(SUCCEEDED(hresult));
         break;
@@ -2117,6 +2128,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         const auto& pSB = findOrNull(gpD3DStateBlocks, pHandle);
         assert(pSB != nullptr);
+        if (pSB == nullptr) {
+          break;
+        }
         const auto hresult = pSB->Apply();
         assert(SUCCEEDED(hresult));
         break;
@@ -2153,7 +2167,10 @@ void ProcessDeviceCommandQueue() {
 
         HWND hwnd = TRUNCATE_HANDLE(HWND, hDestWindowOverride);
 
-        const auto hresult = pSwapChain->Present(pSourceRect, pDestRect, hwnd, pDirtyRegion, dwFlags);
+        // The present semaphore is released below even when there is no swapchain to present.
+        const auto hresult = pSwapChain != nullptr
+          ? pSwapChain->Present(pSourceRect, pDestRect, hwnd, pDirtyRegion, dwFlags)
+          : D3DERR_INVALIDCALL;
 
         if (!SUCCEEDED(hresult)) {
           std::stringstream ss;
@@ -2175,7 +2192,7 @@ void ProcessDeviceCommandQueue() {
         GET_RES(pSwapChain, gpD3DSwapChains);
         PULL_HND(pDestSurfaceHandle);
         const auto& pDestSurface = (IDirect3DSurface9*) findOrNull(gpD3DResources, pDestSurfaceHandle);
-        auto hresult = pSwapChain->GetFrontBufferData(pDestSurface);
+        auto hresult = pSwapChain != nullptr ? pSwapChain->GetFrontBufferData(pDestSurface) : D3DERR_INVALIDCALL;
         if (SUCCEEDED(hresult)) {
           gpD3DResources[pDestSurfaceHandle] = pDestSurface;
         }
@@ -2190,7 +2207,7 @@ void ProcessDeviceCommandQueue() {
         PULL(D3DBACKBUFFER_TYPE, Type);
         PULL_HND(pSurfaceHandle);
         IDirect3DSurface9* pBackbuffer = nullptr;
-        const auto hresult = pSwapChain->GetBackBuffer(iBackBuffer, Type, &pBackbuffer);
+        const auto hresult = pSwapChain != nullptr ? pSwapChain->GetBackBuffer(iBackBuffer, Type, &pBackbuffer) : D3DERR_INVALIDCALL;
         if (SUCCEEDED(hresult)) {
           gpD3DResources[pSurfaceHandle] = pBackbuffer;
         }
@@ -2229,7 +2246,9 @@ void ProcessDeviceCommandQueue() {
         PULL(DWORD, PriorityNew);
         const auto& pResource = findOrNull(gpD3DResources, pHandle);
         assert(pResource != nullptr);
-        pResource->SetPriority(PriorityNew);
+        if (pResource != nullptr) {
+          pResource->SetPriority(PriorityNew);
+        }
         break;
       }
       case IDirect3DResource9_GetPriority:
@@ -2239,7 +2258,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         const auto& pResource = findOrNull(gpD3DResources, pHandle);
         assert(pResource != nullptr);
-        pResource->PreLoad();
+        if (pResource != nullptr) {
+          pResource->PreLoad();
+        }
         break;
       }
       case IDirect3DResource9_GetType:
@@ -2254,7 +2275,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pVertexDeclaration = findOrNull(gpD3DVertexDeclarations, pHandle);
-        pVertexDeclaration->AddRef();
+        if (pVertexDeclaration != nullptr) {
+          pVertexDeclaration->AddRef();
+        }
         break;
       }
       case IDirect3DVertexDeclaration9_Destroy:
@@ -2279,7 +2302,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pVertexShader = findOrNull(gpD3DVertexShaders, pHandle);
-        pVertexShader->AddRef();
+        if (pVertexShader != nullptr) {
+          pVertexShader->AddRef();
+        }
         break;
       }
       case IDirect3DVertexShader9_Destroy:
@@ -2304,7 +2329,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pPixelShader = findOrNull(gpD3DPixelShaders, pHandle);
-        pPixelShader->AddRef();
+        if (pPixelShader != nullptr) {
+          pPixelShader->AddRef();
+        }
         break;
       }
       case IDirect3DPixelShader9_Destroy:
@@ -2368,8 +2395,8 @@ void ProcessDeviceCommandQueue() {
         const auto& pResource = findOrNull(gpD3DResources, pHandle);
         if (pResource != nullptr) {
           hresult = ((IDirect3DBaseTexture9*) pResource)->SetAutoGenFilterType(FilterType);
-          SEND_OPTIONAL_SERVER_RESPONSE(hresult, currentUID);
         }
+        SEND_OPTIONAL_SERVER_RESPONSE(hresult, currentUID);
         assert(pResource != nullptr);
         break;
       }
@@ -2395,7 +2422,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pTexture = (IDirect3DTexture9*) findOrNull(gpD3DResources, pHandle);
-        pTexture->AddRef();
+        if (pTexture != nullptr) {
+          pTexture->AddRef();
+        }
         break;
       }
       case IDirect3DTexture9_Destroy:
@@ -2431,6 +2460,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_D(orig_cnt);
         const auto& pTexture = (IDirect3DTexture9*) findOrNull(gpD3DResources, pHandle);
+        if (pTexture == nullptr) {
+          break;
+        }
         const auto cnt = pTexture->GetLevelCount();
         assert(orig_cnt == cnt);
         break;
@@ -2447,6 +2479,9 @@ void ProcessDeviceCommandQueue() {
         PULL_OBJ(D3DSURFACE_DESC, orig_desc);
         PULL_U(Level);
         const auto& pTexture = (IDirect3DTexture9*) findOrNull(gpD3DResources, pHandle);
+        if (pTexture == nullptr) {
+          break;
+        }
         D3DSURFACE_DESC pDesc;
         const auto hresult = pTexture->GetLevelDesc(Level, &pDesc);
         assert(SUCCEEDED(hresult));
@@ -2458,6 +2493,9 @@ void ProcessDeviceCommandQueue() {
         PULL_U(Level);
         PULL_HND(pSurfaceHandle);
         const auto& pTexture = (IDirect3DTexture9*) findOrNull(gpD3DResources, pTextureHandle);
+        if (pTexture == nullptr) {
+          break;
+        }
         LPDIRECT3DSURFACE9 pSurfaceLevel;
         const auto hresult = pTexture->GetSurfaceLevel(IN Level, OUT & pSurfaceLevel);
         if (SUCCEEDED(hresult)) {
@@ -2481,7 +2519,7 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_OBJ(RECT, pDirtyRect);
         const auto& pTexture = (IDirect3DTexture9*) findOrNull(gpD3DResources, pHandle);
-        const auto hresult = pTexture->AddDirtyRect(IN pDirtyRect);
+        const auto hresult = pTexture != nullptr ? pTexture->AddDirtyRect(IN pDirtyRect) : D3DERR_INVALIDCALL;
         SEND_OPTIONAL_SERVER_RESPONSE(hresult, currentUID);
         assert(SUCCEEDED(hresult));
         break;
@@ -2496,7 +2534,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pVolumeTexture = (IDirect3DVolumeTexture9*) findOrNull(gpD3DResources, pHandle);
-        pVolumeTexture->AddRef();
+        if (pVolumeTexture != nullptr) {
+          pVolumeTexture->AddRef();
+        }
         break;
       }
       case IDirect3DVolumeTexture9_Destroy:
@@ -2532,6 +2572,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_D(orig_cnt);
         const auto& pVolumeTexture = (IDirect3DVolumeTexture9*) findOrNull(gpD3DResources, pHandle);
+        if (pVolumeTexture == nullptr) {
+          break;
+        }
         const auto cnt = pVolumeTexture->GetLevelCount();
         assert(orig_cnt == cnt);
         break;
@@ -2548,6 +2591,9 @@ void ProcessDeviceCommandQueue() {
         PULL_OBJ(D3DVOLUME_DESC, orig_desc);
         PULL_U(Level);
         const auto& pVolumeTexture = (IDirect3DVolumeTexture9*) findOrNull(gpD3DResources, pHandle);
+        if (pVolumeTexture == nullptr) {
+          break;
+        }
         D3DVOLUME_DESC pDesc;
         const auto hresult = pVolumeTexture->GetLevelDesc(Level, &pDesc);
         assert(SUCCEEDED(hresult));
@@ -2559,6 +2605,9 @@ void ProcessDeviceCommandQueue() {
         PULL_U(Level);
         PULL_HND(pVolumeLevelHandle);
         const auto& pVolumeTexture = (IDirect3DVolumeTexture9*) findOrNull(gpD3DResources, pVolumeTextureHandle);
+        if (pVolumeTexture == nullptr) {
+          break;
+        }
         LPDIRECT3DVOLUME9 pVolumeLevel;
         const auto hresult = pVolumeTexture->GetVolumeLevel(IN Level, OUT & pVolumeLevel);
         if (SUCCEEDED(hresult)) {
@@ -2599,7 +2648,7 @@ void ProcessDeviceCommandQueue() {
         PULL_U(Level);
         PULL_OBJ(D3DBOX, pBox);
         const auto& pVolumeTexture = (IDirect3DVolumeTexture9*) findOrNull(gpD3DResources, pHandle);
-        const auto hresult = pVolumeTexture->AddDirtyBox(IN pBox);
+        const auto hresult = pVolumeTexture != nullptr ? pVolumeTexture->AddDirtyBox(IN pBox) : D3DERR_INVALIDCALL;
         SEND_OPTIONAL_SERVER_RESPONSE(hresult, currentUID);
         assert(SUCCEEDED(hresult));
         break;
@@ -2614,7 +2663,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pCubeTexture = (IDirect3DCubeTexture9*) findOrNull(gpD3DResources, pHandle);
-        pCubeTexture->AddRef();
+        if (pCubeTexture != nullptr) {
+          pCubeTexture->AddRef();
+        }
         break;
       }
       case IDirect3DCubeTexture9_Destroy:
@@ -2650,6 +2701,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_D(orig_cnt);
         const auto& pCubeTexture = (IDirect3DCubeTexture9*) findOrNull(gpD3DResources, pHandle);
+        if (pCubeTexture == nullptr) {
+          break;
+        }
         const auto cnt = pCubeTexture->GetLevelCount();
         assert(orig_cnt == cnt);
         break;
@@ -2666,6 +2720,9 @@ void ProcessDeviceCommandQueue() {
         PULL_U(Level);
         GET_HND(pHandle);
         const auto& pCubeTexture = (IDirect3DCubeTexture9*) findOrNull(gpD3DResources, pHandle);
+        if (pCubeTexture == nullptr) {
+          break;
+        }
         D3DSURFACE_DESC pDesc;
         const auto hresult = pCubeTexture->GetLevelDesc(Level, &pDesc);
         assert(SUCCEEDED(hresult));
@@ -2678,6 +2735,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pCubeTextureHandle);
         PULL_HND(pCubeMapSurfaceHandle);
         const auto& pCubeTexture = (IDirect3DCubeTexture9*) findOrNull(gpD3DResources, pCubeTextureHandle);
+        if (pCubeTexture == nullptr) {
+          break;
+        }
         LPDIRECT3DSURFACE9 pCubeMapSurface;
         const auto hresult = pCubeTexture->GetCubeMapSurface(IN FaceType, IN Level, OUT & pCubeMapSurface);
         if (SUCCEEDED(hresult)) {
@@ -2702,7 +2762,7 @@ void ProcessDeviceCommandQueue() {
         PULL(D3DCUBEMAP_FACES, FaceType);
         PULL_OBJ(RECT, pDirtyRect);
         const auto& pCubeTexture = (IDirect3DCubeTexture9*) findOrNull(gpD3DResources, pCubeTextureHandle);
-        const auto hresult = pCubeTexture->AddDirtyRect(IN FaceType, IN pDirtyRect);
+        const auto hresult = pCubeTexture != nullptr ? pCubeTexture->AddDirtyRect(IN FaceType, IN pDirtyRect) : D3DERR_INVALIDCALL;
         SEND_OPTIONAL_SERVER_RESPONSE(hresult, currentUID);
         assert(SUCCEEDED(hresult));
         break;
@@ -2717,7 +2777,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pVertexBuffer = (IDirect3DVertexBuffer9*) findOrNull(gpD3DResources, pHandle);
-        pVertexBuffer->AddRef();
+        if (pVertexBuffer != nullptr) {
+          pVertexBuffer->AddRef();
+        }
         break;
       }
       case IDirect3DVertexBuffer9_Destroy:
@@ -2799,6 +2861,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_OBJ(D3DVERTEXBUFFER_DESC, orig_desc);
         const auto& pVertexBuffer = (IDirect3DVertexBuffer9*) findOrNull(gpD3DResources, pHandle);
+        if (pVertexBuffer == nullptr) {
+          break;
+        }
         D3DVERTEXBUFFER_DESC pDesc;
         const auto hresult = pVertexBuffer->GetDesc(OUT & pDesc);
         assert(SUCCEEDED(hresult));
@@ -2814,7 +2879,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pIndexBuffer = (IDirect3DIndexBuffer9*) findOrNull(gpD3DResources, pHandle);
-        pIndexBuffer->AddRef();
+        if (pIndexBuffer != nullptr) {
+          pIndexBuffer->AddRef();
+        }
         break;
       }
       case IDirect3DIndexBuffer9_Destroy:
@@ -2895,6 +2962,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_OBJ(D3DINDEXBUFFER_DESC, orig_desc);
         const auto& pIndexBuffer = (IDirect3DIndexBuffer9*) findOrNull(gpD3DResources, pHandle);
+        if (pIndexBuffer == nullptr) {
+          break;
+        }
         D3DINDEXBUFFER_DESC pDesc;
         const auto hresult = pIndexBuffer->GetDesc(OUT & pDesc);
         assert(SUCCEEDED(hresult));
@@ -2910,7 +2980,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pSurface = (IDirect3DSurface9*) findOrNull(gpD3DResources, pHandle);
-        pSurface->AddRef();
+        if (pSurface != nullptr) {
+          pSurface->AddRef();
+        }
         break;
       }
       case IDirect3DSurface9_Destroy:
@@ -2944,6 +3016,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_OBJ(D3DSURFACE_DESC, orig_desc);
         const auto& pSurface = (IDirect3DSurface9*) findOrNull(gpD3DResources, pHandle);
+        if (pSurface == nullptr) {
+          break;
+        }
         D3DSURFACE_DESC pDesc;
         const auto hresult = pSurface->GetDesc(OUT & pDesc);
         assert(SUCCEEDED(hresult));
@@ -2954,7 +3029,7 @@ void ProcessDeviceCommandQueue() {
         // Currently we only recieve calls for LockRect in cases where backbuffer data is to be copied for screenshots
         GET_HND(pHandle);
         const auto pSurface = (IDirect3DSurface9*) findOrNull(gpD3DResources, pHandle);
-        HRESULT hresult = ReturnSurfaceDataToClient(pSurface, S_OK, currentUID);
+        HRESULT hresult = ReturnSurfaceDataToClient(pSurface, pSurface != nullptr ? S_OK : D3DERR_INVALIDCALL, currentUID);
         assert(SUCCEEDED(hresult));
         break;
       }
@@ -3042,7 +3117,9 @@ void ProcessDeviceCommandQueue() {
       {
         GET_HND(pHandle);
         const auto& pVolume = findOrNull(gpD3DVolumes, pHandle);
-        pVolume->AddRef();
+        if (pVolume != nullptr) {
+          pVolume->AddRef();
+        }
         break;
       }
       case IDirect3DVolume9_Destroy:
@@ -3068,6 +3145,9 @@ void ProcessDeviceCommandQueue() {
         GET_HND(pHandle);
         PULL_OBJ(D3DVOLUME_DESC, orig_desc);
         const auto& pVolume = findOrNull(gpD3DVolumes, pHandle);
+        if (pVolume == nullptr) {
+          break;
+        }
         D3DVOLUME_DESC pDesc;
         const auto hresult = pVolume->GetDesc(OUT & pDesc);
         assert(SUCCEEDED(hresult));
