@@ -9,6 +9,8 @@ X("__sky.lightningStrike", "text", "Each new value is one lightning strike: \"<n
 X("__sky.lightningFromGame", "bool", "\"1\" stops the automatic lightning strikes, so the sky flashes only when the game does.", "NUMOS clouds", "rtx.atmosphere.lightningEnable")
 X("__sky.settings", "text", "The game's live sky settings: \"key=value;key=value\" with NUMOS setting names.", "NUMOS weather", "rtx.weather.gameSky")
 X("__sky.exposureBias", "number", "Exposure bias in stops, added to the tone mapper's.", "Tone mapping", "rtx.weather.gameSky")
+X("__sky.interior", "bool", "\"1\" while the player is in an interior: the second cloud layer is off and the v3 haze uses its interior settings.", "NUMOS weather", "rtx.atmosphere.hazeMode")
+X("__sky.sealed", "bool", "\"1\" while the interior has no sky at all: the v3 haze then leaves out the sun and the sky.", "NUMOS weather", "rtx.atmosphere.hazeMode")
 X("__mcrtx.world_origin.x", "number", "X of the render origin the host submits the scene relative to.", "Camera origin", "rtx.worldOrigin.enable")
 X("__mcrtx.world_origin.y", "number", "Y of the render origin the host submits the scene relative to.", "Camera origin", "rtx.worldOrigin.enable")
 X("__mcrtx.world_origin.z", "number", "Z of the render origin the host submits the scene relative to.", "Camera origin", "rtx.worldOrigin.enable")

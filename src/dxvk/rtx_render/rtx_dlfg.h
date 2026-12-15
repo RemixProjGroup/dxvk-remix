@@ -86,7 +86,8 @@ namespace dxvk {
     }
     
     // Submits to the queue chosen at creation.
-    void submit();
+    // Returns the vkQueueSubmit result.
+    VkResult submit();
 
     template<DxvkAccess Access>
     void trackResource(Rc<DxvkResource> rc) {
@@ -252,7 +253,12 @@ namespace dxvk {
                        presentMetering);
     void runPresentThread();
     void runPacerThread();
-    void createBackbuffers();
+    VkResult createBackbuffers();
+    // Returns false when the submission fails. See handleQueueFailure() for what a failure does.
+    bool submitCommandList(DxvkDLFGCommandList* commandList);
+    // Turns frame generation off and stores the error as the present status, so frames are dropped
+    // and the CS thread is not handed semaphores that a failed submission never signals.
+    void handleQueueFailure(VkResult result);
     
     Rc<RtxSemaphore> m_dlfgPacerSemaphore = nullptr;
     uint64_t m_dlfgPacerSemaphoreValue = 0;
@@ -321,6 +327,10 @@ namespace dxvk {
     // Returns the error that made hasDLFGFailed true, as the log prints it.
     std::string getFailureReason() const;
 
+    // Logs the error, records it as the failure reason and stops frame generation until a preset is selected.
+    // The swapchain replaces the frame generation presenter on its next present.
+    void setFailed(const std::string& reason);
+
     bool supportsPresentMetering() const;
 
     // returns the maximum number of interpolated frames we can generate on the current system
@@ -338,9 +348,6 @@ namespace dxvk {
     RTX_OPTION("rtx.dlfg", bool, enablePresentMetering, true, "Use hardware present metering for DLSS 4.0 frame generation instead of CPU pacing.");
 
   private:
-    // Logs the error, records it as the failure reason and stops frame generation until a preset is selected.
-    void setFailed(const std::string& reason);
-
     std::unique_ptr<NGXDLFGContext> m_dlfgContext = nullptr;
     std::atomic<bool> m_hasDLFGFailed = { false };
     mutable std::mutex m_failureMutex;

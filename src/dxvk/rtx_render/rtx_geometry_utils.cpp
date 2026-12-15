@@ -776,15 +776,18 @@ namespace dxvk {
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(secondaryView);
     ctx->getCommandList()->trackResource<DxvkAccess::Read>(secondaryView->image());
     ctx->bindResourceSampler(BINDING_BAKE_OPACITY_MICROMAP_SECONDARY_OPACITY_INPUT, secondaryOpacitySampler);
-    ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_BINDING_SURFACE_DATA_INPUT,
-                            DxvkBufferSlice(device()->getCommon()->getSceneManager().getSurfaceBuffer()));
+    // The bake reads no surface data, and a cleared scene has no surface buffer.
+    ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_BINDING_SURFACE_DATA_INPUT, DxvkBufferSlice());
     ctx->bindResourceBuffer(BINDING_BAKE_OPACITY_MICROMAP_ARRAY_OUTPUT,
                             DxvkBufferSlice(opacityMicromapBuffer, 0, opacityMicromapBuffer->info().size));
 
     ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, BakeOpacityMicromapShader::getShader());
 
     if (!bakeState.initialized) {
-      bakeState.numMicroTrianglesToBake = args.numTriangles * args.numMicroTrianglesPerTriangle;
+      // OpacityMicromapCacheItem limits the subdivision level so that this count fits in 32 bits.
+      const uint64_t numMicroTrianglesToBake = static_cast<uint64_t>(args.numTriangles) * args.numMicroTrianglesPerTriangle;
+      assert(numMicroTrianglesToBake <= UINT32_MAX);
+      bakeState.numMicroTrianglesToBake = static_cast<uint32_t>(numMicroTrianglesToBake);
       bakeState.numMicroTrianglesBaked = 0;
       bakeState.initialized = true;
     }
