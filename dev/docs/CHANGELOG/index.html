@@ -2152,6 +2152,8 @@
       
         
       
+        
+      
     
     
     
@@ -2389,6 +2391,34 @@
     
   
     Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/HexTiling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hiding texture repetition
   
 
     
@@ -4221,6 +4251,17 @@
   
     <nav class="md-nav" aria-label="2026-12-13">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hide-texture-repetition-on-ground-rock-and-walls-hex-tiling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hide texture repetition on ground, rock and walls (hex tiling)
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" class="md-nav__link">
@@ -10721,6 +10762,17 @@
   
     <nav class="md-nav" aria-label="2026-12-13">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#hide-texture-repetition-on-ground-rock-and-walls-hex-tiling" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hide texture repetition on ground, rock and walls (hex tiling)
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" class="md-nav__link">
@@ -17225,6 +17277,13 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
+<h3 id="hide-texture-repetition-on-ground-rock-and-walls-hex-tiling">Hide texture repetition on ground, rock and walls (hex tiling)<a class="headerlink" href="#hide-texture-repetition-on-ground-rock-and-walls-hex-tiling" title="Permanent link">&para;</a></h3>
+<p>Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
+- Options: added <code>rtx.hexTilingTextures</code> (empty, so nothing changes), <code>rtx.hexTiling.enable</code> (default on: the tag is the opt-in, and this is the switch to compare with), <code>rtx.hexTiling.cellSize</code> (0.5), <code>rtx.hexTiling.blendSharpness</code> (16), <code>rtx.hexTiling.heightInfluence</code> (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), <code>rtx.hexTiling.enableRotation</code> (off), <code>rtx.hexTiling.blendPrimarySurfaces</code> (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
+- API: 1.13.0 adds <code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code>. USD category <code>remix_category:hex_tiling</code>.
+- Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
+- Commits: this commit.
+- Docs: <a href="../../documentation/HexTiling/">HexTiling.md</a>, <a href="../../RtxOptions/">RtxOptions.md</a>, <a href="../RemixApi/">RemixApi.md</a></p>
 <h3 id="fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late">Fix: haze and clouds no longer jump when the ground height is measured late<a class="headerlink" href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" title="Permanent link">&para;</a></h3>
 <p>With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
 - Options: none. <code>rtx.atmosphere.groundLevelWorldUnits</code> at 0 now starts Auto from the ground under the camera instead of height 0.

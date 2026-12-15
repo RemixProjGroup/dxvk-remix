@@ -2154,6 +2154,8 @@
       
         
       
+        
+      
     
     
     
@@ -2391,6 +2393,34 @@
     
   
     Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/HexTiling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hiding texture repetition
   
 
     
@@ -7132,7 +7162,9 @@ for additional behavior:</p>
 </table>
 <p>The full list of category bits is <code>remixapi_InstanceCategoryBit</code> in the
 header. Most plugins only need <code>WORLD_MATTE</code>, <code>SKY</code>, <code>PARTICLE</code>, the
-decal bits, and the <code>IGNORE_*</code> modifiers.</p>
+decal bits, and the <code>IGNORE_*</code> modifiers. <code>HEX_TILING</code> (1.13) hides the visible
+repetition of an instance's tiled textures, for ground, rock and similar
+(<code>documentation/HexTiling.md</code>). Older runtimes ignore the bit.</p>
 <h3 id="decal-order-remixapi_instanceinfodecalorderext">Decal order (<code>remixapi_InstanceInfoDecalOrderEXT</code>)<a class="headerlink" href="#decal-order-remixapi_instanceinfodecalorderext" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">remixapi_InstanceInfoDecalOrderEXT</span><span class="w"> </span><span class="p">{</span>
 <span class="w">  </span><span class="n">remixapi_StructType</span><span class="w"> </span><span class="n">sType</span><span class="p">;</span><span class="w">      </span><span class="c1">// REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_DECAL_ORDER_EXT</span>

@@ -2154,6 +2154,8 @@
       
         
       
+        
+      
     
     
     
@@ -2391,6 +2393,34 @@
     
   
     Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/HexTiling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hiding texture repetition
   
 
     
@@ -10250,6 +10280,54 @@
 <td style="text-align: left;">Enables hash collision detection.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.hexTiling.blendPrimarySurfaces</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Mixes the patches smoothly on what the camera sees directly and in mirrors, with up to two more reads of each texture near the patch borders. Off, one patch is picked at random per pixel and frame, which is slightly faster but leaves noise at the patch borders that the denoiser has to remove. Light bounces always pick one at random.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.hexTiling.blendSharpness</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">16</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How quickly one patch fades into the next, 1 to 64. Low values give wide, soft borders where the texture looks washed out, high values give narrow borders that can show as lines.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.hexTiling.cellSize</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.5</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">The size of the patches a texture is broken into, in repeats of the texture, 0.1 to 10. Smaller patches hide the repetition better but cut through large shapes in the texture. Larger ones keep big shapes whole and repeat more visibly.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.hexTiling.enable</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Hides the visible repetition of the textures in rtx.hexTilingTextures ("Hide Texture Repetition" in the texture list of the Game Setup tab). Nothing changes until a texture is in that list, or a mod or plugin puts objects in the Hex Tiling category. Turn this off to compare.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.hexTiling.enableRotation</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Also turns every patch by a random angle, which hides the repetition best. Use it only when the textures have no direction, such as gravel or dirt. Wood grain, ripples and painted-in shadows would point every way.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.hexTiling.heightInfluence</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">32</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How strongly the height map decides which patch shows at a border, 0 to 63. The higher one wins, so stones and twigs at a border mostly stay whole instead of looking half see-through. 0 ignores the height map. It has no effect on materials without one.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.hideSplashMessage</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>
@@ -18103,6 +18181,14 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Textures on draw calls that should be treated as alpha-tested hair cards.<br>Tagged materials preserve fine texture detail, render as cutouts instead of alpha blends, and disable backface culling.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.hexTilingTextures</td>
+<td style="text-align: center;">hash set</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Textures whose visible repetition should be hidden, such as ground, rock, plaster, dirt and grass.<br>Tagged surfaces show the texture as irregular patches, each taken from another place in it, that fade into each other. The controls are in the rtx.hexTiling options.<br>Do not tag textures with a regular pattern, such as bricks, planks, tiles or text: their lines break at the patch borders. It also does not suit textures that hold several unrelated images.<br>It works on solid surfaces. Cutouts, blended surfaces, decals, water, UI, sky, hair, eyes, baked terrain and animated textures stay as they are.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.hideInstanceTextures</td>

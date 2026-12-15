@@ -2154,6 +2154,8 @@
       
         
       
+        
+      
     
     
     
@@ -2391,6 +2393,34 @@
     
   
     Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../HexTiling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hiding texture repetition
   
 
     
@@ -5043,6 +5073,12 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 </ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>2026-12-13: version 1.13.0, hex tiling. New category bit
+  <code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code> (<code>1 &lt;&lt; 30</code>): hides the visible
+  repetition of the instance's tiled textures, like the texture list
+  <code>rtx.hexTilingTextures</code>. Older runtimes ignore the bit. The value leaves the
+  bits from 27 to upstream, which assigns its own upward. No struct or interface
+  slot changes. See <code>documentation/HexTiling.md</code>.</li>
 <li>2026-12-11: <code>__sky.sealed</code> game value. <code>"1"</code> while <code>__sky.interior</code> is <code>"1"</code>
   tells NUMOS that the plugin verified the space has no openings to the
   outside, and the v3 haze then gets no sun or sky light. Optional. No interface

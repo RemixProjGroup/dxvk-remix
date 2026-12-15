@@ -2154,6 +2154,8 @@
       
         
       
+        
+      
     
     
     
@@ -2391,6 +2393,34 @@
     
   
     Terrain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/HexTiling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hiding texture repetition
   
 
     
@@ -8624,7 +8654,7 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_MINOR</code></td>
-<td style="text-align: left;"><code>12</code></td>
+<td style="text-align: left;"><code>13</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_PATCH</code></td>
@@ -9827,6 +9857,11 @@ InstanceCategories order.</p>
 <td style="text-align: left;"><code>REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL</code></td>
 <td style="text-align: center;"><code>1 &lt;&lt; 26</code></td>
 <td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code></td>
+<td style="text-align: center;"><code>1 &lt;&lt; 30</code></td>
+<td style="text-align: left;">Hides the visible repetition of the instance's textures (rtx.hexTiling). Ignored before version 1.13. Upstream assigns its bits upward, so this one leaves the bits from 27 free for it.</td>
 </tr>
 </tbody>
 </table>
