@@ -295,13 +295,19 @@ namespace {
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT,
                                          REMIXAPI_VERSION_MAKE(1, 10, 0)) == 2,
           "the bridge forwards the dielectric specular as a flat struct");
-    // Specular occlusion (1.11).
-    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) == 1 &&
+    // Specular occlusion (1.11, revision 2 adds occlusionTexture).
+    static_assert(offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, occlusionTexture) -
+                  offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == 24,
+                  "Revision 1 bodySize of remixapi_MaterialInfoSpecularOcclusionEXT must remain 24.");
+    static_assert(sizeof(remixapi_MaterialInfoSpecularOcclusionEXT) -
+                  offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == 32,
+                  "Revision 2 bodySize of remixapi_MaterialInfoSpecularOcclusionEXT must be 32.");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) == 2 &&
           runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) == 0,
-          "CreateMaterial reads the specular occlusion");
+          "CreateMaterial reads the specular occlusion (revision 2)");
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) &&
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT,
-                                         REMIXAPI_VERSION_MAKE(1, 11, 0)) == 1,
+                                         REMIXAPI_VERSION_MAKE(1, 11, 0)) == 2,
           "the bridge forwards the specular occlusion as a flat struct");
     // OpenPBR inputs (1.12).
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT) == 1 &&
