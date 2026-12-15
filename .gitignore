@@ -69,6 +69,7 @@ tests/rtx/unit/*
 !tests/rtx/unit/test_shader_modulation.cpp
 !tests/rtx/unit/test_shader_material.cpp
 !tests/rtx/unit/test_auto_camera.cpp
+!tests/rtx/unit/test_output_constants.cpp
 
 # Per-contributor auto-deploy targets, dot-sourced by scripts/build.ps1
 /scripts/auto-deploy.local.ps1

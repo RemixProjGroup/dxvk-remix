@@ -873,6 +873,7 @@ bits:
 | `DECAL_STATIC`, `DECAL_DYNAMIC` | Decals blended over the surface beneath them. |
 | `ALPHA_BLEND_TO_CUTOUT` | Blended content that ray tracing should treat as alpha-tested. |
 | `TERRAIN`, `ANIMATED_WATER` | Terrain blends and water surfaces. |
+| `HEX_TILING` | Hides the visible repetition of a tiled ground, rock or dirt texture ([HexTiling.md](HexTiling.md)). Not for bricks, planks or tiles. From API 1.13. |
 | `THIRD_PERSON_PLAYER_MODEL`, `THIRD_PERSON_PLAYER_BODY` | The player's own body, kept out of the primary view but in shadows and reflections. |
 | `HIDDEN` | Kept in the scene for captures but not rendered. |
 | `IGNORE` | Skipped entirely. |

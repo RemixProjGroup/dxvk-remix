@@ -63,7 +63,8 @@ namespace dxvk {
     // Repeats: a create the API allows, which keeps the first one.
     LiveMesh,  // A create of a mesh that exists, without the refresh extension.
     // Raster fallbacks: the frontend rasterizes the draw as the application made it, without ray tracing it.
-    VertexRange,  // A draw whose indices reach past the end of a vertex stream.
+    VertexRange,  // A draw whose indices reach past the end of a vertex stream, or that no vertex stream bounds.
+    IndexRange,   // A draw whose index range reaches past the end of its index buffer.
     Count
   };
 
@@ -78,7 +79,7 @@ namespace dxvk {
       "transform", "camera", "empty", "data", "unknownInstance", "liveInstance", "unknownMesh",
       "bufferRange", "unknownBuffer", "format",
       "position", "index", "textureTransform", "clipPlane", "bone", "bonesMissing", "bonesLimit", "boneIndex", "liveMesh",
-      "vertexRange" };
+      "vertexRange", "indexRange" };
     return reason < SceneInput::Count ? kNames[uint32_t(reason)] : "none";
   }
 

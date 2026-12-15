@@ -112,10 +112,9 @@ struct PathState : IBasePayloadState
   // query footprint gate.
   float16_t _sharcLaunchPerceptualRoughness;
 #endif
-  // 1 when the ray in flight came from a diffuse sky-gather lobe (opaque diffuse reflection or transmission).
-  // It gates skyIndirectRadianceScale on a sky miss, so reflections, refractions and cutouts stay physical.
-  // _flags has no free bit, so this takes its own byte.
-  uint8_t _skyGatherEligible;
+  uint8_t _segmentFlags; // Describes the ray in flight. _flags has no free bit, so these take their own byte.
+                         // skyGatherEligible(bool:1b)
+                         // neeCacheSampled(bool:1b)
 
   // Need to track pixel coordinate for sparse rendering where threads can remap to different pixels
   u16vec2 _pixelCoordinate;
@@ -431,12 +430,21 @@ struct PathState : IBasePayloadState
   }
 #endif
 
-  // True when the ray in flight came from a diffuse sky-gather lobe. The indirect integrator's
-  // sky-miss path reads it to opt into skyIndirectRadianceScale.
+  // True when the ray in flight came from a diffuse sky-gather lobe (opaque diffuse reflection or transmission).
+  // It gates skyIndirectRadianceScale on a sky miss, so reflections, refractions and cutouts stay physical.
   property bool skyGatherEligible
   {
-      get { return _skyGatherEligible != uint8_t(0u); }
-      set { _skyGatherEligible = newValue ? uint8_t(1u) : uint8_t(0u); }
+      get { return packedFlagGet(_segmentFlags, 1 << 0); }
+      set { _segmentFlags = packedFlagAssign(_segmentFlags, 1 << 0, newValue); }
+  }
+
+  // True when a NEE cache sample covers the light the ray in flight may find. The sample was taken at the vertex that
+  // launched the ray, or before the glass and cutouts the ray went through since then, whose cell and solid angle PDF
+  // the path keeps. Only then is emission the ray hits MIS weighted, because otherwise nothing adds the rest of it.
+  property bool neeCacheSampled
+  {
+      get { return packedFlagGet(_segmentFlags, 1 << 1); }
+      set { _segmentFlags = packedFlagAssign(_segmentFlags, 1 << 1, newValue); }
   }
 
 #if SHARC_QUERY
@@ -452,6 +460,13 @@ struct PathState : IBasePayloadState
       set { _sharcLaunchPerceptualRoughness = float16_t(newValue); }
   }
 #endif
+
+  // Indirect rays continue from the offset ray origin
+  property bool continueAlongRay
+  {
+      get { return false; }
+      set { }
+  }
 
   // Packed members
 
