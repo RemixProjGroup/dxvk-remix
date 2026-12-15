@@ -225,6 +225,11 @@ NUMOS keeps its transmittance, multiple scattering and sky view tables while a c
 
 ## 2026-12-10
 
+### Less CPU time in bridge locks and the worker thread pool; 64 queued command buffers
+The bridge client's shared command mutex and the IPC writer channel mutex are now a light recursive mutex: one atomic operation to lock and one to unlock when uncontended, and a waiting thread sleeps in `WaitOnAddress`, instead of `std::recursive_mutex` / `std::mutex` bookkeeping on every D3D9 call. Idle thread pool workers check their queue without taking the pool lock, and the counters the scheduler and the workers write sit on separate cache lines. A Vulkan queue may hold 64 submitted command buffers instead of 18, so the CS thread no longer waits on the submit thread while the GPU is busy. Ported from upstream `f99c7ddf3d6`. Upstream's merging of each D3D9 setter's two locked sections into one was already done here (`SetterLock`, which also skips the lock on devices without `D3DCREATE_MULTITHREADED`).
+- Options: none.
+- Commits: the commits of branch `port/20261210-bridge-locks`.
+
 ### The energy-conserving BSDF is on by default
 `rtx.opaqueMaterial.energyConservingBsdf.mode` now defaults to 2 (All opaque materials) instead of 0 (Legacy). The BSDF is a clear improvement overall: rough metals keep their brightness and no material reflects more light than it receives. A project that wants the earlier look sets mode 0 in its `rtx.conf`.
 
