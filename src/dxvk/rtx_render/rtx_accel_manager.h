@@ -201,6 +201,10 @@ public:
   // Unbinds every context slot that still holds a resource released by clear().
   void releaseClearedBindings(DxvkContext& ctx);
 
+  // Keeps the pooled BLASes alive until the context's command list completes.
+  // Frames in flight can trace TLASes that reference them without tracking them.
+  void trackBlases(const Rc<DxvkContext>& ctx);
+
   // Clean up instances which are deemed as no longer required
   void garbageCollection();
 
