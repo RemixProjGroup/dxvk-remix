@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-14
+
+### Fix: lamp-lit surfaces boil in performance mode
+Performance mode's reduced direct light no longer turns off RTXDI's initial visibility ray. With only 2 initial candidates and 1 spatial sample, a lamp hidden behind a wall or inside its shade won the pick on its unshadowed weight, the shadow ray then left the pixel dark, and walls and tables lit by lamps boiled on the Medium and Low presets. It still lowers the sample counts and the bias correction.
+- Options: none (`rtx.ptPerformance.reducedDirectLight` keeps its default; its description changed).
+- Measured: New Vegas Prospector Saloon, standing still, 1080p at render scale 0.75, Ray Reconstruction, RTX 5080: mean frame-to-frame change of the shown image 0.95 → 0.64 (0.60 with performance mode off); frame rate 131.7 fps both ways (3 alternating 8 s windows each).
+- Commits: the commit of branch `fix/20261214-reduced-direct-light-visibility`.
+- Docs: [PtPerformance.md](../documentation/PtPerformance.md)
+
 ## 2026-12-11
 
 ### Fix: no picture after turning on DLSS frame generation
