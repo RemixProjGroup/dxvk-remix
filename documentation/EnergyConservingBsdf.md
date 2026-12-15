@@ -1,6 +1,6 @@
 # Energy-conserving opaque BSDF
 
-`rtx.opaqueMaterial.energyConservingBsdf.mode` switches the opaque material from the legacy BSDF to an energy-conserving one. It uses the same material data. This page describes how it works; [EnergyConservingBsdfGuide.md](EnergyConservingBsdfGuide.md) describes how to use it.
+`rtx.opaqueMaterial.energyConservingBsdf.mode` switches the opaque material from the legacy BSDF to an energy-conserving one. It uses the same material data. This page describes how it works; [EnergyConservingBsdfGuide.md](EnergyConservingBsdfGuide.md) describes how to use it. [OpenPbrImplementationNotes.md](OpenPbrImplementationNotes.md) lists which parts of OpenPBR it implements and where it differs from the specification, for other renderers.
 
 ## What changes
 
