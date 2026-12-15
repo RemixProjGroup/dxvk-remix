@@ -225,6 +225,11 @@ NUMOS keeps its transmittance, multiple scattering and sky view tables while a c
 
 ## 2026-12-10
 
+### Fix: primary and reflection rays no longer skip or re-hit surfaces far from the world origin
+When a G-buffer ray passed through a surface (alpha-tested or clipped texels, translucent approximations, decals, inactive portals), the next segment started from a point pushed off that surface. Far from the world origin the push is coarse, so the new segment could start past a surface just behind the hit, or before the hit itself. The next segment now keeps the original ray and starts one float step past the hit distance, so every surface behind the hit is still found. Hit distances stay measured from the previous hit. Portal teleports, the raster first hit and the integrator's indirect rays still start a new ray. While the software opacity-micromap skip (`rtx.alphaBake.softwareOmmResolveSkip`) is on, the TraceRay G-buffer passes keep starting new rays, since that skip moves the ray's start too. Ported from upstream `f4efb1f258f`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-continuation-ray-precision`.
+
 ### Fix: crash at exit after loading the runtime on Windows Server 2022
 A process that loaded `d3d9.dll` crashed with an access violation when it exited on Windows Server 2022 (the GitHub Actions runner), in the cleanup of the input hooks that the input hold for native hosts installs. The check for process exit initialized a function-local static on DLL detach, and that initialization reads the module's thread-local storage. The check now keeps no static, and the cleanup does nothing when the hooks were never installed.
 - Options: none.
