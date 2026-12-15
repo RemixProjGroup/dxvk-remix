@@ -1091,7 +1091,9 @@ for additional behavior:
 
 The full list of category bits is `remixapi_InstanceCategoryBit` in the
 header. Most plugins only need `WORLD_MATTE`, `SKY`, `PARTICLE`, the
-decal bits, and the `IGNORE_*` modifiers.
+decal bits, and the `IGNORE_*` modifiers. `HEX_TILING` (1.13) hides the visible
+repetition of an instance's tiled textures, for ground, rock and similar
+(`documentation/HexTiling.md`). Older runtimes ignore the bit.
 
 ### Decal order (`remixapi_InstanceInfoDecalOrderEXT`)
 
@@ -2131,6 +2133,7 @@ independently of the typed C API.
 | `rtx.atmosphere.*`, `rtx.weather.*` | `SetConfigVariable` | [`RemixSkyAPI.md`](RemixSkyAPI.md) |
 | `__sky.lightningStrike`, `__sky.lightningFromGame` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#lightning-from-the-game-__sky) |
 | `__sky.settings`, `__sky.exposureBias` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings) |
+| `__sky.interior`, `__sky.sealed` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#interiors-__skyinterior-__skysealed) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |
 | `__grade.saturation`, `__grade.contrast`, `__grade.brightness`, `__grade.tint` | `SetGameValue` (read while `rtx.tonemap.gameGrade` is on) | [`RemixGradeAPI.md`](../documentation/RemixGradeAPI.md) |
 | `logic.*` | `SetGameValue`, and the Game Value Write components of Remix Logic graphs | [`RemixLogic.md`](../documentation/RemixLogic.md#game-values) |

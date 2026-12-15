@@ -35,7 +35,210 @@ A presenter that recreates its own swap chain (a resize, a lost swap chain, or t
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
 
+## 2026-12-13
+
+### Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
+The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
+- Options: none. Only with `rtx.sharc.updatePrimaryVertex` (on by default) and the NEE cache on. `rtx.sharc.maxDepositRatio` still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.
+- Commits: this commit.
+- Docs: [SharcRadianceCache.md](../documentation/SharcRadianceCache.md)
+
+### Fix: emissive surfaces seen in or through glass keep all of their light
+Light that a bounce ray finds on an emissive surface is shared with the NEE cache, which samples the same surface directly, so each side adds only its part. The bounce's part was also reduced where the NEE cache takes no sample: on the second surface of a glass or mirror pixel, behind glass or a cutout that the camera looks through, in reflections on glass that a bounce ray hits, and in the picture of a raytraced render target. Most of the light of small emitters was missing there. It now counts in full. A ray that goes on through glass or a cutout after a bounce is still shared with the sample of the surface it came from, because that sample's shadow ray goes through them too.
+- With `rtx.neeCache.enableModeAfterFirstBounce` at its default (specular only), light from emissive surfaces behind glass reached diffuse surfaces nearly twice. Part of the excess is gone, so such spots can be darker.
+- NRC training no longer adds the NEE cache sample of a pixel's first surface to a path that starts on its second one.
+- Options: none. Only with `rtx.neeCache.enable`. Small emitters that only bounce rays find are brighter and noisier.
+- Commits: the commits of branch `fix/20261213-pathtracer-foundations`.
+
+### Fix: bounce light on surfaces seen in or through glass and water
+A glass or water pixel picks at random between the surface it reflects and the surface behind it, and that surface then picks its diffuse or specular bounce. Both picks used the same random number, so on the reflected surface the diffuse bounce was too dark and the specular one too bright, and the surface behind lost specular bounces. The pick between the two surfaces, and between a raytraced render target's screen and its picture, now has its own random numbers.
+- Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
+- Commits: this commit.
+
+### Hide texture repetition on ground, rock and walls (hex tiling)
+Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
+- Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
+- API: 1.13.0 adds `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`. USD category `remix_category:hex_tiling`.
+- Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
+- Commits: this commit.
+- Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+
+### Fix: haze and clouds no longer jump when the ground height is measured late
+With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
+- Options: none. `rtx.atmosphere.groundLevelWorldUnits` at 0 now starts Auto from the ground under the camera instead of height 0.
+- Commits: this commit; NUMOS `fix/20261213-ground-start` (unit test `testGroundStandIn`).
+- Docs: NUMOS `docs/DESIGN.md`, "Ground level"
+
+### Haze v3: a clear zone around the camera
+Haze Near Clear Zone fades the v3 fog and haze in from nothing at the camera to full density at a chosen distance, so the surroundings stay readable in thick fog. Fog Near Clear Zone only ever applied to the legacy haze and cloud layer 2; its description now says so.
+- Options: added `rtx.atmosphere.hazeNearFadeMeters` (default 0, off).
+- Commits: this commit (and the NUMOS submodule).
+- Docs: NUMOS `docs/DESIGN.md`, "Haze Near Clear Zone", [RtxOptions.md](../RtxOptions.md)
+
+### Fix: the gaps in rolling fog keep their shape as the camera moves
+The wisps' fine octaves were faded out by distance before the noise was cut into wisps and gaps, so the gaps' borders moved as one walked toward them. The shape is now the same from every distance and only softens and fades.
+- Options: none.
+- Commits: this commit (NUMOS submodule).
+- Docs: NUMOS `docs/DESIGN.md`, "Rolling fog"
+
+### Fix: fog dims the sun on surfaces
+The sun's and moon's direct light on surfaces took the clouds' shadow but not the haze v3 fog's, so a wet road glittered in the sun through fog the sun could not be seen through. It is now multiplied by the fog's transmittance toward the light; the light the fog scatters already reached surfaces through the sky rays.
+- Options: none; only with `rtx.atmosphere.hazeMode` 1 or 2.
+- Commits: this commit (and the NUMOS submodule).
+
+### Fix: rolling fog no longer turns to noise while the camera moves
+A haze v3 froxel is about four times deeper than it is wide, but its rolling fog was one sample at its middle, so walking made each slice catch or miss the small wisps by chance. The fog is now averaged over the slice's depth (up to 6 samples) and band-limited to what those samples resolve.
+- Options: none.
+- Commits: this commit (NUMOS submodule).
+- Docs: NUMOS `docs/DESIGN.md`, "Rolling fog"
+
+### Fix: no red, green and blue flicker on walls in rolling fog
+Where a gap in the rolling fog cleared, the haze v3 lookup divided by an optical depth that was only rounding, in one color channel before the others, and drew one-frame single-color blobs up to several times the fog's brightness. The ratio is now bounded and all channels fall back together.
+- Options: none.
+- Commits: this commit (NUMOS submodule).
+- Docs: NUMOS `docs/aerial-perspective-v2.md`, "Near-half rule"
+
+### Haze v3: trees, cliffs and roofs shadow the sun in the haze
+Under the v3 haze (`rtx.atmosphere.hazeMode` 1 or 2) the near-field haze was lit by the sun as if nothing in the scene blocked it. The sun shadow volume in v3's plan was never written, and v3 turns off Remix's volumetrics, which had the scene's shadows. So a low sun behind trees, palms or a cliff lit the air in front of them like open air: a flat orange sun glow lay over shadowed foliage and tree trunks, and there were no light shafts, where Legacy shows them. With Scene Shadows (`rtx.atmosphere.aerialPerspectiveSceneShadow`, already on by default, "Sun Shafts" in the user menu) v3 now traces the sun's visibility per froxel with Legacy's froxel lighting pass, sun only, and the v3 lit medium multiplies the sun's light (the beam and the light the fog diffuses from it) by it. Sky light and lamp glow are unchanged. Open, sunlit air is unchanged, and with Scene Shadows off v3 is unchanged. Legacy is unchanged.
+- Options: none added. `rtx.atmosphere.aerialPerspectiveSceneShadow` now also applies to the v3 haze (sun only); turn it off to get the old unshadowed v3 look.
+- Cost: v3 with Scene Shadows now runs Legacy's AP tile depth and froxel lighting passes (one sun ray per froxel per frame, no sky or lamp rays), about what Legacy's Sun Shafts already cost. The `composite_sky_provider` shader is unchanged; the NUMOS lit medium pass adds one texture read.
+- Commits: NUMOS bump to the fix commit on numos-sky `main`, and this branch's commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` (Haze v3 paragraph), [RtxOptions.md](../RtxOptions.md)
+
+### Haze v3: no sun glow over far hills and mountains
+The fix above shadowed the sun in the haze out to the near field's range (`rtx.atmosphere.aerialPerspectiveFroxelRangeMeters`, 1 km by default). Past it, a low sun behind a hill or mountain more than a kilometer away still lit the haze in front of its shaded face as open air, and v3's strong forward scattering drew that as a bright glow over the mountain. Legacy is also unshadowed there (Shadow Beyond Froxel Range is off by default), but it caps that forward scattering, which hides the glow. With Scene Shadows on, v3 now also traces the sun's visibility past the near field: a few sun rays per screen tile, out to 32 times the range, in front of the tile's farthest surface. The composite takes the sun's light out of the distant haze and air in front of a surface wherever the scene hides the sun. Sky, clouds and open sunlit views are unchanged, bit for bit.
+- Options: none added. `rtx.atmosphere.aerialPerspectiveSceneShadow` covers it; off gives the old look.
+- Cost: one new NUMOS pass, `haze_v3_far_sun`: one thread per froxel column, up to 16 sun rays each (none for a column whose surfaces lie within the range). The composite reads up to nine more texels per pixel past the range.
+- Commits: NUMOS bump to the far-sun commit on numos-sky `main`, and this branch's commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` (Haze v3 paragraph), [RtxOptions.md](../RtxOptions.md)
+
+### Haze v3: walls and furniture shadow the lamps in the haze
+Under the v3 haze (`rtx.atmosphere.hazeMode` 1 or 2) lamps, fires and other local lights lit the haze as if nothing in the scene blocked them: a lamp behind a wall lit the haze on the other side, and light through a doorway cast no shaft, where Legacy shows the shadow. With Local Light Shadows (`rtx.atmosphere.aerialPerspectiveLocalLightShadows`, already on by default) v3 now traces the lamps' visibility per froxel with Legacy's froxel lighting pass (one shadow ray per froxel toward a lamp of its cluster, as Legacy does) and multiplies both the haze's lamp light and the glow around each lamp by it. The sun path from the two fixes above is unchanged. Without lamps in view, with the option off, or without ray-traced scene geometry, v3 is unchanged. Legacy is unchanged.
+- Options: none added. `rtx.atmosphere.aerialPerspectiveLocalLightShadows` now also applies to the v3 haze; turn it off to get the old unshadowed lamps.
+- Cost: while lamps are in view, Legacy's froxel lighting pass also picks a lamp and traces one shadow ray per froxel the lamps reach (and runs with Scene Shadows off too), and Legacy's lamp visibility filter runs. Offline on an RTX 5080 (64x32x96 froxels, one lamp per cluster): v3 lit medium +0.0006 ms, the lamp pick in the lighting pass +0.002 ms; the shadow ray itself was not measured offline, about the cost of the sun ray Sun Shafts already traces. The glow reads one more texel per lamp per pixel.
+- Compile time (RTX 5080, cold, median of 5): `composite_sky_provider` 18.92 -> 18.95 s, `composite_sky_provider_haze_check` 32.31 -> 30.86 s, `haze_v3_lit_medium` 0.34 -> 0.35 s, all NUMOS passes 25.41 -> 24.59 s.
+- Commits: NUMOS bump to the local-shadows commit on numos-sky `main`, and this branch's commit.
+- Docs: NUMOS `docs/aerial-perspective-v2.md` (Haze v3 paragraph), [RtxOptions.md](../RtxOptions.md), [Sky and weather](../wiki/players/sky-and-weather.md)
+
+### Haze v3: daylight indoors as measured, no fog through thin walls, the game's fog in the haze
+The v3 haze (`rtx.atmosphere.hazeMode` 1 or 2) lit the air of rooms, caves and street canyons with the whole open sky, blurred the sky and lamp shadowing across walls (fog showing through thin geometry between a lit and an unlit space), and took the sun and sky out of every interior cell even though games show the sky through interior windows. With Sun Shafts (`rtx.atmosphere.aerialPerspectiveSceneShadow`) v3 now traces how much sky each froxel sees and lights its fog by it, the froxel shadow filter skips neighbours behind a nearer surface, and `__sky.interior` only switches to the indoor fog: sun and sky still come in through windows and doors as measured. The new optional game value `__sky.sealed` takes them out for a space the plugin knows is closed; with Sun Shafts off or no scene to trace, interiors keep the old answer. PSR reflections light their fog with the sun and sky visibility at the reflecting surface. `rtx.numos.gameFogInHaze` adds the game's fixed-function fog to the v3 haze (the denser of the haze's fog and the game's), which v3 otherwise drops along with Remix's volumetrics and depth fog.
+- Options: added `rtx.numos.gameFogInHaze` (default off), added `rtx.atmosphere.aerialPerspectiveEdgeAwareFilter` (NUMOS, default on: it fixes a leak and costs nothing measurable). Preset-independent. `rtx.atmosphere.aerialPerspectiveSceneShadow` now also measures the sky under v3.
+- Cost (estimates where marked): the sky ray on alternate frames next to the sun ray, about +0.5 ray per froxel per frame plus 4 for each fresh froxel (estimate, not measured offline: the harness has no ray tracing). Offline on an RTX 5080 (64x32x96 froxels): v3 lit medium 0.0407 -> 0.0418 ms, froxel filter 0.022 ms.
+- Compile time (RTX 5080, cold, median of 5, against the lamp-shadow commit): `composite_sky_provider` 15.13 -> 12.82 s, `composite_sky_provider_haze_check` 26.36 -> 27.22 s, `haze_v3_lit_medium` 0.34 -> 0.35 s, all NUMOS passes 16.93 -> 17.00 s. No budget breach. The NUMOS header change also rebuilds the sky-provider path tracing pipelines by a few instructions each; measured on the int build only: the `integrate_direct` ray-query variants, already 32-38 s at base, change by -1.0 to +5.2 s (+14 % at most).
+- Offline checks: sky visibility 1 and the sky trace off are bit-identical to the base lit medium; sky visibility 0 removes the sky term exactly; the thin-wall filter case keeps the dark room at 0 behind the wall (the old filter leaked 11 % into it).
+- Commits: NUMOS bump to numos-sky `main`, and this branch's commits.
+- Docs: NUMOS `docs/aerial-perspective-v2.md`, [RemixSkyAPI.md](RemixSkyAPI.md) "Interiors", [RtxOptions.md](../RtxOptions.md), [Sky and weather](../wiki/players/sky-and-weather.md)
+
+### Log: Vulkan instance creation names the offered layers and its duration
+The log now lists the Vulkan layers the loader offers just before `vkCreateInstance`, and how long the call took after it. A tester's game hung at startup inside `vkCreateInstance` and the log ended at "Enabled Layer Names:", with no word on which overlay or driver was being loaded.
+- Options: none.
+- Commits: the commits of branch `fix/20261211-instance-create-log`.
+
+### World-space capture: objects placed by a shared camera constant no longer lag the camera
+A draw whose shared camera constant (object times camera) was divided by the frame camera used the previous frame's camera when it came before the first camera draw of a frame. While the camera moved, such objects lagged behind the rest of the scene and changed identity every frame, so they flickered. When the shader also has the `objectToWorldConstant` named in `substituteConstants` as a full affine transform, the draw now takes its own camera from the two matrices and its exact placement from the game. Other shared-camera draws wait for this frame's camera while the camera moves, as view-space draws do.
+- Options: none (applies with `rtx.worldSpaceCapture.sharedCameraConstants`, `substituteConstants` and `objectToWorldConstant` set).
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md)
+
+### World-space capture: UI drawn with per-window vectors is recognized as UI
+`rtx.worldSpaceCapture.autoCategories` marked a draw as UI only by its matrix (orthographic, or perspective without a depth test). Some games place UI with vectors instead, such as one transform per window in a constant array read with relative addressing, so their UI was ray traced out of sight. A textured draw without a depth test whose vertex shader's constant table names no matrix is now UI too. Shaders without a constant table behave as before.
+- Options: none (extends `rtx.worldSpaceCapture.autoCategories`).
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+
+### World-space capture: re-capture only when constants that reach the captured outputs change
+Vertex shaders often read constants that feed only outputs the capture does not keep, such as fog, shadow-map coordinates or view-dependent lighting, and each change of one replayed the capture although the geometry was the same. With the new option, each vertex shader is read once to find the float constants that can reach position, the captured texture coordinate, normal and color, and only those decide whether a capture is replayed. The geometry hash and the frontend's draw identity take the same registers, so a skipped capture keeps its object when only a left-out constant changes. Otherwise the object was dropped every other frame and blinked. Shaders the reader does not understand keep hashing every constant. `rtx.d3d9v2.log` reports skipped captures and the ones the scene could not keep. In a still The Sims 3 living room (headless, 1024x768), turning it on skipped 183 of 194 captured draws per frame, cut in-place geometry rebuilds from about 44,000 to 5,900 per 600 frames, and took 600 frames from 2.6 s to 1.9 s.
+- Options: added `rtx.worldSpaceCapture.hashCapturedConstantsOnly` (default off). Preset-independent: it changes which draws are re-captured, not image quality.
+- Commits: the commits of branch `feat/20261210-wsc-output-identity`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#constants-that-reach-the-captured-outputs)
+
+### Texture streaming: less CPU time per frame, and the budget counts the mips that are really loaded
+The streaming pass no longer calls `requestMips` and `scheduleTextureLoad` for textures whose request is unchanged and already queued or uploaded, which is most of them on most frames. Textures keep their asset's mip limits, so the per-frame mip checks do not read the asset, and the low-memory option is read once per pass instead of once per texture. The sampler feedback readback buffer is host-cached, since the CPU copies it out every frame. The budget now sizes the mips the loader actually uploads: at least the asset's minimum mip tail, and with `rtx.lowMemoryGpu` the smallest mips instead of a range shifted by one. Ported from upstream `a3d5ced12ba`; we already sorted by precomputed weights and cached the mip sizes.
+- Options: none.
+- Commits: the commits of branch `port/20261210-texture-budget`.
+
+### Fix: two use-after-free cases in the scene and BLAS lifetimes
+Turning the view model on or off cleared the scene at once, while the GPU could still be rendering the earlier frames with resources no command list keeps alive, such as the bindless textures. The option now only requests the clear, which runs right after the option update with a flush and a wait for the GPU, before the next frame. A geometry entry that ages out of the cache now hands its dynamic BLAS and its micromaps to the current command list: with `rtx.trackDynamicBlasOnChange` off, no command list after the entry's last frame held them, while the next frame could still trace that frame's TLAS. This covers both the D3D9 draw call cache and the Remix API's retained geometry (freed after `rtx.numFramesToKeepGeometryData` unused frames, or at the frame after a scene clear). Port of upstream `715255f3170`; its other part, tracking the pooled BLASes on frames without instances, comes with the change that clears the acceleration structures on those frames (branch `port/20261210-bucket-cache-v2`).
+- Options: none.
+- Commits: the commits of branch `port/20261210-vram-use-after-free`.
+
+### Less CPU time per draw: draw call cache index, game light conversions once per frame
+A draw that matched a cached BLAS entry exactly before now finds it through a hash index instead of walking its geometry bucket, and the bucket walk itself stops at the bucket's end instead of collecting the whole `equal_range` first. D3D9 games set the same fixed-function lights again for every model draw; each distinct light is now converted, and its replacement looked up, once per frame, and a replaced light already applied this frame is not applied again. Ported from upstream `da24666752a`. Its other two parts were already covered here: the legacy material defaults are cached and rebuilt only when an option they read changes, and the opacity micromap request statistics are advanced incrementally (`rtx.ommIncrementalBookkeeping`).
+- Options: none.
+- Commits: the commits of branch `port/20261210-cpu-lookups`.
+
+### Fix: opacity micromap overflows, refits with micromaps, and draws without geometry
+Several crash causes under VRAM pressure and on unusual input. A per-geometry (dynamic) BLAS that has an opacity micromap bound before or after a refit is now fully built instead, because refitting a BLAS with micromaps caused sporadic device loss; animated alpha-tested meshes with micromaps therefore build instead of refitting. A micromap's subdivision level is lowered (with a one-time warning) until its micro-triangle count fits in 32 bits, which also keeps its per-triangle data offsets and its micromap buffer size within 32 bits; the triangle array and index buffer sizes are computed in 64 bits. Very large meshes no longer overflow them. A draw without positions or vertices is checked before it changes its cached geometry, is dropped with an error instead of reaching ray tracing, and a cache entry created for it is removed again. Terrain baking skips a material whose albedo texture has no image yet. Port of part of upstream `1b1c24bf787`. Not taken: upstream's BLAS-to-micromap pins and their cache bookkeeping, which `rtx.ommHoldBoundMicromaps` and `rtx.mergedBlasNoRefitOfOmmBlas` already cover in our accel manager, and its dynamic BLAS tracking in the unchanged-scene path, which `rtx.trackDynamicBlasOnChange` covers.
+- Options: none.
+- Commits: the commits of branch `port/20261210-omm-geometry-guards`.
+
+### Scene clears release the instance, surface and TLAS buffers
+A scene clear (level change, mod reload, view model toggle) kept the Vulkan instance buffer, the surface buffer and all TLASes at their largest size, so their VRAM stayed in use after the scene was gone. A clear now releases them and the next frame with a scene allocates them again at the size it needs. Context slots that still bind them are unbound, at once when the clear has a context and at the end of the frame otherwise. Frames skip ray tracing while there is no opaque TLAS, which also covers scenes whose surfaces all have a zero instance mask. The previous-frame scene is not available after a clear, and the TLAS refit and unchanged-build state is reset with the TLASes. Also from the same change: the intersection BLAS allocates its scratch buffer before its barrier uses it, frames that build BLASes or micromaps without TLAS instances release the build scratch, GPU point-instancer batches get an instance buffer without CPU instances, and the micromap bake no longer binds the surface buffer, which it does not read. Port of upstream `ed6755759df`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-free-scene-buffers-on-clear`.
+
+### Option: keep recently changed geometry out of static merged BLASes
+A merged BLAS is rebuilt whenever any of its geometry changes. `rtx.splitBlasBucketsByVolatility` keeps geometry refit this frame apart from static geometry, but geometry that changes only every few frames went back into the static buckets on its quiet frames, so each change rebuilt a static bucket and its clutter. With the new option, geometry whose vertex data changed within the last N frames stays in the volatile buckets; a volatile bucket folds back into its static cluster no sooner than N frames after its last build (and only while `rtx.accel.clusterYoungFrames` is above 0), and the fold schedule waits the same N frames, so the full-skip fast path stays on in a static scene meanwhile. The first upload of new geometry does not count (the young-instance clusters already keep new geometry apart). Adapted from upstream `d5e548ac0e0` (`rtx.mergedBlas.separateChangingFrames`, default 30 there), on top of our volatility split rather than as a new bucket key. Not measured yet: needs a scene with geometry that deforms on some frames and not others.
+- Options: added `rtx.accel.volatileGeometryFrames` (default 0 = off). Not set by the graphics presets: it changes BLAS build cost, not image quality.
+- Commits: the commits of branch `port/20261210-changing-blas`.
+
+### Fix: broken D3D9 draws and API meshes are no longer read past their data
+A D3D9 draw whose index range reaches past its index buffer, whose first vertex does not fit in 32 bits, or whose vertex count no bound vertex stream limits is now rasterized without ray tracing it, instead of having its indices or vertices read past their buffers or sizing copies by a corrupt index. These are counted as `indexRange` and `vertexRange` in the `[SceneInput]` log line. `CreateMesh` and `CreateMeshBatched` skip, and count as `data`, a surface with a vertex or index count of `UINT32_MAX` or more and a skinned surface with more than 256 bones per vertex. Unlike upstream, an unindexed surface whose vertex count is not a multiple of 3 is still built: its one or two vertices past the last whole triangle are part of no triangle, as before, and the runtime logs one warning per mesh handle naming the mesh. Port of part of upstream `1b1c24bf787`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-d3d9-api-invalid-input`.
+- Docs: [frontend-conformance.md](frontend-conformance.md)
+
+### Fix: upscalers, NRC and frame generation fall back instead of crashing when they fail
+Under VRAM pressure or a failing NGX call, several features crashed the game instead of stepping aside. DLSS and DLSS Ray Reconstruction now switch upscaler when their NGX context cannot be created, in the same order as for an unsupported DLSS: FSR, then XeSS, then TAA-U, whichever works (upstream goes straight to TAA-U). They use the display size as render size when NGX cannot report one. NRC switches to SHaRC (or ReSTIR GI where SHaRC is not supported) when its context fails, instead of importance sampling. These fallbacks, the existing one for a DLSS the device does not support, and SHaRC's fallback to ReSTIR GI when its cache cannot be allocated are written to the quality preset layer, which is never saved, instead of the user settings: a short failure such as a VRAM spike no longer turns DLSS or NRC off for good when the user saves the settings later. A fallback lasts until the next start, or until the user changes the DLSS preset in the user menu, which applies that preset's upscaler again; with the DLSS preset on Custom, picking an upscaler there replaces it too. The indirect mode is only in the developer menu, where the fallback blocks an edit like any quality preset value. When the graphics preset switches to Custom, which also happens when the user changes any preset-controlled setting in the user menu, the quality layer's values move into the user settings but fallbacks are dropped, so they are never saved and the failed feature is tried again. The user menu now applies the DLSS preset only when it changes, not on every frame while the menu is open, which wrote DLSS over its fallback so a DLSS that could not start failed every frame. DLSS frame generation turns itself off when a GPU submission fails, with the reason shown where frame generation's status is. NGX feature contexts are only handed out with valid parameters, and NRD and XeSS wait for the GPU to finish before they destroy objects it may still use. A failed Vulkan call or check no longer stops at a breakpoint without a debugger attached, so the error is thrown and handled. Port of part of upstream `1b1c24bf787`.
+- Options: none added; the descriptions of `rtx.integrateIndirectMode` (NRC falls back to SHARC) and `rtx.upscalerType` (the fallback order) changed.
+- Commits: the commits of branch `port/20261210-upscaler-failure-fallbacks`.
+
+### Fix: point instancer motion vectors on unchanged frames, and a surface buffer barrier
+On a frame where the scene had not changed, the point instancer batches of the last rebuild were reused with that frame's previous transform, so the instances the GPU culling pass writes got motion vectors from an old frame while the first instance had the current ones. The batches now take the previous transform from their surface every frame. The surface buffer now declares the compute-shader reads and writes of the culling pass, so its barriers cover them. Ported from upstream `34d14756ebb`; its third change, accel writes in the TLAS build barrier, was already in our trunk.
+- Options: none.
+- Commits: the commits of branch `port/20261210-point-instancer-mv-barriers`.
+
+### Fix: alpha-tested surfaces keep their subsurface scattering
+Subsurface rays (the diffusion-profile disk probes, transmission and single scattering rays) never commit a candidate hit, so they missed every alpha-tested triangle. An alpha-tested subsurface surface lost its subsurface light, while direct lighting still dropped its diffuse lobe for it, so it came out too dark. The rays now treat every hit as opaque. Ported from upstream `a85ca176f64`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-sss-alpha-tested-hits`.
+
+### Fix: subsurface scattering on first-person view models
+Diffusion-profile subsurface scattering did not work on view-model geometry such as first-person hands. Its subsurface rays only looked for opaque world geometry, but view-model instances carry their own instance mask, so every ray missed. The rays now also look for the shaded surface's view-model or player-model mask. View models are also shrunk around the camera by the view-model perspective correction, so their subsurface radius and the probe ray length are now shrunk by the same mean scale. Ported from upstream `fbde127dd16`.
+- Options: none.
+- Commits: the commits of branch `port/20261210-viewmodel-sss`.
+
+### Eye reflectivity option
+The eye surface's reflectivity at normal incidence was a fixed 0.04, the value of other non-metal materials. It is now the option `rtx.eye.baseReflectivity` with the same default, so eyes look the same unless it is changed; larger values make the eye's reflections brighter. The material's specular level still scales it. The control is in the developer menu under Eyes. Ported from upstream `2341b1cc0b4`.
+- Options: added `rtx.eye.baseReflectivity` (default 0.04, today's value).
+- Commits: the commits of branch `port/20261210-eye-reflectivity`.
+
+### Fix: crash when opening dropdowns in the developer menu
+Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
+- Options: none.
+- Commits: this commit.
+
+### Fix: the sky tables are no longer rebuilt every frame
+NUMOS keeps its transmittance, multiple scattering and sky view tables while a copy of the sky settings stays the same. The rolling fog's wind offset (Haze v3) was part of that copy and moves every frame, also with rolling fog off, so all three tables were rebuilt every frame and the interleaved cloud dome update was reset each time. The haze settings, which those tables do not read, are now left out of the comparison.
+- Options: none.
+- Measured: sky step 4.24 ms to 0.38 ms, GPU frame time 12.9 ms to 8.9 ms (one open-world scene from an API host, 1080p, RTX 5080, before and after runs on a branch with Haze v3 on).
+- Commits: this commit; NUMOS 176a52c (unit test `testSkyLutsStayCached`).
+
 ## 2026-12-10
+
+### Fix: crash at exit after loading the runtime on Windows Server 2022
+A process that loaded `d3d9.dll` crashed with an access violation when it exited on Windows Server 2022 (the GitHub Actions runner), in the cleanup of the input hooks that the input hold for native hosts installs. The check for process exit initialized a function-local static on DLL detach, and that initialization reads the module's thread-local storage. The check now keeps no static, and the cleanup does nothing when the hooks were never installed.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
+### Fix: Remix Logic token values such as "true" or "hello" read as numbers
+A graph property of a flexible type (Any) set from a USD token took the token for a number when it contained a period or the letter e, so "true", "false" and words such as "hello" became Float. The node then failed to match its String or Bool variant, and the value failed to parse, which also stopped debug builds on an assert. A token is a Float now only when all of it parses as a number. The `test_graph_usd_parser` unit test found it in the Windows CI build.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
+### Fix: Remix Logic option writes lost their own strength at random
+An option layer's flag for a pending blend strength change was never initialized, so in some builds (seen in MSVC builds) a layer could start with it set and reset every value's own blend strength and threshold to the layer's on the next update. Option write components of Remix Logic store their strength per value, so their writes could blend at the wrong strength. The flag now starts cleared. The `test_option_write_components` unit test found it in the Windows CI build.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
 
 ### Fix: RTX IO textures released or shown before their reads finished
 A texture loaded through RTX IO (`rtx.io.enabled`) whose read failed to enqueue halfway, or whose RTX IO timeline could not be queried, could be published while reads were still writing it, or released while RTX IO still wrote into it. A texture is now published only after all of its reads complete, and a failed load keeps its image referenced until the reads it did enqueue are done, then is dropped. The failed texture keeps its previous image and is retried only by a forced load (hot reload), and the failure is logged. A timeline query that fails counts as not complete, and the RTX IO thread no longer flushes after RTX IO was released. Port of part of upstream `1b1c24bf787`.
@@ -61,6 +264,29 @@ Upstream's newer packager stores USD layers in asset packages as raw files, an e
 A replacement's slots were allocated only when its first mesh was drawn. A graph of a replacement whose meshes were hidden or not drawn yet attached to a slot that did not exist, so the replacement never knew about it: each submission created another graph, and when map teardown freed the replacement, the graph kept a pointer to it. A replacement now allocates every slot when it installs its bucket, before any mesh, light or graph attaches, and its first drawn mesh becomes the root without resetting the slots. Replacements without a mesh root stay on the dynamic path, and a new root gets one more dynamic update, so a graph reset right after it is recovered. A slot count that does not match the bucket is logged once (with the mesh hash) and the draw is skipped. The external-draw and retained-scene replacement paths install the bucket the same way. Port of upstream `5367af62e4c` with the CPU half of its unit test (`test_replacement_graph_lifetime`); the GPU submission half was not ported, it depends on upstream's scene submission API.
 - Options: none.
 - Commits: the commits of branch `port/20261210-graph-slots-up-front`.
+
+### CI: the Windows build reuses compiled shaders
+Compiling the shaders took about 50 of the Windows build's 75 minutes, even when a pull request changed no shader. The build now keeps the existing content-checked shader cache in the GitHub Actions cache, saved by each push to `dev` and restored by every build, so it only compiles the shader variants whose sources, tools or commands changed.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+- Docs: [CONTRIBUTING.md, Build and unit tests](CONTRIBUTING.md#build-and-unit-tests)
+
+### CI: fewer Windows builds per pull request
+Each Windows build takes over an hour, and every push to a pull request queued three of them. A new push to a pull request now cancels its older runs, and pull requests build only the release and debugoptimized flavours. Pushes to `dev`, `main` and `release/` branches, releases and manual runs still build all three, so a debug-only failure shows up after the merge instead.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+- Docs: [CONTRIBUTING.md, Build and unit tests](CONTRIBUTING.md#build-and-unit-tests)
+
+### CI: the lavapipe shader compile check finds its driver
+The shader compile time check on Mesa lavapipe stopped at its first step, because Mesa 25 (Ubuntu 24.04's current package) names lavapipe's driver manifest `lvp_icd.json` instead of `lvp_icd.x86_64.json`. The job now uses whichever of the two the package installed. It had never run before, because it waits for the Windows builds, which always failed until this branch.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+
+### CI: the Windows unit tests run on the hosted runner
+The unit test step failed on `dev` itself, so every pull request was red. Two causes: in the debug and debugoptimized builds, a test's logger asked for the log folder before anything set it up and failed an assert (release builds skip asserts), and the tests that link the runtime need `vulkan-1.dll`, which only a GPU driver installs and the GPU-less runner does not have. A logger made before the runtime's folders are set up now writes to the current directory in every build, and the job installs the Vulkan loader (pinned version and hash) before the tests. No test was skipped. Behind those, seven tests read options without marking the option system as set up, and the graph parser asserted on a graph with a cycle, which it already reports and skips. The tests now mark the option system as set up, and the cycle is only logged, also in debug builds.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-ci-windows-unit-tests`.
+- Docs: [CONTRIBUTING.md, Build and unit tests](CONTRIBUTING.md#build-and-unit-tests), [UnitTest.md](../documentation/UnitTest.md)
 
 ### CI: pull request checks, unit tests and shader compile time
 Pull requests into `dev` now get the Windows build, which also runs the unit tests of each flavour, and new checks: the generated docs (`RtxOptions.md`, the Remix Logic catalogue, `RemixApiSurface.md`) must match the source, a Remix API header change needs a `RemixApiChangelog.md` entry, committed line endings must stay as they are, commits must carry no AI attribution and use GitHub noreply emails (or `@nvidia.com` ones, which commits cherry-picked from upstream keep), and the changed shaders' cold compile time on Mesa lavapipe must stay within its budgets. Maintainers can run the compile time check over every shader on an NVIDIA GPU, on a self-hosted runner, with the `run-gpu-checks` label. A change to `src/` or to an option without a `docs/CHANGELOG.md` entry gets a warning that does not fail the run. The checks catch mistakes that review missed, such as a catalogue that still lists an option's old default.
@@ -185,6 +411,7 @@ A draw that sampled a texture used as a render target crashed the renderer when 
 In the developer menu its settings took up the top of General. The toggle now follows the upscaler and sharpness settings in General, with its settings in a collapsed section below it. In the Alt+X menu the toggle moves from the Graphics tab to the General tab, under Preset Settings, below the DLSS preset.
 - Options: none.
 - Commits: the commit that adds this entry.
+
 ### Energy-conserving BSDF: per-material opt-in and OpenPBR base inputs
 A material can now opt in to the energy-conserving BSDF and carry OpenPBR inputs: with the new mode "Opt-in materials only" it is shaded by the new BSDF while its neighbours stay legacy. Its `specular_weight`, `specular_color` and `specular_ior` become its dielectric F0 and `base_diffuse_roughness` its EON diffuse roughness, only where the new BSDF shades it; the legacy BSDF ignores them, and materials without them keep their keys and look. The opt-in code is in the `layers` kernels, so scenes without such materials run the kernels they ran before.
 - USD inputs `bsdf_model`, `specular_weight`, `specular_color`, `specular_ior`, `base_diffuse_roughness` on `AperturePBR_Opacity` (also declared in its MDL); other runtimes ignore them. The Remix API struct follows in a later change.
@@ -799,6 +1026,7 @@ The bridge client sized a skinned mesh's blend weights and blend indices as `cou
 - Options: none.
 - Commits: the commit that adds this entry.
 - Docs: [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
 ### The frame generation dropdown is the only frame generation switch
 The dropdown could show FSR while FSR frame generation stayed off with the status "selected but inactive": it wrote the hidden `rtx.fsrfg.enable` switch on the derived-settings layer, so a saved `rtx.fsrfg.enable = False` in `user.conf`, a stronger layer, won. Both hidden switches are removed, and `rtx.frameGenerationType` alone decides whether DLSS or FSR frame generation runs. Every status other than active or off now names its reason in the menu and logs it once per change as a `[FrameGen] status:` line: not supported (with the missing DLL, the NGX reason or the missing queues), failed (with the error from the log), off for the session after repeated prepare failures, waiting for the swap chain or the frame generation presenter, paused while presents have no ray-traced frame, and the D3D11 swap chain, which cannot present generated frames.
 - Options: removed `rtx.dlfg.enable` (env `RTX_DLFG_ENABLE`) and `rtx.fsrfg.enable` (env `RTX_FSRFG_ENABLE`). Use `rtx.frameGenerationType` (env `DXVK_FRAMEGEN_TYPE`) instead. Stale values in a config file are ignored, and the next save of that file drops them.
@@ -829,6 +1057,7 @@ When DLSS is the selected upscaler (the default) but the GPU cannot run it, Remi
 A failed prepare dispatch counts as a present without inputs again, so frame generation is configured off after a few failures instead of showing every real frame twice. After 30 failures in a row it stays off for the rest of the session, with one log line and an "off" status in the frame generation menu. The user's config is not changed.
 - Options: none.
 - Commits: the commit that adds this entry.
+
 ### Fix: light updates through the bridge
 32-bit plugins can now update their lights in place: the bridge forwards `UpdateLightDefinition` (with every light shape, as `CreateLight` does) and `AutoInstancePersistentLights` to the server, which calls the runtime with the light's runtime handle, so the light keeps its identity instead of being destroyed and re-created. Both were client stubs, and `UpdateLightDefinition` returned `GENERAL_FAILURE`. Two bridge commands are added, so the bridge client and server must come from the same build.
 - Options: none.
@@ -871,6 +1100,7 @@ Opaque API materials can have a clear coat, a second dielectric GGX specular lob
 - Options: none. The named export `remixapi_GetClearCoatMaterialVersion` returns 1.
 - Commits: the commit that adds this entry.
 - Docs: [ClearCoatMaterial.md](../documentation/ClearCoatMaterial.md), [RemixApi.md](RemixApi.md)
+
 ### Best-light sampling stays on with DLSS-RR
 The Ray Reconstruction path tracer preset turned off RTXDI best-light sampling (`rtx.di.enableBestLightSampling`), which feeds the previous frame's strongest nearby light into initial sampling. It now keeps the option's value (default on), so direct lighting under DLSS-RR has less noise from scenes with many lights. This changes the image with DLSS-RR, and the best-light pass and its illuminance buffers now run with RR as they do with NRD. Port of upstream `35a52d5ca`.
 - Options: the Ray Reconstruction preset no longer sets `rtx.di.enableBestLightSampling` to false.
@@ -1041,6 +1271,71 @@ With `rtx.maxBlasRefitsBeforeRebuild` set, a per-geometry BLAS that reached the 
 The VK_AMD_buffer_marker pass markers and the VK_EXT_device_fault report, which other GPUs always get, can be turned on for NVIDIA GPUs, and the report names the buffer that holds or recently held each faulting address, from a registry of buffer device addresses kept while the option is on. The `[GpuStall]` line after a long fence wait no longer calls it a recovery, since a device reset signals fences too.
 - Options: added `rtx.deviceFaultDiagnostics` (default off; env `DXVK_DEVICE_FAULT_DIAGNOSTICS`; restart required).
 - Logs: `[DeviceFault]` lines in remix-dxvk.log after a device loss.
+
+### VRAM: allocator chunk figures per chunk class in the log and the dev menu
+The `[VramBudget]` log line and a new "Allocator Chunks" view under VRAM Budget show how much of the allocator's chunk memory each chunk class (other, accel, OMM, app, geometry) uses and leaves free, so a long session shows where free space inside chunks builds up. This change only adds diagnostics. Allocation behavior is unchanged.
+- Log: new `key=value` fields after the vkAllocateMemory figures. `alloc totals:` has `calls`, `totalMs`, `longestMs`, `chunksMade` and `chunksFreed` since start. `chunks:` has `chunkMiB`, `usedMiB`, `freeMiB` and `freePctOfUsed` over device-local heaps, then `<class>.chunks`, `.empty`, `.draining`, `.chunkMiB`, `.usedMiB`, `.freeMiB` and `.largestFreeMiB` for each class.
+- Dev menu: Rendering, VRAM Budget, Allocator Chunks shows one table row per memory type and chunk class, with the same counters.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### D3D9: fixes ported from upstream DXVK
+Self-contained D3D9 correctness and compatibility fixes and game config entries from upstream DXVK, which this tree forked at upstream 6a3de28f (v1.9.4, 76 commits before v1.10). The triage of all upstream D3D9 commits since then is in [dxvk-upstream-d3d9-triage.md](dxvk-upstream-d3d9-triage.md).
+- Options (dxvk.conf): renamed `d3d9.apitraceMode` to `d3d9.cachedDynamicBuffers`; added `d3d9.allowDirectBufferMapping` (default on).
+- Fixes, one line per Remix Plus commit, each naming its upstream commit:
+  - `UpdateTexture` copies between textures with different mip counts, matching the top or the bottom mips, and handles automatic mip generation (c12cd195, b2f22d57, bfd47ec8).
+  - A 5551 back buffer no longer also offers 565 swap chain formats (b2d96ee0).
+  - D3DFMT_D32 is reported as unsupported, as on Windows drivers, so games pick a format they also use on real hardware (1f88ee59).
+  - An invalid D3DRS_CULLMODE value disables culling instead of culling back faces (4e34c29c).
+  - StretchRect returns D3DERR_INVALIDCALL instead of crashing when a surface has no image (5b7406fe).
+  - Multisampled depth-stencil resolves write sample zero for stencil, since averaging stencil is invalid (e406484b).
+  - CheckDeviceType accepts D3DFMT_UNKNOWN as a windowed back buffer format, and CheckDeviceFormatConversion still rejects it as a source (95995041, 64d22606).
+  - GetFrontBufferData accepts a D3DPOOL_SCRATCH destination (ce48b57f).
+  - Multisample counts the GPU does not support are lowered to a supported one, and CheckDeviceMultiSampleType reports the same set (9e110cd3, 5ae5476d).
+  - Vertex state blocks capture the integer and bool vertex shader constants too (0462454d).
+  - Restarting an occlusion query that is still running no longer underflows its reset counter, which could make GetData wait forever (ecc23023).
+  - The highest constant a shader defines with def is copied to the constant buffer too, instead of being dropped by an off-by-one (9cde0b57).
+  - A vertex or index buffer bound at an offset past its end binds an empty slice instead of an out-of-range one, which could fault the GPU (ea314980).
+  - A light enabled without SetLight gets the D3D9 default: white diffuse with zero alpha, pointing down +Z (9e422a2b).
+  - Fixed-function specular highlights no longer appear on surfaces facing away from the light (da814668).
+  - IDirect3DStateBlock9::Capture leaves a captured stream's offset as recorded, as Windows does (dc3dd0f8).
+  - With strict float emulation, the lrp shader instruction follows D3D9's zero-wins multiply rule (630fee59, 18a801de).
+  - Pixel shader inputs load all four components regardless of the dcl mask, which upstream reports fixes shadows in Test Drive Unlimited 2 (c585ea25).
+  - Shader Model 1 pixel shaders report render target 0 as written, so it is not unbound as unused (4b108460).
+  - The crs instruction with a single-component destination no longer emits invalid SPIR-V (82ebc29e).
+  - Color inputs of Shader Model 3 pixel shaders are interpolated at the centroid, as for earlier models (5962be44).
+  - Shaders that use more than 32 temporary registers no longer throw out of range during translation (037669f7).
+  - A shader without def constants reports zero defined constants instead of an uninitialized value (fed51e6c).
+  - The ps_1_4 bem instruction is translated instead of being dropped (404c984f).
+  - Clears with an empty viewport, scissor or rectangle are skipped instead of issuing zero-sized Vulkan clears (860237e7).
+  - GetRenderTargetData fails when the source and destination sizes differ, which upstream reports fixes mouse picking in MySims (ab359318).
+  - Fetch4 is turned off again when a sampler that used it gets a texture that does not support it, which upstream reports fixes lighting in Spider-Man: Shattered Dimensions (9e1ecec7).
+  - INTZ is reported as unsupported for multisampled surfaces, as on Windows drivers (0fc5c84e).
+  - YUV video texture conversion uses float coefficients instead of integer divisions that rounded them to 0 or 1 (9c5551cb).
+  - SetLOD only affects D3DPOOL_MANAGED textures, as on Windows (098e41a3).
+  - `d3d9.cachedDynamicBuffers` (formerly `d3d9.apitraceMode`) puts host-visible buffers in cached system memory, where it could fall back to uncached memory before (5fd025c5, d2759c20).
+  - The Sims 2 profile enables `d3d9.cachedDynamicBuffers` and also matches The Sims 2 Content Manager and HomeCrafter Plus (fe9c875f, fb8f79e4).
+  - `d3d9.allowDirectBufferMapping` off routes DEFAULT-pool dynamic buffers through a staging buffer, for game profiles that need it (6d71eea5, cf4c5c34).
+  - Profiles with strict float emulation: Borderlands 2 (split from The Pre-Sequel), Sonic Adventure 2, Supreme Commander, UK Truck Simulator 1, Operation Flashpoint: Red River, Max Payne 3, Thumper, Halo Online (4f56e72d, 43b79bcb, a78c1bd6 and others in the commit message).
+  - Profiles with memory tracking: The Ship, SiN Episodes: Emergence, Secret World Legends, Star Wars: Empire at War, Pirate Hunter, Alone in the Dark (2008), Blitzkrieg 2, and the Dragon Nest profile, whose key had a trailing space and never applied (fe9a24d1, 2b16134b and others in the commit message).
+  - Profiles that report a specific GPU: Alien Rage, CivCity: Rome, Battle Engine Aquila, The Sims 3 (cc9266ed, d8eb4d0d, f27e3c9f, c27ef1c4).
+  - Profiles with cached dynamic buffers: Tomb Raider: Anniversary and Underworld (with Legend, plus longMad), Battlestations: Midway, Codename: Panzers, Delta Force: Xtreme 1 and 2, Dragonshard, The Battle for Middle-earth II, APB: Reloaded, Battle Mages, Far Cry 2, LEGO Indiana Jones, LEGO Batman, Hammer World Editor, Sonic & All-Stars Racing Transformed (1a2e724c, a63a5753 and others in the commit message).
+  - Profiles for Injustice, Drakensang, 9th Dawn II, Time Leap Paradise SUPER LIVE, Star Wars: The Force Unleashed II, Scarface, Ys Origin, Age of Empires II HD, Prince of Persia (2008), The Incredibles (9d6804e4, 5c56fa0d and others in the commit message).
+  - Fixed-function draws treat a texture on the eighth stage as used (395ac388).
+  - With fast float emulation, exp and expp clamp to FLT_MAX so a later multiply by zero gives zero instead of NaN (e9a0fec5).
+  - SetTextureStageState and GetTextureStageState clamp an out-of-range stage or type instead of failing, as the NVIDIA driver does (1c6fc7b5).
+  - Shader constant Set and Get calls whose start register plus count overflows fail instead of writing out of bounds (92523fc0).
+  - MultiplyTransform during state block recording no longer writes past the state block's transform array, and applies to the device as on Windows (4f0c2176, 9c012c8e).
+  - State blocks record SetLight and LightEnable and capture lights, so lights set through a state block reach both fixed function and Remix's light conversion (1a3b576d, 4796eb0b, 0d28be4a).
+  - A buffer's last lock flags start at zero instead of uninitialized memory (a7977232).
+- Commits: the commit that adds each fix line.
+
+### Remix API: decal draw order for API instances
+`remixapi_InstanceInfoDecalOrderEXT` (sType 0x4E560007) lets a host set a decal instance's draw order (0-255, higher on top) on `DrawInstance`, `CreateRetainedInstance(s)` and `UpdateRetainedInstance`, so overlapping API decals stack as the host intends instead of by creation or draw order, which wraps at 256. A value past 255 is rejected with `INVALID_ARGUMENTS`. The docs also note that a light's `volumetricRadianceScale` of 0 keeps it out of the volumetrics without changing its direct lighting.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ## 2026-11-04
 
 ### Ray tracing waits for the TLAS build
@@ -1085,6 +1380,31 @@ With sparse rendering on and `rtx.sparseRendering.enableRtxdiReuseForInactivePix
 - Commits: the commit that adds this entry.
 
 ## 2026-11-03
+
+### Device loss on the first ray-traced frame with Ray Query indirect integration on NVIDIA
+With `rtx.renderPassIntegrateIndirectRaytraceMode` = 0 (Ray Query) and an indirect mode other than SHARC, the indirect integration ran as a compute shader, and that dispatch faulted the device on its first frame (a read of an invalid address, the same address every run) on an RTX 5080 Laptop, while the ray generation shader built from the same code (mode 1) runs clean. The SPIR-V of the two kernels is identical apart from the execution model, and so are their descriptor sets, so the fault is in the driver's compute path, not in the kernel. On NVIDIA GPUs, Ray Query mode now traces the same ray query kernel as a ray generation shader; other GPUs keep the compute kernel. The non-NVIDIA presets select ReSTIR GI with Ray Query, which is this path.
+- Options: added `rtx.integrateIndirect.rayQueryComputeKernel` (default off; on, NVIDIA runs the compute kernel again).
+- Commits: the commit that adds this entry.
+
+### Device loss in the temporal passes: stale surface indices no longer reach the previous frame's TLAS
+A hit on the previous frame's TLAS is resolved through the previous-to-current surface index mapping, which was built from each instance's stored previous index. That index goes stale while an instance is out of the surface table (hidden, culled or toggled), and when the instance returned it took over the mapping entry of the instance the previous TLAS really has at that index, so those hits read another instance's surface and material records, decoded with the wrong layout, and the garbage texture and sampler indices faulted the GPU. The mapping now accepts an index only when the previous frame's table held that instance there, a stored index is cleared on every frame the instance is out of the table, and the visibility shader reads a previous-TLAS hit's material with the record's own type. With `rtx.accelIncrementalSelfCheckFrames` on, stale indices are reported as `[SurfaceMappingCheck]`.
+- Options: none added.
+- Commits: the commit that adds this entry.
+
+### The previous frame's TLAS can be kept out of the temporal passes
+RTXDI temporal bias correction and the denoiser gradients trace visibility rays against the previous frame's TLAS when ray reconstruction is off; `rtx.accel.usePreviousTlas` turns that off, so those rays trace the current TLAS from the previous positions, which is what they already do with ray reconstruction on.
+- Options: added `rtx.accel.usePreviousTlas` (default on, the previous behavior).
+- Commits: the commit that adds this entry.
+
+### A refit-limit rebuild never lands in a BLAS the previous TLAS references
+With `rtx.maxBlasRefitsBeforeRebuild` set, a per-geometry BLAS that reached the limit was rebuilt in place, while the previous frame's TLAS, which the temporal passes still traverse, referenced it. The rebuild now goes into a fresh BLAS like every other full build. With `rtx.accelIncrementalSelfCheckFrames` on, a full build into any BLAS the previous frame's TLAS references is reported as `[AccelGuard]`.
+- Options: none added; `rtx.maxBlasRefitsBeforeRebuild` keeps its default of 0.
+- Commits: the commit that adds this entry.
+
+### Device-loss diagnostics on NVIDIA without Aftermath
+The VK_AMD_buffer_marker pass markers and the VK_EXT_device_fault report, which other GPUs always get, can be turned on for NVIDIA GPUs, and the report names the buffer that holds or recently held each faulting address, from a registry of buffer device addresses kept while the option is on. The `[GpuStall]` line after a long fence wait no longer calls it a recovery, since a device reset signals fences too.
+- Options: added `rtx.deviceFaultDiagnostics` (default off; env `DXVK_DEVICE_FAULT_DIAGNOSTICS`; restart required).
+- Logs: `[DeviceFault]` lines in remix-dxvk.log after a device loss.
 
 ### VRAM: allocator chunk figures per chunk class in the log and the dev menu
 The `[VramBudget]` log line and a new "Allocator Chunks" view under VRAM Budget show how much of the allocator's chunk memory each chunk class (other, accel, OMM, app, geometry) uses and leaves free, so a long session shows where free space inside chunks builds up. This change only adds diagnostics. Allocation behavior is unchanged.
@@ -1256,6 +1576,7 @@ A draw of a scene-owned object whose only change was its fog state was treated a
 - Options: default flipped `rtx.accel.autoCellSize` → true.
 - Commits: the commit that adds this entry.
 - Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
+
 ### D3D9 performance guide
 A new guide for people who make or tune mods for D3D9 games without the Remix API: how to find what limits the frame, what the presets and costly features do, the bridge's frame latency settings, content authoring, and how to read the `[Perf]`, `[D3D9v2]`, `[VramBudget]` and `[AccelMem]` lines.
 - Options: none.
@@ -1327,6 +1648,7 @@ From upstream `b205e8799`: the particle spawn pass normalizes the triangle norma
 From upstream `e675d2ef5`: the overlay reads the modifier keys from raw input instead of the window's key state, which raw keyboard input does not update, so a Shift or Alt released while the game was out of focus no longer stays held and keeps value drags slow or fast after Alt+Tab.
 - Options: none.
 - Commits: see the merge of fix/20261029-upstream-small-fixes.
+
 ### Depth-based fog no longer covers an authored sky
 With volumetrics off, the depth-based fog was laid over every sky pixel at its full extent, so a game's rasterized sky or the NUMOS sky showed only the fog color, black under dark fog. Sky pixels are now fogged only when nothing authored the sky this frame: no game sky draw, no sky provider and no dome light.
 - Options: `rtx.fogApplyToSky` (default on) now applies only to sky pixels without an authored sky.
@@ -1341,18 +1663,21 @@ Ported by hand from upstream `3f75d648b`, which corrects the bridge transport wo
 - Also fixed: with `sendAllServerResponses`, ShowCursor left its response's value unread.
 - Bridge protocol: the query block and the shared heap upload layout changed, and the server acknowledges device destruction. Deploy the client `d3d9.dll` and `NvRemixBridge.exe` together.
 - Commits: see the merge of fix/20261029-upstream-bridge-correctness.
+
 ### RTXDI is the default light sampler
 Light sampling defaults to RTXDI again. Across games, light BVH sampling gave clearly worse direct lighting than RTXDI in many scenes, so it stays available as a plain option for scenes with many lights.
 - Options: default flipped `rtx.lightSampling.mode` 1 (LightBVH) → 0 (RTXDI). LightBVH (1) and Auto (3) are unchanged.
 - Presets: not preset-driven. The mode is a plain option that a game's `rtx.conf` sets, and no preset or app profile sets it.
 - Startup: the RTXDI passes are always prewarmed and their resources follow `rtx.useRTXDI`, so the default mode needs no extra warm-up. The light BVH select variants and the dedicated-sun direct variants are prewarmed only when the mode can use them, and a later switch to LightBVH or Auto queues them through the changed-settings prewarm.
 - Commits: see the merge of feat/20261029-rtxdi-default.
+
 ### G-buffer: slim variant coverage check and Full fallback reporting
 The RayQuery G-buffer's slim variant table now lives in `rtx_pathtracer_gbuffer_variants.h` with a list of the feature combinations that run the Full kernels on purpose, each with a one-line reason (RayGen modes, validate, WBOIT off, debug views and object picking, PSR off, raytraced render targets, the thin-film override, intersection billboards on primary rays, thin-film materials, portals, dynamic-mask billboards). A `static_assert` and the new unit test `test_gbuffer_variant_coverage` walk every combination of the indirect mode, PSR, raytraced render targets, stochastic alpha, debug view, object picking, validate, WBOIT, SSS options, thin-film override, primary billboards and scene content, and fail when one selects Full without a listed reason, so a feature that forgets its slim variant no longer falls back silently. At runtime the `[Perf]` summary names each bound slim level's share of the frames and the last Full frame's cause, a frame whose table entry is Full logs a one-time warning with its feature variant, mode key and blocking entry, and the `[GBuffer] slim level Full` line names its expected case (`expected=<name>`) or `noSlimEntry`. The D3D9 suite gains `gbuffer-nrc`, `gbuffer-pom-sss` and `gbuffer-pom-sss-nrc` (a POM ground and a thin-opaque diffusion-profile crate from a testhost mod), which fail on any `slim level Full` line outside validate runs, and every scenario fails on a Full line without an expected case. A tester's report (`featureVariant=10 nrc=1 noEntryForModeKey modeKey=0x7b`) is the debug feature set, bound while the developer menu picks or highlights objects, so it stays Full; its `blockedBy=Lean(sssProfile):pom` lines bind LeanPom, the leanest level that keeps POM. Kernels and image are unchanged.
 - Options: none. Preset-independent: diagnostics and checks only.
 - Measured: MEASURED_PLACEHOLDER
 - Commits: see the merge of perf/20261029-gbuffer-slim-coverage.
 - Docs: [ShaderVariants.md](ShaderVariants.md#slim-variant-tables)
+
 ### D3D9 frontend: fixed-function skinning and refits across topology changes
 Fixes skinned meshes that stayed behind (stuck in midair, an elevator body that did not ride with its door, view-model hands that came apart from the gun while firing), skinned objects built again every frame, and stretched triangles between batched props.
 - A skinned draw whose view moved relative to the camera its skinning is decomposed with is updated instead of skipped as a repeat, and a change of its world matrix alone is an update, never a move (the bones place it). The decomposition camera is one set this frame (the draw class's, else Main's) before one of the last frame, so the draws of one frame share it.
@@ -1699,6 +2024,7 @@ A host that moves a fixed-function skinned character's root translation into the
 ### Fix: atmosphere settings migrate before the startup shader prewarm
 The deprecated atmosphere scale keys (`rtx.atmosphere.cloudWorldCompression` and the others that became `rtx.atmosphere.worldScale`) migrated at the first atmosphere frame, after the startup prewarm, so the prewarm ran with the old values and the migrated ones changed the options during play. They now migrate before the prewarm.
 - Options: none.
+
 ### Fix: D3D9 objects drawn from rewritten buffers no longer leave a copy behind
 A software-skinned body in a moving vehicle (Vice City's player while driving) could show a second copy at its position of a frame or two before. Three changes fix it.
 - **Leaving in the same frame.** The D3D9 frontend hides an object the game stopped drawing in the frame it stops. Before, the object stayed in the scene until the app thread's destroy arrived one or two frames later.
@@ -2393,6 +2719,7 @@ A draw of an object the scene owns was a repeat when its D3D9 inputs were unchan
 
 ### D3D9 v2: identical props that change draw order keep their own objects
 With `rtx.d3d9v2.direct`, draws of one mesh with a world matrix (several identical barrels, crates or other props) were told apart only by draw order, so when the game drew them in another order, as it does when a prop rolls or the camera moves, each took another prop's scene object: both were moved across to the other's place, with motion vectors spanning the distance, which made rolling physics props flicker and smear. Each such draw, in the early change test and in the full comparison, now takes last frame's object of that mesh nearest to its world position, as skinned and dynamic draws already do.
+
 ### Bridge: no garbage frame after alt-tab back into a fullscreen game
 A game that keeps drawing without presenting while it is alt-tabbed out piled every unpresented frame into one Remix frame, up to 1.4 million draws over 39 seconds, which the first present after the return then path-traced as a frame of white and black blocks. While the window is inactive or minimized, the D3D9 thread now ends each unpresented frame at the first scene past the last presented frame's scene count, until the first present after the window is active again, so the return frame holds one frame of draws.
 - Options: none.

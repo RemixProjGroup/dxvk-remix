@@ -101,6 +101,10 @@ static const uint8_t psrTypeTransmission = uint8_t(1);
 static const uint psrBufferReflection = 0;
 static const uint psrBufferTransmission = 1;
 
+// The random stream that picks the PSR surface to integrate. Integrate Direct starts at offset 0 on that surface,
+// so a pick drawn from offset 0 would leave its first sample restricted to one side of the pick's probability.
+static const uint kPsrSelectionRngOffset = 0x5053u;
+
 // Geometry Resolver Helper Functions
 
 GeometryResolverState geometryResolverStateCreateEmpty(u16vec2 pixelCoordinate)
@@ -2344,7 +2348,7 @@ void geometryResolverVertex(
   }
 
   // Construct RNG
-  RNG randomState = createRNG(geometryResolverState.pixelCoordinate, cb.frameIdx);
+  RNG randomState = createRNG(geometryResolverState.pixelCoordinate, cb.frameIdx, kPsrSelectionRngOffset);
 
   // Get PSR related flags and early out of PSR sampling
 
@@ -3990,8 +3994,8 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
 }
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS && defined(GBUFFER_HAS_LAYER_IMAGES)
-// The split coat PSR selection's own random stream. The prepare pass's stream at offset 0 is the one Integrate Direct
-// starts from, so a selection drawn from it would leave Integrate Direct's first sample restricted to one side of p.
+// The split coat PSR selection's own random stream, separate from Integrate Direct's for the reason given at
+// kPsrSelectionRngOffset.
 static const uint kSplitCoatPsrRngOffset = 0x5350u;
 
 // Writes the kept surface of a split coat PSR pixel, its first hit without the PSR ray's lobe, to the secondary
@@ -4132,7 +4136,7 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
 #endif
 #endif
 
-  RNG randomState = createRNG(pixelCoordinate, cb.frameIdx);
+  RNG randomState = createRNG(pixelCoordinate, cb.frameIdx, kPsrSelectionRngOffset);
   SurfaceMaterialInteractionPSRSample reflectionPSRSample;
   SurfaceMaterialInteractionPSRSample transmissionPSRSample;
   vec3 diffuseLayerWeight = vec3(0.0f);

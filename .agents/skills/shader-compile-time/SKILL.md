@@ -28,7 +28,7 @@ A shader change is not done until its compile time is measured and as low as it 
 | `--runs N` | 3 | Cold compiles per pipeline. The median is kept. |
 | `--filter GLOB` | all | Only pipelines whose name matches (repeatable), e.g. `--filter "composite*"`. |
 | `--all` | off | Also measure new pipelines whose `.spv` is byte-identical to the base's. By default they reuse the base's time. |
-| `--icd FILE` | system | Vulkan driver manifest to use, e.g. Mesa lavapipe's `lvp_icd.x86_64.json` on a CI runner without a GPU. Lavapipe's times are a proxy, not NVIDIA's. |
+| `--icd FILE` | system | Vulkan driver manifest to use, e.g. Mesa lavapipe's `lvp_icd.json` (`lvp_icd.x86_64.json` before Mesa 25) on a CI runner without a GPU. Lavapipe's times are a proxy, not NVIDIA's. |
 | `--timeout S` | 1800 | Seconds before one compile counts as failed. |
 | `--payload BYTES` | 256 | Ray payload size declared for ray tracing pipeline libraries. |
 | `--json FILE` | `shader_compile_times.json` | Where the results go. |

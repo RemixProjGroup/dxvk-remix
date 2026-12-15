@@ -352,7 +352,7 @@ namespace dxvk {
     // dirty check would dereference those (now-freed) pointers. The per-instance
     // onInstanceDestroyed -> removeInstanceFromBucketCache hook only patches the index
     // map, not the vectors, so a bulk reset must drop the cache wholesale.
-    m_accelManager.clear();
+    m_accelManager.clear(ctx.ptr());
 
     // Instance destruction fires onInstanceDestroyed -> releaseSurfaceMaterial for every
     // game-submitted instance, decrementing texture ref counts and feature counts.
@@ -440,7 +440,7 @@ namespace dxvk {
     }
   }
 
-  void SceneManager::garbageCollection() {
+  void SceneManager::garbageCollection(const Rc<DxvkContext>& ctx) {
     ScopedCpuProfileZone();
     // rtx.parallelScenePrepScans: each collection below first finds what it acts on with a scan of
     // every entry on worker threads, then acts on those alone, in its original order.
@@ -484,7 +484,8 @@ namespace dxvk {
             for (auto it = range.first; it != range.second; ++it) {
               if (&it->second == candidate.second) {
                 unregisterGeometryBuffers(it->second.modifiedGeometryData);
-                entries.erase(it);
+                m_accelManager.retireDynamicBlas(ctx, it->second);
+                m_drawCallCache.erase(it);
                 break;
               }
             }
@@ -495,7 +496,8 @@ namespace dxvk {
           if (iter->second.frameLastTouched < oldestFrame &&
               iter->second.getLinkedInstances().empty()) {
             unregisterGeometryBuffers(iter->second.modifiedGeometryData);
-            iter = entries.erase(iter);
+            m_accelManager.retireDynamicBlas(ctx, iter->second);
+            iter = m_drawCallCache.erase(iter);
           } else {
             ++iter;
           }
@@ -568,6 +570,17 @@ namespace dxvk {
       }
     }
 
+    // These checks run before any write to the cached output, so a rejected draw leaves an existing entry intact.
+    if (!input.positionBuffer.defined()) {
+      ONCE(Logger::err("processGeometryInfo: no position data on input detected"));
+      return ObjectCacheState::kInvalid;
+    }
+
+    if (input.vertexCount == 0) {
+      ONCE(Logger::err("processGeometryInfo: input data is violating some assumptions"));
+      return ObjectCacheState::kInvalid;
+    }
+
     RaytraceGeometry& output = inOutGeometry;
 
     output.lastBoneHash = drawCallState.getSkinningState().boneHash;
@@ -578,16 +591,6 @@ namespace dxvk {
 
     // Copy the hashes over
     output.hashes = input.hashes;
-
-    if (!input.positionBuffer.defined()) {
-      ONCE(Logger::err("processGeometryInfo: no position data on input detected"));
-      return ObjectCacheState::kInvalid;
-    }
-
-    if (input.vertexCount == 0) {
-      ONCE(Logger::err("processGeometryInfo: input data is violating some assumptions"));
-      return ObjectCacheState::kInvalid;
-    }
 
     // Set to 1 if inspection of the GeometryData structures contents on CPU is desired
     #define DEBUG_GEOMETRY_MEMORY 0
@@ -854,6 +857,7 @@ namespace dxvk {
     // An API host keeps its scene (textures, geometry, BLASes, OMMs) on a mod reload. Replacement instances are
     // rebuilt and the scene's direct instances follow the asset epoch.
     const bool keepSceneOnModChange = changedSync && m_pReplacer->hasExternalMeshes();
+    bool sceneCleared = false;
     if (keepSceneOnModChange) {
       for (const auto& replacementInstance : m_drawCallTracker.getReplacementInstances()) {
         if (replacementInstance != nullptr) {
@@ -864,6 +868,7 @@ namespace dxvk {
       Logger::info("[SceneRetained] mods changed: scene kept, replacement instances rebuilt");
     } else if (changedSync) {
       clear(ctx, true);
+      sceneCleared = true;
     } else if (appliedRebuild) {
       invalidateChangedReplacements(changes);
       // An API host's direct instances are rebuilt only where the reload changed their assets.
@@ -883,7 +888,8 @@ namespace dxvk {
 
     m_cameraManager.onFrameEnd();
     m_instanceManager.onFrameEnd();
-    m_previousFrameSceneAvailable = raytracedThisFrame && RtxOptions::enablePreviousTLAS();
+    // A clear released the TLASes, so there is no previous-frame scene.
+    m_previousFrameSceneAvailable = raytracedThisFrame && !sceneCleared && RtxOptions::enablePreviousTLAS();
 
     if (raytracedThisFrame) {
       std::lock_guard lock { m_drawCallMeta.mutex };
@@ -2072,6 +2078,9 @@ namespace dxvk {
   SceneManager::ObjectCacheState SceneManager::onSceneObjectAdded(Rc<DxvkContext> ctx, const SceneDraw& drawCallState, BlasEntry* pBlas) {
     // This is a new object.
     ObjectCacheState result = processGeometryInfo<true>(ctx, drawCallState, pBlas);
+    if (result == ObjectCacheState::kInvalid) {
+      return result;
+    }
     
     assert(result == ObjectCacheState::KBuildBVH);
 
@@ -2119,6 +2128,9 @@ namespace dxvk {
         fresh.indexBufferIndex = geometry.indexBufferIndex;
         geometry = std::move(fresh);
         result = processGeometryInfo<true>(ctx, drawCallState, pBlas);
+        if (result == ObjectCacheState::kInvalid) {
+          return result;
+        }
         rebuiltInPlace = true;
         if (m_opacityMicromapManager != nullptr) {
           for (const RtInstance* linked : pBlas->getLinkedInstances()) {
@@ -2136,6 +2148,9 @@ namespace dxvk {
     // TODO: If mesh is static, no need to do any of the below, just use the existing modifiedGeometryData and set result to kInstanceUpdate.
     if (!rebuiltInPlace) {
       result = processGeometryInfo<false>(ctx, drawCallState, pBlas);
+      if (result == ObjectCacheState::kInvalid) {
+        return result;
+      }
     }
 
     // We dont expect to hit the rebuild path here - since this would indicate an index buffer or other topological change, and that *should* trigger a new scene object (since the hash would change).
@@ -2380,7 +2395,25 @@ namespace dxvk {
     }
     
     assert(pBlas != nullptr);
-    assert(result != ObjectCacheState::kInvalid);
+
+    if (result == ObjectCacheState::kInvalid) {
+      ONCE(Logger::err("[RTX] processDrawCallState: dropped a draw call with geometry that cannot be ray traced."));
+
+      // Garbage collection never removes an entry that was never touched, so a new entry is erased here.
+      if (!cacheExisted) {
+        auto& entries = m_drawCallCache.getEntries();
+        auto range = entries.equal_range(drawCallState.getGeometryData().getHashForRule<rules::TopologicalHash>());
+        for (auto iter = range.first; iter != range.second; ++iter) {
+          if (&iter->second == pBlas) {
+            unregisterGeometryBuffers(iter->second.modifiedGeometryData);
+            // Through the cache, which also drops the entry from its exact match index.
+            m_drawCallCache.erase(iter);
+            break;
+          }
+        }
+      }
+      return nullptr;
+    }
 
     // Update the input state, so we always have a reference to the original draw call state
     pBlas->frameLastTouched = m_device->getCurrentFrameId();
@@ -3708,7 +3741,7 @@ namespace dxvk {
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lightMatchStart).count());
     }
 
-    garbageCollection();
+    garbageCollection(ctx);
     prepPhase(0);
 
     // Re-register buffers, textures, and materials for anti-culled instances.
@@ -5338,6 +5371,16 @@ namespace dxvk {
 
   void SceneManager::requestVramCompaction() {
     m_forceFreeUnusedDxvkAllocatorChunks.store(true);
+  }
+
+  void SceneManager::requestClear() {
+    m_clearRequested.store(true);
+  }
+
+  void SceneManager::clearIfRequested(const Rc<DxvkContext>& ctx) {
+    if (ifTrue_andThenSetFalse(m_clearRequested)) {
+      clear(ctx, /* needWfi = */ ctx != nullptr);
+    }
   }
 
   void SceneManager::manageTextureVram() {
