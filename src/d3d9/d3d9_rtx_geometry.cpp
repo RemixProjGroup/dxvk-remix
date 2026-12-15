@@ -50,7 +50,8 @@ namespace dxvk {
   template<typename T>
   void deduplicateSortIndices(const void* pIndexData, const size_t indexCount, const uint32_t maxIndexValue, std::vector<T>& uniqueIndicesOut) {
     // TODO (REMIX-657): Implement optimized variant of this function
-    // We know there will be at most, this many unique indices
+    // We know there will be at most, this many unique indices.
+    // D3D9Rtx::verticesInRange bounds this range by the size of a bound vertex buffer.
     const uint32_t indexRange = maxIndexValue + 1;
 
     // Initialize all to 0
@@ -197,13 +198,11 @@ namespace dxvk {
     XXH64_hash_t vertexShaderHash = kEmptyHash;
     if (m_parent->UseProgrammableVS() && useVertexCapture()) {
       if (RtxOptions::geometryHashGenerationRule().test(HashComponents::GeometryDescriptor)) {
-        const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
         const D3D9CommonShader* pVertexShader = d3d9State().vertexShader->GetCommonShader();
         // Hashed once when the shader was created.
         vertexShaderHash = pVertexShader->GetBytecodeHash();
-        vertexShaderHash = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, vertexShaderHash);
-        vertexShaderHash = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, vertexShaderHash);
-        vertexShaderHash = XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t)/32, vertexShaderHash);
+        DxsoConstantMask kept;
+        vertexShaderHash = hashVertexShaderConstants(vertexShaderHash, keptConstants(kept));
       }
     }
 

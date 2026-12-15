@@ -329,10 +329,15 @@ namespace {
     if (surface.vertices_values == nullptr || (surface.indices_count != 0 && surface.indices_values == nullptr)) {
       return dxvk::SceneInput::Data;
     }
+    // The geometry holds 32-bit counts.
+    if (surface.vertices_count >= UINT32_MAX || surface.indices_count >= UINT32_MAX) {
+      return dxvk::SceneInput::Data;
+    }
     if (surface.skinning_hasvalue) {
       const remixapi_MeshInfoSkinning& skinning = surface.skinning_value;
       const uint64_t needed = uint64_t(surface.vertices_count) * skinning.bonesPerVertex;
-      if (skinning.bonesPerVertex == 0 || skinning.blendIndices_values == nullptr || skinning.blendWeights_values == nullptr ||
+      if (skinning.bonesPerVertex == 0 || skinning.bonesPerVertex > REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT ||
+          skinning.blendIndices_values == nullptr || skinning.blendWeights_values == nullptr ||
           skinning.blendIndices_count < needed || skinning.blendWeights_count < needed) {
         return dxvk::SceneInput::Data;
       }
@@ -341,6 +346,27 @@ namespace {
   }
 
   // Fixes a surface's copied vertices and indices (scene_input::fixTriangles) and counts the fixes.
+  // A surface without indices is a list of whole triangles, so one or two vertices past the last whole triangle are
+  // part of no triangle. Upstream rejects such a surface; it is built here as before and those vertices are ignored.
+  // Warns once per mesh handle, so a host can find the mesh.
+  void warnTrailingVertices(remixapi_MeshHandle handle, size_t surfaceIndex, const remixapi_MeshInfoSurfaceTriangles& surface) {
+    if (surface.indices_count != 0 || surface.vertices_count % 3 == 0) {
+      return;
+    }
+    static dxvk::mutex s_warnedMutex;
+    static std::unordered_set<remixapi_MeshHandle> s_warned;
+    {
+      std::lock_guard lock { s_warnedMutex };
+      if (!s_warned.insert(handle).second) {
+        return;
+      }
+    }
+    dxvk::Logger::warn(dxvk::str::format("[RemixApi] Mesh 0x", std::hex, reinterpret_cast<uintptr_t>(handle), std::dec, " surface ",
+                             surfaceIndex, " has no indices and ", surface.vertices_count,
+                             " vertices, which is not a multiple of 3. Its last ", surface.vertices_count % 3,
+                             " vertices are part of no triangle and are ignored."));
+  }
+
   void fixSurface(remixapi_HardcodedVertex* vertices, uint32_t vertexCount, uint32_t* indices, uint32_t indexCount) {
     const dxvk::scene_input::TriangleFix fix = dxvk::scene_input::fixTriangles(
       reinterpret_cast<uint8_t*>(vertices) + offsetof(remixapi_HardcodedVertex, position), sizeof(remixapi_HardcodedVertex),
@@ -1387,8 +1413,9 @@ namespace {
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_PARTICLE_EMITTER)         { result.set(InstanceCategories::ParticleEmitter); }
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_SMOOTH_NORMALS)            { result.set(InstanceCategories::SmoothNormals); }
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_HAIR_CARDS)                { result.set(InstanceCategories::HairCards); }
+      if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING)                { result.set(InstanceCategories::HexTiling); }
       
-      static_assert((int)InstanceCategories::Count == 25, "Instance categories changed, please update Remix SDK");
+      static_assert((int)InstanceCategories::Count == 26, "Instance categories changed, please update Remix SDK");
       return result;
     }
 
@@ -2042,6 +2069,7 @@ namespace {
         countInput(rejected);
         continue;
       }
+      warnTrailingVertices(handle, i, src);
 
       const size_t vertexDataSize = sizeInBytes(src.vertices_values, src.vertices_count);
       const size_t indexDataSize = sizeInBytes(src.indices_values, src.indices_count);
@@ -2176,6 +2204,8 @@ namespace {
     if (allocatedSurfaces.empty()) {
       if (info->surfaces_count == 0) {
         countInput(dxvk::SceneInput::Empty);
+      } else if (info->surfaces_values == nullptr) {
+        countInput(dxvk::SceneInput::Data);
       }
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -2415,6 +2445,7 @@ namespace {
         countInput(rejected);
         continue;
       }
+      warnTrailingVertices(handle, i, src);
       OwnedSurface dst;
       dst.material = src.material;
 
@@ -2460,6 +2491,8 @@ namespace {
     if (pending.surfaces.empty()) {
       if (info->surfaces_count == 0) {
         countInput(dxvk::SceneInput::Empty);
+      } else if (info->surfaces_values == nullptr) {
+        countInput(dxvk::SceneInput::Data);
       }
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }

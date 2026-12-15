@@ -205,6 +205,11 @@ namespace dxvk {
     if (blas == nullptr) {
       return Eligibility::NoGeometry;
     }
+    // The shell march reads the vertices' texture coordinates, which the cells of a hex-tiled surface do not follow.
+    // Such a surface keeps plain SCCR.
+    if (instance.surface.isHexTiled) {
+      return Eligibility::NotDisplaced;
+    }
     const Eligibility material =
       classifyMaterial(sceneManager.getSurfaceMaterialOrNull(instance.surface.surfaceMaterialIndex));
     if (material != Eligibility::Eligible) {

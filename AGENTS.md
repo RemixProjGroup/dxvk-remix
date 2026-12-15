@@ -28,6 +28,7 @@ Each workflow has one skill file. Claude Code loads `.claude/skills/` and `.agen
 | `bridge-build` | `.claude/skills/bridge-build/SKILL.md` | Build the 32-bit bridge client and 64-bit bridge server with `bridge/scripts/build.ps1`. |
 | `deploy-and-test-game` | `.agents/skills/deploy-and-test-game/SKILL.md` | Deploy a build to a game target and launch it. |
 | `run-unit-tests` | `.agents/skills/run-unit-tests/SKILL.md` | Build and run the unit tests. |
+| `shader-compile-time` | `.agents/skills/shader-compile-time/SKILL.md` | Measure and minimize cold shader pipeline compile time for shader changes (`scripts/measure_shader_compile.py`). |
 
 ## Upstream Policy
 
@@ -237,6 +238,10 @@ When modifying shared headers, ensure both C++ and Slang code paths remain consi
 
 If you are adding a significant shader code path gated on an optional feature, read [`docs/ShaderVariants.md`](docs/ShaderVariants.md) first. Optional feature code must be a compile-time shader variant, not an unconditional `#define`.
 
+### Compile time
+
+Any change to shader code, shader variants or shader build flags runs the `shader-compile-time` skill before its PR. The PR shows the per-pipeline cold compile times against the base branch, the GPU cost and the image check. A pipeline over 30 s cold, or more than 20 % (or 2 s) slower than base, needs a stated reason.
+
 ### Slang Conventions
 
 - Declare only one variable per declaration.
@@ -280,8 +285,11 @@ Documents to keep in sync:
 
 Auto-generated documents (do not hand-edit):
 
-- [`RtxOptions.md`](RtxOptions.md) is generated from the `RTX_OPTION` declarations in `src/` and the NUMOS settings table by [`scripts/gen_rtx_options_md.py`](scripts/gen_rtx_options_md.py), without running the game. It needs the submodules and the packman `external/` folder (for the NRD enums). Re-run it after adding or changing any `RTX_OPTION` and commit the result. `--check` fails when the file is out of date.
+- [`RtxOptions.md`](RtxOptions.md) is generated from the `RTX_OPTION` declarations in `src/` and the NUMOS settings table by [`scripts/gen_rtx_options_md.py`](scripts/gen_rtx_options_md.py), without running the game. It needs the `include/vulkan`, `nrc`, `nrd` and `numos` submodules, not a build. Re-run it after adding or changing any `RTX_OPTION` and commit the result. `--check` fails when the file is out of date.
 - [`RemixApiSurface.md`](RemixApiSurface.md) is generated from `remix_c.h` by [`scripts-common/generate_remix_api_md.py`](scripts-common/generate_remix_api_md.py). Regenerate it with `scripts/regen-docs.ps1` from the repo root.
+- [`src/ogn/remix-logic-catalogue.json`](src/ogn/remix-logic-catalogue.json), the Remix Logic catalogue, is generated from the same option parse and the `.ogn` files by [`scripts/gen_logic_catalogue.py`](scripts/gen_logic_catalogue.py). Re-run it whenever you re-run `gen_rtx_options_md.py`.
+
+The pull request checks fail when any of these three is out of date (see [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md#pull-request-checks)).
 
 ## Key Directories
 

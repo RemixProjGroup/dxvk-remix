@@ -6,11 +6,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- 2026-12-11: `__sky.interior` no longer takes the sun and the sky out of the v3
+  haze. It picks the indoor medium (an even fog, no outdoor atmosphere), and the
+  sun and sky light the haze where Sun Shafts measures them coming in through
+  windows and doors. With Sun Shafts off or no scene to trace the old behaviour
+  stays. No interface change. See `docs/RemixSkyAPI.md`, "Interiors".
 - 2026-12-09: `__sky.settings` `key=base`. While `rtx.atmosphere.hazeMode` is not Legacy, a
   `key=base` entry leaves a key that the shown weather preset overrides on a `v3.` line.
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-13: version 1.13.0, hex tiling. New category bit
+  `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
+  repetition of the instance's tiled textures, like the texture list
+  `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
+  bits from 27 to upstream, which assigns its own upward. No struct or interface
+  slot changes. See `documentation/HexTiling.md`.
+- 2026-12-11: `__sky.sealed` game value. `"1"` while `__sky.interior` is `"1"`
+  tells NUMOS that the plugin verified the space has no openings to the
+  outside, and the v3 haze then gets no sun or sky light. Optional. No interface
+  change. See `docs/RemixSkyAPI.md`, "Interiors".
 - 2026-12-09: version 1.12.0, OpenPBR material parameters. New flat struct
   `remixapi_MaterialInfoOpenPbrEXT`
   (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT`, `0x4E56100A`, revision
@@ -315,6 +330,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contract; `remix_c.h` and `remixapi_Interface` are unchanged.
 
 ### Fixed
+- 2026-12-10: `CreateMesh` and `CreateMeshBatched` skip a surface whose vertex or index
+  count is `UINT32_MAX` or more, and a skinned surface with more than
+  `REMIXAPI_INSTANCE_INFO_MAX_BONES_COUNT` bones per vertex, and count it as `data`. A mesh
+  left without surfaces returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`, as before. The
+  surface is unchanged. An unindexed surface whose vertex count is not a multiple of 3 is
+  still built (upstream skips it): the one or two vertices past its last whole triangle are
+  part of no triangle, and the runtime logs one warning per mesh handle.
 - 2026-12-08: a cyclic or overlong `pNext` chain no longer hangs the runtime or the bridge
   client. Every chain walk stops after 64 structs and logs a warning once per walk. A struct past
   that counts as not chained, and `CreateTexture` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`

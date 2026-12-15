@@ -183,6 +183,7 @@ nav:
       - Subsurface shadow rays: documentation/SubsurfaceShadowRays.md
       - Anti-culling: documentation/AntiCullingSystem.md
       - Terrain: documentation/TerrainSystem.md
+      - Hiding texture repetition: documentation/HexTiling.md
       - Foliage: documentation/FoliageSystem.md
       - Light gobos (how they work): documentation/LightGobos.md
       - Frame rate limit: documentation/FrameRateLimit.md
@@ -218,6 +219,7 @@ nav:
           - Getting started: docs/CONTRIBUTING.md
           - Repository rules: AGENTS.md
           - Branch names: docs/BRANCHING.md
+          - GPU CI runner: docs/ci-gpu-runner.md
           - Code style: documentation/CONTRIBUTING-style-guide.md
           - Writing the docs: contributing-docs.md
       - Internals:
