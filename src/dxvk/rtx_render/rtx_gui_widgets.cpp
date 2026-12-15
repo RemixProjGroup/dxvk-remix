@@ -755,8 +755,8 @@ namespace RemixGui {
       for (int i = 0; i < itemsCount; i++) {
         PushID(i);
         const bool itemSelected = (i == *currentItem);
-        const char* itemText;
-        const char* itemTooltip;
+        const char* itemText = nullptr;
+        const char* itemTooltip = nullptr;
         if (!itemsGetter(data, i, &itemText, &itemTooltip)) {
           itemText = "*Unknown item*";
         }

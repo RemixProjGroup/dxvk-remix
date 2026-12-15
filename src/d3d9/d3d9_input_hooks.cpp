@@ -188,18 +188,21 @@ namespace dxvk {
 
   namespace {
     // Returns true while the process exits, when the other threads are already gone and may have left a lock held.
+    // It runs on DLL_PROCESS_DETACH, so it holds no function-local static.
+    // The thread-safe initialization of one reads this module's thread-local storage, which can fault there.
     bool processExiting() {
       typedef BOOLEAN(NTAPI* PFN_RtlDllShutdownInProgress)();
-      static const auto shutdownInProgress = reinterpret_cast<PFN_RtlDllShutdownInProgress>(
+      const auto shutdownInProgress = reinterpret_cast<PFN_RtlDllShutdownInProgress>(
         GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress"));
       return shutdownInProgress != nullptr && shutdownInProgress();
     }
 
     // The hooks point into this module, so they are removed when a host unloads it, as
     // remixapi_lib_shutdownAndUnloadRemixDll does. The CRT runs this destructor on DLL_PROCESS_DETACH.
+    // A host that never held its input never installed the hooks, and then nothing runs here.
     struct InputHookUnloadGuard {
       ~InputHookUnloadGuard() {
-        if (!processExiting()) {
+        if (g_installed && !processExiting()) {
           uninstallInputHooks();
         }
       }
