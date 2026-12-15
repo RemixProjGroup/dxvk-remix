@@ -153,6 +153,7 @@ nav:
           - Clear coat: documentation/ClearCoatMaterial.md
           - Energy-conserving BSDF (setup): documentation/EnergyConservingBsdfGuide.md
           - Energy-conserving BSDF (how it works): documentation/EnergyConservingBsdf.md
+          - OpenPBR implementation notes: documentation/OpenPbrImplementationNotes.md
           - Texture transforms: documentation/TextureTransforms.md
           - Secondary texture coordinates: documentation/SecondaryTexcoordLayers.md
           - Material data layout (API): documentation/SurfaceMaterialExtension.md
