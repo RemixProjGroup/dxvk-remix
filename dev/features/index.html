@@ -4403,7 +4403,7 @@ where you set it. The full list of changes is in the <a href="../docs/CHANGELOG/
 </tr>
 <tr>
 <td style="text-align: left;"><strong>Energy-conserving BSDF</strong></td>
-<td style="text-align: left;">An optional opaque material model after OpenPBR Surface: rough metals keep their brightness, no material reflects more light than it receives, and materials can opt in to a coat with colour and per-pixel weight, a fuzz (sheen) layer, a thin-film IOR and a metal tint. Off by default (Legacy).</td>
+<td style="text-align: left;">The opaque material model after OpenPBR Surface: rough metals keep their brightness, no material reflects more light than it receives, and materials can opt in to a coat with colour and per-pixel weight, a fuzz (sheen) layer, a thin-film IOR and a metal tint. On for all opaque materials by default; a project can set mode 0 (Legacy) in its <code>rtx.conf</code> for the earlier look.</td>
 <td style="text-align: left;"><a href="../documentation/EnergyConservingBsdf/">EnergyConservingBsdf.md</a></td>
 <td style="text-align: left;"><a href="../documentation/EnergyConservingBsdfGuide/">Using the energy-conserving BSDF</a>; materials in mods or the Remix API</td>
 </tr>

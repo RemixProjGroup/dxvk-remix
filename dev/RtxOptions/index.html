@@ -8480,6 +8480,86 @@
 <td style="text-align: left;">SCCR: how many one-texel steps cone generation walks along each near-field candidate ray (0 to 64) to find where it leaves the height field. Fewer steps give narrower cones and a slower march, but never wrong ones. 0 gives conservative cones (no point of the height field inside any cone), which generate fastest, need a few percent more march steps and also allow shell-traced self-shadows to use the cones. A change applies to maps generated afterwards.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.displacement.coneMap.replacementTextures</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: replacement (streamed) height textures get cone maps too. Off (the default): they are marched without cones, and streamed like any other texture. On: each one is loaded at its full size and kept there (its video memory is no longer streamed), its cone map is made once the whole texture has loaded, and materials built before that are built again to pick it up. The cone map edits (softenSteepEdges, smoothWallFaces) reach replacement height textures only with this on. The Max quality level turns it on.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.smoothWallAngle</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">12</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR smooth wall faces: the steepness, in degrees as rendered (as softenMaxAngle), from which a texel counts as wall (fully from this angle, blending in from about half its slope). 1 to 89.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.smoothWallFaces</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: smooths the faces of steep walls in every height map once, when its cone map is made (after softenSteepEdges when both are on). Where the height map is steeper than smoothWallAngle it is averaged along the wall, smoothWallRadius texels either way, so the per-texel grooves the relief extrudes down a wall merge into one face. The wall keeps its height; flatter ground keeps its detail. Off by default. The Max quality level turns it on (12 degrees, 4 texels).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.smoothWallRadius</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR smooth wall faces: how far along the wall the height is averaged, in texels either way (1 to 32).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.softenCurve</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.7</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR soften steep edges: the shape of the ramps, which still reach the same distance from the edge. 1 = straight at softenMaxAngle; below 1 = steep near the top of the edge, easing into a long gentle foot (scree); above 1 = a rounded top, dropping steeply near the foot. 0.25 to 4.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.softenCut</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR soften steep edges: where the ramp goes. 0 = fills the foot of each edge (the low ground is raised, the top stays); 1 = cuts into the top (the high ground is lowered, the wall slopes inward, the foot stays); in between both, half each (a gentler ramp centred on the edge). 0 to 1.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.softenMaxAngle</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">35</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR soften steep edges: the steepest ramp, in degrees, as rendered: at the material's relief depth (displaceIn + displaceOut) x rtx.displacement.displacementFactor, deepened like the march with world-unit depth (referenceWorldUnitsPerUv over worldUnitsPerUv). 1 to 89.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.softenMinHeight</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR soften steep edges: edges lower than this share of the relief depth (0 to 1) are kept as they are, so only the big ones are softened. 0 softens every edge.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.softenSteepEdges</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: softens the tall, steep edges of every height map once, when its cone map is made, so walls in the relief stop stretching the texture into streaks. The ground next to an edge taller than rtx.displacement.coneMap.softenMinHeight is raised into a ramp no steeper than softenMaxAngle; smaller bumps keep their shape. The march, cones, shadows and shading all see the softened relief, at no cost per frame. Changing these settings makes every cone map again (a short hitch per map). Off by default. The Max quality level turns it on (35 degrees, curve 0.6).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.coneMap.worldUnitsPerUv</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR soften / smooth wall angles: the world size of one UV tile on the surfaces using the height maps, which world-unit depth deepens the relief by (referenceWorldUnitsPerUv / this, within maxWorldUnitDepthScale). 0 = referenceWorldUnitsPerUv (no deepening).</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.displacement.coneShadowSteps</td>
 <td style="text-align: center;">int</td>
 <td style="text-align: center;">8</td>
@@ -8526,6 +8606,22 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Scale factor for outwards displacement</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.distanceFadeEndPixels</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">7</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: the relief's on-screen size, in camera pixels, at which the distance fade reaches flat (see rtx.displacement.distanceFadeStartPixels). 7 by default; it acts only while the start is above it.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.distanceFadeStartPixels</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: the relief fades out once it is too small to see. Its size on screen is the parallax it can show, in camera pixels: the world depth, times the view's slope over the surface, over a pixel's world size there. At this many pixels the relief has its full depth; it fades to flat at rtx.displacement.distanceFadeEndPixels. From the camera position only, so self-shadows fade alike. Saves GPU time and shimmer far away without a visible line. 0 = off (the default); it runs only when the start is above the end, for example 16 and 7.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.displacement.enableCurvatureCorrection</td>
@@ -8613,7 +8709,7 @@
 <td style="text-align: center;">False</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">SCCR: keeps the displacement depth constant in world units, whatever the texture tiling. Material depths are given in UV units (a ratio of the world size of one texture repeat), so without this a densely tiled surface gets shallow relief and a stretched one deep relief, exactly as in the RaymarchPOM and QuadtreePOM modes. With it, the depth is scaled by rtx.displacement.referenceWorldUnitsPerUv divided by the triangle's world units per UV, limited by rtx.displacement.maxWorldUnitDepthScale, so the same material depth only gives the same relief as the other modes at the reference density. Self-shadows use the same depth. Shell tracing (rtx.displacement.shell.enable) always uses world-unit depth.</td>
+<td style="text-align: left;">SCCR: keeps the displacement depth constant in world units, whatever the texture tiling. Material depths are given in UV units (a ratio of the world size of one texture repeat), so without this a densely tiled surface gets shallow relief and a stretched one deep relief, exactly as in the RaymarchPOM and QuadtreePOM modes. With it, the depth is scaled by rtx.displacement.referenceWorldUnitsPerUv divided by the triangle's world units per UV, limited by rtx.displacement.maxWorldUnitDepthScale, so the same material depth only gives the same relief as the other modes at the reference density. Self-shadows use the same depth. Shell tracing (rtx.displacement.shell.enable) always uses world-unit depth, unless rtx.displacement.shell.followWorldUnitDepth is on.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.displacement.indirectShadowFootprintScale</td>
@@ -8664,6 +8760,14 @@
 <td style="text-align: left;">SCCR: the texture density, in world units per UV unit (the world size of one texture repeat), at which rtx.displacement.enableWorldUnitDepth leaves material depths unchanged. This depends on the game. Set it with the SCCR World Depth Scale debug view, which shows green where a surface is at this density, red where it is tiled more densely and blue where it is stretched.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.displacement.shadowSoftness</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: soft self-shadows. The angular radius in degrees of a penumbra added on top of the light's own size (which the path tracer already samples): the shadow fades out where the light ray passes the relief by less than this cone, so it widens with the occluder's distance and stays sharp at contact. 0 = hard self-shadows (the default). The Max SCCR quality level sets 3. At most 45.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.displacement.shell.buildTrianglesPerFrame</td>
 <td style="text-align: center;">int</td>
 <td style="text-align: center;">500000</td>
@@ -8672,12 +8776,60 @@
 <td style="text-align: left;">SCCR shell tracing: the number of triangles of shell data built per frame (at least one mesh), so loading many meshes at once never stalls a frame. A mesh uses plain SCCR until its data is built.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.displacement.shell.continueAtExits</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: where a view ray leaves the relief again through the mesh surface (outlines and ridges seen at a low angle), or past an open edge of the mesh where no other mesh continues the surface, it carries on into the scene from there, so the outline is carved and what lies behind shows. Off (the default): plain SCCR shades the hit there, a flat layer that seems to float over what is behind. Costs one more ray interaction on those pixels only, and a short probe ray at open edges. The Max quality level turns it on.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.distortionKeepAngle</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">20</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: below this view angle above the triangle (degrees), the distortion limit does not apply, so the shell still carves silhouettes. 20 by default; it acts only while the distortion limit is on. The Max quality level sets 0.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.distortionLimit</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: where an edge of a triangle's inner shell (at full relief depth) is longer or shorter than the triangle's own edge by more than this factor, or the inner triangle turns over, plain SCCR runs instead of the shell march: the shell's spreading directions would smear the texture there (bumpy scans with relief as deep as their bumps are wide). Kept at grazing views (distortionKeepAngle) and on triangles with an open mesh edge. 0 (the default) or 1 = off. The Max quality level sets 1.2.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.displacement.shell.enable</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">SCCR shell tracing: marches displaced static meshes through prisms between the mesh and an inner shell offset along the vertex normals, so deep relief stays attached to the mesh across triangle edges instead of sliding. Builds per-mesh data (see the SCCR Shell Edges debug view) and marches primary and reflected (PSR) hits closer than rtx.displacement.shell.maxDistance. The outline stays the mesh's.<br>While on, SCCR ignores the zero plane (the mesh is the top of the relief) and always uses world-unit depth, so rtx.displacement.referenceWorldUnitsPerUv must be above 0. The relief is then the material depth times referenceWorldUnitsPerUv deep on every surface, which matches the other displacement modes only where a surface has that texture density. SCCR mode only. Skinned and vertex-animated meshes use plain SCCR. Turning it off, or leaving SCCR mode, frees the data.</td>
+<td style="text-align: left;">SCCR shell tracing: marches displaced static meshes through prisms between the mesh and an inner shell offset along the vertex normals, so deep relief stays attached to the mesh across triangle edges instead of sliding. Builds per-mesh data (see the SCCR Shell Edges debug view) and marches primary and reflected (PSR) hits closer than rtx.displacement.shell.maxDistance. The outline stays the mesh's.<br>While on, SCCR ignores the zero plane (the mesh is the top of the relief) and always uses world-unit depth, so rtx.displacement.referenceWorldUnitsPerUv must be above 0. The relief is then the material depth times referenceWorldUnitsPerUv deep on every surface, which matches the other displacement modes only where a surface has that texture density (rtx.displacement.shell.followWorldUnitDepth changes this). SCCR mode only. Skinned and vertex-animated meshes use plain SCCR. Turning it off, or leaving SCCR mode, frees the data.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.flatSkipMaxErrorPixels</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: the flat skip. Plain SCCR runs instead of the shell march where its relief would lie within this many pixels of the shell's, which gives the same picture there for less. The error is estimated from the relief depth in pixels, how far the triangle's shell directions turn between its corners, and how far the ray travels sideways under the surface (with flatSkipShellFrame off, also the tilt of the shell directions against the flat face). So the skip grows with distance and for views from above by itself, and the switch between the two is at most about this large on screen; the estimate is an upper bound. 0 = off (the default), at most 64. The Max quality level sets 1.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.flatSkipShadows</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: pixels the flat skip hands to plain SCCR keep the shell's self-shadows (rtx.displacement.shell.shadows), marched from the plain SCCR relief point through the entry triangle's prisms, so the skip does not change how the relief shadows itself. Off: they take plain SCCR's self-shadow. On by default; it acts only while the flat skip is on (flatSkipMaxErrorPixels above 0).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.flatSkipShellFrame</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: plain SCCR on a flat-skipped pixel extends the relief along the shell's direction at the hit (the entry triangle's interpolated welded vertex directions) instead of the triangle's face normal, so it matches the shell there. Off: the usual frame (rtx.displacement.enableStableFrame). On by default; it acts only while the flat skip is on (flatSkipMaxErrorPixels above 0).</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.displacement.shell.foldGuard</td>
@@ -8686,6 +8838,30 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">SCCR shell tracing: limits the shell depth at vertices where the inner shell would fold over itself (at sharp convex corners, thin slabs and small features), so the relief gets shallower there instead of breaking up. When off, the full depth is used everywhere, and marches that reach a folded prism stop there (cyan in the SCCR Shell Result debug view).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.followWorldUnitDepth</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: the relief depth follows rtx.displacement.enableWorldUnitDepth, like plain SCCR without the shell. Off (the default): while shell tracing runs, the shell and plain SCCR always use world-unit depth. On: with enableWorldUnitDepth off, the relief has the depth of the other displacement modes (the material depth times the triangle's texture density; a shell march takes the density of the triangle its ray enters), and with it on nothing changes. The Max quality level turns it on.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.grazingAngle</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">20</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: the view angle above the surface, in degrees, below which the step budget rises towards rtx.displacement.shell.grazingMaxSteps. 20 by default; 0 = off. It acts only while grazingMaxSteps is above maxSteps.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.shell.grazingMaxSteps</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: the step budget of a view ray along the surface. Below rtx.displacement.shell.grazingAngle the budget rises linearly from rtx.displacement.shell.maxSteps to this, since grazing views need the most steps and cover few pixels. 0 (the default), or at or below maxSteps: off. The Max quality level sets 128.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.displacement.shell.maxDistance</td>
@@ -8728,6 +8904,14 @@
 <td style="text-align: left;">SCCR shell tracing: the most steps one march takes, counting every solve, crossing and refinement step. A march that runs out is handled like one that runs out of prisms (rtx.displacement.shell.maxPrisms).</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.displacement.shell.minDepthPixels</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR shell tracing: the march runs only where the relief's world depth covers at least this many pixel footprints; smaller relief uses plain SCCR, which looks the same there and costs less. 1 is the default. The Max quality level sets 8.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.displacement.shell.shadows</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">True</td>
@@ -8750,6 +8934,14 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">SCCR: steps per pixel footprint for rtx.displacement.enableStepLod. Larger values take finer steps (2 takes half-footprint steps), smaller values are faster.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.displacement.wallProjection</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">SCCR: wall projection of the normal map. Steep walls in the relief (stone sides, brick edges, roots) stretch the top-down normal map, so they are lit like flat ground; this blends the normal map's two side projections in there (triplanar), each view weighed by the relief normal's component along it. 0 = off (the default), 3 = on (the Max SCCR quality level sets it). The colour, roughness and metallic maps keep the top-down read. Two more height reads and up to two more normal map reads per camera hit (plain SCCR and shell); other rays are not affected.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.displacement.zeroPlane</td>
@@ -12578,7 +12770,7 @@
 <tr>
 <td style="text-align: left;">rtx.opaqueMaterial.energyConservingBsdf.mode</td>
 <td style="text-align: center;">int</td>
-<td style="text-align: center;">0</td>
+<td style="text-align: center;">2</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 1: Opt-in materials only (materials with the USD input bsdf_model 1), 2: All opaque materials. A material's OpenPBR inputs (specular weight, colour and IOR, base diffuse roughness, coat, fuzz) apply only where this BSDF shades it.<br>The energy-conserving BSDF adds back the light a rough specular lobe loses to multiple scattering between microfacets, so rough metals keep their brightness, and gives the diffuse lobe only the light the specular lobe does not reflect, so a material with a raised F0 no longer reflects more light than it receives. Lambert diffuse replaces the legacy rough diffuse term. Materials keep their parameters. Rough metals get brighter, glossy non-metals with a raised F0 get darker in the diffuse, standard materials change little.</td>

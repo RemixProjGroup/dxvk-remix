@@ -4792,8 +4792,8 @@ They work with the legacy BSDF and with the energy-conserving BSDF.</p>
 <h3 id="energy-conserving-bsdf-and-openpbr-inputs">Energy-conserving BSDF and OpenPBR inputs<a class="headerlink" href="#energy-conserving-bsdf-and-openpbr-inputs" title="Permanent link">&para;</a></h3>
 <p><code>inputs:bsdf_model = 1</code> opts a material in to the energy-conserving opaque BSDF, which follows OpenPBR Surface: rough
 metals keep their brightness, and the diffuse gets only the light the specular does not reflect. It takes effect while
-<code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> is 1 (opt-in materials only) or 2 (all opaque materials); the default,
-0, keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
+<code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> is 1 (opt-in materials only) or 2 (all opaque materials, the
+default); 0 keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
 coat's colour, IOR, darkening and per-pixel weight, a fuzz (sheen) layer for cloth and dust, and a thin-film IOR. Every
 input, with types, ranges, defaults and costs: <a href="../../documentation/EnergyConservingBsdfGuide/">Using the energy-conserving BSDF</a>.</p>
 <h3 id="detail-layers-remix-api-only">Detail layers (Remix API only)<a class="headerlink" href="#detail-layers-remix-api-only" title="Permanent link">&para;</a></h3>

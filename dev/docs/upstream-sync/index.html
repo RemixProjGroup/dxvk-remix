@@ -5986,8 +5986,8 @@
 <td><code>f99c7ddf3d6</code></td>
 <td>11-18</td>
 <td>Bridge and thread pool critical sections, 64 command buffers</td>
-<td>take</td>
-<td>Bridge games' CPU cost. Half a day to 1 day.</td>
+<td>taken → <code>94e2952b5b6</code></td>
+<td>LightMutex on our global client bridge mutex and the IPC writer channel; thread pool polls and padding; 64 command buffers. The d3d9_device.cpp setter half was already covered by our <code>SetterLock</code>.</td>
 </tr>
 </tbody>
 </table>

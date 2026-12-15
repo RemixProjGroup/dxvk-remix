@@ -4495,7 +4495,8 @@ it follows the OpenPBR Surface model:</p>
   darkening and a per-pixel weight, a fuzz (sheen) layer for cloth and dust, a thin-film IOR, and a metal tint toward
   grazing angles.</li>
 </ul>
-<p>Standard materials change little. The legacy BSDF stays the default.</p>
+<p>Standard materials change little. The energy-conserving BSDF is the default for every opaque material (mode 2); mode 0
+restores the legacy BSDF.</p>
 <h2 id="the-modes">The modes<a class="headerlink" href="#the-modes" title="Permanent link">&para;</a></h2>
 <p><code>rtx.opaqueMaterial.energyConservingBsdf.mode</code>, in the developer menu under <strong>Rendering &gt; Host Integration (API) &gt;
 Energy-Conserving BSDF</strong>:</p>
@@ -4511,7 +4512,7 @@ Energy-Conserving BSDF</strong>:</p>
 <tr>
 <td style="text-align: left;">0</td>
 <td style="text-align: left;">Legacy</td>
-<td style="text-align: left;">None. The default. Materials render as on earlier builds, and their OpenPBR inputs are ignored.</td>
+<td style="text-align: left;">None. Materials render as on earlier builds, and their OpenPBR inputs are ignored.</td>
 </tr>
 <tr>
 <td style="text-align: left;">1</td>
@@ -4521,12 +4522,12 @@ Energy-Conserving BSDF</strong>:</p>
 <tr>
 <td style="text-align: left;">2</td>
 <td style="text-align: left;">All opaque materials</td>
-<td style="text-align: left;">Every opaque material, with or without OpenPBR inputs.</td>
+<td style="text-align: left;">Every opaque material, with or without OpenPBR inputs. The default.</td>
 </tr>
 </tbody>
 </table>
-<p>A game or a mod pack that uses opted-in materials sets mode 1 in its <code>rtx.conf</code>. Mode 2 is for comparing looks and
-for content made entirely for the new BSDF. Changing the mode at runtime rebuilds the materials, so the change shows
+<p>Mode 2 is the default, so every opaque material gets the energy-conserving BSDF. A project that wants the earlier look
+sets mode 0 in its <code>rtx.conf</code>, and one that wants it only on materials that opt in sets mode 1. Changing the mode at runtime rebuilds the materials, so the change shows
 at once.</p>
 <p>Two more options apply while the mode is not Legacy:</p>
 <ul>
