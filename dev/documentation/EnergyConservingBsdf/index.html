@@ -16,7 +16,7 @@
         <link rel="prev" href="../EnergyConservingBsdfGuide/">
       
       
-        <link rel="next" href="../TextureTransforms/">
+        <link rel="next" href="../OpenPbrImplementationNotes/">
       
       
         
@@ -1181,6 +1181,8 @@
       
         
       
+        
+      
     
     
     
@@ -1510,6 +1512,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../OpenPbrImplementationNotes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenPBR implementation notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -4611,7 +4641,7 @@
 
 
 <h1 id="energy-conserving-opaque-bsdf">Energy-conserving opaque BSDF<a class="headerlink" href="#energy-conserving-opaque-bsdf" title="Permanent link">&para;</a></h1>
-<p><code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> switches the opaque material from the legacy BSDF to an energy-conserving one. It uses the same material data. This page describes how it works; <a href="../EnergyConservingBsdfGuide/">EnergyConservingBsdfGuide.md</a> describes how to use it.</p>
+<p><code>rtx.opaqueMaterial.energyConservingBsdf.mode</code> switches the opaque material from the legacy BSDF to an energy-conserving one. It uses the same material data. This page describes how it works; <a href="../EnergyConservingBsdfGuide/">EnergyConservingBsdfGuide.md</a> describes how to use it. <a href="../OpenPbrImplementationNotes/">OpenPbrImplementationNotes.md</a> lists which parts of OpenPBR it implements and where it differs from the specification, for other renderers.</p>
 <h2 id="what-changes">What changes<a class="headerlink" href="#what-changes" title="Permanent link">&para;</a></h2>
 <p>The legacy opaque BSDF has a single-scattering GGX specular lobe (height-correlated Smith, Schlick Fresnel with the material's f90) and Hammon's GGX diffuse approximation. It has two energy errors:</p>
 <ul>
@@ -4883,13 +4913,13 @@
         
         
           
-          <a href="../TextureTransforms/" class="md-footer__link md-footer__link--next" aria-label="Next: Texture transforms">
+          <a href="../OpenPbrImplementationNotes/" class="md-footer__link md-footer__link--next" aria-label="Next: OpenPBR implementation notes">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Texture transforms
+                OpenPBR implementation notes
               </div>
             </div>
             <div class="md-footer__button md-icon">
