@@ -4455,9 +4455,9 @@ namespace dxvk {
     ImGui::TextWrapped("SCCR: cone-stepped relief from the height maps. Shell tracing keeps deep relief on the mesh instead of sliding.");
 
     // The quality levels write the march budgets under Advanced. Picked here, a level also writes the opt-in options of
-    // the sections below: Creo Balanced turns them all on (and shell tracing with them), the other levels put their
+    // the sections below: Max turns them all on (and shell tracing with them), the other levels put their
     // defaults back. Editing one shows Custom.
-    static const char* const kSccrQualityNames[] = { "High", "Medium", "Low", "Creo Balanced" };
+    static const char* const kSccrQualityNames[] = { "High", "Medium", "Low", "Max" };
     const SccrShellManager::Quality currentQuality = SccrShellManager::qualityLevel();
     const int currentLevel = static_cast<int>(currentQuality);
     if (ImGui::BeginCombo("SCCR Quality", currentQuality == SccrShellManager::Quality::Custom ? "Custom" : kSccrQualityNames[currentLevel])) {
@@ -4472,16 +4472,16 @@ namespace dxvk {
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("High is the default. Medium and Low take fewer march steps and hand off to plain SCCR sooner,\n"
                         "for slower GPUs. These three leave the opt-in options at their defaults.\n"
-                        "Creo Balanced: the whole Creo look in one switch. Shell tracing on at 32 steps with Medium's\n"
+                        "Max: every opt-in SCCR option in one switch. Shell tracing on at 32 steps with Medium's\n"
                         "march budgets, every opt-in shell and cone map option on, soft self-shadows, wall projection,\n"
                         "soften steep edges, smooth wall faces and the stable frame on, world-unit depth off.\n"
                         "Picking High, Medium or Low switches all of that off again, shell tracing included\n"
-                        "(tick SCCR Shell Tracing by hand for shell tracing without the Creo options).\n"
-                        "The graphics presets set the budgets of High, Medium or Low, except while Creo Balanced is\n"
+                        "(tick SCCR Shell Tracing by hand for shell tracing without the Max options).\n"
+                        "The graphics presets set the budgets of High, Medium or Low, except while Max is\n"
                         "active: it holds until another level is picked here.\n"
                         "Changing a march setting or an opt-in option shows Custom.");
     }
-    ImGui::TextWrapped("Creo Balanced applies the whole Creo look: shell tracing on, its step budgets, every option marked "
+    ImGui::TextWrapped("Max applies every opt-in SCCR option: shell tracing on, its step budgets, every option marked "
                        "(opt-in) below, and the cone map edits and Relief Look additions. High, Medium and Low switch all "
                        "of that off again, shell tracing included, which is SCCR as it was.");
 

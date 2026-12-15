@@ -20,7 +20,7 @@ and additions):
 - additions to the look: soft self-shadows, softened steep edges, smoothed wall faces, the wall projection of the
   normal map and the distance fade.
 
-Each has its own option, and one switch turns them all on, with shell tracing: the **Creo Balanced** quality level
+Each has its own option, and one switch turns them all on, with shell tracing: the **Max** quality level
 (see Quality levels). Picking High, Medium or Low switches them all off again, shell tracing included.
 
 ## Layer 1: cone relief
@@ -80,7 +80,7 @@ whose texture density is uneven (see Known issues).
 - Results are cached on disk in `rtx-remix/cache/pom_cone`, keyed by the source hash, size, format and generator
   parameters (and the soften and smooth settings below, when one is on).
 - **Replacement textures** stream in mip by mip, so by default they get no cone map and are marched in linear steps.
-  With `rtx.displacement.coneMap.replacementTextures` (opt-in, off by default; Creo Balanced turns it on) they get one:
+  With `rtx.displacement.coneMap.replacementTextures` (opt-in, off by default; Max turns it on) they get one:
   the manager asks for the whole texture, keeps it loaded from then on (its video memory is no longer streamed), and
   makes the map once it has arrived. Until then the material marches the source height in linear steps.
 - **Live materials** resolve their height texture only when they are built. While `replacementTextures`,
@@ -220,22 +220,22 @@ D  = (|displaceIn| + displaceOut) · referenceWorldUnitsPerUv     // one world d
   the hand-off. With `shell.followWorldUnitDepth` both follow `enableWorldUnitDepth` instead and take their depth from
   one function (`sccrWorldDepth`), so they agree as well.
 
-The opt-in changes to the march are all off by default; the Creo Balanced quality level turns them on together (see
+The opt-in changes to the march are all off by default; the Max quality level turns them on together (see
 Quality levels):
 
-- **Grazing steps** (`rtx.displacement.shell.grazingMaxSteps`, 0 = off; Creo Balanced: 128): below
+- **Grazing steps** (`rtx.displacement.shell.grazingMaxSteps`, 0 = off; Max: 128): below
   `rtx.displacement.shell.grazingAngle` (20 degrees above the surface) the step budget rises linearly from `maxSteps`
   towards `grazingMaxSteps`: views along the surface need the most steps and cover few pixels. It only acts where
   `grazingMaxSteps` is above `maxSteps`.
-- **Leaving the relief** (`rtx.displacement.shell.continueAtExits`, off; Creo Balanced: on): where the ray leaves
+- **Leaving the relief** (`rtx.displacement.shell.continueAtExits`, off; Max: on): where the ray leaves
   through the top of the shell again (an outline or a ridge seen at a low angle), or past an open edge of the mesh that
   no other mesh continues (a short probe ray checks), the view ray carries on into the scene from the exit point. The
   outline is then carved and what lies behind shows. A march that runs out of steps while rising close to the top
   counts as such an exit. It costs one more ray interaction on those pixels, and never applies on the resolve loop's
   last interaction.
-- **A larger pixel hand-off** (`rtx.displacement.shell.minDepthPixels`, 1; Creo Balanced: 8): layer 1 takes relief
+- **A larger pixel hand-off** (`rtx.displacement.shell.minDepthPixels`, 1; Max: 8): layer 1 takes relief
   whose depth covers fewer pixel footprints than this, where the two look the same.
-- **Flat skip** (`rtx.displacement.shell.flatSkipMaxErrorPixels`, 0 = off; Creo Balanced: 1 pixel): layer 1 also takes the pixels on
+- **Flat skip** (`rtx.displacement.shell.flatSkipMaxErrorPixels`, 0 = off; Max: 1 pixel): layer 1 also takes the pixels on
   which its relief would lie within that many pixels of the shell's. The error is estimated per pixel as the relief
   depth in pixels × the sine of the largest angle between two of the triangle's corner shell directions × how far the
   ray travels sideways under the surface, relative to the triangle's size. It is an upper bound, and it grows with
@@ -244,12 +244,12 @@ Quality levels):
     instead of the face normal, so it matches the shell there. With it off, the tilt of the shell directions against
     the face counts in full towards the error.
   - `flatSkipShadows` (on): such a pixel keeps the shell's self-shadows, marched from the layer 1 relief point.
-- **Distortion limit** (`rtx.displacement.shell.distortionLimit`, 0 or 1 = off; Creo Balanced: 1.2): where an edge of a triangle's
+- **Distortion limit** (`rtx.displacement.shell.distortionLimit`, 0 or 1 = off; Max: 1.2): where an edge of a triangle's
   inner shell is longer or shorter than the triangle's own edge by more than this factor, or the inner triangle turns
   over, layer 1 runs instead: the shell's spreading directions would smear the texture there (bumpy scans with relief
-  as deep as their bumps are wide). It does not apply below `distortionKeepAngle` (20 degrees; Creo Balanced: 0), so
+  as deep as their bumps are wide). It does not apply below `distortionKeepAngle` (20 degrees; Max: 0), so
   silhouettes stay carved, nor on triangles with an open mesh edge.
-- **Depth follows the world-unit option** (`rtx.displacement.shell.followWorldUnitDepth`, off; Creo Balanced: on): see
+- **Depth follows the world-unit option** (`rtx.displacement.shell.followWorldUnitDepth`, off; Max: on): see
   Depth across modes.
 
 ### Shell self-shadows
@@ -269,25 +269,25 @@ Quality levels):
 
 `SccrShellManager::setQualityLevel` sets the march budgets as one level. The graphics presets call it (Ultra and High:
 High, Medium: Medium, Low: Low), and the SCCR block of the Displacement settings has an SCCR Quality combo with the
-same three levels and Creo Balanced.
+same three levels and Max.
 
 | Level | Shell steps | Shell prisms | Shadow prisms | Cone steps | Binary steps | Shadow cone steps | Indirect shadow steps | Hand-off | Step LOD scale |
 |---|---|---|---|---|---|---|---|---|---|
 | High (code defaults) | 128 | 32 | 4 | 16 | 5 | 8 | 2 | 2000 | 1.0 |
 | Medium | 96 | 24 | 3 | 12 | 4 | 6 | 1 | 1500 | 0.75 |
 | Low | 64 | 16 | 2 | 8 | 3 | 4 | 1 | 1000 | 0.5 |
-| Creo Balanced | 32 | 24 | 3 | 12 | 4 | 6 | 1 | 3500 | 0.75 |
+| Max | 32 | 24 | 3 | 12 | 4 | 6 | 1 | 3500 | 0.75 |
 
 Medium and Low have not been measured. The hand-off is in world units at the default
 `referenceWorldUnitsPerUv` (256) and scales with it.
 
 High, Medium and Low are the levels as they were: they set the budgets above and leave every opt-in option off.
 
-**Creo Balanced** is the one switch for everything this page marks as opt-in: the whole look we tuned, with shell
+**Max** is the one switch for everything this page marks as opt-in: the whole look we tuned, with shell
 tracing. Picked in the SCCR Quality combo it sets the budgets above (Medium's march at 32 shell steps, the shell out to
 3,500 units) and:
 
-| Option | Default (High, Medium, Low) | Creo Balanced |
+| Option | Default (High, Medium, Low) | Max |
 |---|---|---|
 | `rtx.displacement.shell.enable` | off | on |
 | `rtx.displacement.shell.grazingMaxSteps` (`grazingAngle`) | 0, off (20) | 128 (20) |
@@ -312,13 +312,13 @@ How the combo writes:
 
 - Picking High, Medium or Low in the combo switches all of it off again: every option in the table that this page
   marks as opt-in goes back to its default, with that level's budgets, and shell tracing and the stable frame are
-  switched off (their defaults). `enableWorldUnitDepth` is left as it is. For shell tracing without the Creo options,
+  switched off (their defaults). `enableWorldUnitDepth` is left as it is. For shell tracing without the Max options,
   tick SCCR Shell Tracing after picking the level: it then runs exactly as it did before these options existed.
   Note that this is new for the combo: before, a level picked there did not touch `shell.enable`.
 - A level picked in the combo also takes effect over values set in a stronger option layer, for example by a host
   through the API: those values are removed for the options the level writes, as the option edit popup does.
-- No graphics preset sets Creo Balanced. The graphics presets write the budgets of High, Medium or Low only, never the
-  opt-in options, and nothing while Creo Balanced's options are all on: Creo Balanced holds over a restart and a
+- No graphics preset sets Max. The graphics presets write the budgets of High, Medium or Low only, never the
+  opt-in options, and nothing while Max's options are all on: Max holds over a restart and a
   graphics preset change until another level is picked in the combo.
 
 ## Opt-in changes and additions
@@ -334,7 +334,7 @@ in the table above. The additions to the look, each also usable on its own:
 | Soften steep edges | `rtx.displacement.coneMap.softenSteepEdges` | off | on, 35 degrees, curve 0.6 |
 | Smooth wall faces | `rtx.displacement.coneMap.smoothWallFaces` | off | on, 12 degrees, 4 texels |
 
-Shell tracing itself stays off by default (`rtx.displacement.shell.enable`). Switching it on without Creo Balanced or
+Shell tracing itself stays off by default (`rtx.displacement.shell.enable`). Switching it on without Max or
 one of the options above gives shell tracing exactly as it was.
 
 A scene that shows all of them: a terrain mesh of gentle hills with a scanned forest-floor material (roots, bark and

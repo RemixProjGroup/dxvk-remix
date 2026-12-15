@@ -93,8 +93,8 @@ namespace dxvk {
       float handOffReferenceUvs;
       float stepLodScale;
     };
-    // CreoBalanced is Medium's march at 32 shell steps, with the shell march out to 3500 world units at the default
-    // reference: its grazing step budget (kChangesCreoBalanced) gives views along the surface the steps they need. No
+    // Max is Medium's march at 32 shell steps, with the shell march out to 3500 world units at the default
+    // reference: its grazing step budget (kChangesMax) gives views along the surface the steps they need. No
     // graphics preset sets it.
     constexpr QualityBudgets kQualityBudgets[] = {
       { 128, 32, 4, 16, 5, 8, 2, 7.8125f, 1.0f },
@@ -105,7 +105,7 @@ namespace dxvk {
 
     // The opt-in options of a level: the changes to shell tracing and the cone maps, and the additions to the look.
     // kChangesOff holds their defaults, which leave SCCR as it ran before they existed: High, Medium and Low.
-    // CreoBalanced is the one level that turns them all on (with kCreoBalancedSettings below).
+    // Max is the one level that turns them all on (with kMaxSettings below).
     struct QualityChanges {
       uint32_t grazingMaxSteps;
       float flatSkipMaxErrorPixels;
@@ -120,16 +120,16 @@ namespace dxvk {
       bool smoothWallFaces;
     };
     constexpr QualityChanges kChangesOff = { 0, 0.0f, 0.0f, 1.0f, false, false, false, 0.0f, 0.0f, false, false };
-    constexpr QualityChanges kChangesCreoBalanced = { 128, 1.0f, 1.2f, 8.0f, true, true, true, 3.0f, 0.0f, true, true };
+    constexpr QualityChanges kChangesMax = { 128, 1.0f, 1.2f, 8.0f, true, true, true, 3.0f, 0.0f, true, true };
 
     const QualityChanges& qualityChanges(SccrShellManager::Quality quality) {
-      return quality == SccrShellManager::Quality::CreoBalanced ? kChangesCreoBalanced : kChangesOff;
+      return quality == SccrShellManager::Quality::Max ? kChangesMax : kChangesOff;
     }
 
-    // What only CreoBalanced writes: the values behind its switches, and three options that existed before (shell
+    // What only Max writes: the values behind its switches, and three options that existed before (shell
     // tracing on, the stable frame on, world-unit depth off). The other levels, picked in the menu, switch shell
     // tracing and the stable frame off again and leave world-unit depth as it is.
-    struct CreoBalancedSettings {
+    struct MaxSettings {
       float grazingAngle;
       float distortionKeepAngle;
       bool flatSkipShadows;
@@ -144,11 +144,11 @@ namespace dxvk {
       bool stableFrame;
       bool worldUnitDepth;
     };
-    constexpr CreoBalancedSettings kCreoBalancedSettings = {
+    constexpr MaxSettings kMaxSettings = {
       20.0f, 0.0f, true, true, 35.0f, 0.0f, 0.6f, 0.0f, 12.0f, 4, true, true, false };
-    // The wall projection of the normal map (rtx.displacement.wallProjection): 3 for CreoBalanced, else off.
+    // The wall projection of the normal map (rtx.displacement.wallProjection): 3 for Max, else off.
     int32_t wallProjectionOf(SccrShellManager::Quality quality) {
-      return quality == SccrShellManager::Quality::CreoBalanced ? 3 : 0;
+      return quality == SccrShellManager::Quality::Max ? 3 : 0;
     }
 
     // Writes one option of a quality level. With overrideStrongerLayers, the option's values in layers stronger than
@@ -784,11 +784,11 @@ namespace dxvk {
       return;
     }
     const bool over = fromMenu;
-    // CreoBalanced's options are all on (whatever the budgets, which a host's later reference density can shift).
-    const bool creoBalancedActive = optInOptionsMatch(Quality::CreoBalanced);
-    // CreoBalanced is only ever chosen and left in the menu: a graphics preset does not replace it, so it holds over a
+    // Max's options are all on (whatever the budgets, which a host's later reference density can shift).
+    const bool maxLevelActive = optInOptionsMatch(Quality::Max);
+    // Max is only ever chosen and left in the menu: a graphics preset does not replace it, so it holds over a
     // restart and a preset change.
-    if (!fromMenu && creoBalancedActive) {
+    if (!fromMenu && maxLevelActive) {
       return;
     }
     const QualityBudgets& budgets = kQualityBudgets[static_cast<uint32_t>(quality)];
@@ -801,7 +801,7 @@ namespace dxvk {
     writeLevelOption(RtxOptions::Displacement::coneShadowStepsObject(), budgets.coneShadowSteps, over);
     writeLevelOption(RtxOptions::Displacement::indirectShadowStepsObject(), budgets.indirectShadowSteps, over);
     writeLevelOption(RtxOptions::Displacement::stepLodScaleObject(), budgets.stepLodScale, over);
-    // The opt-in options, from the menu only: on for CreoBalanced, back to their defaults for the other levels. The
+    // The opt-in options, from the menu only: on for Max, back to their defaults for the other levels. The
     // graphics presets leave them alone, so a value from rtx.conf or the menu holds whatever preset is applied.
     if (!fromMenu) {
       return;
@@ -819,45 +819,45 @@ namespace dxvk {
     writeLevelOption(PomConeMapManager::softenSteepEdgesObject(), changes.softenSteepEdges, over);
     writeLevelOption(PomConeMapManager::smoothWallFacesObject(), changes.smoothWallFaces, over);
     writeLevelOption(RtxOptions::Displacement::wallProjectionObject(), wallProjectionOf(quality), over);
-    if (quality != Quality::CreoBalanced) {
+    if (quality != Quality::Max) {
       // High, Medium and Low picked in the menu are the plain levels: shell tracing and the stable frame, which
-      // CreoBalanced switches on, go back to their defaults (off). Shell tracing can be ticked on again by hand.
+      // Max switches on, go back to their defaults (off). Shell tracing can be ticked on again by hand.
       writeLevelOption(enableObject(), false, over);
       writeLevelOption(RtxOptions::Displacement::enableStableFrameObject(), false, over);
       return;
     }
-    // CreoBalanced only: the values behind its switches, shell tracing itself, the stable frame and world-unit depth.
-    const CreoBalancedSettings& creo = kCreoBalancedSettings;
-    writeLevelOption(grazingAngleObject(), creo.grazingAngle, over);
-    writeLevelOption(distortionKeepAngleObject(), creo.distortionKeepAngle, over);
-    writeLevelOption(flatSkipShadowsObject(), creo.flatSkipShadows, over);
-    writeLevelOption(flatSkipShellFrameObject(), creo.flatSkipShellFrame, over);
-    writeLevelOption(PomConeMapManager::softenMaxAngleObject(), creo.softenMaxAngle, over);
-    writeLevelOption(PomConeMapManager::softenMinHeightObject(), creo.softenMinHeight, over);
-    writeLevelOption(PomConeMapManager::softenCurveObject(), creo.softenCurve, over);
-    writeLevelOption(PomConeMapManager::softenCutObject(), creo.softenCut, over);
-    writeLevelOption(PomConeMapManager::smoothWallAngleObject(), creo.smoothWallAngle, over);
-    writeLevelOption(PomConeMapManager::smoothWallRadiusObject(), creo.smoothWallRadius, over);
-    writeLevelOption(enableObject(), creo.shellTracing, over);
-    writeLevelOption(RtxOptions::Displacement::enableStableFrameObject(), creo.stableFrame, over);
-    writeLevelOption(RtxOptions::Displacement::enableWorldUnitDepthObject(), creo.worldUnitDepth, over);
+    // Max only: the values behind its switches, shell tracing itself, the stable frame and world-unit depth.
+    const MaxSettings& maxSettings = kMaxSettings;
+    writeLevelOption(grazingAngleObject(), maxSettings.grazingAngle, over);
+    writeLevelOption(distortionKeepAngleObject(), maxSettings.distortionKeepAngle, over);
+    writeLevelOption(flatSkipShadowsObject(), maxSettings.flatSkipShadows, over);
+    writeLevelOption(flatSkipShellFrameObject(), maxSettings.flatSkipShellFrame, over);
+    writeLevelOption(PomConeMapManager::softenMaxAngleObject(), maxSettings.softenMaxAngle, over);
+    writeLevelOption(PomConeMapManager::softenMinHeightObject(), maxSettings.softenMinHeight, over);
+    writeLevelOption(PomConeMapManager::softenCurveObject(), maxSettings.softenCurve, over);
+    writeLevelOption(PomConeMapManager::softenCutObject(), maxSettings.softenCut, over);
+    writeLevelOption(PomConeMapManager::smoothWallAngleObject(), maxSettings.smoothWallAngle, over);
+    writeLevelOption(PomConeMapManager::smoothWallRadiusObject(), maxSettings.smoothWallRadius, over);
+    writeLevelOption(enableObject(), maxSettings.shellTracing, over);
+    writeLevelOption(RtxOptions::Displacement::enableStableFrameObject(), maxSettings.stableFrame, over);
+    writeLevelOption(RtxOptions::Displacement::enableWorldUnitDepthObject(), maxSettings.worldUnitDepth, over);
   }
 
   bool SccrShellManager::optInOptionsMatch(Quality quality) {
-    const bool creoLevel = quality == Quality::CreoBalanced;
+    const bool maxLevel = quality == Quality::Max;
     const QualityChanges& changes = qualityChanges(quality);
-    const CreoBalancedSettings& creo = kCreoBalancedSettings;
-    // The values only CreoBalanced writes count for that level alone.
-    const bool creoSettingsMatch = !creoLevel ||
-      (grazingAngle() == creo.grazingAngle && distortionKeepAngle() == creo.distortionKeepAngle &&
-       flatSkipShadows() == creo.flatSkipShadows && flatSkipShellFrame() == creo.flatSkipShellFrame &&
-       PomConeMapManager::softenMaxAngle() == creo.softenMaxAngle &&
-       PomConeMapManager::softenMinHeight() == creo.softenMinHeight &&
-       PomConeMapManager::softenCurve() == creo.softenCurve && PomConeMapManager::softenCut() == creo.softenCut &&
-       PomConeMapManager::smoothWallAngle() == creo.smoothWallAngle &&
-       PomConeMapManager::smoothWallRadius() == creo.smoothWallRadius &&
-       enable() == creo.shellTracing && RtxOptions::Displacement::enableStableFrame() == creo.stableFrame &&
-       RtxOptions::Displacement::enableWorldUnitDepth() == creo.worldUnitDepth);
+    const MaxSettings& maxSettings = kMaxSettings;
+    // The values only Max writes count for that level alone.
+    const bool maxSettingsMatch = !maxLevel ||
+      (grazingAngle() == maxSettings.grazingAngle && distortionKeepAngle() == maxSettings.distortionKeepAngle &&
+       flatSkipShadows() == maxSettings.flatSkipShadows && flatSkipShellFrame() == maxSettings.flatSkipShellFrame &&
+       PomConeMapManager::softenMaxAngle() == maxSettings.softenMaxAngle &&
+       PomConeMapManager::softenMinHeight() == maxSettings.softenMinHeight &&
+       PomConeMapManager::softenCurve() == maxSettings.softenCurve && PomConeMapManager::softenCut() == maxSettings.softenCut &&
+       PomConeMapManager::smoothWallAngle() == maxSettings.smoothWallAngle &&
+       PomConeMapManager::smoothWallRadius() == maxSettings.smoothWallRadius &&
+       enable() == maxSettings.shellTracing && RtxOptions::Displacement::enableStableFrame() == maxSettings.stableFrame &&
+       RtxOptions::Displacement::enableWorldUnitDepth() == maxSettings.worldUnitDepth);
     return grazingMaxSteps() == changes.grazingMaxSteps &&
            flatSkipMaxErrorPixels() == changes.flatSkipMaxErrorPixels &&
            distortionLimit() == changes.distortionLimit && minDepthPixels() == changes.minDepthPixels &&
@@ -868,7 +868,7 @@ namespace dxvk {
            PomConeMapManager::softenSteepEdges() == changes.softenSteepEdges &&
            PomConeMapManager::smoothWallFaces() == changes.smoothWallFaces &&
            RtxOptions::Displacement::wallProjection() == wallProjectionOf(quality) &&
-           creoSettingsMatch;
+           maxSettingsMatch;
   }
 
   SccrShellManager::Quality SccrShellManager::qualityLevel() {
