@@ -225,6 +225,19 @@ NUMOS keeps its transmittance, multiple scattering and sky view tables while a c
 
 ## 2026-12-10
 
+### The energy-conserving BSDF is on by default
+`rtx.opaqueMaterial.energyConservingBsdf.mode` now defaults to 2 (All opaque materials) instead of 0 (Legacy). The BSDF is a clear improvement overall: rough metals keep their brightness and no material reflects more light than it receives. A project that wants the earlier look sets mode 0 in its `rtx.conf`.
+
+**Look change for projects that set no mode.** Every project that does not set `rtx.opaqueMaterial.energyConservingBsdf.mode` gets the new shading without opting in:
+- every opaque material is shaded by the energy-conserving BSDF: Lambert diffuse instead of the legacy rough diffuse, multiple-scattering compensation, and diffuse reduced by the specular albedo; the denoisers' specular albedo guide comes from the new table;
+- OpenPBR inputs that materials already carry and that were ignored until now apply: any `specular_*` input, `base_diffuse_roughness` above 0, fuzz, or an authored `thin_film_ior` makes a material OpenPBR;
+- thin-film materials switch to the new Airy thin film, and thin-opaque subsurface materials with a Lambert distance of 0.05 or less switch to thin-walled transmission. Both select the `layers` shader kernels, so a scene that never ran them before runs them from its first such material on: a GPU cost change, not only a look change.
+
+To keep the earlier look, set `rtx.opaqueMaterial.energyConservingBsdf.mode = 0` in the project's `rtx.conf`.
+- Options: flipped `rtx.opaqueMaterial.energyConservingBsdf.mode` from 0 to 2. Preset-independent: it changes how materials look, not quality for speed.
+- Commits: the commits of branch `feat/20261210-bsdf-default-on`.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md), [EnergyConservingBsdfGuide.md](../documentation/EnergyConservingBsdfGuide.md).
+
 ### Fix: hidden geometry leaves its merged BLAS, and an empty scene frees cached merged BLASes
 A merged BLAS whose members were all unchanged was kept, even when one of them had been hidden without a mask change (a duplicate ray portal, a particle emitter that hides itself), so the hidden geometry stayed in the traced scene. The merged-bucket dirty check now treats a hidden member as a change. Frames without any instances returned before the merge, so the merged-bucket cache kept its BLASes in video memory, for example during a load screen. Those frames now clear the acceleration structures, as upstream does: the pooled BLASes are tracked by the frame's command list and released, and the bucket cache, the instance and surface buffers and the TLASes go with them, so ray tracing skips those frames instead of tracing last frame's TLAS. The scene that comes back after frames without instances (a load screen, a menu with no world draws) is made of new instances, so its merged BLASes are built anyway; the extra cost is that the first frame with a scene again allocates its BLAS storage, TLASes and instance and surface buffers anew instead of reusing them. Ported from upstream `3526ce7e4cd` and the empty-frame part of `715255f3170`. Upstream's other half, invalidating only the bucket that held a removed instance instead of every bucket, was already in our trunk.
 - Options: none.
