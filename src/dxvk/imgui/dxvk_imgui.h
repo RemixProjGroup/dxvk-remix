@@ -268,6 +268,8 @@ namespace dxvk {
 
     // Draws the full-screen wait screen while the startup shader prewarm compiles (rtx.shader.blockUntilPrewarmed).
     void showShaderPrewarmScreen(const Rc<DxvkContext>& ctx);
+    // Draws the zone outlines over the picture while rtx.zones.showOutlines is on (dxvk_imgui_zones.cpp).
+    void showZoneOutlines(const Rc<DxvkContext>& ctx);
     void setPrewarmScreenActive(bool active);
 
     void showRenderingSettings(const Rc<DxvkContext>& ctx);
@@ -284,6 +286,8 @@ namespace dxvk {
 
     void showEnhancementsWindow(const Rc<DxvkContext>& ctx);
     void showEnhancementsTab(const Rc<DxvkContext>& ctx);
+    // The Zones section of the Enhancements tab (dxvk_imgui_zones.cpp).
+    void showZonesSection(const Rc<DxvkContext>& ctx);
     void showDevelopmentSettings(const Rc<DxvkContext>& ctx);
 
     // helper to display a configurable grid of all textures currently hooked to ImGUI

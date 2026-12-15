@@ -107,6 +107,8 @@ namespace dxvk {
     NumosGpu gpu;
     numos::Renderer renderer;
     std::vector<numos::LocalLight> localLights;
+    // The fog of the zones that count this frame (ZoneManager::appendFogVolumes).
+    std::vector<numos::FogVolume> fogVolumes;
     numos_game_fog::Smoother gameFog;
     // The haze's light shaping atlas: this frame's bake jobs, the atlas (all mips) and its top mip for the bake.
     std::vector<HazeShapingBakeJob> shapingJobs;
@@ -584,10 +586,17 @@ namespace dxvk {
     in.debugViewActive = ctx.getCommonObjects()->metaDebugView().getDebugViewIndex() != DEBUG_VIEW_DISABLED;
     in.weather = nullptr;
 
+    m_impl->fogVolumes.clear();
+    scene.getZoneManager().appendFogVolumes(m_impl->fogVolumes);
+    in.fogVolumes = m_impl->fogVolumes.data();
+    in.fogVolumeCount = uint32_t(m_impl->fogVolumes.size());
+
     m_impl->renderer.beginFrame(m_impl->gpu, in);
     ++m_frameIndex;
 
     const numos::FrameOutputs& out = m_impl->renderer.outputs();
+    scene.getZoneManager().setFogStats({ out.fogVolumesOffered, out.fogVolumesInView, out.fogVolumesUsed,
+                                         out.fogVolumeBlocksOverCap });
     // A partial write (the buffer has a tail pad): DXVK updates it in place in the command stream,
     // ordered before this frame's readers, instead of renaming it under bindings already taken.
     ctx.writeToBuffer(m_argsBuffer, 0, sizeof(numos::AtmosphereArgs), &out.args);

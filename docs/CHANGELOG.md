@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-15
+
+### Zones: fog places from a mod's USD
+A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones` that add fog, keep fog out or replace the fog there, through NUMOS's v3 haze fog volumes. Zones are in world coordinates (the render origin is subtracted every frame), reload when the USD file is saved, can be tied to one world with the new `__world.id` game value, and the developer menu lists them and draws their outlines. NUMOS now keeps the fog volumes within its budget: it culls them to the view, keeps at most 8 per 8 x 8 froxel block (the highest priority first) and fades them out toward the end of the near range.
+- Measured (NUMOS viewer, 1920x1080, froxel size 4, RTX 5080 Laptop; haze lit pass plus the new mask pass): no volume in view 2.97 ms before and after; an outdoor scene with 24 volumes 4.38 to 2.98 ms; 64 volumes spread through the view 7.44 to 3.04 ms; 16 stacked volumes that each fill the view 5.81 to 3.90 ms (the cap). Each stacked view-filling volume costs 0.118 ms, so the cap of 8 keeps fog volumes within 1 ms.
+- Options: added `rtx.zones.enable` (default off) and `rtx.zones.showOutlines` (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
+- Commits: the commits of branch `feat/20261215-zones-1a`.
+- Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
+
 ## 2026-12-11
 
 ### Fix: no picture after turning on DLSS frame generation
