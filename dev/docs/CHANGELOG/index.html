@@ -4241,6 +4241,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#2026-12-11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-11
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-11">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-no-picture-after-turning-on-dlss-frame-generation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: no picture after turning on DLSS frame generation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#2026-12-13" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4620,6 +4648,28 @@
   
     <nav class="md-nav" aria-label="2026-12-10">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-hidden-geometry-leaves-its-merged-blas-and-an-empty-scene-frees-cached-merged-blases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: hidden geometry leaves its merged BLAS, and an empty scene frees cached merged BLASes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-primary-and-reflection-rays-no-longer-skip-or-re-hit-surfaces-far-from-the-world-origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: primary and reflection rays no longer skip or re-hit surfaces far from the world origin
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-crash-at-exit-after-loading-the-runtime-on-windows-server-2022" class="md-nav__link">
@@ -10785,6 +10835,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#2026-12-11" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-11
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-11">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-no-picture-after-turning-on-dlss-frame-generation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: no picture after turning on DLSS frame generation
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#2026-12-13" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11164,6 +11242,28 @@
   
     <nav class="md-nav" aria-label="2026-12-10">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-hidden-geometry-leaves-its-merged-blas-and-an-empty-scene-frees-cached-merged-blases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: hidden geometry leaves its merged BLAS, and an empty scene frees cached merged BLASes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-primary-and-reflection-rays-no-longer-skip-or-re-hit-surfaces-far-from-the-world-origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: primary and reflection rays no longer skip or re-hit surfaces far from the world origin
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-crash-at-exit-after-loading-the-runtime-on-windows-server-2022" class="md-nav__link">
@@ -17342,6 +17442,11 @@
 - Commits: abc1234, def5678.
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
+<h2 id="2026-12-11">2026-12-11<a class="headerlink" href="#2026-12-11" title="Permanent link">&para;</a></h2>
+<h3 id="fix-no-picture-after-turning-on-dlss-frame-generation">Fix: no picture after turning on DLSS frame generation<a class="headerlink" href="#fix-no-picture-after-turning-on-dlss-frame-generation" title="Permanent link">&para;</a></h3>
+<p>A presenter that recreates its own swap chain (a resize, a lost swap chain, or the DLSS frame generation presenter matching its image count to the frame multiplier) now passes the current swap chain as <code>oldSwapchain</code> instead of destroying it first. On a tester's RTX 5070 Ti, a window whose swap chain had been destroyed after showing frames stayed in use for the rest of the session: every later create failed with <code>VK_ERROR_NATIVE_WINDOW_IN_USE_KHR</code> and the game showed no picture. The presenter switch from the 2026-12-10 fix already retired the old swap chain this way, and that create succeeded on the same machine.
+- Options: none.
+- Commits: the commits of branch <code>fix/20261211-recreate-retires-swapchain</code>.</p>
 <h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
 <h3 id="fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces">Fix: SHaRC cells in view of the camera keep the light of emissive surfaces<a class="headerlink" href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" title="Permanent link">&para;</a></h3>
 <p>The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
@@ -17498,6 +17603,14 @@
 - Measured: sky step 4.24 ms to 0.38 ms, GPU frame time 12.9 ms to 8.9 ms (one open-world scene from an API host, 1080p, RTX 5080, before and after runs on a branch with Haze v3 on).
 - Commits: this commit; NUMOS 176a52c (unit test <code>testSkyLutsStayCached</code>).</p>
 <h2 id="2026-12-10">2026-12-10<a class="headerlink" href="#2026-12-10" title="Permanent link">&para;</a></h2>
+<h3 id="fix-hidden-geometry-leaves-its-merged-blas-and-an-empty-scene-frees-cached-merged-blases">Fix: hidden geometry leaves its merged BLAS, and an empty scene frees cached merged BLASes<a class="headerlink" href="#fix-hidden-geometry-leaves-its-merged-blas-and-an-empty-scene-frees-cached-merged-blases" title="Permanent link">&para;</a></h3>
+<p>A merged BLAS whose members were all unchanged was kept, even when one of them had been hidden without a mask change (a duplicate ray portal, a particle emitter that hides itself), so the hidden geometry stayed in the traced scene. The merged-bucket dirty check now treats a hidden member as a change. Frames without any instances returned before the merge, so the merged-bucket cache kept its BLASes in video memory, for example during a load screen. Those frames now clear the acceleration structures, as upstream does: the pooled BLASes are tracked by the frame's command list and released, and the bucket cache, the instance and surface buffers and the TLASes go with them, so ray tracing skips those frames instead of tracing last frame's TLAS. The scene that comes back after frames without instances (a load screen, a menu with no world draws) is made of new instances, so its merged BLASes are built anyway; the extra cost is that the first frame with a scene again allocates its BLAS storage, TLASes and instance and surface buffers anew instead of reusing them. Ported from upstream <code>3526ce7e4cd</code> and the empty-frame part of <code>715255f3170</code>. Upstream's other half, invalidating only the bucket that held a removed instance instead of every bucket, was already in our trunk.
+- Options: none.
+- Commits: the commits of branch <code>port/20261210-bucket-cache-v2</code>.</p>
+<h3 id="fix-primary-and-reflection-rays-no-longer-skip-or-re-hit-surfaces-far-from-the-world-origin">Fix: primary and reflection rays no longer skip or re-hit surfaces far from the world origin<a class="headerlink" href="#fix-primary-and-reflection-rays-no-longer-skip-or-re-hit-surfaces-far-from-the-world-origin" title="Permanent link">&para;</a></h3>
+<p>When a G-buffer ray passed through a surface (alpha-tested or clipped texels, translucent approximations, decals, inactive portals), the next segment started from a point pushed off that surface. Far from the world origin the push is coarse, so the new segment could start past a surface just behind the hit, or before the hit itself. The next segment now keeps the original ray and starts one float step past the hit distance, so every surface behind the hit is still found. Hit distances stay measured from the previous hit. Portal teleports, the raster first hit and the integrator's indirect rays still start a new ray. While the software opacity-micromap skip (<code>rtx.alphaBake.softwareOmmResolveSkip</code>) is on, the TraceRay G-buffer passes keep starting new rays, since that skip moves the ray's start too. Ported from upstream <code>f4efb1f258f</code>.
+- Options: none.
+- Commits: the commits of branch <code>port/20261210-continuation-ray-precision</code>.</p>
 <h3 id="fix-crash-at-exit-after-loading-the-runtime-on-windows-server-2022">Fix: crash at exit after loading the runtime on Windows Server 2022<a class="headerlink" href="#fix-crash-at-exit-after-loading-the-runtime-on-windows-server-2022" title="Permanent link">&para;</a></h3>
 <p>A process that loaded <code>d3d9.dll</code> crashed with an access violation when it exited on Windows Server 2022 (the GitHub Actions runner), in the cleanup of the input hooks that the input hold for native hosts installs. The check for process exit initialized a function-local static on DLL detach, and that initialization reads the module's thread-local storage. The check now keeps no static, and the cleanup does nothing when the hooks were never installed.
 - Options: none.

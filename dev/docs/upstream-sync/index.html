@@ -5685,8 +5685,8 @@
 <td><code>3526ce7e4cd</code></td>
 <td>12-03</td>
 <td>Bucket cache not cleared on every removal</td>
-<td>take</td>
-<td>CPU cost on instance removal. Small.</td>
+<td>taken → <code>4a22b74411b</code></td>
+<td>Removal already invalidated only its bucket here. Taken: hidden members dirty their bucket, and frames without instances run the full <code>AccelManager::clear()</code> after tracking the pooled BLASes (<code>trackBlases</code>, the empty-frame part of <code>715255f3170</code>), which also drops the TLASes so ray tracing skips those frames.</td>
 </tr>
 <tr>
 <td><code>cd297ca79e7</code></td>
@@ -5895,8 +5895,8 @@
 <td><code>f4efb1f258f</code></td>
 <td>11-24</td>
 <td>Continuation ray precision from surface hits</td>
-<td>take</td>
-<td>Self-intersection far from the origin. Our resolver differs; 1 day.</td>
+<td>taken → <code>e11285ccbd9</code></td>
+<td>Self-intersection far from the origin. Taken, adapted: also in the raster-first-hit loop; off in the TraceRay G-buffer passes while the software OMM resolve skip is on; flag in free payload bits.</td>
 </tr>
 <tr>
 <td><code>953eaf13608</code></td>
