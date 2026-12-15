@@ -101,6 +101,18 @@ namespace fork_hooks {
       ImGui_ImplWin32_WndProcHandler(targetHwnd, msg, wParam, lParam);
       break;
 
+    // A game that registers the mouse for raw input itself gets the movement instead of the overlay.
+    case WM_INPUT:
+    {
+      RAWINPUT input;
+      UINT size = sizeof(input);
+      if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+          input.header.dwType == RIM_TYPEMOUSE) {
+        overlay.addRawMouseMovement(input.data.mouse);
+      }
+      break;
+    }
+
     default:
       break;
     }

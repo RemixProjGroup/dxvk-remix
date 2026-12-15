@@ -70,14 +70,16 @@ namespace dxvk {
         decomposeProjectionParams.aspectRatio,
         decomposeProjectionParams.nearPlane,
         decomposeProjectionParams.farPlane,
-        decomposeProjectionParams.isLHS
+        decomposeProjectionParams.isLHS,
+        (uint32_t) RtCamera::UpdateFlag::UpdateNormal,
+        nullptr,
+        cameraType == CameraType::Main ? &m_freeCamera : nullptr
       );
     }
 
 
     if (shouldUpdateMainCamera && RtCameraSequence::mode() == RtCameraSequence::Mode::Record) {
-      auto& setting = camera.getSetting();
-      cameraSequence->addRecord(setting);
+      cameraSequence->addRecord(camera.getRecordableSetting());
     }
 
     // Register camera cut when there are significant interruptions to the view (like changing level, or opening a menu)
@@ -101,7 +103,19 @@ namespace dxvk {
     }
     RtCamera& camera = getCamera(type);
     if (camera.getLastUpdateFrame() != m_device->getCurrentFrameId() && offset != Vector3(0.0f)) {
-      camera.applyArtificialWorldOffset(offset);
+      shiftCameraOrigin(type, offset);
+    }
+  }
+
+  void CameraManager::shiftCameraOrigin(CameraType::Enum type, const Vector3& offset) {
+    RtCamera& camera = getCamera(type);
+    // A camera updated in this frame is already placed around the new origin. The free camera would then follow the
+    // game's camera by the origin move and be moved by it a second time here.
+    assert(camera.getLastUpdateFrame() != m_device->getCurrentFrameId());
+    camera.applyArtificialWorldOffset(offset);
+    if (type == CameraType::Main) {
+      camera.shiftFreeCameraHistory(offset);
+      m_freeCamera.shiftOrigin(offset);
     }
   }
 
@@ -119,10 +133,13 @@ namespace dxvk {
         const Vector3 previousHistoryOffset = fork_camera_origin::calculatePreviousCameraHistoryOffset(
           m_externalCameraOriginValid[type], m_externalCameraOrigins[type], *worldOrigin);
         if (previousHistoryOffset != Vector3(0.0f)) {
-          camera.applyArtificialWorldOffset(previousHistoryOffset);
+          shiftCameraOrigin(type, previousHistoryOffset);
         }
         m_externalCameraOrigins[type] = *worldOrigin;
         m_externalCameraOriginValid[type] = true;
+        if (type == CameraType::Main) {
+          m_freeCamera.setWorldOrigin(*worldOrigin);
+        }
       }
     }
     updateExternalCamera(type, worldToView, viewToProjection, preciseWorldToView);
@@ -150,7 +167,8 @@ namespace dxvk {
       decomposeProjectionParams.farPlane,
       decomposeProjectionParams.isLHS,
       (uint32_t) RtCamera::UpdateFlag::UpdateNormal,
-      preciseWorldToView);
+      preciseWorldToView,
+      type == CameraType::Main ? &m_freeCamera : nullptr);
   }
 
     DecomposeProjectionParams CameraManager::getOrDecomposeProjection(const Matrix4& viewToProjection) {

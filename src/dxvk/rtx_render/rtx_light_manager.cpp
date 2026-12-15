@@ -489,7 +489,7 @@ namespace dxvk {
 
     // Note: The handedness is kept while the main camera is missing, as in menus and loading screens.
     if (cameraManager.isCameraValid(CameraType::Main)) {
-      const int handedness = LightUtils::getWorldHandedness(mainCamera.getWorldToView(false), mainCamera.getViewToProjection());
+      const int handedness = LightUtils::getWorldHandedness(mainCamera.getWorldToView(false), mainCamera.getViewToProjection(false));
       if (handedness != 0) {
         m_isWorldLeftHanded = handedness > 0;
       }

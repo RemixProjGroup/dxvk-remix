@@ -1603,8 +1603,8 @@ namespace dxvk {
       return;
     }
 
-    // If the first person player model is enabled, hide the view model.
-    if (RtxOptions::PlayerModel::enableInPrimarySpace()) {
+    // Hide the view model when the first person player model is enabled, and while a free camera sees it from outside.
+    if (RtxOptions::PlayerModel::enableInPrimarySpace() || (RtCamera::isFreeCameraEnabled() && RtFreeCamera::hideViewModel())) {
       for (auto* candidateInstance : m_viewModelCandidates) {
         candidateInstance->m_vkInstance.mask = 0;
       }
@@ -1618,13 +1618,13 @@ namespace dxvk {
     // Use the FOV (XY scaling) from the view-model matrix and the near/far planes (ZW scaling) from the main matrix.
     // The view-model camera has different near/far planes, so if that projection matrix is used naively,
     // the gun ends up being scaled up by a factor of 7 or so (in Portal).
-    const auto& mainProjectionMatrix = camera.getViewToProjection();
+    const auto& mainProjectionMatrix = camera.getViewToProjection(false);
     auto viewModelProjectionMatrix = viewModelCamera.getViewToProjection();
     viewModelProjectionMatrix[2][2] = mainProjectionMatrix[2][2];
     viewModelProjectionMatrix[2][3] = mainProjectionMatrix[2][3];
     viewModelProjectionMatrix[3][2] = mainProjectionMatrix[3][2];
 
-    const auto& mainPreviousProjectionMatrix = camera.getPreviousViewToProjection();
+    const auto& mainPreviousProjectionMatrix = camera.getPreviousViewToProjection(false);
     auto previousViewModelProjectionMatrix = viewModelCamera.getPreviousViewToProjection();
     previousViewModelProjectionMatrix[2][2] = mainPreviousProjectionMatrix[2][2];
     previousViewModelProjectionMatrix[2][3] = mainPreviousProjectionMatrix[2][3];
@@ -1641,8 +1641,8 @@ namespace dxvk {
     // where 'position' is the original vertex data supplied by the game, and 'transformedPosition' is what we need to compute in order to make
     // the view model project into the same screen positions using the main camera.
     // The 'objectToWorld' matrices are applied later, in createViewModelInstance, because they're different per-instance.
-    const auto perspectiveCorrection = camera.getViewToWorld(false) * (camera.getProjectionToView() * viewModelProjectionMatrix * scaleMatrix) * viewModelCamera.getWorldToView(false);
-    const auto prevPerspectiveCorrection = camera.getPreviousViewToWorld(false) * (camera.getPreviousProjectionToView() * previousViewModelProjectionMatrix * scaleMatrix) * viewModelCamera.getPreviousWorldToView(false);
+    const auto perspectiveCorrection = camera.getViewToWorld(false) * (camera.getProjectionToView(false) * viewModelProjectionMatrix * scaleMatrix) * viewModelCamera.getWorldToView(false);
+    const auto prevPerspectiveCorrection = camera.getPreviousViewToWorld(false) * (camera.getPreviousProjectionToView(false) * previousViewModelProjectionMatrix * scaleMatrix) * viewModelCamera.getPreviousWorldToView(false);
 
     if (RtxOptions::ViewModel::perspectiveCorrection()) {
       // The correction scales view-model geometry by the view-model scale and the FOV ratio, which can differ per axis.

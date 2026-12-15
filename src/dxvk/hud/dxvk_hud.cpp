@@ -2,6 +2,9 @@
 
 #include "dxvk_hud.h"
 #include "dxvk_scoped_annotation.h"
+#include "../dxvk_device.h"
+#include "../dxvk_objects.h"
+#include "../imgui/dxvk_imgui.h"
 #include "../rtx_render/rtx_options.h"
 
 namespace dxvk::hud {
@@ -72,7 +75,7 @@ namespace dxvk::hud {
     const Rc<DxvkContext>&  ctx,
           VkSurfaceFormatKHR surfaceFormat,
           VkExtent2D        surfaceSize) {
-    if (!RtxOptions::showDxvkHud())
+    if (!RtxOptions::showDxvkHud() || m_device->getCommon()->getImgui().hidesInterface())
       return;
     ScopedGpuProfileZone(ctx, "Render DXVK HUD");
     this->setupRendererState(ctx, surfaceFormat, surfaceSize);    

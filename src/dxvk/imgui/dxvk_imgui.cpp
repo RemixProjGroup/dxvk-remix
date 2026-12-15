@@ -919,12 +919,6 @@ namespace dxvk {
       RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::User);
       RtxOptions::showUI.setDeferred(type);
     }
-
-    // The shader prewarm wait screen keeps holding the game's input after the menu closes.
-    if (RtxOptions::blockInputToGameInUI()) {
-      BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG",
-                                       type != UIType::None || m_prewarmScreenActive ? 1 : 0, 0);
-    }
   }
   
   void ImGUI::showMaterialOptions() {
@@ -1062,10 +1056,7 @@ namespace dxvk {
       RtxOptions::showDxvkHud.setDeferred(!RtxOptions::showDxvkHud());
     }
 
-    if (checkHotkeyState(RtxScreenshot::hotkey())) {
-      m_device->getCommon()->metaScreenshot().request();
-    }
-
+    m_device->getCommon()->metaScreenshot().processHotkeys();
 
     // Toggle ImGUI mouse cursor. Alt-Del
     if (io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Delete))) {
@@ -1123,6 +1114,8 @@ namespace dxvk {
 
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
+    RtFreeCamera& freeCamera = ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera();
+    updateFreeCameraInput(freeCamera);
     updateQuickActions(ctx);
 
     m_splash->update(m_largeFont);
@@ -1144,7 +1137,11 @@ namespace dxvk {
       }
     }
 
-    const auto showUI = RtxOptions::showUI();
+    if (!hidesInterface()) {
+      freeCamera.showGuides();
+    }
+
+    const auto showUI = hidesInterface() ? UIType::None : RtxOptions::showUI();
     if (showUI == UIType::Advanced) {
       showMainMenu(ctx);
 
@@ -1158,6 +1155,16 @@ namespace dxvk {
       }
     }
     
+    // The graphics settings menu and the first use guide cover the game, so the camera window waits behind them.
+    const bool showsCameraWindow = freeCamera.isWindowOpen() && (showUI == UIType::None || showUI == UIType::Advanced);
+    if (showsCameraWindow) {
+      switch (freeCamera.showWindow(showUI == UIType::Advanced, m_device->getCommon()->metaScreenshot())) {
+      case RtFreeCamera::MenuRequest::Show: switchMenu(UIType::Advanced); break;
+      case RtFreeCamera::MenuRequest::Hide: switchMenu(UIType::None); break;
+      case RtFreeCamera::MenuRequest::None: break;
+      }
+    }
+
     // Render any blocked edit popup warnings
     RemixGui::RenderRtxOptionBlockedEditPopup();
 
@@ -1172,7 +1179,10 @@ namespace dxvk {
       showWeatherPresetWindow(ctx.ptr());
     }
 
-    if (showUI == UIType::None) {
+    if (freeCamera.holdsMouse()) {
+      ImGui::GetIO().MouseDrawCursor = false;
+      hideSystemCursor();
+    } else if (showUI == UIType::None && !showsCameraWindow) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
       restoreSystemCursor();
@@ -1195,12 +1205,15 @@ namespace dxvk {
     }
 
     showShaderPrewarmScreen(ctx);
+    updateGameInputHold(freeCamera);
 
     showHudMessages(ctx);
 
     // The notice draws in the user menu's font, at the size the menu would pick for this output.
     const float noticeScale = std::max(1.0f, ImGui::GetMainViewport()->Size.y / 1080.0f);
-    FaultNotice::showToast(getUserMenuFont((largeUiMode() ? 24.0f : 18.0f) * noticeScale), showUI != UIType::None);
+    if (!hidesInterface()) {
+      FaultNotice::showToast(getUserMenuFont((largeUiMode() ? 24.0f : 18.0f) * noticeScale), showUI != UIType::None);
+    }
 
 #ifdef REMIX_DEVELOPMENT
     // Show visual indicator when crash hotkeys are armed (one option arms both CPU and GPU crash hotkeys)
@@ -1216,6 +1229,89 @@ namespace dxvk {
 #endif
 
     ImGui::Render();
+  }
+
+  void ImGUI::openCameraWindow(RtFreeCamera& freeCamera) {
+    freeCamera.openWindow();
+    switchMenu(UIType::None);
+  }
+
+  void ImGUI::updateFreeCameraInput(RtFreeCamera& freeCamera) {
+    if (checkHotkeyState(RtFreeCamera::keyToggleWindow())) {
+      if (freeCamera.isWindowOpen()) {
+        freeCamera.closeWindow();
+      } else {
+        openCameraWindow(freeCamera);
+      }
+    }
+
+    RtFreeCamera::WindowInput window;
+    window.menuOpen = RtxOptions::showUI() != UIType::None;
+    // Opening a menu shows everything again.
+    if (freeCamera.isInterfaceHidden() && window.menuOpen && !m_wasMenuOpen) {
+      freeCamera.showInterface();
+    }
+    m_wasMenuOpen = window.menuOpen;
+    window.paused = m_prewarmScreenActive;
+    if (m_overlayWin.ptr() != nullptr) {
+      window.gameInForeground = m_overlayWin->isOurForeground();
+      window.hasRawMouse = m_overlayWin->takeRawMouseMovement(window.rawMouseRight, window.rawMouseDown);
+    } else {
+      window.gameInForeground = GetForegroundWindow() == m_gameHwnd;
+    }
+    freeCamera.readInput(window);
+
+    if (m_hidesInterface.exchange(freeCamera.isInterfaceHidden(), std::memory_order_relaxed) != freeCamera.isInterfaceHidden()) {
+      if (freeCamera.isInterfaceHidden()) {
+        m_menuBeforeHiding = RtxOptions::showUI();
+        switchMenu(UIType::None);
+      } else if (!window.menuOpen) {
+        switchMenu(m_menuBeforeHiding);
+      }
+    }
+
+    // The cursor itself turns the camera when there is no raw input, so it is left alone then.
+    if (freeCamera.holdsMouse() && !freeCamera.isLooking() && window.hasRawMouse) {
+      keepCursorInWindow();
+    }
+
+    // The cursor comes back where the right mouse button was pressed.
+    if (freeCamera.isLooking() && !m_lookCursor.has_value()) {
+      POINT cursor {};
+      if (GetCursorPos(&cursor)) {
+        m_lookCursor = cursor;
+      }
+    } else if (m_lookCursor.has_value() && (!freeCamera.isLooking() || window.hasRawMouse)) {
+      if (window.gameInForeground) {
+        SetCursorPos(m_lookCursor->x, m_lookCursor->y);
+      }
+      if (!freeCamera.isLooking()) {
+        m_lookCursor.reset();
+      }
+    }
+  }
+
+  void ImGUI::keepCursorInWindow() {
+    RECT client {};
+    POINT cursor {};
+    if (!GetClientRect(m_gameHwnd, &client) || !GetCursorPos(&cursor)) {
+      return;
+    }
+    POINT center { client.right / 2, client.bottom / 2 };
+    ClientToScreen(m_gameHwnd, &center);
+    if (std::abs(cursor.x - center.x) > client.right / 4 || std::abs(cursor.y - center.y) > client.bottom / 4) {
+      SetCursorPos(center.x, center.y);
+    }
+  }
+
+  void ImGUI::updateGameInputHold(const RtFreeCamera& freeCamera) {
+    const bool menuHolds = RtxOptions::blockInputToGameInUI() &&
+                           (RtxOptions::showUI() != UIType::None || freeCamera.isWindowOpen());
+    const bool holds = m_prewarmScreenActive || menuHolds || freeCamera.holdsGameInput();
+    if (m_holdsGameInput.exchange(holds, std::memory_order_relaxed) != holds) {
+      // The bridge client holds back the game's keyboard and mouse input while the UI is active.
+      BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", holds ? 1 : 0, 0);
+    }
   }
 
   void ImGUI::updateQuickActions(const Rc<DxvkContext>& ctx) {
@@ -1643,11 +1739,6 @@ namespace dxvk {
     }
     m_prewarmScreenActive = active;
 
-    // The bridge client holds back the game's keyboard and mouse input while the UI is active. When the screen closes,
-    // the open menu decides again.
-    const bool menuBlocksInput = RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None;
-    BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", active || menuBlocksInput ? 1 : 0, 0);
-
     Logger::info(active ? "[ShaderPrewarm] wait screen shown, game input held until the shaders are ready"
                         : "[ShaderPrewarm] wait screen closed");
   }
@@ -1717,10 +1808,13 @@ namespace dxvk {
   }
 
   struct HudMessage {
-    HudMessage(const std::string& text, const std::optional<std::string>& subText) : text{ text }, subText{ subText } {}
+    HudMessage(const std::string& text, const std::optional<std::string>& subText, bool isProgress = true)
+      : text{ text }, subText{ subText }, isProgress{ isProgress } {}
 
     std::string text;
     std::optional<std::string> subText;
+    // Adds animated dots to the text.
+    bool isProgress;
   };
 
   void ImGUI::showHudMessages(const Rc<DxvkContext>& ctx) {
@@ -1810,6 +1904,17 @@ namespace dxvk {
       hudMessages.emplace_back(screenshotText, screenshotSubText);
     }
 
+    // Only the note that says how to bring the interface back is left.
+    if (hidesInterface()) {
+      hudMessages.clear();
+    }
+
+    std::string freeCameraText;
+    std::string freeCameraSubText;
+    if (common->getSceneManager().getCameraManager().getFreeCamera().getHudMessage(freeCameraText, freeCameraSubText)) {
+      hudMessages.emplace_back(freeCameraText, freeCameraSubText, false);
+    }
+
     // Draw Hud Messages
 
     if (!hudMessages.empty()) {
@@ -1855,7 +1960,9 @@ namespace dxvk {
           constexpr auto dotSequence{ "..." };
           std::string animatedMessageText{ message.text };
 
-          animatedMessageText.append(dotSequence, dotSequenceLength);
+          if (message.isProgress) {
+            animatedMessageText.append(dotSequence, dotSequenceLength);
+          }
 
           // Add a large main text and smaller sub text for each message
 
@@ -1863,7 +1970,7 @@ namespace dxvk {
           ImGui::Text(animatedMessageText.c_str());
           ImGui::PopFont();
 
-          if (message.subText) {
+          if (message.subText && !message.subText->empty()) {
             ImGui::Text(message.subText->c_str());
           }
 
@@ -1897,12 +2004,8 @@ namespace dxvk {
     }
     RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG in the screenshots folder of the log folder, for a bug report. The image is the game's frame with its own interface, without this menu.");
 
-    if (ImGui::Button("Take Screenshot")) {
-      ctx->getCommonObjects()->metaScreenshot().request();
-    }
-    RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG, with the game's interface and without this menu. "
-                                            "With HDR output active, an HDR PNG and an SDR PNG are saved.");
-    RemixGui::InputKeyBind("Screenshot Key", &RtxScreenshot::hotkeyObject());
+    ctx->getCommonObjects()->metaScreenshot().showButtons();
+    RtxScreenshot::showKeySettings();
     RemixGui::InputText("Screenshot Folder", &RtxScreenshot::folderObject());
 
     {
@@ -2129,7 +2232,10 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Camera", collapsingHeaderFlags)) {
       ImGui::Indent();
 
-      RtCamera::showImguiSettings();
+      RtFreeCamera& freeCamera = ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera();
+      if (freeCamera.showMenuSection()) {
+        openCameraWindow(freeCamera);
+      }
       WorldOrigin::showImguiSettings();  // rtx.worldOrigin.enable
 
       {
@@ -5685,7 +5791,7 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Keep Anti-Culling With Free Camera", &RtxOptions::AntiCulling::enableWithFreeCameraObject());
-      if (RtCamera::enableFreeCamera() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
+      if (RtCamera::isFreeCameraEnabled() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
         ImGui::TextUnformatted("Off while the free camera is on.");
       } else if (ctx->getCommonObjects()->getSceneManager().isAntiCullingSupported()) {
         RemixGui::Checkbox("Anti-Culling Objects", &RtxOptions::AntiCulling::Object::enableObject());
@@ -5892,6 +5998,20 @@ namespace dxvk {
     io.Fonts->SetTexID(ImGui_ImplDxvk::AddTexture(sampler, m_fontTextureView));
   }
 
+  namespace {
+    // Returns ImGuiMouseButton_COUNT for a key of the keyboard.
+    ImGuiMouseButton toImGuiMouseButton(int virtualKey) {
+      switch (virtualKey) {
+      case VK_LBUTTON: return ImGuiMouseButton_Left;
+      case VK_RBUTTON: return ImGuiMouseButton_Right;
+      case VK_MBUTTON: return ImGuiMouseButton_Middle;
+      case VK_XBUTTON1: return 3;
+      case VK_XBUTTON2: return 4;
+      default: return ImGuiMouseButton_COUNT;
+      }
+    }
+  }
+
   bool ImGUI::checkHotkeyState(const VirtualKeys& virtKeys, const bool allowContinuousPress) {
     bool result = false;
     if(virtKeys.size() > 0) {
@@ -5904,6 +6024,8 @@ namespace dxvk {
           result = result && io.KeyCtrl;
         } else if(vk.val == VK_MENU) {
           result = result && io.KeyAlt;
+        } else if (const ImGuiMouseButton button = toImGuiMouseButton(vk.val); button != ImGuiMouseButton_COUNT) {
+          result = result && (allowContinuousPress ? ImGui::IsMouseDown(button) : ImGui::IsMouseClicked(button));
         } else {
           ImGuiKey key = ImGui::GetKeyIndex(ImGui_ImplWin32_VirtualKeyToImGuiKey(vk.val));
           if (allowContinuousPress) {

@@ -181,6 +181,7 @@ nav:
       - SCCR displacement: documentation/SccrDisplacement.md
       - Opacity micromaps: documentation/OpacityMicromap.md
       - Subsurface shadow rays: documentation/SubsurfaceShadowRays.md
+      - Free camera: documentation/FreeCamera.md
       - Anti-culling: documentation/AntiCullingSystem.md
       - Terrain: documentation/TerrainSystem.md
       - Hiding texture repetition: documentation/HexTiling.md

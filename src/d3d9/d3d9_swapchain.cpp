@@ -162,13 +162,6 @@ namespace dxvk {
   }
   // NV-DXVK end
 
-  // Returns rtx.holdGameInputInNativeHosts as read at start, since the hooks and the overlay's raw input registration
-  // are set up once.
-  static bool holdsNativeGameInput() {
-    static const bool s_holds = !env::isRemixBridgeActive() && GameOverlay::holdGameInputInNativeHosts();
-    return s_holds;
-  }
-
 
   struct D3D9WindowData {
     bool unicode;
@@ -276,7 +269,7 @@ namespace dxvk {
     windowData.swapchain = this;
     g_windowProcMap[window] = std::move(windowData);
 
-    if (holdsNativeGameInput() && !installInputHooks()) {
+    if (GameOverlay::holdsNativeGameInput() && !installInputHooks()) {
       ONCE(Logger::warn("[Input] The cursor and key state functions could not be hooked. The game keeps its input while the Remix menu is open."));
     }
 
@@ -388,15 +381,14 @@ namespace dxvk {
       }
     }
 
-    // Without the bridge client, the game's keyboard and mouse messages are held here while the menu is open.
-    // The menu has read them above. Raw input still goes to DefWindowProc, which frees its data.
-    // Key and button releases reach the game, so a key held when the menu opened is not stuck down after it closes.
+    // Without the bridge client, the game's keyboard and mouse messages are held here while the menu or the free camera
+    // uses them. Both have read them above. Raw input still goes to DefWindowProc, which frees its data.
+    // Key and button releases reach the game, so a key held when the hold began is not stuck down after it ends.
     const bool releaseMessage = message == WM_KEYUP || message == WM_SYSKEYUP || message == WM_LBUTTONUP ||
                                 message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
     const bool inputMessage = (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
                               (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
-    if (windowData.proc && inputMessage && !releaseMessage && holdsNativeGameInput() && RtxOptions::blockInputToGameInUI() &&
-        RtxOptions::showUI() != UIType::None) {
+    if (windowData.proc && inputMessage && !releaseMessage && GameOverlay::holdsNativeGameInput() && gui.holdsGameInput()) {
       return message == WM_INPUT
         ? CallCharsetFunction(DefWindowProcW, DefWindowProcA, unicode, window, message, wParam, lParam)
         : 0;
@@ -511,7 +503,7 @@ namespace dxvk {
     RestoreDisplayMode(m_monitor);
 
     // A Remix API host may shut the runtime down with the menu open, after which no present releases the input.
-    if (holdsNativeGameInput()) {
+    if (GameOverlay::holdsNativeGameInput()) {
       holdGameInput(false);
     }
 
@@ -615,9 +607,9 @@ namespace dxvk {
           DWORD    dwFlags) {
     ScopedCpuProfileZone();
 
-    // A game that loads the runtime itself has no bridge client to hold its input while the menu is open.
-    if (holdsNativeGameInput()) {
-      holdGameInput(RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None);
+    // A game that loads the runtime itself has no bridge client to hold its input.
+    if (GameOverlay::holdsNativeGameInput()) {
+      holdGameInput(m_device->getCommon()->getImgui().holdsGameInput());
     }
 
     // NV-DXVK start: Restart RTX capture on the new frame

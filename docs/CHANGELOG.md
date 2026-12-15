@@ -216,6 +216,54 @@ The eye surface's reflectivity at normal incidence was a fixed 0.04, the value o
 - Options: added `rtx.eye.baseReflectivity` (default 0.04, today's value).
 - Commits: the commits of branch `port/20261210-eye-reflectivity`.
 
+### Free camera: gamepad
+A gamepad can move the free camera, its lens and its speed. It is read through XInput, whose library is only loaded once the option is on and the camera is moving. The game still gets the gamepad's input, too.
+- Options: added `rtx.freeCam.useGamepad` (default off).
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### Free camera: framing, lenses and a clean picture
+The camera window has guides for the thirds, the center, the safe area and the shape of the finished picture, buttons for common lenses, a dolly zoom that keeps the subject's size, and fields for the exact position, angles and field of view. One key hides everything that Remix draws over the picture, the DXVK HUD included, and brings it back. Guides are not in screenshots.
+- Options: added `rtx.freeCam.guideThirds`, `guideCenter`, `guideSafeArea` and `guideFrameShape` (all default off) and `keyHideInterface` (H, which only acts while you move the free camera).
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### Free camera: camera paths
+The camera window has a **Path** tab. A path moves the camera through keys that hold a time, a place, a view direction and a lens. Keys are added at the current view or come from a recording of your own movement, and a timeline plays, scrubs, selects and drags them. The camera passes every key on a smooth curve without overshooting, in a straight line, or with a cut, which restarts the temporal effects. A path can slow down at keys, move at one speed, and repeat without a jump. Changes can be undone. The path is drawn over the picture while you edit it, but not in screenshots. Paths are saved as `.campath` text files in the `CameraPaths` folder.
+- Options: added `rtx.freeCam.keyPlayPath` (P), `keyAddPathKey` (N), `keyRecordPath` (M), `secondsBetweenKeys` (3 s) and `showPathInWorld` (default on, only while the camera window is open). The keys only act while you move the free camera.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### Copy a screenshot to the clipboard
+**Copy Screenshot to Clipboard** stands beside **Take Screenshot** in the graphics settings menu, in Dev Settings and in the camera window. It copies the image that the screenshot would save, at full output resolution and without Remix menus, and saves no file. With HDR output, the copy is the SDR version. The image is on the clipboard as PNG and as a bitmap. The camera window warns when a key of the free camera also does something else in Remix.
+- Options: added `rtx.screenshot.copyHotkey` (no key by default). When one screenshot key combination contains the other, such as Ctrl + F12 and F12, only the longer one acts.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### Free camera: saved positions
+The camera window keeps named positions with their view direction and lens. The camera can jump or glide to each of them. They are stored in a `CameraPaths` folder next to the game's executable.
+- Options: added `rtx.freeCam.glideSeconds` (1.5 s) and `rtx.freeCam.folder`.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### Free camera: a window of its own
+All controls of the free camera moved from the developer menu into a small window that can be moved and resized and keeps its place. Opening it hides the developer menu, and a button brings the menu back beside it. The keys move the camera while the window is open, and the right mouse button, held outside of the window, turns it. The developer menu keeps a button that opens the window and a sentence about the camera. While the menu is open, the right mouse button now turns the camera instead of the left one.
+- Options: added `rtx.freeCam.keyToggleWindow` (Ctrl + Alt + C).
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### Free camera: smooth movement, lean, lens, and input that stays out of the game
+The free camera now starts and stops softly, can lean or turn without limits, can follow the game camera's movement, and can glide back when it is turned off. The mouse wheel changes its speed. The mouse turns it without a held button, and the game gets no keyboard and mouse input meanwhile; the middle mouse button hands them to the game and back. Holding back input works through the bridge. Games that load Remix in their own process also need `rtx.holdGameInputInNativeHosts`, which the menu says. The camera has a field of view of its own and can be focused by hand. The first-person weapon is hidden while it is on. The game's own field of view still decides what anti-culling keeps. FSR frame generation now gets the view that is on the screen. It got the game camera's.
+- Options: added `rtx.freeCam.keepHorizonLevel` (default on), `moveForwardLevel`, `movementSmoothing` (default 0.08 s), `turnSmoothing`, `followGameCamera`, `blendBackSeconds`, `hideViewModel` (default on), `holdGameInput` (default on), `keySwitchControls`, `keyMoveSlower`, `keyRollLeft`, `keyRollRight` and `keyLevelHorizon`. The ones that default on only act while the free camera is on. Key options can now name a mouse button, such as `MBUTTON`.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
+### New free camera
+The free camera turned in the frame of the game's camera, so the horizon rolled when the game's camera looked up or down, and it was dragged along whenever the game's camera moved. It is now a camera of its own in world space: it starts where the game's camera is with a level horizon, turns around the world's up direction, stops before it looks straight up or down, and stays where you leave it. Mouse turning is measured per pixel instead of per second, so it no longer depends on the frame rate. A click of the right mouse button no longer moves the camera back; a button and the Home key do that. Camera sequences that were recorded earlier play back as before. New sequences record the free view as the camera's own view.
+- Options: added `rtx.freeCam.mouseSensitivity`, `rtx.freeCam.worldUp` and `rtx.freeCam.keyJumpToGameCamera`; removed `rtx.camera.freeCameraViewRelative` (a leftover line in a config is ignored). `rtx.camera.freeCameraPosition`, `freeCameraYaw` and `freeCameraPitch` now set where the free camera starts and no longer change while you fly.
+- Commits: this commit.
+- Docs: [FreeCamera.md](../documentation/FreeCamera.md)
+
 ### Fix: crash when opening dropdowns in the developer menu
 Dropdowns built from a plain list, such as "Primaries" of the tone mapping, have no tooltip for their entries and read an uninitialized tooltip pointer, which crashed depending on what was left on the stack.
 - Options: none.
