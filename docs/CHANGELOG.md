@@ -30,6 +30,24 @@ Entry format:
 
 ## 2026-12-13
 
+### Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
+The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
+- Options: none. Only with `rtx.sharc.updatePrimaryVertex` (on by default) and the NEE cache on. `rtx.sharc.maxDepositRatio` still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.
+- Commits: this commit.
+- Docs: [SharcRadianceCache.md](../documentation/SharcRadianceCache.md)
+
+### Fix: emissive surfaces seen in or through glass keep all of their light
+Light that a bounce ray finds on an emissive surface is shared with the NEE cache, which samples the same surface directly, so each side adds only its part. The bounce's part was also reduced where the NEE cache takes no sample: on the second surface of a glass or mirror pixel, behind glass or a cutout that the camera looks through, in reflections on glass that a bounce ray hits, and in the picture of a raytraced render target. Most of the light of small emitters was missing there. It now counts in full. A ray that goes on through glass or a cutout after a bounce is still shared with the sample of the surface it came from, because that sample's shadow ray goes through them too.
+- With `rtx.neeCache.enableModeAfterFirstBounce` at its default (specular only), light from emissive surfaces behind glass reached diffuse surfaces nearly twice. Part of the excess is gone, so such spots can be darker.
+- NRC training no longer adds the NEE cache sample of a pixel's first surface to a path that starts on its second one.
+- Options: none. Only with `rtx.neeCache.enable`. Small emitters that only bounce rays find are brighter and noisier.
+- Commits: the commits of branch `fix/20261213-pathtracer-foundations`.
+
+### Fix: bounce light on surfaces seen in or through glass and water
+A glass or water pixel picks at random between the surface it reflects and the surface behind it, and that surface then picks its diffuse or specular bounce. Both picks used the same random number, so on the reflected surface the diffuse bounce was too dark and the specular one too bright, and the surface behind lost specular bounces. The pick between the two surfaces, and between a raytraced render target's screen and its picture, now has its own random numbers.
+- Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
+- Commits: this commit.
+
 ### Hide texture repetition on ground, rock and walls (hex tiling)
 Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
 - Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.

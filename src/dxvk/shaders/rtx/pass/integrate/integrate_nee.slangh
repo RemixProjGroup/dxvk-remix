@@ -244,8 +244,9 @@ void assembleIndirectLighting(uvec2 pixelCoordinate)
         indirectSpecularOutput.xyz += specularLight;
 
         // Add the sampled NEE Cache light radiance to NRC training paths
+        // Note: This lights the primary surface, so it does not belong to a path that starts on the secondary one.
 #if ENABLE_NRC
-        if (hasNrcTrainingPath)
+        if (hasNrcTrainingPath && geometryFlags.primarySelectedIntegrationSurface)
         {
           const uint bounceIndex = 0;
           const vec3 neeRadiance = diffuseLight + specularLight;
