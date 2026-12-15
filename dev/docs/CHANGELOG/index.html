@@ -4253,6 +4253,39 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-emissive-surfaces-seen-in-or-through-glass-keep-all-of-their-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: emissive surfaces seen in or through glass keep all of their light
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-bounce-light-on-surfaces-seen-in-or-through-glass-and-water" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: bounce light on surfaces seen in or through glass and water
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#hide-texture-repetition-on-ground-rock-and-walls-hex-tiling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -10762,6 +10795,39 @@
   
     <nav class="md-nav" aria-label="2026-12-13">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: SHaRC cells in view of the camera keep the light of emissive surfaces
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-emissive-surfaces-seen-in-or-through-glass-keep-all-of-their-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: emissive surfaces seen in or through glass keep all of their light
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-bounce-light-on-surfaces-seen-in-or-through-glass-and-water" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: bounce light on surfaces seen in or through glass and water
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#hide-texture-repetition-on-ground-rock-and-walls-hex-tiling" class="md-nav__link">
@@ -17277,6 +17343,21 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-13">2026-12-13<a class="headerlink" href="#2026-12-13" title="Permanent link">&para;</a></h2>
+<h3 id="fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces">Fix: SHaRC cells in view of the camera keep the light of emissive surfaces<a class="headerlink" href="#fix-sharc-cells-in-view-of-the-camera-keep-the-light-of-emissive-surfaces" title="Permanent link">&para;</a></h3>
+<p>The SHaRC update also fills the cell of the surface the camera sees. Light its bounce found on an emissive surface counted only in part, because the NEE cache adds the rest on screen, but that rest never reached the cell. Such cells were too dark near emissive surfaces, and a cell's brightness depended on whether the camera saw it. The bounce now counts in full there.
+- Options: none. Only with <code>rtx.sharc.updatePrimaryVertex</code> (on by default) and the NEE cache on. <code>rtx.sharc.maxDepositRatio</code> still limits single samples, so cells lit mainly by a very small emitter stay darker than they should be.
+- Commits: this commit.
+- Docs: <a href="../../documentation/SharcRadianceCache/">SharcRadianceCache.md</a></p>
+<h3 id="fix-emissive-surfaces-seen-in-or-through-glass-keep-all-of-their-light">Fix: emissive surfaces seen in or through glass keep all of their light<a class="headerlink" href="#fix-emissive-surfaces-seen-in-or-through-glass-keep-all-of-their-light" title="Permanent link">&para;</a></h3>
+<p>Light that a bounce ray finds on an emissive surface is shared with the NEE cache, which samples the same surface directly, so each side adds only its part. The bounce's part was also reduced where the NEE cache takes no sample: on the second surface of a glass or mirror pixel, behind glass or a cutout that the camera looks through, in reflections on glass that a bounce ray hits, and in the picture of a raytraced render target. Most of the light of small emitters was missing there. It now counts in full. A ray that goes on through glass or a cutout after a bounce is still shared with the sample of the surface it came from, because that sample's shadow ray goes through them too.
+- With <code>rtx.neeCache.enableModeAfterFirstBounce</code> at its default (specular only), light from emissive surfaces behind glass reached diffuse surfaces nearly twice. Part of the excess is gone, so such spots can be darker.
+- NRC training no longer adds the NEE cache sample of a pixel's first surface to a path that starts on its second one.
+- Options: none. Only with <code>rtx.neeCache.enable</code>. Small emitters that only bounce rays find are brighter and noisier.
+- Commits: the commits of branch <code>fix/20261213-pathtracer-foundations</code>.</p>
+<h3 id="fix-bounce-light-on-surfaces-seen-in-or-through-glass-and-water">Fix: bounce light on surfaces seen in or through glass and water<a class="headerlink" href="#fix-bounce-light-on-surfaces-seen-in-or-through-glass-and-water" title="Permanent link">&para;</a></h3>
+<p>A glass or water pixel picks at random between the surface it reflects and the surface behind it, and that surface then picks its diffuse or specular bounce. Both picks used the same random number, so on the reflected surface the diffuse bounce was too dark and the specular one too bright, and the surface behind lost specular bounces. The pick between the two surfaces, and between a raytraced render target's screen and its picture, now has its own random numbers.
+- Options: none. Visible mostly with the first bounce lobe dithering off (<code>rtx.enableFirstBounceLobeProbabilityDithering</code>), which the DLSS Ray Reconstruction preset and sparse rendering do.
+- Commits: this commit.</p>
 <h3 id="hide-texture-repetition-on-ground-rock-and-walls-hex-tiling">Hide texture repetition on ground, rock and walls (hex tiling)<a class="headerlink" href="#hide-texture-repetition-on-ground-rock-and-walls-hex-tiling" title="Permanent link">&para;</a></h3>
 <p>Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
 - Options: added <code>rtx.hexTilingTextures</code> (empty, so nothing changes), <code>rtx.hexTiling.enable</code> (default on: the tag is the opt-in, and this is the switch to compare with), <code>rtx.hexTiling.cellSize</code> (0.5), <code>rtx.hexTiling.blendSharpness</code> (16), <code>rtx.hexTiling.heightInfluence</code> (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), <code>rtx.hexTiling.enableRotation</code> (off), <code>rtx.hexTiling.blendPrimarySurfaces</code> (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
