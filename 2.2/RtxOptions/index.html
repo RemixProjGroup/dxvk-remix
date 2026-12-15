@@ -2147,6 +2147,8 @@
       
         
       
+        
+      
     
     
     
@@ -2328,6 +2330,34 @@
     
   
     Subsurface shadow rays
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/FreeCamera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Free camera
   
 
     
@@ -7476,7 +7506,7 @@
 <td style="text-align: center;">False</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Enables free camera.</td>
+<td style="text-align: left;">Turns on the free camera, which flies through the scene on its own.<br>It starts where the game's camera is and does not follow it afterwards.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.camera.freeCameraPitch</td>
@@ -7484,7 +7514,7 @@
 <td style="text-align: center;">0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Free camera's pitch.</td>
+<td style="text-align: left;">How far the free camera is tilted up or down from the game's camera when it starts [radians].<br>Positive values look down with a left-handed projection and up with a right-handed one.<br>It is read when the free camera is turned on.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.camera.freeCameraPosition</td>
@@ -7492,15 +7522,7 @@
 <td style="text-align: center;">0, 0, 0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Free camera's position.</td>
-</tr>
-<tr>
-<td style="text-align: left;">rtx.camera.freeCameraViewRelative</td>
-<td style="text-align: center;">bool</td>
-<td style="text-align: center;">True</td>
-<td style="text-align: center;"></td>
-<td style="text-align: center;"></td>
-<td style="text-align: left;">Free camera transform is relative to the view.</td>
+<td style="text-align: left;">Where the free camera starts, as an offset from the game's camera along the world's axes [game units].<br>It is read when the free camera is turned on.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.camera.freeCameraYaw</td>
@@ -7508,7 +7530,7 @@
 <td style="text-align: center;">0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Free camera's position.</td>
+<td style="text-align: left;">How far the free camera is turned left or right from the game's camera when it starts [radians].<br>Positive values turn right with a left-handed projection and left with a right-handed one.<br>It is read when the free camera is turned on.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.camera.lockFreeCamera</td>
@@ -7516,7 +7538,7 @@
 <td style="text-align: center;">False</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Locks free camera.</td>
+<td style="text-align: left;">Locks the free camera in place, so that keys and the mouse do not move it.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.camera.useFreeCameraForComponents</td>
@@ -10159,12 +10181,156 @@
 <td style="text-align: left;">Caps the frame rate at this many frames per second. 0 turns the cap off.<br>The cap holds the game before it starts its next frame, which keeps input latency low. With Reflex enabled the Reflex limiter does the waiting. Games running through the 32-bit bridge wait in the game process instead. Frame generation adds generated frames on top of the cap.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.freeCam.blendBackSeconds</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How long the view takes to glide back to the game's camera when the free camera is turned off, in seconds.<br>Range 0 to 3. 0 cuts back at once.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.followGameCamera</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Moves the free camera along when the game's camera moves, so it stays with a walking character.<br>It keeps its own view direction.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.glideSeconds</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">1.5</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How long the free camera takes to glide to a saved position, in seconds. Range 0 to 60.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.guideCenter</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Marks the center of the picture while the free camera is on. Screenshots do not show it.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.guideFrameShape</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Darkens what is outside of a picture of another shape while the free camera is on. Screenshots do not show it.<br>0: Off, 1: 16:9, 2: 1.85:1, 3: 2.39:1, 4: 4:3, 5: 1:1, 6: 9:16.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.guideSafeArea</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Draws frames around 90 and 80 percent of the picture while the free camera is on, for actions and titles that every screen should show. Screenshots do not show them.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.guideThirds</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Draws lines at the thirds of the picture while the free camera is on. Screenshots do not show them.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.hideViewModel</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Hides the first-person weapon and hands while the free camera is on.<br>It needs Remix's view model support (rtx.viewModel.enable) to know them.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.holdGameInput</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Holds back the game's keyboard and mouse input while they move the free camera.<br>It works in games that run through the bridge. Games that load Remix in their own process also need rtx.holdGameInputInNativeHosts.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keepHorizonLevel</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Keeps the horizon level while the free camera turns, and stops it before it looks straight up or down.<br>Off, the camera turns around its own axes without limits, so it can loop over and fly upside down.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.mouseSensitivity</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.1</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How far the free camera turns when the mouse moves, in degrees per mouse step, which is about one pixel.<br>It does not depend on the frame rate. The camera turns slower while it is zoomed in.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.moveForwardLevel</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Moves the free camera forward and back at the same height, wherever it looks.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.movementSmoothing</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.08</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How softly the free camera starts and stops moving, in seconds. 0 moves and stops at once.<br>Higher values suit slow, filmic moves.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.secondsBetweenKeys</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How long the camera takes from the last key of a path to a new one, in seconds. Range 0.1 to 60.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.showPathInWorld</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Draws the camera path over the picture while the camera window is open and the path does not play.<br>Screenshots do not show it.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.turnSmoothing</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">How softly the free camera follows the mouse and the look keys, in seconds. 0 turns at once.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.useGamepad</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Moves the free camera with a gamepad, too. The game also gets the gamepad's input, which Remix cannot hold back.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.worldUp</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Which way is up for the free camera. Change it when turning left and right tilts the horizon.<br>0: From the game settings (rtx.zUp), 1: Y, 2: Z.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.freeCameraInvertY</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Invert free camera pitch direction.</td>
+<td style="text-align: left;">Swaps looking up and down with the free camera, for both the mouse and the keys.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCameraSpeed</td>
@@ -10180,7 +10346,7 @@
 <td style="text-align: center;">1</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Free camera turning speed (applies to keyboard, not mouse) [radians/s].</td>
+<td style="text-align: left;">How fast the free camera turns while a look key is held. 1 is half a turn per second.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.fsr.forceNonMl</td>
@@ -10524,7 +10690,7 @@
 <td style="text-align: center;">False</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Holds the game's mouse and keyboard input while the Remix menu is open, in games that load Remix in their own process (64-bit games and Remix API hosts). The game sees a still cursor and no pressed keys, and its window gets no key presses, mouse moves, clicks or raw input. Key and button releases still reach it, so no key stays stuck. Games that read input through DirectInput or buffered raw input are not held. On, the game also gets its own keyboard messages while the menu is closed, which the menu's raw input otherwise suppresses. Needs rtx.blockInputToGameInUI. Has no effect with the bridge. Read when the game starts.</td>
+<td style="text-align: left;">Holds the game's mouse and keyboard input while the Remix menu is open or the free camera is being moved, in games that load Remix in their own process (64-bit games and Remix API hosts). The game sees a still cursor and no pressed keys, and its window gets no key presses, mouse moves, clicks or raw input. Key and button releases still reach it, so no key stays stuck. Games that read input through DirectInput or buffered raw input are not held. On, the game also gets its own keyboard messages the rest of the time, which the menu's raw input otherwise suppresses. Needs rtx.blockInputToGameInUI for the menu and rtx.freeCam.holdGameInput for the free camera. Has no effect with the bridge. Read when the game starts.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.hostCalibration.emissiveBlendDisplayLevel</td>
@@ -18206,12 +18372,52 @@
 <td style="text-align: left;">The full path of the one file to attach to a bug report, such as a zip of the previous session's logs. The game integration sets it through the Remix API's SetConfigVariable. When set, the problem section of the user menu asks the player to send this file and gets a button that shows it in Explorer.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.freeCam.folder</td>
+<td style="text-align: center;">string</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">The folder for the free camera's saved positions and paths. A relative path is relative to the game's executable. Empty = a CameraPaths folder next to the game's executable.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyAddPathKey</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">N</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Adds the free camera's view as a key to the camera path.<br>Example override: 'rtx.freeCam.keyAddPathKey = F8'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyHideInterface</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">H</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Hides everything that Remix draws over the picture while the free camera is on, and brings it back.<br>Example override: 'rtx.freeCam.keyHideInterface = F8'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyJumpToGameCamera</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">HOME</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Moves the free camera to where the game's camera is now.<br>Example override: 'rtx.freeCam.keyJumpToGameCamera = P'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyLevelHorizon</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">R</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Levels the free camera's horizon again.<br>Example override: 'rtx.freeCam.keyLevelHorizon = P'</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveBack</td>
 <td style="text-align: center;">virtual keys</td>
 <td style="text-align: center;">S</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move back in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveBack = P'</td>
+<td style="text-align: left;">Moves the free camera back.<br>Example override: 'rtx.freeCam.keyMoveBack = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveDown</td>
@@ -18219,7 +18425,7 @@
 <td style="text-align: center;">Q</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move down in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveDown = P'</td>
+<td style="text-align: left;">Moves the free camera down.<br>Example override: 'rtx.freeCam.keyMoveDown = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveFaster</td>
@@ -18227,7 +18433,7 @@
 <td style="text-align: center;">LSHIFT</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move faster in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveForward = RSHIFT'</td>
+<td style="text-align: left;">Moves the free camera four times as fast while held.<br>Example override: 'rtx.freeCam.keyMoveFaster = RSHIFT'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveForward</td>
@@ -18235,7 +18441,7 @@
 <td style="text-align: center;">W</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move forward in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveForward = P'</td>
+<td style="text-align: left;">Moves the free camera forward.<br>Example override: 'rtx.freeCam.keyMoveForward = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveLeft</td>
@@ -18243,7 +18449,7 @@
 <td style="text-align: center;">A</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move left in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveLeft = P'</td>
+<td style="text-align: left;">Moves the free camera left.<br>Example override: 'rtx.freeCam.keyMoveLeft = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveRight</td>
@@ -18251,7 +18457,15 @@
 <td style="text-align: center;">D</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move right in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveRight = P'</td>
+<td style="text-align: left;">Moves the free camera right.<br>Example override: 'rtx.freeCam.keyMoveRight = P'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyMoveSlower</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">C</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Moves the free camera at a quarter of the speed while held.<br>Example override: 'rtx.freeCam.keyMoveSlower = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyMoveUp</td>
@@ -18259,7 +18473,7 @@
 <td style="text-align: center;">E</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Move up in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyMoveUp = P'</td>
+<td style="text-align: left;">Moves the free camera up.<br>Example override: 'rtx.freeCam.keyMoveUp = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyPitchDown</td>
@@ -18267,7 +18481,7 @@
 <td style="text-align: center;">I</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Pitch down in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyPitchDown = P'</td>
+<td style="text-align: left;">Tilts the free camera so that it looks up, as pulling a flight stick down does.<br>Example override: 'rtx.freeCam.keyPitchDown = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyPitchUp</td>
@@ -18275,7 +18489,55 @@
 <td style="text-align: center;">K</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Pitch up in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyPitchUp = P'</td>
+<td style="text-align: left;">Tilts the free camera so that it looks down, as pushing a flight stick up does.<br>Example override: 'rtx.freeCam.keyPitchUp = P'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyPlayPath</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">P</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Plays the camera path from the marker in the timeline, and stops it.<br>Example override: 'rtx.freeCam.keyPlayPath = F8'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyRecordPath</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">M</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Starts and stops recording the free camera's movement as a camera path.<br>Example override: 'rtx.freeCam.keyRecordPath = F8'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyRollLeft</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">U</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Leans the free camera to the left.<br>Example override: 'rtx.freeCam.keyRollLeft = P'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyRollRight</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">O</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Leans the free camera to the right.<br>Example override: 'rtx.freeCam.keyRollRight = P'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keySwitchControls</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">MBUTTON</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Hands the keyboard and mouse to the game while the free camera stays where it is, and back to the free camera.<br>Example override: 'rtx.freeCam.keySwitchControls = P'</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.freeCam.keyToggleWindow</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;">CTRL,ALT,C</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Opens and closes the camera window, which holds all controls of the free camera.<br>Example override: 'rtx.freeCam.keyToggleWindow = CTRL, F9'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyYawLeft</td>
@@ -18283,7 +18545,7 @@
 <td style="text-align: center;">J</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Yaw left in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyYawLeft = P'</td>
+<td style="text-align: left;">Turns the free camera left.<br>Example override: 'rtx.freeCam.keyYawLeft = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.freeCam.keyYawRight</td>
@@ -18291,7 +18553,7 @@
 <td style="text-align: center;">L</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Yaw right in free camera mode.<br>Example override: 'rtx.rtx.freeCam.keyYawRight = P'</td>
+<td style="text-align: left;">Turns the free camera right.<br>Example override: 'rtx.freeCam.keyYawRight = P'</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.geometryAssetHashRuleString</td>
@@ -18580,6 +18842,14 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Hotkey to open the Remix menu.<br>example override: 'rtx.remixMenuKeyBinds = CTRL, SHIFT, Z'.<br>Full list of key names available in `src/util/util_keybind.h`.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.screenshot.copyHotkey</td>
+<td style="text-align: center;">virtual keys</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Copies a screenshot to the clipboard, as the Copy Screenshot to Clipboard button does. No file is saved. The image is the same as that of rtx.screenshot.hotkey, and an SDR image with HDR output too.<br>Empty = no key. Example override: 'rtx.screenshot.copyHotkey = CTRL, F12'.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.screenshot.folder</td>
