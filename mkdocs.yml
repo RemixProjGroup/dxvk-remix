@@ -175,6 +175,7 @@ nav:
           - modders/post-processing.md
           - RemixFX shader guide: documentation/RemixFx-Shader-Guide.md
       - Weather presets: modders/weather-presets.md
+      - Zones: documentation/RemixZones.md
   - Features:
       - features/index.md
       - Path tracing performance mode: documentation/PtPerformance.md
@@ -206,6 +207,7 @@ nav:
       - Precision in large worlds: docs/LargeWorldPrecision.md
       - Sky API: docs/RemixSkyAPI.md
       - Grade API: documentation/RemixGradeAPI.md
+      - World API: documentation/RemixWorldAPI.md
       - API changelog: documentation/RemixApiChangelog.md
       - SDK setup: documentation/RemixSDK.md
   - Developers:
