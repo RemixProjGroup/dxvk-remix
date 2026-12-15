@@ -189,9 +189,12 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR_DIRECT_ONLY (1 << 10)
 #define SURFACE_MATERIAL_BSDF_ENTRY_DIELECTRIC_SPECULAR_WORD 26
 // Word 30 holds the opaque material's specular occlusion constant (low byte) and its strength (high byte), 8 bits each
-// (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable). Word 29 is reserved for its texture.
+// (remixapi_MaterialInfoSpecularOcclusionEXT, rtx.specularOcclusion.enable). Word 29 holds its optional texture index
+// (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE), whose red channel multiplies the constant per pixel.
 #define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION (1 << 11)
+#define SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_TEXTURE_WORD 29
 #define SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD 30
+#define SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE (1 << 13)
 // The opaque material is shaded by the energy-conserving BSDF with its OpenPBR inputs: the low byte of word 31 is its
 // base diffuse roughness (unorm8), and its specular inputs arrive as the dielectric F0 (..._FLAG_DIELECTRIC_SPECULAR).
 // Written only while rtx.opaqueMaterial.energyConservingBsdf.mode lets that BSDF shade the material.

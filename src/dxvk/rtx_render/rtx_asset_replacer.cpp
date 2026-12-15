@@ -361,6 +361,7 @@ uint32_t AssetReplacer::applyTextureRefreshes() {
       refresh(m.getSubsurfaceRadiusTexture());
       refresh(m.getSecondaryTexture());
       refresh(m.getCoatWeightTexture());
+      refresh(m.getSpecularOcclusionTexture());
       refresh(m.getLayers().detailNormalTexture);
       refresh(m.getLayers().layerMaskTexture);
       break;

@@ -199,6 +199,13 @@ export material AperturePBR_Opacity(
     anno::in_group("OpenPBR (Remix Plus)"),
     anno::unused()
   ]],
+  uniform texture_2d specular_occlusion_texture = texture_2d("", tex::gamma_linear)
+  [[
+    anno::display_name("Specular Occlusion Map"),
+    anno::description("Linear grayscale micro-occlusion map (red channel, 1 = open, 0 = occluded) that multiplies specular_occlusion_constant per pixel when rtx.specularOcclusion.enable is on."),
+    anno::in_group("Specular Occlusion (Remix Plus)"),
+    anno::unused()
+  ]],
   uniform int clear_coat_weight_texture_channel = 0
   [[
     anno::display_name("Clear Coat Weight Map Channel"),

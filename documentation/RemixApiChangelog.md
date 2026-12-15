@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-15: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
+  `occlusionTexture` (`uint64_t` hash of a linear texture created via
+  `remixapi_CreateTexture`, 0 = none), whose red channel multiplies
+  `occlusionConstant` per pixel when `rtx.specularOcclusion.enable` is on.
+  USD materials can set it with `inputs:specular_occlusion_texture`. Revision 1
+  callers (`bodySize == 24`, `revision == 1`) remain accepted. No interface slot
+  added. See `docs/RemixApi.md`, "Specular occlusion (1.11, rev 2 in 1.13)".
 - 2026-12-13: version 1.13.0, hex tiling. New category bit
   `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
   repetition of the instance's tiled textures, like the texture list
