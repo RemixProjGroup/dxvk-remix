@@ -608,6 +608,7 @@ namespace dxvk {
         setting("hazeGlowWindowFroxels", "Lamp Glow Reach", 0.05f, 1.5f, 8.0f, "%.2f froxels");
         ImGui::EndDisabled();
         ImGui::BeginDisabled(intValue("hazeMode") == 0);
+        setting("hazeNearFadeMeters", "Haze Near Clear Zone", 1.0f, 0.0f, 1000.0f, "%.0f m");
         setting("hazeFogOctaves", "Fog Scattering Orders", 1.0f, 1.0f, 4.0f);
         setting("hazeFogOctaveScatter", "Order Strength", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("hazeFogOctaveExtinction", "Order Fog Depth", 0.01f, 0.0f, 1.0f, "%.2f");
@@ -630,6 +631,7 @@ namespace dxvk {
           setting("hazeInteriorAmbient", "Interior Fog Light", 0.01f, 0.0f, 1.0f, "%.2f");
           ImGui::TreePop();
         }
+        RemixGui::Checkbox("Game Fog in Haze###rtx.numos.gameFogInHaze", &RtxNumos::gameFogInHazeObject());
         if (ImGui::TreeNode("Test fog volume")) {
           {
             static const int values[] = { 0, 1, 2 };

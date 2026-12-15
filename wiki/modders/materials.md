@@ -98,8 +98,8 @@ They work with the legacy BSDF and with the energy-conserving BSDF.
 
 `inputs:bsdf_model = 1` opts a material in to the energy-conserving opaque BSDF, which follows OpenPBR Surface: rough
 metals keep their brightness, and the diffuse gets only the light the specular does not reflect. It takes effect while
-`rtx.opaqueMaterial.energyConservingBsdf.mode` is 1 (opt-in materials only) or 2 (all opaque materials); the default,
-0, keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
+`rtx.opaqueMaterial.energyConservingBsdf.mode` is 1 (opt-in materials only) or 2 (all opaque materials, the
+default); 0 keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
 coat's colour, IOR, darkening and per-pixel weight, a fuzz (sheen) layer for cloth and dust, and a thin-film IOR. Every
 input, with types, ranges, defaults and costs: [Using the energy-conserving BSDF](../../documentation/EnergyConservingBsdfGuide.md).
 

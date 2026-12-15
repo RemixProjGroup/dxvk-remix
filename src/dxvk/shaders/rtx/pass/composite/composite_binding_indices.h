@@ -102,6 +102,8 @@
 // The haze's light shaping atlas (FrameOutputs::hazeShapingAtlas) and its mipmapped sampler, for the per-pixel glow.
 #define COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT                     97
 #define COMPOSITE_SKY_HAZE_SHAPING_SAMPLER                         98
+// Haze v3: the sun's visibility of the air past the froxel range (FrameOutputs::hazeFarSun), per froxel column.
+#define COMPOSITE_SKY_HAZE_FAR_SUN_INPUT                           99
 
 // Inputs/Outputs
 

@@ -242,6 +242,11 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, hairCardTextures, {},
                   "Textures on draw calls that should be treated as alpha-tested hair cards.\n"
                   "Tagged materials preserve fine texture detail, render as cutouts instead of alpha blends, and disable backface culling.");
+    RTX_OPTION("rtx", fast_unordered_set, hexTilingTextures, {},
+                  "Textures whose visible repetition should be hidden, such as ground, rock, plaster, dirt and grass.\n"
+                  "Tagged surfaces show the texture as irregular patches, each taken from another place in it, that fade into each other. The controls are in the rtx.hexTiling options.\n"
+                  "Do not tag textures with a regular pattern, such as bricks, planks, tiles or text: their lines break at the patch borders. It also does not suit textures that hold several unrelated images.\n"
+                  "It works on solid surfaces. Cutouts, blended surfaces, decals, water, UI, sky, hair, eyes, baked terrain and animated textures stay as they are.");
     RTX_OPTION("rtx", float, hairCardMipBias, -32.0f,
                "The mip level bias applied to textures on materials tagged as hair cards. Large negative values preserve thin strand detail at a distance.");
     RTX_OPTION("rtx", float, hairCardRoughnessScale, 1.0f,
@@ -364,6 +369,9 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx", TaauPreset, taauPreset, TaauPreset::Balanced,  "Adjusts TAA-U scaling factor, trades quality for performance.",
                     args.flags = RtxOptionFlags::UserSetting);
     static void graphicsPresetOnChange(DxvkDevice* device);
+    static void recordFallback(RtxOptionImpl& option, int value);
+    // Removes the recorded fallbacks that the Quality layer still holds, and forgets all recorded fallbacks.
+    static void dropFallbacksFromQualityLayer();
     RTX_OPTION_ARGS("rtx", GraphicsPreset, graphicsPreset, GraphicsPreset::Auto, "Overall rendering preset, higher presets result in higher image quality, lower presets result in better performance. 0: Ultra, 1: High, 2: Medium, 3: Low, 4: Custom, 5: Auto (chosen from the GPU at startup: Low on NVIDIA GPUs older than Ampere, on other vendors' GPUs and on Ampere GPUs with 8 GB of video memory or less, Medium on the others), 6: Very Low (Low's values). Medium, Low and Very Low switch performance mode (rtx.ptPerformance.enable) on, and Ultra and High switch it off.",
                     args.environment = "DXVK_GRAPHICS_PRESET_TYPE",
                     args.onChangeCallback = &graphicsPresetOnChange,
@@ -722,10 +730,12 @@ namespace dxvk {
                    "by a sparse update pass that traces one path per screen tile. The indirect pass ends a path in a "
                    "cell once that cell has converged.\n"
                    "Where the device lacks the features of the selected cache (SHARC: 64-bit buffer atomics, 16-bit "
-                   "storage and ray queries. NRC: an NVIDIA GPU), ReSTIR GI is used instead.",
+                   "storage and ray queries. NRC: an NVIDIA GPU), or the cache cannot start, ReSTIR GI is used instead.\n"
+                   "NRC switches to SHARC first where the device supports SHARC.",
                    args.environment = "RTX_INTEGRATE_INDIRECT_MODE",
                    args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset.",
+    RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset."
+                    " When DLSS (or Ray Reconstruction) is not supported or fails to start, FSR is used instead, then XeSS, then TAA-U, whichever works; the replacement is not saved to the user settings.",
                     args.environment = "DXVK_UPSCALER_TYPE",
                     args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx", FrameGenerationType, frameGenerationType, FrameGenerationType::None,
@@ -1972,6 +1982,10 @@ namespace dxvk {
                  "The radius of the sphere used for eye normals on the cornea, in world units. Larger values make the "
                  "cornea look more spherical.");
       RTX_OPTION("rtx.eye", float, eyeWhitesAlbedoScale, 0.5F, "Brightness multiplier for the eye whites.");
+      RTX_OPTION_ARGS("rtx.eye", float, baseReflectivity, 0.04F,
+                      "Reflectivity of the eye surface at normal incidence (F0). "
+                      "0.04 is the value of other non-metal materials; larger values make the eye's reflections brighter.",
+                      args.minValue = 0.F, args.maxValue = 1.F);
       RTX_OPTION("rtx.eye", float, irisRadius, 0.165F,
                  "Size of an iris in the iris texture. "
                  "If the iris texture is sampled outside of this radius, it's assumed that that area is a transition to the eye whites, "
@@ -2092,6 +2106,23 @@ namespace dxvk {
     // Replaces DLSS when it is selected but unsupported, with FSR, then XeSS, then TAA-U, whichever the device supports first.
     // When FSR was picked here and then cannot start, replaces it with XeSS, then TAA-U. An FSR the user picked stays.
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
+
+    // Replaces DLSS (or DLSS-RR) after it failed at runtime, with FSR, then XeSS, then TAA-U, as for an unsupported DLSS.
+    // failedName names the upscaler in the log line.
+    static void replaceFailedDlss(DxvkDevice* device, const char* failedName);
+
+    // The layer that runtime fallbacks write to: the Quality layer, which no menu saves. It outranks the user's
+    // settings, and an edit in the user menu clears it there, so the user can select the failed feature again.
+    static const RtxOptionLayer* fallbackLayer();
+
+    // Writes a fallback value into fallbackLayer() and records it, so that a switch to the Custom graphics preset
+    // drops it instead of moving it into the user settings with the other Quality layer values.
+    // Only for bool, int and enum options.
+    template<typename T>
+    static void setFallback(RtxOption<T>& option, const T& value) {
+      option.setDeferred(value, fallbackLayer());
+      recordFallback(option, static_cast<int>(value));
+    }
 
     static void Create() {
       if (s_instance == nullptr) {

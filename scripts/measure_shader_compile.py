@@ -533,7 +533,7 @@ def main():
     parser.add_argument('--all', action='store_true',
                         help='Also measure the new build\'s pipelines whose .spv is identical to the base\'s. By default '
                              'they take the base\'s time.')
-    parser.add_argument('--icd', help='Vulkan driver manifest (ICD json) to use, e.g. Mesa lavapipe\'s lvp_icd.x86_64.json.')
+    parser.add_argument('--icd', help='Vulkan driver manifest (ICD json) to use, e.g. Mesa lavapipe\'s lvp_icd.json.')
     parser.add_argument('--timeout', type=int, default=1800, help='Seconds before one compile counts as failed (default 1800).')
     parser.add_argument('--payload', type=int, default=256,
                         help='Ray payload size in bytes declared for ray tracing pipeline libraries (default 256).')

@@ -196,10 +196,10 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `113461bae0d` | 12-07 | Two-sum comment | take | With `4046a839b60`. |
 | `4046a839b60` | 12-02 | Motion vectors in translated world space | take | False motion near the eye far from the world origin. Check against our `rtx.worldOrigin` rebase. Group of 6 commits, 1-2 days. |
 | `6a14cd21bb1` | 12-08 | Per-emitter subframe particle spawning | maybe | Particle quality; decide with the particle work. |
-| `715255f3170` | 12-08 | Two use-after-free VRAM bugs | take | Crash fixes in accel and scene managers. Small. |
 | `7ee7768344d` | 12-08 | Raw-file entries in asset packages skipped | taken → `6ab73772b48` | Avoids an assert on USD layers in packages. Small. |
+| `715255f3170` | 12-08 | Two use-after-free VRAM bugs | taken → `521bb5de9ac` | Crash fixes in accel and scene managers. Small. Our dynamic BLAS retirement also covers the retained scene's geometry (`RetainedScene::freeUnusedGeometry`), which upstream does not have. The pooled-BLAS tracking on frames without instances is ported with the empty-frame clear on `port/20261210-bucket-cache-v2`. |
 | `723d90d6c4c` | 12-08 | AGENTS.md personal-information rule | skip | Upstream's agent docs. |
-| `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | take | Avoids whole merged-BLAS rebuilds. Measure on a scene with animated geometry. Half a day. |
+| `d5e548ac0e0` | 12-07 | Changing geometry kept out of merged BLASes | taken → `ae5204d7682` | As a window on our volatility split, `rtx.accel.volatileGeometryFrames` (default off), not a new bucket key; our young clusters cover upstream's new-geometry window. Not measured yet. |
 | `3cecc1c672c` | 12-07 | Docs for targeting invisible meshes | take | Docs and .ogn text for four components we have. Trivial. |
 | `702890be460` | 12-07 | Nsight Graphics capture fixes, debug shader compilation | take | Dev tooling. Meson and `compile_shaders.py` conflicts likely. Half a day. |
 | `07bdf667b7d` | 12-07 | Crash reports on next launch without Crashpad | maybe | With `b78718f9c26`. |
@@ -207,18 +207,18 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `44def211995` | 12-04 | Retained Lights API | skip | Upstream 0.x API; our persistent lights cover it. Design input. |
 | `ca63f889d4f` | 12-04 | Exclude depth-enabled quads from sky rasterization | maybe | Port when a D3D9 game shows the bug. |
 | `0a997bfa317` | 12-04 | Point instancers culled in one dispatch | maybe | With `cc6360063b9` and `d3327ae0c`; only for mods with large point instancers. |
-| `34d14756ebb` | 12-01 | Point instancer motion vectors, two missing barriers | take | Race and stale motion vectors. Check it applies without `cc6360063b9`. Small. |
+| `34d14756ebb` | 12-01 | Point instancer motion vectors, two missing barriers | taken → `d3c70ede61c` | Applies without `cc6360063b9`. Taken: our full-skip fast path reuses the batches, so their previous transform is refreshed at dispatch; surface buffer access bits. The TLAS barrier already had accel writes here. |
 | `cc6360063b9` | 12-04 | Point instancer transforms stay on the GPU | maybe | See `0a997bfa317`. |
 | `0659b252c99` | 12-04 | LF through .gitattributes | skip | We keep each file's line endings. |
 | `cd89701e25a` | 12-04 | Render-target camera ray cone through screens | maybe | Needs the render-target camera (`5331681a2`/`8b31054d4`, skipped). |
 | `acf9e488ae3` | 12-04 | Internal AGENTS.md for MRs | skip | Upstream process. |
 | `16fa6a0e2fe` | 12-04 | Shader prewarm in image tests | skip | CI. |
-| `3526ce7e4cd` | 12-03 | Bucket cache not cleared on every removal | take | CPU cost on instance removal. Small. |
+| `3526ce7e4cd` | 12-03 | Bucket cache not cleared on every removal | taken → `4a22b74411b` | Removal already invalidated only its bucket here. Taken: hidden members dirty their bucket, and frames without instances run the full `AccelManager::clear()` after tracking the pooled BLASes (`trackBlases`, the empty-frame part of `715255f3170`), which also drops the TLASes so ray tracing skips those frames. |
 | `cd297ca79e7` | 12-03 | SHaRC/NRC query at thin-opaque primary hits | maybe | Foliage shimmer; 44 files, option off by default. Compare with our SHaRC changes first. |
 | `0fd0dec77ef` | 12-03 | G-buffer compile hitches missed by prewarming | take | Hitches. Our shader variants differ, so about 1 day. |
 | `03a40407efc` | 12-03 | Own compacted BLAS for large static meshes | maybe | VRAM; compare with our BLAS pooling and measure. |
 | `2b67b9fed38` | 12-03 | Texture streaming heuristics by pixel count | maybe | 19 files; compare with our streaming and VRAM pressure levels. |
-| `ed6755759df` | 12-02 | Instance, surface, TLAS buffers freed on clear | take | VRAM after level changes. Small. |
+| `ed6755759df` | 12-02 | Instance, surface, TLAS buffers freed on clear | taken → `daeb7334fbd` | VRAM after level changes. Small. |
 | `9a4ee406b58` | 12-02 | Sparse rendering: feedback | maybe | Part of the blue-noise activity change (`65c7ce3ed14`). |
 | `b7982913c3c` | 12-02 | WHITE_NOISE_OVERRIDE removed | maybe | Part of `65c7ce3ed14`. |
 | `e286d5a0374` | 12-02 | Sparse rendering comments | maybe | Part of `65c7ce3ed14`. |
@@ -237,26 +237,26 @@ Review only; nothing is ported yet. Six commits appear twice or three times on d
 | `483d1d65a78` | 12-01 | Single-bone skinning baked into static instances | maybe | Perf for replacement assets; 16 files. Measure on a mod that uses it. |
 | `bbb852a462a` | 12-01 | (duplicate of `ebd9968b05b`) | maybe | Same change on another merge path. |
 | `45913fcab19` | 12-01 | (duplicate of `65c7ce3ed14`) | maybe | Same change on another merge path. |
-| `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | take | RTXCR shading fix, one file. Small. |
-| `763e04c9b33` | 11-30 | Motion vectors for displaced POM surfaces | take | Small, two shaders. |
+| `a85ca176f64` | 12-01 | Subsurface rays commit alpha-tested hits | taken → `6bc41aa2656` | RTXCR shading fix, one file. Taken as is; the comment no longer names upstream's dissolve option, which we do not have. |
 | `0836e6f1749` | 11-30 | TLAS without ALLOW_UPDATE | covered | Already so: our TLAS sets ALLOW_UPDATE only with `rtx.accel.tlasRefit` (default on), which refits the TLAS and needs it. With the option off the flag is not set. Recorded on `port/20261210-host-visible-chunk-size`. |
 | `4d26122a04a` | 11-29 | Less allocated unused VRAM | taken → `a228cdb0e98` | DXVK allocator chunk sizing. Small; measure VRAM. |
-| `2341b1cc0b4` | 11-26 | Eye reflectivity option | take | Replaces a magic number with the same default. Small. |
+| `763e04c9b33` | 11-30 | Motion vectors for displaced POM surfaces | covered (SCCR mode only) | Covered only in SCCR mode (`rtx.displacement.mode` = SCCR, the default): our SCCR depth offset (`rtx.displacement.enableDepthOffset`, default on) already writes depth and motion vectors at the relief point, and its distance divides by the parallax frame's own height rate, which is upstream's `pomHeightRate` fix. RaymarchPOM and QuadtreePOM, which upstream's fix targets, still write depth and motion at the mesh here. Upstream's change repairs its `pomRayDistance` from `878b12bc5` (not ported); the raymarch return-value change is dead code here, since only SCCR reads the hit depth. Unlike upstream, which keeps linear view Z at the mesh hit (its passes invert it to get the virtual hit distance), we also move linear view Z to the relief point; a later port of upstream's PSR or reconstruction code must not assume mesh-depth view Z. Recorded on `port/20261210-pom-motion-vectors`. |
+| `2341b1cc0b4` | 11-26 | Eye reflectivity option | taken → `c7eed7702db` | Same default (0.04), so no visible change. Taken; our material specular level still scales it. |
 | `ff593712569` | 11-26 | Skinned mesh templates in host memory | maybe | VRAM for replacement skinned meshes; measure. |
-| `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | take | Self-intersection far from the origin. Our resolver differs; 1 day. |
+| `f4efb1f258f` | 11-24 | Continuation ray precision from surface hits | taken → `e11285ccbd9` | Self-intersection far from the origin. Taken, adapted: also in the raster-first-hit loop; off in the TraceRay G-buffer passes while the software OMM resolve skip is on; flag in free payload bits. |
 | `953eaf13608` | 11-23 | Dissolve cutout for alpha-blended surfaces | maybe | With `a7ae74674`. |
-| `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | take | D3D9 light conversion, draw call cache, OMM, materials. Overlaps our draw path; 1 day. |
+| `da24666752a` | 11-23 | Per-frame CPU lookup optimizations | taken → `316a30166ac` | Draw call cache index and bucket walk; the light conversion cache went into our `GameLights`. Legacy material defaults and OMM request statistics already had our own caches (value-compared defaults, `rtx.ommIncrementalBookkeeping`). |
 | `6e161d22b2a` | 11-23 | Particle picking: push constant bank, clear buffer | maybe | With particle picking (`a0be2f7c3`). |
 | `34e5d79c7b8` | 11-23 | Particle id buffer initial population | maybe | With `a0be2f7c3`. |
 | `1b1c24bf787` | 11-20 | GPU and CPU crashes under VRAM pressure and invalid input | taken in parts → `4eedfcd18e0` (OMM, geometry), `2b419dd6a03` (queue, present), `8ea58a3ab23` (upscalers), `bc64fc649bf` (RTX IO), `131ec3d329b` (D3D9, API input), `1b18e6edc4b` (bridge) | Upstream BLAS pinning and unchanged-path dynamic BLAS tracking not taken: covered by `rtx.ommHoldBoundMicromaps`, `rtx.mergedBlasNoRefitOfOmmBlas` and `rtx.trackDynamicBlasOnChange`. |
-| `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | take | First-person hands. Small. |
+| `fbde127dd16` | 11-20 | Diffusion profile SSS on view-model geometry | taken → `01b582b5850` | First-person hands. Taken; the view-model surface flag uses texture-flags bit 22 like upstream, so bits 19-21 stay free for upstream's `alphaBlendDissolve` field (`953eaf13608`) if it is ported later. |
 | `01327cae7df` | 11-20 | Particle picking IDs snapshotted with geometry | maybe | With `a0be2f7c3`. |
-| `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | take | CPU cost. Small to half a day. |
+| `a3d5ced12ba` | 11-19 | Texture streaming budget lookups and readback | partly taken → `f7b60638b83` | Settled-texture skip, cached mip limits, host-cached readback and upload sizing are taken. The mip history change under memory pressure is not: it let textures off screen keep memory that visible ones needed. Our relocation of draining textures still visits settled textures. |
 | `3476e758c7a` | 11-13 | Particle birth masks | maybe | API struct needs an id in our range; 33 files. |
 | `f7ab4643922` | 11-19 | Lock-free RtxOption reads on the draw path | maybe | Our option system differs. Profile our per-draw option reads first. |
 | `eefaa978332` | 11-19 | GPU-instanced draw position with merged BLAS | have equivalent | `268fb5b240e` (2026-10-28) already writes the transform address into the merged bucket's copies of the geometry (`BlasBucket::tryAddInstance`), never into the shared `BlasEntry::buildGeometries`, and the per-geometry BLAS build clears a stale address. |
 | `1554d27b993` | 11-18 | MathLib compile fix | skip | Ours compiles. |
-| `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | take | Bridge games' CPU cost. Half a day to 1 day. |
+| `f99c7ddf3d6` | 11-18 | Bridge and thread pool critical sections, 64 command buffers | taken → `94e2952b5b6` | LightMutex on our global client bridge mutex and the IPC writer channel; thread pool polls and padding; 64 command buffers. The d3d9_device.cpp setter half was already covered by our `SetterLock`. |
 
 Takes, grouped for porting, with an effort guess:
 - Translated world space motion vectors and NRD matrices: `4046a839b60`, `113461bae0d`, `78c26b74505`, `ab919f7e5c2`, `8533ecde818`, `5d6e1408687`. 1-2 days.

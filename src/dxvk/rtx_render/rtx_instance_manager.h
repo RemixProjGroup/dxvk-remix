@@ -497,6 +497,9 @@ public:
   // Creates view model instances and their virtual counterparts
   void createViewModelInstances(Rc<DxvkContext> ctx, const CameraManager& cameraManager, const RayPortalManager& rayPortalManager);
 
+  // Mean linear scale of this frame's view-model perspective correction (1 without one).
+  float getViewModelDistanceScale() const { return m_viewModelDistanceScale; }
+
   void createPlayerModelVirtualInstances(Rc<DxvkContext> ctx, const CameraManager& cameraManager, const RayPortalManager& rayPortalManager);
 
   void findPortalForVirtualInstances(const CameraManager& cameraManager, const RayPortalManager& rayPortalManager);
@@ -521,6 +524,8 @@ private:
   std::function<void(RtInstance*)> m_instanceFreedHook;
   std::vector<RtInstance*> m_viewModelCandidates;
   uint32_t m_viewModelCandidatesFrameId = kInvalidFrameIndex;
+  // Mean linear scale of this frame's view-model perspective correction (1 without one).
+  float m_viewModelDistanceScale = 1.0f;
   std::vector<RtInstance*> m_playerModelInstances;
   uint32_t m_playerModelInstancesFrameId = kInvalidFrameIndex;
   std::vector<IntersectionBillboard> m_billboards;

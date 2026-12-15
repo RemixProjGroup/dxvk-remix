@@ -33,6 +33,9 @@ namespace dxvk {
     capture.baseColor = analyzeBaseColor(m_header.info(), m_code.iter());
     capture.litBaseColor = analyzeBaseColor(m_header.info(), m_code.iter(), true);
     capture.math = analyzeShaderMath(m_header.info(), m_code.iter());
+    if (m_header.info().type() == DxsoProgramType::VertexShader) {
+      capture.outputConstants = analyzeOutputConstants(m_header.info(), m_code.iter());
+    }
     return capture;
   }
 

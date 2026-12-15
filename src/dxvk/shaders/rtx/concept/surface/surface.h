@@ -479,6 +479,21 @@ struct Surface
     set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 15) : packedFlagUnset(data13.z, 1 << 15); }
   }
 
+  // Set on view-model instances, which the view-model perspective correction shrinks around the camera
+  // (see cb.viewModelDistanceScale).
+  property bool isViewModel
+  {
+    get { return packedFlagGet(data13.z, 1 << 22); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1 << 22) : packedFlagUnset(data13.z, 1 << 22); }
+  }
+
+  // Set on surfaces whose textures are read through random hexagonal cells (rtx.hexTiling, documentation/HexTiling.md).
+  property bool isHexTiled
+  {
+    get { return packedFlagGet(data13.z, 1u << 31); }
+    set { data13.z = newValue ? packedFlagSet(data13.z, 1u << 31) : packedFlagUnset(data13.z, 1u << 31); }
+  }
+
   property uint tFactor
   {
     get { return data13.y; }
@@ -581,6 +596,14 @@ struct SurfaceInteraction : MinimalSurfaceInteraction
   // A flat-skipped pixel's parallax normal (rtx.displacement.shell.flatSkipShellFrame): the entry prism's interpolated
   // shell direction at the hit, unit world, on the side of the parallax frame's normal. 0 otherwise.
   vec3 pomFlatShellNormal = 0.f;
+#ifdef RAY_TRACING_PRIMARY_RAY
+  // Set by surfaceInteractionApplyHexTiling when the material mixes all three cells (rtx.hexTiling.blendPrimarySurfaces):
+  // the texture coordinates before the move, and the grid corner of the picked cell plus one. 0 reads one cell.
+  vec2 hexTilingBaseCoordinates = 0..xx;
+  uint hexTilingCorner = 0;
+  // The weights of the grid's three corners, with the height map's say in them.
+  vec3 hexTilingWeights = 0..xxx;
+#endif
 };
 
 struct GBufferMemoryMinimalSurfaceInteraction

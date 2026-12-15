@@ -75,6 +75,7 @@ namespace fork_hooks {
       applyCategory(RtxOptions::decalTextures(), InstanceCategories::DecalStatic);
       applyCategory(RtxOptions::terrainTextures(), InstanceCategories::Terrain);
       applyCategory(RtxOptions::animatedWaterTextures(), InstanceCategories::AnimatedWater);
+      applyCategory(RtxOptions::hexTilingTextures(), InstanceCategories::HexTiling);
       applyCategory(RtxOptions::ignoreLights(), InstanceCategories::IgnoreLights);
       applyCategory(RtxOptions::antiCullingTextures(), InstanceCategories::IgnoreAntiCulling);
       applyCategory(RtxOptions::motionBlurMaskOutTextures(), InstanceCategories::IgnoreMotionBlur);

@@ -25,6 +25,7 @@
 
 #include "util_atomiccircularqueue.h"
 #include "util_circularbuffer.h"
+#include "util_scopedlock.h"
 #include "util_semaphore.h"
 #include "util_sharedmemory.h"
 
@@ -112,7 +113,7 @@ public:
   std::atomic<bool>* const           pbCmdInProgress;
   const HANDLE                       hCmdDataAvailable;
   const HANDLE                       hCmdSpaceAvailable;
-  mutable std::mutex                 m_mutex;
+  mutable bridge_util::LightMutex    m_mutex;
 
   // Extra storage needed for the data queue synchronization fields. The server writes serverDataPos after every
   // command, so it has a cache line to itself; clientDataExpectedPos and serverResetPosRequired share the next one.

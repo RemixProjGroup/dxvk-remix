@@ -216,6 +216,7 @@ namespace dxvk {
     {"ignorelights", "Ignore Lights (optional)", &RtxOptions::ignoreLightsObject()},
     {"particletextures", "Particle Texture (optional)", &RtxOptions::particleTexturesObject()},
     {"haircardtextures", "Hair Cards Texture (optional)", &RtxOptions::hairCardTexturesObject()},
+    {"hextilingtextures", "Hide Texture Repetition (optional)", &RtxOptions::hexTilingTexturesObject()},
     {"beamtextures", "Beam Texture (optional)", &RtxOptions::beamTexturesObject()},
     {"lightconvertertextures", "Add Light to Textures (optional)", &RtxOptions::lightConverterObject()},
     {"decaltextures", "Decal Texture (optional)", &RtxOptions::decalTexturesObject()},
@@ -974,6 +975,20 @@ namespace dxvk {
             RemixGui::SliderFloat2("Layered Motion Direction", &OpaqueMaterialOptions::layeredWaterNormalMotionObject(), -1.0f, 1.0f, "%.3f", sliderFlags);
             RemixGui::SliderFloat("Layered Motion Scale", &OpaqueMaterialOptions::layeredWaterNormalMotionScaleObject(), -10.0f, 10.0f, "%.3f", sliderFlags);
             RemixGui::SliderFloat("LOD bias", &OpaqueMaterialOptions::layeredWaterNormalLodBiasObject(), 0.0f, 16.0f, "%.3f", sliderFlags);
+          }
+
+          RemixGui::Checkbox("Hide Texture Repetition", &HexTilingOptions::enableObject());
+
+          if (HexTilingOptions::enable()) {
+            ImGui::Indent();
+            ImGui::TextWrapped("Applies to the textures tagged \"Hide Texture Repetition\" in Step 1: Categorize Textures of the Game Setup tab. "
+                               "Good for ground, rock and dirt. Bricks, planks and tiles would look broken.");
+            RemixGui::DragFloat("Patch Size (texture repeats)", &HexTilingOptions::cellSizeObject(), 0.01f, 0.1f, 10.0f, "%.2f", sliderFlags);
+            RemixGui::DragFloat("Patch Border Sharpness", &HexTilingOptions::blendSharpnessObject(), 0.1f, 1.0f, 64.0f, "%.1f", sliderFlags);
+            RemixGui::DragFloat("Height Map Decides Borders", &HexTilingOptions::heightInfluenceObject(), 0.1f, 0.0f, 63.0f, "%.1f", sliderFlags);
+            RemixGui::Checkbox("Turn Patches Randomly", &HexTilingOptions::enableRotationObject());
+            RemixGui::Checkbox("Smooth Patch Borders (less noise)", &HexTilingOptions::blendPrimarySurfacesObject());
+            ImGui::Unindent();
           }
 
           ImGui::Unindent();
@@ -3554,6 +3569,7 @@ namespace dxvk {
         ImGui::BeginDisabled(!RtxOptions::Eye::enable());
         RemixGui::Checkbox("Detect texture-generation draw call as Eye", &RtxOptions::Eye::assumeViewTexgenModeAsEyeObject());
         RemixGui::DragFloat("Eye Whites Albedo Scale", &RtxOptions::Eye::eyeWhitesAlbedoScaleObject(), 0.01F);
+        RemixGui::DragFloat("Base Reflectivity", &RtxOptions::Eye::baseReflectivityObject(), 0.001F, 0.F, 1.F);
         RemixGui::DragFloat("Normals: Eyeball Offset", &RtxOptions::Eye::eyeballSphereOffsetObject(), 0.001F);
         RemixGui::DragFloat("Normals: Cornea Offset", &RtxOptions::Eye::corneaSphereOffsetObject(), 0.001F);
         RemixGui::DragFloat("Iris Radius", &RtxOptions::Eye::irisRadiusObject(), 0.001F);
@@ -5300,6 +5316,7 @@ namespace dxvk {
         RemixGui::DragInt("Own BLAS for Hidden/Shown Geometry, Frames (0 = off)", &RtxOptions::ownBlasForToggledInstancesFramesObject(), 1.f, 0, 100000);
         RemixGui::DragInt("Own BLAS for Chronically Dirty Geometry After N Frames (0 = off)", &RtxOptions::ownBlasForChronicallyDirtyFramesObject(), 1.f, 0, 1000);
         RemixGui::DragInt("Chronically Dirty Geometry: Keep Own BLAS for N Frames", &RtxOptions::ownBlasChronicallyDirtyHoldFramesObject(), 1.f, 1, 100000);
+        RemixGui::DragInt("Keep Recently Changed Geometry Apart for N Frames (0 = off)", &AccelManager::volatileGeometryFramesObject(), 1.f, 0, 100000);
         RemixGui::DragInt("Max Prims per Merged BLAS Bucket (0 = unlimited)", &RtxOptions::maxPrimsPerMergedBucketObject(), 1024.f, 0, 16777216);
         RemixGui::DragFloat("Merged BLAS World Cell Size (0 = auto)", &RtxOptions::mergedBucketCellSizeObject(), 64.f, 0.f, 1000000.f, "%.0f");
         RemixGui::Checkbox("Auto Cell Size from Scene Scale (when size is 0)", &RtxOptions::autoCellSizeObject());
