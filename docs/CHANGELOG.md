@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-19
+
+### Fix: start-up hang when a Vulkan layer or driver asks for DXGI
+On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
+- Options: none.
+- Commits: the commit of branch `fix/20261219-dxgi-reentry`.
+
 ## 2026-12-14
 
 ### Fix: lamp-lit surfaces boil in performance mode
