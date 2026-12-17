@@ -30,7 +30,13 @@
 #include "rtx_fork_hooks.h"
 #include "rtx_imgui.h"
 
+#include "../util/thread.h"
 #include "../util/util_global_time.h"
+#include "../util/util_worker_scaling.h"
+
+#if defined(_MSC_VER)
+#include <ppl.h>
+#endif
 
 #include <rtx_shaders/particle_system_spawn.h>
 #include <rtx_shaders/particle_system_evolve.h>
@@ -202,6 +208,7 @@ namespace dxvk {
       RemixGui::Checkbox("Enable", &enableObject());
       ImGui::BeginDisabled(!enable());
       RemixGui::Checkbox("Enable Spawning", &enableSpawningObject());
+      RemixGui::Checkbox("Parallel Emitter Spawn Prep", &parallelSpawnContextPrepObject());
       RemixGui::DragFloat("Time Scale", &timeScaleObject(), 0.01f, 0.f, 1.f, "%.2f");
       RemixGui::DragFloat("Min Screen Size", &minScreenSizeObject(), 0.05f, 0.f, 16.f, "%.2f px");
       RemixGui::DragFloat("Sky Light Scale", &skyAmbientScaleObject(), 0.01f, 0.f, 4.f, "%.2f");
@@ -876,52 +883,81 @@ namespace dxvk {
     }
 
     const uint32_t currentFrameId = ctx->getDevice()->getCurrentFrameId();
+    const size_t contextCount = m_spawnContexts.size();
+    const auto& instanceTable = ctx->getSceneManager().getInstanceTable();
 
-    // Align the data
-    std::vector<GpuSpawnContext> gpuSpawnContexts(m_spawnContexts.size());
-    for (auto spawnCtxIt = m_spawnContexts.begin(); spawnCtxIt != m_spawnContexts.end(); spawnCtxIt++) {
-      const SpawnContext& spawnCtx = *spawnCtxIt;
-      const uint32_t contextIdx = spawnCtxIt - m_spawnContexts.begin();
-      GpuSpawnContext& gpuCtx = gpuSpawnContexts[contextIdx];
-
-      // The recorded instanceId is a slot index into InstanceManager::m_instances, which garbageCollection()
-      // swap-compacts between spawnParticles and here. An emitter appended late in the frame (a camera-glued
-      // one gets a new RtInstance every frame) is the element that moves, so the stable RtInstance id is used.
+    std::vector<const RtInstance*> targetInstances(contextCount, nullptr);
+    for (size_t i = 0; i < contextCount; ++i) {
+      const SpawnContext& spawnCtx = m_spawnContexts[i];
       const RtInstance* pTargetInstance = fork_hooks::resolveSpawnEmitterInstance(
-        ctx->getSceneManager().getInstanceTable(), spawnCtx.instanceId, spawnCtx.instanceUid);
-
+        instanceTable, spawnCtx.instanceId, spawnCtx.instanceUid);
+      targetInstances[i] = pTargetInstance;
       if (pTargetInstance == nullptr) {
-        // Reached only when the emitter instance was destroyed between draw time and here.
-        memset(&gpuCtx, 0, sizeof(GpuSpawnContext));
-        // zero out the spawn count, so we dont try to create any new particles here
         auto particleSystemIt = m_particleSystems.find(spawnCtx.particleSystemHash);
         if (particleSystemIt != m_particleSystems.end()) {
           particleSystemIt->second->context.spawnParticleCount = 0;
         }
-        continue;
+      } else if (enableDiscontinuityGuard()) {
+        // Ensure per-instance motion history is updated once on the caller thread even when emitters share an instance.
+        resolveSpawnPrevTransform(*pTargetInstance, pTargetInstance->getTransform(), pTargetInstance->getPrevTransform(), currentFrameId);
       }
-
-      const Matrix4 currTransform = pTargetInstance->getTransform();
-      const Matrix4& prevTransform = pTargetInstance->getPrevTransform();
-      gpuCtx.spawnObjectToWorld = currTransform;
-      gpuCtx.spawnPrevObjectToWorld = resolveSpawnPrevTransform(*pTargetInstance, currTransform, prevTransform, currentFrameId);
-
-      gpuCtx.indices32bit = pTargetInstance->getBlas()->modifiedGeometryData.indexBuffer.indexType() == VK_INDEX_TYPE_UINT32 ? 1 : 0;
-      gpuCtx.numTriangles = pTargetInstance->getBlas()->modifiedGeometryData.indexCount / 3;
-      gpuCtx.spawnMeshIndexIdx = pTargetInstance->surface.indexBufferIndex;
-      gpuCtx.spawnMeshPositionsIdx = pTargetInstance->surface.positionBufferIndex;
-      gpuCtx.spawnMeshPrevPositionsIdx = pTargetInstance->surface.previousPositionBufferIndex;
-
-      gpuCtx.spawnMeshColorsIdx = pTargetInstance->surface.color0BufferIndex;
-      gpuCtx.spawnMeshTexcoordsIdx = pTargetInstance->surface.texcoordBufferIndex;
-      gpuCtx.spawnMeshPositionsOffset = pTargetInstance->surface.positionOffset;
-      gpuCtx.spawnMeshPositionsStride = pTargetInstance->surface.positionStride;
-
-      gpuCtx.spawnMeshColorsOffset = pTargetInstance->surface.color0Offset;
-      gpuCtx.spawnMeshColorsStride = pTargetInstance->surface.color0Stride;
-      gpuCtx.spawnMeshTexcoordsOffset = pTargetInstance->surface.texcoordOffset;
-      gpuCtx.spawnMeshTexcoordsStride = pTargetInstance->surface.texcoordStride;
     }
+
+    std::vector<GpuSpawnContext> gpuSpawnContexts(contextCount);
+    const auto populateRange = [&](size_t beginIdx, size_t endIdx) {
+      for (size_t contextIdx = beginIdx; contextIdx < endIdx; ++contextIdx) {
+        GpuSpawnContext& gpuCtx = gpuSpawnContexts[contextIdx];
+        const RtInstance* pTargetInstance = targetInstances[contextIdx];
+        if (pTargetInstance == nullptr) {
+          memset(&gpuCtx, 0, sizeof(GpuSpawnContext));
+          continue;
+        }
+
+        const Matrix4 currTransform = pTargetInstance->getTransform();
+        const Matrix4& prevTransform = pTargetInstance->getPrevTransform();
+        gpuCtx.spawnObjectToWorld = currTransform;
+        if (enableDiscontinuityGuard() && pTargetInstance->getId() != kInvalidInstanceId) {
+          gpuCtx.spawnPrevObjectToWorld = pTargetInstance->getEmitterMotionState().discontinuity ? currTransform : prevTransform;
+        } else {
+          gpuCtx.spawnPrevObjectToWorld = prevTransform;
+        }
+
+        gpuCtx.indices32bit = pTargetInstance->getBlas()->modifiedGeometryData.indexBuffer.indexType() == VK_INDEX_TYPE_UINT32 ? 1 : 0;
+        gpuCtx.numTriangles = pTargetInstance->getBlas()->modifiedGeometryData.indexCount / 3;
+        gpuCtx.spawnMeshIndexIdx = pTargetInstance->surface.indexBufferIndex;
+        gpuCtx.spawnMeshPositionsIdx = pTargetInstance->surface.positionBufferIndex;
+        gpuCtx.spawnMeshPrevPositionsIdx = pTargetInstance->surface.previousPositionBufferIndex;
+
+        gpuCtx.spawnMeshColorsIdx = pTargetInstance->surface.color0BufferIndex;
+        gpuCtx.spawnMeshTexcoordsIdx = pTargetInstance->surface.texcoordBufferIndex;
+        gpuCtx.spawnMeshPositionsOffset = pTargetInstance->surface.positionOffset;
+        gpuCtx.spawnMeshPositionsStride = pTargetInstance->surface.positionStride;
+
+        gpuCtx.spawnMeshColorsOffset = pTargetInstance->surface.color0Offset;
+        gpuCtx.spawnMeshColorsStride = pTargetInstance->surface.color0Stride;
+        gpuCtx.spawnMeshTexcoordsOffset = pTargetInstance->surface.texcoordOffset;
+        gpuCtx.spawnMeshTexcoordsStride = pTargetInstance->surface.texcoordStride;
+      }
+    };
+
+#if defined(_MSC_VER)
+    const size_t stripeCount = parallelSpawnContextPrep()
+      ? worker_scaling::resolveParallelStripeCount(contextCount, 16u, thread::hardware_concurrency())
+      : 1u;
+    if (stripeCount > 1u) {
+      const size_t perStripe = contextCount / stripeCount;
+      const size_t remainder = contextCount % stripeCount;
+      concurrency::parallel_for<size_t>(0, stripeCount, [&](size_t stripe) {
+        const size_t first = stripe * perStripe + std::min(stripe, remainder);
+        const size_t count = perStripe + (stripe < remainder ? 1u : 0u);
+        populateRange(first, first + count);
+      });
+    } else {
+      populateRange(0, contextCount);
+    }
+#else
+    populateRange(0, contextCount);
+#endif
 
     // Send data to GPU
 

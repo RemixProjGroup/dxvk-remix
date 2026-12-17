@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-17
+
+### Multicore CPU worker, ray-tracing pipeline finalizer, and particle emitter spawn scaling
+`dxvk::thread::hardware_concurrency` now queries active processors across all Windows processor groups (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`), ray-tracing pipeline deferred-operation finalization scales up to `cores / 2` workers (capped at 16 instead of `cores / 4`), `fast::parallel_memcpy` partitions chunks into coarse per-core stripes rather than scheduling one task per 4 KB chunk, and opt-in multicore scaling is available for the D3D9 geometry worker pool and physics-driven particle emitter GPU spawn-context preparation. All graphics presets leave the new opt-in options off because CPU thread scaling is hardware-topology dependent and preset-independent.
+- Options: added `rtx.autoScaleGeometryProcessingThreads` (default off; `rtx.numGeometryProcessingThreads = 0` also selects auto-scaling) and `rtx.particles.parallelSpawnContextPrep` (default off), both preset-independent.
+- Commits: the commit of branch `perf/20261217-multicore-worker-scaling`.
+
 ## 2026-12-14
 
 ### Fix: lamp-lit surfaces boil in performance mode

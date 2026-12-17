@@ -56,9 +56,13 @@ namespace dxvk {
 
 
   uint32_t thread::hardware_concurrency() {
+    const DWORD activeCount = ::GetActiveProcessorCount(ALL_PROCESSOR_GROUPS);
+    if (activeCount) {
+      return static_cast<uint32_t>(activeCount);
+    }
     SYSTEM_INFO info = { };
     ::GetSystemInfo(&info);
-    return info.dwNumberOfProcessors;
+    return info.dwNumberOfProcessors ? static_cast<uint32_t>(info.dwNumberOfProcessors) : 1u;
   }
 
 

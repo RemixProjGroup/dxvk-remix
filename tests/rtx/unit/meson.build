@@ -372,6 +372,11 @@ exe = executable('test_remix_api_asset_name', files('test_remix_api_asset_name.c
 test('test_remix_api_asset_name', exe, env: test_env)
 tests += exe
 
+# Multicore worker-pool and parallel stripe scaling rules (self-contained, no runtime link).
+exe = executable('test_worker_scaling', files('test_worker_scaling.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_worker_scaling', exe, env: test_env)
+tests += exe
+
 # The Remix API slots that InitializeLibrary hands to each client version, called without a device.
 exe = executable('test_remix_api_slots', files('test_remix_api_slots.cpp'),
   include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
