@@ -32,6 +32,7 @@ X("rtx.denoiser.maxDirectHitTContribution", "Read once, when the denoiser is cre
 X("rtx.debugView.composite.numColumnsInRuntimeValuesSets", "Read once, when the debug views are created.")
 X("rtx.rayPortalCameraInBetweenPortalsCorrectionThreshold", "Read once, when the ray portal manager is created.")
 X("rtx.numGeometryProcessingThreads", "Read once, when the geometry worker threads are started.")
+X("rtx.autoScaleGeometryProcessingThreads", "Read once, when the geometry worker threads are started.")
 X("rtx.enableInputQueuePing", "Read once, when the swap chain is created.")
 X("rtx.useNewGuiInputMethod", "Read once, when the menu overlay is created.")
 X("rtx.holdGameInputInNativeHosts", "Read once, when the input hooks and the menu overlay are set up.")

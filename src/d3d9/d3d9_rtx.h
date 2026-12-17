@@ -359,7 +359,12 @@ namespace dxvk {
                  "Raise it when pale parts of a light-source texture glow.");
     };
 
-    RTX_OPTION("rtx", uint32_t, numGeometryProcessingThreads, 2, "The desired number of CPU threads to dedicate to geometry processing  Will be limited by the number of CPU cores.  There may be some advantage to lowering this number in games which are fairly simple and use a low number of draw calls per frame.  The default was determined by looking at a game with around 2000 draw calls per frame, and with a reasonably high average triangle count per draw.");
+    RTX_OPTION("rtx", uint32_t, numGeometryProcessingThreads, 2,
+               "The number of CPU worker threads dedicated to D3D9 geometry processing, read at device startup. "
+               "Set to 0 to scale automatically with the logical processor count (up to 8 workers).");
+    RTX_OPTION("rtx", bool, autoScaleGeometryProcessingThreads, false,
+               "Scales the D3D9 geometry worker pool automatically with the logical processor count at device startup "
+               "(one worker per three logical processors, clamped between 2 and 8), overriding rtx.numGeometryProcessingThreads.");
 
     // Copy of the parameters issued to D3D9 on DrawXXX
     struct DrawContext {

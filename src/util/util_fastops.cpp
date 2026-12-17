@@ -23,8 +23,10 @@
 #include <intrin.h>
 #include <cstring>
 
+#include "thread.h"
 #include "util_math.h"
 #include "util_fastops.h"
+#include "util_worker_scaling.h"
 #include <algorithm>
 #if defined(_MSC_VER)
 #include <ppl.h>
@@ -973,18 +975,31 @@ namespace fast {
     const uint8_t* srcBytes = static_cast<const uint8_t*>(src);
     uint8_t* dstBytes = static_cast<uint8_t*>(dst);
 
-    size_t numChunks = count / chunkSize;
+    const size_t safeChunkSize = chunkSize ? chunkSize : 4096u;
+    const size_t numChunks = count / safeChunkSize;
 
-    // It's only worth the effort if theres at least 3 threads saturated
+    // Partition chunks into one contiguous stripe per active worker rather than scheduling one task per chunk.
     if (numChunks > 3) {
 #if defined(_MSC_VER)
-      concurrency::parallel_for<size_t>(0, numChunks, [&](size_t i) {
-        size_t offset = i * chunkSize;
-        std::memcpy(dstBytes + offset, srcBytes + offset, chunkSize);
-      });
+      const size_t stripeCount = dxvk::worker_scaling::resolveParallelStripeCount(
+        numChunks, 2u, dxvk::thread::hardware_concurrency());
+      if (stripeCount > 1u) {
+        const size_t chunksPerStripe = numChunks / stripeCount;
+        const size_t remainderChunks = numChunks % stripeCount;
+        concurrency::parallel_for<size_t>(0, stripeCount, [&](size_t stripe) {
+          const size_t firstChunk = stripe * chunksPerStripe + std::min(stripe, remainderChunks);
+          const size_t stripeChunks = chunksPerStripe + (stripe < remainderChunks ? 1u : 0u);
+          const size_t offset = firstChunk * safeChunkSize;
+          std::memcpy(dstBytes + offset, srcBytes + offset, stripeChunks * safeChunkSize);
+        });
 
-      // Copy any remaining bytes
-      std::memcpy(dstBytes + numChunks * chunkSize, srcBytes + numChunks * chunkSize, count % chunkSize);
+        const size_t copiedBytes = numChunks * safeChunkSize;
+        if (copiedBytes < count) {
+          std::memcpy(dstBytes + copiedBytes, srcBytes + copiedBytes, count - copiedBytes);
+        }
+      } else {
+        std::memcpy(dst, src, count);
+      }
 #else
       std::memcpy(dst, src, count);
 #endif

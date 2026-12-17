@@ -154,6 +154,12 @@ namespace dxvk {
         }
 
         void drawPanel() {
+          RemixGui::Checkbox("D3D9: Auto-Scale Geometry Worker Threads (restart)",
+                             &D3D9Rtx::autoScaleGeometryProcessingThreadsObject());
+          ImGui::BeginDisabled(D3D9Rtx::autoScaleGeometryProcessingThreads());
+          RemixGui::DragInt("D3D9: Geometry Processing Threads (0 = auto, restart)",
+                            &D3D9Rtx::numGeometryProcessingThreadsObject(), 1.f, 0, 16);
+          ImGui::EndDisabled();
           RemixGui::Checkbox("D3D9: Input Log", &D3D9V2Options::logObject());
           RemixGui::DragInt("D3D9: Early Change Test Self-Check Every N Frames (0 = off)",
                             &D3D9V2Options::earlyChangeTestSelfCheckFramesObject(), 1.f, 0, 100000);
