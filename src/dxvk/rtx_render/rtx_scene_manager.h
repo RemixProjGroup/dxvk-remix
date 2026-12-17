@@ -200,16 +200,6 @@ struct ExternalDrawState {
   XXH64_hash_t computeExternalDrawIdentityHash() const;
 };
 
-// Declared here so SceneManager can befriend the hook, which uses m_drawCallMeta.
-class SceneManager;
-namespace fork_hooks {
-  void externalDrawObjectPicking(
-    DxvkDevice& device,
-    SceneDraw& drawCall,
-    XXH64_hash_t textureHash,
-    SceneManager& scene);
-}
-
 // Scene manager is a super manager, it's the interface between rendering and world state
 // along with managing the operation of other caches, scene manager also manages the cache
 // directly for "SceneObject"'s - which are "unique meshes/geometry", which map 1-to-1 with
@@ -225,8 +215,6 @@ class SceneManager : public CommonDeviceObject, public ResourceCache {
     "Updates UV-only animation of compatible fixed-function geometry without a BLAS refit, which saves GPU time. Shader "
     "capture, skinning, smooth normals and active opacity micromaps keep the refit. Turn it off to always refit "
     "animated geometry.");
-  friend void fork_hooks::externalDrawObjectPicking(
-    DxvkDevice&, SceneDraw&, XXH64_hash_t, SceneManager&);
 
 public:
   SceneManager(SceneManager const&) = delete;
@@ -724,6 +712,10 @@ private:
       ReplacementInstance* replacementInstance);
 
   void trackObjectPickingMeta(const SceneDraw& drawCallState, ObjectPickingValue objectPickingValue);
+  void trackObjectPickingMeta(XXH64_hash_t textureHash, ObjectPickingValue objectPickingValue);
+  static ObjectPickingValue resolveApiObjectPickingValue(uint32_t hostPickingValue, size_t submeshIndex, const RtInstance& instance);
+  static XXH64_hash_t materialPrimaryTextureHash(const MaterialData* pMaterial);
+  static bool shouldConvertDrawToLight(const SceneDraw& drawCall);
 
   // Refreshes BlasEntry::input and per-instance draw state on the preserve path (matches drawReplacements'
   // SceneDraw wiring).

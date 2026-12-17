@@ -5,6 +5,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-17: `GetUIState` returns `REMIXAPI_UI_STATE_BASIC` instead of
+  `REMIXAPI_UI_STATE_NONE` while the interactive first-use welcome modal is
+  shown, and viewport object picking and texture-list tagging (`Alt+X`) work on
+  retained (`CreateRetainedInstances`, `DescribeInstances`), transient
+  (`DrawInstance`) and multi-submesh API instances even without
+  `remixapi_InstanceInfoObjectPickingEXT`. No interface or header change.
+
 ### Changed
 - 2026-12-11: `__sky.interior` no longer takes the sun and the sky out of the v3
   haze. It picks the indoor medium (an even fog, no outdoor atmosphere), and the

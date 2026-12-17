@@ -1117,7 +1117,7 @@ namespace dxvk {
         !RtxOptionManager::isDrawcallTranslationInvalid() &&
         !secondSubmissionThisFrame &&
         !input.getCategoryFlags().test(InstanceCategories::ParticleEmitter) &&
-        !RtxOptions::shouldConvertToLight(input.getMaterialData().getHash()) &&
+        !shouldConvertDrawToLight(input) &&
         !blasAlreadyTouchedByOtherDraw() &&
         !overrideMaterialHasParticles&&
         activeReplacementsMatch &&
@@ -1228,26 +1228,33 @@ namespace dxvk {
     const RasterGeometry& geometryData = input.getGeometryData();
 
     const GeometryBufferData bufferData(geometryData);
-    
-    if (!bufferData.indexData && geometryData.indexCount > 0 || !bufferData.positionData)
-      return;
 
-    // Find centroid of point cloud.
     Vector3 centroid = Vector3();
-    uint32_t counter = 0;
-    if (geometryData.indexCount > 0) {
-      for (uint32_t i = 0; i < geometryData.indexCount; i++) {
-        const uint16_t index = bufferData.getIndex(i);
-        centroid += bufferData.getPosition(index);
-        ++counter;
+    if ((!bufferData.indexData && geometryData.indexCount > 0) || !bufferData.positionData) {
+      if (!geometryData.boundingBox.isValid()) {
+        return;
       }
+      centroid = (geometryData.boundingBox.minPos + geometryData.boundingBox.maxPos) * 0.5f;
     } else {
-      for (uint32_t i = 0; i < geometryData.vertexCount; i++) {
-        centroid += bufferData.getPosition(i);
-        ++counter;
+      uint32_t counter = 0;
+      if (geometryData.indexCount > 0) {
+        const bool indices32Bit = geometryData.indexBuffer.indexType() == VK_INDEX_TYPE_UINT32;
+        for (uint32_t i = 0; i < geometryData.indexCount; i++) {
+          const uint32_t index = indices32Bit ? bufferData.getIndex32(i) : bufferData.getIndex(i);
+          centroid += bufferData.getPosition(index);
+          ++counter;
+        }
+      } else {
+        for (uint32_t i = 0; i < geometryData.vertexCount; i++) {
+          centroid += bufferData.getPosition(i);
+          ++counter;
+        }
       }
+      if (!counter) {
+        return;
+      }
+      centroid /= static_cast<float>(counter);
     }
-    centroid /= (float) counter;
     
     const Vector4 renderingPos = input.getTransformData().objectToView * Vector4(centroid.x, centroid.y, centroid.z, 1.0f);
     // Note: False used in getViewToWorld since the renderingPos of the object is defined with respect to the game's object to view
@@ -2478,11 +2485,14 @@ namespace dxvk {
     }
 
     // Check if a light should be created for this Material
-    if (instance && RtxOptions::shouldConvertToLight(drawCallState.getMaterialData().getHash())) {
+    if (instance && shouldConvertDrawToLight(drawCallState)) {
       createEffectLight(ctx, drawCallState, instance);
     }
 
     if (instance) {
+      if (drawCallState.pickingTextureHash != kEmptyHash && !instance->surface.objectPickingValue) {
+        instance->surface.objectPickingValue = resolveApiObjectPickingValue(0, 0, *instance);
+      }
       trackObjectPickingMeta(drawCallState, instance->surface.objectPickingValue);
     }
 
@@ -2522,6 +2532,12 @@ namespace dxvk {
 
     auto meta = DrawCallMetaInfo {};
     XXH64_hash_t h = drawCallState.getMaterialData().getColorTexture().getImageHash();
+    if (h == kEmptyHash) {
+      h = drawCallState.pickingTextureHash;
+      if (!objectPickingValue && h != kEmptyHash) {
+        return;
+      }
+    }
     if (h != kEmptyHash) {
       meta.legacyTextureHash = h;
     }
@@ -2535,6 +2551,64 @@ namespace dxvk {
     ONCE_IF_FALSE(isNew, Logger::warn(
       "Found multiple draw calls with the same \'objectPickingValue\'. "
       "Ignoring further MetaInfo-s, some objects might be not be available through object picking"));
+  }
+
+  void SceneManager::trackObjectPickingMeta(
+      XXH64_hash_t textureHash,
+      ObjectPickingValue objectPickingValue) {
+    const bool objectPickingActive = m_device->getCommon()->getResources().getRaytracingOutput()
+      .m_primaryObjectPicking.isValid();
+    if (!objectPickingActive || !g_allowMappingLegacyHashToObjectPickingValue ||
+        !objectPickingValue || textureHash == kEmptyHash) {
+      return;
+    }
+
+    auto meta = DrawCallMetaInfo {};
+    meta.legacyTextureHash = textureHash;
+
+    std::lock_guard lock { m_drawCallMeta.mutex };
+    auto [iter, isNew] = m_drawCallMeta.infos[m_drawCallMeta.ticker].emplace(objectPickingValue, meta);
+    ONCE_IF_FALSE(isNew, Logger::warn(
+      "Found multiple draw calls with the same \'objectPickingValue\'. "
+      "Ignoring further MetaInfo-s, some objects might be not be available through object picking"));
+  }
+
+  ObjectPickingValue SceneManager::resolveApiObjectPickingValue(
+      uint32_t hostPickingValue,
+      size_t submeshIndex,
+      const RtInstance& instance) {
+    if (g_remixApiEditorModeEnabled) {
+      return hostPickingValue;
+    }
+    if (hostPickingValue && submeshIndex == 0) {
+      return hostPickingValue;
+    }
+    constexpr uint32_t kSyntheticPickingBit = 0x80000000u;
+    constexpr uint32_t kSyntheticPickingMask = 0x7FFFFFFFu;
+    const uint32_t low = static_cast<uint32_t>(instance.getId()) & kSyntheticPickingMask;
+    return kSyntheticPickingBit | (low ? low : 1u);
+  }
+
+  XXH64_hash_t SceneManager::materialPrimaryTextureHash(const MaterialData* pMaterial) {
+    if (pMaterial == nullptr) {
+      return kEmptyHash;
+    }
+    if (pMaterial->getType() == MaterialDataType::Opaque) {
+      const auto& opaque = pMaterial->getOpaqueMaterialData();
+      return opaque.getAlbedoOpacityTexture().isValid() ? opaque.getAlbedoOpacityTexture().getImageHash() : kEmptyHash;
+    }
+    if (pMaterial->getType() == MaterialDataType::Translucent) {
+      const auto& translucent = pMaterial->getTranslucentMaterialData();
+      return translucent.getTransmittanceTexture().isValid() ? translucent.getTransmittanceTexture().getImageHash() : kEmptyHash;
+    }
+    return kEmptyHash;
+  }
+
+  bool SceneManager::shouldConvertDrawToLight(const SceneDraw& drawCall) {
+    if (RtxOptions::shouldConvertToLight(drawCall.getMaterialData().getHash())) {
+      return true;
+    }
+    return drawCall.pickingTextureHash != kEmptyHash && RtxOptions::shouldConvertToLight(drawCall.pickingTextureHash);
   }
 
   const RtSurfaceMaterial& SceneManager::createSurfaceMaterial(const MaterialData& renderMaterialData,
@@ -4581,10 +4655,12 @@ namespace dxvk {
       }
       const MaterialData* material = resolveExternalDrawMaterial(state, (*submeshes)[0]);
       const XXH64_hash_t materialHash = material != nullptr ? material->getHash() : kEmptyHash;
+      const XXH64_hash_t textureHash = materialPrimaryTextureHash(material);
       const uint64_t materialHandle = material != nullptr ? material->getLiveHandle() : 0;
       if (materialHash != entry.replayedMaterialHash || materialHandle != entry.replayedMaterialHandle ||
           (material != nullptr && material->getParticleSystemDesc() != nullptr) ||
-          RtxOptions::shouldConvertToLight(materialHash)) {
+          RtxOptions::shouldConvertToLight(materialHash) ||
+          (textureHash != kEmptyHash && RtxOptions::shouldConvertToLight(textureHash))) {
         if (steady) {
           steadyMismatch("found the material changed or converted to a light");
         }
@@ -4634,7 +4710,10 @@ namespace dxvk {
     // this entry's own transform; the preserve helpers only read its camera type and
     // geometry, which are the same for every draw of this mesh.
     const SceneDraw& input = pBlas->input;
-    const ObjectPickingValue pickingValue = state.drawCall.drawCallID;
+    RtInstance* pFirstInstance = !replacementInstance->prims.empty() ? replacementInstance->prims[0].getInstance() : nullptr;
+    const ObjectPickingValue pickingValue = (!state.frontendResolved && pFirstInstance != nullptr)
+      ? resolveApiObjectPickingValue(state.drawCall.drawCallID, 0, *pFirstInstance)
+      : state.drawCall.drawCallID;
     preserveInstancesWithObjectPicking(
       replacementInstance->prims,
       pickingValue,
@@ -5145,7 +5224,7 @@ namespace dxvk {
     }
     state.drawCall.overrideCullMode(state.doubleSided ? VK_CULL_MODE_NONE : VK_CULL_MODE_BACK_BIT);
 
-    XXH64_hash_t textureHash = 0;
+    XXH64_hash_t textureHash = kEmptyHash;
 
     const MaterialData* material = resolveExternalDrawMaterial(state, submeshes[index]);
     keepAlive = nullptr;
@@ -5156,6 +5235,7 @@ namespace dxvk {
 
       fork_hooks::externalDrawTextureCategories(material, state.drawCall, textureHash);
     }
+    state.drawCall.pickingTextureHash = textureHash;
 
     // The vertex color use of the API material that resolveExternalDrawMaterial found.
     uint32_t vertexColorUse = REMIXAPI_VERTEX_COLOR_IGNORE;
@@ -5166,8 +5246,6 @@ namespace dxvk {
                                                                            : submeshes[index].externalMaterial);
     }
     applyMaterialVertexColor(state, vertexColorUse);
-
-    fork_hooks::externalDrawObjectPicking(*m_device, state.drawCall, textureHash, *this);
 
     static MaterialData defaultMaterialData(LegacyMaterialData::createDefault());
     const MaterialData& materialData = material != nullptr ? *material : defaultMaterialData;
@@ -5279,8 +5357,10 @@ namespace dxvk {
       // preserveReplacementInstance overwrites BlasEntry::input with this draw call.
       // Keep the entry's material-independent identity (the share key it was matched on),
       // or the next full draw of an override instance would no longer find it.
+      const SceneDraw& previousInput = firstPrim->getBlas()->input;
+      state.drawCall.pickingTextureHash = previousInput.pickingTextureHash;
+      state.drawCall.drawCallID = resolveApiObjectPickingValue(state.drawCall.drawCallID, 0, *firstPrim);
       if (state.materialOverride != nullptr) {
-        const SceneDraw& previousInput = firstPrim->getBlas()->input;
         state.drawCall.materialIndependentGeometry = previousInput.materialIndependentGeometry;
         state.drawCall.geometryShareKey = previousInput.geometryShareKey;
       }
@@ -5331,8 +5411,12 @@ namespace dxvk {
     }
 
     AxisAlignedBoundingBox geometryBBox;
+    const uint32_t baseDrawCallId = state.drawCall.drawCallID;
 
     for (size_t i = 0; i < submeshes.size(); i++) {
+      if (!state.frontendResolved) {
+        state.drawCall.drawCallID = i == 0 ? baseDrawCallId : 0;
+      }
       // Keeps a USD replacement material alive for the rest of this iteration when one is found.
       std::shared_ptr<MaterialData> replacementMaterialKeepAlive;
       const MaterialData& materialData = prepareExternalSubmeshDrawCall(state, submeshesRef, i, replacementMaterialKeepAlive);
