@@ -1917,7 +1917,11 @@ remixapi_ErrorCode SetUIState(remixapi_UIState state);
 
 Toggles the runtime's developer UI between `NONE`, `BASIC`, and
 `ADVANCED`. Useful for plugins that want to bind a hotkey or expose a
-"show Remix UI" toggle from the host application.
+"show Remix UI" toggle from the host application. `GetUIState` also
+returns `REMIXAPI_UI_STATE_BASIC` while the interactive first-use welcome
+modal is open, so hosts that release cursor capture or block game input
+whenever `GetUIState() != REMIXAPI_UI_STATE_NONE` cover the startup modal
+as well.
 
 ### `DrawScreenOverlay`
 

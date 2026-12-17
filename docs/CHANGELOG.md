@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-17
+
+### Fix: D3D11 DXGI startup re-entrancy deadlock, Remix API UI state, and retained/transient viewport picking
+Native D3D11 hosts no longer deadlock at startup when the graphics driver queries `CreateDXGIFactory1` or `CreateDXGIFactory2` (`0x80000000`) from inside Vulkan physical-device enumeration: re-entrant, concurrent pre-init, and internal driver-flag factory queries now bypass to the system `dxgi.dll`. `remixapi_GetUIState` now reports `REMIXAPI_UI_STATE_BASIC` while the first-use welcome modal is open so API hosts release cursor capture, and Remix API draws across the direct retained, transient, and external-draw preserve lanes now retain per-submesh primary texture hashes, assign collision-free synthetic picking IDs when omitted or on multi-submesh draws, apply all 25 texture-tag categories (including translucent materials and texture-based light conversion with 32-bit index and GPU-buffer bounding-box fallbacks), and re-resolve live when `rtx.lightConverter` changes.
+- Options: none.
+- Commits: the commit of branch `fix/20261217-d3d11-host-and-retained-picking`.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ## 2026-12-14
 
 ### Fix: lamp-lit surfaces boil in performance mode
