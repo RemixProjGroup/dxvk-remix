@@ -282,7 +282,7 @@ rather than vanishing.
 
 ## Not handled yet
 
-These parts of the design (`deploy/particle-plan/PLAN.md` in the FO4 workspace) are not built:
+Not built yet:
 
 - The volumetric (froxel) fog of `rtx.volumetrics` in front of a particle (see Media).
 - The tint of glass (see Glass, mirrors and portals).
