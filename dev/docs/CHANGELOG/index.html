@@ -4301,6 +4301,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#2026-12-19" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-19
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-19">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: start-up hang when a Vulkan layer or driver asks for DXGI
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#2026-12-14" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11229,6 +11257,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-12-19" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-19
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-19">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: start-up hang when a Vulkan layer or driver asks for DXGI
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#2026-12-14" class="md-nav__link">
@@ -18174,6 +18230,11 @@
 - Commits: abc1234, def5678.
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
+<h2 id="2026-12-19">2026-12-19<a class="headerlink" href="#2026-12-19" title="Permanent link">&para;</a></h2>
+<h3 id="fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi">Fix: start-up hang when a Vulkan layer or driver asks for DXGI<a class="headerlink" href="#fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi" title="Permanent link">&para;</a></h3>
+<p>On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
+- Options: none.
+- Commits: the commit of branch <code>fix/20261219-dxgi-reentry</code>.</p>
 <h2 id="2026-12-14">2026-12-14<a class="headerlink" href="#2026-12-14" title="Permanent link">&para;</a></h2>
 <h3 id="fix-lamp-lit-surfaces-boil-in-performance-mode">Fix: lamp-lit surfaces boil in performance mode<a class="headerlink" href="#fix-lamp-lit-surfaces-boil-in-performance-mode" title="Permanent link">&para;</a></h3>
 <p>Performance mode's reduced direct light no longer turns off RTXDI's initial visibility ray. With only 2 initial candidates and 1 spatial sample, a lamp hidden behind a wall or inside its shade won the pick on its unshadowed weight, the shadow ray then left the pixel dark, and walls and tables lit by lamps boiled on the Medium and Low presets. It still lowers the sample counts and the bias correction.
