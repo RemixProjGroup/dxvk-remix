@@ -1829,7 +1829,7 @@ not forward it. A runtime that predates it ignores the struct.
 | :-- | :-- | :-- |
 | `uint32_t` | `structSize` | in: sizeof(remixapi_MemoryPressureInfo) |
 | `uint32_t` | `level` | REMIXAPI_MEMORY_PRESSURE_* |
-| `uint32_t` | `requestHostRelease` | 1 = please release far content now |
+| `uint32_t` | `requestHostRelease` | 1 = please release far content now; 0 whenever bytesToRelease is 0 |
 | `uint32_t` | `frame` | runtime frame of the sample |
 | `uint64_t` | `usageBytes` | device-local usage, whole process, minus usable free space inside runtime chunks |
 | `uint64_t` | `budgetBytes` | device-local budget |

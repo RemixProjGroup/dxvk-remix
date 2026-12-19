@@ -77,6 +77,11 @@ namespace {
     check(pressureTarget(0.95, t, 3) == 2, "demand above High gives High");
     check(pressureTarget(0.98, t, 3) == 3, "demand above Critical gives Critical");
     check(pressureTarget(0.98, t, 1) == 1, "maxLevel caps the level");
+
+    using dxvk::vram_budget::requestsHostRelease;
+    check(requestsHostRelease(2, 2, 1), "High with memory to release asks the host");
+    check(!requestsHostRelease(2, 2, 0), "a held level with nothing to release does not ask the host");
+    check(!requestsHostRelease(1, 2, 1), "below the signal level the host is not asked");
   }
 
   // A model of DxvkMemoryAllocator for one chunk class: the real free list and own-memory rule, the

@@ -186,7 +186,7 @@ namespace dxvk {
                "makes BLASes that are refit afterwards take one full build.");
     RTX_OPTION("rtx.vramBudget", bool, signalHost, true,
                "Reports requestHostRelease = 1 through remixapi_GetMemoryPressure at rtx.vramBudget.hostSignalLevel and "
-               "above, so the host can release far content.");
+               "above while there is memory to release (bytesToRelease above 0), so the host can release far content.");
     RTX_OPTION("rtx.vramBudget", int, hostSignalLevel, 2,
                "The pressure level at which the host is asked to release far content.");
   };

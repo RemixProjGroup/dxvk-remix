@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: the host is no longer asked to release content once nothing is left to release
+The VRAM pressure level holds for a while after usage falls (`rtx.vramBudget.relaxFrames`), and `requestHostRelease` stayed on with it while `bytesToRelease` was already 0. Fallout 4 hid about 970 far objects after usage was at half the budget, and brought them all back at once. `requestHostRelease` now also needs `bytesToRelease` above 0. Only hosts that read `remixapi_GetMemoryPressure` see a difference.
+- Options: none (`rtx.vramBudget.signalHost` describes the new rule).
+- Commits: port of 90ed0ff6ea3 (Fallout 4 line).
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
+
 ### Fix: less VRAM lost to free space inside memory blocks with heavily streamed game textures
 A tester log on a large mod list reached 101 % of the driver's budget within four minutes with about 2.4 GiB free inside memory blocks: streamed 11-21 MiB 4K textures shared 32 MiB scene-content blocks with smaller textures, so freeing one left a hole that a longer-lived texture pinned, and blocks went back to the driver only when empty. Above `highPercent` new allocations also skipped draining blocks and opened new ones, and the pressure level counted all free space inside blocks as headroom, so reclaiming started late. Scene-content resources (game textures and buffers, material textures) of `rtx.vramBudget.ownMemoryMinSizeMB` or more now get device memory of their own, which goes back to the driver when they are freed; an allocation that fits no other block uses free space in a draining block before a new block is made, at every level; demand credits only free slices of 1 MiB or more (256 KiB in small-allocation blocks). A `[VramBlocks]` line at the `[VramBudget]` cadence reports blocks opened and freed, own allocations made, freed and live, and free and usable free space per block kind. This changes where memory comes from in every game.
 - Options: added `rtx.vramBudget.ownMemoryMinSizeMB` (8; 0 = only resources of 32 MiB or more), on by default against the default-off rule because it is the fix. `rtx.vramBudget.highPercent` no longer keeps allocations out of draining blocks. Preset-independent: it changes where memory comes from, not quality.

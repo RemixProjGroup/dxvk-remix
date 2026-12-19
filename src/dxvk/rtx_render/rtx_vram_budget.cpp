@@ -216,7 +216,12 @@ namespace dxvk {
         s_textureScale = tex;
         s_importCap = cap;
         s_forceCompaction = on && level >= 1 && VramBudget::forceBlasCompaction();
-        s_requestHostRelease = (on && VramBudget::signalHost() && level >= uint32_t(std::max(VramBudget::hostSignalLevel(), 1))) ? 1u : 0u;
+      }
+
+      void publishHostRelease(uint32_t level, uint64_t bytesToRelease) {
+        s_bytesToRelease = bytesToRelease;
+        s_requestHostRelease = VramBudget::enable() && VramBudget::signalHost() &&
+          requestsHostRelease(level, uint32_t(std::max(VramBudget::hostSignalLevel(), 1)), bytesToRelease) ? 1u : 0u;
       }
 
       std::string mib(uint64_t bytes) {
@@ -485,7 +490,7 @@ namespace dxvk {
         publish(0);
         s_usage = 0;
         s_budget = 0;
-        s_bytesToRelease = 0;
+        publishHostRelease(0, 0);
         s_frame = frame;
         if (VramBudget::releaseEmptyChunksAlways() && frame % 60 == 0) {
           const VkDeviceSize before = deviceLocalAllocated(allocator);
@@ -655,7 +660,7 @@ namespace dxvk {
       const double releasePoint = std::max(double(t[1]) - hyst, 0.0) * double(budget);
       s_usage = demand;
       s_budget = budget;
-      s_bytesToRelease = double(demand) > releasePoint ? uint64_t(double(demand) - releasePoint) : 0;
+      publishHostRelease(s.level, double(demand) > releasePoint ? uint64_t(double(demand) - releasePoint) : 0);
       s_frame = frame;
 
       // Post-load baseline: a world change (save load, worldspace, coc) schedules a snapshot once

@@ -44,4 +44,10 @@ namespace dxvk::vram_budget {
     return std::min(target, maxLevel);
   }
 
+  // Returns true when the host is asked to release content. The level holds for a while after usage
+  // falls, and without anything left to release the host would go on dropping content it needs.
+  inline bool requestsHostRelease(uint32_t level, uint32_t signalLevel, uint64_t bytesToRelease) {
+    return level >= signalLevel && bytesToRelease > 0;
+  }
+
 }
