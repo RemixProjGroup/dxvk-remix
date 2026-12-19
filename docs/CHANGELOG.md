@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: leaves no longer shadow their own indirect light from behind
+ReSTIR GI's final visibility test (`rtx.restirGI.useFinalVisibility`, on by default) started its ray on the viewer's side of a thin-opaque surface, so a light sample behind a leaf had to cross the leaf itself and came out shadowed, dropping the indirect light the leaf transmits. The ray now starts on the sample's side, as the direct light visibility rays already do. Changes the look of thin-opaque subsurface materials (leaves, grass, paper) in every game that has them while ReSTIR GI is on: back-lit foliage gets its transmitted indirect light. Other materials are unchanged.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (6c59f752923).
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md)
+
 ### Fix: thin-walled leaves keep their diffuse reflection
 Under the energy-conserving BSDF, a thin-walled material (thin-opaque subsurface with a measurement distance of at most 0.05, such as leaves and paper) splits its diffuse energy into reflection and transmission by the share s = max(t) / max(albedo). The transmission colour t did not get the albedo's later factors, so dark texels and coated leaves lost most or all of their diffuse reflection, and black texels still let the constant through. Now t follows the material's final albedo when the albedo texture is its transmission texture, takes the albedo's darkening from the coat and detail layers otherwise, and without a transmission texture is capped at the constant's largest channel times the albedo. Changes the look of thin-walled materials in every game that has them (the default mode shades all opaque materials with this BSDF): dark and coated leaves reflect more and black texels no longer glow from behind. Other materials are unchanged.
 - Options: none.

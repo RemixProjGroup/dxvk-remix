@@ -212,11 +212,21 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
         tMaxFactor = validSampleMaxRange;
       }
 
-      // TODO: Why ignore SSS here?
+      // A thin-opaque surface (thin-walled transmission or thin-opaque SSS) starts the ray on the sample's side, as
+      // RAB_TraceLightSampleVisibility does, so a sample behind it is not shadowed by the surface itself.
+      bool isThinOpaqueSubsurface = false;
+      vec3 shadingNormal = vec3(0.0f);
+      if (polymorphicSurfaceMaterialInteractionGetTypeHelper(polymorphicSurfaceMaterialInteraction) == surfaceMaterialTypeOpaque)
+      {
+        const OpaqueSurfaceMaterialInteraction primaryMaterial = opaqueSurfaceMaterialInteractionCreate(polymorphicSurfaceMaterialInteraction);
+        isThinOpaqueSubsurface = isThinOpaqueSubsurfaceMaterial(primaryMaterial);
+        shadingNormal = primaryMaterial.shadingNormal;
+      }
+
       VisibilityResult visibility = traceVisibilityRay<visibilityModeEnablePom | visibilityModeAccurateHitDistance | visibilityModePomIndirect>(minimalSurfaceInteraction,
         samplePosition, rayMask, portalID,
         geometryFlags.portalSpace, geometryFlags.pomOpaqueSurfaceEncountered, 0, coneSpreadAngle, tMaxFactor, geometryFlags.isViewModel, 
-        false, primarySurfaceIndex, SharedTextureCoord[threadIndex], /*isThinOpaqueSubsurface*/ false, /*shadingNormal*/ vec3(0.0f), /*clearOpaqueHitAttenuation*/ !validateSamples);
+        false, primarySurfaceIndex, SharedTextureCoord[threadIndex], isThinOpaqueSubsurface, shadingNormal, /*clearOpaqueHitAttenuation*/ !validateSamples);
 
       filterColor = visibility.attenuation;      
       if (validateSamples && !visibility.hasPOMHit)
