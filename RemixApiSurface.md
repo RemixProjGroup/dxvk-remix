@@ -103,6 +103,9 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_INSTANCE_UPDATE_CATEGORIES` | `0x20u` |
 | `REMIXAPI_INSTANCE_UPDATE_STREAM` | `0x40u` |
 | `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` | `0x1u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE` | `0x2u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB` | `0x4u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA` | `0x8u` |
 | `REMIXAPI_TEXTURE_CHANNEL_R` | `0u` |
 | `REMIXAPI_TEXTURE_CHANNEL_G` | `1u` |
 | `REMIXAPI_TEXTURE_CHANNEL_B` | `2u` |
@@ -2297,6 +2300,18 @@ Returns: `void`
 Parameters:
 
 - *(none)*
+
+### `PFN_remixapi_PollHostSettings`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint64_t last_generation`
+- `uint64_t* out_generation`
+- `double* out_values`
+- `const remixapi_HostSettingHandle* handles`
+- `uint32_t count`
 
 ### `PFN_remixapi_SetColorGradePreset`
 
