@@ -218,7 +218,11 @@ PolymorphicSurfaceMaterialInteraction polymorphicSurfaceMaterialInteractionReadF
   else
   {
     polymorphicSurfaceMaterialInteraction.fdata5 = 0.0h;
-    polymorphicSurfaceMaterialInteraction.idata0 = 0;
+    // A translucent surface's idata0 is its source material index and a portal's is its portal index, both from the G-buffer.
+    if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque)
+    {
+      polymorphicSurfaceMaterialInteraction.idata0 = 0;
+    }
     polymorphicSurfaceMaterialInteraction.i32data0 = 0;
     polymorphicSurfaceMaterialInteraction.i32data1 = 0;
     polymorphicSurfaceMaterialInteraction.bdata1 = 0;

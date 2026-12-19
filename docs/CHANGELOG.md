@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: thick translucency with subsurface scattering turned off
+With both `rtx.subsurface.enableThinOpaque` and `rtx.subsurface.enableDiffusionProfile` off, the G-buffer reads cleared the slot that holds a translucent surface's source material, so a ray entering thick translucency (glass, water) at the first hit took material 0 as its medium: wrong colour and attenuation through it. The slot is now cleared for opaque surfaces only. Both options are on by default, so only games or settings that turn both off see a change.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (07a4ead9072).
+
 ### Fix: less light noise on opted-in thin-walled materials
 With `rtx.opaqueMaterial.energyConservingBsdf.mode` at "Opt-in materials only", RTXDI's target function treated a material with OpenPBR inputs but no coat, fuzz or metal tint as a legacy material, so for thin-walled leaves it chose lights for a diffuse reflection the final shading does not have. It now reads the material's OpenPBR flag as material creation does. Only the choice of light samples changes (less noise, the same average). The default mode "All opaque materials" renders the same as before.
 - Options: none.
