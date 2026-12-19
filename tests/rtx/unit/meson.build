@@ -269,6 +269,11 @@ exe = executable('test_mesh_refresh',  files('test_mesh_refresh.cpp'),  dependen
 test('test_mesh_refresh', exe, env: test_env)
 tests += exe
 
+# The argument checks and back-to-front order of host particle batches (self-contained, no runtime link).
+exe = executable('test_host_particles',  files('test_host_particles.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_host_particles', exe, env: test_env)
+tests += exe
+
 # The input checks of the scene interface boundary (self-contained, no runtime link).
 exe = executable('test_scene_input',  files('test_scene_input.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_scene_input', exe, env: test_env)

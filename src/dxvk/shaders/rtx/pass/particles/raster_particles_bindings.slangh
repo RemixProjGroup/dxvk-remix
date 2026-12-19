@@ -66,6 +66,37 @@ SamplerState SkyApSampler;
 
 #endif
 
+#ifdef RASTER_PARTICLES_HOST
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_ARGS)
+ConstantBuffer<RasterHostParticleArgs> hostArgs;
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_VERTICES)
+StructuredBuffer<RasterHostParticleVertex> HostVertices;
+
+#ifdef RASTER_PARTICLES_DRAW
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_LIGHT)
+StructuredBuffer<uvec4> HostLight;
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_TEXTURE)
+Sampler2D<float4> HostTexture;
+
+layout(push_constant)
+ConstantBuffer<RasterHostParticleDrawArgs> hostDraw;
+
+#else
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_BATCHES)
+StructuredBuffer<RasterHostParticleBatch> HostBatches;
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_LIGHT)
+RWStructuredBuffer<uvec4> HostLight;
+
+#endif
+
+#endif
+
 uint rasterParticleHash(uint x)
 {
   x ^= x >> 16;

@@ -5,8 +5,10 @@
 
 #include "../dxvk_include.h"
 #include "rtx_common_object.h"
+#include "rtx_host_particles.h"
 #include "rtx_option.h"
 #include "rtx_resources.h"
+#include "rtx_texture.h"
 
 namespace dxvk {
 
@@ -86,6 +88,23 @@ namespace dxvk {
 
     // Simulates and draws every live emitter into the final output. Returns at once when nothing is live.
     void dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput);
+
+    // A batch of host particles (remixapi_DrawParticleBatch) in world space.
+    struct HostBatch {
+      std::vector<host_particles::Vertex> vertices;
+      // A texture's hash, 0 for white.
+      uint64_t texture = 0;
+      // remixapi_ParticleBatchInfo::flags.
+      uint32_t flags = 0;
+      bool additive = false;
+      Vector3 emission { 0.0f };
+      float softDistance = 0.0f;
+      float skyLight = 0.0f;
+    };
+
+    // Queues a host batch for this frame's draw, which takes every batch queued since the last one.
+    // Runs on the render thread, in order with the frame's instances.
+    void queueHostBatch(RtxContext& ctx, HostBatch&& batch);
 
     // Graphics preset quality: 0 Low, 1 Medium, 2 High, 3 Ultra.
     static void setQualityLevel(uint32_t level);
@@ -176,6 +195,24 @@ namespace dxvk {
       float snow = 0.0f;
     };
 
+    struct QueuedHostBatch {
+      HostBatch batch;
+      TextureRef texture;
+    };
+
+    struct HostStatistics {
+      uint32_t batches = 0;
+      uint32_t quads = 0;
+      // Batches not drawn because their texture is not loaded or not known.
+      uint32_t waiting = 0;
+      // Quads dropped over the per-frame limits.
+      uint32_t dropped = 0;
+    };
+
+    void drawHostBatches(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput);
+    // Returns world units per unit of the PSR surface distance in AtmosphereForeground.w, or 0 when it is not known.
+    static float psrDistanceScale(const Resources::RaytracingOutput& rtOutput, bool skyActive, float skyUnitsPerKm);
+
     void updatePrecipitation(RtxContext& ctx, float& rain, float& snow, Vector3& windMeters, float& scale, float& timeScale);
     void syncPrecipitationEmitter(uint64_t id, bool snow, float amount, const Vector3& windMeters);
     Emitter* findEmitter(uint64_t id);
@@ -195,6 +232,17 @@ namespace dxvk {
     bool m_hasCamera = false;
     Vector3 m_lastCamera { 0.0f };
     Statistics m_statistics;
+
+    std::vector<QueuedHostBatch> m_hostBatches;
+    uint32_t m_hostQueuedQuads = 0;
+    uint32_t m_hostDroppedQuads = 0;
+    std::vector<uint32_t> m_hostOrder;
+    std::vector<float> m_hostDepths;
+    Rc<DxvkBuffer> m_hostArgs;
+    Rc<DxvkBuffer> m_hostVertices;
+    Rc<DxvkBuffer> m_hostBatchTable;
+    Rc<DxvkBuffer> m_hostLight;
+    HostStatistics m_hostStatistics;
   };
 
 }

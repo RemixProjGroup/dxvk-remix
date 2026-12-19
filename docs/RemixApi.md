@@ -1927,6 +1927,91 @@ pass 1.9 or later.
 
 ---
 
+## Host particle batches — `DrawParticleBatch` (1.17)
+
+```c
+typedef struct remixapi_ParticleVertex {
+  float    position[3];  // batch space (transform below), world units
+  float    texcoord[2];
+  uint32_t color;        // 0xAARRGGBB, multiplies the texture
+} remixapi_ParticleVertex;
+
+#define REMIXAPI_PARTICLE_BLEND_ALPHA    0u
+#define REMIXAPI_PARTICLE_BLEND_ADDITIVE 1u
+
+#define REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER      0x1u   // drawn in the given order, not sorted
+#define REMIXAPI_PARTICLE_BATCH_FLAG_UNLIT           0x2u   // no scene light, emission only
+#define REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_U         0x4u
+#define REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_V         0x8u
+#define REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR 0x10u  // nothing drawn behind mirrors, glass, water, portals
+
+typedef struct remixapi_ParticleBatchInfo {
+  remixapi_StructType            sType;     // REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO (0x4E560020)
+  void*                          pNext;
+  const remixapi_ParticleVertex* vertices;  // 4 per quad, around it: triangles (0, 1, 2), (0, 2, 3)
+  uint32_t                       quadCount;
+  uint32_t                       blendMode;
+  uint32_t                       flags;
+  uint32_t                       reserved0;
+  uint64_t                       texture;   // texture hash, 0 = white
+  float                          transform[3][4];  // batch space to world, rows; all zero = identity
+  float                          emission[3];      // added to the light; times texture and colour
+  float                          softDistance;     // world units, 0 = hard depth test
+  float                          skyLight;         // 0..1 share of the sky provider's light
+  uint32_t                       reserved1;
+} remixapi_ParticleBatchInfo;
+
+remixapi_ErrorCode DrawParticleBatch(const remixapi_ParticleBatchInfo* info);
+```
+
+Particles the host has already simulated, drawn as textured quads by the
+raster particle pass over the rendered frame, after the upscaler and before
+tone mapping, instead of being submitted as geometry that every ray has to
+test. Use it for non-emissive effects (smoke, dust, steam, mist): the
+particles are not part of the ray-traced scene, so they are not seen in
+reflections, refractions or indirect light, cast no shadow and light nothing.
+Effects that must light the scene stay geometry.
+
+- **Per frame.** A batch is drawn in the frame of the next `Present`, like a
+  `DrawInstance`, and must be submitted again every frame. Call it from the
+  thread that calls `DrawInstance`. The vertices are copied on the call.
+- **Space.** Positions are in the space of `DrawInstance` transforms; the
+  optional `transform` maps the batch's own space to it (a zero matrix is the
+  identity). Quads whose four corners have an alpha of 0 are skipped, so a
+  host need not compact its padding, but sending live quads only is cheaper.
+- **Look.** The colour is the texture times the vertex colour, linearized
+  afterwards unless the texture has an sRGB format, as the path tracer
+  combines them for its albedo; the alpha is their product. The light is the
+  volumetric radiance cache as a traced particle takes it, plus `skyLight`
+  times the sky provider's sky light (scaled by
+  `rtx.particles.skyAmbientScale`, as
+  `remixapi_MaterialInfoOpaqueSkyLitParticleEXT` gives it), plus `emission`.
+  With the sky provider the air and fog in front of the particle apply.
+  `ALPHA` covers what is behind by the alpha; `ADDITIVE` adds the light
+  times the alpha and hides nothing.
+- **Order.** Quads are sorted back to front within the batch (unless
+  `KEEP_ORDER`), and batches are drawn farthest first by their mean depth,
+  before the pass's own rain and snow.
+- **Depth.** Each fragment is tested against the scene's depth with a fade over
+  `softDistance`, and against mirrors, glass and water by the PSR surface's own
+  distance. `HIDE_BEHIND_PSR` hides the batch behind every PSR surface, for
+  particles the host also has traced.
+- **Textures.** `texture` is a texture's hash, as the material texture slots
+  take it (`CreateTexture`, the D3D11 and D3D9 imports). A batch whose texture
+  is not loaded or not known is not drawn that frame.
+
+Returns `INVALID_ARGUMENTS` for a null `info`, null `vertices` with a nonzero
+`quadCount`, an unknown blend mode or flag, nonzero reserved fields, or a
+negative emission or soft distance. Appended to `remixapi_Interface` in 1.17
+(the runtime writes the slot only for callers that pass 1.17 or later) and
+exported as `remixapi_DrawParticleBatch`, so a host with an older header can
+find it with `GetProcAddress`; a runtime without it is a runtime to submit the
+particles as geometry for. Not through the bridge (the slot stays null there),
+and not recorded by the API recorder. How it works:
+[RasterParticles.md](../documentation/RasterParticles.md#host-particle-batches).
+
+---
+
 ## Game-state — `SetGameValue` / `GetGameValue`
 
 ```c

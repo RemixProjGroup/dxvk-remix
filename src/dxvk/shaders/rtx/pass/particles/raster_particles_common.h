@@ -90,7 +90,8 @@ struct RasterParticleArgs {
   uvec4 flags;
   // x: 1 when the sky provider's air and fog apply (documentation/RasterParticles.md, Media), y: 1 / its radiance
   // scale (its radiance to this frame's pre-exposed radiance), z: 1 while the camera is inside a medium, w: world
-  // units per km of the sky provider's distances (0 without it), for the reflection and transmission surfaces.
+  // units per unit of the PSR surface distance in AtmosphereForeground.w (units per km with the sky provider, 1
+  // without it, 0 when it is not known), for the reflection and transmission surfaces.
   vec4 media;
   RasterParticleEmitterGpu emitters[RASTER_PARTICLES_MAX_EMITTERS];
 };
@@ -107,6 +108,59 @@ struct RasterParticle {
   uvec4 light;
 };
 
+// Host particle batches (remixapi_DrawParticleBatch, documentation/RasterParticles.md, Host particle batches).
+// The batch flags are remixapi_ParticleBatchInfo's.
+#define RASTER_HOST_PARTICLES_FLAG_UNLIT 0x2u
+#define RASTER_HOST_PARTICLES_FLAG_HIDE_BEHIND_PSR 0x10u
+// Set by the runtime for REMIXAPI_PARTICLE_BLEND_ADDITIVE.
+#define RASTER_HOST_PARTICLES_FLAG_ADDITIVE 0x10000u
+// Set by the runtime when the sampler already linearizes the texture (an sRGB format, rtx.linearizeSrgbTextures).
+#define RASTER_HOST_PARTICLES_FLAG_TEXTURE_LINEAR 0x20000u
+
+// A host quad corner in world space. 32 bytes.
+struct RasterHostParticleVertex {
+  // xyz: world position; w: unused.
+  vec4 position;
+  vec2 texcoord;
+  // 0xAARRGGBB
+  uint color;
+  // The index of its batch in the batch table.
+  uint batch;
+};
+
+struct RasterHostParticleBatch {
+  // rgb: emitted radiance, pre-exposed; w: the share of the sky provider's light it takes.
+  vec4 emission;
+  // flags (RASTER_HOST_PARTICLES_FLAG_*), unused, unused, unused
+  uvec4 kind;
+};
+
+struct RasterHostParticleArgs {
+  // xyz: camera position; w: 1 when the froxel radiance is valid.
+  vec4 cameraPosition;
+  // x: 1 when the sky provider's air and fog apply, y: 1 / its radiance scale, z: 1 when its light is valid,
+  // w: world units per unit of the PSR surface distance in AtmosphereForeground.w (0 when it is not known).
+  vec4 media;
+  // output width, height, render width, height
+  uvec4 resolution;
+  // vertices, debug view, hide at view model pixels, unused
+  uvec4 counts;
+  // x: this frame's pre-exposure, yzw: unused.
+  vec4 exposure;
+};
+
+// Per draw (one batch): push constants.
+struct RasterHostParticleDrawArgs {
+  uint firstVertex;
+  uint flags;
+  // 1 / soft fade distance in world units, or 0 for a hard depth test.
+  float softScale;
+  uint unused;
+};
+
+// The light of a host quad corner, half-packed: x: lit radiance rg, y: lit radiance b and in-scatter r,
+// z: in-scatter gb, w: unused. The lit radiance carries the transmittance to the camera.
+
 #define RASTER_PARTICLES_BINDING_ARGS 40
 #define RASTER_PARTICLES_BINDING_SOURCE 41
 #define RASTER_PARTICLES_BINDING_TARGET 42
@@ -118,6 +172,11 @@ struct RasterParticle {
 #define RASTER_PARTICLES_BINDING_SHARED_FLAGS 48
 #define RASTER_PARTICLES_BINDING_BACKGROUND 49
 #define RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND 50
+#define RASTER_PARTICLES_BINDING_HOST_ARGS 51
+#define RASTER_PARTICLES_BINDING_HOST_VERTICES 52
+#define RASTER_PARTICLES_BINDING_HOST_BATCHES 53
+#define RASTER_PARTICLES_BINDING_HOST_LIGHT 54
+#define RASTER_PARTICLES_BINDING_HOST_TEXTURE 55
 
 #define RASTER_PARTICLES_MIN_BINDING RASTER_PARTICLES_BINDING_ARGS
 

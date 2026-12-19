@@ -44,6 +44,7 @@
 #include "rtx_vram_budget.h"
 #include "rtx_geometry_utils.h"
 #include "rtx_mesh_refresh.h"
+#include "rtx_raster_particles.h"
 
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
@@ -5562,6 +5563,43 @@ extern "C"
     return 1;
   }
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawParticleBatch(const remixapi_ParticleBatchInfo* info) {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (info == nullptr || !dxvk::host_particles::checkBatch(*info)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    ScopedCpuProfileZone();
+    dxvk::fork_hooks::notifyBeginScene();
+
+    // The copy into world space runs on the caller's thread, so the render thread only sorts and uploads.
+    dxvk::RtxRasterParticles::HostBatch batch;
+    uint32_t skippedQuads = 0;
+    dxvk::host_particles::copyQuads(*info, batch.vertices, skippedQuads);
+    static std::atomic<bool> s_warnedNonFinite { false };
+    if (skippedQuads && !s_warnedNonFinite.exchange(true)) {
+      dxvk::Logger::warn("[RasterParticles] remixapi_DrawParticleBatch: quads with a position that is not finite are not drawn.");
+    }
+    if (batch.vertices.empty()) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    batch.texture = info->texture;
+    batch.flags = info->flags;
+    batch.additive = info->blendMode == REMIXAPI_PARTICLE_BLEND_ADDITIVE;
+    batch.emission = dxvk::Vector3(info->emission[0], info->emission[1], info->emission[2]);
+    batch.softDistance = info->softDistance;
+    batch.skyLight = info->skyLight;
+
+    std::lock_guard lock { s_mutex };
+    remixDevice->EmitCs<false>([cBatch = std::move(batch)](dxvk::DxvkContext* dxvkCtx) mutable {
+      dxvk::RtxContext& ctx = *static_cast<dxvk::RtxContext*>(dxvkCtx);
+      ctx.getCommonObjects()->metaRasterParticles().queueHostBatch(ctx, std::move(cBatch));
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   // remixapi_InstanceInfoMaterialOverrideEXT revision. The override itself is always
   // honoured; rtx.hostImport.shareGeometryAcrossMaterials only controls geometry sharing.
   REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetInstanceMaterialOverrideVersion(void) {
@@ -6318,12 +6356,13 @@ extern "C"
       interf.DestroyInstances = remixapi_DestroyInstances;
       interf.ImportD3D9Buffer = remixapi_ImportD3D9Buffer;
       interf.SetDistortionVolumes = remixapi_SetDistortionVolumes;
+      interf.DrawParticleBatch = remixapi_DrawParticleBatch;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 464, "Add/remove function registration");
+    static_assert(sizeof(interf) == 472, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));

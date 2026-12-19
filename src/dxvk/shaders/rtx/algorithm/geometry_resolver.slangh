@@ -1975,19 +1975,18 @@ void updateNrcOnGBufferHitTrainingAndQueryPaths(
 #endif
 }
 
-// Stores the camera-to-surface distance of a PSR surface (water, glass) for the composite's aerial perspective.
+// Stores the camera-to-surface distance of a PSR surface (water, glass, a mirror) for the composite's aerial
+// perspective and the raster particles' depth test (documentation/RasterParticles.md, Glass, mirrors and portals).
 // Once PSR replaces the primary surface, every G-buffer distance describes the replaced path.
 // The composite otherwise ignores AtmosphereForeground on PSR pixels (see separateForeground),
-// so its w can carry this distance there.
+// so its w can carry this distance there: in km with the sky provider, else in world units.
+// The composite's variant without the sky provider does not read AtmosphereForeground.
 void geometryResolverStorePsrAerialSurfaceDistance(uvec2 pixelCoordinate, float surfaceHitDistance)
 {
-  if (!skyProviderActive())
-  {
-    return;
-  }
-
   vec4 foreground = AtmosphereForeground[pixelCoordinate];
-  foreground.w = max(skyProviderWorldToKm(surfaceHitDistance), 1e-5f);
+  foreground.w = skyProviderActive()
+    ? max(skyProviderWorldToKm(surfaceHitDistance), 1e-5f)
+    : clamp(surfaceHitDistance, 1e-3f, 65000.0f);
   AtmosphereForeground[pixelCoordinate] = foreground;
 }
 

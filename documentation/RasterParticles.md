@@ -17,9 +17,10 @@ One pass, `RtxRasterParticles::dispatch`, runs after the upscaler, the dust part
 the post-processing stack (`rtx_context.cpp`). DLSS-NR comes first because it would denoise the streaks.
 Every post effect (bloom, motion blur, depth of field, RemixFx, auto exposure, tone mapping, HDR output) runs
 after it and applies to the particles. The pass has its own `[PerfGpu]` stage, `RasterParticles`. With no live
-emitter it returns before binding anything.
+emitter and no host batch it returns before binding anything.
 
-Inside the pass, in order: simulate, spawn, draw.
+Inside the pass, in order: the host batches (light, draw), then the emitters (simulate, spawn, draw). Rain and
+snow are drawn over the host batches.
 
 ## Emitters
 
@@ -100,22 +101,69 @@ nothing behind it.
 
 ### Occlusion
 
-The fragment shader tests the particle's view depth against `m_primaryLinearViewZ` at render resolution, four
-taps around the pixel, each faded in over the emitter's soft distance, and averages them. Particles are hidden
-at view model pixels (`rtx.rasterParticles.hideAtViewModel`), whose depth is not the world camera's.
+The fragment shader tests the particle's view depth against `m_primaryLinearViewZ` at render resolution, at the
+four render pixels around the output pixel, each faded in over the soft distance, and weights them bilinearly
+(`raster_particles_visibility.slangh`). The particles draw at output resolution, so the weights make the edges of
+the scene in front of them smooth instead of render-resolution steps. Particles are hidden at view model pixels
+(`rtx.rasterParticles.hideAtViewModel`), whose depth is not the world camera's. Emitters and host batches share
+this test.
 
 ### Glass, mirrors and portals
 
 At a pixel whose primary surface is a reflection or transmission surface (PSR: a mirror, glass, a portal), the
-depth targets hold the surface seen through it. While the sky provider runs, the geometry resolver also writes
-the distance to the PSR surface itself (`m_atmosphereForeground.w`, in km). A particle nearer than that surface
-is drawn whole. Behind it, a reflection-only surface (a mirror, a portal) hides it, and a transmission surface
-(glass) tests it against the depth seen through the glass. Rain behind glass is not tinted or refracted. Without
-the sky provider the PSR surface's distance is not known, and particles are tested against the depth seen through
-it.
+depth targets hold the surface seen through it. The geometry resolver also writes the distance to the PSR
+surface itself (`m_atmosphereForeground.w`: in km while the sky provider runs, in world units without it; the
+composite without the sky provider does not read it). A particle nearer than that surface is drawn, faded in over
+its soft distance in front of the surface. Behind it, a reflection-only surface (a mirror, a portal) hides it, and
+a transmission surface (glass, water) tests it against the depth seen through the glass. A host batch with
+`REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR` is hidden behind every PSR surface, for particles that a host also
+has traced and that would otherwise show twice there. The test is per render pixel, so it only hides a particle
+where the surface's distance is known: a pixel without it is tested against its depth, never hidden for its
+flags alone. Particles behind glass are not tinted or refracted.
 
 Rain and snow emitters (`RASTER_PARTICLES_FLAG_PRECIPITATION`) are not drawn while the camera is inside a
 medium (under water).
+
+## Host particle batches
+
+A host that simulates its own particles can draw them in this pass instead of submitting them as scene geometry,
+with `remixapi_DrawParticleBatch` (`docs/RemixApi.md`, "Host particle batches"). Scene geometry costs every ray
+that passes through it: the particles enter the unordered TLAS, each camera ray runs any-hit with a material and a
+lighting evaluation per particle it crosses, and their BLASes are rebuilt every frame. A host batch costs one
+small compute pass and one draw. In exchange its particles are not seen in reflections, refractions or indirect
+light, cast nothing, and light nothing. So the API suits smoke, dust, steam and other non-emissive effects, and
+emissive effects that must light the scene stay geometry.
+
+- **Submission.** A batch is quads, four corners each (position, texture coordinates, a 0xAARRGGBB colour),
+  a texture by hash, a blend mode (alpha or additive), an emission, a soft distance and a sky light share. The
+  API copies the corners into world space on the caller's thread (`rtx_host_particles.h`) and leaves out quads
+  whose corners all have an alpha of 0. The render thread queues the batch with the frame's instances and
+  resolves its texture, tracked so that all its mips stay resident. Every frame's draw takes all batches queued
+  since the previous one. A batch whose texture is not loaded or not known is not drawn that frame. Over 2^18
+  quads or 4096 batches in a frame, further batches are dropped and counted.
+- **Order.** The CPU sorts each batch's quads back to front by the distance of their centres along the view
+  direction (stable, so equal depths keep the host's order), unless the batch asks to keep its own order. The
+  batches are drawn farthest first by their mean quad depth. Quads of two batches that overlap in depth do not
+  interleave, as in a game that draws each particle system on its own. The blend is premultiplied over, as for
+  emitters, so one pipeline serves both blend modes.
+- **Light.** A compute pass lights each corner as the path tracer lights a particle it resolves with the opacity
+  lighting approximation (`resolve.slangh`): the volumetric radiance cache through `evalVolumetricConsumerNEE`,
+  facing the camera, plus, for a batch's sky light share, the sky provider's sky light (the lifted view direction
+  and the zenith, averaged) times `rtx.particles.skyAmbientScale`. A dark room or a night scene therefore leaves
+  the particles as dark as the traced ones. The emission is added, and the air in front of the corner (Media)
+  multiplies the light and adds its in-scatter for alpha-blended batches. The light is interpolated across the
+  quad and multiplied by the texture times the vertex colour. That product is linearized with `gammaToLinear`
+  unless the texture has an sRGB format (with `rtx.linearizeSrgbTextures`), which is the order the opaque
+  material uses for a traced particle's albedo.
+- **Drawing.** One draw per batch, six vertices per quad from a buffer written for the frame, at output
+  resolution with the unjittered camera, tested as in Occlusion and Glass, mirrors and portals with the batch's
+  soft distance. The debug view (`rtx.rasterParticles.debugView`) shows their overdraw too.
+- **The rest of the frame.** As for emitters: drawn after the upscaler and ray reconstruction, so the particles
+  are sharp but get no temporal anti-aliasing. They write no depth or motion vectors, so frame generation moves
+  them with the scene behind them.
+
+The Raster Particles menu shows the batches and quads drawn in the last frame, the batches waiting for a texture
+and the quads dropped over the limits. The host batches draw whether or not `rtx.rasterParticles.enable` is on.
 
 ## Media
 
@@ -149,9 +197,9 @@ rather than vanishing.
 These parts of the design (`deploy/particle-plan/PLAN.md` in the FO4 workspace) are not built:
 
 - The near-field air and the volumetric (froxel) fog in front of a particle (see Media).
-- Glass, mirrors and portals without the sky provider, and the tint of glass (see Glass, mirrors and portals).
+- The tint of glass (see Glass, mirrors and portals).
 - Light beyond the froxel range (a sun and sky light volume). Emitters far from the camera are unlit.
 - Motion vectors and depth for dense particles (frame generation, depth of field and motion blur see only the
   scene behind them).
-- The typed emitter API, host particle batches, per-particle palette rows and textured particles.
+- The typed emitter API, per-particle palette rows and textured emitter particles.
 - Positions relative to a render-origin anchor. A render-origin shift is treated like a camera cut.

@@ -12,10 +12,12 @@
 #include "rtx_context.h"
 #include "rtx_fork_game_state.h"
 #include "rtx_imgui.h"
+#include "rtx_particle_system.h"
 #include "rtx_numos.h"
 #include "rtx_numos_weather.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_render/rtx_shader_manager.h"
+#include "rtx_texture_manager.h"
 #include "../util/util_global_time.h"
 
 #include "rtx/pass/common_binding_indices.h"
@@ -26,6 +28,9 @@
 #include <rtx_shaders/raster_particles_spawn.h>
 #include <rtx_shaders/raster_particles_vertex.h>
 #include <rtx_shaders/raster_particles_fragment.h>
+#include <rtx_shaders/raster_particles_host_light.h>
+#include <rtx_shaders/raster_particles_host_vertex.h>
+#include <rtx_shaders/raster_particles_host_fragment.h>
 
 namespace dxvk {
 
@@ -103,6 +108,60 @@ namespace dxvk {
       INTERFACE_OUTPUT_SLOTS(1);
     };
 
+    class RasterParticlesHostLightShader : public ManagedShader {
+      SHADER_SOURCE(RasterParticlesHostLightShader, VK_SHADER_STAGE_COMPUTE_BIT, raster_particles_host_light)
+
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        CONSTANT_BUFFER(RASTER_PARTICLES_BINDING_HOST_ARGS)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_VERTICES)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_BATCHES)
+        RW_STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_LIGHT)
+        SAMPLER3D(RASTER_PARTICLES_BINDING_RADIANCE_Y)
+        SAMPLER3D(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG)
+        TEXTURE3D(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
+        TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
+        SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
+      END_PARAMETER()
+    };
+
+    class RasterParticlesHostVertexShader : public ManagedShader {
+      SHADER_SOURCE(RasterParticlesHostVertexShader, VK_SHADER_STAGE_VERTEX_BIT, raster_particles_host_vertex)
+
+      PUSH_CONSTANTS(RasterHostParticleDrawArgs)
+
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        CONSTANT_BUFFER(RASTER_PARTICLES_BINDING_HOST_ARGS)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_VERTICES)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_LIGHT)
+      END_PARAMETER()
+
+      INTERFACE_OUTPUT_SLOTS(5);
+    };
+
+    class RasterParticlesHostFragmentShader : public ManagedShader {
+      SHADER_SOURCE(RasterParticlesHostFragmentShader, VK_SHADER_STAGE_FRAGMENT_BIT, raster_particles_host_fragment)
+
+      PUSH_CONSTANTS(RasterHostParticleDrawArgs)
+
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        CONSTANT_BUFFER(RASTER_PARTICLES_BINDING_HOST_ARGS)
+        SAMPLER2D(RASTER_PARTICLES_BINDING_HOST_TEXTURE)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_SHARED_FLAGS)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND)
+      END_PARAMETER()
+
+      INTERFACE_INPUT_SLOTS(5);
+      INTERFACE_OUTPUT_SLOTS(1);
+    };
+
+    // Per-frame limits of host particle batches. Batches over them are dropped and counted.
+    constexpr uint32_t kMaxHostQuads = 1u << 18;
+    constexpr uint32_t kMaxHostBatches = 4096;
+
     constexpr uint64_t kRainEmitterId = 1;
     constexpr uint64_t kSnowEmitterId = 2;
     constexpr uint32_t kStatisticsFrames = 8;
@@ -146,6 +205,26 @@ namespace dxvk {
 
     vec4 toVec4(const Vector4& v) {
       return vec4(v.x, v.y, v.z, v.w);
+    }
+
+    // Returns a host-visible buffer of at least the given size, the given one when it is large enough. Each frame writes
+    // a fresh slice of it (DxvkBuffer::allocSlice), so frames in flight keep theirs.
+    Rc<DxvkBuffer> hostVisibleBuffer(RtxContext& ctx, const Rc<DxvkBuffer>& current, VkDeviceSize size,
+                                     VkBufferUsageFlags usage, const char* name) {
+      if (current != nullptr && current->info().size >= size) {
+        return current;
+      }
+      VkDeviceSize rounded = 4096;
+      while (rounded < size) {
+        rounded *= 2;
+      }
+      DxvkBufferCreateInfo info;
+      info.size = rounded;
+      info.usage = usage;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+      info.access = usage == VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT ? VK_ACCESS_UNIFORM_READ_BIT : VK_ACCESS_SHADER_READ_BIT;
+      return ctx.getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                           DxvkMemoryStats::Category::RTXBuffer, name);
     }
 
     void setupRasterState(RtxContext& ctx, const Resources::Resource& output) {
@@ -444,7 +523,243 @@ namespace dxvk {
     }
   }
 
+  void RtxRasterParticles::queueHostBatch(RtxContext& ctx, HostBatch&& batch) {
+    const uint32_t quads = uint32_t(batch.vertices.size() / 4);
+    if (!quads) {
+      return;
+    }
+    if (m_hostBatches.size() >= kMaxHostBatches || m_hostQueuedQuads + quads > kMaxHostQuads) {
+      m_hostDroppedQuads += quads;
+      return;
+    }
+
+    QueuedHostBatch queued;
+    if (batch.texture) {
+      // Tracked synchronously, as light gobos are, so every mip stays resident while the batch draws.
+      RtxTextureManager& textureManager = ctx.getCommonObjects()->getTextureManager();
+      TextureRef keyed;
+      if (textureManager.findTextureByUniqueKey(size_t(batch.texture), keyed) && keyed.isValid() &&
+          keyed.getImageHash() == batch.texture) {
+        uint32_t textureIndex = UINT32_MAX;
+        textureManager.addTexture(keyed, SAMPLER_FEEDBACK_INVALID, false, textureIndex);
+        queued.texture = keyed;
+      }
+    }
+    queued.batch = std::move(batch);
+    m_hostQueuedQuads += quads;
+    m_hostBatches.push_back(std::move(queued));
+  }
+
+  float RtxRasterParticles::psrDistanceScale(const Resources::RaytracingOutput& rtOutput, bool skyActive, float skyUnitsPerKm) {
+    // The geometry resolver stores the distance in km while the sky provider runs (cb.skyMode 1), else in world units.
+    if (rtOutput.m_raytraceArgs.skyMode != 1) {
+      return 1.0f;
+    }
+    return skyActive && skyUnitsPerKm > 0.0f ? skyUnitsPerKm : 0.0f;
+  }
+
+  void RtxRasterParticles::drawHostBatches(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
+    std::vector<QueuedHostBatch> batches = std::move(m_hostBatches);
+    m_hostBatches.clear();
+    m_hostStatistics = {};
+    m_hostStatistics.dropped = m_hostDroppedQuads;
+    m_hostQueuedQuads = 0;
+    m_hostDroppedQuads = 0;
+    if (batches.empty()) {
+      return;
+    }
+
+    ScopedCpuProfileZone();
+
+    const RtCamera& camera = ctx.getSceneManager().getCamera();
+    const Vector3 cameraPosition = camera.getPosition();
+    const Vector3 forward = normalize(camera.getDirection());
+    const float cameraArray[3] = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+    const float forwardArray[3] = { forward.x, forward.y, forward.z };
+
+    // Each drawable batch's quads in back-to-front order, one after another in m_hostOrder, and the batches' mean depths.
+    std::vector<uint32_t> drawable;
+    std::vector<uint32_t> orderOffset;
+    std::vector<float> meanDepths;
+    m_hostOrder.clear();
+    std::vector<uint32_t> order;
+    for (uint32_t i = 0; i < batches.size(); ++i) {
+      const QueuedHostBatch& queued = batches[i];
+      if (queued.batch.texture && queued.texture.getImageView() == nullptr) {
+        ++m_hostStatistics.waiting;
+        continue;
+      }
+      const bool keepOrder = (queued.batch.flags & REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER) != 0;
+      meanDepths.push_back(host_particles::orderQuads(queued.batch.vertices, cameraArray, forwardArray, keepOrder, order, m_hostDepths));
+      orderOffset.push_back(uint32_t(m_hostOrder.size()));
+      m_hostOrder.insert(m_hostOrder.end(), order.begin(), order.end());
+      drawable.push_back(i);
+    }
+    if (drawable.empty()) {
+      return;
+    }
+
+    const std::vector<uint32_t> drawOrder = host_particles::orderBatches(meanDepths);
+    const uint32_t vertexCount = uint32_t(m_hostOrder.size() * 4);
+    const uint32_t drawCount = uint32_t(drawable.size());
+
+    ScopedGpuProfileZone(&ctx, "Raster Host Particles");
+    ctx.setFramePassStage(RtxFramePassStage::RasterParticles);
+
+    m_hostVertices = hostVisibleBuffer(ctx, m_hostVertices, VkDeviceSize(vertexCount) * sizeof(RasterHostParticleVertex),
+                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "Raster Host Particle Vertices");
+    m_hostBatchTable = hostVisibleBuffer(ctx, m_hostBatchTable, VkDeviceSize(drawCount) * sizeof(RasterHostParticleBatch),
+                                         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "Raster Host Particle Batches");
+    m_hostArgs = hostVisibleBuffer(ctx, m_hostArgs, sizeof(RasterHostParticleArgs), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                   "Raster Host Particle Args");
+    {
+      const VkDeviceSize lightBytes = VkDeviceSize(vertexCount) * sizeof(uvec4);
+      if (m_hostLight == nullptr || m_hostLight->info().size < lightBytes) {
+        DxvkBufferCreateInfo info;
+        info.size = m_hostVertices->info().size / sizeof(RasterHostParticleVertex) * sizeof(uvec4);
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
+        info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        m_hostLight = ctx.getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
+                                                    "Raster Host Particle Light");
+      }
+    }
+
+    // The vertices in drawing order, and one batch table entry and one draw per batch.
+    struct Draw {
+      uint32_t firstVertex;
+      uint32_t quads;
+      uint32_t batch;
+    };
+    std::vector<Draw> draws;
+    draws.reserve(drawCount);
+    const float preExposure = PreExposure::get();
+    const float skyScale = RtxParticleSystemManager::skyAmbientScale();
+    const DxvkBufferSliceHandle vertexSlice = m_hostVertices->allocSlice();
+    const DxvkBufferSliceHandle batchSlice = m_hostBatchTable->allocSlice();
+    RasterHostParticleVertex* vertexOut = static_cast<RasterHostParticleVertex*>(vertexSlice.mapPtr);
+    RasterHostParticleBatch* batchOut = static_cast<RasterHostParticleBatch*>(batchSlice.mapPtr);
+    uint32_t written = 0;
+    for (uint32_t d = 0; d < drawCount; ++d) {
+      const uint32_t slot = drawOrder[d];
+      const HostBatch& batch = batches[drawable[slot]].batch;
+      const uint32_t quads = uint32_t(batch.vertices.size() / 4);
+      const uint32_t* quadOrder = m_hostOrder.data() + orderOffset[slot];
+      for (uint32_t q = 0; q < quads; ++q) {
+        const host_particles::Vertex* corners = &batch.vertices[size_t(quadOrder[q]) * 4];
+        for (uint32_t c = 0; c < 4; ++c) {
+          RasterHostParticleVertex& out = vertexOut[written + q * 4 + c];
+          out.position = vec4(corners[c].position[0], corners[c].position[1], corners[c].position[2], 0.0f);
+          out.texcoord = vec2(corners[c].texcoord[0], corners[c].texcoord[1]);
+          out.color = corners[c].color;
+          out.batch = d;
+        }
+      }
+      RasterHostParticleBatch& table = batchOut[d];
+      table.emission = toVec4(batch.emission * preExposure, std::clamp(batch.skyLight, 0.0f, 1.0f) * skyScale);
+      table.kind = uvec4 { batch.flags | (batch.additive ? RASTER_HOST_PARTICLES_FLAG_ADDITIVE : 0u), 0, 0, 0 };
+      draws.push_back({ written, quads, drawable[slot] });
+      written += quads * 4;
+    }
+    ctx.invalidateBuffer(m_hostVertices, vertexSlice);
+    ctx.invalidateBuffer(m_hostBatchTable, batchSlice);
+    m_hostStatistics.batches = drawCount;
+    m_hostStatistics.quads = written / 4;
+
+    // The sky provider's air, fog and light, as the emitter path binds them.
+    uint32_t skyActive = 0;
+    uint32_t skyHostOverride = 0;
+    uint32_t skyCloudsValid = 0;
+    float skyUnitsPerKm = 0.0f;
+    float skyRadianceScale = 1.0f;
+    ctx.bindCommonRayTracingResources(rtOutput);
+    ctx.getCommonObjects()->metaNumos().bindCompositeResources(ctx, skyActive, skyUnitsPerKm, skyRadianceScale,
+                                                               skyHostOverride, skyCloudsValid);
+    const bool cameraInMedium = rtOutput.m_raytraceArgs.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
+
+    const RtxGlobalVolumetrics& globalVolumetrics = ctx.getCommonObjects()->metaGlobalVolumetrics();
+    const Resources::Resource& radianceY = globalVolumetrics.getCurrentVolumeAccumulatedRadianceY();
+    const Resources::Resource& radianceCoCg = globalVolumetrics.getCurrentVolumeAccumulatedRadianceCoCg();
+    const bool froxelLight = radianceY.view != nullptr && radianceCoCg.view != nullptr;
+
+    const VkExtent3D outputExtent = rtOutput.m_finalOutput.resource(Resources::AccessType::Read).image->info().extent;
+    const VkExtent3D renderExtent = rtOutput.m_primaryLinearViewZ.image->info().extent;
+
+    RasterHostParticleArgs args {};
+    args.cameraPosition = toVec4(cameraPosition, froxelLight ? 1.0f : 0.0f);
+    args.media = vec4(skyActive && !cameraInMedium ? 1.0f : 0.0f, skyRadianceScale > 0.0f ? 1.0f / skyRadianceScale : 0.0f,
+                      skyActive ? 1.0f : 0.0f, psrDistanceScale(rtOutput, skyActive != 0, skyUnitsPerKm));
+    args.resolution = uvec4 { outputExtent.width, outputExtent.height, renderExtent.width, renderExtent.height };
+    args.counts = uvec4 { vertexCount, uint32_t(debugView()), hideAtViewModel() ? 1u : 0u, 0 };
+    args.exposure = vec4(preExposure, 0.0f, 0.0f, 0.0f);
+    const DxvkBufferSliceHandle argsSlice = m_hostArgs->allocSlice();
+    std::memcpy(argsSlice.mapPtr, &args, sizeof(args));
+    ctx.invalidateBuffer(m_hostArgs, argsSlice);
+
+    // The light of every corner.
+    Rc<DxvkSampler> linearSampler = ctx.getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
+    ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_ARGS, DxvkBufferSlice(m_hostArgs));
+    ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_VERTICES, DxvkBufferSlice(m_hostVertices));
+    ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_BATCHES, DxvkBufferSlice(m_hostBatchTable));
+    ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_LIGHT, DxvkBufferSlice(m_hostLight));
+    ctx.bindResourceView(RASTER_PARTICLES_BINDING_RADIANCE_Y, froxelLight ? radianceY.view : nullptr, nullptr);
+    ctx.bindResourceView(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG, froxelLight ? radianceCoCg.view : nullptr, nullptr);
+    ctx.bindResourceSampler(RASTER_PARTICLES_BINDING_RADIANCE_Y, linearSampler);
+    ctx.bindResourceSampler(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG, linearSampler);
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RasterParticlesHostLightShader::getShader());
+    ctx.dispatch((vertexCount + 63) / 64, 1, 1);
+
+    // The draws, farthest batch first. Untextured batches sample white.
+    Rc<DxvkImageView> white;
+    for (const Draw& draw : draws) {
+      if (batches[draw.batch].texture.getImageView() == nullptr) {
+        white = ctx.getResourceManager().getWhiteTexture(Rc<DxvkContext>(&ctx));
+        break;
+      }
+    }
+    {
+      const DxvkContextState stateCopy = contextState;
+
+      ctx.bindResourceView(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z, rtOutput.m_primaryLinearViewZ.view, nullptr);
+      ctx.bindResourceView(RASTER_PARTICLES_BINDING_SHARED_FLAGS, rtOutput.m_sharedFlags.view, nullptr);
+      ctx.bindResourceView(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND, rtOutput.m_atmosphereForeground.view, nullptr);
+      setupRasterState(ctx, rtOutput.m_finalOutput.resource(Resources::AccessType::ReadWrite));
+      ctx.bindShader(VK_SHADER_STAGE_VERTEX_BIT, RasterParticlesHostVertexShader::getShader());
+      ctx.bindShader(VK_SHADER_STAGE_FRAGMENT_BIT, RasterParticlesHostFragmentShader::getShader());
+      for (const Draw& draw : draws) {
+        const QueuedHostBatch& queued = batches[draw.batch];
+        DxvkImageView* view = queued.texture.getImageView();
+        if (view == nullptr) {
+          ctx.bindResourceView(RASTER_PARTICLES_BINDING_HOST_TEXTURE, white, nullptr);
+        } else {
+          ctx.bindResourceView(RASTER_PARTICLES_BINDING_HOST_TEXTURE, Rc<DxvkImageView>(view), nullptr);
+        }
+        const uint32_t flags = queued.batch.flags;
+        ctx.bindResourceSampler(RASTER_PARTICLES_BINDING_HOST_TEXTURE, ctx.getResourceManager().getSampler(
+          VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR,
+          (flags & REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_U) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT,
+          (flags & REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_V) != 0 ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT,
+          VK_SAMPLER_ADDRESS_MODE_REPEAT));
+
+        RasterHostParticleDrawArgs drawArgs {};
+        drawArgs.firstVertex = draw.firstVertex;
+        drawArgs.flags = flags | (queued.batch.additive ? RASTER_HOST_PARTICLES_FLAG_ADDITIVE : 0u);
+        if (view != nullptr && RtxOptions::linearizeSrgbTextures() && TextureUtils::isSRGB(view->info().format)) {
+          drawArgs.flags |= RASTER_HOST_PARTICLES_FLAG_TEXTURE_LINEAR;
+        }
+        drawArgs.softScale = queued.batch.softDistance > 0.0f ? 1.0f / queued.batch.softDistance : 0.0f;
+        ctx.pushConstants(0, sizeof(drawArgs), &drawArgs);
+        ctx.draw(draw.quads * 6, 1, 0, 0);
+      }
+
+      contextState = stateCopy;
+    }
+  }
+
   void RtxRasterParticles::dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
+    // Host batches are drawn whenever a host submits them: the API call is their opt-in.
+    drawHostBatches(ctx, contextState, rtOutput);
+
     if (!enable()) {
       if (!m_emitters.empty() || m_particles[0] != nullptr) {
         m_emitters.clear();
@@ -679,7 +994,7 @@ namespace dxvk {
                                                                skyHostOverride, skyCloudsValid);
     const bool cameraInMedium = rtOutput.m_raytraceArgs.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
     args.media = vec4(skyActive && !cameraInMedium ? 1.0f : 0.0f, skyRadianceScale > 0.0f ? 1.0f / skyRadianceScale : 0.0f,
-                      cameraInMedium ? 1.0f : 0.0f, skyActive ? skyUnitsPerKm : 0.0f);
+                      cameraInMedium ? 1.0f : 0.0f, psrDistanceScale(rtOutput, skyActive != 0, skyUnitsPerKm));
     ++m_frame;
 
     const VkDeviceSize argsBytes = offsetof(RasterParticleArgs, emitters) + sizeof(RasterParticleEmitterGpu) * work.size();
@@ -759,6 +1074,11 @@ namespace dxvk {
     }
     ImGui::PushID("rasterParticles");
     ImGui::Indent();
+
+    // Host batches draw whether or not the emitters are enabled.
+    ImGui::Text("Host particle batches: %u, quads: %u", m_hostStatistics.batches, m_hostStatistics.quads);
+    ImGui::Text("Host batches waiting for a texture: %u, quads over the limit: %u", m_hostStatistics.waiting,
+                m_hostStatistics.dropped);
 
     RemixGui::Checkbox("Enable", &enableObject());
     ImGui::BeginDisabled(!enable());
