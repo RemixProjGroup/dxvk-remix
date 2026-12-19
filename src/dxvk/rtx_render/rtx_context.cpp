@@ -34,6 +34,7 @@
 #include "rtx_session_log.h"
 #include "rtx_asset_exporter.h"
 #include "rtx_options.h"
+#include "rtx_host_particles.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_host_calibration.h"
 #include "rtx_bindless_resource_manager.h"
@@ -2172,6 +2173,7 @@ namespace dxvk {
     constants.unorderedSkipHitOpacity = RtxOptions::skipTransparentHits()
       ? std::max(RtxOptions::skipOpacityThreshold(), 0.0f)
       : -1.0f;
+    constants.psrUnorderedResolveMaxSteps = secondary_rays::psrMaxSteps(RtxOptions::psrMaxSteps());
 
     constants.eyeArgs.enableEyes = RtxOptions::Eye::enable();
     constants.eyeArgs.normalBendingEyeball = RtxOptions::Eye::eyeballSphereOffset();

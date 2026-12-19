@@ -82,7 +82,8 @@ namespace dxvk {
       Matrix4 xform;
       Matrix4 textureTransform;
       uint32_t categories;
-      // Packed: cameraType (bits 0-7), texgenMode (bits 8-15), isUsingRaytracedRenderTarget (bit 16).
+      // Packed: cameraType (bits 0-7), texgenMode (bits 8-15), isUsingRaytracedRenderTarget (bit 16),
+      // secondaryRaysOnly (bit 17).
       uint32_t miscFlags;
     };
 
@@ -104,7 +105,8 @@ namespace dxvk {
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= (1u << 8), "TexGenMode no longer fits in the 8 bits allocated to it in IdentityHashData::miscFlags");
     data.miscFlags = static_cast<uint32_t>(drawCallState.cameraType)
         | (static_cast<uint32_t>(drawCallState.getTransformData().texgenMode) << 8)
-        | (drawCallState.isUsingRaytracedRenderTarget ? (1u << 16) : 0u);
+        | (drawCallState.isUsingRaytracedRenderTarget ? (1u << 16) : 0u)
+        | (drawCallState.secondaryRaysOnly ? (1u << 17) : 0u);
 
     return hashStructByMemory<IdentityHashData,
         &IdentityHashData::geoHash,

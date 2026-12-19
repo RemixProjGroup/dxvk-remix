@@ -639,6 +639,10 @@ struct RaytraceArgs {
   // Negative = off.
   float unorderedSkipHitOpacity;
 
+  // rtx.unorderedResolve.psrMaxSteps: the most unordered (particle and decal) hits a PSR reflection or transmission ray
+  // walks, 1 to 128 (resolveVertexUnordered). 128, the camera rays' limit, keeps the old behaviour.
+  uint psrUnorderedResolveMaxSteps;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

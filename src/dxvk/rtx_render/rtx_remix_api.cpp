@@ -497,6 +497,27 @@ namespace {
   static_assert(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize) == 24,
                 "The body of a flat struct is the same on x86 and x64");
 
+  // Returns the remixapi_InstanceInfoRayVisibilityEXT chained from pNext, or null.
+  const remixapi_InstanceInfoRayVisibilityEXT* findInstanceRayVisibility(const void* pNext) {
+    struct Header { remixapi_StructType sType; void* pNext; };
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+         h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (h->sType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT) {
+        return reinterpret_cast<const remixapi_InstanceInfoRayVisibilityEXT*>(h);
+      }
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+    }
+    return nullptr;
+  }
+
+  constexpr uint32_t kRayVisibilityBodyRev1 =
+    uint32_t(sizeof(remixapi_InstanceInfoRayVisibilityEXT) - offsetof(remixapi_InstanceInfoRayVisibilityEXT, bodySize));
+  static_assert(kRayVisibilityBodyRev1 == 16, "The body of a flat struct is the same on x86 and x64");
+  constexpr uint32_t kRayVisibilityKnownFlags = REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY;
+
   // An instance tint as the scene keeps it: clamped to [0, 1], and none for (1, 1, 1, 1).
   std::optional<dxvk::Vector4> instanceTint(const float (&tint)[4]) {
     const dxvk::Vector4 clamped {
@@ -516,6 +537,12 @@ namespace {
     if (const remixapi_InstanceTintEXT* tint = findInstanceTint(info.pNext)) {
       constexpr uint32_t kBody = uint32_t(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize));
       if (tint->revision < 1 || tint->bodySize < kBody || !tintFinite(tint->tint)) {
+        return dxvk::SceneInput::Data;
+      }
+    }
+    if (const remixapi_InstanceInfoRayVisibilityEXT* rays = findInstanceRayVisibility(info.pNext)) {
+      if (rays->revision < 1 || rays->bodySize < kRayVisibilityBodyRev1 || (rays->flags & ~kRayVisibilityKnownFlags) != 0 ||
+          rays->reserved != 0) {
         return dxvk::SceneInput::Data;
       }
     }
@@ -1637,6 +1664,9 @@ namespace {
       }
       // A deforming mesh is refit every frame, so each instance keeps geometry of its own.
       desc.deforming = isDeformingMesh(info.mesh);
+      if (const remixapi_InstanceInfoRayVisibilityEXT* rays = findInstanceRayVisibility(info.pNext)) {
+        desc.secondaryRaysOnly = (rays->flags & REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY) != 0;
+      }
       return desc;
     }
 

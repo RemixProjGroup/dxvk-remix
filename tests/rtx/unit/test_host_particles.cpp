@@ -20,8 +20,10 @@
 * DEALINGS IN THE SOFTWARE.
 */
 // The CPU side of host particle batches (rtx_host_particles.h): the argument checks, the copy into world space and the
-// back-to-front order of quads and batches.
+// back-to-front order of quads and batches. Also the secondary-rays-only instance rule (secondary_rays): which mode a
+// flagged instance takes under which options, its mask, the 32-bit index rule and the PSR step cap.
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -158,10 +160,66 @@ namespace {
   }
 }
 
+namespace {
+  using namespace dxvk::secondary_rays;
+
+  void testSecondaryRays() {
+    static_assert(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT == 0x4E56100D, "The struct type value is fixed.");
+    static_assert(sizeof(remixapi_InstanceInfoRayVisibilityEXT) - offsetof(remixapi_InstanceInfoRayVisibilityEXT, bodySize) == 16,
+                  "The body of revision 1 is 16 bytes.");
+    static_assert(REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY == 1u, "The flag value is fixed.");
+
+    const Options good;
+    HiddenReason reason = HiddenReason::Count;
+    expect(chooseMode(false, true, false, good, &reason) == Mode::AllRays && reason == HiddenReason::None,
+           "an instance without the flag keeps every ray");
+    Options bad = good;
+    bad.billboardOrientationCorrection = false;
+    expect(chooseMode(false, false, true, bad) == Mode::AllRays, "options never touch an instance without the flag");
+    expect(chooseMode(true, true, false, good, &reason) == Mode::SecondaryOnly && reason == HiddenReason::None,
+           "a flagged particle with the default options is secondary only");
+    expect(chooseMode(true, false, false, good, &reason) == Mode::Hidden && reason == HiddenReason::NotUnordered,
+           "a flagged instance outside the unordered resolve is hidden");
+    expect(chooseMode(true, true, true, good, &reason) == Mode::Hidden && reason == HiddenReason::PlayerOrViewModel,
+           "a flagged player or view model particle is hidden");
+    expect(chooseMode(true, true, false, bad, &reason) == Mode::Hidden && reason == HiddenReason::OrientationCorrectionOff,
+           "without billboard orientation correction PSR rays use the camera masks: hidden");
+    bad = good;
+    bad.billboardsOnPrimaryRays = true;
+    expect(chooseMode(true, true, false, bad, &reason) == Mode::Hidden && reason == HiddenReason::BillboardsOnPrimaryRays,
+           "with billboards on primary rays camera rays use the PSR masks: hidden");
+    bad = good;
+    bad.separateUnordered = false;
+    expect(chooseMode(true, true, false, bad, &reason) == Mode::Hidden && reason == HiddenReason::SeparateUnorderedOff,
+           "without separate unordered approximations there are no unordered masks: hidden");
+
+    const uint32_t triangles = OBJECT_MASK_UNORDERED_ALL_BLENDED;  // billboards rejected: both halves
+    const uint32_t billboards = OBJECT_MASK_UNORDERED_BLENDED_GEOMETRY;  // billboards accepted: geometry half only
+    expect(applyMask(triangles, Mode::SecondaryOnly) == OBJECT_MASK_UNORDERED_BLENDED_INTERSECTION_PRIMITIVE,
+           "triangles keep the bits PSR and indirect rays use, and lose the camera-ray bits");
+    expect(applyMask(billboards, Mode::SecondaryOnly) == 0u,
+           "with billboards the triangle instance ends at mask 0 (no triangle BLAS)");
+    expect(applyMask(OBJECT_MASK_UNORDERED_ALL_EMISSIVE, Mode::SecondaryOnly) == OBJECT_MASK_UNORDERED_EMISSIVE_INTERSECTION_PRIMITIVE,
+           "emissive particles lose their camera-ray bit too");
+    expect(applyMask(triangles, Mode::Hidden) == 0u, "a hidden instance has mask 0");
+    expect(applyMask(triangles, Mode::AllRays) == triangles, "an unflagged instance keeps its mask");
+
+    expect(billboardIndicesReadable(true, false, 100000, false), "16-bit indices are always read");
+    expect(!billboardIndicesReadable(false, true, 400, false), "32-bit indices stay rejected without the flag");
+    expect(billboardIndicesReadable(false, true, 65536, true), "a flagged mesh of at most 65536 vertices reads 32-bit indices");
+    expect(!billboardIndicesReadable(false, true, 65537, true), "more vertices than 16 bits can index are rejected");
+    expect(!billboardIndicesReadable(false, false, 400, true), "no index buffer is rejected");
+
+    expect(psrMaxSteps(128) == 128 && psrMaxSteps(32) == 32, "the PSR step cap passes 1 to 128 through");
+    expect(psrMaxSteps(0) == 1 && psrMaxSteps(-5) == 1 && psrMaxSteps(1000) == 128, "the PSR step cap is clamped to 1 to 128");
+  }
+}
+
 int main() {
   testChecks();
   testCopy();
   testOrder();
+  testSecondaryRays();
   if (g_failures != 0) {
     std::printf("test_host_particles: %d failures\n", g_failures);
     return 1;

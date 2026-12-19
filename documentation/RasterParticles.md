@@ -165,6 +165,44 @@ emissive effects that must light the scene stay geometry.
 The Raster Particles menu shows the batches and quads drawn in the last frame, the batches waiting for a texture
 and the quads dropped over the limits. The host batches draw whether or not `rtx.rasterParticles.enable` is on.
 
+### Particles in reflections
+
+A host can keep the particles of a batch in mirrors, glass and water by also drawing them as scene geometry that
+only secondary rays see: the same quads in a mesh, drawn with `remixapi_InstanceInfoRayVisibilityEXT` and
+`REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY`, while the batch carries
+`REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR`. On screen the batch draws them; behind a PSR surface the batch is
+hidden (where the surface's distance is known) and the reflected or refracted ray finds the traced copy.
+
+- **Masks.** Camera rays walk the unordered TLAS with the `_GEOMETRY` mask bits, PSR and indirect rays with the
+  `_INTERSECTION_PRIMITIVE` bits while `rtx.enableBillboardOrientationCorrection` is on (`resolve.slangh`). After
+  the billboard step, a flagged instance loses its `_GEOMETRY` bits (`secondary_rays` in `rtx_host_particles.h`,
+  `InstanceManager::applySecondaryRaysOnly`). The camera-ray passes (the G-buffer's unordered walk, the deferred
+  unordered particle kernel and the decal prepare) never see it. PSR and indirect rays cannot be told apart by mask,
+  so indirect rays (probabilistic, `rtx.enableUnorderedResolveInIndirectRays`) see it too.
+- **Billboards.** When every quad qualifies as an intersection billboard (square within 1.5, rectangular, in the
+  camera's view plane, quads as triangles (0, 1, 2) and (0, 2, 3)), the triangle instance ends at mask 0 and builds
+  no BLAS, and PSR rays hit the procedural billboards only. A flagged mesh may use 32-bit indices (the only kind
+  `remixapi_CreateMesh` makes) while it has at most 65536 vertices; unflagged meshes keep the 16-bit rule. A
+  zero-area quad (padding), a long quad or one that does not face the view plane makes the whole instance fall back
+  to triangles, which PSR and indirect rays then hit; the log says once why.
+- **Fallbacks.** With `rtx.enableBillboardOrientationCorrection` off, `rtx.useIntersectionBillboardsOnPrimaryRays`
+  on or `rtx.enableSeparateUnorderedApproximations` off, the mask split does not exist, and a flagged instance is
+  hidden instead (no reflections, as without the flag; one log line). So are flagged instances that are not
+  alpha-blended particles and the player model's or view model's. Behind a ray portal a camera ray uses the PSR
+  masks and sees the traced copy.
+- **Step cap.** The PSR passes share the camera rays' limit of 128 unordered hits per ray. A ray reflected into
+  thick smoke can cross that many cards, each with a material and lighting evaluation.
+  `rtx.unorderedResolve.psrMaxSteps` (default 128, no change) caps them; 32 matches the indirect rays' limit and
+  keeps reflected smoke cheap, and past about 32 overlapping cards the smoke is nearly opaque. It also caps decals
+  seen in PSR. A runtime constant, no shader variant.
+- **Opacity micromaps.** A flagged instance never gets an opacity micromap
+  (`OpacityMicromapManager::calculateInstanceUsesOpacityMicromap`): it is seen only blurred, in reflections and
+  indirect light, where the micromap's memory and bake time buy little. A copy that falls back to triangles runs
+  its any-hit shader on every card it crosses, up to the step cap below.
+- **Look.** The traced copy goes through the path tracer and ray reconstruction (weighted blended OIT, softer),
+  while the batch is drawn sharp after the upscaler with a sorted over blend, so reflected smoke can look a little
+  softer and differ slightly in density.
+
 ## Media
 
 A particle gets the air and fog the composite gives a blended surface at the same distance: each frame, the

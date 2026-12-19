@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "../../../public/include/remix/remix_c.h"
+#include "../shaders/rtx/pass/instance_definitions.h"
 
 namespace dxvk {
   namespace host_particles {
@@ -149,6 +150,93 @@ namespace dxvk {
       std::iota(order.begin(), order.end(), 0u);
       std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return meanDepths[a] > meanDepths[b]; });
       return order;
+    }
+
+  }
+
+  // Particles that only secondary rays see (REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY,
+  // documentation/RasterParticles.md, "Particles in reflections"): the instance mask rule, the option checks and the
+  // PSR step cap. Self-contained, so test_host_particles runs it without the runtime.
+  namespace secondary_rays {
+
+    // What a flagged instance becomes this frame.
+    enum class Mode : uint8_t {
+      AllRays,        // not flagged: no change
+      SecondaryOnly,  // camera rays skip it, PSR and indirect rays see it
+      Hidden,         // no ray sees it (the host's on-screen copy stays the only one)
+    };
+
+    // Why a flagged instance is hidden instead (one log line each).
+    enum class HiddenReason : uint8_t {
+      None,
+      NotUnordered,           // not an alpha-blended particle in the unordered resolve
+      PlayerOrViewModel,      // the player model's or the view model's particles
+      SeparateUnorderedOff,   // rtx.enableSeparateUnorderedApproximations is off: no unordered TLAS masks
+      OrientationCorrectionOff,  // rtx.enableBillboardOrientationCorrection is off: PSR uses the camera-ray masks
+      BillboardsOnPrimaryRays,   // rtx.useIntersectionBillboardsOnPrimaryRays is on: camera rays use the PSR masks
+      Count
+    };
+
+    inline const char* hiddenReasonName(HiddenReason r) {
+      switch (r) {
+      case HiddenReason::NotUnordered: return "not an alpha-blended particle (unordered resolve)";
+      case HiddenReason::PlayerOrViewModel: return "player model or view model";
+      case HiddenReason::SeparateUnorderedOff: return "rtx.enableSeparateUnorderedApproximations is off";
+      case HiddenReason::OrientationCorrectionOff: return "rtx.enableBillboardOrientationCorrection is off";
+      case HiddenReason::BillboardsOnPrimaryRays: return "rtx.useIntersectionBillboardsOnPrimaryRays is on";
+      default: return "none";
+      }
+    }
+
+    struct Options {
+      bool separateUnordered = true;            // rtx.enableSeparateUnorderedApproximations
+      bool billboardOrientationCorrection = true;  // rtx.enableBillboardOrientationCorrection
+      bool billboardsOnPrimaryRays = false;     // rtx.useIntersectionBillboardsOnPrimaryRays
+    };
+
+    // Camera rays mask the unordered TLAS with the _GEOMETRY bits, PSR and indirect rays with the
+    // _INTERSECTION_PRIMITIVE bits while billboard orientation correction is on (resolve.slangh,
+    // resolveVertexUnordered*). A secondary-only instance therefore needs that split: orientation correction on and
+    // billboards off for camera rays. Anything else would either drop it from reflections or show it to camera rays
+    // next to the host's own copy, so it is hidden.
+    inline Mode chooseMode(bool flagged, bool unordered, bool playerOrViewModel, const Options& o,
+                           HiddenReason* reason = nullptr) {
+      HiddenReason r = HiddenReason::None;
+      if (!flagged) {
+        if (reason) *reason = r;
+        return Mode::AllRays;
+      }
+      if (!o.separateUnordered) r = HiddenReason::SeparateUnorderedOff;
+      else if (!o.billboardOrientationCorrection) r = HiddenReason::OrientationCorrectionOff;
+      else if (o.billboardsOnPrimaryRays) r = HiddenReason::BillboardsOnPrimaryRays;
+      else if (!unordered) r = HiddenReason::NotUnordered;
+      else if (playerOrViewModel) r = HiddenReason::PlayerOrViewModel;
+      if (reason) *reason = r;
+      return r == HiddenReason::None ? Mode::SecondaryOnly : Mode::Hidden;
+    }
+
+    // The triangle instance's mask after the billboard step. With qualifying billboards it is already down to the
+    // _GEOMETRY bits, so it ends at 0 and no triangle BLAS is built; otherwise the triangles keep the
+    // _INTERSECTION_PRIMITIVE bits and PSR and indirect rays hit them.
+    inline uint32_t applyMask(uint32_t mask, Mode mode) {
+      switch (mode) {
+      case Mode::SecondaryOnly: return mask & ~uint32_t(OBJECT_MASK_UNORDERED_ALL_GEOMETRY);
+      case Mode::Hidden: return 0u;
+      default: return mask;
+      }
+    }
+
+    // Billboards read their quads on the CPU with 16-bit indices. A secondary-only instance may use 32-bit ones (the
+    // only kind remixapi_CreateMesh makes) while every index fits 16 bits. Others keep the 16-bit rule.
+    inline bool billboardIndicesReadable(bool uint16Indices, bool uint32Indices, uint32_t vertexCount, bool secondaryOnly) {
+      return uint16Indices || (secondaryOnly && uint32Indices && vertexCount <= 65536u);
+    }
+
+    // rtx.unorderedResolve.psrMaxSteps as the shader takes it: the PSR passes' unordered steps, 1 to 128 (the most the
+    // camera-ray passes take, which PSR passes shared before).
+    constexpr uint32_t kMaxPsrUnorderedSteps = 128;
+    inline uint32_t psrMaxSteps(int option) {
+      return option < 1 ? 1u : (option > int(kMaxPsrUnorderedSteps) ? kMaxPsrUnorderedSteps : uint32_t(option));
     }
 
   }

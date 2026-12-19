@@ -572,6 +572,10 @@ struct SceneDraw {
 
   bool isUsingRaytracedRenderTarget = false;
 
+  // Camera rays skip the instance, PSR and indirect rays see it (remixapi_InstanceInfoRayVisibilityEXT,
+  // secondary_rays in rtx_host_particles.h).
+  bool secondaryRaysOnly = false;
+
   // The draw's geometry is new every frame, as the particle system's output is. Its instance is collected the first
   // frame it is not drawn, whatever rtx.numFramesToKeepInstances is.
   bool newGeometryEveryFrame = false;

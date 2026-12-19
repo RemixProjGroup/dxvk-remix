@@ -1252,6 +1252,12 @@ namespace dxvk {
                "With rtx.unorderedResolve.skipTransparentHits on, particle spots whose opacity (texture alpha times vertex alpha times the soft-particle fade) is at or below this value are skipped as well. "
                "0 skips only fully see-through spots (no image change). Small values such as 0.004 (1/255) skip more work in thick smoke, but many very faint overlapping layers can then lose a little density.",
                args.minValue = 0.0f, args.maxValue = 0.05f);
+    RTX_OPTION_ARGS("rtx.unorderedResolve", int, psrMaxSteps, 128,
+               "The most particle and decal hits a reflection or refraction ray off a mirror, glass or water (PSR) walks. "
+               "128 is the camera rays' own limit, which PSR rays shared before this option. A ray through thick smoke can cross well over a hundred smoke cards, "
+               "and each costs a material and lighting evaluation, so a lower limit such as 32 (what indirect rays use) keeps reflected smoke cheap; "
+               "beyond about 32 overlapping cards the smoke is nearly opaque anyway, and the cards past the limit are left out. Takes effect immediately.",
+               args.minValue = 1, args.maxValue = 128);
 
     // Ray Portal Options
     // Note: Not a set as the ordering of the hashes is important. Keep this list small to avoid expensive O(n) searching (should only have 2 or 4 elements usually).

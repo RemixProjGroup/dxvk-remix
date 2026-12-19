@@ -198,6 +198,8 @@ extern "C" {
     // "Version numbers shared with the Fallout 4 line".
     // Added in 1.17. It holds a pointer and does not cross the bridge.
     REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO                  = 0x4E560020,
+    // Added in 1.17. A flat struct.
+    REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT     = 0x4E56100D,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -2302,6 +2304,33 @@ extern "C" {
     uint32_t            revision;      // 1
     float               tint[4];
   } remixapi_InstanceTintEXT;
+
+  // remixapi_InstanceInfoRayVisibilityEXT::flags. Other bits are reserved and must be 0.
+  // Camera rays pass through the instance; reflection and refraction (PSR) rays and indirect rays still see it. For
+  // particles the host also draws on screen another way (remixapi_DrawParticleBatch with
+  // REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR), so they show in mirrors, glass and water without being traced for
+  // every camera ray. Only for alpha-blended particles (instances in the unordered resolve, e.g. with
+  // REMIXAPI_INSTANCE_CATEGORY_BIT_PARTICLE). Other instances are hidden instead, and so is every flagged instance
+  // while these options remove the split between camera and secondary rays: rtx.enableBillboardOrientationCorrection
+  // off, rtx.useIntersectionBillboardsOnPrimaryRays on, rtx.enableSeparateUnorderedApproximations off. The host's
+  // on-screen copy is then the only one, never drawn twice.
+  #define REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY 0x1u
+
+  // Chained on remixapi_InstanceInfo (DrawInstance): which rays see the instance. All zero, or no struct, = every ray
+  // (no change). Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1
+  // or later; other runtimes ignore it, so a host that relies on it checks first. With
+  // REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY a particle mesh made of quads (triangles (0, 1, 2) and
+  // (0, 2, 3) of each four vertices, at most 65536 vertices, no zero-area quads) whose quads face the camera becomes
+  // intersection billboards and builds no triangle BLAS (documentation/RasterParticles.md, "Particles in
+  // reflections"). A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.17.
+  typedef struct remixapi_InstanceInfoRayVisibilityEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 16 for revision 1
+    uint32_t            revision;      // 1
+    uint32_t            flags;         // REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_*
+    uint32_t            reserved;      // 0
+  } remixapi_InstanceInfoRayVisibilityEXT;
 
   // Instance description flags. Other bits are reserved and must be 0.
   // The instance is hidden, as REMIXAPI_INSTANCE_UPDATE_VISIBILITY with visible 0 hides it.
