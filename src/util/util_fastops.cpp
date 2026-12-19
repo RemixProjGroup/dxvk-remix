@@ -23,7 +23,8 @@
 #include <intrin.h>
 #include <cstring>
 
-#include "thread.h"
+#include <thread>
+
 #include "util_math.h"
 #include "util_fastops.h"
 #include "util_worker_scaling.h"
@@ -979,10 +980,11 @@ namespace fast {
     const size_t numChunks = count / safeChunkSize;
 
     // Each parallel task copies one contiguous stripe of whole chunks, with at most one stripe per logical processor.
+    // std::thread (not dxvk::thread) keeps this file free of the thread and log code, so the small fastop tests link without them.
     if (numChunks > 3) {
 #if defined(_MSC_VER)
       const size_t stripeCount = dxvk::worker_scaling::resolveParallelStripeCount(
-        numChunks, 2u, dxvk::thread::hardware_concurrency());
+        numChunks, 2u, std::thread::hardware_concurrency());
       if (stripeCount > 1u) {
         const size_t chunksPerStripe = numChunks / stripeCount;
         const size_t remainderChunks = numChunks % stripeCount;
