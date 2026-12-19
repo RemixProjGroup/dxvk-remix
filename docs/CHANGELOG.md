@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: thin-walled leaves keep their diffuse reflection
+Under the energy-conserving BSDF, a thin-walled material (thin-opaque subsurface with a measurement distance of at most 0.05, such as leaves and paper) splits its diffuse energy into reflection and transmission by the share s = max(t) / max(albedo). The transmission colour t did not get the albedo's later factors, so dark texels and coated leaves lost most or all of their diffuse reflection, and black texels still let the constant through. Now t follows the material's final albedo when the albedo texture is its transmission texture, takes the albedo's darkening from the coat and detail layers otherwise, and without a transmission texture is capped at the constant's largest channel times the albedo. Changes the look of thin-walled materials in every game that has them (the default mode shades all opaque materials with this BSDF): dark and coated leaves reflect more and black texels no longer glow from behind. Other materials are unchanged.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (49fcca0e369 without its wetness parts, 22bdd532988).
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md)
+
 ### Fix: split coat PSR reflections lost part of their ReSTIR GI light
 With `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` and ReSTIR GI's MIS on (`rtx.restirGI.misMode` not 0), the mirror image of a split pixel got its ReSTIR GI specular light only on the frames that picked it, so its indirect reflection came out too dark by the share of frames that lit the kept surface. It is now added on every frame, and the NEE cache's first-bounce sample on those frames gets its MIS weight instead of being counted twice. Only pixels split by that option change; it is off by default, so other games see no difference. Derived from the code; not measured in a game yet.
 - Options: none.

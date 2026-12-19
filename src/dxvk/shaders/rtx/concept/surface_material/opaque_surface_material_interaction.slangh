@@ -1170,7 +1170,9 @@ SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
 
   bool measurementDistanceLoaded = !isDiffusionProfile ? surfaceMaterialInteractionTextureReadHelper(subsurfaceMaterial.subsurfaceThicknessTextureIndex, samplerIndex, surfaceInteraction, subsurfaceMeasurementDistance) : false;
   bool transmittanceColorLoaded = surfaceMaterialInteractionTextureReadHelper(subsurfaceMaterial.subsurfaceTransmittanceTextureIndex, samplerIndex, surfaceInteraction, transmittanceColor);
+#if !OPAQUE_MATERIAL_BSDF_LAYERS
   bool singleScatteringAlbedoLoaded = surfaceMaterialInteractionTextureReadHelper(subsurfaceMaterial.subsurfaceSingleScatteringAlbedoTextureIndex, samplerIndex, surfaceInteraction, subsurfaceSingleScatteringAlbedo);
+#endif
 
   SubsurfaceMaterialInteraction subsurfaceMaterialInteraction;
 
@@ -1182,6 +1184,17 @@ SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
   {
     subsurfaceMaterialInteraction.measurementDistance = subsurfaceMaterial.measurementDistance;
   }
+
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // Thin-walled transmission (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission) multiplies the constant by
+  // the texture instead of replacing it. When the texture is the albedo texture
+  // (rtx.subsurface.transmittanceFollowsAlbedo), opaqueSurfaceMaterialInteractionFinishThinWalledTransmission takes the
+  // material's final albedo instead, so the texture is not read here.
+  const bool isThinWalled = !isDiffusionProfile && energyConservingBsdf &&
+    float(subsurfaceMaterialInteraction.measurementDistance) <= thinOpaqueLambertMaxMeasurementDistance;
+  const bool followsAlbedo = isThinWalled && (subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT) != 0;
+  bool singleScatteringAlbedoLoaded = !followsAlbedo && surfaceMaterialInteractionTextureReadHelper(subsurfaceMaterial.subsurfaceSingleScatteringAlbedoTextureIndex, samplerIndex, surfaceInteraction, subsurfaceSingleScatteringAlbedo);
+#endif
 
   // volumetricAttenuationCoefficient must be read behind measurementDistance, because if using sss textures, the volumetricAttenuationCoefficient need to be calculated base on measurementDistance
   if (transmittanceColorLoaded)
@@ -1216,28 +1229,10 @@ SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
   subsurfaceMaterialInteraction.packedTransmittanceColor = colorToR11G11B10(transmittanceColor.rgb);
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  // Thin-walled transmission (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission) multiplies the constant by
-  // the texture instead of replacing it. When the texture is the albedo texture
-  // (rtx.subsurface.transmittanceFollowsAlbedo) it is read like the albedo.
-  const bool isThinWalled = !isDiffusionProfile && energyConservingBsdf &&
-    float(subsurfaceMaterialInteraction.measurementDistance) <= thinOpaqueLambertMaxMeasurementDistance;
-
   if (singleScatteringAlbedoLoaded && isThinWalled)
   {
-    vec3 transmissionTexel = subsurfaceSingleScatteringAlbedo.rgb;
-    if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT) != 0)
-    {
-      if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB) == 0)
-      {
-        transmissionTexel = gammaToLinear(transmissionTexel);
-      }
-      if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_ALBEDO_TINT) != 0)
-      {
-        transmissionTexel *= gammaToLinear(vec3(subsurfaceMaterial.albedoTint));
-      }
-    }
     subsurfaceMaterialInteraction.packedSingleScatteringAlbedo =
-      colorToR11G11B10(vec3(subsurfaceMaterial.singleScatteringAlbedo) * transmissionTexel);
+      colorToR11G11B10(vec3(subsurfaceMaterial.singleScatteringAlbedo) * subsurfaceSingleScatteringAlbedo.rgb);
   }
   else
 #endif
@@ -1836,6 +1831,48 @@ HexTilingBlend opaqueSurfaceMaterialReadHexTilingBlend(
 
 // Opaque Surface Material Interaction Functions
 
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+// Gives thin-walled transmission's t the factors the albedo got after its texture, since the share
+// s = max(t) / max(albedo) splits the base diffuse energy by it (documentation/FoliageSystem.md, "Thin-walled
+// transmission"). adjustedUndarkenedAlbedo is the albedo before the detail layers and the coat darkening, adjusted for
+// metallic and opacity as the final albedo is.
+// With the albedo texture as the single-scattering albedo texture (SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT),
+// t is the constant times the final albedo, so s is exactly the constant's largest channel for a grey constant.
+// Otherwise t takes the albedo's darkening (detail layers, coat). Without a texture t is also capped at the constant's
+// largest channel times the albedo, so dark texels keep their reflection and black ones transmit nothing.
+void opaqueSurfaceMaterialInteractionFinishThinWalledTransmission(
+  inout OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction, uint subsurfaceMaterialIndex,
+  vec3 adjustedUndarkenedAlbedo)
+{
+  const SubsurfaceMaterial subsurfaceMaterial = subsurfaceMaterialCreate(surfaceMaterialExtensions[subsurfaceMaterialIndex]);
+  const vec3 constant = vec3(subsurfaceMaterial.singleScatteringAlbedo);
+  const float largestConstant = max(constant.r, max(constant.g, constant.b));
+  const vec3 albedo = opaqueSurfaceMaterialInteraction.albedo;
+
+  // The packed value is t over the opacity (opaqueSurfaceMaterialInteractionGetThinWalledTransmission).
+  const float rcpOpacity = 1.0f / max(opaqueSurfaceMaterialInteraction.opacity, materialEpsilon);
+
+  vec3 transmission;
+  if ((subsurfaceMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT) != 0)
+  {
+    transmission = constant * albedo * rcpOpacity;
+  }
+  else
+  {
+    const vec3 darkening = select(adjustedUndarkenedAlbedo > materialEpsilon,
+      saturate(albedo / max(adjustedUndarkenedAlbedo, materialEpsilon)), vec3(1.0f));
+    transmission = vec3(r11g11b10ToColor(opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo)) *
+      darkening;
+    if (subsurfaceMaterial.subsurfaceSingleScatteringAlbedoTextureIndex == BINDING_INDEX_INVALID)
+    {
+      transmission = min(transmission, largestConstant * albedo * rcpOpacity);
+    }
+  }
+
+  opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo = colorToR11G11B10(transmission);
+}
+#endif
+
 OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   OpaqueSurfaceMaterial opaqueSurfaceMaterial,
   Surface surface,
@@ -2179,6 +2216,10 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   // NV-DXVK end
 
   metallic = saturate(metallic * cb.opaqueMaterialArgs.metallicScale + cb.opaqueMaterialArgs.metallicBias);
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  // The albedo before the detail layers and the coat darkening, for thin-walled transmission's t.
+  const vec3 undarkenedAlbedo = albedo;
+#endif
 
   // The layers read with the second texture coordinate set (remixapi_MaterialInfoOpaqueDetailLayersEXT).
   if (opaqueSurfaceMaterial.subsurfaceMaterialIndex != SURFACE_INDEX_INVALID)
@@ -2453,6 +2494,14 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
 
   opaqueSurfaceMaterialInteraction.subsurfaceMaterialInteraction =
     subSurfaceMaterialReadHelper(opaqueSurfaceMaterial.subsurfaceMaterialIndex, surfaceInteraction, opaqueSurfaceMaterial.samplerIndex);
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+  if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
+  {
+    opaqueSurfaceMaterialInteractionFinishThinWalledTransmission(
+      opaqueSurfaceMaterialInteraction, opaqueSurfaceMaterial.subsurfaceMaterialIndex,
+      albedoToAdjustedAlbedo(undarkenedAlbedo, metallic, opacity));
+  }
+#endif
   opaqueSurfaceMaterialInteraction.dlssControlMask = opaqueSurfaceMaterial.dlssControlMask;
 
   // For an eye, load a secondary texture (iris) and blend on top of primary texture (whites)
@@ -2592,8 +2641,7 @@ bool opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(OpaqueSurfaceMat
     opaqueSurfaceMaterialInteractionUsesEnergyConservingBsdf(material);
 }
 
-// The transmission albedo t: the single-scattering albedo as subsurfaceMaterialInteractionCreate read it, times the
-// opacity as for the albedo.
+// The transmission albedo t: the packed single-scattering albedo, times the opacity as for the albedo.
 vec3 opaqueSurfaceMaterialInteractionGetThinWalledTransmission(OpaqueSurfaceMaterialInteraction material)
 {
   return vec3(r11g11b10ToColor(material.subsurfaceMaterialInteraction.packedSingleScatteringAlbedo)) * material.opacity;
