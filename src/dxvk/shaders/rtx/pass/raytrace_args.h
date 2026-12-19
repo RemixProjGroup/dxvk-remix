@@ -634,6 +634,11 @@ struct RaytraceArgs {
   // authored at the original size, such as subsurface radii.
   float viewModelDistanceScale;
 
+  // rtx.unorderedResolve.skipTransparentHits: an unordered (particle) hit whose opacity times soft-particle fade is at or
+  // below this value is skipped before its material is fully evaluated (resolve.slangh, unorderedHitIsTransparent).
+  // Negative = off.
+  float unorderedSkipHitOpacity;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

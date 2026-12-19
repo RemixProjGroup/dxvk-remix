@@ -908,6 +908,57 @@ float oitDepthWeight(float hitT, float tMax)
   return exp(-cb.wboitDepthWeightTuning * z);
 }
 
+// rtx.unorderedResolve.skipTransparentHits: true when an unordered hit on an opaque-type material adds nothing to the
+// unordered blend, so the caller can skip it before the full material evaluation (all texture reads, the froxel
+// lighting and the volumetric attenuation). The hit's weight in the blend is its opacity times the soft-particle fade
+// (blendFactor in the resolve loops). Its emission must vanish with it as well: the lit term carries the opacity in its
+// albedo (albedoToAdjustedAlbedo), and the material's own emission is either absent or follows the opacity
+// (rtx.emissiveFollowsAlphaBlend), so a glowing material that does not follow its opacity is always evaluated.
+// Materials whose opacity the opacity-only read cannot reproduce (parallax, eyes) are never skipped.
+// With a threshold of 0 a skipped hit would have added exactly zero to the WBOIT sums.
+bool unorderedHitIsTransparent(
+  OpaqueSurfaceMaterial opaqueSurfaceMaterial,
+  Surface surface,
+  SurfaceInteraction surfaceInteraction,
+  float hitDistance, float tMax)
+{
+  const float threshold = cb.unorderedSkipHitOpacity;
+  if (threshold < 0.0f)
+  {
+    return false;
+  }
+
+  if (opaqueSurfaceMaterial.hasValidDisplacement() || (cb.eyeArgs.enableEyes && surface.isEye))
+  {
+    return false;
+  }
+
+  const bool emissionFollowsOpacity = opaqueSurfaceMaterial.emissiveIntensity == 0.0f ||
+    (cb.emissiveFollowsAlphaBlend != 0 && !surface.isBlendingDisabled &&
+     (uint(surface.blendType) == uint(BlendType::kAlpha) || uint(surface.blendType) == uint(BlendType::kReverseAlpha)));
+  if (!emissionFollowsOpacity)
+  {
+    return false;
+  }
+
+  // Same fade as the resolve loops apply after the material evaluation.
+  const float softBlendFactor = saturate((tMax - hitDistance) / (tMax * uint16BitsToF32(cb.particleSoftnessFactor)));
+  const float blendFactor = surface.isParticle ? softBlendFactor : 1.0f;
+
+  if (blendFactor > 0.0f &&
+      opaqueSurfaceMaterialInteractionCalcOpacity(opaqueSurfaceMaterial, surface, surfaceInteraction) * blendFactor > threshold)
+  {
+    return false;
+  }
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+  // The full evaluation would have written this; texture streaming keeps seeing the material.
+  storeSamplerFeedback(opaqueSurfaceMaterial.samplerFeedbackStamp, surfaceInteraction);
+#endif
+
+  return true;
+}
+
 void resolveVertexUnorderedParticles<
   let RAY_FLAGS : uint>(
   uint8_t resolveMode, Ray ray, uint rayMask,
@@ -1124,6 +1175,11 @@ void resolveVertexUnorderedParticles<
     if (polymorphicType == surfaceMaterialTypeOpaque)
     {
       const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
+
+      if (unorderedHitIsTransparent(opaqueSurfaceMaterial, surface, surfaceInteraction, rayHitInfo.hitDistance, ray.tMax))
+      {
+        continue;
+      }
 
       const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
         opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
@@ -1508,6 +1564,12 @@ void resolveVertexUnordered<
     if (polymorphicType == surfaceMaterialTypeOpaque)
     {
       const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
+
+      if (ENABLE_PARTICLES && !isDecal &&
+          unorderedHitIsTransparent(opaqueSurfaceMaterial, surface, surfaceInteraction, rayHitInfo.hitDistance, ray.tMax))
+      {
+        continue;
+      }
 
       const OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
         opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);

@@ -5311,6 +5311,14 @@ namespace dxvk {
 
       RemixGui::Separator();
       RemixGui::SliderFloat("Particle Softness", &RtxOptions::particleSoftnessFactorObject(), 0.f, 0.5f);
+      RemixGui::Checkbox("Skip See-Through Particle Spots", &RtxOptions::skipTransparentHitsObject());
+      RemixGui::SetTooltipToLastWidgetOnHover("Skips the lighting work where a ray crosses a fully see-through part of a particle (smoke sprite corners and edges). "
+                                              "Faster in thick smoke, with no change to the image at a threshold of 0.");
+      ImGui::BeginDisabled(!RtxOptions::skipTransparentHits());
+      RemixGui::SliderFloat("Skip Below Opacity", &RtxOptions::skipOpacityThresholdObject(), 0.f, 0.05f, "%.4f");
+      RemixGui::SetTooltipToLastWidgetOnHover("Also skips particle spots at or below this opacity. 0 changes nothing in the image; "
+                                              "0.004 (1/255) skips more in thick smoke but can thin out many very faint layers slightly.");
+      ImGui::EndDisabled();
       RemixGui::Separator();
       if (RemixGui::CollapsingHeader("Weighted Blended OIT", collapsingHeaderClosedFlags)) {
         RemixGui::Checkbox("Enable", &RtxOptions::wboitEnabledObject());

@@ -2169,6 +2169,9 @@ namespace dxvk {
     constants.wboitEnergyLossCompensation = RtxOptions::wboitEnergyLossCompensation();
     constants.wboitDepthWeightTuning = RtxOptions::wboitDepthWeightTuning();
     constants.wboitEnabled = RtxOptions::wboitEnabled();
+    constants.unorderedSkipHitOpacity = RtxOptions::skipTransparentHits()
+      ? std::max(RtxOptions::skipOpacityThreshold(), 0.0f)
+      : -1.0f;
 
     constants.eyeArgs.enableEyes = RtxOptions::Eye::enable();
     constants.eyeArgs.normalBendingEyeball = RtxOptions::Eye::eyeballSphereOffset();

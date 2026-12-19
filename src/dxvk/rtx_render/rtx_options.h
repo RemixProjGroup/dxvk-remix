@@ -1244,6 +1244,14 @@ namespace dxvk {
     RTX_OPTION("rtx", float, wboitEnergyLossCompensation, 4.f, "Multiplier for the coverage term in the weighted blended OIT imlementation - allows for some configuration to recover energy loss from the technique.  This is non physical, be careful overtuning ");
     RTX_OPTION("rtx", float, wboitDepthWeightTuning, 2.f, "Allows for tuning the weighted blended OIT depth weight - which can be used to fine tune blending for various circumstances.  This control has a side effect, larger numbers here can adversely affect brightness of emissive blended materials.");
     RTX_OPTION("rtx", bool, wboitEnabled, true, "Enables the new rendering mode for handling alpha blended objects.  Changing this will trigger a shader recompile.  The new mode improves rendering accuracy, especially in cases where there are many layers of transparent things being rendered.");
+    RTX_OPTION("rtx.unorderedResolve", bool, skipTransparentHits, false,
+               "Makes particles and other alpha-blended effects cheaper to ray trace. Each place a ray crosses a particle first checks how see-through the particle is there, "
+               "and skips the lighting and fog work for spots that add nothing to the image, such as the empty corners and soft edges of smoke sprites.\n"
+               "With the threshold at 0 only fully see-through spots are skipped and the image does not change. Particles that glow regardless of their opacity are always fully evaluated.");
+    RTX_OPTION_ARGS("rtx.unorderedResolve", float, skipOpacityThreshold, 0.0f,
+               "With rtx.unorderedResolve.skipTransparentHits on, particle spots whose opacity (texture alpha times vertex alpha times the soft-particle fade) is at or below this value are skipped as well. "
+               "0 skips only fully see-through spots (no image change). Small values such as 0.004 (1/255) skip more work in thick smoke, but many very faint overlapping layers can then lose a little density.",
+               args.minValue = 0.0f, args.maxValue = 0.05f);
 
     // Ray Portal Options
     // Note: Not a set as the ordering of the hashes is important. Keep this list small to avoid expensive O(n) searching (should only have 2 or 4 elements usually).
