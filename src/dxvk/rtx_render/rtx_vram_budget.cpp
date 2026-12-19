@@ -33,6 +33,7 @@
 #include "rtx_accel_manager.h"
 #include "rtx_numos.h"
 #include "rtx_opacity_micromap_manager.h"
+#include "rtx_vram_budget_policy.h"
 
 namespace dxvk {
   namespace vram_budget {
@@ -62,8 +63,8 @@ namespace dxvk {
         uint64_t pooled = 0, scratch = 0, chunks = 0;
         uint64_t pooledAtLog = 0, scratchAtLog = 0, chunksAtLog = 0, importAtLog = 0;
         bool announcedUnavailable = false;
-        // Free space inside device-local chunks, refreshed every kSlackRefreshFrames:
-        // getChunkUsage walks the chunk lists under the type locks.
+        // Usable free space inside device-local chunks (DxvkMemoryChunk::getUsableFreeBytes), refreshed
+        // every kSlackRefreshFrames: getChunkUsage walks the chunk lists under the type locks.
         uint64_t chunkFree = 0;
         uint32_t slackAge = 1u << 30;  // refresh on the first frame
 
@@ -168,6 +169,17 @@ namespace dxvk {
         for (uint32_t heapId = 0; heapId < props.memoryHeapCount; heapId++) {
           if (props.memoryHeaps[heapId].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
             total += allocator.getMemoryHeaps()[heapId].stats.totalAllocated();
+          }
+        }
+        return total;
+      }
+
+      uint64_t deviceLocalUsableChunkFree(DxvkMemoryAllocator& allocator) {
+        const VkPhysicalDeviceMemoryProperties& props = allocator.getMemoryProperties();
+        uint64_t total = 0;
+        for (uint32_t heapId = 0; heapId < props.memoryHeapCount; heapId++) {
+          if (props.memoryHeaps[heapId].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
+            total += allocator.getChunkUsage(heapId).usableFreeBytes;
           }
         }
         return total;
@@ -310,6 +322,7 @@ namespace dxvk {
         sum.emptyChunkCount += pool.emptyChunkCount;
         sum.chunkBytes += pool.chunkBytes;
         sum.freeBytes += pool.freeBytes;
+        sum.usableFreeBytes += pool.usableFreeBytes;
         sum.largestFreeSlice = std::max(sum.largestFreeSlice, pool.largestFreeSlice);
       }
 
@@ -457,6 +470,7 @@ namespace dxvk {
     void update(DxvkDevice* device, AccelManager& accel, OpacityMicromapManager* omm, uint32_t instanceCount) {
       const uint32_t frame = device->getCurrentFrameId();
       DxvkMemoryAllocator& allocator = device->getCommon()->memoryManager();
+      allocator.setSceneContentOwnMemoryMinSize(VkDeviceSize(std::clamp(VramBudget::ownMemoryMinSizeMB(), 0, 32)) << 20);
 
       if (!VramBudget::enable() || !device->extensions().extMemoryBudget) {
         if (!VramBudget::enable() && s.level != 0) {
@@ -502,12 +516,13 @@ namespace dxvk {
       }
       logGrowth(allocator, usage, budget);
 
-      // The level follows demand, the driver's usage minus the free space inside chunks. New
-      // allocations of a chunk's class fill that space before a new chunk is made, so it is
-      // headroom, and what the level's actions free lands there too. While driver usage alone is
-      // high, reclaiming returns chunk memory without lowering quality.
+      // The level follows demand, the driver's usage minus the usable free space inside chunks.
+      // New allocations of a chunk's class fill that space, draining chunks included, before a new
+      // chunk is made, so it is headroom, and what the level's actions free lands there too. Holes
+      // too small for a typical allocation are not headroom. While driver usage alone is high,
+      // reclaiming returns chunk memory without lowering quality.
       if (++s.slackAge >= kSlackRefreshFrames) {
-        s.chunkFree = deviceLocalChunkFree(allocator);
+        s.chunkFree = deviceLocalUsableChunkFree(allocator);
         s.slackAge = 0;
       }
       const uint64_t demand = usage > s.chunkFree ? usage - s.chunkFree : 0;
@@ -523,13 +538,7 @@ namespace dxvk {
       const double frac = double(demand) / double(budget);
       const double driverFrac = double(usage) / double(budget);
 
-      uint32_t target = 0;
-      for (uint32_t l = 1; l <= 3; l++) {
-        if (frac >= t[l]) {
-          target = l;
-        }
-      }
-      target = std::min(target, maxLevel);
+      const uint32_t target = pressureTarget(frac, t, maxLevel);
 
       const uint32_t prevLevel = s.level;
       if (target > s.level) {
@@ -551,10 +560,8 @@ namespace dxvk {
       publish(s.level);
 
       // Reclaiming has no visual cost, so it also runs while driver usage alone is above the
-      // Elevated threshold. Above the High threshold draining chunks must empty, so allocations
-      // that fit nowhere else make a new chunk instead of using one.
+      // Elevated threshold.
       const bool reclaim = s.level >= 1 || driverFrac >= double(t[1]);
-      allocator.setDrainingBeforeNewChunk(driverFrac < double(t[2]));
       if (reclaim && VramBudget::freeIdleAccelMemory()) {
         s.pooled += accel.releaseIdlePooledBlas();
         if (frame % 30 == 0) {
@@ -715,7 +722,7 @@ namespace dxvk {
         "[VramBudget] frame ", frame, " level ", s.level, " (", kLevelNames[s.level], ")",
         s.level != prevLevel ? str::format(" changed from ", prevLevel) : std::string(),
         " | demand ", mib(demand), " / budget ", mib(budget), " (", uint32_t(frac * 1000.0) / 10.0, "%): driver usage ",
-        mib(usage), " (", uint32_t(driverFrac * 1000.0) / 10.0, "%) minus ", mib(s.chunkFree), " free inside chunks",
+        mib(usage), " (", uint32_t(driverFrac * 1000.0) / 10.0, "%) minus ", mib(s.chunkFree), " usable free inside chunks",
         reclaim && s.level == 0 ? ", reclaiming" : "", ", to release ", mib(s_bytesToRelease.load()),
         " | dxvk allocated ", mib(allocated), ", used ", mib(used), ", slack ", mib(allocated > used ? allocated - used : 0),
         " (free inside chunks ", mib(chunkFree), ", ", emptyChunks, " empty chunks, dedicated ", mib(allocated > chunkBytes ? allocated - chunkBytes : 0), ")",
@@ -749,6 +756,23 @@ namespace dxvk {
           : std::string(),
         " | OMM x", ommBudgetScale(), ", texture budget x", textureBudgetScale(), ", import cap ", importDimensionCap(),
         ", compaction ", forceBlasCompaction() ? "forced" : "option", ", host release ", s_requestHostRelease.load() ? "requested" : "no"));
+
+      // One grep-friendly line per log interval for block reuse: blocks (chunks) opened and freed, memory
+      // of its own made and freed since the last line, and free space per block kind.
+      std::string blockKinds;
+      for (uint32_t p = 0; p < uint32_t(DxvkMemoryAllocator::ChunkPool::Count); p++) {
+        const DxvkMemoryAllocator::PoolUsage& pool = pools[p];
+        const char* name = DxvkMemoryAllocator::chunkPoolName(DxvkMemoryAllocator::ChunkPool(p));
+        blockKinds += str::format(" ", name, ".blocks=", pool.chunkCount, " ", name, ".draining=", pool.drainingCount,
+          " ", name, ".blockMiB=", pool.chunkBytes >> 20, " ", name, ".freeMiB=", pool.freeBytes >> 20,
+          " ", name, ".usableFreeMiB=", pool.usableFreeBytes >> 20);
+      }
+      Logger::status(str::format(
+        "[VramBlocks] frame=", frame, " level=", s.level, " driverMiB=", usage >> 20, " budgetMiB=", budget >> 20,
+        " driverPct=", uint32_t(driverFrac * 1000.0) / 10.0, " allocatedMiB=", allocated >> 20, " usedMiB=", used >> 20,
+        " creditedFreeMiB=", s.chunkFree >> 20, " blocksOpened=", allocTiming.chunksMade, " blocksFreed=", allocTiming.chunksFreed,
+        " ownMade=", allocTiming.ownMade, " ownFreed=", allocTiming.ownFreed, " ownLive=", allocator.ownAllocationCount(),
+        " ownMiB=", (allocated > chunkBytes ? allocated - chunkBytes : 0) >> 20, blockKinds));
       s.pooledAtLog = s.pooled;
       s.scratchAtLog = s.scratch;
       s.chunksAtLog = s.chunks;

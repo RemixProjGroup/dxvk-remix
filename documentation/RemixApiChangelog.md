@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface or header change. See `docs/RemixApi.md`, "Object picking values".
 
 ### Changed
+- 2026-12-19: `remixapi_GetMemoryPressure`, no struct or version change.
+  `usageBytes` subtracts only the free space inside the runtime's memory blocks
+  that new allocations can fill (gaps of 1 MiB or more), not all of it, so it
+  can be higher than before for the same scene. Not breaking.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent

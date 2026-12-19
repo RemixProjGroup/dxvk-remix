@@ -3096,9 +3096,10 @@ typedef struct remixapi_InstanceInfoDecalOrderEXT {
 // (rtx.vramBudget). budgetBytes is the driver's budget for the whole process
 // (VK_EXT_memory_budget). usageBytes is the driver's usage for the whole process,
 // so the host's own D3D11 resources on the shared device are included, minus the
-// free space inside the runtime's memory blocks: new allocations fill that space
-// first, and memory the host releases only adds to it. level is the runtime's own
-// pressure level, computed from usageBytes. The runtime reacts first (frees idle BLAS and
+// free space inside the runtime's memory blocks that new allocations can fill (gaps
+// of 1 MiB or more): new allocations fill that space first, and memory the host
+// releases only adds to it. level is the runtime's own pressure level, computed from
+// usageBytes. The runtime reacts first (frees idle BLAS and
 // scratch, shrinks caches, lowers the resolution of new texture copies); when
 // requestHostRelease is set it has run out of cheap levers and asks the host to
 // release content it can rebuild later, far content first, about
@@ -3116,7 +3117,7 @@ typedef struct remixapi_MemoryPressureInfo {
   uint32_t level;               // REMIXAPI_MEMORY_PRESSURE_*
   uint32_t requestHostRelease;  // 1 = please release far content now
   uint32_t frame;               // runtime frame of the sample
-  uint64_t usageBytes;          // device-local usage, whole process, minus free space inside runtime chunks
+  uint64_t usageBytes;          // device-local usage, whole process, minus usable free space inside runtime chunks
   uint64_t budgetBytes;         // device-local budget
   uint64_t bytesToRelease;      // usage above the level-1 release point
 } remixapi_MemoryPressureInfo;

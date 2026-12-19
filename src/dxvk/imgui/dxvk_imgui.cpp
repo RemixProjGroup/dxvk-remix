@@ -5530,7 +5530,7 @@ namespace dxvk {
         const uint32_t level = vram_budget::level();
         ImGui::Text("Level: %u (%s)%s", level, kLevelNames[std::min(level, 3u)],
                     info.requestHostRelease ? ", host asked to release" : "");
-        ImGui::Text("Demand (driver usage minus free space inside chunks): %llu / %llu MiB (%.1f%%), to release %llu MiB",
+        ImGui::Text("Demand (driver usage minus usable free space inside chunks): %llu / %llu MiB (%.1f%%), to release %llu MiB",
                     (unsigned long long) (info.usageBytes >> 20), (unsigned long long) (info.budgetBytes >> 20), pct,
                     (unsigned long long) (info.bytesToRelease >> 20));
         ImGui::Text("Freed so far: pooled BLAS %llu MiB, scratch %llu MiB, empty chunks %llu MiB, import mips ~%llu MiB (%u level changes)",
@@ -5557,6 +5557,9 @@ namespace dxvk {
         RemixGui::DragInt("Released Import Copy Size (px, 0 = keep game image)", &VramBudget::releasedImportMaxSizeObject(), 16.f, 0, 16384);
         RemixGui::DragFloat("Drain Chunks Used Below (%)", &VramBudget::drainOccupancyPercentObject(), 0.5f, 1.f, 100.f, "%.0f");
         RemixGui::Checkbox("Move Textures Out of Draining Chunks", &VramBudget::relocateDrainingTexturesObject());
+        ImGui::EndDisabled();
+        RemixGui::DragInt("Own Memory for Textures From MiB (0 = 32 MiB and up)", &VramBudget::ownMemoryMinSizeMBObject(), 0.1f, 0, 32);
+        ImGui::BeginDisabled(!VramBudget::enable());
         RemixGui::DragInt("Drop Mips Unsampled for Frames (0 = never)", &VramBudget::idleMipFramesObject(), 10.f, 0, 100000);
         RemixGui::DragInt("Evict Micromaps Unused for Frames (0 = at limit only)", &VramBudget::idleMicromapFramesObject(), 10.f, 0, 100000);
         RemixGui::DragInt("Log Interval Frames (0 = changes only)", &VramBudget::logIntervalFramesObject(), 1.f, 0, 100000);

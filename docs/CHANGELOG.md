@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: less VRAM lost to free space inside memory blocks with heavily streamed game textures
+A tester log on a large mod list reached 101 % of the driver's budget within four minutes with about 2.4 GiB free inside memory blocks: streamed 11-21 MiB 4K textures shared 32 MiB scene-content blocks with smaller textures, so freeing one left a hole that a longer-lived texture pinned, and blocks went back to the driver only when empty. Above `highPercent` new allocations also skipped draining blocks and opened new ones, and the pressure level counted all free space inside blocks as headroom, so reclaiming started late. Scene-content resources (game textures and buffers, material textures) of `rtx.vramBudget.ownMemoryMinSizeMB` or more now get device memory of their own, which goes back to the driver when they are freed; an allocation that fits no other block uses free space in a draining block before a new block is made, at every level; demand credits only free slices of 1 MiB or more (256 KiB in small-allocation blocks). A `[VramBlocks]` line at the `[VramBudget]` cadence reports blocks opened and freed, own allocations made, freed and live, and free and usable free space per block kind. This changes where memory comes from in every game.
+- Options: added `rtx.vramBudget.ownMemoryMinSizeMB` (8; 0 = only resources of 32 MiB or more), on by default against the default-off rule because it is the fix. `rtx.vramBudget.highPercent` no longer keeps allocations out of draining blocks. Preset-independent: it changes where memory comes from, not quality.
+- Measured: in an allocator model with the real free list (`test_memory_block_reuse`: 1500 live textures, 15 % of them 11-21 MiB, the rest 0.25-4 MiB, 60,000 replacements), peak allocated memory fell from 1.62-1.71x the live textures to 1.12-1.16x, and blocks opened from 588-849 to 100-103.
+- Commits: port of f317ef23b5d (Fallout 4 line), without the rule from it and 338c5ec8af2 that let driver usage alone raise the level, which 1dce74e6f62 removed again there.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md), [RemixApi-Performance.md](RemixApi-Performance.md)
+
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
 - Options: none.
