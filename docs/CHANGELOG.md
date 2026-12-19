@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: the log no longer fills with "Unknown interface query"
+The D3D11 and DXGI front ends wrote two warning lines for every QueryInterface call with an interface they do not know. A game that queries the same unknown IID all the time fills the log: Fallout 4 queries two such IIDs on the DXGI device and on 1D textures, about 145,000 lines that reached the 20 MB log cap in 6.5 minutes, after which every later line was dropped. Each interface and IID pair is now logged once (`logUnknownInterfaceQuery`, `src/util/com/com_query_log.h`); the calls return what they returned before. The D3D9 front end is unchanged.
+- Options: none.
+- Commits: port of 4da499f85aa (Fallout 4 line).
+
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
 - Options: none.

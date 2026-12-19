@@ -3,6 +3,7 @@
 #include "d3d11_device.h"
 
 #include "../dxvk/dxvk_data.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -116,8 +117,7 @@ namespace dxvk {
        return S_OK;
     }
     
-    Logger::warn("D3D11Buffer::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11Buffer::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   
