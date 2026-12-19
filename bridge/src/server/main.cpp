@@ -55,6 +55,7 @@
 #include "../../../src/util/util_remix_api_discovery.h"
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <d3d9.h>
 #include <assert.h>
 #include <map>
@@ -358,12 +359,14 @@ struct ServerHostBuffer {
 };
 std::unordered_map<uint64_t, ServerHostBuffer> gHostBuffers;
 
-// The chained structs of one v-next call or one instance, kept here until the call returns.
+// The chained structs of one v-next call, one mesh or one instance, kept here until the call returns.
 struct VNextChain {
   serialize::InstanceInfoObjectPicking objectPicking;
   serialize::InstanceInfoBlend blend;
   serialize::InstanceInfoTransforms boneXforms;
   serialize::InstanceInfoParticleSystem particleSystem;
+  serialize::InstanceInfoGpuInstancing gpuInstancing;
+  remixapi_MeshInfoRefreshGeometryEXT refreshGeometry {};
   remixapi_InstanceInfoBonePaletteEXT palette {};
   remixapi_InstanceInfoMaterialOverrideEXT materialOverride {};
   remixapi_AssetKeyEXT assetKey {};
@@ -387,7 +390,7 @@ void* rebuildFlatStruct(remixapi_StructType sType, const void* pBody, uint32_t b
   return pBytes;
 }
 
-// Reads the extensions the client sends after a v-next struct or an instance (each after a true Bool, then a false
+// Reads the extensions the client sends after a v-next struct, a mesh or an instance (each after a true Bool, then a false
 // Bool) and chains them from pRoot. The structs live in chain.
 void pullVNextChain(const char* command, AnyInfoPrototype* pRoot, VNextChain& chain) {
   AnyInfoPrototype* pTail = pRoot;
@@ -411,6 +414,14 @@ void pullVNextChain(const char* command, AnyInfoPrototype* pRoot, VNextChain& ch
       case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_PARTICLE_SYSTEM_EXT:
         deserializeFromQueue(chain.particleSystem);
         pStruct = &chain.particleSystem;
+        break;
+      case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT:
+        deserializeFromQueue(chain.gpuInstancing);
+        pStruct = &chain.gpuInstancing;
+        break;
+      case REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT:
+        chain.refreshGeometry.sType = extSType;
+        pStruct = &chain.refreshGeometry;
         break;
       case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT:
       {
@@ -484,6 +495,71 @@ void pullVNextChain(const char* command, AnyInfoPrototype* pRoot, VNextChain& ch
     }
     bExtExists = remixapi::pullBool();
   }
+}
+
+// An instance description and its extensions, kept here until the call returns.
+struct PulledInstance {
+  serialize::InstanceInfo info;
+  VNextChain chain;
+  bool meshValid = false;
+};
+
+// Reads an instance description as the client's sendInstanceInfo sends it, and maps its mesh to the runtime's.
+void pullInstanceInfo(const char* command, PulledInstance& instance) {
+  const auto instSType = remixapi::pullSType();
+  assert(instSType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO);
+  (void) instSType;
+  deserializeFromQueue(instance.info);
+
+  MeshHandle meshHandle(instance.info.mesh);
+  instance.meshValid = meshHandle.isValid();
+  if (instance.meshValid) {
+    instance.info.mesh = meshHandle;
+  } else {
+    Logger::err(std::string("[") + command + "] Invalid mesh handle!");
+  }
+
+  instance.info.pNext = nullptr;
+  pullVNextChain(command, &getInfoProto(instance.info), instance.chain);
+}
+
+// Maps the client's retained-instance handles to the runtime's. A handle whose create failed is not in it.
+std::unordered_map<uint64_t, uint64_t> gRetainedHandles;
+
+// Returns the runtime's retained-instance handle, or 0 for a handle the server does not know.
+uint64_t mapRetained(uint64_t clientHandle) {
+  const auto found = gRetainedHandles.find(clientHandle);
+  return found != gRetainedHandles.end() ? found->second : 0;
+}
+
+// Maps the client's host-setting handles to the runtime's.
+std::unordered_map<uint32_t, remixapi_HostSettingHandle> gHostSettingHandles;
+
+// Set by the first poll. The generation is published from then on.
+bool gHostSettingsPolled = false;
+
+// Publishes the runtime's host-settings generation in the block that the client reads without a round trip
+// (util_queryresults.h).
+void publishHostSettingsGeneration() {
+  auto* const pBlock = bridge_util::QueryResults::block();
+  if (!gHostSettingsPolled || pBlock == nullptr) {
+    return;
+  }
+  if (const auto fn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingsGeneration>("remixapi_GetHostSettingsGeneration")) {
+    pBlock->hostSettingsGeneration.store(static_cast<uint32_t>(fn()), std::memory_order_relaxed);
+    pBlock->hostSettingsPublished.store(1, std::memory_order_release);
+  }
+}
+
+// Reads a string that the client sent with its terminator. An empty item reads as an empty string.
+std::string pullString() {
+  void* pChars = nullptr;
+  const uint32_t size = DeviceBridge::get_data(&pChars);
+  if (pChars == nullptr || size == 0) {
+    return std::string();
+  }
+  const char* const pStr = static_cast<const char*>(pChars);
+  return std::string(pStr, strnlen(pStr, size));
 }
 }
 
@@ -1115,6 +1191,7 @@ void ProcessDeviceCommandQueue() {
           Logger::trace("Present semaphore released successfully.");
 #endif
         }
+        publishHostSettingsGeneration();
         DeviceBridge::perfOnFrame();
         break;
       }
@@ -2184,6 +2261,7 @@ void ProcessDeviceCommandQueue() {
           Logger::trace("Present semaphore released successfully.");
 #endif
         }
+        publishHostSettingsGeneration();
         DeviceBridge::perfOnFrame();
         break;
       }
@@ -3318,6 +3396,8 @@ void ProcessDeviceCommandQueue() {
           serialize::MaterialInfoTranslucent translucent;
           serialize::MaterialInfoPortal portal;
           serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
+          serialize::MaterialInfoOpaqueAlbedoTint albedoTint;
+          serialize::MaterialInfoTerrainLayers terrainLayers;
         } exts;
         memset(&exts, 0, sizeof(MaterialExtensions));
         // Flat structs (remixapi_MaterialInfoMappingEXT among them), rebuilt with this process's header.
@@ -3373,6 +3453,22 @@ void ProcessDeviceCommandQueue() {
               deserializeFromQueue(exts.skyLitParticle);
               pInfoProto->pNext = &(exts.skyLitParticle);
               pInfoProto = &getInfoProto(exts.skyLitParticle);
+              break;
+            }
+            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT:
+            {
+              assert(!exts.albedoTint.pNext);
+              deserializeFromQueue(exts.albedoTint);
+              pInfoProto->pNext = &(exts.albedoTint);
+              pInfoProto = &getInfoProto(exts.albedoTint);
+              break;
+            }
+            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT:
+            {
+              assert(!exts.terrainLayers.pNext);
+              deserializeFromQueue(exts.terrainLayers);
+              pInfoProto->pNext = &(exts.terrainLayers);
+              pInfoProto = &getInfoProto(exts.terrainLayers);
               break;
             }
             default:
@@ -3499,6 +3595,9 @@ void ProcessDeviceCommandQueue() {
           surf.material = matHandle;
         }
 
+        VNextChain chain;
+        pullVNextChain("RemixApi_CreateMesh", &getInfoProto(meshInfo), chain);
+
         auto bridgeHandle = DeviceBridge::get_data();
         remixapi_MeshHandle remixApiHandle = nullptr;
         if(remixapi::g_remix.CreateMesh(&meshInfo, &remixApiHandle) == REMIXAPI_ERROR_CODE_SUCCESS) {
@@ -3524,29 +3623,251 @@ void ProcessDeviceCommandQueue() {
 
       case RemixApi_DrawInstance:
       {
-        // The extensions live in exts until the call returns.
-        VNextChain exts;
+        PulledInstance instance;
+        pullInstanceInfo("RemixApi_DrawInstance", instance);
 
-        const auto instSType = remixapi::pullSType();
-        assert(instSType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO);
-        serialize::InstanceInfo instInfo;
-        deserializeFromQueue(instInfo);
-        
-        MeshHandle meshHandle(instInfo.mesh);
-        if(meshHandle.isValid()) {
-          instInfo.mesh = meshHandle;
-        } else {
-          Logger::err("[RemixApi_DrawInstance] Invalid mesh handle!" );
-        }
-
-        instInfo.pNext = nullptr;
-        
-        pullVNextChain("RemixApi_DrawInstance", &getInfoProto(instInfo), exts);
-
-        if(remixapi::g_remix.DrawInstance(&instInfo) != REMIXAPI_ERROR_CODE_SUCCESS) {
+        if(remixapi::g_remix.DrawInstance(&instance.info) != REMIXAPI_ERROR_CODE_SUCCESS) {
           Logger::err("[RemixApi_DrawInstance] Remix API call failed!");
         }
 
+        break;
+      }
+
+      case RemixApi_CreateRetainedInstances:
+      {
+        const uint64_t firstHandle = pullU64();
+        const uint32_t count = DeviceBridge::get_data();
+        // The infos point into the pulled instances, so each one keeps its address.
+        std::vector<std::unique_ptr<PulledInstance>> pulled;
+        std::vector<remixapi_InstanceInfo> infos;
+        std::vector<uint64_t> clientHandles;
+        for (uint32_t i = 0; i < count; ++i) {
+          pulled.push_back(std::make_unique<PulledInstance>());
+          pullInstanceInfo("RemixApi_CreateRetainedInstances", *pulled.back());
+          // The runtime creates nothing when one info is invalid, so an instance without a mesh is left out.
+          if (pulled.back()->meshValid) {
+            infos.push_back(static_cast<const remixapi_InstanceInfo&>(pulled.back()->info));
+            clientHandles.push_back(firstHandle + i);
+          }
+        }
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_CreateRetainedInstances>("remixapi_CreateRetainedInstances");
+        if (infos.empty() || fn == nullptr) {
+          break;
+        }
+        std::vector<uint64_t> runtimeHandles(infos.size(), 0);
+        const remixapi_ErrorCode result = fn(infos.data(), static_cast<uint32_t>(infos.size()), runtimeHandles.data());
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_CreateRetainedInstances] Remix API call failed with %d.", result));
+          break;
+        }
+        for (size_t i = 0; i < runtimeHandles.size(); ++i) {
+          gRetainedHandles[clientHandles[i]] = runtimeHandles[i];
+        }
+        break;
+      }
+
+      case RemixApi_UpdateRetainedInstance:
+      {
+        const uint64_t handle = mapRetained(pullU64());
+        PulledInstance instance;
+        pullInstanceInfo("RemixApi_UpdateRetainedInstance", instance);
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_UpdateRetainedInstance>("remixapi_UpdateRetainedInstance");
+        if (handle == 0 || !instance.meshValid || fn == nullptr) {
+          break;
+        }
+        const remixapi_ErrorCode result = fn(handle, &instance.info);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_UpdateRetainedInstance] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_UpdateRetainedInstances:
+      {
+        const uint32_t count = DeviceBridge::get_data();
+        void* pUpdates = nullptr;
+        const uint32_t size = DeviceBridge::get_data(&pUpdates);
+        if (pUpdates == nullptr || size != count * sizeof(remixapi_RetainedInstanceUpdate)) {
+          Logger::err("[RemixApi_UpdateRetainedInstances] The updates do not have the size of their count.");
+          break;
+        }
+        std::vector<remixapi_RetainedInstanceUpdate> updates(count);
+        memcpy(updates.data(), pUpdates, size);
+        // The runtime applies nothing when one handle is unknown, so the unknown ones are left out.
+        for (auto& update : updates) {
+          update.handle = mapRetained(update.handle);
+        }
+        updates.erase(std::remove_if(updates.begin(), updates.end(),
+                                     [](const remixapi_RetainedInstanceUpdate& update) { return update.handle == 0; }),
+                      updates.end());
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_UpdateRetainedInstances>("remixapi_UpdateRetainedInstances");
+        if (updates.empty() || fn == nullptr) {
+          break;
+        }
+        const remixapi_ErrorCode result = fn(updates.data(), static_cast<uint32_t>(updates.size()));
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_UpdateRetainedInstances] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_DestroyRetainedInstances:
+      {
+        const uint32_t count = DeviceBridge::get_data();
+        void* pHandles = nullptr;
+        const uint32_t size = DeviceBridge::get_data(&pHandles);
+        if (pHandles == nullptr || size != count * sizeof(uint64_t)) {
+          Logger::err("[RemixApi_DestroyRetainedInstances] The handles do not have the size of their count.");
+          break;
+        }
+        std::vector<uint64_t> clientHandles(count);
+        memcpy(clientHandles.data(), pHandles, size);
+        std::vector<uint64_t> runtimeHandles;
+        for (const uint64_t clientHandle : clientHandles) {
+          const auto found = gRetainedHandles.find(clientHandle);
+          if (found != gRetainedHandles.end()) {
+            runtimeHandles.push_back(found->second);
+            gRetainedHandles.erase(found);
+          }
+        }
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_DestroyRetainedInstances>("remixapi_DestroyRetainedInstances");
+        if (runtimeHandles.empty() || fn == nullptr) {
+          break;
+        }
+        const remixapi_ErrorCode result = fn(runtimeHandles.data(), static_cast<uint32_t>(runtimeHandles.size()));
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          Logger::err(format_string("[RemixApi_DestroyRetainedInstances] Remix API call failed with %d.", result));
+        }
+        break;
+      }
+
+      case RemixApi_DrawRetainedInstances:
+      {
+        void* pOrigin = nullptr;
+        const uint32_t size = DeviceBridge::get_data(&pOrigin);
+        float sceneOrigin[3] = {};
+        const bool hasOrigin = pOrigin != nullptr && size == sizeof(sceneOrigin);
+        if (hasOrigin) {
+          memcpy(sceneOrigin, pOrigin, sizeof(sceneOrigin));
+        }
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_DrawRetainedInstances>("remixapi_DrawRetainedInstances")) {
+          const remixapi_ErrorCode result = fn(hasOrigin ? sceneOrigin : nullptr);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_DrawRetainedInstances] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_RegisterHostSetting:
+      {
+        const uint32_t clientHandle = DeviceBridge::get_data();
+        const uint32_t type = DeviceBridge::get_data();
+        const uint32_t flags = DeviceBridge::get_data();
+        double values[5] = {};
+        void* pValues = nullptr;
+        if (DeviceBridge::get_data(&pValues) == sizeof(values) && pValues != nullptr) {
+          memcpy(values, pValues, sizeof(values));
+        }
+        const std::string key = pullString();
+        const std::string label = pullString();
+        const std::string section = pullString();
+        const std::string tooltip = pullString();
+        const uint32_t enumCount = DeviceBridge::get_data();
+        std::vector<std::string> labels;
+        for (uint32_t i = 0; i < enumCount; ++i) {
+          labels.push_back(pullString());
+        }
+        std::vector<const char*> labelPointers;
+        for (const auto& enumLabel : labels) {
+          labelPointers.push_back(enumLabel.c_str());
+        }
+
+        remixapi_HostSettingInfo info = {};
+        info.structSize = sizeof(info);
+        info.key = key.c_str();
+        info.label = label.empty() ? nullptr : label.c_str();
+        info.section = section.empty() ? nullptr : section.c_str();
+        info.tooltip = tooltip.empty() ? nullptr : tooltip.c_str();
+        info.type = static_cast<remixapi_HostSettingType>(type);
+        info.flags = flags;
+        info.minValue = values[0];
+        info.maxValue = values[1];
+        info.step = values[2];
+        info.defaultValue = values[3];
+        info.currentValue = values[4];
+        info.enumLabels = labelPointers.empty() ? nullptr : labelPointers.data();
+        info.enumCount = enumCount;
+
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_RegisterHostSetting>("remixapi_RegisterHostSetting")) {
+          remixapi_HostSettingHandle runtimeHandle = 0;
+          const remixapi_ErrorCode result = fn(&info, &runtimeHandle);
+          if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+            gHostSettingHandles[clientHandle] = runtimeHandle;
+          } else {
+            Logger::err(format_string("[RemixApi_RegisterHostSetting] Remix API call failed with %d for %s.", result, key.c_str()));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_SetHostSettingValue:
+      {
+        const uint32_t clientHandle = DeviceBridge::get_data();
+        void* pValue = nullptr;
+        const uint32_t size = DeviceBridge::get_data(&pValue);
+        const auto found = gHostSettingHandles.find(clientHandle);
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_SetHostSettingValue>("remixapi_SetHostSettingValue");
+        if (fn != nullptr && found != gHostSettingHandles.end() && pValue != nullptr && size == sizeof(double)) {
+          double value = 0.0;
+          memcpy(&value, pValue, sizeof(value));
+          fn(found->second, value);
+        }
+        break;
+      }
+
+      case RemixApi_ClearHostSettings:
+      {
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_ClearHostSettings>("remixapi_ClearHostSettings")) {
+          fn();
+        }
+        gHostSettingHandles.clear();
+        break;
+      }
+
+      case RemixApi_PollHostSettings:
+      {
+        const uint64_t lastGeneration = pullU64();
+        const uint32_t count = DeviceBridge::get_data();
+        void* pHandles = nullptr;
+        const uint32_t handlesSize = DeviceBridge::get_data(&pHandles);
+        gHostSettingsPolled = true;
+
+        const auto generationFn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingsGeneration>("remixapi_GetHostSettingsGeneration");
+        const auto valueFn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingValue>("remixapi_GetHostSettingValue");
+        const bool supported = generationFn != nullptr && valueFn != nullptr;
+        const uint64_t generation = supported ? generationFn() : lastGeneration;
+        std::vector<double> values;
+        if (supported && generation != lastGeneration && count != 0 && pHandles != nullptr &&
+            handlesSize == count * sizeof(uint32_t)) {
+          // An unknown handle reads as NaN.
+          values.assign(count, std::numeric_limits<double>::quiet_NaN());
+          std::vector<uint32_t> clientHandles(count);
+          memcpy(clientHandles.data(), pHandles, handlesSize);
+          for (uint32_t i = 0; i < count; ++i) {
+            const auto found = gHostSettingHandles.find(clientHandles[i]);
+            double value = 0.0;
+            if (found != gHostSettingHandles.end() && valueFn(found->second, &value) == REMIXAPI_ERROR_CODE_SUCCESS) {
+              values[i] = value;
+            }
+          }
+        }
+
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(supported ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_GENERAL_FAILURE));
+        c.send_data(static_cast<uint32_t>(generation & 0xFFFFFFFFull));
+        c.send_data(static_cast<uint32_t>(generation >> 32));
+        c.send_data(static_cast<uint32_t>(values.size() * sizeof(double)), values.empty() ? nullptr : values.data());
         break;
       }
 
@@ -3587,6 +3908,181 @@ void ProcessDeviceCommandQueue() {
           remixapi::g_remix.DrawLightInstance(handle);
         } else {
           Logger::err("[RemixApi_DrawLightInstance] Invalid light handle!" );
+        }
+        break;
+      }
+
+      case RemixApi_SetupCamera:
+      {
+        // Read exactly what the client's remixapi_SetupCamera wrote, whatever is used of it.
+        remixapi_CameraInfo info = {};
+        info.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO;
+        info.type = static_cast<remixapi_CameraType>(DeviceBridge::get_data());
+        float* view = nullptr;
+        const uint32_t viewLen = DeviceBridge::get_data((void**) &view);
+        float* projection = nullptr;
+        const uint32_t projectionLen = DeviceBridge::get_data((void**) &projection);
+        const uint32_t hasParams = DeviceBridge::get_data();
+        float* paramValues = nullptr;
+        const uint32_t paramLen = DeviceBridge::get_data((void**) &paramValues);
+        const uint32_t hasEvents = DeviceBridge::get_data();
+        const uint32_t eventFlags = DeviceBridge::get_data();
+        float* originShift = nullptr;
+        const uint32_t originShiftLen = DeviceBridge::get_data((void**) &originShift);
+        // CameraInfoLensEXT: the client's kCameraLensWords words per lens, at most kMaxCameraLenses.
+        constexpr uint32_t kCameraLensWords = 58;
+        constexpr uint32_t kMaxCameraLenses = 8;
+        const uint32_t lensCount = DeviceBridge::get_data();
+        std::array<remixapi_CameraInfoLensEXT, kMaxCameraLenses> lenses = {};
+        // The reticle texture paths, kept until SetupCamera returns.
+        std::array<std::wstring, kMaxCameraLenses> lensTexturePaths;
+        uint32_t validLenses = 0;
+        for (uint32_t i = 0; i < lensCount; ++i) {
+          uint32_t* words = nullptr;
+          const uint32_t wordsLen = DeviceBridge::get_data((void**) &words);
+          const uint32_t pathBytes = DeviceBridge::get_data();
+          wchar_t* path = nullptr;
+          uint32_t pathLen = 0;
+          if (pathBytes != 0) {
+            pathLen = DeviceBridge::get_data((void**) &path);
+          }
+          if (!words || wordsLen != kCameraLensWords * sizeof(uint32_t) || validLenses >= kMaxCameraLenses) {
+            continue;
+          }
+          // The client's wchar_t is UTF-16, as the server's is on Windows.
+          if (path != nullptr && pathLen >= sizeof(wchar_t)) {
+            lensTexturePaths[validLenses].assign(path, pathLen / sizeof(wchar_t) - 1);
+          }
+          float values[23];
+          memcpy(values, &words[3], sizeof(values));
+          remixapi_CameraInfoLensEXT& lens = lenses[validLenses++];
+          lens.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT;
+          lens.id = uint64_t(words[0]) | (uint64_t(words[1]) << 32);
+          lens.reticle = words[2];
+          lens.eyepieceCenter = remixapi_Float3D { values[0], values[1], values[2] };
+          lens.axis = remixapi_Float3D { values[3], values[4], values[5] };
+          lens.up = remixapi_Float3D { values[6], values[7], values[8] };
+          lens.eyepieceRadius = values[9];
+          lens.objectiveDistance = values[10];
+          lens.objectiveRadius = values[11];
+          lens.magnification = values[12];
+          lens.fieldStopDegrees = values[13];
+          lens.eyeRelief = values[14];
+          lens.tint = remixapi_Float3D { values[15], values[16], values[17] };
+          lens.reticleColor = remixapi_Float3D { values[18], values[19], values[20] };
+          lens.reticleRadiance = values[21];
+          lens.reticleLineWidth = values[22];
+          lens.kind = words[26];
+          lens.aperture = words[27];
+          memcpy(&lens.apertureAspect, &words[28], sizeof(float));
+          lens.visionMode = words[29];
+          lens.lensFlags = words[30];
+          memcpy(&lens.minMagnification, &words[31], sizeof(float));
+          float values2[16];
+          memcpy(values2, &words[32], sizeof(values2));
+          lens.reticleAccentColor = remixapi_Float3D { values2[0], values2[1], values2[2] };
+          lens.reticleAccentRadiance = values2[3];
+          lens.edgeGlowColor = remixapi_Float3D { values2[4], values2[5], values2[6] };
+          lens.edgeGlowStrength = values2[7];
+          lens.edgeShade = values2[8];
+          lens.edgeTint = remixapi_Float3D { values2[9], values2[10], values2[11] };
+          lens.nightTint = remixapi_Float3D { values2[12], values2[13], values2[14] };
+          lens.nightGain = values2[15];
+          lens.markings = words[48];
+          memcpy(&lens.referenceMagnification, &words[49], sizeof(float));
+          float markingValues[8];
+          memcpy(markingValues, &words[50], sizeof(markingValues));
+          lens.markingColor = remixapi_Float3D { markingValues[0], markingValues[1], markingValues[2] };
+          lens.markingRadiance = markingValues[3];
+          lens.markingOpacity = markingValues[4];
+          lens.parallaxDistance = markingValues[5];
+          lens.glareStrength = markingValues[6];
+          lens.dirtStrength = markingValues[7];
+          lens.reticleTexture = lensTexturePaths[validLenses - 1].empty() ? nullptr : lensTexturePaths[validLenses - 1].c_str();
+        }
+
+        if (!view || viewLen != sizeof(info.view) || !projection || projectionLen != sizeof(info.projection)) {
+          Logger::err("[RemixApi_SetupCamera] Malformed camera matrices; call dropped.");
+          break;
+        }
+        memcpy(&info.view[0][0], view, sizeof(info.view));
+        memcpy(&info.projection[0][0], projection, sizeof(info.projection));
+
+        void** tail = &info.pNext;
+        remixapi_CameraInfoParameterizedEXT params = {};
+        if (hasParams && paramValues && paramLen == 16 * sizeof(float)) {
+          params.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
+          remixapi_Float3D* const vecs[4] = { &params.position, &params.forward, &params.up, &params.right };
+          for (int i = 0; i < 4; ++i) {
+            *vecs[i] = remixapi_Float3D { paramValues[i * 3 + 0], paramValues[i * 3 + 1], paramValues[i * 3 + 2] };
+          }
+          params.fovYInDegrees = paramValues[12];
+          params.aspect = paramValues[13];
+          params.nearPlane = paramValues[14];
+          params.farPlane = paramValues[15];
+          *tail = &params;
+          tail = &params.pNext;
+        }
+        remixapi_CameraInfoFrameEventsEXT events = {};
+        if (hasEvents && originShift && originShiftLen == 3 * sizeof(float)) {
+          events.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
+          events.flags = eventFlags;
+          events.originShift = remixapi_Float3D { originShift[0], originShift[1], originShift[2] };
+          *tail = &events;
+          tail = &events.pNext;
+        }
+        for (uint32_t i = 0; i < validLenses; ++i) {
+          *tail = &lenses[i];
+          tail = &lenses[i].pNext;
+        }
+
+        if (!remixapi::g_remix.SetupCamera) {
+          static bool s_warned = false;
+          if (!s_warned) {
+            s_warned = true;
+            Logger::err("[RemixApi_SetupCamera] SetupCamera function pointer is null in g_remix; calls dropped.");
+          }
+          break;
+        }
+        const remixapi_ErrorCode result = remixapi::g_remix.SetupCamera(&info);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          static uint32_t s_failures = 0;
+          if (s_failures++ < 8) {
+            Logger::err(format_string("[RemixApi_SetupCamera] Remix API call failed (error %d)!", static_cast<int>(result)));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_SetCameraMediumMaterial:
+      {
+        const uint32_t uid = DeviceBridge::get_data();
+        remixapi_CameraMediumInfo info = {};
+        info.sType = REMIXAPI_STRUCT_TYPE_CAMERA_MEDIUM_INFO;
+        if (uid != 0) {
+          // An unknown handle (its CreateMaterial failed, or it was destroyed) is dropped
+          // rather than sent as null, which would clear the medium.
+          const auto it = MaterialHandle::s_handleMap.find(uid);
+          if (it == MaterialHandle::s_handleMap.cend()) {
+            Logger::err("[RemixApi_SetCameraMediumMaterial] Invalid material handle!");
+            break;
+          }
+          info.medium = it->second;
+        }
+        if (!remixapi::g_remix.SetCameraMediumMaterial) {
+          static bool s_warned = false;
+          if (!s_warned) {
+            s_warned = true;
+            Logger::err("[RemixApi_SetCameraMediumMaterial] SetCameraMediumMaterial function pointer is null in g_remix; calls dropped.");
+          }
+          break;
+        }
+        const remixapi_ErrorCode result = remixapi::g_remix.SetCameraMediumMaterial(&info);
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          static uint32_t s_failures = 0;
+          if (s_failures++ < 8) {
+            Logger::err(format_string("[RemixApi_SetCameraMediumMaterial] Remix API call failed (error %d)!", static_cast<int>(result)));
+          }
         }
         break;
       }
@@ -3646,7 +4142,7 @@ void ProcessDeviceCommandQueue() {
         const float seconds = *(const float*) secondsPtr;
 
         remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-        if (const auto fn = remixapi::colorGradeFn<PFN_remixapi_SetColorGradePreset>("remixapi_SetColorGradePreset")) {
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_SetColorGradePreset>("remixapi_SetColorGradePreset")) {
           result = fn(name.c_str(), seconds);
         }
         ServerMessage c(Commands::Bridge_Response, currentUID);
@@ -3663,7 +4159,7 @@ void ProcessDeviceCommandQueue() {
         const float seconds = *(const float*) secondsPtr;
         if (fieldsSize == sizeof(float) * 16) {
           const remixapi_ColorGradeEXT grade = remixapi::colorGradeFromFields((const float*) fieldsPtr);
-          if (const auto fn = remixapi::colorGradeFn<PFN_remixapi_SetColorGrade>("remixapi_SetColorGrade")) {
+          if (const auto fn = remixapi::runtimeExport<PFN_remixapi_SetColorGrade>("remixapi_SetColorGrade")) {
             fn(&grade, seconds);
           }
         }
@@ -3683,7 +4179,7 @@ void ProcessDeviceCommandQueue() {
         const float weight = *(const float*) weightPtr;
 
         remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-        if (const auto fn = remixapi::colorGradeFn<PFN_remixapi_MixColorGradePresets>("remixapi_MixColorGradePresets")) {
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_MixColorGradePresets>("remixapi_MixColorGradePresets")) {
           result = fn(nameA.c_str(), nameB.c_str(), weight);
         }
         ServerMessage c(Commands::Bridge_Response, currentUID);
@@ -3697,7 +4193,7 @@ void ProcessDeviceCommandQueue() {
         grade.sType = REMIXAPI_STRUCT_TYPE_COLOR_GRADE_EXT;
         grade.version = REMIXAPI_COLOR_GRADE_VERSION;
         remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-        if (const auto fn = remixapi::colorGradeFn<PFN_remixapi_GetColorGrade>("remixapi_GetColorGrade")) {
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_GetColorGrade>("remixapi_GetColorGrade")) {
           result = fn(&grade);
         }
         ServerMessage c(Commands::Bridge_Response, currentUID);
@@ -3727,7 +4223,7 @@ void ProcessDeviceCommandQueue() {
         if (fieldsSize == sizeof(float) * 16) {
           const remixapi_ColorGradeEXT grade = remixapi::colorGradeFromFields((const float*) fieldsPtr);
           result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-          if (const auto fn = remixapi::colorGradeFn<PFN_remixapi_SaveColorGradePreset>("remixapi_SaveColorGradePreset")) {
+          if (const auto fn = remixapi::runtimeExport<PFN_remixapi_SaveColorGradePreset>("remixapi_SaveColorGradePreset")) {
             result = fn(name.c_str(), &grade);
           }
         }
@@ -3978,6 +4474,20 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_GetVramStats:
+      {
+        // The struct has the same layout on x86 and x64.
+        static_assert(sizeof(remixapi_VramStats) == 96);
+        remixapi_VramStats stats = {};
+        const remixapi_ErrorCode result = remixapi::g_remix.GetVramStats
+          ? remixapi::g_remix.GetVramStats(&stats)
+          : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(result));
+        c.send_data(static_cast<uint32_t>(sizeof(stats)), &stats);
+        break;
+      }
+
       case RemixApi_ImportD3D9TextureVNext:
       {
         GET_HND(pHandle);
@@ -3986,7 +4496,7 @@ void ProcessDeviceCommandQueue() {
         PULL_U(flags);
         PULL_U(respond);
         const auto bridgeHandle = DeviceBridge::get_data();
-        // The game's texture object of this process, which the runtime copies.
+        // The game's texture object of this process, which the runtime copies or samples in place.
         IDirect3DResource9* const pResource = findOrNull(gpD3DResources, pHandle);
         remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
         uint64_t textureHash = 0;

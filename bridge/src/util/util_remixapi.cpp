@@ -436,6 +436,57 @@ void MaterialInfoOpaqueSkyLitParticle::_deserialize(void*& pDeserialize) {
 void MaterialInfoOpaqueSkyLitParticle::_dtor() {
 }
 
+#define MaterialInfoOpaqueAlbedoTintVars sType, \
+                                         albedoTint
+uint32_t MaterialInfoOpaqueAlbedoTint::_calcSize() const {
+  return fold_helper::calcSize(MaterialInfoOpaqueAlbedoTintVars);
+}
+void MaterialInfoOpaqueAlbedoTint::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MaterialInfoOpaqueAlbedoTintVars);
+}
+void MaterialInfoOpaqueAlbedoTint::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueAlbedoTintVars);
+}
+void MaterialInfoOpaqueAlbedoTint::_dtor() {
+}
+
+// Every path is sent, whatever layerCount says.
+#define MaterialInfoTerrainLayersVars sType, \
+                                      layerCount, \
+                                      albedoTextures[0], albedoTextures[1], albedoTextures[2], albedoTextures[3], \
+                                      albedoTextures[4], albedoTextures[5], albedoTextures[6], albedoTextures[7], \
+                                      normalTextures[0], normalTextures[1], normalTextures[2], normalTextures[3], \
+                                      normalTextures[4], normalTextures[5], normalTextures[6], normalTextures[7], \
+                                      weightTextures[0], weightTextures[1], \
+                                      tintTexture, \
+                                      weightUvScale, \
+                                      weightUvOffset, \
+                                      normalsRgbTangentSpace, \
+                                      heightTextures[0], heightTextures[1], heightTextures[2], heightTextures[3], \
+                                      heightTextures[4], heightTextures[5], heightTextures[6], heightTextures[7]
+static_assert(REMIXAPI_TERRAIN_MAX_LAYERS == 8, "MaterialInfoTerrainLayersVars lists 8 layers.");
+uint32_t MaterialInfoTerrainLayers::_calcSize() const {
+  return fold_helper::calcSize(MaterialInfoTerrainLayersVars);
+}
+void MaterialInfoTerrainLayers::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MaterialInfoTerrainLayersVars);
+}
+void MaterialInfoTerrainLayers::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MaterialInfoTerrainLayersVars);
+}
+void MaterialInfoTerrainLayers::_dtor() {
+  for (uint32_t i = 0; i < REMIXAPI_TERRAIN_MAX_LAYERS; ++i) {
+    delete albedoTextures[i];
+    delete normalTextures[i];
+    delete heightTextures[i];
+  }
+  delete weightTextures[0];
+  delete weightTextures[1];
+  delete tintTexture;
+}
+
 //////////////
 // MeshInfo //
 //////////////

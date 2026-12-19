@@ -247,6 +247,12 @@ namespace dxvk {
                   "Tagged surfaces show the texture as irregular patches, each taken from another place in it, that fade into each other. The controls are in the rtx.hexTiling options.\n"
                   "Do not tag textures with a regular pattern, such as bricks, planks, tiles or text: their lines break at the patch borders. It also does not suit textures that hold several unrelated images.\n"
                   "It works on solid surfaces. Cutouts, blended surfaces, decals, water, UI, sky, hair, eyes, baked terrain and animated textures stay as they are.");
+    RTX_OPTION("rtx", fast_unordered_set, highlightHostileTextures, {},
+                  "Textures on draw calls whose directly visible surfaces are outlined in lenses that highlight.\n"
+                  "See rtx.lens.highlightOnAllLenses and documentation/Lens.md.");
+    RTX_OPTION("rtx", fast_unordered_set, heatSourceTextures, {},
+                  "Textures on draw calls that are hot in thermal lens images.\n"
+                  "Other surfaces are warm when emissive and otherwise at ambient temperature with a small sun term.");
     RTX_OPTION("rtx", float, hairCardMipBias, -32.0f,
                "The mip level bias applied to textures on materials tagged as hair cards. Large negative values preserve thin strand detail at a distance.");
     RTX_OPTION("rtx", float, hairCardRoughnessScale, 1.0f,
@@ -517,6 +523,10 @@ namespace dxvk {
       RTX_OPTION("rtx.displacement", float, displacementInFactor, 1.0f, "Scale factor for inwards displacement");
       RTX_OPTION("rtx.displacement", float, displacementOutFactor, 1.0f, "Scale factor for outwards displacement");
       RTX_OPTION("rtx.displacement", uint, maxIterations, 64, "The max number of times the POM raymarch will iterate.");
+      RTX_OPTION("rtx.displacement", uint, terrainMaxLayers, 0,
+                 "The most texture layers a terrain material (remixapi_MaterialInfoTerrainLayersEXT) blends per hit, "
+                 "for its colour, normal and parallax height. 0 blends all of them. Fewer layers cost less, and the "
+                 "layers left out drop from the blend.");
       RTX_OPTION("rtx.displacement", uint, coneSteps, 16,
                  "SCCR: the maximum number of cone steps per march. After that, and where a texel has no cone yet, the "
                  "march continues in linear steps like RaymarchPOM. Higher values resolve deep relief better at a "
@@ -944,6 +954,13 @@ namespace dxvk {
                "Without this, a ray that crosses more cutout texels than it has interactions, such as dense grass or "
                "foliage seen at a low angle, treats the last card it hits as solid, which shows as sharp triangles of "
                "texture and background colour. Rays that do not run out of interactions are unaffected.");
+    RTX_OPTION("rtx", bool, resolveKeepsCoplanarSurfaces, false,
+               "When a resolver ray continues past a cutout or see-through texel, it skips only the triangle it passed "
+               "instead of restarting just behind that triangle's plane, so a surface lying in the same plane is still hit.\n"
+               "Without this, an alpha-tested or alpha-blended overlay drawn flush on a surface (a sign face, poster, crack "
+               "or road marking that is not tagged as a decal) makes the surface under each of its cutout texels see-through.\n"
+               "Applies to resolver rays traced with ray queries: primary and PSR rays by default, and indirect rays when "
+               "rtx.renderPassIntegrateIndirectRaytraceMode is RayQuery.");
     // Cheaper foliage in secondary (indirect) rays. Both default off.
     RTX_OPTION_ARGS("rtx.foliageRays", int, cullNonOpaqueFromBounce, -1,
                "Indirect rays at this bounce and later skip non-opaque geometry instead of alpha testing it. -1: off. "
@@ -1163,6 +1180,9 @@ namespace dxvk {
                "This is generally needed as albedo values for decals may be fairly low when dealing with opaque surfaces, but the translucent diffuse layer requires a fairly high albedo value to result in an expected look.\n"
                "The need for this option could be avoided by simply authoring decals applied to translucent materials with a higher albedo to begin with, but sometimes applications may share decals between different material types.");
 
+    RTX_OPTION("rtx", float, worldSpaceUiEmissiveIntensity, 2.0f,
+               "Emissive intensity of objects rendered as world space UI (rtx.worldSpaceUiTextures, or the WorldUI instance category).\n"
+               "These objects emit their own albedo texture at this intensity. Raise it for screens that should glow brighter.");
     RTX_OPTION("rtx", float, worldSpaceUiBackgroundOffset, -0.01f, "Distance along normal to offset objects rendered as worldspace UI, specifically for the background of screens.");
 
     struct ShadowTerminator {

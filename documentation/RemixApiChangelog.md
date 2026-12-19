@@ -22,6 +22,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
+- 2026-12-13: terrain layers. `remixapi_MaterialInfoTerrainLayersEXT`
+  (`REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT` = 0x4E560106) and
+  `REMIXAPI_TERRAIN_MAX_LAYERS` (8), chained on an opaque material: up to 8
+  albedo, normal and height layers blended per hit by two weight textures, with
+  an optional tint texture. `QueryStructSupport` reports revision 1 on
+  `CREATE_MATERIAL`, and the 32-bit bridge forwards every field for clients of
+  1.5 or later. See `docs/RemixApi.md`, "Terrain layers".
+- 2026-12-13: lenses. `remixapi_CameraInfoLensEXT`
+  (`REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT` = 0x4E560107), chained on a world
+  camera's `remixapi_CameraInfo`, with its `REMIXAPI_CAMERA_LENS_*` values, and the
+  instance categories `REMIXAPI_INSTANCE_CATEGORY_BIT_HIGHLIGHT_HOSTILE` (1 << 28)
+  and `REMIXAPI_INSTANCE_CATEGORY_BIT_HEAT_SOURCE` (1 << 29). `QueryStructSupport`
+  reports the struct on `SETUP_CAMERA`, and the 32-bit bridge forwards it. Mods
+  place lenses on replacement meshes with the `RemixLensAPI` USD schema. See
+  `documentation/Lens.md`.
+- 2026-12-13: `REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK` (0x10) on
+  `remixapi_CameraInfoFrameEventsEXT`: a world camera that becomes the Main
+  camera only in a frame whose draws set none. `QueryStructSupport` reports
+  revision 2 of the struct on `SETUP_CAMERA` for runtimes that know it, and the
+  32-bit bridge forwards the flag.
+- 2026-12-13: through the 32-bit bridge, `GetUIState` returns
+  `REMIXAPI_UI_STATE_ADVANCED` while a Remix menu is open. It always returned
+  `REMIXAPI_UI_STATE_NONE` before. The bridge client also exports
+  `BridgeClient_GetMemoryStats` by name.
+- 2026-12-13: the 32-bit bridge forwards `remixapi_InstanceInfoGpuInstancingEXT`
+  on every instance call, `remixapi_MaterialInfoOpaqueAlbedoTintEXT` on
+  `CreateMaterial`, and `remixapi_MeshInfoRefreshGeometryEXT` and
+  `remixapi_AssetKeyEXT` on `CreateMesh`, for callers of every version.
+- 2026-12-13: version 1.13.0, D3D9 texture import flags. `ImportD3D9TextureVNext` takes
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE` (0x2),
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB` (0x4) and
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA` (0x8), directly and through the
+  bridge. The bridge fills the `CreateMeshBatched` and `GetVramStats` slots.
+- 2026-12-13: the 32-bit bridge client exports `remixapi_RegisterHostSetting`,
+  `remixapi_GetHostSettingsGeneration`, `remixapi_GetHostSettingValue`,
+  `remixapi_SetHostSettingValue` and `remixapi_ClearHostSettings` by name, as
+  the runtime does, and adds `remixapi_PollHostSettings`, which only the bridge
+  client exports. One poll returns the generation and every value that changed,
+  and an unchanged generation is answered without a round trip. No interface
+  change.
+- 2026-12-13: the 32-bit bridge client exports
+  `remixapi_CreateRetainedInstance(s)`, `remixapi_UpdateRetainedInstance(s)`,
+  `remixapi_DestroyRetainedInstances` and `remixapi_DrawRetainedInstances` by
+  name, as the runtime does. No call waits for the server. They forward the
+  extension structs that `DrawInstance` forwards, and `QueryStructSupport`
+  answers for `REMIXAPI_FUNCTION_RETAINED_INSTANCE`. No interface change.
+- 2026-12-13: the 32-bit bridge forwards `SetupCamera` and
+  `SetCameraMediumMaterial`. Both slots were null there. `SetupCamera` carries
+  `remixapi_CameraInfoParameterizedEXT` and `remixapi_CameraInfoFrameEventsEXT`;
+  other chained structs are skipped and reported by `TakeIgnoredStructs`. No
+  interface change.
 - 2026-12-11: `__sky.sealed` game value. `"1"` while `__sky.interior` is `"1"`
   tells NUMOS that the plugin verified the space has no openings to the
   outside, and the v3 haze then gets no sun or sky light. Optional. No interface

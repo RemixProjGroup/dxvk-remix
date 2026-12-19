@@ -39,7 +39,11 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
     XXH64_hash_t normalTextureHash;
     XXH64_hash_t roughnessTextureHash;
     XXH64_hash_t emissiveTextureHash;
+    XXH64_hash_t heightTextureHash;
     float emissiveIntensity;
+    float roughnessConstant;
+    float metallicConstant;
+    float displaceIn;
     std::array<float,3> shaderEmissionColor;
     uint32_t hasShaderEmission;
     uint32_t alphaTestCompareOp;
@@ -63,7 +67,7 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
     uint8_t isVertexColorBakedLighting;
     uint8_t roughnessEncoding;
     uint8_t specularMetalStrength;
-    uint8_t padding[1];
+    uint8_t padding[5];
   };
 
   LegacyMaterialIdentityHashData data{};
@@ -74,7 +78,11 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
   data.normalTextureHash = normalTexture.getImageHash();
   data.roughnessTextureHash = roughnessTexture.getImageHash();
   data.emissiveTextureHash = emissiveTexture.getImageHash();
+  data.heightTextureHash = heightTexture.getImageHash();
   data.emissiveIntensity = emissiveIntensity;
+  data.roughnessConstant = roughnessConstant;
+  data.metallicConstant = metallicConstant;
+  data.displaceIn = displaceIn;
   data.shaderEmissionColor = { shaderEmissionColor.x,shaderEmissionColor.y,shaderEmissionColor.z };
   data.hasShaderEmission = hasShaderEmission;
   data.alphaTestCompareOp = static_cast<uint32_t>(alphaTestCompareOp);
@@ -107,7 +115,11 @@ XXH64_hash_t LegacyMaterialData::computeIdentityHash() const {
       &LegacyMaterialIdentityHashData::normalTextureHash,
       &LegacyMaterialIdentityHashData::roughnessTextureHash,
       &LegacyMaterialIdentityHashData::emissiveTextureHash,
+      &LegacyMaterialIdentityHashData::heightTextureHash,
       &LegacyMaterialIdentityHashData::emissiveIntensity,
+      &LegacyMaterialIdentityHashData::roughnessConstant,
+      &LegacyMaterialIdentityHashData::metallicConstant,
+      &LegacyMaterialIdentityHashData::displaceIn,
       &LegacyMaterialIdentityHashData::shaderEmissionColor,
       &LegacyMaterialIdentityHashData::hasShaderEmission,
       &LegacyMaterialIdentityHashData::alphaTestCompareOp,
@@ -292,6 +304,17 @@ template<> OpaqueMaterialData LegacyMaterialData::as() const {
     opaqueMat.setEnableEmission(true);
     opaqueMat.setEmissiveIntensity(emissiveIntensity);
     if (hasShaderEmission) { opaqueMat.setEmissiveColorConstant(shaderEmissionColor); }
+  }
+  if (roughnessConstant >= 0.f) {
+    opaqueMat.setRoughnessConstant(roughnessConstant);
+  }
+  if (metallicConstant >= 0.f) {
+    opaqueMat.setMetallicConstant(metallicConstant);
+  }
+  if (heightTexture.isValid() && displaceIn > 0.f) {
+    opaqueMat.setHeightTexture(heightTexture);
+    opaqueMat.setDisplaceIn(displaceIn);
+    opaqueMat.setDisplaceOut(0.f);
   }
   // Indicate that we have an exact sampler to use on this material, directly from game
   if (getSampler().ptr()) {

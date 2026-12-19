@@ -48,6 +48,16 @@ OpaqueSurfaceMaterial opaqueSurfaceMaterialCreate(MemoryPolymorphicSurfaceMateri
 }
 
 // Subsurface Material Functions
+TerrainLayersMaterial terrainLayersMaterialCreate(MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial)
+{
+  return reinterpret<TerrainLayersMaterial>(memoryPolymorphicSurfaceMaterial);
+}
+
+TerrainLayersHeightMaterial terrainLayersHeightMaterialCreate(MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial)
+{
+  return reinterpret<TerrainLayersHeightMaterial>(memoryPolymorphicSurfaceMaterial);
+}
+
 SubsurfaceMaterial subsurfaceMaterialCreate(MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial)
 {
   return reinterpret<SubsurfaceMaterial>(memoryPolymorphicSurfaceMaterial);

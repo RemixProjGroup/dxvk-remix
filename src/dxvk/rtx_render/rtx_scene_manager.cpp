@@ -32,6 +32,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_fork_hooks.h"
 #include "rtx_fork_material_census.h"
+#include "rtx_fork_camera_origin.h"
 #include "rtx_fork_core_material.h"
 #include "rtx_scene_manager.h"
 #include "rtx_game_lights.h"
@@ -170,6 +171,7 @@ namespace dxvk {
     , m_lightManager(device)
     , m_graphManager()
     , m_rayPortalManager(device, this)
+    , m_lensManager(device)
     , m_drawCallCache(device)
     , m_drawCallTracker(device)
     , m_bindlessResourceManager(device)
@@ -190,6 +192,8 @@ namespace dxvk {
     m_instanceManager.setInstanceFreedHook([this](RtInstance* instance) {
       m_accelManager.onInstanceFreed(instance);
       m_retainedScene->onInstanceFreed(*instance);
+      std::lock_guard lock { m_lensAnchorMutex };
+      m_lensAnchors.erase(instance);
     });
     
     if (env::getEnvVar("DXVK_RTX_CAPTURE_ENABLE_ON_FRAME") != "") {
@@ -825,6 +829,42 @@ namespace dxvk {
     m_worldOriginValid = true;
   }
 
+  void SceneManager::applyFallbackMainCamera() {
+    Matrix4 worldToView;
+    Matrix4 viewToProjection;
+    if (!m_cameraManager.takeFallbackCamera(worldToView, viewToProjection) ||
+        m_cameraManager.isCameraValid(CameraType::Main)) {
+      return;
+    }
+    applyPendingHostWorldOrigin();
+    m_cameraManager.applyFrameCamera(CameraType::Main, worldToView, viewToProjection);
+    static uint32_t s_logs = 0;
+    if (s_logs++ < 8) {
+      Logger::info(str::format("[RTX] Frame ", m_device->getCurrentFrameId(),
+                               ": no draw set the Main camera, so the host's fallback camera (SetupCamera) is used."));
+    }
+  }
+
+  void SceneManager::applyPendingHostWorldOrigin() {
+    if (!m_pendingHostWorldOriginValid) {
+      return;
+    }
+    if (!WorldOrigin::enable() || m_cameraManager.apiWorldOriginSeen()) {
+      m_pendingHostWorldOriginValid = false;
+      return;
+    }
+    if (!m_cameraManager.applyHostWorldOrigin(CameraType::Main, m_pendingHostWorldOrigin)) {
+      return;
+    }
+    const bool firstOrigin = !m_worldOriginValid;
+    applyWorldOrigin(m_pendingHostWorldOrigin);
+    m_pendingHostWorldOriginValid = false;
+    if (firstOrigin) {
+      Logger::info(str::format("[WorldOrigin] D3D9 camera: host world origin (", m_worldOrigin.x, ", ",
+                               m_worldOrigin.y, ", ", m_worldOrigin.z, ") render units"));
+    }
+  }
+
   void SceneManager::onFrameEnd(Rc<DxvkContext> ctx, bool raytracedThisFrame) {
     ScopedCpuProfileZone();
 
@@ -878,6 +918,7 @@ namespace dxvk {
     }
 
     vram_budget::processReleasedImports(ctx.ptr());
+    m_device->getCommon()->getTextureManager().releaseAppTextures(ctx.ptr());
     vram_budget::noteMaterialTexturesRefreshed(m_pReplacer->applyTextureRefreshes());
 
     logAccelMemoryBreakdown();
@@ -1475,12 +1516,155 @@ namespace dxvk {
 
     processReplacementLights(input, pReplacements.get(), replacementInstance);
     processReplacementGraphs(ctx, input, pReplacements.get(), replacementInstance);
+    updateLensAnchor(*input, pReplacements, *replacementInstance);
 
     replacementInstance->recalculateBoundingBox(
         input->getTransformData().objectToWorld,
         &input->getGeometryData().boundingBox);
   }
   
+  namespace {
+    // Returns the lens moved by a transform, which may be projective.
+    // Lengths are measured on the moved lens, so they follow the transform's scale.
+    LensDesc transformLens(const LensDesc& lens, const Matrix4d& lensToWorld) {
+      auto transformPoint = [&lensToWorld](const Vector3d& point) {
+        const Vector4d result = lensToWorld * Vector4d(point.x, point.y, point.z, 1.0);
+        const double w = std::abs(result.w) > 1e-12 ? result.w : 1.0;
+        return Vector3d(result.x / w, result.y / w, result.z / w);
+      };
+
+      const Vector3d center { lens.pose.eyepieceCenter };
+      const Vector3d authoredUp { lens.pose.up };
+      const Vector3d axis = safeNormalize(Vector3d { lens.pose.axis }, Vector3d(0.0, 0.0, -1.0));
+      const Vector3d up = safeNormalize(authoredUp - axis * dot(authoredUp, axis), Vector3d(0.0, 1.0, 0.0));
+
+      // The directions are sampled one eyepiece radius from the center, where a projective transform is close to linear.
+      const double step = std::max(static_cast<double>(lens.eyepieceRadius), 1e-4);
+      const Vector3d worldCenter = transformPoint(center);
+      double axisLength;
+      const Vector3d worldAxis = safeNormalizeGetLength(transformPoint(center + axis * step) - worldCenter, Vector3d(0.0, 0.0, -1.0), axisLength);
+      double upLength;
+      const Vector3d worldUp = safeNormalizeGetLength(transformPoint(center + up * step) - worldCenter, Vector3d(0.0, 1.0, 0.0), upLength);
+      const float axisScale = static_cast<float>(axisLength / step);
+      const float radiusScale = static_cast<float>(upLength / step);
+
+      LensDesc result = lens;
+      result.pose.eyepieceCenter = Vector3 { worldCenter };
+      result.pose.axis = Vector3 { worldAxis };
+      result.pose.up = Vector3 { worldUp };
+      result.eyepieceRadius = lens.eyepieceRadius * radiusScale;
+      result.objectiveRadius = lens.objectiveRadius * radiusScale;
+      result.objectiveDistance = lens.objectiveDistance * axisScale;
+      result.eyeRelief = lens.eyeRelief * axisScale;
+      result.parallaxDistance = lens.parallaxDistance * axisScale;
+      return result;
+    }
+  }
+
+  void SceneManager::updateLensAnchor(const SceneDraw& input, const std::shared_ptr<const ReplacementBucket>& pReplacements,
+                                      const ReplacementInstance& replacementInstance) {
+    const std::vector<AssetReplacement>& replacements = pReplacements->replacements;
+    const bool hasLens = std::any_of(replacements.begin(), replacements.end(), [](const AssetReplacement& replacement) {
+      return replacement.type == AssetReplacement::eLens && replacement.lensData.has_value();
+    });
+    if (!hasLens) {
+      return;
+    }
+
+    const DrawCallTransforms& inputTransforms = input.getTransformData();
+    if (inputTransforms.instancesFromHost && inputTransforms.instancesToObject != nullptr &&
+        !inputTransforms.instancesToObject->empty()) {
+      ONCE(Logger::warn("[Lens] A mesh replacement with lenses replaces a draw that the host GPU-instances. Its lenses are not placed."));
+      return;
+    }
+
+    // The anchor is the first mesh instance with a single transform: the original draw, or a mesh prim that is not
+    // a point instancer prototype.
+    const RtInstance* anchor = nullptr;
+    Matrix4d objectToAnchor;
+    for (size_t i = 0; i < replacements.size() && i < replacementInstance.prims.size(); ++i) {
+      const AssetReplacement& replacement = replacements[i];
+      const RtInstance* instance = replacementInstance.prims[i].getInstance();
+      if (instance == nullptr) {
+        continue;
+      }
+      if (replacement.includeOriginal) {
+        anchor = instance;
+        break;
+      }
+      if (replacement.type == AssetReplacement::eMesh &&
+          (replacement.instancesToObject == nullptr || replacement.instancesToObject->empty())) {
+        anchor = instance;
+        objectToAnchor = inverse(Matrix4d { replacement.replacementToObject });
+        break;
+      }
+    }
+
+    if (anchor == nullptr) {
+      ONCE(Logger::warn("[Lens] A mesh replacement with lenses has no mesh to place them on. Its lenses are not placed."));
+      return;
+    }
+
+    LensAnchor lensAnchor;
+    lensAnchor.bucket = pReplacements;
+    for (size_t i = 0; i < replacements.size(); ++i) {
+      const AssetReplacement& replacement = replacements[i];
+      if (replacement.type == AssetReplacement::eLens && replacement.lensData.has_value()) {
+        lensAnchor.lensToAnchor.emplace_back(static_cast<uint32_t>(i), objectToAnchor * Matrix4d { replacement.replacementToObject });
+      }
+    }
+
+    std::lock_guard lock { m_lensAnchorMutex };
+    m_lensAnchors[anchor] = std::move(lensAnchor);
+  }
+
+  void SceneManager::addReplacementLenses() {
+    ScopedCpuProfileZone();
+
+    const uint32_t frameId = m_device->getCurrentFrameId();
+    if (!LensManager::enable() || m_lensesAddedFrameId == frameId) {
+      return;
+    }
+    m_lensesAddedFrameId = frameId;
+
+    std::lock_guard lock { m_lensAnchorMutex };
+    for (const auto& [anchor, lensAnchor] : m_lensAnchors) {
+      if (anchor->isHidden() || anchor->isMarkedForGC() || lensAnchor.bucket->stale) {
+        continue;
+      }
+
+      // A view model reference is traced as its view model copy, so its lenses go where the copy is.
+      Matrix4d anchorToWorld;
+      Matrix4d prevAnchorToWorld;
+      const bool hasViewModelCopy = m_instanceManager.getViewModelTransforms(*anchor, anchorToWorld, prevAnchorToWorld);
+      // An instance drawn with the view model camera is first person even when view model copies are off.
+      const bool firstPerson = hasViewModelCopy || anchor->isCameraRegistered(CameraType::ViewModel);
+      if (!hasViewModelCopy) {
+        // No ray hits an instance with a zero mask, such as a view model reference without a copy.
+        if (anchor->getVkInstance().mask == 0) {
+          continue;
+        }
+        anchorToWorld = Matrix4d { anchor->getTransform() };
+        prevAnchorToWorld = Matrix4d { anchor->getPrevTransform() };
+      }
+
+      for (const auto& [index, lensToAnchor] : lensAnchor.lensToAnchor) {
+        const LensReplacement& lens = *lensAnchor.bucket->replacements[index].lensData;
+        if (lens.firstPersonOnly && !firstPerson) {
+          continue;
+        }
+
+        const LensDesc current = transformLens(lens.desc, anchorToWorld * lensToAnchor);
+        const LensDesc previous = transformLens(lens.desc, prevAnchorToWorld * lensToAnchor);
+
+        // The top bit keeps these ids apart from the ids of the lens manager's own lenses.
+        const struct { uint64_t instanceId; uint64_t lensIndex; } key { anchor->getId(), index };
+        const uint64_t id = XXH3_64bits(&key, sizeof(key)) | (1ull << 63);
+        m_lensManager.addLens(id, current, &previous.pose);
+      }
+    }
+  }
+
   void SceneManager::processReplacementLights(
       const SceneDraw* input, const ReplacementBucket* pReplacements,
       ReplacementInstance* replacementInstance) {
@@ -2652,6 +2836,13 @@ namespace dxvk {
       // And for rtx.subsurface.transmittanceFollowsAlbedo.
       const uint32_t transmittanceFollowsAlbedoToggle = RtxOptions::SubsurfaceScattering::transmittanceFollowsAlbedo() ? 1u : 0u;
       preCreationHash = XXH64(&transmittanceFollowsAlbedoToggle, sizeof(transmittanceFollowsAlbedoToggle), preCreationHash);
+      // And the terrain layers: which of their textures are loaded, and whether a normal map alpha is gloss.
+      if (opaqueMaterialData.getLayers().terrainLayers != nullptr) {
+        const uint64_t terrainPresence = opaqueMaterialData.getLayers().terrainLayers->presenceMask();
+        preCreationHash = XXH64(&terrainPresence, sizeof(terrainPresence), preCreationHash);
+        const int32_t normalAlphaMode = LegacyMaterialProtocolOptions::normalAlphaMode();
+        preCreationHash = XXH64(&normalAlphaMode, sizeof(normalAlphaMode), preCreationHash);
+      }
       // And the emissive scale (rtx.emissiveIntensity x rtx.hostCalibration.*), so calibrating is live.
       const float emissiveScale = RtxOptions::emissiveIntensity() * HostCalibration::emissiveScale();
       preCreationHash = XXH64(&emissiveScale, sizeof(emissiveScale), preCreationHash);
@@ -2685,13 +2876,16 @@ namespace dxvk {
       patch->pending.emplace(extension);
       return patch->slot;
     }
-    // An entry with a BSDF entry keeps it at its index + 1.
+    // An entry keeps its BSDF entry and its terrain layers entries right after it.
     const RtSubsurfaceMaterial& entry = extension.getSubsurfaceMaterial();
     uint32_t slot;
-    if (entry.hasBsdfEntry()) {
-      RtSurfaceMaterial successor { entry.bsdfEntry() };
-      successor.setLiveKey(liveKey);
-      slot = m_surfaceMaterialExtensionCache.trackWithSuccessor(extension, successor);
+    if (entry.hasBsdfEntry() || entry.hasTerrainLayers()) {
+      std::vector<RtSurfaceMaterial> successors;
+      for (const RtSubsurfaceMaterial& successorEntry : entry.successorEntries()) {
+        successors.emplace_back(successorEntry);
+        successors.back().setLiveKey(liveKey);
+      }
+      slot = m_surfaceMaterialExtensionCache.trackWithSuccessors(extension, successors);
     } else {
       slot = m_surfaceMaterialExtensionCache.track(extension);
     }
@@ -2699,6 +2893,76 @@ namespace dxvk {
       patch->slot = slot;
     }
     return slot;
+  }
+
+  std::shared_ptr<const RtTerrainLayersEntries> SceneManager::buildTerrainLayersEntries(const TerrainLayersMaterialData& terrain,
+                                                                                       bool hasTexcoords, bool displaced,
+                                                                                       uint16_t& samplerFeedbackStamp,
+                                                                                       uint32_t& heightTextureIndex) {
+    using Entries = RtTerrainLayersEntries;
+    constexpr uint16_t kInvalid = uint16_t(kSurfaceMaterialInvalidTextureIndex);
+    auto entries = std::make_shared<Entries>();
+    uint16_t* words = entries->words.data();
+    uint16_t* heightWords = entries->heightWords.data();
+    for (uint32_t i = Entries::kAlbedoTextureIndices; i <= Entries::kTintTextureIndex; ++i) {
+      words[i] = kInvalid;
+    }
+    for (uint32_t i = 0; i < TERRAIN_LAYERS_MATERIAL_MAX_LAYERS; ++i) {
+      heightWords[Entries::kHeightTextureIndices + i] = kInvalid;
+    }
+
+    const auto track = [&](const TextureRef& texture) {
+      uint32_t index = kSurfaceMaterialInvalidTextureIndex;
+      trackTexture(texture, index, hasTexcoords, true, &samplerFeedbackStamp);
+      return index;
+    };
+
+    const uint32_t layerCount = std::min(terrain.layerCount, TerrainLayersMaterialData::kMaxLayers);
+    const bool normalAlphaIsGloss = LegacyMaterialProtocolOptions::normalAlphaMode() == 1;
+    uint16_t flags = terrain.normalsRgbTangentSpace ? TERRAIN_LAYERS_MATERIAL_FLAG_NORMALS_RGB_TANGENT_SPACE : 0;
+    uint16_t heightLayerMask = 0;
+    uint32_t firstHeightTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+    for (uint32_t i = 0; i < layerCount; ++i) {
+      words[Entries::kAlbedoTextureIndices + i] = uint16_t(track(terrain.albedoTextures[i]));
+      const uint32_t normalTextureIndex = track(terrain.normalTextures[i]);
+      words[Entries::kNormalTextureIndices + i] = uint16_t(normalTextureIndex);
+      if (normalAlphaIsGloss && normalTextureIndex != kSurfaceMaterialInvalidTextureIndex && (terrain.normalHasAlphaMask & (1u << i))) {
+        flags |= uint16_t(1u << (TERRAIN_LAYERS_MATERIAL_FLAG_LAYER_GLOSS_SHIFT + i));
+      }
+      // The layer heights are only read by a displaced material, so an undisplaced one does not load them.
+      if (displaced && terrain.heightTextures[i].isValid()) {
+        const uint32_t heightIndex = track(terrain.heightTextures[i]);
+        if (heightIndex != kSurfaceMaterialInvalidTextureIndex) {
+          heightWords[Entries::kHeightTextureIndices + i] = uint16_t(heightIndex);
+          heightLayerMask |= uint16_t(1u << i);
+          if (firstHeightTextureIndex == kSurfaceMaterialInvalidTextureIndex) {
+            firstHeightTextureIndex = heightIndex;
+          }
+        }
+      }
+    }
+    words[Entries::kWeightTextureIndices + 0] = uint16_t(track(terrain.weightTextures[0]));
+    words[Entries::kWeightTextureIndices + 1] = uint16_t(track(terrain.weightTextures[1]));
+    words[Entries::kTintTextureIndex] = uint16_t(track(terrain.tintTexture));
+
+    // The weights and the tint cover the whole terrain cell once, so they are clamped at its edges.
+    const Rc<DxvkSampler> weightSampler = patchSampler(VK_FILTER_LINEAR, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                                       VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, {});
+    words[Entries::kWeightSamplerIndex] = uint16_t(trackSampler(weightSampler));
+    const float uv[4] = { terrain.weightUvScale.x, terrain.weightUvScale.y, terrain.weightUvOffset.x, terrain.weightUvOffset.y };
+    std::memcpy(words + Entries::kWeightUvScaleOffset, uv, sizeof(uv));
+
+    if (heightLayerMask != 0) {
+      flags |= TERRAIN_LAYERS_MATERIAL_FLAG_HEIGHTS;
+      heightWords[Entries::kHeightLayerMask] = heightLayerMask;
+      // The parallax march runs only for a material with a height texture. It samples the layer heights instead.
+      if (heightTextureIndex == kSurfaceMaterialInvalidTextureIndex) {
+        heightTextureIndex = firstHeightTextureIndex;
+      }
+    }
+    words[Entries::kFlags] = flags;
+    words[Entries::kLayerCount] = uint16_t(layerCount);
+    return entries;
   }
 
   RtSurfaceMaterial SceneManager::buildSurfaceMaterial(const MaterialData& renderMaterialData, const SurfaceMaterialBuild& build,
@@ -2940,6 +3204,14 @@ namespace dxvk {
         }
       }
 
+      // The terrain layers (remixapi_MaterialInfoTerrainLayersEXT), carried by entry T after the extension entry.
+      // White mode drops them with the other textures. See documentation/SurfaceMaterialExtension.md, "Entry T".
+      std::shared_ptr<const RtTerrainLayersEntries> terrainEntries;
+      if (layers.terrainLayers != nullptr && !RtxOptions::useWhiteMaterialMode()) {
+        terrainEntries = buildTerrainLayersEntries(*layers.terrainLayers, hasTexcoords, displaceIn > 0.0f || displaceOut > 0.0f,
+                                                   samplerFeedbackStamp, heightTextureIndex);
+      }
+
       // The OpenPBR coat inputs (clear_coat_color, clear_coat_ior, clear_coat_darkening) of a coated material, carried by
       // the BSDF entry only where the energy-conserving BSDF shades it (the same modes as the OpenPBR inputs above) and
       // only when one differs from its default: a coat without them gets the defaults in the shader (white, IOR 1.5, no
@@ -3085,9 +3357,13 @@ namespace dxvk {
         }
         setCoatWeightSources(subsurfaceMaterial);
         setMetalTintAndThinFilmIor(subsurfaceMaterial);
+        if (terrainEntries != nullptr) {
+          subsurfaceMaterial.setTerrainLayers(terrainEntries);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(subsurfaceMaterial, build.liveKey, extensionPatch);
-      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr) {
-        // An extension entry that carries only the albedo tint, the layers or the BSDF entry's inputs.
+      } else if (hasAlbedoTint || materialLayers.isSet() || hasDielectricSpecular || hasSpecularOcclusion || hasOpenPbr ||
+                 terrainEntries != nullptr) {
+        // An extension entry that carries only the albedo tint, the layers, the BSDF entry's inputs or the terrain layers.
         auto tintOnlyMaterial = RtSubsurfaceMaterial{
           kSurfaceMaterialInvalidTextureIndex,
           kSurfaceMaterialInvalidTextureIndex,
@@ -3118,6 +3394,9 @@ namespace dxvk {
         }
         setCoatWeightSources(tintOnlyMaterial);
         setMetalTintAndThinFilmIor(tintOnlyMaterial);
+        if (terrainEntries != nullptr) {
+          tintOnlyMaterial.setTerrainLayers(terrainEntries);
+        }
         subsurfaceMaterialIndex = trackSurfaceExtension(tintOnlyMaterial, build.liveKey, extensionPatch);
       }
 
@@ -3216,7 +3495,7 @@ namespace dxvk {
         secondaryTextureIndex,
         albedoTextureIsSrgb, emissiveTextureIsSrgb,
         opaqueMaterialData.getSkyLitParticle(),
-        renderMaterialData.usesLegacyDefaults(),
+        renderMaterialData.usesLegacyDefaults() || LegacyMaterialDefaults::applyToApiMaterials(),
         hostEncodingFlags, roughnessFloor,
         specularMetalPacked
       };
@@ -3359,16 +3638,18 @@ namespace dxvk {
       // Two slots of one material can end up equal after an option changed, and only one slot can hold that content.
       // A slot without users gives way. Its old content stays correct for the inputs it was built from, and the
       // per-frame lookup, which may still name it, is cleared.
-      // A BSDF entry can only be written in place where the slot already has one after it.
+      // A BSDF entry can only be written in place where the slot already has an entry after it. Terrain layers entries
+      // are never written in place, since the run after the slot may be shorter.
       uint32_t other = 0;
       const bool needsSuccessor = extension.pending.has_value() && extension.pending->getSubsurfaceMaterial().hasBsdfEntry();
+      const bool needsTerrainLayers = extension.pending.has_value() && extension.pending->getSubsurfaceMaterial().hasTerrainLayers();
       const auto& extensions = m_surfaceMaterialExtensionCache.getObjectTable();
       const bool hasSuccessor = extension.slot + 1 < extensions.size() &&
         extensions[extension.slot + 1].getType() == RtSurfaceMaterialType::Subsurface &&
-        extensions[extension.slot + 1].getSubsurfaceMaterial().isBsdfEntry();
+        extensions[extension.slot + 1].getSubsurfaceMaterial().isRawEntry();
       const bool conflict = (m_surfaceMaterialCache.find(next, other) && other != live.slot) ||
         (extension.pending.has_value() && m_surfaceMaterialExtensionCache.find(*extension.pending, other) && other != extension.slot) ||
-        (needsSuccessor && !hasSuccessor);
+        (needsSuccessor && !hasSuccessor) || needsTerrainLayers;
       if (conflict) {
         if (users != 0) {
           return false;
@@ -3975,6 +4256,8 @@ namespace dxvk {
 
     m_instanceManager.findPortalForVirtualInstances(m_cameraManager, m_rayPortalManager);
     m_instanceManager.createViewModelInstances(ctx, m_cameraManager, m_rayPortalManager);
+    // Lenses are placed after the view model instances exist, with the transforms the TLAS instances get.
+    addReplacementLenses();
     m_instanceManager.createPlayerModelVirtualInstances(ctx, m_cameraManager, m_rayPortalManager);
 
     prepPhase(2);
@@ -4548,8 +4831,10 @@ namespace dxvk {
     if (steady && verifySteady && replacementInstance != entry.steadyRI) {
       steadyMismatch("found a different replacement instance");
     }
+    // A prim of a USD replacement takes the full replay, which rebuilds it when the replacement has gone.
     if (replacementInstance == nullptr ||
         replacementInstance->prims.size() != 1 ||
+        replacementInstance->activeReplacements != nullptr ||
         !replacementInstance->dirtyFlags.isClear()) {
       return reject();
     }
@@ -5185,6 +5470,7 @@ namespace dxvk {
 
   void SceneManager::submitExternalDraw(const Rc<DxvkContext>& ctx, std::unique_ptr<ExternalDrawState> pstate) {
     ScopedCpuProfileZone();
+    applyPendingHostWorldOrigin();
     m_lastExternalDrawIdentityHash = 0;
 
     auto& state = *pstate;
@@ -5234,6 +5520,14 @@ namespace dxvk {
     // A frontend-resolved description has no mesh replacement here: the frontend resolved it, and its `mesh` only keys
     // geometry sharing.
     auto pReplacements = state.frontendResolved ? nullptr : fork_hooks::externalDrawMeshReplacement(*m_pReplacer, meshHash);
+
+    // A plain draw owns one prim per submesh, and an instance without a slot is never collected.
+    // Prims of a replacement or of another submesh count therefore go first.
+    if (pReplacements == nullptr &&
+        (replacementInstance->activeReplacements != nullptr ||
+         (!replacementInstance->prims.empty() && replacementInstance->prims.size() != submeshes.size()))) {
+      replacementInstance->clear();
+    }
 
     // An external draw that has not drifted since its last full submission reuses the instances it produced
     // instead of re-deriving their draw state, as submitDrawState does for D3D9 draws.
@@ -5319,12 +5613,14 @@ namespace dxvk {
         replacementInstance->setup({}, pReplacements->replacements.size(), pReplacements);
       }
       drawReplacements(ctx, &replacementDrawCall, pReplacements, renderMaterialData, replacementInstance);
-      // drawReplacements does not mark the replacement instance seen, so a second
-      // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match
-      // (two retained instances fighting over one, both invisible), and the unseen-instance GC recreates it every
-      // few frames. Marked seen here for retained draws (in their own spatial map, see above). For per-frame draws,
-      // the instance is not marked: marking a GPU-instanced one seen piles up point-instancer batches.
-      if (retainedOwnMap) {
+      // drawReplacements does not mark the replacement instance seen. Unmarked, a second replaced draw of the same
+      // mesh this frame could take it over through the tracker's nearest-neighbour match, and the end of the frame
+      // treats it as gone, so the original and the replacement prims vanish. It is marked here, as on the D3D9 path,
+      // except for a per-frame draw the host GPU-instances: marking one of those piles up point-instancer batches.
+      const DrawCallTransforms& drawTransforms = state.drawCall.getTransformData();
+      const bool hostInstanced = drawTransforms.instancesFromHost && drawTransforms.instancesToObject != nullptr &&
+        !drawTransforms.instancesToObject->empty();
+      if (retainedOwnMap || !hostInstanced) {
         replacementInstance->frameLastSeen = m_device->getCurrentFrameId();
       }
       return;
@@ -5542,6 +5838,7 @@ namespace dxvk {
 
     // Geometry copies: every BlasEntry holds a device-local index copy and one vertex
     // buffer, two for geometry that has ever been refit (skinned, morphs) to keep history.
+    const size_t drawCallCacheEntries = m_drawCallCache.getEntries().size();
     uint32_t entries = 0, doubleBuffered = 0, shared = 0, unlinked = 0;
     size_t linkedInstances = 0;
     VkDeviceSize indexBytes = 0, vertexBytes = 0, historyBytes = 0;
@@ -5598,6 +5895,52 @@ namespace dxvk {
       " | TLAS ", mib(as.tlasBytes), ", frame buffers ", mib(as.frameBufferBytes),
       " | sum ", mib(accounted),
       " | retained ", m_retainedExternalDraws.size(), " (", retainedHidden, " hidden)"));
+
+    // The mesh-side memory that a long session can grow, by owner: the Remix API meshes' own buffers (replaced on every
+    // geometry refresh), the BlasEntries of the draw call cache and of the retained scene (live and retired), and the
+    // allocator's bytes per category over every heap. A category that climbs across a session points at its owner.
+    {
+      size_t apiMeshes = 0, apiSubmeshes = 0, apiSkinned = 0;
+      VkDeviceSize apiDeviceLocalBytes = 0, apiHostBytes = 0;
+      std::unordered_set<const DxvkBuffer*> apiBuffers;
+      auto countBuffer = [&](const DxvkBufferSlice& slice) {
+        if (!slice.defined() || !apiBuffers.insert(slice.buffer().ptr()).second) {
+          return;
+        }
+        const bool deviceLocal = (slice.buffer()->memFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+        (deviceLocal ? apiDeviceLocalBytes : apiHostBytes) += slice.buffer()->info().size;
+      };
+      m_pReplacer->forEachExternalMesh([&](remixapi_MeshHandle, const std::vector<RasterGeometry>& submeshes) {
+        apiMeshes++;
+        for (const RasterGeometry& geometry : submeshes) {
+          apiSubmeshes++;
+          apiSkinned += geometry.blendWeightBuffer.defined() ? 1 : 0;
+          countBuffer(geometry.positionBuffer);
+          countBuffer(geometry.indexBuffer);
+          countBuffer(geometry.blendWeightBuffer);
+          countBuffer(geometry.blendIndicesBuffer);
+        }
+      });
+
+      VkDeviceSize rtxBuffer = 0, sceneGeometry = 0, accel = 0, omm = 0;
+      const VkPhysicalDeviceMemoryProperties memoryProperties = m_device->adapter()->memoryProperties();
+      for (uint32_t heap = 0; heap < memoryProperties.memoryHeapCount; heap++) {
+        const DxvkMemoryStats stats = m_device->getMemoryStats(heap);
+        rtxBuffer += stats.usedByCategory(DxvkMemoryStats::Category::RTXBuffer);
+        sceneGeometry += stats.usedByCategory(DxvkMemoryStats::Category::RTXSceneGeometry);
+        accel += stats.usedByCategory(DxvkMemoryStats::Category::RTXAccelerationStructure);
+        omm += stats.usedByCategory(DxvkMemoryStats::Category::RTXOpacityMicromap);
+      }
+
+      Logger::info(str::format(
+        "[MeshMem] frame ", frameId,
+        " | api meshes ", apiMeshes, " (", apiSubmeshes, " submeshes, ", apiSkinned, " skinned), buffers ", apiBuffers.size(),
+        " device-local ", mib(apiDeviceLocalBytes), " host ", mib(apiHostBytes),
+        " | blas entries: draw call cache ", drawCallCacheEntries, ", retained ", m_retainedScene->geometryCount(),
+        " (", m_retainedScene->retiredGeometryCount(), " retired), retained entries ", m_retainedScene->entryCount(),
+        " | allocator used: RTXBuffer ", mib(rtxBuffer), ", scene geometry ", mib(sceneGeometry), ", accel ", mib(accel),
+        ", OMM ", mib(omm)));
+    }
 
     // BLAS/TLAS build activity since the last line. "dirty" counts cached merged buckets
     // invalidated, by the first cause found in each; "rebuilt/refit/skipped" counts the merged

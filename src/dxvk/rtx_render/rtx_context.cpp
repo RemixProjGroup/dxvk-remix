@@ -94,6 +94,7 @@
 
 // Destructor requires the struct definitions
 #include "rtx_sky.h"
+#include "rtx_allocation_trace.h"
 
 namespace dxvk {
 
@@ -563,6 +564,11 @@ namespace dxvk {
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
     const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
 
+    // A frame whose draws set no Main camera takes the host's fallback camera (REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK).
+    if (m_frameLastInjected != m_device->getCurrentFrameId()) {
+      getSceneManager().applyFallbackMainCamera();
+    }
+
     // Whether a ray-traced scene is actually being rendered this frame.
     const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
 
@@ -906,8 +912,22 @@ namespace dxvk {
         dust.simulateAndDraw(this, m_state, rtOutput);
         recordGpuStageTiming("DustParticles");
 
+        // Auto exposure meters the upscaled scene before the lens overlay and the post-processing stack, so the
+        // overlay's darkening of lens pixels (field stop, exit pupil, vignette, edge effects) and the post effects
+        // never move it. The overlay, DLSS-NR and the tone mapper use this frame's exposure.
+        {
+          DxvkAutoExposure& autoExposure = m_common->metaAutoExposure();
+          autoExposure.dispatch(this,
+            getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER),
+            rtOutput, GlobalTime::get().deltaTimeMs());
+          recordGpuStageTiming("AutoExposureHaloMeter");
+        }
+
+        // The lens overlay works on the upscaled image, so its masks and reticle never enter any history.
+        getSceneManager().getLensManager().dispatchOverlay(this, rtOutput);
+
         // DLSS-NR stays outside the ordered post-processing stack. It must see linear HDR before any
-        // stack member runs, it dispatches auto exposure itself, and "Post FX Enabled" must not gate it.
+        // stack member runs, and "Post FX Enabled" must not gate it.
         const bool dlssNrEnabled = dispatchDlssNR(rtOutput);
         recordGpuStageTiming("DlssNR");
         m_perfCpu.dlssNr = dlssNrEnabled;
@@ -917,9 +937,7 @@ namespace dxvk {
         // captures (WAR for TREX-553: NVTT implicitly applies sRGB during dds->png conversion
         // for 16bit float formats).
         const bool performSRGBConversion = !captureScreenImage && g_allowSrgbConversionForOutput;
-        // DLSS-NR already dispatched auto exposure above, so the tonemapper must not dispatch it again.
-        fork_hooks::dispatchPostProcessingStack(
-          this, rtOutput, performSRGBConversion, /* updateAutoExposure */ !dlssNrEnabled);
+        fork_hooks::dispatchPostProcessingStack(this, rtOutput, performSRGBConversion);
         recordGpuStageTiming("PostProcessing");
 
         // Composite the Remix C API screen overlay after tone mapping and display encoding,
@@ -957,6 +975,9 @@ namespace dxvk {
           assert(srcImage->info().extent == targetImage->info().extent);
           blitImageHelper(this, srcImage, targetImage, VkFilter::VK_FILTER_NEAREST);
         }
+
+        // Thumbnails are of the frame without the game's interface, which is drawn after this.
+        m_common->metaScreenshot().captureThumbnail(this, targetImage);
 
         // Log stats when an image is taken
         if (captureScreenImage) {
@@ -1071,6 +1092,8 @@ namespace dxvk {
 
     // This needs to happen at the end of frame, after ImGUI rendering
     GpuMemoryTracker::onFrameEnd();
+
+    AllocationTrace::onPresent(*this);
   }
 
   void RtxContext::updateMetrics(const float gpuIdleTimeMilliseconds) const {
@@ -1628,6 +1651,8 @@ namespace dxvk {
     auto const& renderTargetCamera { getSceneManager().getCameraManager().getCamera(CameraType::RenderToTexture) };
     constants.renderTargetCamera = renderTargetCamera.getShaderConstants(/*freecam =*/ false);
     constants.enableRaytracedRenderTarget = renderTargetCamera.isValid(m_device->getCurrentFrameId()) && RtxOptions::RaytracedRenderTarget::enable();
+
+    getSceneManager().getLensManager().writeShaderConstants(constants, camera, frameIdx);
     const CameraManager& cameraManager = getSceneManager().getCameraManager();
 
     const bool enablePortalVolumes = RtxGlobalVolumetrics::enableInPortals() &&
@@ -1647,6 +1672,8 @@ namespace dxvk {
     constants.psrRayMaxInteractions = RtxOptions::psrRayMaxInteractions();
     constants.secondaryRayMaxInteractions = RtxOptions::secondaryRayMaxInteractions();
     constants.resolveFinalInteractionSkipsNonOpaque = RtxOptions::resolveFinalInteractionSkipsNonOpaque() ? 1u : 0u;
+    constants.resolveKeepsCoplanarSurfaces = RtxOptions::resolveKeepsCoplanarSurfaces();
+    constants.terrainMaxLayers = std::min(RtxOptions::Displacement::terrainMaxLayers(), uint32_t(TERRAIN_LAYERS_MATERIAL_MAX_LAYERS));
     // Cheaper foliage in secondary rays (rtx.foliageRays.*).
     constants.foliageRaysCullNonOpaqueFromBounce =
       RtxOptions::cullNonOpaqueFromBounce() < 0 ? 0xFFu : static_cast<uint32_t>(RtxOptions::cullNonOpaqueFromBounce());
@@ -2022,6 +2049,8 @@ namespace dxvk {
     OpaqueMaterialOptions::fillShaderParams(constants.opaqueMaterialArgs);
     constants.opaqueMaterialArgs.legacySpecularLevel = std::clamp(LegacyMaterialDefaults::specularLevel(), 0.0f, 1.0f);
     constants.opaqueMaterialArgs.legacyFresnelGrazing = std::clamp(LegacyMaterialDefaults::fresnelGrazing(), 0.0f, 1.0f);
+    constants.opaqueMaterialArgs.glossRoughnessMin = std::clamp(LegacyMaterialProtocolOptions::glossRoughnessMin(), 0.0f, 1.0f);
+    constants.opaqueMaterialArgs.glossRoughnessMax = std::clamp(LegacyMaterialProtocolOptions::glossRoughnessMax(), 0.0f, 1.0f);
     TranslucentMaterialOptions::fillShaderParams(constants.translucentMaterialArgs);
     ViewDistanceOptions::fillShaderParams(constants.viewDistanceArgs, RtxOptions::getMeterToWorldUnitScale());
     constants.alphaBlendSurfacePackMult = RtxOptions::getMeterToWorldUnitScale();
@@ -2795,11 +2824,7 @@ namespace dxvk {
     }
 
     DxvkToneMapping& toneMapper = m_common->metaToneMapping();
-    DxvkAutoExposure& autoExposure = m_common->metaAutoExposure();
-    autoExposure.dispatch(this,
-      getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER),
-      rtOutput, GlobalTime::get().deltaTimeMs());
-    recordGpuStageTiming("AutoExposureHaloMeter");
+    const DxvkAutoExposure& autoExposure = m_common->metaAutoExposure();
 
     // DLSS-NR operates in SDR space; inverse tone mapping restores HDR for downstream post-processing.
     toneMapper.dispatchFastToneMapping(
@@ -2820,7 +2845,7 @@ namespace dxvk {
     return true;
   }
 
-  void RtxContext::dispatchToneMapping(const Resources::RaytracingOutput& rtOutput, bool updateAutoExposure) {
+  void RtxContext::dispatchToneMapping(const Resources::RaytracingOutput& rtOutput) {
     ScopedCpuProfileZone();
 
     if (m_common->metaDebugView().debugViewIdx() == DEBUG_VIEW_PRE_TONEMAP_OUTPUT) {
@@ -2831,16 +2856,11 @@ namespace dxvk {
     this->spillRenderPass(false);
     this->unbindComputePipeline();
 
+    // Auto exposure was dispatched before the lens overlay.
     DxvkAutoExposure& autoExposure = m_common->metaAutoExposure();
-    // [PerfGpu] stamps around auto exposure and the tonemap. Each stamp closes the interval since the
-    // previous one, so the stack effects ahead of the tonemap get their own label first.
+    // [PerfGpu] stamps around the tonemap. Each stamp closes the interval since the previous one, so the stack
+    // effects ahead of the tonemap get their own label first.
     recordGpuStageTiming("PostFxPreTonemap");
-    if (updateAutoExposure) {
-      autoExposure.dispatch(this,
-        getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER),
-        rtOutput, GlobalTime::get().deltaTimeMs());
-      recordGpuStageTiming("AutoExposureHaloMeter");
-    }
 
     setFramePassStage(RtxFramePassStage::ToneMapping);
     // Operator-only tonemapping. sRGB conversion and dithering are done by dispatchSRGBDither, so the

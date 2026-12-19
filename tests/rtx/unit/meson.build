@@ -204,6 +204,10 @@ exe = executable('test_particle_drag', files('test_particle_drag.cpp'), include_
 test('test_particle_drag', exe, env: test_env)
 tests += exe
 
+exe = executable('test_lens_schema', files('test_lens_schema.cpp'), dependencies : usd_dep, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_lens_schema', exe, env: test_env, args: remix_lens_plugin.full_path(), depends: remix_lens_plugin)
+tests += exe
+
 exe = executable('test_graph_usd_parser',  files('graph/test_component.h', 'graph/test_flexible_component.h', 'graph/test_flexible_component.cpp', 'test_graph_usd_parser.cpp'),
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_usd_parser', exe, env: test_env)
@@ -274,6 +278,11 @@ exe = executable('test_legacy_material_fresnel', files('test_legacy_material_fre
 test('test_legacy_material_fresnel', exe, env: test_env)
 tests += exe
 
+exe = executable('test_legacy_material_protocol', files('test_legacy_material_protocol.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_legacy_material_protocol', exe, env: test_env)
+tests += exe
+
 exe = executable('test_grazing_follows_f0', files('test_grazing_follows_f0.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_grazing_follows_f0', exe, env: test_env)
@@ -307,6 +316,11 @@ tests += exe
 exe = executable('test_bsdf_fuzz', files('test_bsdf_fuzz.cpp'),
   include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_bsdf_fuzz', exe, env: test_env)
+tests += exe
+
+exe = executable('test_terrain_layers_entry', files('test_terrain_layers_entry.cpp'),
+  include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_terrain_layers_entry', exe, env: test_env)
 tests += exe
 
 exe = executable('test_bsdf_thin_film', files('test_bsdf_thin_film.cpp'),

@@ -44,6 +44,18 @@ A presenter that recreates its own swap chain (a resize, a lost swap chain, or t
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
 
+### Crash fix: the texture list of the Remix menu is locked
+The list of game textures that the Remix menu shows had no lock, so a texture added on one thread while another thread released one or the menu read the list could crash the runtime. It happened in New Vegas while a save loaded, when the plugin imported textures through the Remix API. Every read and change of the list now takes one lock.
+- Commits: the commit that adds this entry.
+
+### RTXDI: shadow ray for the distant light candidate
+RTXDI's initial candidates rank lights without visibility, so a sun that is blocked everywhere, as in an interior that keeps the outdoor sun, wins against the lamps in many pixels, the shadow ray then leaves those pixels dark, and the lost lamp sample also leaves the temporal history. With the new option the distant lights are sampled apart from the local lights in initial sampling, and a blocked distant candidate (or best light) is dropped before it can replace a local one. In a lamp-lit interior with the sun present (sun chosen for 38% of the primary samples, all of them blocked), lamp light was sparse specks; with the option RTXDI matches the light BVH there.
+- Options: added `rtx.di.distantLightVisibility` (default off), under the RTXDI settings as Distant Light Visibility. Preset-independent: it fixes a sampling failure rather than trading quality for speed, and costs at most one shadow ray per pixel only where a distant and a local light both reach the pixel.
+- Measured: that interior on the Medium preset (performance mode), RTXDI with the option off / on / light BVH: final image mean luma 24.5 / 27.4 / 27.9, frame-to-frame p99 change 1.7 / 1.0 / 1.0, pixels lit in the noisy direct diffuse view 10% / 26% / 28%.
+- Compile time: the initial sampling pass traces all its shadow rays from one call site, so the option adds little shader code. Cold compile on an RTX 5080, base / with the option: `rtxdi_initial_sampling` 0.53 / 0.63 s, `rtxdi_initial_sampling_layers` 0.78 / 0.94 s, all 28 RTXDI and light BVH pipelines 10.7 / 11.2 s. With a separate trace for each case it had been 1.38 s and 2.14 s.
+- Compile time, all 702 pipelines: 655 timed on the RTX 5080 under Linux, 2270.0 / 2269.6 s in total. The other 47 crash that Linux driver on both sides and were timed on an RTX 5080 Laptop GPU under Windows, 681.6 / 680.8 s. No pipeline is more than 20 % or 2 s slower than base. The pipelines over 30 s (`integrate_direct` ray-query variants, 31-51 s) are as slow at base.
+- Commits: the commit that adds this entry, and the commit that moves the shadow rays to one call site.
+
 ## 2026-12-13
 
 ### MathLib matrices are copied, not cast
@@ -75,6 +87,107 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+
+### Material hints from D3D9 render states (legacy material protocol)
+A game wrapper that turns shader draws into fixed-function draws can name the stages of the diffuse, normal, glow and height maps, a glossiness, a metallic value, a glow tint and extra categories in D3D9 render states 42, 149, 169 and 177, and the D3D9 frontend builds the draw's material from them. RGB normal maps, gloss in a normal map's alpha, glow and height maps reach the path tracer for wrapped draws that had only an albedo before. Same render states and meanings as New Vegas RTX, mapped onto inputs the opaque material already has, so no material record or shader changed. Not carried over: the specular-mask reading of normal alpha, `glossRoughnessMax` below 1 on D3D9 draws and the hue of a coloured glow tint (see the document).
+- Options: added `rtx.fnvProtocol.enable` (default off), `rtx.fnvProtocol.glowEmissiveIntensity` (1) and `rtx.fnvProtocol.heightDisplaceIn` (0.05), under Material Options, Material Hints From the Game, together with the normal map alpha options, which moved there from Host Integration and now also apply to these draws. Preset-independent: they describe a game's materials, not a quality trade.
+- Commits: the commit that adds this entry.
+- Docs: [LegacyMaterialProtocol.md](../documentation/LegacyMaterialProtocol.md)
+
+### Terrain layers for API materials
+`remixapi_MaterialInfoTerrainLayersEXT` (sType 0x4E560106) lets a host describe a terrain material as up to 8 texture layers that the path tracer blends per hit by two weight textures: albedo, normal and, for displaced materials, the parallax height. A layer normal map's alpha can be read as gloss. The layers live in their own extension entry after the material's entry, so no material record changed shape and materials without layers are untouched. From New Vegas RTX, with a new layout for dev.
+- Options: added `rtx.displacement.terrainMaxLayers` (default 0, all layers), and `rtx.fnvProtocol.normalAlphaMode` (default 0, alpha ignored), `rtx.fnvProtocol.glossRoughnessMin` (0) and `rtx.fnvProtocol.glossRoughnessMax` (1). Preset-independent: they shape a host's terrain look, and a material without layers never reads them.
+- The surface material extension gets entry T and a height entry after it (flag bit 14 of entry A). See `documentation/SurfaceMaterialExtension.md`, "Entry T". The 32-bit bridge forwards the struct for clients of 1.5 or later, and `rtx.apiRecord` records it.
+- Commits: the commit that adds this entry.
+
+### VRAM: game textures leave the texture cache when the game releases them, and an allocation trace
+The texture cache let go of a game texture only at a scene clear, and dev keeps the scene through camera cuts, so every render target or texture a ray traced D3D9 draw had sampled stayed in VRAM for the whole session (in New Vegas about 16 MiB per pause-menu opening at 2560x1600, and about 9 GB over an hour in one tester's log). When the game releases a D3D9 texture, its cache entry is now freed a few frames later, once no instance's material uses it, and resource slots that still hold its views let go of them. Host imports are left to `remixapi_DestroyTexture`. From New Vegas RTX.
+
+`rtx.debug.allocationTrace` logs `[AllocTrace]` lines: the creation, release and freeing of the game's render targets, depth stencils and textures of at least 8 MiB, changes of the back buffers and of the screen-sized render targets, and at intervals a summary of the live game images grouped by shape. For each image still alive after the game released it, the summary lists what in Remix references it (texture cache, draw-call cache, retained scene, context bindings, bindless tables, pending releases, host imports), and one `held by` line sums them per holder. A `[MeshMem]` line next to `[AccelMem]` lists the Remix API meshes and their buffers, the BLAS entries of the draw-call cache and the retained scene, and the allocator's used bytes per category.
+- Options: added `rtx.debug.allocationTrace` (default off) and `rtx.debug.allocationTraceSummarySeconds` (10), under Rendering, VRAM Budget, Allocation Trace. Preset-independent: diagnostics. The cache release has no option: it is a memory lifetime fix.
+- Commits: the commit that adds this entry.
+
+### Auto exposure: steady when the first-person weapon fills the view
+The Halo meter now ignores first-person surfaces even without view model copies, holds the exposure for a moment when the weapon's share of the frame spikes (aiming, recoil, reloading, looking down) instead of jumping, and meters before the lens overlay so a scope's own darkening does not count. Walking into a dark building with a weapon out still adapts. From New Vegas RTX.
+- Options: added `rtx.autoExposure.halo.excludeViewModelHoldThreshold` and `rtx.autoExposure.halo.excludeViewModelSpikeMargin`, both default 1 (never hold). New Vegas RTX sets 0.85 and 0.15. Preset-independent: a behaviour setting, not a quality trade.
+- Auto exposure now runs once per frame, right after upscaling, instead of inside DLSS-NR or the tone mapper. The first-person mark is bit 8 of the surface's first flags word and bit 4 of the primary surface flags.
+- Commits: the commit that adds this entry.
+
+### Legacy specular level and Fresnel for API materials
+With `rtx.legacyMaterial.applyToApiMaterials`, materials a host creates through the Remix API (and replacement materials) use `rtx.legacyMaterial.specularLevel` and `rtx.legacyMaterial.fresnelGrazing` too, so a game that sends some draws through D3D9 and converts others to API materials gets one look for both. From New Vegas RTX. Off by default, so other games are unchanged.
+- Options: added `rtx.legacyMaterial.applyToApiMaterials` (default off). Preset-independent: a look setting, not a quality trade.
+- Commits: the commit that adds this entry.
+
+### Save thumbnails, world space UI brightness and coplanar cutouts
+Three small features from New Vegas RTX. A game integration can ask for a thumbnail of the last ray traced frame without its interface by writing a new value to `rtx.screenshot.thumbnailRequest`; the runtime writes `rtx-remix\thumbnail.rgb` at the next present. The emissive intensity of world space UI, fixed at 2 before, is now an option with the same default. A resolver ray that continues past a cutout texel can skip only the triangle it passed, so a surface lying in the same plane (the wall under a poster or sign) is still hit instead of showing through. Defaults keep other games unchanged.
+- Options: added `rtx.screenshot.thumbnailRequest` (empty, not saved), `rtx.screenshot.thumbnailWidth` (512), `rtx.worldSpaceUiEmissiveIntensity` (2, the old fixed value), `rtx.resolveKeepsCoplanarSurfaces` (default off). Preset-independent: none trades quality for speed.
+- Commits: the commit that adds this entry.
+
+### Lenses: path-traced scopes, sights and binoculars
+Camera rays that hit a lens are traced as magnified rays, so a scope, reflex sight or binocular shows a magnified, path-traced view with its own motion vectors and history. Hosts send lenses with the main camera (`remixapi_CameraInfoLensEXT`), and mods place them on replacement meshes in USD (`RemixLensAPI`). Reticles, markings, night and thermal vision, glare, dirt, parallax and binocular apertures are part of the lens, and a dark eyepiece has no bright rim. From New Vegas RTX. Off unless `rtx.lens.enable` is set, so other games are unchanged.
+- Options: added `rtx.lens.*` (`rtx.lens.enable` default off), `rtx.highlightHostileTextures`, `rtx.heatSourceTextures`.
+- Commits: the commit that adds this entry.
+- Docs: [Lens.md](../documentation/Lens.md), [RemixApi.md](RemixApi.md#lenses-remixapi_camerainfolensext), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API: fallback camera for frames without a draw camera
+A host can send its view with `REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK`. The runtime uses it as the main camera only in a frame whose D3D9 draws set none, so a game that sends its whole world through the API still gets ray traced, and the camera never competes with the game's own draws. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md#camera-frame-events-remixapi_camerainfoframeeventsext), [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### World origin for hosts whose camera comes from D3D9 draws
+With `rtx.worldOrigin.enable`, the origin a host publishes in `__mcrtx.world_origin.*` also moves the camera and instance history when the main camera comes from the host's D3D9 draws, not only when it comes from `SetupCamera`. A 32-bit game that draws its world through D3D9 and its objects through the API needed this to keep motion vectors steady across origin moves. From New Vegas RTX.
+- Options: `rtx.worldOrigin.enable` description only (default unchanged, off).
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi-Migration.md](RemixApi-Migration.md#49-game-values)
+
+### Bridge: GetUIState answers, and the client reports its CPU copies
+`GetUIState` through the 32-bit bridge says whether a Remix menu is open instead of always saying none. The client exports `BridgeClient_GetMemoryStats`, the size and number of its CPU copies of surfaces and buffers, for hosts that watch the address space of a 32-bit game.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: GPU instancing, albedo tints, geometry refreshes and mesh asset keys
+The 32-bit bridge forwards `remixapi_InstanceInfoGpuInstancingEXT`, `remixapi_MaterialInfoOpaqueAlbedoTintEXT`, `remixapi_MeshInfoRefreshGeometryEXT` and the `remixapi_AssetKeyEXT` of a mesh. They were dropped before, so a 32-bit host could not instance on the GPU, tint a shared texture, morph a mesh in place or name its meshes for replacements.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.13: D3D9 textures sampled in place; batched meshes and VRAM stats through the bridge
+- `ImportD3D9TextureVNext` takes three more flags: sample the game's own image instead of a copy, read it as sRGB, and read alpha as 1. A host that will not rewrite a texture saves its second copy in VRAM.
+- The 32-bit bridge forwards `CreateMeshBatched` and `GetVramStats`.
+- The bridge client gives a mesh hash that is still live its existing handle, so refreshing a mesh no longer adds a handle on the server each time. It refuses skinning arrays that are too short instead of reading past them.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can show their own settings in the developer menu
+The host-settings calls now reach the runtime through the 32-bit bridge, so a 32-bit plugin's options get live controls in the developer menu. Checking for changes costs no wait in a frame where nothing changed. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can keep instances on the runtime side
+The retained-instance calls now reach the runtime through the 32-bit bridge. A 32-bit plugin registers an instance once and sends one draw call per frame for all of them, instead of one message per object per frame. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can set the camera through the Remix API
+`SetupCamera` and `SetCameraMediumMaterial` now reach the runtime through the 32-bit bridge, where both were missing. A 32-bit plugin can send its own camera, with camera cuts and origin shifts, and say what the camera is inside, such as water. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Fix: a failed texture read no longer shows uninitialized memory
+When a mip could not be read from disk, the texture manager still swapped in a new image with nothing copied into it. The texture now keeps the mips it has and asks again later, and the log names up to 64 such files instead of one. From New Vegas RTX 1.2.0.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: turning replacements off no longer leaves replacement instances on API draws
+When a mesh replacement went away, an external draw kept the replacement's prim slots. With a different number of submeshes, instances had no slot and were never collected, so the game slowed down over time. External draws now start over when the replacement is gone or the submesh count changed. From New Vegas RTX 1.2.0; the other direction was already handled.
+- Options: none.
+- Commits: the commit that adds this entry.
 
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.

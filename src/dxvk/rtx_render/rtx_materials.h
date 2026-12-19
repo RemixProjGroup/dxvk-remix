@@ -227,6 +227,9 @@ struct RtSurface {
     flags0 |= isVertexColorBakedLighting ? (1 << 1) : 0;
     assert(texcoord1DwordOffset <= SURFACE_TEXCOORD1_DWORD_OFFSET_MAX);
     flags0 |= uint16_t(texcoord1DwordOffset << SURFACE_TEXCOORD1_DWORD_OFFSET_SHIFT);
+    flags0 |= isFirstPerson ? (1 << 8) : 0;
+    flags0 |= isHighlightHostile ? (1 << 14) : 0;
+    flags0 |= isHeatSource ? (1 << 15) : 0;
     // NOTE: Spare flags bits here
 
     writeGPUHelper(data, offset, flags0);
@@ -464,6 +467,11 @@ struct RtSurface {
   bool isTextureFactorBlend = false;
   bool isVertexColorBakedLighting = true;
   bool isMotionBlurMaskOut = false;
+  // The lens highlight and thermal categories (InstanceCategories::HighlightHostile and HeatSource).
+  bool isHighlightHostile = false;
+  bool isHeatSource = false;
+  // The instance is drawn with the view model camera: the player's own weapon, hands and sight body.
+  bool isFirstPerson = false;
   bool skipSurfaceInteractionSpritesheetAdjustment = false;
   bool spriteSheetEmissiveOnly = false;
   // Set on view-model instances, which the view-model perspective correction shrinks around the camera.
@@ -653,6 +661,11 @@ struct LegacyMaterialDefaults {
              "The grazing-angle Fresnel reflectivity (F90) of non-replaced legacy materials, from 0 to 1. 1 keeps "
              "standard Schlick Fresnel, and lower values reduce the white sheen at glancing angles. Replacement "
              "materials keep their standard Fresnel response.");
+  RTX_OPTION("rtx.legacyMaterial", bool, applyToApiMaterials, false,
+             "Shades materials created through the Remix API, and replacement materials, with rtx.legacyMaterial.specularLevel "
+             "and rtx.legacyMaterial.fresnelGrazing, as non-replaced legacy materials are. Turn it on for a game integration "
+             "that converts its own materials to API materials, so they look like the same materials drawn through D3D9. "
+             "Read when a material is built.");
   RTX_OPTION("rtx.legacyMaterial", float, anisotropy, 0.f,
                   "The default roughness anisotropy to use for non-replaced \"legacy\" materials. "
                   "Should be in the range -1 to 1, where 0 is isotropic.");
@@ -1734,6 +1747,48 @@ struct RtSurfaceMaterialLayers {
   }
 };
 
+// Entry T of a surface material extension and its height entry (SURFACE_MATERIAL_EXTENSION_FLAG_TERRAIN_LAYERS), in
+// their GPU encoding: TerrainLayersMaterial and TerrainLayersHeightMaterial in surface_material.h.
+// See documentation/SurfaceMaterialExtension.md, "Entry T".
+struct RtTerrainLayersEntries {
+  // Word indices of entry T.
+  static constexpr uint32_t kFlags = 0;
+  static constexpr uint32_t kLayerCount = 1;
+  static constexpr uint32_t kAlbedoTextureIndices = 2;
+  static constexpr uint32_t kNormalTextureIndices = 10;
+  static constexpr uint32_t kWeightTextureIndices = 18;
+  static constexpr uint32_t kTintTextureIndex = 20;
+  static constexpr uint32_t kWeightSamplerIndex = 21;
+  static constexpr uint32_t kWeightUvScaleOffset = 22;
+  // Word indices of the height entry.
+  static constexpr uint32_t kHeightLayerMask = 0;
+  static constexpr uint32_t kHeightTextureIndices = 2;
+
+  std::array<uint16_t, kSurfaceMaterialGPUSize / 2> words {};
+  std::array<uint16_t, kSurfaceMaterialGPUSize / 2> heightWords {};
+
+  bool hasHeights() const {
+    return (words[kFlags] & TERRAIN_LAYERS_MATERIAL_FLAG_HEIGHTS) != 0;
+  }
+
+  template<typename Fn>
+  void forEachTextureIndex(Fn&& fn) const {
+    const auto report = [&fn](uint16_t index) {
+      if (index != uint16_t(kSurfaceMaterialInvalidTextureIndex)) {
+        fn(uint32_t(index));
+      }
+    };
+    for (uint32_t i = kAlbedoTextureIndices; i <= kTintTextureIndex; ++i) {
+      report(words[i]);
+    }
+    if (hasHeights()) {
+      for (uint32_t i = 0; i < TERRAIN_LAYERS_MATERIAL_MAX_LAYERS; ++i) {
+        report(heightWords[kHeightTextureIndices + i]);
+      }
+    }
+  }
+};
+
 // Subsurface Material
 struct RtSubsurfaceMaterial {
   RtSubsurfaceMaterial(
@@ -1782,7 +1837,7 @@ struct RtSubsurfaceMaterial {
   void writeGPUData(unsigned char* data, std::size_t& offset) const {
     [[maybe_unused]] const std::size_t oldOffset = offset;
 
-    if (m_isBsdfEntry) {
+    if (m_isRawEntry) {
       for (uint16_t word : m_bsdfWords) {
         writeGPUHelper(data, offset, word);
       }
@@ -1807,6 +1862,9 @@ struct RtSubsurfaceMaterial {
     flags |= uint16_t(m_layers.flags);
     if (hasBsdfEntry()) {
       flags |= SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY;
+    }
+    if (hasTerrainLayers()) {
+      flags |= SURFACE_MATERIAL_EXTENSION_FLAG_TERRAIN_LAYERS;
     }
 
     // data[0]
@@ -1878,7 +1936,7 @@ struct RtSubsurfaceMaterial {
   }
 
   // The inputs below go to the entry's BSDF entry ("entry B", SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY), which the
-  // scene manager stores right after this entry (bsdfEntry, SparseUniqueCache::trackWithSuccessor).
+  // scene manager stores right after this entry (bsdfEntry, SparseUniqueCache::trackWithSuccessors).
   // See documentation/SurfaceMaterialExtension.md.
 
   // Sets the opaque material's dielectric F0 (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_DIELECTRIC_SPECULAR): B words 26 to 28,
@@ -2015,22 +2073,46 @@ struct RtSubsurfaceMaterial {
 
   // The entry has a BSDF entry (any B flag), which must follow it at index + 1.
   bool hasBsdfEntry() const {
-    return !m_isBsdfEntry && m_bsdfWords[0] != 0;
+    return !m_isRawEntry && m_bsdfWords[0] != 0;
   }
 
-  bool isBsdfEntry() const {
-    return m_isBsdfEntry;
+  // The entry is one of the entries that follow an entry A (bsdfEntry, successorEntries), written as it is.
+  bool isRawEntry() const {
+    return m_isRawEntry;
   }
 
   // The BSDF entry, written as it is. Only the entry before it names it.
   RtSubsurfaceMaterial bsdfEntry() const {
-    RtSubsurfaceMaterial entry {
-      kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex,
-      Vector3(0.f), 0.f, Vector3(0.f), 0.f, 0.f, 0.f, false };
-    entry.m_isBsdfEntry = true;
-    entry.m_bsdfWords = m_bsdfWords;
-    entry.updateCachedHash();
-    return entry;
+    return rawEntry(m_bsdfWords, 2u);
+  }
+
+  // Sets the terrain layers entry (entry T) and its height entry, which follow this entry and its BSDF entry.
+  void setTerrainLayers(std::shared_ptr<const RtTerrainLayersEntries> terrainLayers) {
+    m_terrainLayers = std::move(terrainLayers);
+    updateCachedHash();
+  }
+
+  bool hasTerrainLayers() const {
+    return !m_isRawEntry && m_terrainLayers != nullptr;
+  }
+
+  const std::shared_ptr<const RtTerrainLayersEntries>& getTerrainLayers() const {
+    return m_terrainLayers;
+  }
+
+  // The entries stored right after this one, in order: the BSDF entry, entry T and its height entry, each when present.
+  std::vector<RtSubsurfaceMaterial> successorEntries() const {
+    std::vector<RtSubsurfaceMaterial> entries;
+    if (hasBsdfEntry()) {
+      entries.push_back(bsdfEntry());
+    }
+    if (hasTerrainLayers()) {
+      entries.push_back(rawEntry(m_terrainLayers->words, 3u));
+      if (m_terrainLayers->hasHeights()) {
+        entries.push_back(rawEntry(m_terrainLayers->heightWords, 4u));
+      }
+    }
+    return entries;
   }
 
   // B's words as the GPU reads them (unit tests).
@@ -2088,7 +2170,7 @@ struct RtSubsurfaceMaterial {
 
   template<typename Fn>
   void forEachTextureIndex(Fn&& fn) const {
-    if (m_isBsdfEntry) {
+    if (m_isRawEntry) {
       return;
     }
     fn(m_subsurfaceTransmittanceTextureIndex);
@@ -2100,13 +2182,28 @@ struct RtSubsurfaceMaterial {
       fn(uint32_t(m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD]));
     }
     m_layers.forEachTextureIndex(fn);
+    // The textures of entry T and its height entry, reported here for the same reason.
+    if (hasTerrainLayers()) {
+      m_terrainLayers->forEachTextureIndex(fn);
+    }
   }
 
 private:
+  // An entry that holds words as they are. kind keeps the hash of each kind apart.
+  static RtSubsurfaceMaterial rawEntry(const std::array<uint16_t, kSurfaceMaterialGPUSize / 2>& words, uint32_t kind) {
+    RtSubsurfaceMaterial entry {
+      kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex, kSurfaceMaterialInvalidTextureIndex,
+      Vector3(0.f), 0.f, Vector3(0.f), 0.f, 0.f, 0.f, false };
+    entry.m_isRawEntry = true;
+    entry.m_rawKind = kind;
+    entry.m_bsdfWords = words;
+    entry.updateCachedHash();
+    return entry;
+  }
 
   void updateCachedHash() {
     static_assert(
-      sizeof(*this) == 192, // 192: the BSDF entry's words and kind, hashed below only when set
+      sizeof(*this) == 216, // 216: the BSDF entry's words, the raw entry kind and the terrain layers, hashed below only when set
       "add new member for hashing if needed: add a MEMBER into the struct + add a VALUE into the list-init"
     );
     struct HashStruct {
@@ -2147,11 +2244,18 @@ private:
     };
     m_cachedHash = XXH3_64bits(&hashData, sizeof(hashData));
     // An entry without a BSDF entry keeps its hash. An entry with one folds B's words in, so two materials share the
-    // pair only when both entries match (trackWithSuccessor). A BSDF entry hashes apart from every other entry.
-    if (m_isBsdfEntry || hasBsdfEntry()) {
-      const uint32_t kind = m_isBsdfEntry ? 2u : 1u;
+    // pair only when both entries match (trackWithSuccessors). A BSDF entry hashes apart from every other entry.
+    if (m_isRawEntry || hasBsdfEntry()) {
+      const uint32_t kind = m_isRawEntry ? m_rawKind : 1u;
       m_cachedHash = XXH64(&kind, sizeof(kind), m_cachedHash);
       m_cachedHash = XXH64(m_bsdfWords.data(), sizeof(m_bsdfWords), m_cachedHash);
+    }
+    // The same for the terrain layers: two materials share the entries only when entry T and its height entry match.
+    if (hasTerrainLayers()) {
+      const uint32_t kind = 5u;
+      m_cachedHash = XXH64(&kind, sizeof(kind), m_cachedHash);
+      m_cachedHash = XXH64(m_terrainLayers->words.data(), sizeof(m_terrainLayers->words), m_cachedHash);
+      m_cachedHash = XXH64(m_terrainLayers->heightWords.data(), sizeof(m_terrainLayers->heightWords), m_cachedHash);
     }
   }
 
@@ -2182,8 +2286,12 @@ private:
   RtSurfaceMaterialLayers m_layers;
   // The BSDF entry's words 0 to 31 as the GPU reads them. Word 0 is its flags, 0 when there is none.
   std::array<uint16_t, kSurfaceMaterialGPUSize / 2> m_bsdfWords {};
-  // The entry is a BSDF entry (bsdfEntry), m_bsdfWords as it is.
-  bool m_isBsdfEntry = false;
+  // The entry is a raw entry (rawEntry), m_bsdfWords as it is.
+  bool m_isRawEntry = false;
+  // The raw entry's kind: 2 for a BSDF entry, 3 for entry T, 4 for its height entry.
+  uint32_t m_rawKind = 0;
+  // Entry T and its height entry, or null.
+  std::shared_ptr<const RtTerrainLayersEntries> m_terrainLayers;
 
   XXH64_hash_t m_cachedHash;
 };
@@ -2722,6 +2830,12 @@ struct LegacyMaterialData {
   // An optional self-illumination map, whose color times emissiveIntensity is the surface's emitted radiance.
   TextureRef emissiveTexture;
   float emissiveIntensity = 0.f;
+  // Values a frontend read from the game for this draw (the legacy material protocol). A negative constant keeps the
+  // rtx.legacyMaterial default. A height texture is used with displaceIn as its depth (displaceOut 0).
+  float roughnessConstant = -1.f;
+  float metallicConstant = -1.f;
+  TextureRef heightTexture;
+  float displaceIn = 0.f;
 
   Vector3 shaderEmissionColor = Vector3(1.f);
   bool hasShaderEmission = false;

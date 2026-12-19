@@ -57,6 +57,8 @@ namespace dxvk {
     { "remix_category:smooth_normals",            "Smooth Normals",            "rtx.smoothNormalsTextures" },
     { "remix_category:hair_cards",                "Hair Cards",                "rtx.hairCardTextures" },
     { "remix_category:hex_tiling",                "Hex Tiling",                "rtx.hexTilingTextures" },
+    { "remix_category:highlight_hostile",         "Highlight Hostile",         "rtx.highlightHostileTextures" },
+    { "remix_category:heat_source",               "Heat Source",               "rtx.heatSourceTextures" },
   };
   // NV-DXVK end
 }

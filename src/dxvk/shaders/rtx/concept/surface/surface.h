@@ -312,6 +312,24 @@ struct Surface
     get { return (uint(data0b.z) >> SURFACE_TEXCOORD1_DWORD_OFFSET_SHIFT) & SURFACE_TEXCOORD1_DWORD_OFFSET_MAX; }
   }
 
+  // The instance has the HighlightHostile category, so lenses that highlight outline it.
+  property bool isHighlightHostile
+  {
+    get { return packedFlagGet(data0b.z, 1 << 14); }
+  }
+
+  // The instance has the HeatSource category, so thermal lenses show it hot.
+  property bool isHeatSource
+  {
+    get { return packedFlagGet(data0b.z, 1 << 15); }
+  }
+
+  // The instance is drawn with the view model camera. It is set whether or not view model copies are traced.
+  property bool isFirstPerson
+  {
+    get { return packedFlagGet(data0b.z, 1 << 8); }
+  }
+
   property uint16_t hashPacked
   {
     get { return data0b.w; }

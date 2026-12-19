@@ -298,6 +298,23 @@ void resolveVertexFinalContinue<T : IBasePayloadState>(
   }
 }
 
+// Continues past a cut-out or see-through texel of an opaque-material hit. The origin is pushed through the surface as in
+// resolveVertexFinalContinue, which is what the TraceRay path uses. The ray query loop instead traces from the near side
+// of the hit and skips the hit triangle (g_resolveCoplanarContinue), so a coplanar surface behind the texel is kept.
+void resolveVertexFinalContinueCutout<T : IBasePayloadState>(
+  Ray ray, SurfaceInteraction surfaceInteraction,
+  bool teleport, mat4 teleportMatrix,
+  inout T resolveVertexState)
+{
+  resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
+
+  if (!teleport)
+  {
+    g_resolveCoplanarContinue = true;
+    g_resolveCoplanarOrigin = rayOffsetSurfaceOriginHelper(surfaceInteraction, false);
+  }
+}
+
 // Handles updating of the resolve state after an iteration when resolving is intended to stop on a hit.
 void resolveVertexFinalHit<T : IBasePayloadState>(inout T resolveVertexState)
 {
@@ -615,7 +632,7 @@ void resolveVertex<T: IBasePayloadState>(
       if (approximationHandled)
       {
         // Note: Must call resolve final on any return which expects resolving to continue.
-        resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
+        resolveVertexFinalContinueCutout(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
 
         return;
       }
@@ -638,7 +655,7 @@ void resolveVertex<T: IBasePayloadState>(
     if (opacity <= cb.resolveTransparencyThreshold || handleStochasticAlphaBlend)
     {
       // Note: Must call resolve final on any return which expects resolving to continue.
-      resolveVertexFinalContinue(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
+      resolveVertexFinalContinueCutout(ray, surfaceInteraction, teleport, teleportMatrix, resolveVertexState);
 
       return;
     }

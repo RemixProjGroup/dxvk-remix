@@ -26,6 +26,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_light_manager.h"
 #include "rtx_lights.h"
+#include "rtx_lens.h"
 #include "rtx_objectpicking.h"
 #include "rtx_option.h"
 #include "rtx_globals.h"
@@ -66,6 +67,7 @@
 #include "../../util/xxHash/xxhash.h"
 
 #include "rtx_fork_hooks.h"
+#include "rtx_allocation_trace.h"
 #include "rtx_frontend_interface.h"
 #include "rtx_fork_api_recorder.h"
 #include "rtx_retained_scene.h"
@@ -676,7 +678,70 @@ namespace {
       std::filesystem::path layerMaskTexture;
       // The coat-weight texture of remixapi_MaterialInfoOpenPbrEXT, by hash; empty without one.
       std::filesystem::path coatWeightTexture;
+
+      // remixapi_MaterialInfoTerrainLayersEXT, with its textures still unresolved.
+      struct TerrainLayers {
+        uint32_t layerCount = 0;
+        std::filesystem::path albedoTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+        std::filesystem::path normalTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+        std::filesystem::path heightTextures[REMIXAPI_TERRAIN_MAX_LAYERS];
+        std::filesystem::path weightTextures[2];
+        std::filesystem::path tintTexture;
+        Vector2 weightUvScale = Vector2(1.f);
+        Vector2 weightUvOffset = Vector2(0.f);
+        bool normalsRgbTangentSpace = false;
+      };
+      std::shared_ptr<const TerrainLayers> terrainLayers;
     };
+
+    // Copies remixapi_MaterialInfoTerrainLayersEXT out of an opaque material's chain.
+    // Returns null when the chain has none or it has no layer.
+    std::shared_ptr<const PreloadSource::TerrainLayers> makeTerrainLayersSource(const remixapi_MaterialInfo& info) {
+      const auto* ext = pnext::find<remixapi_MaterialInfoTerrainLayersEXT>(&info);
+      if (ext == nullptr || ext->layerCount == 0) {
+        return nullptr;
+      }
+      auto source = std::make_shared<PreloadSource::TerrainLayers>();
+      source->layerCount = std::min<uint32_t>(ext->layerCount, REMIXAPI_TERRAIN_MAX_LAYERS);
+      for (uint32_t i = 0; i < source->layerCount; ++i) {
+        source->albedoTextures[i] = topath(ext->albedoTextures[i]);
+        source->normalTextures[i] = topath(ext->normalTextures[i]);
+        source->heightTextures[i] = topath(ext->heightTextures[i]);
+      }
+      source->weightTextures[0] = topath(ext->weightTextures[0]);
+      source->weightTextures[1] = topath(ext->weightTextures[1]);
+      source->tintTexture = topath(ext->tintTexture);
+      source->weightUvScale = Vector2(ext->weightUvScale.x, ext->weightUvScale.y);
+      source->weightUvOffset = Vector2(ext->weightUvOffset.x, ext->weightUvOffset.y);
+      source->normalsRgbTangentSpace = ext->normalsRgbTangentSpace != 0;
+      return source;
+    }
+
+    // Returns true when the texture has an alpha channel fine enough to hold gloss.
+    // BC1 has 1-bit alpha at most, and a swizzle that fills or copies alpha holds no gloss.
+    bool textureHasGlossAlpha(const TextureRef& texture) {
+      const DxvkImageView* view = texture.getImageView();
+      if (view == nullptr) {
+        return false;
+      }
+      const VkComponentSwizzle alpha = view->info().swizzle.a;
+      if (alpha != VK_COMPONENT_SWIZZLE_IDENTITY && alpha != VK_COMPONENT_SWIZZLE_A) {
+        return false;
+      }
+      switch (view->info().format) {
+      case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB:
+      case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_B8G8R8A8_SRGB:
+      case VK_FORMAT_A8B8G8R8_UNORM_PACK32: case VK_FORMAT_A8B8G8R8_SRGB_PACK32:
+      case VK_FORMAT_R16G16B16A16_UNORM: case VK_FORMAT_R16G16B16A16_SFLOAT: case VK_FORMAT_R32G32B32A32_SFLOAT:
+      case VK_FORMAT_B4G4R4A4_UNORM_PACK16: case VK_FORMAT_R4G4B4A4_UNORM_PACK16:
+      case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK:
+      case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK:
+      case VK_FORMAT_BC7_UNORM_BLOCK: case VK_FORMAT_BC7_SRGB_BLOCK:
+        return true;
+      default:
+        return false;
+      }
+    }
 
     // The "0x<hex>" pseudo-path of an API texture (remixapi_CreateTexture), which the preload resolves by image hash.
     std::filesystem::path textureHashPath(uint64_t hash) {
@@ -710,6 +775,7 @@ namespace {
         if (openPbr != nullptr && (openPbr->flags & REMIXAPI_OPEN_PBR_FLAG_COAT) != 0 && openPbr->coatWeightTexture != 0) {
           preload.coatWeightTexture = textureHashPath(openPbr->coatWeightTexture);
         }
+        preload.terrainLayers = makeTerrainLayersSource(info);
         return preload;
       }
       if (auto extTranslucent = pnext::find<remixapi_MaterialInfoTranslucentEXT>(&info)) {
@@ -874,10 +940,30 @@ namespace {
           src.getFuzzRoughness(),
           src.getThinFilmIor()
         };
-        if (src.getLayers().isSet()) {
+        if (src.getLayers().isSet() || preload.terrainLayers != nullptr) {
           OpaqueMaterialLayers layers = src.getLayers();
           layers.detailNormalTexture = preloadTexture(preload.detailNormalTexture);
           layers.layerMaskTexture = preloadTexture(preload.layerMaskTexture);
+          if (preload.terrainLayers != nullptr) {
+            const auto& source = *preload.terrainLayers;
+            auto terrain = std::make_shared<TerrainLayersMaterialData>();
+            terrain->layerCount = std::min<uint32_t>(source.layerCount, TerrainLayersMaterialData::kMaxLayers);
+            for (uint32_t i = 0; i < terrain->layerCount; ++i) {
+              terrain->albedoTextures[i] = preloadTexture(source.albedoTextures[i]);
+              terrain->normalTextures[i] = preloadTexture(source.normalTextures[i]);
+              terrain->heightTextures[i] = preloadTexture(source.heightTextures[i]);
+              if (textureHasGlossAlpha(terrain->normalTextures[i])) {
+                terrain->normalHasAlphaMask |= 1u << i;
+              }
+            }
+            terrain->weightTextures[0] = preloadTexture(source.weightTextures[0]);
+            terrain->weightTextures[1] = preloadTexture(source.weightTextures[1]);
+            terrain->tintTexture = preloadTexture(source.tintTexture);
+            terrain->weightUvScale = source.weightUvScale;
+            terrain->weightUvOffset = source.weightUvOffset;
+            terrain->normalsRgbTangentSpace = source.normalsRgbTangentSpace;
+            layers.terrainLayers = std::move(terrain);
+          }
           opaque.setLayers(layers);
         }
         return MaterialData { opaque };
@@ -1413,9 +1499,11 @@ namespace {
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_PARTICLE_EMITTER)         { result.set(InstanceCategories::ParticleEmitter); }
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_SMOOTH_NORMALS)            { result.set(InstanceCategories::SmoothNormals); }
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_HAIR_CARDS)                { result.set(InstanceCategories::HairCards); }
+      if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_HIGHLIGHT_HOSTILE)         { result.set(InstanceCategories::HighlightHostile); }
+      if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_HEAT_SOURCE)               { result.set(InstanceCategories::HeatSource); }
       if (flags & REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING)                { result.set(InstanceCategories::HexTiling); }
       
-      static_assert((int)InstanceCategories::Count == 26, "Instance categories changed, please update Remix SDK");
+      static_assert((int)InstanceCategories::Count == 28, "Instance categories changed, please update Remix SDK");
       return result;
     }
 
@@ -1807,6 +1895,21 @@ namespace {
         pod(detailLayers->layerRoughness);
         pod(detailLayers->layerMetallic);
         pod(detailLayers->layerTexcoordScale);
+      }
+      if (auto terrain = pnext::find<remixapi_MaterialInfoTerrainLayersEXT>(&info)) {
+        pod(terrain->sType);
+        pod(terrain->layerCount);
+        for (uint32_t i = 0; i < std::min<uint32_t>(terrain->layerCount, REMIXAPI_TERRAIN_MAX_LAYERS); ++i) {
+          path(terrain->albedoTextures[i]);
+          path(terrain->normalTextures[i]);
+          path(terrain->heightTextures[i]);
+        }
+        path(terrain->weightTextures[0]);
+        path(terrain->weightTextures[1]);
+        path(terrain->tintTexture);
+        pod(terrain->weightUvScale);
+        pod(terrain->weightUvOffset);
+        pod(terrain->normalsRgbTangentSpace);
       }
       if (auto detailLayerWeights = pnext::find<remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT>(&info)) {
         pod(detailLayerWeights->sType);
@@ -2545,6 +2648,210 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  // A lens chained on the main camera (remixapi_CameraInfoLensEXT), with the id the lens manager knows it by.
+  struct ApiLens {
+    uint64_t id;
+    dxvk::LensDesc desc;
+  };
+
+  // The host's id is hashed and tagged with bit 62, so it differs from the ids of mod USD lenses, which have bit 63
+  // set, and from the debug camera lens' id.
+  uint64_t toLensId(uint64_t hostId) {
+    return (XXH3_64bits(&hostId, sizeof(hostId)) & ~(3ull << 62)) | (1ull << 62);
+  }
+
+  bool isFinite(const remixapi_CameraInfoLensEXT& ext) {
+    const float values[] = {
+      ext.eyepieceCenter.x, ext.eyepieceCenter.y, ext.eyepieceCenter.z,
+      ext.axis.x, ext.axis.y, ext.axis.z,
+      ext.up.x, ext.up.y, ext.up.z,
+      ext.eyepieceRadius, ext.objectiveDistance, ext.objectiveRadius, ext.magnification, ext.fieldStopDegrees,
+      ext.eyeRelief,
+      ext.tint.x, ext.tint.y, ext.tint.z,
+      ext.reticleColor.x, ext.reticleColor.y, ext.reticleColor.z,
+      ext.reticleRadiance, ext.reticleLineWidth,
+      ext.apertureAspect, ext.minMagnification, ext.referenceMagnification,
+      ext.markingColor.x, ext.markingColor.y, ext.markingColor.z, ext.markingRadiance, ext.markingOpacity,
+      ext.parallaxDistance, ext.glareStrength, ext.dirtStrength,
+      ext.reticleAccentColor.x, ext.reticleAccentColor.y, ext.reticleAccentColor.z, ext.reticleAccentRadiance,
+      ext.edgeGlowColor.x, ext.edgeGlowColor.y, ext.edgeGlowColor.z, ext.edgeGlowStrength, ext.edgeShade,
+      ext.edgeTint.x, ext.edgeTint.y, ext.edgeTint.z,
+      ext.nightTint.x, ext.nightTint.y, ext.nightTint.z, ext.nightGain,
+    };
+    return std::all_of(std::begin(values), std::end(values), [](float v) { return std::isfinite(v); });
+  }
+
+  // Zero fields take the LensDesc defaults, so a host can leave out what it does not know.
+  dxvk::LensDesc toLensDesc(const remixapi_CameraInfoLensEXT& ext) {
+    using namespace dxvk;
+
+    LensDesc desc;
+    desc.pose.eyepieceCenter = convert::tovec3(ext.eyepieceCenter);
+    desc.pose.axis = convert::tovec3(ext.axis);
+    desc.pose.up = convert::tovec3(ext.up);
+    desc.eyepieceRadius = ext.eyepieceRadius;
+    desc.objectiveDistance = ext.objectiveDistance;
+    desc.objectiveRadius = ext.objectiveRadius;
+    desc.eyeRelief = ext.eyeRelief;
+    desc.reticleColor = convert::tovec3(ext.reticleColor);
+    desc.reticleRadiance = ext.reticleRadiance;
+    if (ext.magnification != 0.f) {
+      desc.magnification = ext.magnification;
+    }
+    if (ext.fieldStopDegrees != 0.f) {
+      desc.fieldStopDegrees = ext.fieldStopDegrees;
+    }
+    if (ext.tint.x != 0.f || ext.tint.y != 0.f || ext.tint.z != 0.f) {
+      desc.tint = convert::tovec3(ext.tint);
+    }
+    if (ext.reticleLineWidth != 0.f) {
+      desc.reticleLineWidth = ext.reticleLineWidth;
+    }
+    if (ext.apertureAspect > 0.f) {
+      desc.apertureAspect = ext.apertureAspect;
+    }
+    switch (ext.reticle) {
+    case REMIXAPI_CAMERA_LENS_RETICLE_CROSSHAIR: desc.reticle = LensReticle::Crosshair; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_DUPLEX: desc.reticle = LensReticle::Duplex; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_DOT: desc.reticle = LensReticle::Dot; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_CIRCLE_DOT: desc.reticle = LensReticle::CircleDot; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_MIL_DOT: desc.reticle = LensReticle::MilDot; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_GERMAN: desc.reticle = LensReticle::German; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_DROP: desc.reticle = LensReticle::Drop; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_STADIA: desc.reticle = LensReticle::Stadia; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_FRAME: desc.reticle = LensReticle::Frame; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_GRID: desc.reticle = LensReticle::Grid; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_DIAL: desc.reticle = LensReticle::Dial; break;
+    case REMIXAPI_CAMERA_LENS_RETICLE_TEXTURE: desc.reticle = LensReticle::Texture; break;
+    default: desc.reticle = LensReticle::None; break;
+    }
+    desc.kind = ext.kind == REMIXAPI_CAMERA_LENS_KIND_REFLEX ? LensKind::Reflex : LensKind::Telescopic;
+    switch (ext.aperture) {
+    case REMIXAPI_CAMERA_LENS_APERTURE_RECTANGLE: desc.aperture = LensAperture::Rectangle; break;
+    case REMIXAPI_CAMERA_LENS_APERTURE_BINOCULAR: desc.aperture = LensAperture::Binocular; break;
+    default: desc.aperture = LensAperture::Circle; break;
+    }
+    switch (ext.visionMode) {
+    case REMIXAPI_CAMERA_LENS_VISION_NIGHT: desc.visionMode = LensVisionMode::Night; break;
+    case REMIXAPI_CAMERA_LENS_VISION_THERMAL: desc.visionMode = LensVisionMode::Thermal; break;
+    default: desc.visionMode = LensVisionMode::None; break;
+    }
+    desc.highlightHostiles = (ext.lensFlags & REMIXAPI_CAMERA_LENS_FLAG_HIGHLIGHT_HOSTILES) != 0;
+    desc.occludeOutside = (ext.lensFlags & REMIXAPI_CAMERA_LENS_FLAG_OCCLUDE_OUTSIDE) != 0;
+    desc.noGrain = (ext.lensFlags & REMIXAPI_CAMERA_LENS_FLAG_NO_GRAIN) != 0;
+    desc.firstFocalPlane = (ext.lensFlags & REMIXAPI_CAMERA_LENS_FLAG_FIRST_FOCAL_PLANE) != 0;
+    desc.markingColor = convert::tovec3(ext.markingColor);
+    desc.markingRadiance = ext.markingRadiance;
+    desc.parallaxDistance = std::max(ext.parallaxDistance, 0.f);
+    desc.glareStrength = std::clamp(ext.glareStrength, 0.f, 1.f);
+    desc.dirtStrength = std::clamp(ext.dirtStrength, 0.f, 1.f);
+    if (ext.markingOpacity > 0.f) {
+      desc.markingOpacity = ext.markingOpacity;
+    }
+    desc.referenceMagnification = ext.referenceMagnification > 0.f ? ext.referenceMagnification
+      : ext.minMagnification > 0.f ? ext.minMagnification
+      : 0.f;
+    // The path is copied here, on the host's thread, so the host's string may go away after SetupCamera returns.
+    if (ext.reticleTexture != nullptr && ext.reticleTexture[0] != L'\0') {
+      try {
+        desc.reticleTexture = std::filesystem::path(ext.reticleTexture).string();
+      } catch (const std::exception&) {
+        // A path the narrow encoding cannot hold draws no texture.
+        desc.reticleTexture.clear();
+      }
+    }
+    desc.reticleAccentColor = convert::tovec3(ext.reticleAccentColor);
+    desc.reticleAccentRadiance = ext.reticleAccentRadiance;
+    desc.edgeGlowColor = convert::tovec3(ext.edgeGlowColor);
+    desc.edgeGlowStrength = ext.edgeGlowStrength;
+    desc.edgeShade = ext.edgeShade;
+    if (ext.edgeTint.x != 0.f || ext.edgeTint.y != 0.f || ext.edgeTint.z != 0.f) {
+      desc.edgeTint = convert::tovec3(ext.edgeTint);
+    }
+    desc.nightTint = convert::tovec3(ext.nightTint);
+    if (ext.nightGain > 0.f) {
+      desc.nightGain = ext.nightGain;
+    }
+    desc.reticleLabels = (ext.markings & REMIXAPI_CAMERA_LENS_MARKING_LABELS) != 0;
+    desc.rangefinder = (ext.markings & REMIXAPI_CAMERA_LENS_MARKING_RANGEFINDER) != 0;
+    return desc;
+  }
+
+  // Returns the lenses chained on the camera.
+  // Lenses with id 0 or a non-finite value are left out.
+  std::vector<ApiLens> findCameraLenses(const remixapi_CameraInfo& info) {
+    std::vector<ApiLens> lenses;
+    struct Header { remixapi_StructType sType; void* pNext; };
+    for (const Header* h = static_cast<const Header*>(info.pNext); h != nullptr; h = static_cast<const Header*>(h->pNext)) {
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+      if (h->sType != REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT) {
+        continue;
+      }
+      const auto& ext = *reinterpret_cast<const remixapi_CameraInfoLensEXT*>(h);
+      if (ext.id == 0 || !isFinite(ext)) {
+        static bool s_warned = false;
+        if (!s_warned) {
+          s_warned = true;
+          dxvk::Logger::warn("[remixapi_SetupCamera] Skipped a remixapi_CameraInfoLensEXT with id 0 or a non-finite value.");
+        }
+        continue;
+      }
+      lenses.push_back(ApiLens { toLensId(ext.id), toLensDesc(ext) });
+    }
+    return lenses;
+  }
+
+  // The poses of the lenses hosts chain on the main camera, kept for a frame for motion vectors.
+  // Only the CS thread uses it.
+  class ApiLensHistory {
+  public:
+    // Adds the frame's lenses to the lens manager, each with its pose on the previous frame when it had one.
+    // originShift is the translation of the frame's origin shift event, if there is one.
+    void addLenses(dxvk::LensManager& lensManager, const std::vector<ApiLens>& lenses, uint32_t frameId,
+                   const dxvk::Vector3* originShift) {
+      if (frameId != m_frameId) {
+        m_frameId = frameId;
+        for (auto it = m_poses.begin(); it != m_poses.end();) {
+          it = it->second.frameId + 1 == frameId ? std::next(it) : m_poses.erase(it);
+        }
+      }
+
+      for (const ApiLens& lens : lenses) {
+        auto it = m_poses.find(lens.id);
+        // A lens sent twice in a frame is added once.
+        if (it != m_poses.end() && it->second.frameId == frameId) {
+          continue;
+        }
+
+        dxvk::LensPose previousPose;
+        const dxvk::LensPose* pPreviousPose = nullptr;
+        if (it != m_poses.end()) {
+          previousPose = it->second.pose;
+          if (originShift != nullptr) {
+            previousPose.eyepieceCenter += *originShift;
+          }
+          pPreviousPose = &previousPose;
+        }
+
+        lensManager.addLens(lens.id, lens.desc, pPreviousPose);
+        m_poses[lens.id] = PoseEntry { lens.desc.pose, frameId };
+      }
+    }
+
+  private:
+    struct PoseEntry {
+      dxvk::LensPose pose;
+      uint32_t frameId;
+    };
+
+    std::unordered_map<uint64_t, PoseEntry> m_poses;
+    uint32_t m_frameId = UINT32_MAX;
+  };
+
+  ApiLensHistory s_apiLensHistory;
+
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetupCamera(
     const remixapi_CameraInfo* info) {
     REMIX_FORK_RECORD(SetupCamera, info);
@@ -2566,6 +2873,26 @@ namespace {
       const_cast<bool&>(dxvk::RtxOptions::enableNearPlaneOverride()) = false;
     }
     dxvk::frontend::CameraSetup camera = convert::toCameraSetup(*info);
+    // REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK: the camera is only held. SceneManager::applyFallbackMainCamera makes it the
+    // Main camera at the frame's ray tracing if no draw set one. It takes no origin and no other events (remix_c.h).
+    if (auto events = pnext::find<remixapi_CameraInfoFrameEventsEXT>(info);
+        events && (events->flags & REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK)) {
+      if (info->type != REMIXAPI_CAMERA_TYPE_WORLD) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      // Lenses sent with a fallback camera are world space, so they are added whichever camera becomes the main one.
+      std::vector<ApiLens> lenses = findCameraLenses(*info);
+      auto devLock = remixDevice->LockDevice();
+      remixDevice->EmitCs([cWorldToView = camera.worldToView, cViewToProjection = camera.viewToProjection,
+                           cLenses = std::move(lenses)](dxvk::DxvkContext* ctx) {
+        ctx->getCommonObjects()->getSceneManager().getCameraManager().holdFallbackCamera(cWorldToView, cViewToProjection);
+        if (!cLenses.empty() && dxvk::LensManager::enable()) {
+          s_apiLensHistory.addLenses(ctx->getCommonObjects()->getSceneManager().getLensManager(), cLenses,
+                                     ctx->getDevice()->getCurrentFrameId(), nullptr);
+        }
+      });
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
     // rtx.worldOrigin.enable (rtx_fork_camera_origin.h): the host's render origin is read here, on the host's thread,
     // so it travels with this camera through the command stream in order with the host's draws.
     dxvk::Vector3 worldOrigin { 0.f, 0.f, 0.f };
@@ -2582,9 +2909,20 @@ namespace {
         camera.originShift = convert::tovec3(events->originShift);
       }
     }
+    // Lenses (remixapi_CameraInfoLensEXT) belong to the main camera. They reach the lens manager on the CS thread,
+    // after the camera, so they land in the frame the camera is for.
+    std::vector<ApiLens> lenses;
+    if (info->type == REMIXAPI_CAMERA_TYPE_WORLD) {
+      lenses = findCameraLenses(*info);
+    }
     auto devLock = remixDevice->LockDevice();
-    remixDevice->EmitCs([cCamera = std::move(camera)](dxvk::DxvkContext* ctx) {
+    remixDevice->EmitCs([cCamera = std::move(camera), cLenses = std::move(lenses)](dxvk::DxvkContext* ctx) {
       dxvk::frontend::SceneInterface { *static_cast<dxvk::RtxContext*>(ctx) }.setupCamera(cCamera);
+      if (!cLenses.empty() && dxvk::LensManager::enable()) {
+        const bool originShifted = (cCamera.events & dxvk::frontend::kFrameEventOriginShift) != 0;
+        s_apiLensHistory.addLenses(ctx->getCommonObjects()->getSceneManager().getLensManager(), cLenses,
+                                   ctx->getDevice()->getCurrentFrameId(), originShifted ? &cCamera.originShift : nullptr);
+      }
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
@@ -3438,6 +3776,21 @@ namespace dxvk {
       s_hostImportStats.copiedOnWrite += 1;
       s_hostImportStats.copiedOnWriteBytes += copyBytes;
     }
+  }
+
+  // CS thread. Adds the number of texture hashes host imports have registered on each image.
+  void remixHostImportCountImages(std::unordered_map<const DxvkImage*, uint32_t>& counts) {
+    for (const auto& [image, hashes] : s_importedImageHashes) {
+      counts[image] += uint32_t(hashes.size());
+    }
+  }
+
+  namespace {
+    // Gives the allocation trace the API's image holders.
+    const bool s_allocationTraceHolders = [] {
+      AllocationTrace::setHostImportCounter(&remixHostImportCountImages);
+      return true;
+    }();
   }
 
   // CS thread. A destroyed texture no longer needs copying when its image is written.
@@ -4925,6 +5278,21 @@ extern "C"
 
     dxvk::fork_game_state::GameStateStore::get().set(
       std::string{ key }, std::string{ value });
+
+    // rtx.worldOrigin.enable: a host whose camera comes from D3D9 draws has no SetupCamera to carry its origin, so the
+    // origin travels through the command stream from here, in order with the draws around it
+    // (SceneManager::applyPendingHostWorldOrigin). Every component write sends the whole origin again.
+    if (std::strncmp(key, "__mcrtx.world_origin.", 21) == 0 && dxvk::WorldOrigin::enable()) {
+      dxvk::Vector3 worldOrigin { 0.f, 0.f, 0.f };
+      dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+      if (remixDevice && dxvk::fork_camera_origin::tryReadWorldOriginOffsetFromGameState(worldOrigin)) {
+        std::lock_guard lock { s_mutex };
+        auto devLock = remixDevice->LockDevice();
+        remixDevice->EmitCs([worldOrigin](dxvk::DxvkContext* ctx) {
+          ctx->getCommonObjects()->getSceneManager().setPendingHostWorldOrigin(worldOrigin);
+        });
+      }
+    }
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 

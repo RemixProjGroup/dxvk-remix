@@ -34,6 +34,7 @@
 #include "rtx_mod_manager.h"
 #include "rtx_utils.h"
 #include "rtx_lights_data.h"
+#include "rtx_lens_types.h"
 
 namespace dxvk {
   class DxvkContext;
@@ -60,6 +61,7 @@ namespace dxvk {
       eMesh,
       eLight,
       eGraph,
+      eLens,
       eNone,
     };
     Categorizer categories;
@@ -69,6 +71,7 @@ namespace dxvk {
 
     std::optional<RtxParticleSystemDesc> particleSystem;
     std::optional<LightData> lightData;
+    std::optional<LensReplacement> lensData;
     // Shared pointer because multiple AssetReplacements can use the same material.
     // Set to null if the mesh should use the original material instead
     std::shared_ptr<MaterialData> materialData;
@@ -713,6 +716,12 @@ namespace dxvk {
     void destroyExternalMesh(remixapi_MeshHandle handle);
     // True while at least one remixapi-created mesh is still registered.
     [[nodiscard]] bool hasExternalMeshes() const { return !m_extMeshes.empty(); }
+    // Calls fn(handle, submeshes) for every registered Remix API mesh. The memory log reads it.
+    template<typename Fn> void forEachExternalMesh(Fn&& fn) const {
+      for (const auto& [handle, submeshes] : m_extMeshes) {
+        fn(handle, *submeshes);
+      }
+    }
 
   private:
     void updateSecretReplacements();

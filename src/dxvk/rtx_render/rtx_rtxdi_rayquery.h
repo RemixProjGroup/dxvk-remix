@@ -57,6 +57,13 @@ namespace dxvk {
     
     RTX_OPTION("rtx.di", bool, enableCrossPortalLight, true, "");
     RTX_OPTION("rtx.di", bool, enableInitialVisibility, true, "Whether to trace a visibility ray for the light sample selected in the initial sampling pass.");
+    RTX_OPTION("rtx.di", bool, distantLightVisibility, false,
+               "Traces a shadow ray for the distant light (sun or moon) candidate in RTXDI initial sampling before it "
+               "competes with the local lights, and drops the candidate when it is blocked. Turn it on where a sun or moon "
+               "is present but blocked, as in interiors that keep the outdoor sun: without it the blocked sun wins against "
+               "the lamps in many pixels, and lamp light becomes sparse, speckled and too dark. Costs up to one extra "
+               "shadow ray per pixel in RTXDI mode, where both a distant and a local light can light the pixel. Applies "
+               "in performance mode too. Light BVH sampling ignores it.");
     RTX_OPTION_ARGS("rtx.di", bool, enableBestLightSampling, true, "Whether to include a single best light from the previous frame's pixel neighborhood into initial sampling.",
                     args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx.di", bool, enableRayTracedBiasCorrection, true, "Whether to use ray traced bias correction in the spatial reuse pass.",

@@ -129,6 +129,9 @@
 // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr is on (documentation/EnergyConservingBsdf.md, "Split coat PSR").
 #define GBUFFER_BINDING_SECONDARY_LAYER_SURFACE_OUTPUT                          157
 
+// The per-pixel lens features (lens.h), written while RaytraceArgs.lensFeatureMask is nonzero.
+#define GBUFFER_BINDING_LENS_FEATURES_OUTPUT                                    158
+
 
 #define GBUFFER_MIN_BINDING                         GBUFFER_BINDING_LINEAR_WRAP_SAMPLER
 

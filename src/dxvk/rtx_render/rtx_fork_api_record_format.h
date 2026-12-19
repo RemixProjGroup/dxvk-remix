@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cwchar>
 #include <type_traits>
 
 #include <remix/remix_c.h>
@@ -277,6 +278,21 @@ namespace remix_record {
     io.pod(s.layerTexcoordScale);
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_MaterialInfoTerrainLayersEXT& s) {
+    io.pod(s.layerCount);
+    for (uint32_t i = 0; i < REMIXAPI_TERRAIN_MAX_LAYERS; ++i) {
+      io.wstr(s.albedoTextures[i]);
+      io.wstr(s.normalTextures[i]);
+      io.wstr(s.heightTextures[i]);
+    }
+    io.wstr(s.weightTextures[0]);
+    io.wstr(s.weightTextures[1]);
+    io.wstr(s.tintTexture);
+    io.pod(s.weightUvScale);
+    io.pod(s.weightUvOffset);
+    io.pod(s.normalsRgbTangentSpace);
+  }
+
   template<class IO> void ioExt(IO& io, remixapi_MaterialInfoOpaqueClearCoatEXT& s) {
     io.pod(s.clearCoatWeight);
     io.pod(s.clearCoatRoughness);
@@ -358,6 +374,51 @@ namespace remix_record {
   template<class IO> void ioExt(IO& io, remixapi_CameraInfoFrameEventsEXT& s) {
     io.pod(s.flags);
     io.pod(s.originShift);
+  }
+
+  template<class IO> void ioExt(IO& io, remixapi_CameraInfoLensEXT& s) {
+    io.pod(s.id);
+    io.pod(s.eyepieceCenter);
+    io.pod(s.axis);
+    io.pod(s.up);
+    io.pod(s.eyepieceRadius);
+    io.pod(s.objectiveDistance);
+    io.pod(s.objectiveRadius);
+    io.pod(s.magnification);
+    io.pod(s.fieldStopDegrees);
+    io.pod(s.eyeRelief);
+    io.pod(s.tint);
+    io.pod(s.reticle);
+    io.pod(s.reticleColor);
+    io.pod(s.reticleRadiance);
+    io.pod(s.reticleLineWidth);
+    io.pod(s.kind);
+    io.pod(s.aperture);
+    io.pod(s.apertureAspect);
+    io.pod(s.visionMode);
+    io.pod(s.lensFlags);
+    io.pod(s.minMagnification);
+    io.pod(s.reticleAccentColor);
+    io.pod(s.reticleAccentRadiance);
+    io.pod(s.edgeGlowColor);
+    io.pod(s.edgeGlowStrength);
+    io.pod(s.edgeShade);
+    io.pod(s.edgeTint);
+    io.pod(s.nightTint);
+    io.pod(s.nightGain);
+    io.pod(s.markings);
+    io.pod(s.referenceMagnification);
+    // reticleTexture as a counted wchar_t array (terminator included).
+    uint32_t pathLength = (!io.reading() && s.reticleTexture != nullptr) ? uint32_t(std::wcslen(s.reticleTexture) + 1) : 0u;
+    const wchar_t* path = s.reticleTexture;
+    io.podArray(path, pathLength);
+    s.reticleTexture = pathLength != 0 ? path : nullptr;
+    io.pod(s.markingColor);
+    io.pod(s.markingRadiance);
+    io.pod(s.markingOpacity);
+    io.pod(s.parallaxDistance);
+    io.pod(s.glareStrength);
+    io.pod(s.dirtStrength);
   }
 
   template<class IO> void ioExt(IO& io, remixapi_AssetKeyEXT& s) {
@@ -622,6 +683,7 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT,  remixapi_MaterialInfoOpaqueClearCoatEXT) \
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT, remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT)\
   X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT, remixapi_MaterialInfoOpaqueSkyLitParticleEXT)\
+  X(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TERRAIN_LAYERS_EXT,     remixapi_MaterialInfoTerrainLayersEXT)   \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISTANT_EXT,               remixapi_LightInfoDistantEXT)            \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT,              remixapi_LightInfoCylinderEXT)           \
   X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT,                  remixapi_LightInfoDiskEXT)               \
@@ -639,6 +701,7 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT,       remixapi_InstanceInfoBonePaletteEXT)     \
   X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT,        remixapi_CameraInfoParameterizedEXT)     \
   X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT,         remixapi_CameraInfoFrameEventsEXT)       \
+  X(REMIXAPI_STRUCT_TYPE_CAMERA_INFO_LENS_EXT,                remixapi_CameraInfoLensEXT)              \
   X(REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT,                        remixapi_AssetKeyEXT)                    \
   X(REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT,       remixapi_MeshInfoRefreshGeometryEXT)     \
   X(REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT,     remixapi_MeshInfoSecondaryTexcoordEXT)   \

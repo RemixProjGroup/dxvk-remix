@@ -448,6 +448,7 @@ namespace dxvk {
     }
 
     void SceneInterface::drawRetainedInstances(const FrameInfo& frame) {
+      m_ctx.getSceneManager().applyPendingHostWorldOrigin();
       applyFog(m_ctx.getSceneManager(), frame.fog);
       m_ctx.commitRetainedExternalGeometry(frame.sceneOrigin.value_or(m_ctx.getSceneManager().retainedScene().origin()));
     }
@@ -465,6 +466,7 @@ namespace dxvk {
     }
 
     void SceneInterface::endFrame(const FrameInfo& frame) {
+      m_ctx.getSceneManager().applyPendingHostWorldOrigin();
       applyFog(m_ctx.getSceneManager(), frame.fog);
       m_ctx.getSceneManager().retainedScene().frontendFrame(&m_ctx, frame.sceneOrigin);
     }
@@ -540,7 +542,8 @@ namespace dxvk {
         m_ctx.getSceneManager().sceneInput().add(SceneInput::Camera);
         return;
       }
-      m_ctx.getSceneManager().getCameraManager().applyFrameCamera(toCameraType(view), worldToView, viewToProjection);
+      m_ctx.getSceneManager().applyPendingHostWorldOrigin();
+      m_ctx.getSceneManager().getCameraManager().applyDrawCamera(toCameraType(view), worldToView, viewToProjection);
     }
 
     CameraView SceneInterface::lastSetupCamera() const {

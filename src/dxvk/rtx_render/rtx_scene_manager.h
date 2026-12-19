@@ -50,6 +50,7 @@
 #include "rtx_instance_manager.h"
 #include "rtx_accel_manager.h"
 #include "rtx_ray_portal_manager.h"
+#include "rtx_lens.h"
 #include "rtx_bindless_resource_manager.h"
 #include "rtx_objectpicking.h"
 #include "rtx_mod_manager.h"
@@ -221,6 +222,7 @@ class SceneManager : public CommonDeviceObject, public ResourceCache {
   friend class TransientLane;
   friend class CoreMaterialBuilder;
   friend class OpacityMicromapManager; // Software micromap stores in m_bufferCache
+  friend class AllocationTrace; // Reads the draw-call cache's material textures
   RTX_OPTION("rtx.geometry", bool, optimizeAnimatedTexcoords, false,
     "Updates UV-only animation of compatible fixed-function geometry without a BLAS refit, which saves GPU time. Shader "
     "capture, skinning, smooth normals and active opacity micromaps keep the refit. Turn it off to always refit "
@@ -288,6 +290,19 @@ public:
   // (render position + origin = world position), so this frame's draws move them from there and motion
   // vectors see no jump. Called before the Main camera update, ahead of the frame's draws.
   void applyWorldOrigin(const Vector3& origin);
+  // rtx.worldOrigin.enable for a host whose Main camera comes from its D3D9 draws: SetGameValue records the origin
+  // the host publishes in __mcrtx.world_origin.* here, through the command stream in order with the host's draws.
+  // applyPendingHostWorldOrigin runs ahead of each draw camera and each API draw. Before the frame's Main camera
+  // update it does what SetupCamera does for an API camera, applyWorldOrigin plus the Main camera's history shift.
+  // After that update it keeps the origin for the next frame. A host that sends its origin on SetupCamera wins.
+  void setPendingHostWorldOrigin(const Vector3& origin) {
+    m_pendingHostWorldOrigin = origin;
+    m_pendingHostWorldOriginValid = true;
+  }
+  void applyPendingHostWorldOrigin();
+  // REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK: at the frame's ray tracing, when no draw set the Main camera this frame, the
+  // host's held fallback camera becomes it, with the pending host origin first, as a draw camera would.
+  void applyFallbackMainCamera();
 
   // The scene owns the retained instances (rtx_retained_scene.h), so the retained commands above go to it.
   // It keeps what needs per-frame work on the legacy lane (the *Legacy functions).
@@ -343,6 +358,10 @@ public:
   const RtSurfaceMaterial* getSurfaceMaterialOrNull(uint32_t index) const {
     return index < m_surfaceMaterialCache.getTotalCount() ? &m_surfaceMaterialCache.getObjectTable()[index] : nullptr;
   }
+  // For SccrShellManager: an entry of the surface material extension cache, or null for an index outside it.
+  const RtSurfaceMaterial* getSurfaceMaterialExtensionOrNull(uint32_t index) const {
+    return index < m_surfaceMaterialExtensionCache.getTotalCount() ? &m_surfaceMaterialExtensionCache.getObjectTable()[index] : nullptr;
+  }
   // For SccrShellManager: a bindless buffer slot of its own for each cached shell buffer, held from its build until the
   // cache drops it, independent of any geometry's slots.
   uint32_t acquireBufferSlot(const RaytraceBuffer& buffer) { return m_bufferCache.acquire(buffer); }
@@ -368,6 +387,8 @@ public:
   const LightManager& getLightManager() const { return m_lightManager; }
   const GraphManager& getGraphManager() const { return m_graphManager; }
   const RayPortalManager& getRayPortalManager() const { return m_rayPortalManager; }
+  const LensManager& getLensManager() const { return m_lensManager; }
+  LensManager& getLensManager() { return m_lensManager; }
   const BindlessResourceManager& getBindlessResourceManager() const { return m_bindlessResourceManager; }
   OpacityMicromapManager* getOpacityMicromapManager() const { return m_opacityMicromapManager.get(); }
   // Bindless index of the per-surface software micromap table, UINT32_MAX = none.
@@ -617,6 +638,11 @@ private:
   RtSurfaceMaterial buildSurfaceMaterial(const MaterialData& renderMaterialData, const SurfaceMaterialBuild& build,
                                          SurfaceExtensionPatch* extensionPatch);
   uint32_t trackSurfaceExtension(RtSurfaceMaterial extension, uint64_t liveKey, SurfaceExtensionPatch* patch);
+  // Builds entry T and its height entry. Gives heightTextureIndex the first layer height when it has none and a layer
+  // has one.
+  std::shared_ptr<const RtTerrainLayersEntries> buildTerrainLayersEntries(const TerrainLayersMaterialData& terrain, bool hasTexcoords,
+                                                                          bool displaced, uint16_t& samplerFeedbackStamp,
+                                                                          uint32_t& heightTextureIndex);
   void noteLiveMaterialSlot(uint64_t handle, uint32_t slot, XXH64_hash_t materialHash, const SurfaceMaterialBuild& build,
                             const RtSurfaceMaterial& material);
   // Writes the surface materials of a live material in place, and returns false when one has to be rebuilt instead.
@@ -669,6 +695,13 @@ private:
   void onInstanceDestroyed(RtInstance& instance);
 
   void drawReplacements(Rc<DxvkContext> ctx, const SceneDraw* input, const std::shared_ptr<const ReplacementBucket>& pReplacements, MaterialData& renderMaterialData, ReplacementInstance* replacementInstance);
+
+  // Registers the lenses of a mesh replacement on one of the mesh instances it drew, its anchor.
+  // See documentation/Lens.md, "Lenses in mod USD".
+  void updateLensAnchor(const SceneDraw& input, const std::shared_ptr<const ReplacementBucket>& pReplacements,
+                        const ReplacementInstance& replacementInstance);
+  // Adds the lenses of every live anchor to the lens manager, placed as their anchor instance is traced.
+  void addReplacementLenses();
 
   // Build the per-replacement SceneDraw used by both the dynamic (drawReplacements) and
   // preserve (syncPreservedReplacementMeshesState) paths so they always feed the same input
@@ -768,6 +801,18 @@ private:
   uint64_t m_globalGraphGeneration = ~0ull;
   bool m_globalGraphsEnabled = false;
   RayPortalManager m_rayPortalManager;
+  LensManager m_lensManager;
+
+  // The lenses carried by a mesh replacement instance, keyed by its anchor instance.
+  struct LensAnchor {
+    std::shared_ptr<const ReplacementBucket> bucket;
+    // The index of each lens in the bucket, with its transform to the anchor instance's object space.
+    std::vector<std::pair<uint32_t, Matrix4d>> lensToAnchor;
+  };
+  std::mutex m_lensAnchorMutex;
+  std::unordered_map<const RtInstance*, LensAnchor> m_lensAnchors;
+  uint32_t m_lensesAddedFrameId = kInvalidFrameIndex;
+
   BindlessResourceManager m_bindlessResourceManager;
   std::unique_ptr<OpacityMicromapManager> m_opacityMicromapManager;
   std::unique_ptr<CoreMaterialBuilder> m_coreMaterials; // null until the first frame's scene preparation
@@ -903,6 +948,8 @@ private:
   Vector3 m_retainedSceneOrigin { 0.f, 0.f, 0.f };
   Vector3 m_worldOrigin { 0.f, 0.f, 0.f };
   bool m_worldOriginValid = false;
+  Vector3 m_pendingHostWorldOrigin { 0.f, 0.f, 0.f };
+  bool m_pendingHostWorldOriginValid = false;
 
   // Identity hash computed by the most recent submitExternalDraw (0 when it bailed
   // out before computing one); the retained replay records it per entry.

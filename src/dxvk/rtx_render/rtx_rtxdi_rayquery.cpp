@@ -304,6 +304,7 @@ namespace dxvk {
     RemixGui::SliderInt("Initial Sample Count", &initialSampleCountObject(), 1, 64);
     RemixGui::Checkbox("Sample Best Lights", &enableBestLightSamplingObject());
     RemixGui::Checkbox("Initial Visibility", &enableInitialVisibilityObject());
+    RemixGui::Checkbox("Distant Light Visibility", &distantLightVisibilityObject());
     RemixGui::Separator();
     RemixGui::Checkbox("Temporal Reuse", &enableTemporalReuseObject());
     if (enableTemporalReuse()) {
@@ -375,6 +376,7 @@ namespace dxvk {
     // ToDo add a struct for RTXDI within raytraceArgs and retain same names for options & refs in code. These diffs make it much more hard to look for ref in code...
     rtOutput.m_raytraceArgs.enableRtxdiCrossPortalLight = enableCrossPortalLight() && useRtxdiPortalShaderVariants();
     rtOutput.m_raytraceArgs.enableRtxdiInitialVisibility = enableInitialVisibility();
+    rtOutput.m_raytraceArgs.enableRtxdiDistantLightVisibility = distantLightVisibility();
     rtOutput.m_raytraceArgs.enableRtxdiPermutationSampling = permutationSamplingNthFrame() > 0 && (rtOutput.m_raytraceArgs.frameIdx % permutationSamplingNthFrame()) == 0;
     rtOutput.m_raytraceArgs.enableRtxdiRayTracedBiasCorrection = effectiveRayTracedBiasCorrection();
     rtOutput.m_raytraceArgs.enableRtxdiSampleStealing = enableSampleStealing();

@@ -61,6 +61,9 @@ namespace dxvk {
     // first call per camera and frame wins, as RtCamera::update does), with camera-sequence playback / browse / record,
     // the Main camera's cut registration and the last-set camera type.
     void applyFrameCamera(CameraType::Enum cameraType, const Matrix4& worldToView, const Matrix4& viewToProjection);
+    // applyFrameCamera for a frontend's draw camera. When the host holds a fallback camera for this frame and no draw
+    // set Main yet, a Main or view-model draw with another field of view first makes the fallback camera Main.
+    void applyDrawCamera(CameraType::Enum cameraType, const Matrix4& worldToView, const Matrix4& viewToProjection);
     void processExternalCamera(CameraType::Enum type, const Matrix4& worldToView, const Matrix4& viewToProjection);
     // rtx.worldOrigin.enable: worldOrigin is the host's render origin for this camera (render units,
     // render position + origin = world position), or null. When it moved since this camera's last update, the
@@ -72,6 +75,14 @@ namespace dxvk {
     // The Main camera's current host world origin (zero when none has been published).
     const Vector3& getWorldOrigin() const { return m_externalCameraOrigins[CameraType::Main]; }
     bool hasWorldOrigin() const { return m_externalCameraOriginValid[CameraType::Main]; }
+    // rtx.worldOrigin.enable: the history half of processExternalCamera's origin handling, for a camera that does not
+    // come through SetupCamera (SceneManager::applyPendingHostWorldOrigin).
+    // Returns false and does nothing when the camera was already updated this frame, since the shift must precede the
+    // update that turns the current camera into the previous one.
+    bool applyHostWorldOrigin(CameraType::Enum type, const Vector3& worldOrigin);
+    // True once a Main-camera SetupCamera call has carried an origin. The D3D9 camera path then leaves the origin alone.
+    // An origin on another camera does not count, since the Main camera may still come from D3D9 draws.
+    bool apiWorldOriginSeen() const { return m_apiWorldOriginSeen; }
 
     uint32_t getLastCameraCutFrameId() const { return m_lastCameraCutFrameId; }
     bool isCameraCutThisFrame() const;
@@ -82,6 +93,13 @@ namespace dxvk {
     // ...ORIGIN_SHIFT: re-expresses the camera's history after the host moved its render origin by offset (new
     // render position = old + offset). Before the camera's update this frame; a second call in a frame is ignored.
     void shiftCameraHistory(CameraType::Enum type, const Vector3& offset);
+
+    // REMIXAPI_CAMERA_FRAME_EVENT_FALLBACK: the host's Main camera for a frame whose draws set none. The latest one
+    // wins. SceneManager::applyFallbackMainCamera applies it at the frame's ray tracing.
+    void holdFallbackCamera(const Matrix4& worldToView, const Matrix4& viewToProjection);
+    // Takes the held camera and clears it.
+    // Returns false when none is held, or when it was held before the previous frame.
+    bool takeFallbackCamera(Matrix4& worldToView, Matrix4& viewToProjection);
 
   private:
     template<
@@ -109,6 +127,17 @@ namespace dxvk {
     fast_unordered_cache<DecomposeProjectionParams> m_decompositionCache;
     std::array<Vector3, CameraType::Count> m_externalCameraOrigins {};
     std::array<bool, CameraType::Count> m_externalCameraOriginValid {};
+    bool m_apiWorldOriginSeen = false;
+    bool m_fallbackCameraHeld = false;
+    uint32_t m_fallbackCameraFrameId = 0;
+    Matrix4 m_fallbackWorldToView {};
+    Matrix4 m_fallbackViewToProjection {};
+    float m_fallbackFov = 0.f;
+    uint32_t m_fallbackAheadLogs = 0;
+
+    // Makes the held fallback camera Main ahead of a draw camera with the given field of view (applyDrawCamera).
+    // Returns true when it did.
+    bool applyHeldFallbackCamera(float drawFov);
 
     DecomposeProjectionParams getOrDecomposeProjection(const Matrix4& viewToProjection);
     void shiftCameraOrigin(CameraType::Enum type, const Vector3& offset);

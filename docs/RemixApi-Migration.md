@@ -78,7 +78,7 @@ What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/
 | 1.10 | none | `remixapi_MaterialInfoDielectricSpecularEXT` (revision 2: `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`) |
 | 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` |
 | 1.12 | none | `remixapi_MaterialInfoOpenPbrEXT` |
-| 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` |
+| 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`; flags of `ImportD3D9TextureVNext` (in place, sRGB, opaque alpha) |
 
 **Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
 albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is
@@ -542,7 +542,9 @@ another device from the same `IDirect3D9Ex` replaces the registered one (unverif
 `SetGameValue` and `GetGameValue` are unchanged: a thread-safe string map that survives `Shutdown`. The runtime
 reads one convention from it: with `rtx.worldOrigin.enable` on, a host that renders relative to a moving origin
 publishes that origin in `__mcrtx.world_origin.x`, `.y` and `.z` before each `SetupCamera`, and the runtime moves the
-camera and instance history with it. The `__weather.*` keys are gone (section 5).
+camera and instance history with it. A host whose main camera comes from its D3D9 draws, with no `SetupCamera`,
+publishes the origin before the frame's first draw instead; once any main-camera `SetupCamera` has carried an origin,
+the runtime takes it only from there. The `__weather.*` keys are gone (section 5).
 
 ```c
 remix.SetGameValue("__mcrtx.world_origin.x", "4096.0");
