@@ -349,6 +349,12 @@ namespace dxvk {
             "an unknown encoding is rejected");
     require(interf.ImportD3D9TextureVNext(&object, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &hash, &handle) ==
             REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a texture import needs a device");
+    const uint32_t viewFlags = REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE | REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB |
+                               REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA;
+    require(interf.ImportD3D9TextureVNext(&object, 1, 0, viewFlags, &hash, &handle) ==
+            REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "the in-place, sRGB and opaque alpha flags are known");
+    require(interf.ImportD3D9TextureVNext(&object, 1, 0, 0x10, &hash, &handle) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "reserved texture import flags are rejected");
 
     // The tint flag stays reserved for 1.5 callers.
     remixapi_InstanceUpdate update = {};
