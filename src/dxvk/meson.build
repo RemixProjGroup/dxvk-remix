@@ -412,6 +412,8 @@ dxvk_src = files([
   'rtx_render/rtx_srgb_dither.h',
   'rtx_render/rtx_raster_first_hit.cpp',
   'rtx_render/rtx_raster_first_hit.h',
+  'rtx_render/rtx_raster_particles.cpp',
+  'rtx_render/rtx_raster_particles.h',
   'rtx_render/rtx_ray_portal_manager.cpp',
   'rtx_render/rtx_ray_portal_manager.h',
   'rtx_render/rtx_ray_reconstruction.cpp',

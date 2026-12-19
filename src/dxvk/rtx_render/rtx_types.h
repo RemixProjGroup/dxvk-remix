@@ -954,6 +954,7 @@ enum class RtxFramePassStage {
   FSR,
   TAA,
   DustParticles,
+  RasterParticles,
   Bloom,
   PostFX,
   AutoExposure_Histogram,

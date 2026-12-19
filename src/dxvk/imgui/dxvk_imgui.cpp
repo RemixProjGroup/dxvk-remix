@@ -520,6 +520,7 @@ namespace dxvk {
       { RtxFramePassStage::FSR, "FSR" },
       { RtxFramePassStage::TAA, "TAA" },
       { RtxFramePassStage::DustParticles, "DustParticles" },
+      { RtxFramePassStage::RasterParticles, "RasterParticles" },
       { RtxFramePassStage::Bloom, "Bloom" },
       { RtxFramePassStage::PostFX, "PostFX" },
       { RtxFramePassStage::AutoExposure_Histogram, "AutoExposure_Histogram" },
@@ -5263,6 +5264,8 @@ namespace dxvk {
       common->metaGlobalVolumetrics().showImguiSettings();
 
       common->metaDustParticles().showImguiSettings();
+
+      common->metaRasterParticles().showImguiSettings();
 
       ImGui::Unindent();
     }

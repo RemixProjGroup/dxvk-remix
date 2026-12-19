@@ -913,6 +913,11 @@ namespace dxvk {
         recordGpuStageTiming("DlssNR");
         m_perfCpu.dlssNr = dlssNrEnabled;
 
+        // Raster particles are drawn after DLSS-NR, which would denoise their streaks, and before the
+        // post-processing stack, so every post effect applies to them.
+        m_common->metaRasterParticles().dispatch(*this, m_state, rtOutput);
+        recordGpuStageTiming("RasterParticles");
+
         // Final output pass converts the linear post-tonemap LDR image to sRGB and applies
         // dithering as the very last step. SRGB conversion is suppressed for screenshot
         // captures (WAR for TREX-553: NVTT implicitly applies sRGB during dds->png conversion

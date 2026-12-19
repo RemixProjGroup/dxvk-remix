@@ -1,0 +1,157 @@
+#pragma once
+
+// The light a raster particle sends to the camera (documentation/RasterParticles.md, Lighting): the froxel radiance
+// cache, which carries every light with its shadows, a constant ambient term, and the light a water drop refracts.
+// All are pre-exposed.
+
+#include "rtx/utility/common.slangh"
+#include "rtx/utility/noise.slangh"
+#include "rtx/utility/brdf.slangh"
+#include "rtx/utility/froxel.slangh"
+#include "rtx/utility/packing.slangh"
+#include "rtx/concept/camera/camera.slangh"
+
+#define VOLUME_LIGHTING_NO_JITTER
+#include "rtx/algorithm/volume_lighting_consumer.slangh"
+
+#include "numos/host/numos_host.slangh"
+
+// The heights over the view direction at which a drop takes the sky it refracts.
+static const float kRefractedSkyHeights[3] = { 0.15f, 0.6f, 1.5f };
+
+// Returns the frame around the drop on screen, pre-exposed: what is behind it, above it and to its sides. The taps are
+// wide apart, so the light does not jump where the drop crosses an edge.
+vec3 refractedFrame(vec3 position)
+{
+  const vec4 clip = mul(cb.camera.viewToProjection, mul(cb.camera.worldToView, vec4(position, 1.0f)));
+  if (clip.w <= 0.0f)
+  {
+    return vec3(0.0f);
+  }
+  const vec2 uv = vec2(clip.x, -clip.y) / clip.w * 0.5f + 0.5f;
+  const vec2 offsets[5] = {
+    vec2(0.0f, 0.0f), vec2(0.0f, -0.08f), vec2(0.0f, -0.16f), vec2(-0.06f, -0.04f), vec2(0.06f, -0.04f)
+  };
+  vec3 sum = vec3(0.0f);
+  for (uint i = 0; i < 5; ++i)
+  {
+    sum += Background.SampleLevel(saturate(uv + offsets[i]), 0).rgb;
+  }
+  return sum * 0.2f;
+}
+
+// Returns the light a water drop refracts toward the camera, pre-exposed. A drop shows nearly the whole half space
+// behind it, so its light changes slowly with the view direction and has no edge where the scene behind it has one.
+// The drop shows the frame around it, and the sky only for skyShare, the share of it that rays found open on its far
+// side. So a drop in a dark room is dark, whatever the room's size.
+vec3 refractedLight(vec3 position, float skyShare)
+{
+  // Without the sky provider, the frame stands in for all of it.
+  if (particleArgs.media.x == 0.0f)
+  {
+    return refractedFrame(position);
+  }
+
+  vec3 light = vec3(0.0f);
+  if (skyShare > 0.0f)
+  {
+    const vec3 view = worldToAtmosphereYUp(normalize(position - particleArgs.cameraPosition.xyz), skyArgs.isZUp != 0u, skyArgs.flipUpAxis != 0u);
+
+    // The sky on the drop's far side, at three heights over the view. The offsets keep the directions above the horizon
+    // and let them meet at the zenith, so drops on either side of it take the same light.
+    vec3 sky = vec3(0.0f);
+    for (uint i = 0; i < 3; ++i)
+    {
+      const vec3 direction = normalize(vec3(view.x, max(view.y, 0.0f) + kRefractedSkyHeights[i], view.z));
+      sky += sampleSkyAmbientForVolume(direction, skyArgs, AtmosphereSkyViewLut, AtmosphereCloudSkyTransmittanceLut,
+                                       AtmosphereSkyViewSampler);
+    }
+    sky *= particleArgs.media.y / 3.0f;
+
+    // The rest of the half space is ground, which returns a small share of the sky's light.
+    const float kGroundReflectance = 0.15f;
+    light = skyShare * sky * lerp(kGroundReflectance, 1.0f, 0.5f + 0.5f * view.y);
+  }
+  if (skyShare < 1.0f)
+  {
+    light += (1.0f - skyShare) * refractedFrame(position);
+  }
+  return light;
+}
+
+// skyShare: the share of the sky the particle would take that rays found open, 1 for emitters that take none.
+vec3 rasterParticleLight(RasterParticleEmitterGpu emitter, vec3 position, float skyShare)
+{
+  if ((emitter.kind.z & RASTER_PARTICLES_FLAG_UNLIT) != 0)
+  {
+    return vec3(1.0f);
+  }
+
+  vec3 radiance = particleArgs.ambient.rgb;
+  if (particleArgs.cameraDelta.w != 0.0f)
+  {
+    MinimalSurfaceInteraction surfaceInteraction;
+    surfaceInteraction.position = position;
+    const vec3 viewDirection = normalize(position - particleArgs.cameraPosition.xyz);
+    const bool diffuse = (emitter.kind.z & RASTER_PARTICLES_FLAG_DIFFUSE_LIGHT) != 0;
+    // The cache as the air holds it, without the surface consumers' gain (rtx.volumetrics.volumetricConsumerGain,
+    // which keeps shadowed surfaces from glowing): a particle is a point in the air. Faded at the grid's faces.
+    vec3 froxelUvw;
+    findVolumetricCacheFroxelUVW(cb.volumeArgs, position, froxelVolumeMain, froxelUvw);
+    const vec3 cached = evalVolumetricNEE(
+      FilteredAccumulatedRadianceY, FilteredAccumulatedRadianceCoCg, cb.volumeArgs, surfaceInteraction, viewDirection,
+      froxelVolumeMain, !diffuse, particleArgs.ambient.w) * volumetricCacheEdgeFade(froxelUvw);
+    radiance += max(vec3(0.0f), diffuse ? cached * (1.0f / 3.14159265f) : cached);
+  }
+
+  const float backgroundShare = emitter.state.z;
+  if (backgroundShare > 0.0f)
+  {
+    radiance += backgroundShare * refractedLight(position, skyShare);
+  }
+  // A diffuse body also takes the sky's light: the sky provider's sky and cloud radiance (its sky-ambient lookup),
+  // averaged over the zenith and four directions 30 degrees up, as a white diffuse surface facing up sees it.
+  if ((emitter.kind.z & RASTER_PARTICLES_FLAG_DIFFUSE_LIGHT) != 0 && particleArgs.media.x != 0.0f)
+  {
+    const vec3 directions[5] = {
+      vec3(0.0f, 1.0f, 0.0f), vec3(0.866f, 0.5f, 0.0f), vec3(-0.866f, 0.5f, 0.0f), vec3(0.0f, 0.5f, 0.866f),
+      vec3(0.0f, 0.5f, -0.866f)
+    };
+    vec3 sky = vec3(0.0f);
+    for (uint i = 0; i < 5; ++i)
+    {
+      sky += sampleSkyAmbientForVolume(directions[i], skyArgs, AtmosphereSkyViewLut, AtmosphereCloudSkyTransmittanceLut,
+                                       AtmosphereSkyViewSampler);
+    }
+    radiance += skyShare * sky * (0.2f * particleArgs.media.y);
+    // Walls and roofs hide the rest, and light the flake with their own light: the frame around it.
+    if (skyShare < 1.0f)
+    {
+      radiance += (1.0f - skyShare) * refractedFrame(position);
+    }
+  }
+
+  radiance *= particleArgs.time.w;
+
+  // The air and fog between the camera and the particle, as the composite gives a blended surface at that distance
+  // (documentation/RasterParticles.md, Media). The particle's alpha scales the in-scatter when it is drawn, so it
+  // replaces the share of the frame's in-scatter it covers. Additive particles hide nothing and add none.
+  if (particleArgs.media.x != 0.0f)
+  {
+    const vec3 toParticle = position - particleArgs.cameraPosition.xyz;
+    const float distance = length(toParticle);
+    if (distance > 0.0f)
+    {
+      vec3 transmittance;
+      const vec3 inScatter = numosAerialPerspectiveAlongRay(skyArgs, toParticle / distance, distance, SkyApFarScatter,
+                                                            SkyApFarTransmittance, SkyApSampler, transmittance);
+      radiance *= transmittance;
+      if ((emitter.kind.z & RASTER_PARTICLES_FLAG_ADDITIVE) == 0)
+      {
+        // The far field's in-scatter is the open air's, which a drop in a room does not have in front of it.
+        radiance += inScatter * (particleArgs.media.y * skyShare);
+      }
+    }
+  }
+  return radiance;
+}
