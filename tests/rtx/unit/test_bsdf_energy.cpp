@@ -296,13 +296,15 @@ namespace dxvk {
     }
 
     void testArgs() {
-      static_assert(sizeof(OpaqueMaterialArgs) == 96, "The opaque material arguments are six 16-byte rows.");
+      static_assert(sizeof(OpaqueMaterialArgs) == 112, "The opaque material arguments are seven 16-byte rows.");
       const OpaqueMaterialArgs defaults;
       require(defaults.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY, "The shader default must be Legacy.");
       OpaqueMaterialArgs filled;
       OpaqueMaterialOptions::fillShaderParams(filled);
       require(filled.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL, "The option must default to All opaque materials.");
       require(filled.energyConservingBsdfDiffuseRoughnessScale == 0.0f, "The diffuse roughness must default to Lambert.");
+      // The shader applies the spec/gloss metal gloss band only while the high value is above the low one.
+      require(!(filled.specularMetalGlossHigh > filled.specularMetalGlossLow), "The spec/gloss metal gloss band must default to off.");
     }
   }
 }

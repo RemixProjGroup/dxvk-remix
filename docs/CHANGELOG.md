@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### Spec/gloss metals: optional gloss band turns dirt painted only into the gloss channel into a non-metal
+Spec/gloss content often keeps a metal's full specular level under its dirt and wear and paints the dirt only into the gloss channel, so metal-from-specular texels (`remixapi_MaterialInfoOpaqueSpecGlossEXT` with a metal ramp) render that dirt as rough metal at the clean metal's reflectance: bright grey blotches that catch the sky where the source game shows dark grime. A new gloss band blends such texels from metal to a non-metal that keeps the texture's base colour and the standard 0.04 F0. Off by default, so no game changes until it sets the two options; it also turns uniformly rough metals into non-metals, so the band should stay below the gloss of a game's intended rough metals.
+- Options: added `rtx.opaqueMaterial.specularMetalGlossLow` and `rtx.opaqueMaterial.specularMetalGlossHigh` (default 0 and 0, off; menu: next to "Material Dielectric Specular").
+- Commits: this branch, ported from the Fallout 4 line (250a6989f70).
+
 ### Fix: thick translucency with subsurface scattering turned off
 With both `rtx.subsurface.enableThinOpaque` and `rtx.subsurface.enableDiffusionProfile` off, the G-buffer reads cleared the slot that holds a translucent surface's source material, so a ray entering thick translucency (glass, water) at the first hit took material 0 as its medium: wrong colour and attenuation through it. The slot is now cleared for opaque surfaces only. Both options are on by default, so only games or settings that turn both off see a change.
 - Options: none.

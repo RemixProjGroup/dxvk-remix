@@ -2174,6 +2174,9 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     metallic = metallicSample.x;
   }
 
+  // The share of a metal-from-specular texel that the gloss band turns into a non-metal.
+  float specMetalGlossDielectric = 0.0f;
+
   // NV-DXVK start: metalness from a spec/gloss map (red = gamma-encoded
   // specular level). In spec/gloss content a metal is a high specular level
   // over a dark diffuse; a dielectric sits near 0.22 (F0 0.04). The ramp maps
@@ -2206,7 +2209,18 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       metalMask *= 1.0f - smoothstep(0.25f * albedoLumMax, albedoLumMax, calcBt709Luminance(albedo));
     }
 
-    const float specMetallic = strength * metalMask;
+    float specMetallic = strength * metalMask;
+
+    // Dirt painted only into the gloss channel of a metal (rtx.opaqueMaterial.specularMetalGlossLow/High).
+    const float glossLow = cb.opaqueMaterialArgs.specularMetalGlossLow;
+    const float glossHigh = cb.opaqueMaterialArgs.specularMetalGlossHigh;
+    if (glossHigh > glossLow && (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_SMOOTHNESS_IN_GREEN))
+    {
+      const float glossMetal = smoothstep(glossLow, glossHigh, roughnessSample.y);
+      specMetalGlossDielectric = specMetallic * (1.0f - glossMetal);
+      specMetallic *= glossMetal;
+    }
+
     if (hasTint)
     {
       albedo = lerp(albedo, gammaToLinear(saturate(spec * tint)), specMetallic);
@@ -2375,6 +2389,9 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       {
         dielectricF0 *= roughnessSample.x;
       }
+
+      // The specular level of a texel the gloss band took out of the metal is the clean metal's, not the dirt's.
+      dielectricF0 = lerp(dielectricF0, vec3(0.04f), specMetalGlossDielectric);
 #if OPAQUE_MATERIAL_BSDF_LAYERS
       dielectricF0 *= coatDielectricScale;
 #endif

@@ -5503,6 +5503,8 @@ namespace dxvk {
       }
       RemixGui::Checkbox("Material Dielectric Specular", &RtxOptions::HostImport::enableMaterialDielectricSpecularObject());
       RemixGui::Checkbox("Material Dielectric Specular: Highlights Only Where Declared", &RtxOptions::HostImport::enableDielectricSpecularDirectOnlyObject());
+      RemixGui::SliderFloat("Spec/Gloss Metal: Non-Metal Below Gloss", &OpaqueMaterialOptions::specularMetalGlossLowObject(), 0.0f, 1.0f, "%.2f");
+      RemixGui::SliderFloat("Spec/Gloss Metal: Full Metal Above Gloss (0 = off)", &OpaqueMaterialOptions::specularMetalGlossHighObject(), 0.0f, 1.0f, "%.2f");
       RemixGui::Checkbox("Specular Occlusion", &SpecularOcclusionOptions::enableObject());
       if (SpecularOcclusionOptions::enable()) {
         ImGui::Indent();
