@@ -577,17 +577,17 @@ untinted.
 Up to 8 texture layers blended per ray hit, as a terrain shader blends them. Valid only if remixapi_MaterialInfo
 contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. Added in 1.13.
 Per hit, with uv the mesh texture coordinate and weightUV = uv * weightUvScale + weightUvOffset:
-w0123 = weightTextures[0](weightUV), w4567 = weightTextures[1](weightUV)   (bilinear, clamped to the edge)
-albedo = sum_i w_i * albedoTextures[i](uv)                                (not renormalized)
-albedo *= tintTexture(weightUV).rgb                                        (when there is one)
-albedo = max(albedo, 0)            (layers and the tint may be float textures)
-normal = normalize(sum_i w_i * decode(normalTextures[i](uv)))             (a missing normal map counts as (0, 0, 1))
+w0123 = sample(weightTextures[0], weightUV), w4567 = sample(weightTextures[1], weightUV)   (bilinear, clamped to the edge)
+albedo = sum_i w_i * sample(albedoTextures[i], uv)                                         (not renormalized)
+albedo *= sample(tintTexture, weightUV).rgb                                                (when there is one)
+albedo = max(albedo, 0)                                                                    (layers and the tint may be float textures)
+normal = normalize(sum_i w_i * decode(sample(normalTextures[i], uv)))                      (a missing normal map counts as (0, 0, 1))
 Roughness is the OpaqueEXT roughness constant. A layer normal map whose format has an alpha channel (not BC1)
 gives its layer a roughness from that alpha, read as gloss, when rtx.fnvProtocol.normalAlphaMode is 1.
 Metallic comes from OpaqueEXT. Set MaterialInfo.albedoTexture to layer 0: opacity comes from it, and a runtime
 without this struct shows it.
 Parallax, when any heightTextures[i] is set and OpaqueEXT.displaceIn or displaceOut is above 0, marches the
-blended height field depth(uv) = sum_i w_i * (1 - heightTextures[i](uv).r) / sum_i w_i, with the weights read
+blended height field depth(uv) = sum_i w_i * (1 - sample(heightTextures[i], uv).r) / sum_i w_i, with the weights read
 once where the march starts. A layer without a height map counts as flat. It is always the raymarched POM.
 Textures: "0x%016llX" of a remixapi_TextureInfo.hash passed to CreateTexture, or file paths. NULL or "" means none.
 The 32-bit bridge forwards every field, so client, bridge and runtime must be built from the same header.

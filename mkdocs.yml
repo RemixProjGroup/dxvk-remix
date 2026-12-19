@@ -168,6 +168,7 @@ nav:
           - Texture categories: modders/texture-categories.md
           - Remix Config: documentation/RemixConfig.md
           - D3D9 performance for content: docs/D3D9-Performance.md
+          - Legacy material protocol: documentation/LegacyMaterialProtocol.md
       - Shader games (world-space capture):
           - Setting up a game: documentation/WorldSpaceShaderCaptureGuide.md
           - Shader lighting tools: documentation/ShaderLightingTools.md
@@ -183,6 +184,7 @@ nav:
       - Opacity micromaps: documentation/OpacityMicromap.md
       - Subsurface shadow rays: documentation/SubsurfaceShadowRays.md
       - Free camera: documentation/FreeCamera.md
+      - Lenses (scopes, sights and binoculars): documentation/Lens.md
       - Anti-culling: documentation/AntiCullingSystem.md
       - Terrain: documentation/TerrainSystem.md
       - Hiding texture repetition: documentation/HexTiling.md
