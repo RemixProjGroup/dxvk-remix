@@ -134,6 +134,11 @@ The texture cache let go of a game texture only at a scene clear, and dev keeps 
 - Options: added `rtx.debug.allocationTrace` (default off) and `rtx.debug.allocationTraceSummarySeconds` (10), under Rendering, VRAM Budget, Allocation Trace. Preset-independent: diagnostics. The cache release has no option: it is a memory lifetime fix.
 - Commits: the commit that adds this entry.
 
+### Legacy specular level and Fresnel for API materials
+With `rtx.legacyMaterial.applyToApiMaterials`, materials a host creates through the Remix API (and replacement materials) use `rtx.legacyMaterial.specularLevel` and `rtx.legacyMaterial.fresnelGrazing` too, so a game that sends some draws through D3D9 and converts others to API materials gets one look for both. From New Vegas RTX. Off by default, so other games are unchanged.
+- Options: added `rtx.legacyMaterial.applyToApiMaterials` (default off). Preset-independent: a look setting, not a quality trade.
+- Commits: the commit that adds this entry.
+
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
 - Options: none. `rtx.atmosphere.groundLevelWorldUnits` at 0 now starts Auto from the ground under the camera instead of height 0.
