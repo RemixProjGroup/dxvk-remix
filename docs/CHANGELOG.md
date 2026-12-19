@@ -68,13 +68,6 @@ A glass or water pixel picks at random between the surface it reflects and the s
 - Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
 - Commits: this commit.
 
-### Hide texture repetition on ground, rock and walls (hex tiling)
-Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
-- Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
-- API: 1.13.0 adds `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`. USD category `remix_category:hex_tiling`.
-- Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
-- Commits: this commit.
-- Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
 ### Bridge: GetUIState answers, and the client reports its CPU copies
 `GetUIState` through the 32-bit bridge says whether a Remix menu is open instead of always saying none. The client exports `BridgeClient_GetMemoryStats`, the size and number of its CPU copies of surfaces and buffers, for hosts that watch the address space of a 32-bit game.
 - Options: none.
@@ -113,15 +106,13 @@ The retained-instance calls now reach the runtime through the 32-bit bridge. A 3
 - Commits: the commit that adds this entry.
 - Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
 
-### Fix: a failed texture read no longer shows uninitialized memory
-When a mip could not be read from disk, the texture manager still swapped in a new image with nothing copied into it. The texture now keeps the mips it has and asks again later, and the log names up to 64 such files instead of one. From New Vegas RTX 1.2.0.
-- Options: none.
-- Commits: the commit that adds this entry.
-
-### Fix: turning replacements off no longer leaves replacement instances on API draws
-When a mesh replacement went away, an external draw kept the replacement's prim slots. With a different number of submeshes, instances had no slot and were never collected, so the game slowed down over time. External draws now start over when the replacement is gone or the submesh count changed. From New Vegas RTX 1.2.0; the other direction was already handled.
-- Options: none.
-- Commits: the commit that adds this entry.
+### Hide texture repetition on ground, rock and walls (hex tiling)
+Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
+- Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
+- API: 1.13.0 adds `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`. USD category `remix_category:hex_tiling`.
+- Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
+- Commits: this commit.
+- Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
 
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.

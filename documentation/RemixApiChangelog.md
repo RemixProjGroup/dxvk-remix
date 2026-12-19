@@ -22,7 +22,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `rtx.hexTilingTextures`. Older runtimes ignore the bit. The value leaves the
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See `documentation/HexTiling.md`.
-- 2026-12-13: version 1.13.0, D3D9 texture import flags. `ImportD3D9TextureVNext` takes
 - 2026-12-13: through the 32-bit bridge, `GetUIState` returns
   `REMIXAPI_UI_STATE_ADVANCED` while a Remix menu is open. It always returned
   `REMIXAPI_UI_STATE_NONE` before. The bridge client also exports
@@ -31,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on every instance call, `remixapi_MaterialInfoOpaqueAlbedoTintEXT` on
   `CreateMaterial`, and `remixapi_MeshInfoRefreshGeometryEXT` and
   `remixapi_AssetKeyEXT` on `CreateMesh`, for callers of every version.
-- 2026-12-13: version 1.13.0. `ImportD3D9TextureVNext` takes
+- 2026-12-13: version 1.13.0, D3D9 texture import flags. `ImportD3D9TextureVNext` takes
   `REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE` (0x2),
   `REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB` (0x4) and
   `REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA` (0x8), directly and through the
