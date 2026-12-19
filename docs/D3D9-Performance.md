@@ -493,7 +493,8 @@ minus 526 MiB free inside chunks, to release 0 MiB | dxvk allocated 1849 MiB, us
 ```
 
 **Read `demand`, not driver usage.** Demand is the process's GPU memory use minus the free space inside Remix's memory
-blocks that new allocations can fill (gaps of 1 MiB or more). Driver usage overstates it, here by 526 MiB.
+blocks that new allocations can fill (gaps of 1 MiB or more). Driver usage overstates it, here by 526 MiB. High
+driver usage alone never lowers quality: Remix only frees idle memory and empty blocks then, faster above `highPercent`.
 
 | Level | Starts at (`demand` / `budget`) | What Remix does |
 | :-- | :-- | :-- |
@@ -513,7 +514,7 @@ app.blocks=176 app.draining=0 app.blockMiB=5152 app.freeMiB=1030 app.usableFreeM
 ```
 
 `blocksOpened` and `blocksFreed` count blocks since the last line, and `own*` count allocations with memory of their own
-(scene content from `rtx.vramBudget.ownMemoryMinSizeMB`, 8 MiB). Per block kind (`other`, `accel`, `OMM`, `app`,
+(scene content from `rtx.vramBudget.ownMemoryMinSizeMB`, 4 MiB). Per block kind (`other`, `accel`, `OMM`, `app`,
 `geometry`), `freeMiB` is all free space and `usableFreeMiB` the part in gaps of 1 MiB or more, which `creditedFreeMiB`
 sums. A `freeMiB` that keeps rising while `blocksOpened` stays above `blocksFreed` is fragmentation, not content.
 

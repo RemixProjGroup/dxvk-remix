@@ -56,7 +56,7 @@ struct IUnknown;
 // rtx.vramBudget.ownMemoryMinSizeMB or more gets device memory of its own, which goes back to
 // the driver as soon as it is freed. While driver usage alone is above
 // the Elevated threshold, idle pooled BLASes, oversized scratch and spare empty chunks are
-// freed as well, which costs no quality. Material textures in draining chunks are loaded again into other
+// freed as well, and faster above the High threshold, which costs no quality. Material textures in draining chunks are loaded again into other
 // chunks, a few per second (rtx.vramBudget.relocateDrainingTextures).
 //
 // Two caches follow the scene at every level, so they do not stay at their high-water mark:
@@ -142,7 +142,7 @@ namespace dxvk {
                "cache follows the scene instead of filling to its limit. An evicted micromap bakes again when its geometry "
                "comes back, and that geometry alpha-tests every ray until then: the image does not change, but foliage "
                "can cost more for a moment. Set by the graphics preset. 0 = only evict at the cache limit.");
-    RTX_OPTION("rtx.vramBudget", int, ownMemoryMinSizeMB, 8,
+    RTX_OPTION("rtx.vramBudget", int, ownMemoryMinSizeMB, 4,
                "Game textures, game buffers and material textures of at least this many MiB get GPU memory of their own "
                "instead of space in a shared 32 MiB memory block, so the memory goes back to the driver as soon as the "
                "texture is freed instead of leaving a gap in the block. Each one costs a driver allocation when it is "

@@ -92,6 +92,10 @@ namespace dxvk {
       // and reallocating whole chunks does not swing driver usage back and forth.
       constexpr uint32_t kMaxChunkFreesPerPass = 2;
 
+      // While the driver's usage is above the High threshold: up to this many, this many frames apart.
+      constexpr uint32_t kUrgentChunkFreesPerPass = 4;
+      constexpr uint32_t kUrgentChunkFreeInterval = 10;
+
       // The scene counts as nearly empty when its instance count falls to 1/kNearEmptyDivisor
       // of a peak of at least kTrimMinPeakInstances. The trigger re-arms above that count.
       constexpr uint32_t kTrimMinPeakInstances = 1000;
@@ -573,10 +577,12 @@ namespace dxvk {
           s.scratch += accel.trimScratchBuffer();
         }
       }
-      if (frame % 60 == 0 &&
+      // Nearer the limit empty chunks go back faster, before the next area needs the memory.
+      const bool urgent = driverFrac >= double(t[2]);
+      if (frame % (urgent ? kUrgentChunkFreeInterval : 60u) == 0 &&
           ((reclaim && VramBudget::releaseEmptyChunks()) || VramBudget::releaseEmptyChunksAlways())) {
         const VkDeviceSize before = deviceLocalAllocated(allocator);
-        allocator.freeSpareChunks(kMaxChunkFreesPerPass);
+        allocator.freeSpareChunks(urgent ? kUrgentChunkFreesPerPass : kMaxChunkFreesPerPass);
         const VkDeviceSize after = deviceLocalAllocated(allocator);
         s.chunks += before > after ? before - after : 0;
       }

@@ -578,7 +578,7 @@ namespace dxvk {
     std::atomic<uint32_t> m_ownMade = { 0u };
     std::atomic<uint32_t> m_ownFreed = { 0u };
     std::atomic<uint32_t> m_ownLiveCount = { 0u };
-    std::atomic<VkDeviceSize> m_sceneOwnMemoryMinSize = { VkDeviceSize(8) << 20 };
+    std::atomic<VkDeviceSize> m_sceneOwnMemoryMinSize = { VkDeviceSize(4) << 20 };
     std::atomic<uint64_t> m_allocNsTotal = { 0u };
     std::atomic<uint64_t> m_allocNsMax = { 0u };
 

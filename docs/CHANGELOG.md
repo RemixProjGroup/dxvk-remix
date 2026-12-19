@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: video memory blocks are 32 MiB, scene content gets its own memory from 4 MiB, empty blocks go back faster near the limit
+With the fixes above, a tester log still showed driver usage over the budget made of free space inside blocks in every block kind, not of content: a 128 MiB block goes back to the driver only when all of it is empty. Device-local blocks are now 32 MiB (the size scene-content, geometry and micromap blocks already had), scene content gets memory of its own from 4 MiB instead of 8 MiB, and while driver usage is above `rtx.vramBudget.highPercent`, up to 4 spare empty blocks go back every 10 frames instead of 2 every 60. Driver usage alone still never lowers quality or asks the host to release content. This changes memory behaviour for every game: more, smaller driver allocations (each own allocation stays under the guard that keeps half of the driver's allocation limit in reserve), less memory held in partly used blocks.
+- Options: default changed `dxvk.deviceLocalMemoryChunkSizeMB` 128 → 32; default changed `rtx.vramBudget.ownMemoryMinSizeMB` 8 → 4. A game that wants the old behaviour sets `dxvk.deviceLocalMemoryChunkSizeMB = 128` and `rtx.vramBudget.ownMemoryMinSizeMB = 8`. Preset-independent: it changes where memory comes from, not quality.
+- Commits: port of 1dce74e6f62 (Fallout 4 line), the block size, own-memory and faster block return parts.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md)
+
 ### Fix: the host is no longer asked to release content once nothing is left to release
 The VRAM pressure level holds for a while after usage falls (`rtx.vramBudget.relaxFrames`), and `requestHostRelease` stayed on with it while `bytesToRelease` was already 0. Fallout 4 hid about 970 far objects after usage was at half the budget, and brought them all back at once. `requestHostRelease` now also needs `bytesToRelease` above 0. Only hosts that read `remixapi_GetMemoryPressure` see a difference.
 - Options: none (`rtx.vramBudget.signalHost` describes the new rule).
