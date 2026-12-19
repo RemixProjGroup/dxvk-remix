@@ -188,6 +188,9 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     // Per frame, so only on DrawInstance (REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY).
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT:
       return function == REMIXAPI_FUNCTION_DRAW_INSTANCE ? 1 : 0;
+    // Per frame, so only on DrawInstance. Revision 2 reads the grass fields (REMIXAPI_WIND_MODEL_FO4_GRASS).
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT:
+      return function == REMIXAPI_FUNCTION_DRAW_INSTANCE ? 2 : 0;
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
@@ -248,6 +251,8 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT:
       return 1;
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO:
+    // Per frame, so only on DrawInstance.
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT:
       return 0;
     default:
       return runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType);

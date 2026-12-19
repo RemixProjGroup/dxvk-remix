@@ -5501,6 +5501,8 @@ namespace dxvk {
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
       RemixGui::Checkbox("Refresh Meshes in Their Own Buffers", &RtxOptions::HostImport::refreshGeometryInPlaceObject());
+      RemixGui::Checkbox("Trees Sway in the Wind (when the game sends wind)", &RtxOptions::WindDeform::enableObject());
+      RemixGui::Checkbox("Grass Sways in the Wind (when the game sends wind)", &RtxOptions::WindDeform::instanceShearObject());
       if (SpecularOcclusionOptions::enable()) {
         // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.
         bool forcedOn = true;
