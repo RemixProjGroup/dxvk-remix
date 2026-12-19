@@ -1853,7 +1853,6 @@ namespace dxvk {
       const uint32_t hardwareThreads = thread::hardware_concurrency();
       const uint32_t workers = worker_scaling::resolveGeometryWorkerCount(
         D3D9Rtx::numGeometryProcessingThreads(),
-        D3D9Rtx::autoScaleGeometryProcessingThreads(),
         hardwareThreads);
       Logger::info(str::format("[D3D9Rtx] Geometry worker threads: ", workers, " (", hardwareThreads, " logical processors)"));
       return workers;

@@ -342,7 +342,8 @@ namespace dxvk {
 
   public:
     WorkerThreadPool(uint8_t numThreads, const char* workerName = "Nameless Worker Thread")
-    : m_numThread(std::clamp(numThreads, (uint8_t)1u, (uint8_t)dxvk::thread::hardware_concurrency())) {
+    // The processor count is limited to 255 before the narrowing cast, since 256 or more would wrap to 0.
+    : m_numThread(std::clamp(numThreads, (uint8_t)1u, (uint8_t)std::clamp(dxvk::thread::hardware_concurrency(), 1u, 255u))) {
       // Note: round up to a closest power-of-two so we can use mask as modulo
       m_taskCount = 1 << (32 - bit::lzcnt(static_cast<uint32_t>(NumTasksPerThread * m_numThread) - 1));
       m_minTaskCount = std::min(m_taskCount, static_cast<uint32_t>(1u << (32 - bit::lzcnt(static_cast<uint32_t>(m_numThread) - 1))));

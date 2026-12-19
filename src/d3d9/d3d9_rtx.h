@@ -360,11 +360,12 @@ namespace dxvk {
     };
 
     RTX_OPTION("rtx", uint32_t, numGeometryProcessingThreads, 2,
-               "The number of CPU worker threads dedicated to D3D9 geometry processing, read at device startup. "
-               "Set to 0 to scale automatically with the logical processor count (up to 8 workers).");
-    RTX_OPTION("rtx", bool, autoScaleGeometryProcessingThreads, false,
-               "Scales the D3D9 geometry worker pool automatically with the logical processor count at device startup "
-               "(one worker per three logical processors, clamped between 2 and 8), overriding rtx.numGeometryProcessingThreads.");
+               "The number of CPU worker threads for D3D9 geometry processing, 1 to 16, limited by the logical processor count. "
+               "Read when the game starts. "
+               "0 picks the count automatically: one worker per three logical processors, at least 2 (1 on CPUs with fewer than 4) and at most 4. "
+               "The workers busy-wait for work, so each one keeps a CPU thread busy even when there is little to do. "
+               "More workers cost CPU power and can compete with the game's own threads, most on CPUs with performance and efficiency cores. "
+               "Raise it only for games with many draw calls per frame whose geometry processing is the bottleneck.");
 
     // Copy of the parameters issued to D3D9 on DrawXXX
     struct DrawContext {

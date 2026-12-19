@@ -35,28 +35,28 @@ namespace {
   }
 
   void testGeometryWorkerScaling() {
-    require(resolveGeometryWorkerCount(2u, false, 16u) == 2u, "Explicit count 2 should stay 2 when auto-scale is off.");
-    require(resolveGeometryWorkerCount(6u, false, 4u) == 4u, "Explicit count should clamp to hardware threads.");
-    require(resolveGeometryWorkerCount(64u, false, 64u) == kMaxConfiguredGeometryWorkers, "Explicit count should clamp to max configured cap.");
+    require(resolveGeometryWorkerCount(2u, 16u) == 2u, "Explicit count 2 should stay 2.");
+    require(resolveGeometryWorkerCount(6u, 4u) == 4u, "Explicit count should clamp to hardware threads.");
+    require(resolveGeometryWorkerCount(64u, 64u) == kMaxConfiguredGeometryWorkers, "Explicit count should clamp to max configured cap.");
 
-    require(resolveGeometryWorkerCount(0u, false, 1u) == 1u, "Zero hardware/single-core auto mode should return 1.");
-    require(resolveGeometryWorkerCount(0u, false, 2u) == 1u, "2-thread CPU auto mode should reserve headroom and return 1.");
-    require(resolveGeometryWorkerCount(0u, false, 4u) == 2u, "4-thread CPU auto mode should return 2.");
-    require(resolveGeometryWorkerCount(0u, false, 8u) == 2u, "8-thread CPU auto mode should return 2.");
-    require(resolveGeometryWorkerCount(0u, false, 12u) == 4u, "12-thread CPU auto mode should return 4.");
-    require(resolveGeometryWorkerCount(0u, false, 16u) == 5u, "16-thread CPU auto mode should return 5.");
-    require(resolveGeometryWorkerCount(0u, false, 20u) == 6u, "20-thread CPU auto mode should return 6.");
-    require(resolveGeometryWorkerCount(0u, false, 24u) == 8u, "24-thread CPU auto mode should reach cap 8.");
-    require(resolveGeometryWorkerCount(2u, true, 128u) == kMaxAutoGeometryWorkers, "Auto-scale flag should override fixed default and cap at 8.");
+    require(resolveGeometryWorkerCount(0u, 0u) == 1u, "Auto mode with an unknown processor count should return 1.");
+    require(resolveGeometryWorkerCount(0u, 1u) == 1u, "Single-core auto mode should return 1.");
+    require(resolveGeometryWorkerCount(0u, 2u) == 1u, "2-thread CPU auto mode should reserve headroom and return 1.");
+    require(resolveGeometryWorkerCount(0u, 4u) == 2u, "4-thread CPU auto mode should return 2.");
+    require(resolveGeometryWorkerCount(0u, 8u) == 2u, "8-thread CPU auto mode should return 2.");
+    require(resolveGeometryWorkerCount(0u, 9u) == 3u, "9-thread CPU auto mode should return 3.");
+    require(resolveGeometryWorkerCount(0u, 12u) == 4u, "12-thread CPU auto mode should reach cap 4.");
+    require(resolveGeometryWorkerCount(0u, 128u) == kMaxAutoGeometryWorkers, "Auto mode should cap at 4.");
   }
 
   void testDeferredFinalizerScaling() {
     require(resolveDeferredFinalizerWorkerCount(0u) == 1u, "Zero core count fallback should return 1 finalizer worker.");
     require(resolveDeferredFinalizerWorkerCount(1u) == 1u, "Single-core CPU should return 1 finalizer worker.");
-    require(resolveDeferredFinalizerWorkerCount(4u) == 2u, "4-thread CPU should return 2 finalizer workers.");
-    require(resolveDeferredFinalizerWorkerCount(8u) == 4u, "8-thread CPU should return 4 finalizer workers.");
-    require(resolveDeferredFinalizerWorkerCount(20u) == 10u, "20-thread CPU should return 10 finalizer workers.");
-    require(resolveDeferredFinalizerWorkerCount(128u) == kMaxDeferredFinalizerWorkers, "128-thread CPU should clamp to max finalizer cap.");
+    require(resolveDeferredFinalizerWorkerCount(4u) == 1u, "4-thread CPU should return 1 finalizer worker.");
+    require(resolveDeferredFinalizerWorkerCount(8u) == 2u, "8-thread CPU should return 2 finalizer workers.");
+    require(resolveDeferredFinalizerWorkerCount(20u) == 5u, "20-thread CPU should return 5 finalizer workers.");
+    require(resolveDeferredFinalizerWorkerCount(64u) == 16u, "64-thread CPU should return 16 finalizer workers.");
+    require(resolveDeferredFinalizerWorkerCount(256u) == kMaxDeferredFinalizerWorkers, "256-thread CPU should clamp to max finalizer cap.");
   }
 
   void testParallelStripeScaling() {

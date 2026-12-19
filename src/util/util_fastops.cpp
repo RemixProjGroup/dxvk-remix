@@ -978,7 +978,7 @@ namespace fast {
     const size_t safeChunkSize = chunkSize ? chunkSize : 4096u;
     const size_t numChunks = count / safeChunkSize;
 
-    // Partition chunks into one contiguous stripe per active worker rather than scheduling one task per chunk.
+    // Each parallel task copies one contiguous stripe of whole chunks, with at most one stripe per logical processor.
     if (numChunks > 3) {
 #if defined(_MSC_VER)
       const size_t stripeCount = dxvk::worker_scaling::resolveParallelStripeCount(

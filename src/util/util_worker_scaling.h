@@ -27,15 +27,17 @@
 
 namespace dxvk::worker_scaling {
 
-  constexpr uint32_t kMaxAutoGeometryWorkers = 8u;
+  constexpr uint32_t kMaxAutoGeometryWorkers = 4u;
   constexpr uint32_t kMaxConfiguredGeometryWorkers = 16u;
   constexpr uint32_t kMaxDeferredFinalizerWorkers = 16u;
   constexpr uint32_t kMaxParallelStripes = 32u;
 
-  // Resolves the D3D9 geometry worker thread count, reserving headroom for the game, command-stream and submit threads.
-  inline uint32_t resolveGeometryWorkerCount(uint32_t configuredThreads, bool autoScale, uint32_t hardwareThreads) {
+  // Resolves the D3D9 geometry worker thread count.
+  // A configured count of 0 scales with the processor count, capped low because every geometry worker busy-waits,
+  // which leaves headroom for the game, command-stream and submit threads.
+  inline uint32_t resolveGeometryWorkerCount(uint32_t configuredThreads, uint32_t hardwareThreads) {
     const uint32_t cores = std::max(1u, hardwareThreads);
-    if (autoScale || !configuredThreads) {
+    if (!configuredThreads) {
       const uint32_t floorCount = cores >= 4u ? 2u : 1u;
       const uint32_t scaled = std::max(floorCount, cores / 3u);
       return std::clamp(scaled, 1u, std::min(cores, kMaxAutoGeometryWorkers));
@@ -43,10 +45,9 @@ namespace dxvk::worker_scaling {
     return std::clamp(configuredThreads, 1u, std::min(cores, kMaxConfiguredGeometryWorkers));
   }
 
-  // Resolves the condition-variable worker count used for parallel ray-tracing pipeline deferred-operation joins.
+  // Resolves the worker count of the sleeping pool that joins ray-tracing pipeline deferred operations.
   inline uint8_t resolveDeferredFinalizerWorkerCount(uint32_t hardwareThreads) {
-    const uint32_t cores = std::max(1u, hardwareThreads);
-    const uint32_t workers = std::clamp(cores / 2u, 1u, kMaxDeferredFinalizerWorkers);
+    const uint32_t workers = std::clamp(hardwareThreads / 4u, 1u, kMaxDeferredFinalizerWorkers);
     return static_cast<uint8_t>(workers);
   }
 

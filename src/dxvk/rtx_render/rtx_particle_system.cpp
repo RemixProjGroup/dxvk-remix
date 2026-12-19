@@ -941,8 +941,10 @@ namespace dxvk {
     };
 
 #if defined(_MSC_VER)
+    // A stripe needs enough contexts to outweigh the PPL dispatch cost, so the work stays serial below 256 contexts.
+    constexpr size_t kMinSpawnContextsPerStripe = 128u;
     const size_t stripeCount = parallelSpawnContextPrep()
-      ? worker_scaling::resolveParallelStripeCount(contextCount, 16u, thread::hardware_concurrency())
+      ? worker_scaling::resolveParallelStripeCount(contextCount, kMinSpawnContextsPerStripe, thread::hardware_concurrency())
       : 1u;
     if (stripeCount > 1u) {
       const size_t perStripe = contextCount / stripeCount;
