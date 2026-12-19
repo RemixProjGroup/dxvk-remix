@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### Start-up log times the GPU listing
+The start-up log now writes "Listing the GPUs (vkEnumeratePhysicalDevices)..." before the runtime lists the GPUs and "Listed N usable GPUs after X ms." after it. Implicit layers and dual-GPU drivers do much of their work in that call, so a log of a game that hangs at start-up and ends after the first line names it as the step that never returned. Log only.
+- Options: none.
+- Commits: port of the GPU listing part of 539db8fb2fc (Fallout 4 line); its layer-name fix is already on dev.
+
 ### `[HistoryReset]` log line names why temporal history restarted
 After a restart of the temporal history the image darkens and blurs for about a second, and the log did not say why. The runtime now writes one `[HistoryReset]` line per restart (a run of reset frames counts once) with the reasons: start, resolution or mode change, a camera jump and its distance, an invalidated view history, an indirect mode change, a sparse rendering rate change or a neural radiance cache reset. A pre-exposure step, DLSS-RR being created again and a light cache (SHaRC) clear each log their own `[HistoryReset]` line with their values. Log only; rendering is unchanged.
 - Options: none.
