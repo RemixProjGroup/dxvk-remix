@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: split coat PSR reflections lost part of their ReSTIR GI light
+With `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` and ReSTIR GI's MIS on (`rtx.restirGI.misMode` not 0), the mirror image of a split pixel got its ReSTIR GI specular light only on the frames that picked it, so its indirect reflection came out too dark by the share of frames that lit the kept surface. It is now added on every frame, and the NEE cache's first-bounce sample on those frames gets its MIS weight instead of being counted twice. Only pixels split by that option change; it is off by default, so other games see no difference. Derived from the code; not measured in a game yet.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (c2adbee7a61, c4e973c4289) without its A/B switch `splitCoatPsrReSTIRGISpecularSelectedOnly`.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
 ### Split coat PSR: less noise where the mirror lobe reflects the sky
 With `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` on, a split pixel whose PSR ray misses (a wet street or a lacquered surface reflecting the sky) now lights its kept surface on every frame at full weight. Before, the frames that picked the PSR surface had nothing left to light, so the kept surface was lit on only part of the frames at a higher weight: the same average, with up to 4x the noise. Only pixels split by that option change; it is off by default, so other games see no difference.
 - Options: none.

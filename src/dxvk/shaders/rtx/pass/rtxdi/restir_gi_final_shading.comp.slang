@@ -274,7 +274,17 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
       specularLight = spatialReservoir.radiance * brdf.specularReflectionWeight * spatialReservoir.avgWeight;
 
       // Calculate MIS weight
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+      // A split coat PSR pixel shades its PSR surface's ReSTIR GI specular on every frame, also on frames that
+      // integrate the kept surface. On those frames the initial output holds no path sample, only the NEE cache's
+      // sample when there is one, which is also in the initial reservoir and gets its MIS weight
+      // (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+      const bool splitPSRKeptFrame =
+        cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR && !geometryFlags.primarySelectedIntegrationSurface;
+      if ((geometryFlags.primarySelectedIntegrationSurface || splitPSRKeptFrame) && cb.reSTIRGIMISMode != misDisabledMode)
+#else
       if (geometryFlags.primarySelectedIntegrationSurface && cb.reSTIRGIMISMode != misDisabledMode)
+#endif
       {
         ReSTIRGI_Reservoir initialReservoir = RAB_LoadGIReservoir(threadIndex, ReSTIRGI_GetInitSamplePage());
 
@@ -304,7 +314,11 @@ void main(uint2 threadIndex : SV_DispatchThreadID, uint2 LocalIndex : SV_GroupTh
 
         // Calculate MIS weight for initial sample.
         // ReSTIR GI cannot handle transmissive rays. In that case, the initialWeight is 1.
+#if OPAQUE_MATERIAL_BSDF_LAYERS
+        if ((!splitPSRKeptFrame || initialReservoir.M > 0) && dot(parallaxL0, material.shadingNormal) > 0)
+#else
         if (dot(parallaxL0, material.shadingNormal) > 0)
+#endif
         {
           SurfaceMaterialInteractionSplitWeight roughBrdf0 = opaqueSurfaceMaterialInteractionCalcProjectedWeight(material, minimalRayInteraction, parallaxL0);
           initialWeight = RAB_GetInitialSampleMISWeight(roughBrdf0.specularReflectionWeight, brdf0.specularReflectionWeight);
