@@ -2133,6 +2133,23 @@ remixapi_ErrorCode pick_HighlightObjects(
 Tints the listed picking IDs with the given RGB color in the next
 frame's composite. Useful for editor-style hover highlights.
 
+### Object picking values
+
+- The value an instance gets from `remixapi_InstanceInfoObjectPickingEXT` is
+  kept on every part (submesh) of its mesh. Picking any part returns that value,
+  and `pick_HighlightObjects` with it highlights the whole mesh.
+- Several instances, or parts, can share one value. Clicking one of them in
+  the Remix menu selects the texture of the first one drawn with that value,
+  and selecting any of their textures in the menu highlights all of them.
+- An API instance the host gave no value (or 0) gets a value made by the
+  runtime, with the high bit set (`0x80000000 | id`), so it can still be picked
+  in the Remix menu. Each part of such a mesh gets its own made-up value. The
+  made-up values change when the runtime recreates the instance, so a host
+  should not store them. Hosts that assign their own values should keep the
+  high bit clear so that theirs never collide with made-up ones.
+- In editor mode (`remixapi_StartupInfo` with `editorModeEnabled`) the runtime
+  makes up no values: an instance without one reads back as 0.
+
 ---
 
 ## Memory

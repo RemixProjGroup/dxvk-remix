@@ -211,12 +211,8 @@ namespace dxvk {
     entry.subs.assign(submeshes.size(), Submesh {});
     entry.cameraType = state.cameraType;
     entry.plainMain = state.cameraType == CameraType::Main || state.cameraType == CameraType::ViewModel;
-    const uint32_t baseDrawCallId = state.drawCall.drawCallID;
 
     for (size_t i = 0; i < submeshes.size(); ++i) {
-      if (!state.frontendResolved) {
-        state.drawCall.drawCallID = i == 0 ? baseDrawCallId : 0;
-      }
       std::shared_ptr<MaterialData> keepAlive;
       const MaterialData& material = m_scene.prepareExternalSubmeshDrawCall(state, submeshesRef, i, keepAlive);
       const SceneDraw& drawCall = state.drawCall;
@@ -261,7 +257,7 @@ namespace dxvk {
       if (state.frontendResolved) {
         m_scene.trackObjectPickingMeta(drawCall, instance->surface.objectPickingValue);
       } else {
-        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(baseDrawCallId, i, *instance);
+        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(state.drawCall.drawCallID, *instance);
         m_scene.trackObjectPickingMeta(sub.pickingTextureHash, instance->surface.objectPickingValue);
       }
       entry.plainMain = entry.plainMain && isPlainMainInstance(*instance);

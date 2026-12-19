@@ -920,14 +920,10 @@ namespace dxvk {
     entry.subs.resize(count);
     // Parts of an expanded mesh replacement start from the entry's transforms and categories.
     const DrawCallTransforms baseTransforms = state.drawCall.getTransformData();
-    const uint32_t baseDrawCallId = state.drawCall.drawCallID;
     const bool hasParts = state.frontendResolved && state.inlineSubmeshParts != nullptr;
     uint32_t decalParts = 0;  // the decal instances built so far, in submesh order
 
     for (size_t i = 0; i < count; ++i) {
-      if (!state.frontendResolved) {
-        state.drawCall.drawCallID = i == 0 ? baseDrawCallId : 0;
-      }
       std::shared_ptr<MaterialData> keepAlive;
       const MaterialData* materialPtr = &m_scene.prepareExternalSubmeshDrawCall(state, submeshesRef, i, keepAlive);
       if (const ExternalDrawState::SubmeshPart* part = submeshPart(state, i)) {
@@ -1046,7 +1042,7 @@ namespace dxvk {
       }
       instance->setSceneOwnedHandle(entry.handle);
       if (!state.frontendResolved) {
-        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(baseDrawCallId, i, *instance);
+        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(state.drawCall.drawCallID, *instance);
       }
       if (!isPlainInstance(*instance)) {
         // Not predicted from the description and its material; rare. The legacy lane takes it this frame.

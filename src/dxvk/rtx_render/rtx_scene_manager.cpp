@@ -2492,7 +2492,7 @@ namespace dxvk {
 
     if (instance) {
       if (drawCallState.pickingTextureHash != kEmptyHash && !instance->surface.objectPickingValue) {
-        instance->surface.objectPickingValue = resolveApiObjectPickingValue(0, 0, *instance);
+        instance->surface.objectPickingValue = resolveApiObjectPickingValue(0, *instance);
       }
       trackObjectPickingMeta(drawCallState, instance->surface.objectPickingValue);
     }
@@ -2531,7 +2531,6 @@ namespace dxvk {
       return;
     }
 
-    auto meta = DrawCallMetaInfo {};
     XXH64_hash_t h = drawCallState.getMaterialData().getColorTexture().getImageHash();
     if (h == kEmptyHash) {
       h = drawCallState.pickingTextureHash;
@@ -2539,19 +2538,7 @@ namespace dxvk {
         return;
       }
     }
-    if (h != kEmptyHash) {
-      meta.legacyTextureHash = h;
-    }
-    h = drawCallState.getMaterialData().getColorTexture2().getImageHash();
-    if (h != kEmptyHash) {
-      meta.legacyTextureHash2 = h;
-    }
-
-    std::lock_guard lock { m_drawCallMeta.mutex };
-    auto [iter, isNew] = m_drawCallMeta.infos[m_drawCallMeta.ticker].emplace(objectPickingValue, meta);
-    ONCE_IF_FALSE(isNew, Logger::warn(
-      "Found multiple draw calls with the same \'objectPickingValue\'. "
-      "Ignoring further MetaInfo-s, some objects might be not be available through object picking"));
+    addObjectPickingMeta(objectPickingValue, h, drawCallState.getMaterialData().getColorTexture2().getImageHash());
   }
 
   void SceneManager::trackObjectPickingMeta(
@@ -2564,24 +2551,42 @@ namespace dxvk {
       return;
     }
 
-    auto meta = DrawCallMetaInfo {};
-    meta.legacyTextureHash = textureHash;
-
-    std::lock_guard lock { m_drawCallMeta.mutex };
-    auto [iter, isNew] = m_drawCallMeta.infos[m_drawCallMeta.ticker].emplace(objectPickingValue, meta);
-    ONCE_IF_FALSE(isNew, Logger::warn(
-      "Found multiple draw calls with the same \'objectPickingValue\'. "
-      "Ignoring further MetaInfo-s, some objects might be not be available through object picking"));
+    addObjectPickingMeta(objectPickingValue, textureHash, kEmptyHash);
   }
+
+  void SceneManager::addObjectPickingMeta(
+      ObjectPickingValue objectPickingValue,
+      XXH64_hash_t textureHash,
+      XXH64_hash_t textureHash2) {
+    std::lock_guard lock { m_drawCallMeta.mutex };
+    auto [iter, isNew] = m_drawCallMeta.infos[m_drawCallMeta.ticker].try_emplace(objectPickingValue);
+    DrawCallMetaInfo& meta = iter->second;
+    if (isNew) {
+      meta.legacyTextureHash = textureHash;
+      meta.legacyTextureHash2 = textureHash2;
+      return;
+    }
+
+    for (const XXH64_hash_t h : { textureHash, textureHash2 }) {
+      if (h == kEmptyHash || h == meta.legacyTextureHash || h == meta.legacyTextureHash2 ||
+          std::find(meta.moreTextureHashes.begin(), meta.moreTextureHashes.end(), h) != meta.moreTextureHashes.end()) {
+        continue;
+      }
+      if (meta.legacyTextureHash == kEmptyHash) {
+        meta.legacyTextureHash = h;
+      } else {
+        meta.moreTextureHashes.push_back(h);
+      }
+    }
+  }
+
+  // Set from remixapi_dxvk_CreateD3D9() when the client is an editor/DCC host (HdRemix).
+  bool g_remixApiEditorModeEnabled = false;
 
   ObjectPickingValue SceneManager::resolveApiObjectPickingValue(
       uint32_t hostPickingValue,
-      size_t submeshIndex,
       const RtInstance& instance) {
-    if (g_remixApiEditorModeEnabled) {
-      return hostPickingValue;
-    }
-    if (hostPickingValue && submeshIndex == 0) {
+    if (hostPickingValue || g_remixApiEditorModeEnabled) {
       return hostPickingValue;
     }
     constexpr uint32_t kSyntheticPickingBit = 0x80000000u;
@@ -3635,9 +3640,8 @@ namespace dxvk {
     for (int tick : ticksToCheck) {
       if (m_drawCallMeta.ready[tick]) {
         for (const auto& [pickingValue, meta] : m_drawCallMeta.infos[tick]) {
-          if (texHash == meta.legacyTextureHash) {
-            correspondingValues.push_back(pickingValue);
-          } else if (texHash == meta.legacyTextureHash2) {
+          if (texHash == meta.legacyTextureHash || texHash == meta.legacyTextureHash2 ||
+              std::find(meta.moreTextureHashes.begin(), meta.moreTextureHashes.end(), texHash) != meta.moreTextureHashes.end()) {
             correspondingValues.push_back(pickingValue);
           }
         }
@@ -4715,7 +4719,7 @@ namespace dxvk {
     const SceneDraw& input = pBlas->input;
     RtInstance* pFirstInstance = !replacementInstance->prims.empty() ? replacementInstance->prims[0].getInstance() : nullptr;
     const ObjectPickingValue pickingValue = (!state.frontendResolved && pFirstInstance != nullptr)
-      ? resolveApiObjectPickingValue(state.drawCall.drawCallID, 0, *pFirstInstance)
+      ? resolveApiObjectPickingValue(state.drawCall.drawCallID, *pFirstInstance)
       : state.drawCall.drawCallID;
     preserveInstancesWithObjectPicking(
       replacementInstance->prims,
@@ -5370,7 +5374,7 @@ namespace dxvk {
       // or the next full draw of an override instance would no longer find it.
       const SceneDraw& previousInput = firstPrim->getBlas()->input;
       state.drawCall.pickingTextureHash = previousInput.pickingTextureHash;
-      state.drawCall.drawCallID = resolveApiObjectPickingValue(state.drawCall.drawCallID, 0, *firstPrim);
+      state.drawCall.drawCallID = resolveApiObjectPickingValue(state.drawCall.drawCallID, *firstPrim);
       if (state.materialOverride != nullptr) {
         state.drawCall.materialIndependentGeometry = previousInput.materialIndependentGeometry;
         state.drawCall.geometryShareKey = previousInput.geometryShareKey;
@@ -5422,12 +5426,8 @@ namespace dxvk {
     }
 
     AxisAlignedBoundingBox geometryBBox;
-    const uint32_t baseDrawCallId = state.drawCall.drawCallID;
 
     for (size_t i = 0; i < submeshes.size(); i++) {
-      if (!state.frontendResolved) {
-        state.drawCall.drawCallID = i == 0 ? baseDrawCallId : 0;
-      }
       // Keeps a USD replacement material alive for the rest of this iteration when one is found.
       std::shared_ptr<MaterialData> replacementMaterialKeepAlive;
       const MaterialData& materialData = prepareExternalSubmeshDrawCall(state, submeshesRef, i, replacementMaterialKeepAlive);
@@ -5463,9 +5463,6 @@ namespace dxvk {
       replacementInstance->objectToWorld = xform;
     }
   }
-
-  // Set from remixapi_dxvk_CreateD3D9() when the client is an editor/DCC host (HdRemix).
-  bool g_remixApiEditorModeEnabled = false;
 
   void SceneManager::destroyExternalMesh(const Rc<DxvkContext>& ctx, remixapi_MeshHandle handle) {
     if (!handle) {
