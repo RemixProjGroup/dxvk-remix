@@ -3714,6 +3714,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#object-picking-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Object picking values
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5971,6 +5982,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#object-picking-values" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Object picking values
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -8216,7 +8238,11 @@ underscore, for example <code>__mcrtx.world_origin.x</code>. See
 </code></pre></div>
 <p>Toggles the runtime's developer UI between <code>NONE</code>, <code>BASIC</code>, and
 <code>ADVANCED</code>. Useful for plugins that want to bind a hotkey or expose a
-"show Remix UI" toggle from the host application.</p>
+"show Remix UI" toggle from the host application. <code>GetUIState</code> also
+returns <code>REMIXAPI_UI_STATE_BASIC</code> while the interactive first-use welcome
+modal is open, so hosts that release cursor capture or block game input
+whenever <code>GetUIState() != REMIXAPI_UI_STATE_NONE</code> cover the startup modal
+as well.</p>
 <h3 id="drawscreenoverlay"><code>DrawScreenOverlay</code><a class="headerlink" href="#drawscreenoverlay" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">remixapi_ErrorCode</span><span class="w"> </span><span class="nf">DrawScreenOverlay</span><span class="p">(</span>
 <span class="w">    </span><span class="k">const</span><span class="w"> </span><span class="kt">void</span><span class="o">*</span><span class="w">       </span><span class="n">pPixelData</span><span class="p">,</span>
@@ -8386,6 +8412,23 @@ unique IDs that drew into that rect this frame.</p>
 </code></pre></div>
 <p>Tints the listed picking IDs with the given RGB color in the next
 frame's composite. Useful for editor-style hover highlights.</p>
+<h3 id="object-picking-values">Object picking values<a class="headerlink" href="#object-picking-values" title="Permanent link">&para;</a></h3>
+<ul>
+<li>The value an instance gets from <code>remixapi_InstanceInfoObjectPickingEXT</code> is
+  kept on every part (submesh) of its mesh. Picking any part returns that value,
+  and <code>pick_HighlightObjects</code> with it highlights the whole mesh.</li>
+<li>Several instances, or parts, can share one value. Clicking one of them in
+  the Remix menu selects the texture of the first one drawn with that value,
+  and selecting any of their textures in the menu highlights all of them.</li>
+<li>An API instance the host gave no value (or 0) gets a value made by the
+  runtime, with the high bit set (<code>0x80000000 | id</code>), so it can still be picked
+  in the Remix menu. Each part of such a mesh gets its own made-up value. The
+  made-up values change when the runtime recreates the instance, so a host
+  should not store them. Hosts that assign their own values should keep the
+  high bit clear so that theirs never collide with made-up ones.</li>
+<li>In editor mode (<code>remixapi_StartupInfo</code> with <code>editorModeEnabled</code>) the runtime
+  makes up no values: an instance without one reads back as 0.</li>
+</ul>
 <hr />
 <h2 id="memory">Memory<a class="headerlink" href="#memory" title="Permanent link">&para;</a></h2>
 <h3 id="getvramstats"><code>GetVramStats</code><a class="headerlink" href="#getvramstats" title="Permanent link">&para;</a></h3>

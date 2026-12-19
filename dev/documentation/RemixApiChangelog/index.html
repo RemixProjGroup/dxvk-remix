@@ -3187,6 +3187,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3209,7 +3220,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed" class="md-nav__link">
+  <a href="#fixed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3253,7 +3264,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3364,7 +3375,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_2" class="md-nav__link">
+  <a href="#fixed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3453,7 +3464,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_3" class="md-nav__link">
+  <a href="#fixed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -3514,7 +3525,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_4" class="md-nav__link">
+  <a href="#fixed_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -4736,6 +4747,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4758,7 +4780,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed" class="md-nav__link">
+  <a href="#fixed_1" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -4802,7 +4824,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_1" class="md-nav__link">
+  <a href="#fixed_2" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -4913,7 +4935,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_2" class="md-nav__link">
+  <a href="#fixed_3" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -5002,7 +5024,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_3" class="md-nav__link">
+  <a href="#fixed_4" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -5063,7 +5085,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fixed_4" class="md-nav__link">
+  <a href="#fixed_5" class="md-nav__link">
     <span class="md-ellipsis">
       
         Fixed
@@ -5120,8 +5142,27 @@
 <p>The format is based on <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>,
 and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semantic Versioning</a>.</p>
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li>2026-12-19: <code>GetUIState</code> returns <code>REMIXAPI_UI_STATE_BASIC</code> instead of
+  <code>REMIXAPI_UI_STATE_NONE</code> while the first-use welcome screen is shown. No
+  interface or header change.</li>
+<li>2026-12-19: object picking works on retained (<code>CreateRetainedInstances</code>,
+  <code>DescribeInstances</code>), transient (<code>DrawInstance</code>) and multi-part API
+  instances. The value from <code>remixapi_InstanceInfoObjectPickingEXT</code> is kept on
+  every part of the mesh. Instances without a value (or with 0) get a value
+  made by the runtime with the high bit set (<code>0x80000000 | id</code>), except in
+  editor mode, so hosts should keep the high bit of their own values clear.
+  No interface or header change. See <code>docs/RemixApi.md</code>, "Object picking values".</li>
+</ul>
 <h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>2026-12-19: every texture list (<code>rtx.*Textures</code>, <code>rtx.ignoreLights</code>,
+  <code>rtx.lightConverter</code>, ...) now applies to API draws, keyed on the albedo
+  texture of opaque materials and the transmittance texture of translucent
+  ones; <code>rtx.lightConverter</code> also matches that texture hash, not only the
+  material hash. Hashes already in a game's <code>rtx.conf</code> that did nothing for its
+  API draws now take effect, so check those lists. No interface change.</li>
 <li>2026-12-11: <code>__sky.interior</code> no longer takes the sun and the sky out of the v3
   haze. It picks the indoor medium (an even fog, no outdoor atmosphere), and the
   sun and sky light the haze where Sun Shafts measures them coming in through
@@ -5316,7 +5357,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
   <code>docs/RemixApi.md</code>, "Scene conventions and instances by id", and
   <code>docs/api-vnext-design.md</code>, sections 4.6, 4.7, 4.10 and 5.</li>
 </ul>
-<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
 <ul>
 <li>2026-11-07: <code>Shutdown</code> no longer releases a game's own D3D9 device that a
   plugin registered with <code>dxvk_RegisterD3D9Device</code>. It releases only the
@@ -5481,7 +5522,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
   entry point for <code>remix_replay --identity-trace</code>, not part of the plugin
   contract; <code>remix_c.h</code> and <code>remixapi_Interface</code> are unchanged.</li>
 </ul>
-<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
 <ul>
 <li>2026-12-10: <code>CreateMesh</code> and <code>CreateMeshBatched</code> skip a surface whose vertex or index
   count is <code>UINT32_MAX</code> or more, and a skinned surface with more than
@@ -5695,7 +5736,7 @@ between them. Rebuild plugins/hosts against this header.</p>
   unchanged (move, not add/remove).</li>
 <li><code>REMIXAPI_VERSION</code> is now <code>0.1000.0</code> (was <code>0.6.4</code>).</li>
 </ul>
-<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
 <ul>
 <li><code>remixapi_AutoInstancePersistentLights</code> no longer emits a per-frame
   <code>LockDevice</code> + empty <code>EmitCs</code> on the native-D3D9 present path when no external
@@ -5732,7 +5773,7 @@ between them. Rebuild plugins/hosts against this header.</p>
 <ul>
 <li>renamed MaterialInfoOpaqueEXT.heightTextureStrength to MaterialInfoOpaqueEXT.displaceIn</li>
 </ul>
-<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
 <h3 id="removed_2">Removed<a class="headerlink" href="#removed_2" title="Permanent link">&para;</a></h3>
 <h2 id="043">[0.4.3]<a class="headerlink" href="#043" title="Permanent link">&para;</a></h2>
 <h3 id="added_6">Added<a class="headerlink" href="#added_6" title="Permanent link">&para;</a></h3>
@@ -5743,7 +5784,7 @@ between them. Rebuild plugins/hosts against this header.</p>
 <li>remixapi_MaterialInfoOpaqueSubsurfaceEXT.subsurfaceMaxSampleRadius</li>
 </ul>
 <h3 id="changed_7">Changed<a class="headerlink" href="#changed_7" title="Permanent link">&para;</a></h3>
-<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
+<h3 id="fixed_5">Fixed<a class="headerlink" href="#fixed_5" title="Permanent link">&para;</a></h3>
 <h3 id="removed_3">Removed<a class="headerlink" href="#removed_3" title="Permanent link">&para;</a></h3>
 
 

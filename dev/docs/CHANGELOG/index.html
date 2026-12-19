@@ -4313,6 +4313,61 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-more-dxgi-start-up-hangs-go-to-the-system-dxgi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: more DXGI start-up hangs go to the system DXGI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-picking-parts-of-api-meshes-and-api-meshes-without-a-picking-value" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: picking parts of API meshes and API meshes without a picking value
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#texture-lists-now-apply-to-api-draws-check-your-rtxconf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Texture lists now apply to API draws (check your rtx.conf)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-32-bit-indices-read-as-16-bit-in-cpu-geometry-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: 32-bit indices read as 16-bit in CPU geometry reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-api-games-report-the-remix-ui-as-open-during-the-first-use-welcome-screen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: API games report the Remix UI as open during the first-use welcome screen
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11269,6 +11324,61 @@
   
     <nav class="md-nav" aria-label="2026-12-19">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-more-dxgi-start-up-hangs-go-to-the-system-dxgi" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: more DXGI start-up hangs go to the system DXGI
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-picking-parts-of-api-meshes-and-api-meshes-without-a-picking-value" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: picking parts of API meshes and API meshes without a picking value
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#texture-lists-now-apply-to-api-draws-check-your-rtxconf" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Texture lists now apply to API draws (check your rtx.conf)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-32-bit-indices-read-as-16-bit-in-cpu-geometry-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: 32-bit indices read as 16-bit in CPU geometry reads
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-api-games-report-the-remix-ui-as-open-during-the-first-use-welcome-screen" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: API games report the Remix UI as open during the first-use welcome screen
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi" class="md-nav__link">
@@ -18231,6 +18341,28 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-19">2026-12-19<a class="headerlink" href="#2026-12-19" title="Permanent link">&para;</a></h2>
+<h3 id="fix-more-dxgi-start-up-hangs-go-to-the-system-dxgi">Fix: more DXGI start-up hangs go to the system DXGI<a class="headerlink" href="#fix-more-dxgi-start-up-hangs-go-to-the-system-dxgi" title="Permanent link">&para;</a></h3>
+<p>Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag <code>0x80000000</code> always go to the system DXGI, which the log says once.
+- Options: none.
+- Commits: PR #118.</p>
+<h3 id="fix-picking-parts-of-api-meshes-and-api-meshes-without-a-picking-value">Fix: picking parts of API meshes and API meshes without a picking value<a class="headerlink" href="#fix-picking-parts-of-api-meshes-and-api-meshes-without-a-picking-value" title="Permanent link">&para;</a></h3>
+<p>Object picking (the Remix menu and <code>pick_RequestObjectPicking</code>) now works on retained (<code>CreateRetainedInstances</code>, <code>DescribeInstances</code>), transient (<code>DrawInstance</code>) and multi-part API instances. Every part of a mesh keeps the host's <code>objectPickingValue</code>, so picking any part returns it and <code>pick_HighlightObjects</code> with it highlights the whole mesh. API instances the host gave no value get one made by the runtime, with the high bit set, outside editor mode. Instances that share a value no longer log a warning, and the Remix menu finds the textures of all of them.
+- Options: none.
+- Commits: PR #118.
+- Docs: <a href="../RemixApi/">RemixApi.md</a>, "Object picking values"</p>
+<h3 id="texture-lists-now-apply-to-api-draws-check-your-rtxconf">Texture lists now apply to API draws (check your rtx.conf)<a class="headerlink" href="#texture-lists-now-apply-to-api-draws-check-your-rtxconf" title="Permanent link">&para;</a></h3>
+<p>API draws now take every texture category the D3D9 path takes, such as <code>rtx.ignoreBakedLightingTextures</code>, <code>rtx.ignoreAlphaOnTextures</code>, <code>rtx.opacityMicromapIgnoreTextures</code>, the decal, hair card, player model, particle emitter and smooth normals lists, from the albedo texture of opaque materials and now also the transmittance texture of translucent ones. <code>rtx.lightConverter</code> now also matches an API draw's texture hash, not only its material hash, and retained draws follow a change of it while the game runs. This changes what existing API games look like: texture hashes already in their <code>rtx.conf</code> that did nothing for API draws before now take effect, so game authors should check their texture lists and <code>rtx.lightConverter</code> entries. Light conversion of meshes whose vertices stay on the GPU places the light at the centre of the bounding box.
+- Options: none (existing texture lists now also apply to API draws).
+- Commits: PR #118.</p>
+<h3 id="fix-32-bit-indices-read-as-16-bit-in-cpu-geometry-reads">Fix: 32-bit indices read as 16-bit in CPU geometry reads<a class="headerlink" href="#fix-32-bit-indices-read-as-16-bit-in-cpu-geometry-reads" title="Permanent link">&para;</a></h3>
+<p><code>GeometryBufferData::getIndex32</code> read only the low 16 bits of each 32-bit index. Meshes with more than 65,535 vertices got wrong vertices in the paths that read indices on the CPU: the light conversion centre, opacity micromaps and ray portals.
+- Options: none.
+- Commits: PR #118.</p>
+<h3 id="fix-api-games-report-the-remix-ui-as-open-during-the-first-use-welcome-screen">Fix: API games report the Remix UI as open during the first-use welcome screen<a class="headerlink" href="#fix-api-games-report-the-remix-ui-as-open-during-the-first-use-welcome-screen" title="Permanent link">&para;</a></h3>
+<p><code>remixapi_GetUIState</code> returns <code>REMIXAPI_UI_STATE_BASIC</code> while the first-use welcome screen is shown, instead of <code>REMIXAPI_UI_STATE_NONE</code>. Hosts that release the mouse or stop game input while the Remix UI is open now do so for the welcome screen too, so it can be clicked.
+- Options: none.
+- Commits: PR #118.
+- Docs: <a href="../RemixApi/">RemixApi.md</a></p>
 <h3 id="fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi">Fix: start-up hang when a Vulkan layer or driver asks for DXGI<a class="headerlink" href="#fix-start-up-hang-when-a-vulkan-layer-or-driver-asks-for-dxgi" title="Permanent link">&para;</a></h3>
 <p>On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
 - Options: none.
