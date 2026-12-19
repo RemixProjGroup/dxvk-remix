@@ -68,6 +68,44 @@ A glass or water pixel picks at random between the surface it reflects and the s
 - Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
 - Commits: this commit.
 
+### Bridge: GetUIState answers, and the client reports its CPU copies
+`GetUIState` through the 32-bit bridge says whether a Remix menu is open instead of always saying none. The client exports `BridgeClient_GetMemoryStats`, the size and number of its CPU copies of surfaces and buffers, for hosts that watch the address space of a 32-bit game.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: GPU instancing, albedo tints, geometry refreshes and mesh asset keys
+The 32-bit bridge forwards `remixapi_InstanceInfoGpuInstancingEXT`, `remixapi_MaterialInfoOpaqueAlbedoTintEXT`, `remixapi_MeshInfoRefreshGeometryEXT` and the `remixapi_AssetKeyEXT` of a mesh. They were dropped before, so a 32-bit host could not instance on the GPU, tint a shared texture, morph a mesh in place or name its meshes for replacements.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.13: D3D9 textures sampled in place; batched meshes and VRAM stats through the bridge
+- `ImportD3D9TextureVNext` takes three more flags: sample the game's own image instead of a copy, read it as sRGB, and read alpha as 1. A host that will not rewrite a texture saves its second copy in VRAM.
+- The 32-bit bridge forwards `CreateMeshBatched` and `GetVramStats`.
+- The bridge client gives a mesh hash that is still live its existing handle, so refreshing a mesh no longer adds a handle on the server each time. It refuses skinning arrays that are too short instead of reading past them.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can show their own settings in the developer menu
+The host-settings calls now reach the runtime through the 32-bit bridge, so a 32-bit plugin's options get live controls in the developer menu. Checking for changes costs no wait in a frame where nothing changed. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can keep instances on the runtime side
+The retained-instance calls now reach the runtime through the 32-bit bridge. A 32-bit plugin registers an instance once and sends one draw call per frame for all of them, instead of one message per object per frame. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can set the camera through the Remix API
+`SetupCamera` and `SetCameraMediumMaterial` now reach the runtime through the 32-bit bridge, where both were missing. A 32-bit plugin can send its own camera, with camera cuts and origin shifts, and say what the camera is inside, such as water. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Hide texture repetition on ground, rock and walls (hex tiling)
 Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
 - Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.

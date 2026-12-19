@@ -436,6 +436,21 @@ void MaterialInfoOpaqueSkyLitParticle::_deserialize(void*& pDeserialize) {
 void MaterialInfoOpaqueSkyLitParticle::_dtor() {
 }
 
+#define MaterialInfoOpaqueAlbedoTintVars sType, \
+                                         albedoTint
+uint32_t MaterialInfoOpaqueAlbedoTint::_calcSize() const {
+  return fold_helper::calcSize(MaterialInfoOpaqueAlbedoTintVars);
+}
+void MaterialInfoOpaqueAlbedoTint::_serialize(void*& pSerialize) const {
+  fold_helper::serialize(pSerialize, MaterialInfoOpaqueAlbedoTintVars);
+}
+void MaterialInfoOpaqueAlbedoTint::_deserialize(void*& pDeserialize) {
+  pNext = nullptr;
+  fold_helper::deserialize(pDeserialize, MaterialInfoOpaqueAlbedoTintVars);
+}
+void MaterialInfoOpaqueAlbedoTint::_dtor() {
+}
+
 //////////////
 // MeshInfo //
 //////////////
