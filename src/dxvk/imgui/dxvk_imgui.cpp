@@ -941,6 +941,7 @@ namespace dxvk {
         // NV-DXVK start: Fresnel defaults apply only to legacy materials.
         RemixGui::SliderFloat("Specular Level", &LegacyMaterialDefaults::specularLevelObject(), 0.0f, 1.f, "%.3f", sliderFlags);
         RemixGui::SliderFloat("Fresnel Grazing (f90)", &LegacyMaterialDefaults::fresnelGrazingObject(), 0.0f, 1.f, "%.3f", sliderFlags);
+        RemixGui::Checkbox("Apply to API and Replacement Materials", &LegacyMaterialDefaults::applyToApiMaterialsObject());
         // NV-DXVK end
 
         ImGui::Unindent();

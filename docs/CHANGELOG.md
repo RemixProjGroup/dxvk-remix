@@ -76,6 +76,11 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
 
+### Legacy specular level and Fresnel for API materials
+With `rtx.legacyMaterial.applyToApiMaterials`, materials a host creates through the Remix API (and replacement materials) use `rtx.legacyMaterial.specularLevel` and `rtx.legacyMaterial.fresnelGrazing` too, so a game that sends some draws through D3D9 and converts others to API materials gets one look for both. From New Vegas RTX. Off by default, so other games are unchanged.
+- Options: added `rtx.legacyMaterial.applyToApiMaterials` (default off). Preset-independent: a look setting, not a quality trade.
+- Commits: the commit that adds this entry.
+
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
 - Options: none. `rtx.atmosphere.groundLevelWorldUnits` at 0 now starts Auto from the ground under the camera instead of height 0.
