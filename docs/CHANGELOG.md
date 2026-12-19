@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-19
+
+### Fix: start-up hang when a Vulkan layer or driver asks for DXGI
+On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
+- Options: none.
+- Commits: the commit of branch `fix/20261219-dxgi-reentry`.
+
 ## 2026-12-17
 
 ### Fix: D3D11 DXGI startup re-entrancy deadlock, Remix API UI state, and retained/transient viewport picking
@@ -51,6 +58,10 @@ Performance mode's reduced direct light no longer turns off RTXDI's initial visi
 A presenter that recreates its own swap chain (a resize, a lost swap chain, or the DLSS frame generation presenter matching its image count to the frame multiplier) now passes the current swap chain as `oldSwapchain` instead of destroying it first. On a tester's RTX 5070 Ti, a window whose swap chain had been destroyed after showing frames stayed in use for the rest of the session: every later create failed with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` and the game showed no picture. The presenter switch from the 2026-12-10 fix already retired the old swap chain this way, and that create succeeded on the same machine.
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
+
+### Crash fix: the texture list of the Remix menu is locked
+The list of game textures that the Remix menu shows had no lock, so a texture added on one thread while another thread released one or the menu read the list could crash the runtime. It happened in New Vegas while a save loaded, when the plugin imported textures through the Remix API. Every read and change of the list now takes one lock.
+- Commits: the commit that adds this entry.
 
 ## 2026-12-13
 
@@ -76,6 +87,44 @@ A glass or water pixel picks at random between the surface it reflects and the s
 - Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
 - Commits: this commit.
 
+### Bridge: GetUIState answers, and the client reports its CPU copies
+`GetUIState` through the 32-bit bridge says whether a Remix menu is open instead of always saying none. The client exports `BridgeClient_GetMemoryStats`, the size and number of its CPU copies of surfaces and buffers, for hosts that watch the address space of a 32-bit game.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: GPU instancing, albedo tints, geometry refreshes and mesh asset keys
+The 32-bit bridge forwards `remixapi_InstanceInfoGpuInstancingEXT`, `remixapi_MaterialInfoOpaqueAlbedoTintEXT`, `remixapi_MeshInfoRefreshGeometryEXT` and the `remixapi_AssetKeyEXT` of a mesh. They were dropped before, so a 32-bit host could not instance on the GPU, tint a shared texture, morph a mesh in place or name its meshes for replacements.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.13: D3D9 textures sampled in place; batched meshes and VRAM stats through the bridge
+- `ImportD3D9TextureVNext` takes three more flags: sample the game's own image instead of a copy, read it as sRGB, and read alpha as 1. A host that will not rewrite a texture saves its second copy in VRAM.
+- The 32-bit bridge forwards `CreateMeshBatched` and `GetVramStats`.
+- The bridge client gives a mesh hash that is still live its existing handle, so refreshing a mesh no longer adds a handle on the server each time. It refuses skinning arrays that are too short instead of reading past them.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can show their own settings in the developer menu
+The host-settings calls now reach the runtime through the 32-bit bridge, so a 32-bit plugin's options get live controls in the developer menu. Checking for changes costs no wait in a frame where nothing changed. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can keep instances on the runtime side
+The retained-instance calls now reach the runtime through the 32-bit bridge. A 32-bit plugin registers an instance once and sends one draw call per frame for all of them, instead of one message per object per frame. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can set the camera through the Remix API
+`SetupCamera` and `SetCameraMediumMaterial` now reach the runtime through the 32-bit bridge, where both were missing. A 32-bit plugin can send its own camera, with camera cuts and origin shifts, and say what the camera is inside, such as water. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Hide texture repetition on ground, rock and walls (hex tiling)
 Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
 - Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
@@ -83,6 +132,27 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Fix: a failed texture read no longer shows uninitialized memory
+When a mip could not be read from disk, the texture manager still swapped in a new image with nothing copied into it. The texture now keeps the mips it has and asks again later, and the log names up to 64 such files instead of one. From New Vegas RTX 1.2.0.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: turning replacements off no longer leaves replacement instances on API draws
+When a mesh replacement went away, an external draw kept the replacement's prim slots. With a different number of submeshes, instances had no slot and were never collected, so the game slowed down over time. External draws now start over when the replacement is gone or the submesh count changed. From New Vegas RTX 1.2.0; the other direction was already handled.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### VRAM: game textures leave the texture cache when the game releases them, and an allocation trace
+The texture cache let go of a game texture only at a scene clear, and dev keeps the scene through camera cuts, so every render target or texture a ray traced D3D9 draw had sampled stayed in VRAM for the whole session (in New Vegas about 16 MiB per pause-menu opening at 2560x1600, and about 9 GB over an hour in one tester's log). When the game releases a D3D9 texture, its cache entry is now freed a few frames later, once no instance's material uses it, and resource slots that still hold its views let go of them. Host imports are left to `remixapi_DestroyTexture`. From New Vegas RTX.
+
+`rtx.debug.allocationTrace` logs `[AllocTrace]` lines: the creation, release and freeing of the game's render targets, depth stencils and textures of at least 8 MiB, changes of the back buffers and of the screen-sized render targets, and at intervals a summary of the live game images grouped by shape. For each image still alive after the game released it, the summary lists what in Remix references it (texture cache, draw-call cache, retained scene, context bindings, bindless tables, pending releases, host imports), and one `held by` line sums them per holder. A `[MeshMem]` line next to `[AccelMem]` lists the Remix API meshes and their buffers, the BLAS entries of the draw-call cache and the retained scene, and the allocator's used bytes per category.
+- Options: added `rtx.debug.allocationTrace` (default off) and `rtx.debug.allocationTraceSummarySeconds` (10), under Rendering, VRAM Budget, Allocation Trace. Preset-independent: diagnostics. The cache release has no option: it is a memory lifetime fix.
+- Commits: the commit that adds this entry.
+
+### Legacy specular level and Fresnel for API materials
+With `rtx.legacyMaterial.applyToApiMaterials`, materials a host creates through the Remix API (and replacement materials) use `rtx.legacyMaterial.specularLevel` and `rtx.legacyMaterial.fresnelGrazing` too, so a game that sends some draws through D3D9 and converts others to API materials gets one look for both. From New Vegas RTX. Off by default, so other games are unchanged.
+- Options: added `rtx.legacyMaterial.applyToApiMaterials` (default off). Preset-independent: a look setting, not a quality trade.
+- Commits: the commit that adds this entry.
 
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.

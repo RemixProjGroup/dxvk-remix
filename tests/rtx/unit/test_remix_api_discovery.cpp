@@ -93,7 +93,7 @@ namespace {
     if constexpr (function == 0) {
       return true;
     } else {
-      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) == 1;
+      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) >= 1;
     }
   }
 
@@ -205,8 +205,27 @@ namespace {
               bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, sType),
             "the bridge forwards the same light structs on UpdateLightDefinition as on CreateLight");
     }
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO) == 0,
-          "the bridge does not forward SetupCamera");
+    for (const bool vnextClient : { false, true }) {
+      check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT, vnextClient) == 1,
+            "the bridge forwards SetupCamera with its parameters and frame events");
+    }
+    for (const bool vnextClient : { false, true }) {
+      for (uint32_t s = 0; s <= 64; ++s) {
+        const auto sType = static_cast<remixapi_StructType>(s);
+        check(bridgeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, sType, vnextClient) ==
+                bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType, vnextClient),
+              "the bridge forwards the same structs on retained instances as on DrawInstance");
+      }
+    }
+    for (const bool vnextClient : { false, true }) {
+      check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT, vnextClient) == 1,
+            "the bridge forwards albedo tints, geometry refreshes, mesh asset keys and GPU instancing");
+    }
     // Clients before 1.5 keep the forwarding they had.
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, false) == 0,
           "the bridge does not forward CreateMeshFromBuffers for old clients");
@@ -236,8 +255,10 @@ namespace {
     check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1 &&
           bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT) == 1,
           "the bridge forwards bone palettes and material overrides on DrawInstance");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT) == 0,
-          "the bridge drops GPU instancing");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT) == 1,
+          "the bridge forwards GPU instancing on instance descriptions");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT) == 0,
+          "the bridge drops second texture coordinate sets");
     check(bridgeForwardsStruct(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) &&
           bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) == 0,
           "an unknown flat struct is forwarded, and reported as the runtime reports it");

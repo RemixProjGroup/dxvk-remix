@@ -84,8 +84,8 @@ namespace {
     Com<Buffer, false> m_buffer;
   };
 
-  // A D3D9 texture that remixapi_ImportD3D9TextureVNext imports. hasHostTexture stays false, so the import always takes
-  // a copy of the image and never marks the texture.
+  // A D3D9 texture that remixapi_ImportD3D9TextureVNext imports. hasHostTexture stays false, so the import never marks
+  // the texture. It copies the image unless the source is immutable.
   class D3D9TextureSource final : public RemixApiImportSource {
   public:
     void markShared() const override { }
@@ -398,6 +398,13 @@ namespace {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  // Whether Remix can sample the texture's own image for as long as the host does not write it. The GPU writes render
+  // targets and generated mips, and an image outside SHADER_READ_ONLY_OPTIMAL does not match the bindless table.
+  bool canSampleInPlace(const D3D9CommonTexture& texture) {
+    return !texture.IsRenderTarget() && !texture.IsDepthStencil() && !texture.IsDynamic() && !texture.IsAutomaticMip() &&
+           texture.GetImage()->info().layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  }
+
   remixapi_ErrorCode importD3D9Texture(
     void*                   d3d9Texture,
     uint64_t                hash,
@@ -405,7 +412,9 @@ namespace {
     uint32_t                flags,
     uint64_t*               out_hash,
     remixapi_TextureHandle* out_handle) {
-    if (!d3d9Texture || !out_handle || (flags & ~REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH) != 0 ||
+    constexpr uint32_t kKnownFlags = REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH | REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE |
+                                     REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB | REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA;
+    if (!d3d9Texture || !out_handle || (flags & ~kKnownFlags) != 0 ||
         encoding > REMIXAPI_TEXTURE_ENCODING_SMOOTHNESS_IN_GREEN) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -454,10 +463,20 @@ namespace {
         }
       }
       source.device = host->GetDXVKDevice();
-      source.view = common->GetSampleView(false);
+      const bool srgb = (flags & REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB) != 0;
+      if (srgb && !common->IsSrgbCompatible()) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      source.view = common->GetSampleView(srgb);
+      source.immutable = (flags & REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE) != 0 && canSampleInPlace(*common);
     }
     if (source.view == nullptr) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+    }
+    if ((flags & REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA) != 0) {
+      DxvkImageViewCreateInfo viewInfo = source.view->info();
+      viewInfo.swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
+      source.view = source.device->createImageView(source.view->image(), viewInfo);
     }
     const remixapi_ErrorCode status = remix_api::importTexture(&source, textureHash, encoding, false, out_handle);
     if (status == REMIXAPI_ERROR_CODE_SUCCESS && out_hash) {

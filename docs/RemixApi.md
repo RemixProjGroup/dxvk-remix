@@ -131,8 +131,8 @@ and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
   info struct, and 0 when it would skip it. The function's root struct reports
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
-  not forward, and for functions it does not forward at all (`SetupCamera`,
-  the retained calls, and before 1.5 every v-next function).
+  not forward, and for functions it does not forward at all (before 1.5 every
+  v-next function).
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -1329,6 +1329,9 @@ remixapi_ErrorCode ImportD3D9Buffer(void* d3d9Buffer, remixapi_BufferId id, uint
 remixapi_ErrorCode ImportD3D9TextureVNext(void* d3d9Texture, uint64_t hash, uint32_t encoding, uint32_t flags,
                                           uint64_t* out_hash, remixapi_TextureHandle* out_handle);
 #define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE     0x2u  // 1.13
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB         0x4u  // 1.13
+#define REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA 0x8u  // 1.13
 ```
 
 Phase 4 of the v-next API ([api-vnext-design.md](api-vnext-design.md),
@@ -1379,12 +1382,59 @@ hash in hexadecimal), and `DestroyTexture` frees it.
   copies the image on the GPU in the device's command stream order, so later
   writes by the host do not change the texture. The copy follows the mip cap
   and the memory-pressure rules of a D3D11 import.
+- `REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE` promises that the host will not write
+  the texture again. The runtime then samples the host's own image, so the
+  texture takes VRAM once. Render targets and `DYNAMIC` or `AUTOGENMIPMAP`
+  textures are still copied, and so is every import while
+  `rtx.hostImport.shareImmutableTextures` is off.
+- `REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB` reads the texels as sRGB, and
+  `REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA` reads alpha as 1.
 - A texture with no image data yet (no upload, so no hash) returns
   `GENERAL_FAILURE`. Only 2D textures are accepted.
 
 **Through the bridge** only the object's id crosses to the server, which
 resolves it to its own D3D9 object, so no bytes are copied. See "v-next
 through the bridge" below.
+
+---
+
+## Meshes through the bridge
+
+`CreateMeshBatched` is the same call as `CreateMesh` through the bridge, since
+neither waits for the server. A create of a hash that is still live returns the
+handle that the hash already has. Skinning arrays shorter than
+`bonesPerVertex * vertices_count` return `INVALID_ARGUMENTS`.
+
+The client forwards `remixapi_MeshInfoRefreshGeometryEXT` and
+`remixapi_AssetKeyEXT` on both calls, for callers of every version.
+
+---
+
+## Retained instances through the bridge
+
+The 32-bit bridge client exports the retained-instance calls by name, as the
+runtime does. A missing export means a bridge that predates them.
+
+- Every call returns without waiting for the server. The client names the
+  handles itself, and the server maps them to the runtime's.
+- The client returns argument errors. Errors that only the runtime finds are
+  logged by the server, and later calls with that handle are dropped.
+- The chained structs are the ones that `DrawInstance` forwards.
+
+---
+
+## Host settings through the bridge
+
+The 32-bit bridge client exports the host-settings calls by name, as the
+runtime does, and `remixapi_PollHostSettings`, which only it exports.
+`RegisterHostSetting`, `SetHostSettingValue` and `ClearHostSettings` return
+without waiting for the server. `GetHostSettingsGeneration` and
+`GetHostSettingValue` each wait for it.
+
+Call `PollHostSettings` once per frame instead, with the generation it last
+returned. An unchanged generation is answered from a copy that the server
+publishes at each Present, without a wait. A changed one costs one wait and
+brings every value along.
 
 ---
 
@@ -1434,8 +1484,8 @@ the runtime's. Buffer and instance ids cross unchanged.
 
 **Chained structs.** The client forwards `remixapi_AssetKeyEXT` on
 `CreateMeshFromBuffers`; on `DescribeInstances` the object picking, blend,
-bone transform, particle system, bone palette and material override
-extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
+bone transform, particle system, GPU instancing, bone palette and material
+override extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
 the four v-next functions, as its body bytes, even one it does not know. Since
 1.5, `DrawInstance` also forwards bone palettes and material overrides.
 `QueryStructSupport` reports these, and `TakeIgnoredStructs` the structs the
@@ -2099,6 +2149,9 @@ allocation from `VK_EXT_memory_budget`. Includes
 `forkTextureCacheCount`, the size of the fork-side
 `RtxTextureManager`'s sparse cache — useful for diagnosing whether
 texture cache growth is in plugin uploads or fork-side streaming.
+
+Through the bridge the call waits for the server, and the numbers are those of
+the server's process. Do not call it every frame.
 
 ### `RequestVramCompaction`
 
