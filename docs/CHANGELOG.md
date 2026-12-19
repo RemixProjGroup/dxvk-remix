@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: less light noise on opted-in thin-walled materials
+With `rtx.opaqueMaterial.energyConservingBsdf.mode` at "Opt-in materials only", RTXDI's target function treated a material with OpenPBR inputs but no coat, fuzz or metal tint as a legacy material, so for thin-walled leaves it chose lights for a diffuse reflection the final shading does not have. It now reads the material's OpenPBR flag as material creation does. Only the choice of light samples changes (less noise, the same average). The default mode "All opaque materials" renders the same as before.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (4de7e6d0d87).
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md)
+
 ### Fix: leaves no longer shadow their own indirect light from behind
 ReSTIR GI's final visibility test (`rtx.restirGI.useFinalVisibility`, on by default) started its ray on the viewer's side of a thin-opaque surface, so a light sample behind a leaf had to cross the leaf itself and came out shadowed, dropping the indirect light the leaf transmits. The ray now starts on the sample's side, as the direct light visibility rays already do. Changes the look of thin-opaque subsurface materials (leaves, grass, paper) in every game that has them while ReSTIR GI is on: back-lit foliage gets its transmitted indirect light. Other materials are unchanged.
 - Options: none.
