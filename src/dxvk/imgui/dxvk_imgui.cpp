@@ -5452,6 +5452,7 @@ namespace dxvk {
         RemixGui::Checkbox("Compact Stable BLAS", &RtxOptions::compactStableBlasObject());
         RemixGui::DragInt("Compact BLAS Unchanged for N Frames", &RtxOptions::compactStableBlasFramesObject(), 1.f, 1, 100000);
         RemixGui::DragInt("Rebuild BLAS After N Refits (0 = never)", &RtxOptions::maxBlasRefitsBeforeRebuildObject(), 1.f, 0, 100000);
+        RemixGui::Checkbox("Rebuild Particle BLASes Instead of Refitting", &RtxOptions::rebuildParticleBlasObject());
         RemixGui::Checkbox("Temporal Passes Trace the Previous Frame's TLAS", &AccelManager::usePreviousTlasObject());
         RemixGui::Checkbox("Refit TLAS While Instances Are Unchanged", &AccelManager::tlasRefitObject());
         RemixGui::DragInt("TLAS: Full Build After N Refits", &AccelManager::tlasRefitRebuildFramesObject(), 1.f, 1, 1000);
@@ -5491,6 +5492,7 @@ namespace dxvk {
       RemixGui::DragInt("Max Imported Texture Dimension (0 = host cap only)", &RtxOptions::HostImport::maxCopiedTextureDimensionObject(), 16.f, 0, 16384);
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
+      RemixGui::Checkbox("Refresh Meshes in Their Own Buffers", &RtxOptions::HostImport::refreshGeometryInPlaceObject());
       if (SpecularOcclusionOptions::enable()) {
         // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.
         bool forcedOn = true;

@@ -1710,6 +1710,12 @@ namespace dxvk {
                "moving, slowly loses trace performance, because a refit keeps the tree built for the first pose. With "
                "this set, the BLAS is rebuilt after this many consecutive refits. Costs one full build per this many "
                "frames per such BLAS. 0 = never.");
+    RTX_OPTION("rtx", bool, rebuildParticleBlas, false,
+               "Rebuilds the BLAS of particle geometry (instances with the particle category) on every frame its "
+               "vertices change, instead of refitting it. Particles keep respawning in new places, so a refit keeps a "
+               "tree made for positions the particles left long ago, and rays through a particle cloud then test many "
+               "large, overlapping boxes. The rebuild goes into a spare BLAS the geometry keeps for this, so it "
+               "allocates nothing per frame. The image is the same. Takes effect immediately.");
 
     RTX_OPTION("rtx", bool, preferFastTraceForStaticBlas, false,
                "Builds the per-geometry BLASes of geometry that is not being refit with the fast-trace build flag and "
@@ -1825,6 +1831,13 @@ namespace dxvk {
       RTX_OPTION("rtx.hostImport", bool, lockFreeIdleMeshFlush, true,
                  "Reduces CPU cost: remixapi_DrawInstance checks for queued batched mesh creates without taking the API "
                  "lock when none are queued. The result is the same.");
+      RTX_OPTION("rtx.hostImport", bool, refreshGeometryInPlace, false,
+                 "Reduces CPU work and memory churn for meshes refreshed every frame with "
+                 "remixapi_MeshInfoRefreshGeometryEXT (particles, CPU-deformed meshes): a refresh with the same vertex "
+                 "and index sizes as the mesh's last one writes into that mesh's own buffers instead of allocating new "
+                 "ones. Each buffer keeps a few copies in rotation, so the GPU never reads a copy that is being written. "
+                 "Skinned surfaces, refreshes while rtx.hostImport.deviceLocalStaticMeshes is on, and refreshes with "
+                 "other sizes take the usual path. The image is the same. Takes effect immediately.");
       RTX_OPTION("rtx.hostImport", bool, deviceLocalStaticMeshes, false,
                  "Uploads static (non-skinned, indexed) Remix API meshes to GPU memory when they are created, and uses "
                  "those buffers directly, instead of keeping a CPU-visible copy and a second GPU copy. Saves system "

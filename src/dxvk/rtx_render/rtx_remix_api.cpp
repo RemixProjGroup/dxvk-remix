@@ -43,6 +43,7 @@
 #include "rtx_texture_manager.h"
 #include "rtx_vram_budget.h"
 #include "rtx_geometry_utils.h"
+#include "rtx_mesh_refresh.h"
 
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
@@ -216,6 +217,23 @@ namespace {
   // queued), so a repeated create of a live handle, which the CS would drop, can be dropped
   // before the host thread pays for buffers and copies.
   std::unordered_set<remixapi_MeshHandle> s_liveMeshHandles;
+  // rtx.hostImport.refreshGeometryInPlace: the host-visible vertex and index buffers of the last refresh of each
+  // surface of a mesh (by source surface index), guarded by s_mutex. A refresh with the same sizes writes into a fresh
+  // physical slice of these buffers (DxvkBuffer::allocSlice, which hands out only slices no GPU work still reads) and
+  // the command stream makes that slice current (DxvkContext::invalidateBuffer) in order with the frame's other work,
+  // the way D3D9 discards a dynamic buffer. Freed by DestroyMesh and on device registration.
+  struct RefreshSlot {
+    dxvk::Rc<dxvk::DxvkBuffer> vertexBuffer;
+    dxvk::Rc<dxvk::DxvkBuffer> indexBuffer;
+    size_t vertexBytes = 0;
+    size_t indexBytes = 0;
+  };
+  std::unordered_map<remixapi_MeshHandle, std::vector<RefreshSlot>> s_refreshSlots;
+  // [MeshRefresh] counters for the periodic log line: refreshes written in place, refreshes that allocated (first one
+  // of a surface or a size change), and the bytes copied by both.
+  std::atomic<uint64_t> s_refreshInPlace { 0 };
+  std::atomic<uint64_t> s_refreshAllocated { 0 };
+  std::atomic<uint64_t> s_refreshBytes { 0 };
   // A buffer named by remixapi_CreateBufferFromData, remixapi_ImportD3D11Buffer, remixapi_ImportD3D9Buffer or
   // remixapi_CreateHostBuffer.
   struct ApiBuffer {
@@ -2014,6 +2032,29 @@ namespace {
     return local;
   }
 
+  // rtx.hostImport.refreshGeometryInPlace: a physical slice written on the calling thread, made current on the command
+  // stream.
+  struct SlotRename {
+    dxvk::Rc<dxvk::DxvkBuffer> buffer;
+    dxvk::DxvkBufferSliceHandle slice;
+  };
+
+  // Logs the [MeshRefresh] counters once per kRefreshLogInterval refreshes that went through the option.
+  void noteRefreshCounters() {
+    constexpr uint64_t kRefreshLogInterval = 4096;
+    const uint64_t inPlace = s_refreshInPlace.load(std::memory_order_relaxed);
+    const uint64_t allocated = s_refreshAllocated.load(std::memory_order_relaxed);
+    if (inPlace + allocated < kRefreshLogInterval) {
+      return;
+    }
+    const uint64_t bytes = s_refreshBytes.exchange(0, std::memory_order_relaxed);
+    s_refreshInPlace.fetch_sub(inPlace, std::memory_order_relaxed);
+    s_refreshAllocated.fetch_sub(allocated, std::memory_order_relaxed);
+    dxvk::Logger::info(dxvk::str::format("[MeshRefresh] last ", inPlace + allocated, " refreshed surfaces: ", inPlace,
+                                         " written in place, ", allocated, " allocated new buffers, ",
+                                         (bytes + 512 * 1024) / (1024 * 1024), " MiB copied"));
+  }
+
   void copyStagedMeshBuffers(dxvk::DxvkContext* ctx, const std::vector<StagedMeshBuffer>& staged) {
     for (const auto& s : staged) {
       ctx->copyBuffer(s.dst, 0, s.src, 0, s.src->info().size);
@@ -2060,8 +2101,11 @@ namespace {
 
     auto allocatedSurfaces = std::vector<dxvk::RasterGeometry> {};
     auto stagedBuffers = std::vector<StagedMeshBuffer> {};
+    auto slotRenames = std::vector<SlotRename> {};
     uint32_t usedBones = 0;
     bool blendIndexFixed = false;
+    const bool refreshInPlace = refreshGeometry && dxvk::RtxOptions::HostImport::refreshGeometryInPlace();
+    const bool deviceLocalStatic = dxvk::RtxOptions::HostImport::deviceLocalStaticMeshes();
 
     for (size_t i = 0; i < info->surfaces_count && info->surfaces_values != nullptr; i++) {
       const remixapi_MeshInfoSurfaceTriangles& src = info->surfaces_values[i];
@@ -2093,23 +2137,90 @@ namespace {
            "Remix API mesh buffer");
       };
 
-      dxvk::Rc<dxvk::DxvkBuffer> vertexBuffer = allocBuffer(remixDevice, vertexDataSize);
-      dxvk::Rc<dxvk::DxvkBuffer> indexBuffer = allocBuffer(remixDevice, indexDataSize);
-      dxvk::Rc<dxvk::DxvkBuffer> skinningBuffer = nullptr;
-
-      auto vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
-      memcpy(vertexSlice.mapPtr(0), src.vertices_values, vertexDataSize);
-
-      auto indexSlice = dxvk::DxvkBufferSlice {};
-      if (indexDataSize > 0) {
-        indexSlice = dxvk::DxvkBufferSlice { indexBuffer };
-        memcpy(indexSlice.mapPtr(0), src.indices_values, indexDataSize);
+      // rtx.hostImport.refreshGeometryInPlace: pick the surface's path (rtx_mesh_refresh.h).
+      dxvk::mesh_refresh::SurfacePath path = dxvk::mesh_refresh::SurfacePath::Usual;
+      dxvk::Rc<dxvk::DxvkBuffer> vertexBuffer;
+      dxvk::Rc<dxvk::DxvkBuffer> indexBuffer;
+      if (refreshInPlace) {
+        dxvk::mesh_refresh::SurfaceInput in;
+        in.refresh = true;
+        in.optionOn = true;
+        in.skinned = src.skinning_hasvalue;
+        in.deviceLocalStatic = deviceLocalStatic;
+        in.vertexBytes = vertexDataSize;
+        in.indexBytes = indexDataSize;
+        std::lock_guard lock { s_mutex };
+        auto found = s_refreshSlots.find(handle);
+        if (found != s_refreshSlots.end() && i < found->second.size() && found->second[i].vertexBuffer != nullptr) {
+          const RefreshSlot& slot = found->second[i];
+          in.haveSlot = true;
+          in.slotVertexBytes = slot.vertexBytes;
+          in.slotIndexBytes = slot.indexBytes;
+          path = dxvk::mesh_refresh::chooseSurfacePath(in);
+          if (path == dxvk::mesh_refresh::SurfacePath::InPlace) {
+            vertexBuffer = slot.vertexBuffer;
+            indexBuffer = slot.indexBuffer;
+          }
+        } else {
+          path = dxvk::mesh_refresh::chooseSurfacePath(in);
+        }
       }
-      fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count,
-                 indexDataSize > 0 ? static_cast<uint32_t*>(indexSlice.mapPtr(0)) : nullptr, src.indices_count);
-      const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count);
-      if (secondaryTexcoords != nullptr) {
-        writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count, secondaryTexcoords);
+
+      dxvk::Rc<dxvk::DxvkBuffer> skinningBuffer = nullptr;
+      auto vertexSlice = dxvk::DxvkBufferSlice {};
+      auto indexSlice = dxvk::DxvkBufferSlice {};
+      if (path == dxvk::mesh_refresh::SurfacePath::InPlace) {
+        // Write a fresh physical slice of the slot's buffers. The command stream makes it current before this
+        // refresh's geometry is registered (SlotRename), so earlier frames keep reading their own slices.
+        const dxvk::DxvkBufferSliceHandle vertexPhys = vertexBuffer->allocSlice();
+        memcpy(vertexPhys.mapPtr, src.vertices_values, vertexDataSize);
+        slotRenames.push_back({ vertexBuffer, vertexPhys });
+        uint32_t* indexDst = nullptr;
+        if (indexDataSize > 0) {
+          const dxvk::DxvkBufferSliceHandle indexPhys = indexBuffer->allocSlice();
+          memcpy(indexPhys.mapPtr, src.indices_values, indexDataSize);
+          slotRenames.push_back({ indexBuffer, indexPhys });
+          indexDst = static_cast<uint32_t*>(indexPhys.mapPtr);
+        }
+        fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexPhys.mapPtr), src.vertices_count, indexDst, src.indices_count);
+        if (const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count)) {
+          writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexPhys.mapPtr), src.vertices_count, secondaryTexcoords);
+        }
+        vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
+        if (indexDataSize > 0) {
+          indexSlice = dxvk::DxvkBufferSlice { indexBuffer };
+        }
+        s_refreshInPlace.fetch_add(1, std::memory_order_relaxed);
+        s_refreshBytes.fetch_add(vertexDataSize + indexDataSize, std::memory_order_relaxed);
+      } else {
+        vertexBuffer = allocBuffer(remixDevice, vertexDataSize);
+        indexBuffer = allocBuffer(remixDevice, indexDataSize);
+
+        vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
+        memcpy(vertexSlice.mapPtr(0), src.vertices_values, vertexDataSize);
+
+        if (indexDataSize > 0) {
+          indexSlice = dxvk::DxvkBufferSlice { indexBuffer };
+          memcpy(indexSlice.mapPtr(0), src.indices_values, indexDataSize);
+        }
+        fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count,
+                   indexDataSize > 0 ? static_cast<uint32_t*>(indexSlice.mapPtr(0)) : nullptr, src.indices_count);
+        if (const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count)) {
+          writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count, secondaryTexcoords);
+        }
+
+        if (path == dxvk::mesh_refresh::SurfacePath::Allocate) {
+          // These buffers stay host-visible (the usual path keeps such a surface host-visible too) and become the
+          // surface's slot for its next refresh.
+          std::lock_guard lock { s_mutex };
+          std::vector<RefreshSlot>& slots = s_refreshSlots[handle];
+          if (slots.size() < info->surfaces_count) {
+            slots.resize(info->surfaces_count);
+          }
+          slots[i] = RefreshSlot { vertexBuffer, indexBuffer, vertexDataSize, indexDataSize };
+          s_refreshAllocated.fetch_add(1, std::memory_order_relaxed);
+          s_refreshBytes.fetch_add(vertexDataSize + indexDataSize, std::memory_order_relaxed);
+        }
       }
 
       auto blendWeightsSlice = dxvk::DxvkBufferSlice {};
@@ -2217,9 +2328,16 @@ namespace {
       s_meshBones[handle] = usedBones;
     }
 
+    if (refreshInPlace) {
+      noteRefreshCounters();
+    }
+
     remixDevice->EmitCs([cHandle = handle, cSurfaces = std::move(allocatedSurfaces),
-                         cStaged = std::move(stagedBuffers),
+                         cStaged = std::move(stagedBuffers), cRenames = std::move(slotRenames),
                          cRefresh = refreshGeometry](dxvk::DxvkContext* ctx) mutable {
+      for (const SlotRename& rename : cRenames) {
+        ctx->invalidateBuffer(rename.buffer, rename.slice);
+      }
       copyStagedMeshBuffers(ctx, cStaged);
       dxvk::SceneManager& sceneManager = ctx->getCommonObjects()->getSceneManager();
       if (!sceneManager.getAssetReplacer()->registerExternalMesh(cHandle, std::move(cSurfaces), cRefresh)) {
@@ -2526,6 +2644,7 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     s_meshBones.erase(handle);
+    s_refreshSlots.erase(handle);
     s_updatableMeshes.erase(handle);
     s_updatableMeshSources.erase(handle);
     if (s_deformingMeshes.erase(handle) != 0) {
@@ -3122,6 +3241,7 @@ namespace {
     {
       std::lock_guard lock { s_mutex };
       s_buffers.clear();
+      s_refreshSlots.clear();
       // Updatable meshes hold device buffers, which must go before the device does.
       s_updatableMeshes.clear();
       s_updatableMeshSources.clear();
@@ -6226,6 +6346,7 @@ namespace dxvk {
         std::lock_guard lock { s_mutex };
         s_liveMeshHandles.clear();
         s_meshBones.clear();
+        s_refreshSlots.clear();
         s_liveMaterials.clear();
         fork_hooks::forgetApiTextures();
         s_buffers.clear();
@@ -6341,6 +6462,7 @@ namespace dxvk {
       s_liveMaterials.clear();
       dxvk::fork_hooks::forgetApiTextures();
       s_buffers.clear();
+      s_refreshSlots.clear();
       s_updatableMeshSources.clear();
       s_vnextInstances.clear();
       s_dxvkDevice = create();

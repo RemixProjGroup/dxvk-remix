@@ -812,6 +812,9 @@ struct BlasEntry {
   uint64_t retainedPinGeneration = 0;
 
   Rc<PooledBlas> dynamicBlas = nullptr;
+  // rtx.rebuildParticleBlas: the per-geometry BLAS the previous build left, which takes the next full build once no
+  // TLAS still in use can reference it. Particle geometry rebuilt every frame alternates between the two.
+  Rc<PooledBlas> spareDynamicBlas = nullptr;
 
   std::vector<VkAccelerationStructureGeometryKHR> buildGeometries;
   std::vector<VkAccelerationStructureBuildRangeInfoKHR> buildRanges;
