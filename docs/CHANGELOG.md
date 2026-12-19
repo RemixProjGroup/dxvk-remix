@@ -123,6 +123,13 @@ When a mesh replacement went away, an external draw kept the replacement's prim 
 - Options: none.
 - Commits: the commit that adds this entry.
 
+### VRAM: game textures leave the texture cache when the game releases them, and an allocation trace
+The texture cache let go of a game texture only at a scene clear, and dev keeps the scene through camera cuts, so every render target or texture a ray traced D3D9 draw had sampled stayed in VRAM for the whole session (in New Vegas about 16 MiB per pause-menu opening at 2560x1600, and about 9 GB over an hour in one tester's log). When the game releases a D3D9 texture, its cache entry is now freed a few frames later, once no instance's material uses it, and resource slots that still hold its views let go of them. Host imports are left to `remixapi_DestroyTexture`. From New Vegas RTX.
+
+`rtx.debug.allocationTrace` logs `[AllocTrace]` lines: the creation, release and freeing of the game's render targets, depth stencils and textures of at least 8 MiB, changes of the back buffers and of the screen-sized render targets, and at intervals a summary of the live game images grouped by shape. For each image still alive after the game released it, the summary lists what in Remix references it (texture cache, draw-call cache, retained scene, context bindings, bindless tables, pending releases, host imports), and one `held by` line sums them per holder. A `[MeshMem]` line next to `[AccelMem]` lists the Remix API meshes and their buffers, the BLAS entries of the draw-call cache and the retained scene, and the allocator's used bytes per category.
+- Options: added `rtx.debug.allocationTrace` (default off) and `rtx.debug.allocationTraceSummarySeconds` (10), under Rendering, VRAM Budget, Allocation Trace. Preset-independent: diagnostics. The cache release has no option: it is a memory lifetime fix.
+- Commits: the commit that adds this entry.
+
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
 - Options: none. `rtx.atmosphere.groundLevelWorldUnits` at 0 now starts Auto from the ground under the camera instead of height 0.
