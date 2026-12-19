@@ -104,9 +104,24 @@ nothing behind it.
 The fragment shader tests the particle's view depth against `m_primaryLinearViewZ` at render resolution, at the
 four render pixels around the output pixel, each faded in over the soft distance, and weights them bilinearly
 (`raster_particles_visibility.slangh`). The particles draw at output resolution, so the weights make the edges of
-the scene in front of them smooth instead of render-resolution steps. Particles are hidden at view model pixels
-(`rtx.rasterParticles.hideAtViewModel`), whose depth is not the world camera's. Emitters and host batches share
-this test.
+the scene in front of them smooth instead of render-resolution steps. Emitters and host batches share this test.
+
+- **Jitter.** The render targets are traced with the camera jitter, and the upscaled image the particles are drawn
+  on is not. The four taps are found where the traced image saw the fragment's scene point: the output position
+  scaled to render resolution, plus the jitter in render pixels (`rasterParticleRenderCoordinate`,
+  `raster_particles_edge.h`). Without it the taps are off by up to half a render pixel, a different way every frame.
+- **Silhouettes.** Across an edge of the scene the four taps disagree, and a full bilinear ramp is wider than the
+  upscaled image's edge, which leaves a thin band beside a silhouette where a particle is partly missing. The
+  interpolated visibility is made twice as steep between the lowest and highest tap (`rasterParticleSharpenEdge`).
+  Where the taps agree, inside a surface's soft fade, it is unchanged.
+- **View model.** Particles are hidden at view model pixels (`rtx.rasterParticles.hideAtViewModel`): the game
+  draws its first-person weapon and hands over its particles, and their depth is not the world camera's. A pixel is
+  a view model pixel when the shared flags' view model bit is set, or the primary surface flags' one
+  (`m_primarySurfaceFlags`, which motion blur and depth of field read too). The shared flags hold the bit of the
+  surface the integrator lights, which at a reflection or transmission pixel (a scope's lens, a polished part of a
+  weapon) is the surface seen through it, not the view model. The PSR ray carries the first hit's view model bit
+  (`packPSRData`), and the PSR passes keep it in the primary surface flags of the surface they resolve
+  (`firstHitViewModel`).
 
 ### Glass, mirrors and portals
 
@@ -130,7 +145,8 @@ A host that simulates its own particles can draw them in this pass instead of su
 with `remixapi_DrawParticleBatch` (`docs/RemixApi.md`, "Host particle batches"). Scene geometry costs every ray
 that passes through it: the particles enter the unordered TLAS, each camera ray runs any-hit with a material and a
 lighting evaluation per particle it crosses, and their BLASes are rebuilt every frame. A host batch costs one
-small compute pass and one draw. In exchange its particles are not seen in reflections, refractions or indirect
+small compute pass and one draw, whose fragment shader reads the radiance cache and the haze at every pixel. In
+exchange its particles are not seen in reflections, refractions or indirect
 light, cast nothing, and light nothing. So the API suits smoke, dust, steam and other non-emissive effects, and
 emissive effects that must light the scene stay geometry.
 
@@ -146,15 +162,22 @@ emissive effects that must light the scene stay geometry.
   batches are drawn farthest first by their mean quad depth. Quads of two batches that overlap in depth do not
   interleave, as in a game that draws each particle system on its own. The blend is premultiplied over, as for
   emitters, so one pipeline serves both blend modes.
-- **Light.** A compute pass lights each corner as the path tracer lights a particle it resolves with the opacity
-  lighting approximation (`resolve.slangh`): the volumetric radiance cache through `evalVolumetricConsumerNEE`,
-  facing the camera, plus, for a batch's sky light share, the sky provider's sky light (the lifted view direction
-  and the zenith, averaged) times `rtx.particles.skyAmbientScale`. A dark room or a night scene therefore leaves
-  the particles as dark as the traced ones. The emission is added, and the air in front of the corner (Media)
-  multiplies the light and adds its in-scatter for alpha-blended batches. The light is interpolated across the
-  quad and multiplied by the texture times the vertex colour. That product is linearized with `gammaToLinear`
-  unless the texture has an sRGB format (with `rtx.linearizeSrgbTextures`), which is the order the opaque
-  material uses for a traced particle's albedo.
+- **Light.** A particle is lit as the path tracer lights one it resolves with the opacity lighting approximation
+  (`resolve.slangh`): the volumetric radiance cache through `evalVolumetricConsumerNEE`, facing the camera, plus,
+  for a batch's sky light share, the sky provider's sky light (the lifted view direction and the zenith, averaged)
+  times `rtx.particles.skyAmbientScale`. A dark room or a night scene therefore leaves the particles as dark as the
+  traced ones. The emission is added, and the air in front of the particle (Media) multiplies the light and adds
+  its in-scatter for alpha-blended batches. The fragment shader reads the radiance cache at every pixel, at the
+  interpolated world position (`raster_particles_host_air.slangh`): smoke and fog cards are often hundreds of units
+  wide, and their corners miss the narrow light cones and shadows inside them, such as a weapon light and the
+  weapon's shadow in the smoke in front of the camera. The cache read is two trilinear 3D taps and no rays. The
+  sky light is scaled per pixel by the sky visibility the haze froxels traced at that position (froxel aux R, one
+  3D tap, while `hazeSkyShadow` is set; otherwise 0 in a sealed interior and 1 elsewhere), so smoke under a bridge,
+  an overhang or in a doorway does not take the open sky's light. A compute pass lights each corner with the rest
+  (the sky light before its visibility, the emission, and the parts of the air that Media leaves to the corners),
+  and that light is interpolated across the quad. The light is multiplied by the texture
+  times the vertex colour. That product is linearized with `gammaToLinear` unless the texture has an sRGB format
+  (with `rtx.linearizeSrgbTextures`), which is the order the opaque material uses for a traced particle's albedo.
 - **Drawing.** One draw per batch, six vertices per quad from a buffer written for the frame, at output
   resolution with the unjittered camera, tested as in Occlusion and Glass, mirrors and portals with the batch's
   soft distance. The debug view (`rtx.rasterParticles.debugView`) shows their overdraw too.
@@ -205,14 +228,41 @@ hidden (where the surface's distance is known) and the reflected or refracted ra
 
 ## Media
 
-A particle gets the air and fog the composite gives a blended surface at the same distance: each frame, the
-simulate and spawn passes evaluate the sky provider's aerial perspective along the ray to the particle's centre
-(`numosAerialPerspectiveAlongRay`: the far field and the height fog, from the composite's own inputs through
-`RtxNumos::bindCompositeResources`). The particle's light is multiplied by the transmittance and the in-scatter is
-added, so the drawn particle replaces, by its alpha, the in-scatter it covers. Additive particles take only the
-transmittance. Particles only read the media. Not included: the sky provider's near-field froxels (the glow of
-local lights in the air) and the volumetric (froxel) fog of `rtx.volumetrics`; a particle inside them is drawn
-over the in-scatter already in the frame.
+A particle gets the air and haze the composite gives a surface at the same distance (`rasterParticleAir`,
+`raster_particles_light.slangh`). Each frame the simulate and spawn passes evaluate it at each emitter particle's
+centre. The point is projected into the render-resolution pixel it is seen in (clamped to the screen), and the
+composite's own functions run for that pixel's ray at the point's distance, from the composite's inputs
+(`RtxNumos::bindCompositeResources`):
+
+- under `rtx.atmosphere.hazeMode` v3 or reference, NUMOS's haze composite (`numosApplyHaze`): the near-field haze
+  froxels, the glow of local lights in the air, and the fog and far field beyond the froxel range;
+- under the legacy aerial perspective, `numosEvaluateAir` and `numosApplyAir`: the near-field froxels, the local
+  light glow, the height fog and the far field.
+
+The particle's light is multiplied by the transmittance and the in-scatter is added, so the drawn particle replaces,
+by its alpha, the in-scatter it covers, and a distant plume fades into the haze as the buildings around it do.
+Additive particles take only the transmittance. A point behind the camera, or a frame without the near field,
+falls back to the far field and fog along the ray (`numosAerialPerspectiveAlongRay`). Nothing is applied while the
+camera is inside a medium, or while the host overrides the sky, as in the composite. Particles only read the media.
+
+Host particles take the haze v3 near field at every pixel, in the fragment shader (`rasterHostNearAir`,
+`raster_particles_host_air.slangh`), at the interpolated world position: one trilinear tap of the integrated near
+field at the particle's slice (in-scatter, and the residual optical depth added to the mean medium's) gives its
+in-scatter and transmittance. A large fog card near the camera would otherwise take the haze of its corners, and a
+corner behind the camera or off screen reads the far field alone or the wrong pixel's froxels, so the card cut
+through the haze. The composite's partial-slice extrapolation (two more slices) is left out, and so is everything
+past the froxel range: smoke is drawn with heavy overdraw, and the whole composite in the fragment shader cost
+frames. The host light pass evaluates the rest at each corner (`rasterHostFarAir`): the fog beyond the range and the
+far field, with their far-sun visibility, which the fragment shader lays behind the near field
+(near in-scatter + near transmittance x far in-scatter), and the lamp glow in the air (`hazeGlow`, a loop over a
+screen tile's lamps with several taps each), which it adds to the near field's in-scatter. A corner behind the
+camera takes no glow and no far air. Under the legacy aerial perspective, or without the near field, the host light
+pass evaluates all of the air at each corner as for emitters.
+
+Not included: the volumetric (froxel) fog of `rtx.volumetrics`. The composite marches the froxel grid along each
+ray for it (a quarter of the depth slices, with a density lookup and three 3D taps per step), too costly per
+particle pixel. A particle inside that fog is drawn over the in-scatter already in the frame, and a traced particle,
+which the composite marches to, is fogged more than a raster one.
 
 ## Precipitation
 
@@ -234,7 +284,7 @@ rather than vanishing.
 
 These parts of the design (`deploy/particle-plan/PLAN.md` in the FO4 workspace) are not built:
 
-- The near-field air and the volumetric (froxel) fog in front of a particle (see Media).
+- The volumetric (froxel) fog of `rtx.volumetrics` in front of a particle (see Media).
 - The tint of glass (see Glass, mirrors and portals).
 - Light beyond the froxel range (a sun and sky light volume). Emitters far from the camera are unlit.
 - Motion vectors and depth for dense particles (frame generation, depth of field and motion blur see only the

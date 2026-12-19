@@ -86,13 +86,15 @@ struct RasterParticleArgs {
   vec4 ambient;
   // output width, height, render width, height
   uvec4 resolution;
-  // debug view, hide at view model pixels, unused, unused
+  // debug view, hide at view model pixels, 1 while the host overrides the sky (no air composite), unused
   uvec4 flags;
   // x: 1 when the sky provider's air and fog apply (documentation/RasterParticles.md, Media), y: 1 / its radiance
   // scale (its radiance to this frame's pre-exposed radiance), z: 1 while the camera is inside a medium, w: world
   // units per unit of the PSR surface distance in AtmosphereForeground.w (units per km with the sky provider, 1
   // without it, 0 when it is not known), for the reflection and transmission surfaces.
   vec4 media;
+  // xy: the camera jitter in render pixels (rasterParticleRenderCoordinate), zw: unused.
+  vec4 jitter;
   RasterParticleEmitterGpu emitters[RASTER_PARTICLES_MAX_EMITTERS];
 };
 
@@ -145,7 +147,7 @@ struct RasterHostParticleArgs {
   uvec4 resolution;
   // vertices, debug view, hide at view model pixels, unused
   uvec4 counts;
-  // x: this frame's pre-exposure, yzw: unused.
+  // x: this frame's pre-exposure, yz: the camera jitter in render pixels (rasterParticleRenderCoordinate), w: unused.
   vec4 exposure;
 };
 
@@ -158,8 +160,10 @@ struct RasterHostParticleDrawArgs {
   uint unused;
 };
 
-// The light of a host quad corner, half-packed: x: lit radiance rg, y: lit radiance b and in-scatter r,
-// z: in-scatter gb, w: unused. The lit radiance carries the transmittance to the camera.
+// The light of a host quad corner, two uvec4 of halves. The first: x: sky light rg, y: sky light b and in-scatter r,
+// z: in-scatter gb, w: the transmittance to the camera (packHostTransmittance). The second: x: emission rg,
+// y: emission b and haze v3 lamp glow r, z: glow gb, w: unused. The sky light, the emission and the in-scatter carry
+// the air the corner lays. The froxel radiance, the sky's visibility and the haze v3 near field are read per pixel.
 
 #define RASTER_PARTICLES_BINDING_ARGS 40
 #define RASTER_PARTICLES_BINDING_SOURCE 41
@@ -177,6 +181,7 @@ struct RasterHostParticleDrawArgs {
 #define RASTER_PARTICLES_BINDING_HOST_BATCHES 53
 #define RASTER_PARTICLES_BINDING_HOST_LIGHT 54
 #define RASTER_PARTICLES_BINDING_HOST_TEXTURE 55
+#define RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS 56
 
 #define RASTER_PARTICLES_MIN_BINDING RASTER_PARTICLES_BINDING_ARGS
 

@@ -6,6 +6,7 @@
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/pass/particles/raster_particles_common.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
+#include "numos/lib/aerial_perspective_light.h"
 
 layout(binding = RASTER_PARTICLES_BINDING_ARGS)
 ConstantBuffer<RasterParticleArgs> particleArgs;
@@ -23,6 +24,9 @@ Texture2D<float> PrimaryLinearViewZ;
 
 layout(binding = RASTER_PARTICLES_BINDING_SHARED_FLAGS)
 Texture2D<uint> SharedFlags;
+
+layout(binding = RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS)
+Texture2D<uint> PrimarySurfaceFlags;
 
 // w: the distance to a reflection or transmission (PSR) surface in km, written by the geometry resolver while the sky
 // provider runs.
@@ -43,15 +47,20 @@ RWStructuredBuffer<RasterParticle> TargetParticles;
 layout(binding = RASTER_PARTICLES_BINDING_TARGET_COUNTS)
 RWStructuredBuffer<uint> TargetCounts;
 
+// The frame before the particles are drawn, at output resolution.
+layout(binding = RASTER_PARTICLES_BINDING_BACKGROUND)
+Sampler2D<float4> Background;
+
+#endif
+
+#if !defined(RASTER_PARTICLES_DRAW) || defined(RASTER_PARTICLES_HOST_PIXEL_LIGHT)
+
+// The froxel radiance cache and the air, which the host fragment shader also reads at every pixel.
 layout(binding = RASTER_PARTICLES_BINDING_RADIANCE_Y)
 Sampler3D<float4> FilteredAccumulatedRadianceY;
 
 layout(binding = RASTER_PARTICLES_BINDING_RADIANCE_CO_CG)
 Sampler3D<float2> FilteredAccumulatedRadianceCoCg;
-
-// The frame before the particles are drawn, at output resolution.
-layout(binding = RASTER_PARTICLES_BINDING_BACKGROUND)
-Sampler2D<float4> Background;
 
 // The sky provider's far aerial perspective, at the composite's binding numbers (RtxNumos::bindCompositeResources).
 // Its arguments and lookup tables are common bindings (skyArgs).
@@ -63,6 +72,35 @@ Texture3D<float4> SkyApFarTransmittance;
 
 layout(binding = COMPOSITE_SKY_AP_SAMPLER)
 SamplerState SkyApSampler;
+
+// The rest of the composite's air inputs, so a particle takes the same air and haze in front of it as a surface at its
+// distance (rasterParticleAir): the near field, its tile depth and aux volume, the haze v3 inputs and the lamp lists.
+layout(binding = COMPOSITE_SKY_AP_NEAR_SCATTER_INPUT)
+Texture3D<float4> SkyApNearScatter;
+
+layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
+Texture3D<float4> SkyApFroxelAux;
+
+layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
+Texture2D<float> SkyApTileDepth;
+
+layout(binding = COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
+Texture2D<float4> SkyHazeReference;
+
+layout(binding = COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT)
+Texture2DArray<float4> SkyHazeShapingAtlas;
+
+layout(binding = COMPOSITE_SKY_HAZE_SHAPING_SAMPLER)
+SamplerState SkyHazeShapingSampler;
+
+layout(binding = COMPOSITE_SKY_HAZE_FAR_SUN_INPUT)
+Texture3D<float4> SkyHazeFarSun;
+
+layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
+StructuredBuffer<AerialPerspectiveLight> SkyApLights;
+
+layout(binding = COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT)
+StructuredBuffer<uint> SkyApLightClusters;
 
 #endif
 
@@ -96,6 +134,20 @@ RWStructuredBuffer<uvec4> HostLight;
 #endif
 
 #endif
+
+// Packs an RGB transmittance (0..1) into 11, 11 and 10 bit floats: the top bits of each half, so the relative error is
+// below 2% and 4% at any magnitude. Negative values and NaN become 0.
+uint packHostTransmittance(vec3 t)
+{
+  t = vec3(isnan(t.x) ? 0.0f : t.x, isnan(t.y) ? 0.0f : t.y, isnan(t.z) ? 0.0f : t.z);
+  t = clamp(t, vec3(0.0f), vec3(1.0f));
+  return (f32tof16(t.x) >> 4) | ((f32tof16(t.y) >> 4) << 11) | ((f32tof16(t.z) >> 5) << 22);
+}
+
+vec3 unpackHostTransmittance(uint packed)
+{
+  return vec3(f16tof32((packed & 0x7ffu) << 4), f16tof32(((packed >> 11) & 0x7ffu) << 4), f16tof32((packed >> 22) << 5));
+}
 
 uint rasterParticleHash(uint x)
 {

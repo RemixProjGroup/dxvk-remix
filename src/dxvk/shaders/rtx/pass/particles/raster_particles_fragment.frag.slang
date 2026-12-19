@@ -21,7 +21,7 @@ float4 main(RasterParticleVertex input) : SV_Target
   }
 
   alpha *= rasterParticleSceneVisibility(input.position.xy, input.viewDepth, input.viewDistance, input.softScale,
-                                         particleArgs.resolution, particleArgs.media.w, particleArgs.flags.y != 0, false);
+                                         particleArgs.resolution, particleArgs.jitter.xy, particleArgs.media.w, particleArgs.flags.y != 0, false);
   if (alpha <= 1.0f / 1024.0f)
   {
     discard;

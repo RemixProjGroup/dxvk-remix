@@ -15,7 +15,8 @@ RasterHostParticleVertexOutput main(uint vertexIndex : SV_VertexID)
   const uint index = hostDraw.firstVertex + (vertexIndex / 6) * 4 + corners[vertexIndex % 6];
 
   const RasterHostParticleVertex v = HostVertices[index];
-  const uvec4 light = HostLight[index];
+  const uvec4 light = HostLight[index * 2];
+  const uvec4 glow = HostLight[index * 2 + 1];
   const vec3 world = v.position.xyz;
 
   RasterHostParticleVertexOutput output;
@@ -23,8 +24,12 @@ RasterHostParticleVertexOutput main(uint vertexIndex : SV_VertexID)
   output.color = vec4(float((v.color >> 16) & 0xff), float((v.color >> 8) & 0xff), float(v.color & 0xff),
                       float(v.color >> 24)) * (1.0f / 255.0f);
   output.texcoord = v.texcoord;
-  output.light = vec3(f16tof32(light.x & 0xffff), f16tof32(light.x >> 16), f16tof32(light.y & 0xffff));
+  output.sky = vec3(f16tof32(light.x & 0xffff), f16tof32(light.x >> 16), f16tof32(light.y & 0xffff));
+  output.emission = vec3(f16tof32(glow.x & 0xffff), f16tof32(glow.x >> 16), f16tof32(glow.y & 0xffff));
   output.inScatter = vec3(f16tof32(light.y >> 16), f16tof32(light.z & 0xffff), f16tof32(light.z >> 16));
+  output.world = world;
+  output.transmittance = unpackHostTransmittance(light.w);
+  output.glow = vec3(f16tof32(glow.y >> 16), f16tof32(glow.z & 0xffff), f16tof32(glow.z >> 16));
   output.distances = vec2(abs(mul(cb.camera.worldToView, vec4(world, 1.0f)).z), length(world - hostArgs.cameraPosition.xyz));
   return output;
 }

@@ -32,6 +32,19 @@
 #include <rtx_shaders/raster_particles_host_vertex.h>
 #include <rtx_shaders/raster_particles_host_fragment.h>
 
+// The composite's air inputs besides the far field, for rasterParticleAir (raster_particles_light.slangh) and the host
+// particles' per-pixel air (raster_particles_host_air.slangh).
+#define RASTER_PARTICLES_AIR_BINDINGS \
+  TEXTURE3D(COMPOSITE_SKY_AP_NEAR_SCATTER_INPUT) \
+  TEXTURE3D(COMPOSITE_SKY_AP_FROXEL_AUX_INPUT) \
+  TEXTURE2D(COMPOSITE_SKY_AP_TILE_DEPTH_INPUT) \
+  TEXTURE2D(COMPOSITE_SKY_HAZE_REFERENCE_INPUT) \
+  TEXTURE2DARRAY(COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT) \
+  SAMPLER(COMPOSITE_SKY_HAZE_SHAPING_SAMPLER) \
+  TEXTURE3D(COMPOSITE_SKY_HAZE_FAR_SUN_INPUT) \
+  STRUCTURED_BUFFER(COMPOSITE_SKY_AP_LIGHTS_INPUT) \
+  STRUCTURED_BUFFER(COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT)
+
 namespace dxvk {
 
   namespace {
@@ -55,6 +68,7 @@ namespace dxvk {
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
         SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
+        RASTER_PARTICLES_AIR_BINDINGS
       END_PARAMETER()
     };
 
@@ -77,6 +91,7 @@ namespace dxvk {
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
         SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
+        RASTER_PARTICLES_AIR_BINDINGS
       END_PARAMETER()
     };
 
@@ -101,6 +116,7 @@ namespace dxvk {
         CONSTANT_BUFFER(RASTER_PARTICLES_BINDING_ARGS)
         TEXTURE2D(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z)
         TEXTURE2D(RASTER_PARTICLES_BINDING_SHARED_FLAGS)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS)
         TEXTURE2D(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND)
       END_PARAMETER()
 
@@ -122,6 +138,7 @@ namespace dxvk {
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
         TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
         SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
+        RASTER_PARTICLES_AIR_BINDINGS
       END_PARAMETER()
     };
 
@@ -137,7 +154,7 @@ namespace dxvk {
         STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_LIGHT)
       END_PARAMETER()
 
-      INTERFACE_OUTPUT_SLOTS(5);
+      INTERFACE_OUTPUT_SLOTS(9);
     };
 
     class RasterParticlesHostFragmentShader : public ManagedShader {
@@ -151,10 +168,17 @@ namespace dxvk {
         SAMPLER2D(RASTER_PARTICLES_BINDING_HOST_TEXTURE)
         TEXTURE2D(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z)
         TEXTURE2D(RASTER_PARTICLES_BINDING_SHARED_FLAGS)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS)
         TEXTURE2D(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND)
+        SAMPLER3D(RASTER_PARTICLES_BINDING_RADIANCE_Y)
+        SAMPLER3D(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG)
+        TEXTURE3D(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
+        TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
+        SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
+        RASTER_PARTICLES_AIR_BINDINGS
       END_PARAMETER()
 
-      INTERFACE_INPUT_SLOTS(5);
+      INTERFACE_INPUT_SLOTS(9);
       INTERFACE_OUTPUT_SLOTS(1);
     };
 
@@ -613,10 +637,11 @@ namespace dxvk {
     m_hostArgs = hostVisibleBuffer(ctx, m_hostArgs, sizeof(RasterHostParticleArgs), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                    "Raster Host Particle Args");
     {
-      const VkDeviceSize lightBytes = VkDeviceSize(vertexCount) * sizeof(uvec4);
+      // Two uvec4 per corner (raster_particles_host_light.comp.slang).
+      const VkDeviceSize lightBytes = VkDeviceSize(vertexCount) * 2 * sizeof(uvec4);
       if (m_hostLight == nullptr || m_hostLight->info().size < lightBytes) {
         DxvkBufferCreateInfo info;
-        info.size = m_hostVertices->info().size / sizeof(RasterHostParticleVertex) * sizeof(uvec4);
+        info.size = m_hostVertices->info().size / sizeof(RasterHostParticleVertex) * 2 * sizeof(uvec4);
         info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
         info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
         info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
@@ -687,16 +712,19 @@ namespace dxvk {
 
     RasterHostParticleArgs args {};
     args.cameraPosition = toVec4(cameraPosition, froxelLight ? 1.0f : 0.0f);
-    args.media = vec4(skyActive && !cameraInMedium ? 1.0f : 0.0f, skyRadianceScale > 0.0f ? 1.0f / skyRadianceScale : 0.0f,
+    args.media = vec4(skyActive && !skyHostOverride && !cameraInMedium ? 1.0f : 0.0f, skyRadianceScale > 0.0f ? 1.0f / skyRadianceScale : 0.0f,
                       skyActive ? 1.0f : 0.0f, psrDistanceScale(rtOutput, skyActive != 0, skyUnitsPerKm));
     args.resolution = uvec4 { outputExtent.width, outputExtent.height, renderExtent.width, renderExtent.height };
     args.counts = uvec4 { vertexCount, uint32_t(debugView()), hideAtViewModel() ? 1u : 0u, 0 };
-    args.exposure = vec4(preExposure, 0.0f, 0.0f, 0.0f);
+    float jitter[2] = { 0.0f, 0.0f };
+    camera.getJittering(jitter);
+    args.exposure = vec4(preExposure, jitter[0], jitter[1], 0.0f);
     const DxvkBufferSliceHandle argsSlice = m_hostArgs->allocSlice();
     std::memcpy(argsSlice.mapPtr, &args, sizeof(args));
     ctx.invalidateBuffer(m_hostArgs, argsSlice);
 
-    // The light of every corner.
+    // The light of every corner. The froxel radiance and the air bound here stay bound for the draws, whose fragment
+    // shader reads them at every pixel.
     Rc<DxvkSampler> linearSampler = ctx.getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_ARGS, DxvkBufferSlice(m_hostArgs));
     ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_VERTICES, DxvkBufferSlice(m_hostVertices));
@@ -722,6 +750,7 @@ namespace dxvk {
 
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z, rtOutput.m_primaryLinearViewZ.view, nullptr);
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_SHARED_FLAGS, rtOutput.m_sharedFlags.view, nullptr);
+      ctx.bindResourceView(RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS, rtOutput.m_primarySurfaceFlags.view, nullptr);
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND, rtOutput.m_atmosphereForeground.view, nullptr);
       setupRasterState(ctx, rtOutput.m_finalOutput.resource(Resources::AccessType::ReadWrite));
       ctx.bindShader(VK_SHADER_STAGE_VERTEX_BIT, RasterParticlesHostVertexShader::getShader());
@@ -981,7 +1010,6 @@ namespace dxvk {
     args.worldUp = toVec4(sceneUp, unitsPerMeter);
     args.ambient = vec4(ambient() * preExposure, ambient() * preExposure, ambient() * preExposure, anisotropy());
     args.resolution = uvec4 { outputExtent.width, outputExtent.height, renderExtent.width, renderExtent.height };
-    args.flags = uvec4 { uint32_t(debugView()), hideAtViewModel() ? 1u : 0u, 0, 0 };
 
     // The sky provider's air and fog in front of each particle, from the composite's inputs. NUMOS works in its own
     // radiance scale (x R) on the pre-exposed image (x P): skyRadianceScale = R / P.
@@ -993,6 +1021,10 @@ namespace dxvk {
     ctx.getCommonObjects()->metaNumos().bindCompositeResources(ctx, skyActive, skyUnitsPerKm, skyRadianceScale,
                                                                skyHostOverride, skyCloudsValid);
     const bool cameraInMedium = rtOutput.m_raytraceArgs.startInMediumMaterialIndex != SURFACE_INDEX_INVALID;
+    args.flags = uvec4 { uint32_t(debugView()), hideAtViewModel() ? 1u : 0u, skyHostOverride, 0 };
+    float jitter[2] = { 0.0f, 0.0f };
+    camera.getJittering(jitter);
+    args.jitter = vec4(jitter[0], jitter[1], 0.0f, 0.0f);
     args.media = vec4(skyActive && !cameraInMedium ? 1.0f : 0.0f, skyRadianceScale > 0.0f ? 1.0f / skyRadianceScale : 0.0f,
                       cameraInMedium ? 1.0f : 0.0f, psrDistanceScale(rtOutput, skyActive != 0, skyUnitsPerKm));
     ++m_frame;
@@ -1041,6 +1073,7 @@ namespace dxvk {
 
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z, rtOutput.m_primaryLinearViewZ.view, nullptr);
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_SHARED_FLAGS, rtOutput.m_sharedFlags.view, nullptr);
+      ctx.bindResourceView(RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS, rtOutput.m_primarySurfaceFlags.view, nullptr);
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND, rtOutput.m_atmosphereForeground.view, nullptr);
       setupRasterState(ctx, rtOutput.m_finalOutput.resource(Resources::AccessType::ReadWrite));
       ctx.bindShader(VK_SHADER_STAGE_VERTEX_BIT, RasterParticlesVertexShader::getShader());

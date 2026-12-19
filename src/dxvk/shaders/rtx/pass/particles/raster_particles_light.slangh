@@ -11,10 +11,65 @@
 #include "rtx/utility/packing.slangh"
 #include "rtx/concept/camera/camera.slangh"
 
+#ifndef VOLUME_LIGHTING_NO_JITTER
 #define VOLUME_LIGHTING_NO_JITTER
+#endif
 #include "rtx/algorithm/volume_lighting_consumer.slangh"
 
 #include "numos/host/numos_host.slangh"
+
+// Returns the sky provider's in-scatter (NUMOS radiance scale) between the camera and a particle, with its RGB
+// transmittance: the same air and haze the composite lays over a surface at the particle's distance
+// (documentation/RasterParticles.md, Media). It reads the composite's inputs at the render-resolution pixel the
+// particle is seen in, clamped to the screen.
+// Behind the camera, and without the near field, it falls back to the far field and fog along the ray.
+// Returns no air while the host overrides the sky, as the composite then lays none.
+// allowHazeV3 false leaves haze v3 out of the shader where its caller evaluates v3 elsewhere (the host particles read
+// it per pixel, raster_particles_host_air.slangh): it then takes the legacy air.
+vec3 rasterParticleAir(vec3 position, vec3 cameraPosition, bool hostSkyOverride, bool allowHazeV3, out vec3 transmittance)
+{
+  transmittance = vec3(1.0f);
+  const vec3 toParticle = position - cameraPosition;
+  const float distance = length(toParticle);
+  if (!(distance > 0.0f) || hostSkyOverride)
+  {
+    return vec3(0.0f);
+  }
+
+  const vec4 clip = mul(cb.camera.viewToProjection, mul(cb.camera.worldToView, vec4(position, 1.0f)));
+  if (clip.w <= 0.0f || skyArgs.apFroxelSizeX == 0u)
+  {
+    return numosAerialPerspectiveAlongRay(skyArgs, toParticle / distance, distance, SkyApFarScatter, SkyApFarTransmittance,
+                                          SkyApSampler, transmittance);
+  }
+  const vec2 uv = vec2(clip.x, -clip.y) / clip.w * 0.5f + 0.5f;
+  const vec2 resolution = vec2(cb.camera.resolution);
+  const uint2 pixel = uint2(clamp(uv * resolution, vec2(0.0f), resolution - 1.0f));
+
+  vec3 inScatter;
+  vec3 surface = vec3(0.0f);
+  if (allowHazeV3 && skyArgs.apHazeMode != kHazeModeLegacy)
+  {
+    vec3 nearInScatter;
+    numosApplyHaze(cb.camera, skyArgs, false, SkyApNearScatter, SkyHazeReference, false, SkyApFarScatter,
+                   SkyApFarTransmittance, SkyHazeFarSun, SkyApFroxelAux, SkyApSampler, SkyApLights, SkyApLightClusters,
+                   SkyHazeShapingAtlas, SkyHazeShapingSampler, pixel, false, distance, vec3(1.0f), vec3(1.0f),
+                   vec4(0.0f), surface, inScatter, transmittance, nearInScatter);
+  }
+  else
+  {
+    const NumosAirComposite c = numosEvaluateAir(cb.camera, skyArgs, SkyApNearScatter, SkyApTileDepth, SkyApFarScatter,
+                                                 SkyApFarTransmittance, SkyApFroxelAux, SkyApLights, SkyApLightClusters,
+                                                 SkyApSampler, pixel, false, distance);
+    numosApplyAir(c, vec3(1.0f), vec3(1.0f), vec4(0.0f), surface, inScatter, transmittance);
+  }
+  return inScatter;
+}
+
+vec3 rasterParticleAir(vec3 position, vec3 cameraPosition, bool hostSkyOverride, out vec3 transmittance)
+{
+  return rasterParticleAir(position, cameraPosition, hostSkyOverride, true, transmittance);
+}
 
 // The heights over the view direction at which a drop takes the sky it refracts.
 static const float kRefractedSkyHeights[3] = { 0.15f, 0.6f, 1.5f };
@@ -138,19 +193,13 @@ vec3 rasterParticleLight(RasterParticleEmitterGpu emitter, vec3 position, float 
   // replaces the share of the frame's in-scatter it covers. Additive particles hide nothing and add none.
   if (particleArgs.media.x != 0.0f)
   {
-    const vec3 toParticle = position - particleArgs.cameraPosition.xyz;
-    const float distance = length(toParticle);
-    if (distance > 0.0f)
+    vec3 transmittance;
+    const vec3 inScatter = rasterParticleAir(position, particleArgs.cameraPosition.xyz, particleArgs.flags.z != 0, transmittance);
+    radiance *= transmittance;
+    if ((emitter.kind.z & RASTER_PARTICLES_FLAG_ADDITIVE) == 0)
     {
-      vec3 transmittance;
-      const vec3 inScatter = numosAerialPerspectiveAlongRay(skyArgs, toParticle / distance, distance, SkyApFarScatter,
-                                                            SkyApFarTransmittance, SkyApSampler, transmittance);
-      radiance *= transmittance;
-      if ((emitter.kind.z & RASTER_PARTICLES_FLAG_ADDITIVE) == 0)
-      {
-        // The far field's in-scatter is the open air's, which a drop in a room does not have in front of it.
-        radiance += inScatter * (particleArgs.media.y * skyShare);
-      }
+      // The open air's in-scatter, which a drop in a room does not have in front of it.
+      radiance += inScatter * (particleArgs.media.y * skyShare);
     }
   }
   return radiance;

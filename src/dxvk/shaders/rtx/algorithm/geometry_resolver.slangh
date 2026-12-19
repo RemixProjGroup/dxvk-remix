@@ -3143,7 +3143,7 @@ void geometryPSRResolverVertex(
       geometryPSRResolverState.accumulatedRotation, geometryPSRResolverState.mediumMaterialIndex,
       geometryPSRResolverState.accumulatedHitDistance, true,
       geometryPSRResolverState.useAlternateDisocclusionThreshold,
-      geometryPSRResolverState.isViewModelSurface);
+      geometryPSRResolverState.isViewModelSurface || geometryPSRResolverState.firstHitViewModel);
 
     // Output Emissive Radiance
 
