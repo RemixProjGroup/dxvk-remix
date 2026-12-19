@@ -194,6 +194,9 @@ namespace dxvk {
     uint32_t textureFeatureFlags = 0;
   };
   std::unordered_map<XXH64_hash_t, ImGuiTexture> g_imguiTextureMap;
+  // Textures are added and released on the game's thread (and on the thread of a Remix API texture import), while the
+  // menu reads the list on the render thread. Recursive, because a menu loop may release a texture while it reads.
+  std::recursive_mutex g_imguiTextureMapMutex;
   fast_unordered_cache<FogState> g_imguiFogMap;
   XXH64_hash_t g_usedFogStateHash;
   std::mutex g_imguiFogMapMutex; // protects g_imguiFogMap
@@ -724,7 +727,10 @@ namespace dxvk {
   }
 
   ImGUI::~ImGUI() {
-    g_imguiTextureMap.clear();
+    {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+      g_imguiTextureMap.clear();
+    }
 
     ImGui::SetCurrentContext(m_context);
     ImPlot::SetCurrentContext(m_plotContext);
@@ -754,6 +760,7 @@ namespace dxvk {
   }
   
   void ImGUI::AddTexture(const XXH64_hash_t hash, const Rc<DxvkImageView>& imageView, uint32_t textureFeatureFlags) {
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
     if (g_imguiTextureMap.find(hash) == g_imguiTextureMap.end()) {
       ImGuiTexture texture;
       texture.imageView = imageView; // Hold a refcount
@@ -769,6 +776,7 @@ namespace dxvk {
     }
     
     // Note: Erase will do nothing if the hash does not exist in the map, and erase it if it is.
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
     g_imguiTextureMap.erase(hash);
   }
 
@@ -2708,6 +2716,7 @@ namespace dxvk {
     }
 
     std::string makeTextureInfo(XXH64_hash_t texHash, bool isMaterialReplacement, bool includeLayerInfo = true) {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
       auto iter = g_imguiTextureMap.find(texHash);
       if (iter == g_imguiTextureMap.end()) {
         return {};
@@ -2930,6 +2939,7 @@ namespace dxvk {
         float texturePopupLabelColumnW = 0.0f;
         if (texHashForSizing != kEmptyHash) {
           uint32_t textureFeatureFlagsForSizing = 0;
+          const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
           const auto pairForSizing = g_imguiTextureMap.find(texHashForSizing);
           if (pairForSizing != g_imguiTextureMap.end()) {
             textureFeatureFlagsForSizing = pairForSizing->second.textureFeatureFlags;
@@ -2951,9 +2961,12 @@ namespace dxvk {
               ImGui::SetClipboardText(hashToString(texHash).c_str());
             }
             uint32_t textureFeatureFlags = 0;
-            const auto& pair = g_imguiTextureMap.find(texHash);
-            if (pair != g_imguiTextureMap.end()) {
-              textureFeatureFlags = pair->second.textureFeatureFlags;
+            {
+              const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+              const auto& pair = g_imguiTextureMap.find(texHash);
+              if (pair != g_imguiTextureMap.end()) {
+                textureFeatureFlags = pair->second.textureFeatureFlags;
+              }
             }
             RemixGui::PushLabelColumnFixedWidth(texturePopupLabelColumnW);
             for (auto& rtxOption : rtxTextureOptions) {
@@ -3077,6 +3090,7 @@ namespace dxvk {
     auto foundTextureHash = std::optional<XXH64_hash_t> {};
     auto highlightColor = HighlightColor::World;
 
+    const std::lock_guard<std::recursive_mutex> textureMapLock(g_imguiTextureMapMutex);
     for (auto& [texHash, texImgui] : g_imguiTextureMap) {
       bool textureHasSelection = false;
 
@@ -3423,6 +3437,7 @@ namespace dxvk {
 
       float height = -1;
       uint32_t textureCount = 0;
+      const std::lock_guard<std::recursive_mutex> textureMapLock(g_imguiTextureMapMutex);
       for (const auto& [texHash, texImgui] : g_imguiTextureMap) {
         if (selected) {
           if (!selected->containsHash(texHash)) {
