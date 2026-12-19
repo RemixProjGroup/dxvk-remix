@@ -5539,16 +5539,20 @@ client forwards:</p>
 </thead>
 <tbody>
 <tr>
-<td style="text-align: left;"><code>CreateMaterial</code>, <code>DestroyMaterial</code>, <code>CreateTexture</code>, <code>DestroyTexture</code>, <code>CreateMesh</code>, <code>DestroyMesh</code>, <code>DrawInstance</code>, <code>CreateLight</code>, <code>DestroyLight</code>, <code>DrawLightInstance</code>, <code>UpdateLightDefinition</code>, <code>AutoInstancePersistentLights</code>, <code>SetConfigVariable</code></td>
+<td style="text-align: left;"><code>CreateMaterial</code>, <code>DestroyMaterial</code>, <code>CreateTexture</code>, <code>DestroyTexture</code>, <code>CreateMesh</code>, <code>CreateMeshBatched</code>, <code>DestroyMesh</code>, <code>SetupCamera</code>, <code>SetCameraMediumMaterial</code>, <code>DrawInstance</code>, <code>CreateLight</code>, <code>DestroyLight</code>, <code>DrawLightInstance</code>, <code>UpdateLightDefinition</code>, <code>AutoInstancePersistentLights</code>, <code>SetConfigVariable</code></td>
 <td style="text-align: left;">Forwarded. The client checks a few arguments and returns without waiting for the server, so a failure on the server shows only in the server's log. <code>UpdateLightDefinition</code> forwards every light shape, as <code>CreateLight</code> does.</td>
 </tr>
 <tr>
-<td style="text-align: left;"><code>SetGameValue</code>, <code>GetGameValue</code></td>
+<td style="text-align: left;"><code>SetGameValue</code>, <code>GetGameValue</code>, <code>GetVramStats</code></td>
 <td style="text-align: left;">Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as <code>GENERAL_FAILURE</code>.</td>
 </tr>
 <tr>
-<td style="text-align: left;"><code>GetUIState</code>, <code>SetUIState</code></td>
-<td style="text-align: left;">Stubs that log a warning once and do nothing.</td>
+<td style="text-align: left;"><code>GetUIState</code></td>
+<td style="text-align: left;">Answered by the client without a wait: <code>REMIXAPI_UI_STATE_ADVANCED</code> while any Remix menu is open, and <code>REMIXAPI_UI_STATE_NONE</code> otherwise.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>SetUIState</code></td>
+<td style="text-align: left;">A stub that logs a warning once and returns <code>GENERAL_FAILURE</code>.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>dxvk_CreateD3D9</code>, <code>dxvk_RegisterD3D9Device</code></td>
@@ -5563,18 +5567,19 @@ client forwards:</p>
 <td style="text-align: left;">Forwarded when you pass version 1.5 or later, and null before (1.5). See "v-next through the bridge" below.</td>
 </tr>
 <tr>
-<td style="text-align: left;">Every other slot, <code>Startup</code>, <code>Shutdown</code>, <code>Present</code>, <code>SetupCamera</code>, <code>CreateMeshBatched</code> and <code>ImportD3D11Buffer</code> among them</td>
+<td style="text-align: left;">Every other slot, <code>Startup</code>, <code>Shutdown</code>, <code>Present</code> and <code>ImportD3D11Buffer</code> among them</td>
 <td style="text-align: left;">Null. Check a slot before you call it.</td>
 </tr>
 </tbody>
 </table>
 <p>The client also exports <code>remixapi_RegisterCallbacks</code> and the color grading functions (<code>remixapi_SetColorGradePreset</code>
-and the rest, see <a href="../../docs/RemixApi/#color-grading-named-exports">RemixApi.md</a>). It exports none of the other named
-exports, such as retained instances or host settings.</p>
-<p>Chained structs: the client forwards the opaque, subsurface, translucent, portal and sky-lit particle
-(<code>remixapi_MaterialInfoOpaqueSkyLitParticleEXT</code>) extensions of a material; the object picking, blend, bone transform
-and particle system extensions of an instance, and from 1.5 its bone palette and material override; and every light
-shape. It drops every other extension with a warning, including every extension chained to <code>remixapi_MeshInfo::pNext</code>.
+and the rest, see <a href="../../docs/RemixApi/#color-grading-named-exports">RemixApi.md</a>), the
+<a href="../../docs/RemixApi/#retained-instances-through-the-bridge">retained-instance calls</a> and the
+<a href="../../docs/RemixApi/#host-settings-through-the-bridge">host-settings calls</a>. It exports none of the other named exports.</p>
+<p>Chained structs: the client forwards the opaque, subsurface, translucent, portal, albedo tint and sky-lit particle
+(<code>remixapi_MaterialInfoOpaqueSkyLitParticleEXT</code>) extensions of a material; the geometry refresh and asset key of a mesh;
+the object picking, blend, bone transform, particle system and GPU instancing extensions of an instance, and from 1.5
+its bone palette and material override; and every light shape. It drops every other extension with a warning.
 The client forwards each surface's skinning data (<code>remixapi_MeshInfoSkinning</code>), with <code>blendWeights_count</code> and
 <code>blendIndices_count</code> set to <code>bonesPerVertex * vertices_count</code> as <code>remix_c.h</code> requires.</p>
 <p>Handles work differently. Through the bridge, a handle is a number the client counts up, not the <code>hash</code> you passed,
@@ -5607,7 +5612,7 @@ the full rules.</p>
   they are.</li>
 <li><strong>Chained structs.</strong> <code>remixapi_AssetKeyEXT</code> is forwarded on <code>CreateMeshFromBuffers</code>, and every flat struct
   (<code>remixapi_ObjectIdentityEXT</code>, <code>remixapi_InstanceStreamEXT</code> and later ones) on the v-next calls, as its bytes.
-  <code>InstanceInfoGpuInstancingEXT</code> is not forwarded; use an instance stream. With <code>REMIXAPI_VNEXT_FLAG_STRICT_CHAIN</code>, a
+  <code>InstanceInfoGpuInstancingEXT</code> sends every transform each time; an instance stream sends them once. With <code>REMIXAPI_VNEXT_FLAG_STRICT_CHAIN</code>, a
   struct the client does not forward fails the call with <code>UNSUPPORTED_STRUCT</code>, as on the 64-bit path.</li>
 <li><strong>Instance streams</strong> read the bytes of the last <code>BufferWritten</code> of a host buffer, not the memory as you last wrote
   it, since the runtime reads them on the server later than your call.</li>

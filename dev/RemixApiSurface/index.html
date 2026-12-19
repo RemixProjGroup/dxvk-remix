@@ -4723,6 +4723,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#pfn_remixapi_pollhostsettings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PFN_remixapi_PollHostSettings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#pfn_remixapi_setcolorgradepreset" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8240,6 +8251,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#pfn_remixapi_pollhostsettings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PFN_remixapi_PollHostSettings
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#pfn_remixapi_setcolorgradepreset" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9023,6 +9045,18 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH</code></td>
 <td style="text-align: left;"><code>0x1u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE</code></td>
+<td style="text-align: left;"><code>0x2u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB</code></td>
+<td style="text-align: left;"><code>0x4u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA</code></td>
+<td style="text-align: left;"><code>0x8u</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_TEXTURE_CHANNEL_R</code></td>
@@ -15195,6 +15229,16 @@ not forward it. A runtime that predates it ignores the struct.</p>
 <p>Parameters:</p>
 <ul>
 <li><em>(none)</em></li>
+</ul>
+<h3 id="pfn_remixapi_pollhostsettings"><code>PFN_remixapi_PollHostSettings</code><a class="headerlink" href="#pfn_remixapi_pollhostsettings" title="Permanent link">&para;</a></h3>
+<p>Returns: <code>remixapi_ErrorCode</code></p>
+<p>Parameters:</p>
+<ul>
+<li><code>uint64_t last_generation</code></li>
+<li><code>uint64_t* out_generation</code></li>
+<li><code>double* out_values</code></li>
+<li><code>const remixapi_HostSettingHandle* handles</code></li>
+<li><code>uint32_t count</code></li>
 </ul>
 <h3 id="pfn_remixapi_setcolorgradepreset"><code>PFN_remixapi_SetColorGradePreset</code><a class="headerlink" href="#pfn_remixapi_setcolorgradepreset" title="Permanent link">&para;</a></h3>
 <p>Returns: <code>remixapi_ErrorCode</code></p>

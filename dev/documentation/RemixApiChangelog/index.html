@@ -5139,6 +5139,37 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
   <code>rtx.hexTilingTextures</code>. Older runtimes ignore the bit. The value leaves the
   bits from 27 to upstream, which assigns its own upward. No struct or interface
   slot changes. See <code>documentation/HexTiling.md</code>.</li>
+<li>2026-12-13: through the 32-bit bridge, <code>GetUIState</code> returns
+  <code>REMIXAPI_UI_STATE_ADVANCED</code> while a Remix menu is open. It always returned
+  <code>REMIXAPI_UI_STATE_NONE</code> before. The bridge client also exports
+  <code>BridgeClient_GetMemoryStats</code> by name.</li>
+<li>2026-12-13: the 32-bit bridge forwards <code>remixapi_InstanceInfoGpuInstancingEXT</code>
+  on every instance call, <code>remixapi_MaterialInfoOpaqueAlbedoTintEXT</code> on
+  <code>CreateMaterial</code>, and <code>remixapi_MeshInfoRefreshGeometryEXT</code> and
+  <code>remixapi_AssetKeyEXT</code> on <code>CreateMesh</code>, for callers of every version.</li>
+<li>2026-12-13: version 1.13.0, D3D9 texture import flags. <code>ImportD3D9TextureVNext</code> takes
+  <code>REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE</code> (0x2),
+  <code>REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB</code> (0x4) and
+  <code>REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA</code> (0x8), directly and through the
+  bridge. The bridge fills the <code>CreateMeshBatched</code> and <code>GetVramStats</code> slots.</li>
+<li>2026-12-13: the 32-bit bridge client exports <code>remixapi_RegisterHostSetting</code>,
+  <code>remixapi_GetHostSettingsGeneration</code>, <code>remixapi_GetHostSettingValue</code>,
+  <code>remixapi_SetHostSettingValue</code> and <code>remixapi_ClearHostSettings</code> by name, as
+  the runtime does, and adds <code>remixapi_PollHostSettings</code>, which only the bridge
+  client exports. One poll returns the generation and every value that changed,
+  and an unchanged generation is answered without a round trip. No interface
+  change.</li>
+<li>2026-12-13: the 32-bit bridge client exports
+  <code>remixapi_CreateRetainedInstance(s)</code>, <code>remixapi_UpdateRetainedInstance(s)</code>,
+  <code>remixapi_DestroyRetainedInstances</code> and <code>remixapi_DrawRetainedInstances</code> by
+  name, as the runtime does. No call waits for the server. They forward the
+  extension structs that <code>DrawInstance</code> forwards, and <code>QueryStructSupport</code>
+  answers for <code>REMIXAPI_FUNCTION_RETAINED_INSTANCE</code>. No interface change.</li>
+<li>2026-12-13: the 32-bit bridge forwards <code>SetupCamera</code> and
+  <code>SetCameraMediumMaterial</code>. Both slots were null there. <code>SetupCamera</code> carries
+  <code>remixapi_CameraInfoParameterizedEXT</code> and <code>remixapi_CameraInfoFrameEventsEXT</code>;
+  other chained structs are skipped and reported by <code>TakeIgnoredStructs</code>. No
+  interface change.</li>
 <li>2026-12-11: <code>__sky.sealed</code> game value. <code>"1"</code> while <code>__sky.interior</code> is <code>"1"</code>
   tells NUMOS that the plugin verified the space has no openings to the
   outside, and the v3 haze then gets no sun or sky light. Optional. No interface

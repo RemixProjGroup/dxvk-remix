@@ -7908,6 +7908,22 @@
 <td style="text-align: left;">A value of rtx.d3d9v2.perDrawRenderState that never marks a draw, even when the marker bit is set in it: the value a host writes when it clears that render state (for example 0xFEFEFEFE). 0 = none.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.debug.allocationTrace</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Logs the creation and destruction of the application's textures and surfaces to remix-dxvk.log, as [AllocTrace] lines: every render target and depth stencil, and every texture of at least 8 MiB, with its size, format, usage and frame. At intervals it also logs a summary of the live application images next to the app texture memory, and for each image Remix still holds after the game released it, what holds it. Images created before the trace is turned on are not tracked, so turn it on in rtx.conf to trace a whole session. Costs CPU time and log space while on.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.debug.allocationTraceSummarySeconds</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">10</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Seconds between the summaries rtx.debug.allocationTrace logs. 0 logs a summary only when the trace is turned off.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.debug.logPipelineStats</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>

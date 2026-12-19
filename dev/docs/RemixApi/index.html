@@ -3410,6 +3410,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#meshes-through-the-bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Meshes through the bridge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retained-instances-through-the-bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retained instances through the bridge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#host-settings-through-the-bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host settings through the bridge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v-next-through-the-bridge-15" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5634,6 +5667,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#meshes-through-the-bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Meshes through the bridge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#retained-instances-through-the-bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retained instances through the bridge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#host-settings-through-the-bridge" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host settings through the bridge
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#v-next-through-the-bridge-15" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -6159,8 +6225,8 @@ and the v-next functions <code>CREATE_MESH_FROM_BUFFERS</code> and
   info struct, and 0 when it would skip it. The function's root struct reports<ol>
 <li>An unknown function returns <code>REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS</code>.
 Through the bridge, the answer is 0 for every struct the bridge client does
-not forward, and for functions it does not forward at all (<code>SetupCamera</code>,
-the retained calls, and before 1.5 every v-next function).</li>
+not forward, and for functions it does not forward at all (before 1.5 every
+v-next function).</li>
 </ol>
 </li>
 <li><code>TakeIgnoredStructs</code> reports the chained structs that these functions
@@ -7499,6 +7565,9 @@ material serves every tint.</p>
 <span class="n">remixapi_ErrorCode</span><span class="w"> </span><span class="nf">ImportD3D9TextureVNext</span><span class="p">(</span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="n">d3d9Texture</span><span class="p">,</span><span class="w"> </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">hash</span><span class="p">,</span><span class="w"> </span><span class="kt">uint32_t</span><span class="w"> </span><span class="n">encoding</span><span class="p">,</span><span class="w"> </span><span class="kt">uint32_t</span><span class="w"> </span><span class="n">flags</span><span class="p">,</span>
 <span class="w">                                          </span><span class="kt">uint64_t</span><span class="o">*</span><span class="w"> </span><span class="n">out_hash</span><span class="p">,</span><span class="w"> </span><span class="n">remixapi_TextureHandle</span><span class="o">*</span><span class="w"> </span><span class="n">out_handle</span><span class="p">);</span>
 <span class="cp">#define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u</span>
+<span class="cp">#define REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE     0x2u  </span><span class="c1">// 1.13</span>
+<span class="cp">#define REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB         0x4u  </span><span class="c1">// 1.13</span>
+<span class="cp">#define REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA 0x8u  </span><span class="c1">// 1.13</span>
 </code></pre></div>
 <p>Phase 4 of the v-next API (<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/dev/docs/api-vnext-design.md">api-vnext-design.md</a>,
 sections 4.11 and 6.6): a host on the D3D9 path, a 64-bit one or a 32-bit
@@ -7547,12 +7616,49 @@ hash in hexadecimal), and <code>DestroyTexture</code> frees it.</p>
   copies the image on the GPU in the device's command stream order, so later
   writes by the host do not change the texture. The copy follows the mip cap
   and the memory-pressure rules of a D3D11 import.</li>
+<li><code>REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE</code> promises that the host will not write
+  the texture again. The runtime then samples the host's own image, so the
+  texture takes VRAM once. Render targets and <code>DYNAMIC</code> or <code>AUTOGENMIPMAP</code>
+  textures are still copied, and so is every import while
+  <code>rtx.hostImport.shareImmutableTextures</code> is off.</li>
+<li><code>REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB</code> reads the texels as sRGB, and
+  <code>REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA</code> reads alpha as 1.</li>
 <li>A texture with no image data yet (no upload, so no hash) returns
   <code>GENERAL_FAILURE</code>. Only 2D textures are accepted.</li>
 </ul>
 <p><strong>Through the bridge</strong> only the object's id crosses to the server, which
 resolves it to its own D3D9 object, so no bytes are copied. See "v-next
 through the bridge" below.</p>
+<hr />
+<h2 id="meshes-through-the-bridge">Meshes through the bridge<a class="headerlink" href="#meshes-through-the-bridge" title="Permanent link">&para;</a></h2>
+<p><code>CreateMeshBatched</code> is the same call as <code>CreateMesh</code> through the bridge, since
+neither waits for the server. A create of a hash that is still live returns the
+handle that the hash already has. Skinning arrays shorter than
+<code>bonesPerVertex * vertices_count</code> return <code>INVALID_ARGUMENTS</code>.</p>
+<p>The client forwards <code>remixapi_MeshInfoRefreshGeometryEXT</code> and
+<code>remixapi_AssetKeyEXT</code> on both calls, for callers of every version.</p>
+<hr />
+<h2 id="retained-instances-through-the-bridge">Retained instances through the bridge<a class="headerlink" href="#retained-instances-through-the-bridge" title="Permanent link">&para;</a></h2>
+<p>The 32-bit bridge client exports the retained-instance calls by name, as the
+runtime does. A missing export means a bridge that predates them.</p>
+<ul>
+<li>Every call returns without waiting for the server. The client names the
+  handles itself, and the server maps them to the runtime's.</li>
+<li>The client returns argument errors. Errors that only the runtime finds are
+  logged by the server, and later calls with that handle are dropped.</li>
+<li>The chained structs are the ones that <code>DrawInstance</code> forwards.</li>
+</ul>
+<hr />
+<h2 id="host-settings-through-the-bridge">Host settings through the bridge<a class="headerlink" href="#host-settings-through-the-bridge" title="Permanent link">&para;</a></h2>
+<p>The 32-bit bridge client exports the host-settings calls by name, as the
+runtime does, and <code>remixapi_PollHostSettings</code>, which only it exports.
+<code>RegisterHostSetting</code>, <code>SetHostSettingValue</code> and <code>ClearHostSettings</code> return
+without waiting for the server. <code>GetHostSettingsGeneration</code> and
+<code>GetHostSettingValue</code> each wait for it.</p>
+<p>Call <code>PollHostSettings</code> once per frame instead, with the generation it last
+returned. An unchanged generation is answered from a copy that the server
+publishes at each Present, without a wait. A changed one costs one wait and
+brings every value along.</p>
 <hr />
 <h2 id="v-next-through-the-bridge-15">v-next through the bridge (1.5)<a class="headerlink" href="#v-next-through-the-bridge-15" title="Permanent link">&para;</a></h2>
 <p>The 32-bit bridge carries the v-next calls of 1.2 to 1.5 for callers that pass
@@ -7596,8 +7702,8 @@ overrides) and mesh handles (instance descriptions, <code>UpdateMeshFromBuffers<
 the runtime's. Buffer and instance ids cross unchanged.</p>
 <p><strong>Chained structs.</strong> The client forwards <code>remixapi_AssetKeyEXT</code> on
 <code>CreateMeshFromBuffers</code>; on <code>DescribeInstances</code> the object picking, blend,
-bone transform, particle system, bone palette and material override
-extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
+bone transform, particle system, GPU instancing, bone palette and material
+override extensions; and every struct of the flat range (0x4E561000 to 0x4E561FFF) on
 the four v-next functions, as its body bytes, even one it does not know. Since
 1.5, <code>DrawInstance</code> also forwards bone palettes and material overrides.
 <code>QueryStructSupport</code> reports these, and <code>TakeIgnoredStructs</code> the structs the
@@ -8291,6 +8397,8 @@ allocation from <code>VK_EXT_memory_budget</code>. Includes
 <code>forkTextureCacheCount</code>, the size of the fork-side
 <code>RtxTextureManager</code>'s sparse cache — useful for diagnosing whether
 texture cache growth is in plugin uploads or fork-side streaming.</p>
+<p>Through the bridge the call waits for the server, and the numbers are those of
+the server's process. Do not call it every frame.</p>
 <h3 id="requestvramcompaction"><code>RequestVramCompaction</code><a class="headerlink" href="#requestvramcompaction" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">remixapi_ErrorCode</span><span class="w"> </span><span class="nf">RequestVramCompaction</span><span class="p">(</span><span class="kt">void</span><span class="p">);</span>
 </code></pre></div>
