@@ -200,16 +200,6 @@ struct ExternalDrawState {
   XXH64_hash_t computeExternalDrawIdentityHash() const;
 };
 
-// Declared here so SceneManager can befriend the hook, which uses m_drawCallMeta.
-class SceneManager;
-namespace fork_hooks {
-  void externalDrawObjectPicking(
-    DxvkDevice& device,
-    SceneDraw& drawCall,
-    XXH64_hash_t textureHash,
-    SceneManager& scene);
-}
-
 // Scene manager is a super manager, it's the interface between rendering and world state
 // along with managing the operation of other caches, scene manager also manages the cache
 // directly for "SceneObject"'s - which are "unique meshes/geometry", which map 1-to-1 with
@@ -226,8 +216,6 @@ class SceneManager : public CommonDeviceObject, public ResourceCache {
     "Updates UV-only animation of compatible fixed-function geometry without a BLAS refit, which saves GPU time. Shader "
     "capture, skinning, smooth normals and active opacity micromaps keep the refit. Turn it off to always refit "
     "animated geometry.");
-  friend void fork_hooks::externalDrawObjectPicking(
-    DxvkDevice&, SceneDraw&, XXH64_hash_t, SceneManager&);
 
 public:
   SceneManager(SceneManager const&) = delete;
@@ -725,6 +713,17 @@ private:
       ReplacementInstance* replacementInstance);
 
   void trackObjectPickingMeta(const SceneDraw& drawCallState, ObjectPickingValue objectPickingValue);
+  void trackObjectPickingMeta(XXH64_hash_t textureHash, ObjectPickingValue objectPickingValue);
+  // Adds the texture hashes of one draw to the picking value's entry for this frame.
+  // Several draws can share a value, such as the parts of one API mesh, and every texture of them is kept.
+  void addObjectPickingMeta(ObjectPickingValue objectPickingValue, XXH64_hash_t textureHash, XXH64_hash_t textureHash2);
+  // Returns the picking value of an API draw instance.
+  // Returns the host's value when it gave one, for every part of the mesh.
+  // Returns a value made from the instance ID with the high bit set when the host gave 0, outside editor mode.
+  // See "Object picking values" in docs/RemixApi.md.
+  static ObjectPickingValue resolveApiObjectPickingValue(uint32_t hostPickingValue, const RtInstance& instance);
+  static XXH64_hash_t materialPrimaryTextureHash(const MaterialData* pMaterial);
+  static bool shouldConvertDrawToLight(const SceneDraw& drawCall);
 
   // Refreshes BlasEntry::input and per-instance draw state on the preserve path (matches drawReplacements'
   // SceneDraw wiring).
@@ -813,6 +812,8 @@ private:
   struct DrawCallMetaInfo {
     XXH64_hash_t legacyTextureHash { kEmptyHash };
     XXH64_hash_t legacyTextureHash2 { kEmptyHash };
+    // The texture hashes of further draws with the same picking value, without the two above or repeats.
+    std::vector<XXH64_hash_t> moreTextureHashes;
   };
   struct DrawCallMeta {
     constexpr static inline uint8_t MaxTicks = 2;

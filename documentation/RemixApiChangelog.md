@@ -5,7 +5,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- 2026-12-19: `GetUIState` returns `REMIXAPI_UI_STATE_BASIC` instead of
+  `REMIXAPI_UI_STATE_NONE` while the first-use welcome screen is shown. No
+  interface or header change.
+- 2026-12-19: object picking works on retained (`CreateRetainedInstances`,
+  `DescribeInstances`), transient (`DrawInstance`) and multi-part API
+  instances. The value from `remixapi_InstanceInfoObjectPickingEXT` is kept on
+  every part of the mesh. Instances without a value (or with 0) get a value
+  made by the runtime with the high bit set (`0x80000000 | id`), except in
+  editor mode, so hosts should keep the high bit of their own values clear.
+  No interface or header change. See `docs/RemixApi.md`, "Object picking values".
+
 ### Changed
+- 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
+  `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
+  texture of opaque materials and the transmittance texture of translucent
+  ones; `rtx.lightConverter` also matches that texture hash, not only the
+  material hash. Hashes already in a game's `rtx.conf` that did nothing for its
+  API draws now take effect, so check those lists. No interface change.
 - 2026-12-11: `__sky.interior` no longer takes the sun and the sky out of the v3
   haze. It picks the indoor medium (an even fog, no outdoor atmosphere), and the
   sun and sky light the haze where Sun Shafts measures them coming in through

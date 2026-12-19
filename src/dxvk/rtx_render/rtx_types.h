@@ -470,7 +470,10 @@ struct GeometryBufferData {
   }
 
   uint32_t getIndex32(uint32_t i) const {
-    return (uint32_t)indexData[i * indexStride];
+    if (indexStride >= 2) {
+      return *reinterpret_cast<const uint32_t*>(indexData + i * indexStride);
+    }
+    return static_cast<uint32_t>(indexData[i * indexStride]);
   }
 
   Vector3& getPosition(uint32_t index) const {
@@ -581,6 +584,10 @@ struct SceneDraw {
   // materials and folds the material hash in for alpha-tested / blended ones (OMM safety).
   bool materialIndependentGeometry = false;
   XXH64_hash_t geometryShareKey = kEmptyHash;
+
+  // Primary texture hash of an API material, used by object picking and texture-based light conversion when
+  // LegacyMaterialData holds no color texture.
+  XXH64_hash_t pickingTextureHash = kEmptyHash;
 
   // The frontend's decal draw order (ExternalDrawState::sortOrder).
   // When set, it replaces the per-frame order InstanceManager gives decal instances.

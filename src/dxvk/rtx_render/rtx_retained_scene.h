@@ -209,6 +209,8 @@ namespace dxvk {
     struct Submesh {
       RtInstance* instance = nullptr;
       Geometry* geometry = nullptr;
+      XXH64_hash_t pickingTextureHash = kEmptyHash;
+      bool convertsToLight = false;
     };
 
     struct Entry {

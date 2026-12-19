@@ -30,6 +30,33 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: more DXGI start-up hangs go to the system DXGI
+Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
+- Options: none.
+- Commits: PR #118.
+
+### Fix: picking parts of API meshes and API meshes without a picking value
+Object picking (the Remix menu and `pick_RequestObjectPicking`) now works on retained (`CreateRetainedInstances`, `DescribeInstances`), transient (`DrawInstance`) and multi-part API instances. Every part of a mesh keeps the host's `objectPickingValue`, so picking any part returns it and `pick_HighlightObjects` with it highlights the whole mesh. API instances the host gave no value get one made by the runtime, with the high bit set, outside editor mode. Instances that share a value no longer log a warning, and the Remix menu finds the textures of all of them.
+- Options: none.
+- Commits: PR #118.
+- Docs: [RemixApi.md](RemixApi.md), "Object picking values"
+
+### Texture lists now apply to API draws (check your rtx.conf)
+API draws now take every texture category the D3D9 path takes, such as `rtx.ignoreBakedLightingTextures`, `rtx.ignoreAlphaOnTextures`, `rtx.opacityMicromapIgnoreTextures`, the decal, hair card, player model, particle emitter and smooth normals lists, from the albedo texture of opaque materials and now also the transmittance texture of translucent ones. `rtx.lightConverter` now also matches an API draw's texture hash, not only its material hash, and retained draws follow a change of it while the game runs. This changes what existing API games look like: texture hashes already in their `rtx.conf` that did nothing for API draws before now take effect, so game authors should check their texture lists and `rtx.lightConverter` entries. Light conversion of meshes whose vertices stay on the GPU places the light at the centre of the bounding box.
+- Options: none (existing texture lists now also apply to API draws).
+- Commits: PR #118.
+
+### Fix: 32-bit indices read as 16-bit in CPU geometry reads
+`GeometryBufferData::getIndex32` read only the low 16 bits of each 32-bit index. Meshes with more than 65,535 vertices got wrong vertices in the paths that read indices on the CPU: the light conversion centre, opacity micromaps and ray portals.
+- Options: none.
+- Commits: PR #118.
+
+### Fix: API games report the Remix UI as open during the first-use welcome screen
+`remixapi_GetUIState` returns `REMIXAPI_UI_STATE_BASIC` while the first-use welcome screen is shown, instead of `REMIXAPI_UI_STATE_NONE`. Hosts that release the mouse or stop game input while the Remix UI is open now do so for the welcome screen too, so it can be clicked.
+- Options: none.
+- Commits: PR #118.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ### Fix: start-up hang when a Vulkan layer or driver asks for DXGI
 On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
 - Options: none.

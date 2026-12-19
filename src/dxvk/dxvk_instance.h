@@ -54,7 +54,7 @@ namespace dxvk {
     // NV-DXVK end
 
     // Returns true when the calling thread is inside the creation of the shared instance.
-    // Vulkan layers and drivers can call the DXGI exports from inside vkEnumeratePhysicalDevices,
+    // Vulkan layers and drivers can call the DXGI exports from inside vkCreateInstance or vkEnumeratePhysicalDevices,
     // and such a call must not wait for the instance it is part of.
     static bool isBuildingSharedInstance() {
       return s_buildingSharedInstance;
