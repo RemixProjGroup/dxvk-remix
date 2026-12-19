@@ -2200,6 +2200,8 @@ namespace {
       dxvk::Rc<dxvk::DxvkBuffer> skinningBuffer = nullptr;
       auto vertexSlice = dxvk::DxvkBufferSlice {};
       auto indexSlice = dxvk::DxvkBufferSlice {};
+      // remixapi_MeshInfoSecondaryTexcoordEXT, written into the vertices on both paths.
+      const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count);
       if (path == dxvk::mesh_refresh::SurfacePath::InPlace) {
         // Write a fresh physical slice of the slot's buffers. The command stream makes it current before this
         // refresh's geometry is registered (SlotRename), so earlier frames keep reading their own slices.
@@ -2214,7 +2216,7 @@ namespace {
           indexDst = static_cast<uint32_t*>(indexPhys.mapPtr);
         }
         fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexPhys.mapPtr), src.vertices_count, indexDst, src.indices_count);
-        if (const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count)) {
+        if (secondaryTexcoords != nullptr) {
           writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexPhys.mapPtr), src.vertices_count, secondaryTexcoords);
         }
         vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
@@ -2236,7 +2238,7 @@ namespace {
         }
         fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count,
                    indexDataSize > 0 ? static_cast<uint32_t*>(indexSlice.mapPtr(0)) : nullptr, src.indices_count);
-        if (const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count)) {
+        if (secondaryTexcoords != nullptr) {
           writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count, secondaryTexcoords);
         }
 
