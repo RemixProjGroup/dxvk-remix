@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: present-wait pacing no longer locks the frame rate under Wine and Proton
+`rtx.present.presentWaitPacing = 1` waits for the previous present before a frame's ray tracing work. Under Wine a compositor can complete a present only when a screen refresh shows it, so every frame took a whole number of refreshes (on a 165 Hz screen: 82, 55 or 33 fps). 1 now does nothing under Wine and Proton, and says so once in the log; Windows is unchanged. The default stays 0 (off).
+- Options: `rtx.present.presentWaitPacing` gained the value 2, which also waits under Wine. A game that sets 1 no longer waits under Wine.
+- Commits: port of 25603b349c1 (Fallout 4 line).
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
+
 ### Fix: the log no longer fills with "Unknown interface query"
 The D3D11 and DXGI front ends wrote two warning lines for every QueryInterface call with an interface they do not know. A game that queries the same unknown IID all the time fills the log: Fallout 4 queries two such IIDs on the DXGI device and on 1D textures, about 145,000 lines that reached the 20 MB log cap in 6.5 minutes, after which every later line was dropped. Each interface and IID pair is now logged once (`logUnknownInterfaceQuery`, `src/util/com/com_query_log.h`); the calls return what they returned before. The D3D9 front end is unchanged.
 - Options: none.

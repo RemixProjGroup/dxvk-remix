@@ -707,7 +707,7 @@ namespace dxvk {
       beginGpuStageTiming();
 
       // Resolved once per frame, so a mid-frame option change cannot split twice.
-      const uint32_t preGatePoint = RtxPerfLog::presentWaitPacing() ? std::min(RtxPerfLog::presentWaitPreGateFlush(), 4u) : 0u;
+      const uint32_t preGatePoint = RtxPerfLog::presentWaitPacingActive() ? std::min(RtxPerfLog::presentWaitPreGateFlush(), 4u) : 0u;
       uint64_t preGateBuildBase[8] = {};
       if (preGatePoint) {
         getSceneManager().getAccelManager().getCumulativeBuildCounts(preGateBuildBase);

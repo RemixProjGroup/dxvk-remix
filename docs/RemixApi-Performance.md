@@ -470,6 +470,8 @@ work of p50 5.2 / p95 6.3 ms fit fully inside a 6-8 ms present wait and added no
 - `rtx.present.presentWaitPacing` = 1 waits for the previous present before submitting the frame's ray tracing work. A
   GPU-bound host with repeating 80-160 ms stalls in its flip queue had them fixed by these two together, at a cost of
   about 3 fps. Adding `rtx.present.presentWaitPreGateFlush` then took that frame from 21.4 ms to 20.6 ms with no judder.
+  Under Wine and Proton 1 does nothing, because the wait would lock the frame rate to whole fractions of the screen's
+  refresh rate; 2 turns it on there too.
 
 Use these only if you see uneven frame delivery. The `[Perf]` line prints present intervals, which is where it shows.
 

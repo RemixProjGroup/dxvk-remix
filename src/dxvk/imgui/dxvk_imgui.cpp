@@ -2060,12 +2060,12 @@ namespace dxvk {
       RemixGui::DragInt("Log Present Pacing Every N Presents (0 = off)##pacing", &RtxPerfLog::pacingLogIntervalPresentsObject(), 1.f, 0, 100000);
       RemixGui::DragInt("Present GPU Queue Limit (0 = off, 1 = strictest)##pacing", &RtxPerfLog::gpuQueueLimitObject(), 0.05f, 0, 4);
       RemixGui::DragFloat("Present GPU Queue Limit Max Wait (ms, 200 = full)##pacing", &RtxPerfLog::gpuQueueLimitMaxWaitMsObject(), 0.1f, 0.1f, 200.f, "%.1f");
-      RemixGui::DragInt("Present-Wait Pacing (0 = off, 1 = hold RT work until previous present completes)##pacing", &RtxPerfLog::presentWaitPacingObject(), 0.05f, 0, 1);
+      RemixGui::DragInt("Present-Wait Pacing (0 = off, 1 = hold RT work until previous present completes, not under Wine, 2 = also under Wine)##pacing", &RtxPerfLog::presentWaitPacingObject(), 0.05f, 0, 2);
       RemixGui::DragInt("Present-Wait Lag (0 = previous present, 1 = one extra in flight)##pacing", &RtxPerfLog::presentWaitLagObject(), 0.05f, 0, 8);
       RemixGui::DragFloat("Present-Wait Timeout (ms)##pacing", &RtxPerfLog::presentWaitTimeoutMsObject(), 0.5f, 1.f, 1000.f, "%.0f");
       RemixGui::DragInt("Mid-Frame Flushes (bitmask: 1 GBuf, 2 pre-direct, 4 pre-indirect, 8 pre-denoise, 16 pre-upscale; 31 = all)##pacing", &RtxPerfLog::midFrameFlushesObject(), 0.1f, 0, 31);
       RemixGui::Separator();
-      ImGui::TextWrapped("Gap fill (needs Present-Wait Pacing = 1): submits the start of the frame before the pacing wait. 2 is recommended.");
+      ImGui::TextWrapped("Gap fill (needs Present-Wait Pacing): submits the start of the frame before the pacing wait. 2 is recommended.");
       RemixGui::DragInt("Gap Fill: Early Submit Point (0 off, 1 TLAS, 2 +atmosphere, 3 +volumetrics, 4 +G-buffer)##pacing", &RtxPerfLog::presentWaitPreGateFlushObject(), 0.05f, 0, 4);
       RemixGui::DragInt("Pre-Gate Guard: Max BLAS Builds per Frame (0 = no limit)##pacing", &RtxPerfLog::presentWaitPreGateMaxBlasBuildsObject(), 0.2f, 0, 10000);
       RemixGui::DragInt("Pre-Gate Guard: Max OMM Micro-Triangles per Frame (thousands, 0 = no limit)##pacing", &RtxPerfLog::presentWaitPreGateMaxOmmKTrisObject(), 1.f, 0, 1000000);
