@@ -7,6 +7,7 @@ util_src = files([
   'util_flush.cpp',
   'util_gdi.cpp',
   'util_luid.cpp',
+  'util_system_dxgi.cpp',
   'util_matrix.cpp',
   'util_monitor.cpp',
   'util_window.cpp',
