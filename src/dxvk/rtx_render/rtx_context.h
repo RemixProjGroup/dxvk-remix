@@ -411,6 +411,8 @@ namespace dxvk {
     uint32_t m_terminateAppFrameNum = -1;
     IntegrateIndirectMode m_prevIntegrateIndirectMode = IntegrateIndirectMode::Count;
     float m_prevSparseRenderingSamplingRate = 1.0f;
+    // The last frame that restarted the temporal history, so a run of reset frames logs one [HistoryReset] line.
+    uint32_t m_lastHistoryResetFrame = 0;
 
 
     struct {

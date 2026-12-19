@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### `[HistoryReset]` log line names why temporal history restarted
+After a restart of the temporal history the image darkens and blurs for about a second, and the log did not say why. The runtime now writes one `[HistoryReset]` line per restart (a run of reset frames counts once) with the reasons: start, resolution or mode change, a camera jump and its distance, an invalidated view history, an indirect mode change, a sparse rendering rate change or a neural radiance cache reset. A pre-exposure step, DLSS-RR being created again and a light cache (SHaRC) clear each log their own `[HistoryReset]` line with their values. Log only; rendering is unchanged.
+- Options: none.
+- Commits: port of a7c6be4a137 (Fallout 4 line).
+
 ### Fix: present-wait pacing no longer locks the frame rate under Wine and Proton
 `rtx.present.presentWaitPacing = 1` waits for the previous present before a frame's ray tracing work. Under Wine a compositor can complete a present only when a screen refresh shows it, so every frame took a whole number of refreshes (on a 165 Hz screen: 82, 55 or 33 fps). 1 now does nothing under Wine and Proton, and says so once in the log; Windows is unchanged. The default stays 0 (off).
 - Options: `rtx.present.presentWaitPacing` gained the value 2, which also waits under Wine. A game that sets 1 no longer waits under Wine.
