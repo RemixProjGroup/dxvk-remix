@@ -4378,6 +4378,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#multicore-scaling-for-cpu-worker-pools-and-particle-emitter-spawn-prep-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multicore scaling for CPU worker pools and particle emitter spawn prep (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -11391,6 +11402,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#multicore-scaling-for-cpu-worker-pools-and-particle-emitter-spawn-prep-opt-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Multicore scaling for CPU worker pools and particle emitter spawn prep (opt-in)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -18367,6 +18389,11 @@
 <p>On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
 - Options: none.
 - Commits: the commit of branch <code>fix/20261219-dxgi-reentry</code>.</p>
+<h3 id="multicore-scaling-for-cpu-worker-pools-and-particle-emitter-spawn-prep-opt-in">Multicore scaling for CPU worker pools and particle emitter spawn prep (opt-in)<a class="headerlink" href="#multicore-scaling-for-cpu-worker-pools-and-particle-emitter-spawn-prep-opt-in" title="Permanent link">&para;</a></h3>
+<p>The processor count the runtime sizes its worker pools from now counts the logical processors of all Windows processor groups (<code>GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)</code>), instead of only the group the process started in, and the worker pools clamp it to 255 so 256 or more threads cannot wrap to 0. <code>rtx.numGeometryProcessingThreads = 0</code> picks the D3D9 geometry worker count from the processor count (one worker per three logical processors, at least 2, at most 4, since each worker busy-waits, where 0 used to mean 1 worker), and <code>rtx.particles.parallelSpawnContextPrep</code> prepares emitter spawn data on several threads in frames with 256 or more spawning emitters. The ray-tracing pipeline finalizer keeps <code>cores / 4</code> workers (now capped at 16) until a larger pool is measured, and <code>fast::parallel_memcpy</code> copies one contiguous stripe of chunks per task (at most one per logical processor, up to 32) instead of leaving the split to PPL's default partitioner.
+- Options: added <code>rtx.particles.parallelSpawnContextPrep</code> (default off); <code>rtx.numGeometryProcessingThreads</code> gains the value 0 for an automatic count (default stays 2). Both are preset-independent: the best thread count depends on the CPU, not on the quality preset.
+- Measured: not measured yet. By default the geometry pool keeps 2 workers and spawn prep stays on one thread until a before/after measurement shows a gain.
+- Commits: the commits of PR #119 (branch <code>pr/119-murray</code>).</p>
 <h2 id="2026-12-14">2026-12-14<a class="headerlink" href="#2026-12-14" title="Permanent link">&para;</a></h2>
 <h3 id="fix-lamp-lit-surfaces-boil-in-performance-mode">Fix: lamp-lit surfaces boil in performance mode<a class="headerlink" href="#fix-lamp-lit-surfaces-boil-in-performance-mode" title="Permanent link">&para;</a></h3>
 <p>Performance mode's reduced direct light no longer turns off RTXDI's initial visibility ray. With only 2 initial candidates and 1 spatial sample, a lamp hidden behind a wall or inside its shade won the pick on its unshadowed weight, the shadow ray then left the pixel dark, and walls and tables lit by lamps boiled on the Medium and Low presets. It still lowers the sample counts and the bias correction.

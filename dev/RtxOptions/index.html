@@ -12513,7 +12513,7 @@
 <td style="text-align: center;">2</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">The desired number of CPU threads to dedicate to geometry processing  Will be limited by the number of CPU cores.  There may be some advantage to lowering this number in games which are fairly simple and use a low number of draw calls per frame.  The default was determined by looking at a game with around 2000 draw calls per frame, and with a reasonably high average triangle count per draw.</td>
+<td style="text-align: left;">The number of CPU worker threads for D3D9 geometry processing, 1 to 16, limited by the logical processor count. Read when the game starts. 0 picks the count automatically: one worker per three logical processors, at least 2 (1 on CPUs with fewer than 4) and at most 4. The workers busy-wait for work, so each one keeps a CPU thread busy even when there is little to do. More workers cost CPU power and can compete with the game's own threads, most on CPUs with performance and efficiency cores. Raise it only for games with many draw calls per frame whose geometry processing is the bottleneck.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.numos.cloudMotionVectorCoverage</td>
@@ -13602,6 +13602,14 @@
 <td style="text-align: center;">0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Particles smaller than this on screen are not drawn, in pixels of the render resolution, which upscalers such as DLSS lower. Lower values keep small particles (snow, rain, sparks) visible farther away, at more cost.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.particles.parallelSpawnContextPrep</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Prepares the per-emitter spawn data for the GPU on several CPU threads in frames with 256 or more spawning emitters. Frames with fewer emitters are prepared on one thread either way. The particles are the same with it on or off.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.particles.skyAmbientScale</td>
