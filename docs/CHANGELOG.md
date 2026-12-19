@@ -44,6 +44,10 @@ A presenter that recreates its own swap chain (a resize, a lost swap chain, or t
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
 
+### Crash fix: the texture list of the Remix menu is locked
+The list of game textures that the Remix menu shows had no lock, so a texture added on one thread while another thread released one or the menu read the list could crash the runtime. It happened in New Vegas while a save loaded, when the plugin imported textures through the Remix API. Every read and change of the list now takes one lock.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-13
 
 ### MathLib matrices are copied, not cast
