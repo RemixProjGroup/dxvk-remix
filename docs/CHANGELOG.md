@@ -62,6 +62,12 @@ On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung
 - Options: none.
 - Commits: the commit of branch `fix/20261219-dxgi-reentry`.
 
+### Multicore scaling for CPU worker pools and particle emitter spawn prep (opt-in)
+The processor count the runtime sizes its worker pools from now counts the logical processors of all Windows processor groups (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`), instead of only the group the process started in, and the worker pools clamp it to 255 so 256 or more threads cannot wrap to 0. `rtx.numGeometryProcessingThreads = 0` picks the D3D9 geometry worker count from the processor count (one worker per three logical processors, at least 2, at most 4, since each worker busy-waits, where 0 used to mean 1 worker), and `rtx.particles.parallelSpawnContextPrep` prepares emitter spawn data on several threads in frames with 256 or more spawning emitters. The ray-tracing pipeline finalizer keeps `cores / 4` workers (now capped at 16) until a larger pool is measured, and `fast::parallel_memcpy` copies one contiguous stripe of chunks per task (at most one per logical processor, up to 32) instead of leaving the split to PPL's default partitioner.
+- Options: added `rtx.particles.parallelSpawnContextPrep` (default off); `rtx.numGeometryProcessingThreads` gains the value 0 for an automatic count (default stays 2). Both are preset-independent: the best thread count depends on the CPU, not on the quality preset.
+- Measured: not measured yet. By default the geometry pool keeps 2 workers and spawn prep stays on one thread until a before/after measurement shows a gain.
+- Commits: the commits of PR #119 (branch `pr/119-murray`).
+
 ## 2026-12-14
 
 ### Fix: lamp-lit surfaces boil in performance mode

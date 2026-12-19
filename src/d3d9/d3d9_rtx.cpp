@@ -14,6 +14,7 @@
 
 #include "../util/util_fastops.h"
 #include "../util/util_math.h"
+#include "../util/util_worker_scaling.h"
 #include "d3d9_rtx_utils.h"
 #include "d3d9_texture.h"
 #include "d3d9_shader_light.h"
@@ -1847,12 +1848,23 @@ namespace dxvk {
     }
   }
 
+  namespace {
+    uint32_t resolveD3D9GeometryWorkerCount() {
+      const uint32_t hardwareThreads = thread::hardware_concurrency();
+      const uint32_t workers = worker_scaling::resolveGeometryWorkerCount(
+        D3D9Rtx::numGeometryProcessingThreads(),
+        hardwareThreads);
+      Logger::info(str::format("[D3D9Rtx] Geometry worker threads: ", workers, " (", hardwareThreads, " logical processors)"));
+      return workers;
+    }
+  }
+
   // Without the D3D9 frontend, no device converts its draws.
   D3D9Rtx::D3D9Rtx(D3D9DeviceEx* d3d9Device, bool enableDrawCallConversion)
     : m_rtStagingData(d3d9Device->GetDXVKDevice(), "RtxStagingDataAlloc: D3D9", (VkMemoryPropertyFlagBits) (VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
     , m_parent(d3d9Device)
     , m_enableDrawCallConversion(REMIX_D3D9_FRONTEND && enableDrawCallConversion)
-    , m_pGeometryWorkers(REMIX_D3D9_FRONTEND && enableDrawCallConversion ? std::make_unique<GeometryProcessor>(numGeometryProcessingThreads(), "geometry-processing") : nullptr) {
+    , m_pGeometryWorkers(REMIX_D3D9_FRONTEND && enableDrawCallConversion ? std::make_unique<GeometryProcessor>(static_cast<uint8_t>(resolveD3D9GeometryWorkerCount()), "geometry-processing") : nullptr) {
   }
 
   void D3D9Rtx::SkinningMatrixPool::clear() {

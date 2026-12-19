@@ -58,6 +58,7 @@ util_src = files([
   'util_frame_pacer.h',
 
   'util_threadpool.h',
+  'util_worker_scaling.h',
   'util_stress.cpp',
   'util_stress.h',
   'util_atomic_queue.h',
