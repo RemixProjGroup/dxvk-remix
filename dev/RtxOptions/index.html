@@ -11140,6 +11140,14 @@
 <td style="text-align: left;">The default roughness anisotropy to use for non-replaced "legacy" materials. Should be in the range -1 to 1, where 0 is isotropic.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.legacyMaterial.applyToApiMaterials</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Shades materials created through the Remix API, and replacement materials, with rtx.legacyMaterial.specularLevel and rtx.legacyMaterial.fresnelGrazing, as non-replaced legacy materials are. Turn it on for a game integration that converts its own materials to API materials, so they look like the same materials drawn through D3D9. Read when a material is built.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.legacyMaterial.emissiveColorConstant</td>
 <td style="text-align: center;">float3</td>
 <td style="text-align: center;">0, 0, 0</td>
