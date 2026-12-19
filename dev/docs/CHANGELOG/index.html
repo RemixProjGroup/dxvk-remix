@@ -4424,6 +4424,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fix-a-failed-texture-read-no-longer-shows-uninitialized-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: a failed texture read no longer shows uninitialized memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-turning-replacements-off-no-longer-leaves-replacement-instances-on-api-draws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: turning replacements off no longer leaves replacement instances on API draws
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11233,6 +11255,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fix-a-failed-texture-read-no-longer-shows-uninitialized-memory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: a failed texture read no longer shows uninitialized memory
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-turning-replacements-off-no-longer-leaves-replacement-instances-on-api-draws" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: turning replacements off no longer leaves replacement instances on API draws
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -17970,6 +18014,14 @@
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: <a href="../../documentation/HexTiling/">HexTiling.md</a>, <a href="../../RtxOptions/">RtxOptions.md</a>, <a href="../RemixApi/">RemixApi.md</a></p>
+<h3 id="fix-a-failed-texture-read-no-longer-shows-uninitialized-memory">Fix: a failed texture read no longer shows uninitialized memory<a class="headerlink" href="#fix-a-failed-texture-read-no-longer-shows-uninitialized-memory" title="Permanent link">&para;</a></h3>
+<p>When a mip could not be read from disk, the texture manager still swapped in a new image with nothing copied into it. The texture now keeps the mips it has and asks again later, and the log names up to 64 such files instead of one. From New Vegas RTX 1.2.0.
+- Options: none.
+- Commits: the commit that adds this entry.</p>
+<h3 id="fix-turning-replacements-off-no-longer-leaves-replacement-instances-on-api-draws">Fix: turning replacements off no longer leaves replacement instances on API draws<a class="headerlink" href="#fix-turning-replacements-off-no-longer-leaves-replacement-instances-on-api-draws" title="Permanent link">&para;</a></h3>
+<p>When a mesh replacement went away, an external draw kept the replacement's prim slots. With a different number of submeshes, instances had no slot and were never collected, so the game slowed down over time. External draws now start over when the replacement is gone or the submesh count changed. From New Vegas RTX 1.2.0; the other direction was already handled.
+- Options: none.
+- Commits: the commit that adds this entry.</p>
 <h3 id="fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late">Fix: haze and clouds no longer jump when the ground height is measured late<a class="headerlink" href="#fix-haze-and-clouds-no-longer-jump-when-the-ground-height-is-measured-late" title="Permanent link">&para;</a></h3>
 <p>With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.
 - Options: none. <code>rtx.atmosphere.groundLevelWorldUnits</code> at 0 now starts Auto from the ground under the camera instead of height 0.
