@@ -43,6 +43,7 @@ Performance mode's reduced direct light no longer turns off RTXDI's initial visi
 A presenter that recreates its own swap chain (a resize, a lost swap chain, or the DLSS frame generation presenter matching its image count to the frame multiplier) now passes the current swap chain as `oldSwapchain` instead of destroying it first. On a tester's RTX 5070 Ti, a window whose swap chain had been destroyed after showing frames stayed in use for the rest of the session: every later create failed with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` and the game showed no picture. The presenter switch from the 2026-12-10 fix already retired the old swap chain this way, and that create succeeded on the same machine.
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
+
 ### Crash fix: the texture list of the Remix menu is locked
 The list of game textures that the Remix menu shows had no lock, so a texture added on one thread while another thread released one or the menu read the list could crash the runtime. It happened in New Vegas while a save loaded, when the plugin imported textures through the Remix API. Every read and change of the list now takes one lock.
 - Commits: the commit that adds this entry.
@@ -86,6 +87,7 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+
 ### Material hints from D3D9 render states (legacy material protocol)
 A game wrapper that turns shader draws into fixed-function draws can name the stages of the diffuse, normal, glow and height maps, a glossiness, a metallic value, a glow tint and extra categories in D3D9 render states 42, 149, 169 and 177, and the D3D9 frontend builds the draw's material from them. RGB normal maps, gloss in a normal map's alpha, glow and height maps reach the path tracer for wrapped draws that had only an albedo before. Same render states and meanings as New Vegas RTX, mapped onto inputs the opaque material already has, so no material record or shader changed. Not carried over: the specular-mask reading of normal alpha, `glossRoughnessMax` below 1 on D3D9 draws and the hue of a coloured glow tint (see the document).
 - Options: added `rtx.fnvProtocol.enable` (default off), `rtx.fnvProtocol.glowEmissiveIntensity` (1) and `rtx.fnvProtocol.heightDisplaceIn` (0.05), under Material Options, Material Hints From the Game, together with the normal map alpha options, which moved there from Host Integration and now also apply to these draws. Preset-independent: they describe a game's materials, not a quality trade.
