@@ -8,6 +8,10 @@ interval, which then covers held frames only. Results go to <recording>/bench/<n
 with the final screenshot. --save-baseline stores the run as a baseline; --baseline compares against
 one: per-pass deltas, frame time, and screenshot PSNR. Exit code 1 when the image check fails or a
 pass slows down by more than the thresholds.
+
+NUMOS skies start their clouds at a random place each session (rtx.atmosphere.cloudRandomStart), which would
+fail the image check; every run pins them with --set rtx.atmosphere.cloudRandomStart=False unless --set gives
+that option itself.
 """
 import argparse, json, os, re, shutil, subprocess, sys, time
 from pathlib import Path
@@ -18,6 +22,8 @@ REPLAY = HERE / "bin" / "remix_replay.exe"
 PSNR_FAIL_DB = 40.0          # replay vs replay noise floor is ~56 dB
 SLOWER_FAIL_PCT = 10.0       # per pass, only for passes above MIN_PASS_MS
 MIN_PASS_MS = 0.5
+# Options every run sets unless --set names them: the same clouds in every run, so screenshots compare.
+PINNED = {"rtx.atmosphere.cloudRandomStart": "False"}
 # [PerfCpu] fields (p50 of each interval, averaged); CS-thread work for the API path.
 CPU_KEYS = ["csThreadCpuMsPerFrame", "inject", "scenePrep", "retainedReplay", "apiDraws", "apiDraws.geometry",
             "apiDraws.instance", "apiDrawsPerFrame", "flush"]
@@ -31,6 +37,10 @@ def run_replay(args, rec: Path, runtime: Path):
     start = time.time()
     cmd = [str(REPLAY), str(rec), "--runtime", str(runtime), "--marker", str(args.marker),
            "--hold", str(args.hold), "--perf", "--screenshot", "--size", args.size]
+    given = {kv.split("=", 1)[0].strip() for kv in args.set or []}
+    for key, value in PINNED.items():
+        if key not in given:
+            cmd += ["--set", f"{key}={value}"]
     for kv in args.set or []:
         cmd += ["--set", kv]
     for at, kv in args.set_at or []:

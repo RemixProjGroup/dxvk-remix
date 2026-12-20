@@ -30,6 +30,38 @@ Entry format:
 
 ## 2026-12-19
 
+### NUMOS: a different sky each session
+Every session started the clouds' wind drift and evolution at zero, so each launch opened on the same clouds in the same places. The first frame now moves both to a random place within 200 km. Switching the option off returns the clouds to the fixed start, and switching it on picks a new place, so a test route can pin the sky after loading. A seed with clocks still sets the clouds' place, and a GPU device reset no longer moves the clouds back to the start. Replays: `tools/remix_replay/bench.py` pins the start by itself; other image comparisons pass `--set rtx.atmosphere.cloudRandomStart=False` (or set it in `rtx.conf`).
+- Options: added `rtx.atmosphere.cloudRandomStart` (default on: changes the clouds of every NUMOS game at each start; `rtx.atmosphere.cloudRandomStart = False` in a game's `rtx.conf`, or the default `false` in NUMOS `include/numos/settings_fields.inl`, restores the fixed start). In the user menu: Cloud Settings > New Clouds Each Session. It costs nothing, so no graphics preset sets it.
+- Commits: NUMOS d227161, 1cf43ec, 1458ed0 (from efa7bcb, 82f70b1, 3ef633f on the Fallout 4 line), and this commit.
+- Docs: `wiki/developers/testing.md`, "API recording and replay"
+
+### Fix: no bands or stripes on backlit cumulus flanks at a low sun
+At a low sun, sunlit cumulus flanks showed horizontal bands about 50-100 m apart and, after a first fix, faint stripes one shadow map slice apart: the far part of the sun path was read between two of the shadow map's stored depths, which lie over a kilometre apart at a low sun, and the gap to the next stored depth was marched with two taps. The map is now read at a stored depth and the gap is marched with evenly spaced taps every 0.2 km (1 to 16). Cloud render (NUMOS viewer, 1080p, 3 km altitude, median of 8 runs, measured on the Fallout 4 line): 2.79 to 3.10 ms at a 4-degree sun, unchanged at 45 degrees.
+- Options: none.
+- Commits: NUMOS 031c791, fddb73f, a4f899c (from 95b7c2d, 141953e on the Fallout 4 line; pass table regenerated), and this commit.
+
+### Fix: no square blocks in the clouds after an instant weather switch
+The weather-jump reset capped the cloud filter's history at 2 samples, so a pixel kept two thirds of the old sky per march, and at the quarter and sixteenth march rates a pixel not marched in a still view took nothing new: the old clouds stayed for a second or more as flat square patches. During a jump the history now counts at most half a sample and every pixel's fresh value counts as a full one. A gradual weather ease is unchanged.
+- Options: none (the `rtx.atmosphere.cloudWeatherJumpResetFrames` description follows).
+- Commits: NUMOS f33f054, a4f899c (from dbe9141 on the Fallout 4 line), and this commit.
+
+### Fix: the glow around the sun no longer lights clouds the sun does not reach
+The disk aureole dimmed the sunlight by the cloud along the view ray only, so thin gaps in a cloud deck far from the sun got bright, hard-edged, sun-coloured patches. It now follows the light from the sun to each point in the cloud and on to the camera, and takes the cloud's tint. The glow right at the sun behind a thin veil is about 10% dimmer.
+- Options: none.
+- Commits: NUMOS 5f84f3b, a4f899c (from c18a922 on the Fallout 4 line), and this commit.
+- Docs: NUMOS `docs/night-sky.md`, "Disk aureole"
+
+### NUMOS haze v3: lamp glow keeps its size on screen, and reaches 5 froxels by default
+With froxels smaller than the default 8 pixels, the per-pixel glow around lamps shrank with them and its hand-over to the froxels showed as a ring close around the lamp; at the old default of 3 froxels the ring showed at the default size too. Froxels smaller than 8 pixels now count as 8 for the glow's reach, and the reach is 5 froxels. Only haze v3 with lamps changes; the glow covers more pixels, so it costs somewhat more where many lamps are on screen (not measured on dev).
+- Options: default changed `rtx.atmosphere.hazeGlowWindowFroxels` 3 → 5 (`rtx.atmosphere.hazeGlowWindowFroxels = 3` in a game's `rtx.conf` restores the old reach at the default froxel size; the old reach with smaller froxels needs the NUMOS `src/renderer.cpp` line that scales `hazeGlowWindowFroxels` by `8 / froxel size` taken out).
+- Commits: NUMOS 930857e (from 68af8fe on the Fallout 4 line), and this commit.
+
+### Fix: NUMOS sky LUTs could re-bake every frame
+The sky LUT and voxel grid cache keys compared the whole C++ `AtmosphereArgs`, including 4 bytes of tail padding that C++ does not promise to zero or copy. Depending on the compiler's code, the keys then differed in every frame and the sky LUTs re-baked every frame (NUMOS's own `testSkyLutsStayCached` failed on dev's NUMOS pin). The keys now compare the struct up to its last member. Not measured in a game.
+- Options: none.
+- Commits: NUMOS 3698127 (new in this sync, not on the Fallout 4 line), and this commit.
+
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
 - Options: none.

@@ -1072,6 +1072,10 @@ namespace dxvk {
                  "but noisy and soft in motion.",
                  values, names, 4);
     }
+    userSetting("cloudRandomStart", "New Clouds Each Session",
+                "Starts each session at a random place in the cloud field, so the sky differs every time the game "
+                "starts. Turn it off for the same clouds on every start. Switching it off returns the clouds to that "
+                "fixed start, and switching it on picks a new random place.");
     ImGui::EndDisabled();
   }
 
