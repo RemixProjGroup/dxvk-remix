@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-19
 
+### Games can switch the night exposure off indoors (`__sky.nightCompensation`)
+The Halo Meter darkens dim scenes so that nights look like night. It did the same to dim interiors, which a game may show at normal brightness. The game can now report how much of it applies (`SetGameValue`, 0 to 1). Read only while `rtx.weather.gameSky` is on; without the value the factor is exactly 1, so games that do not send it are unchanged.
+- Options: none new (gated by `rtx.weather.gameSky`).
+- Commits: ported from the Fallout 4 line, 423847d060a.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+
 ### The Halo Meter can weigh saturated light (`rtx.autoExposure.halo.saturatedLightWeight`)
 The meter takes the plain channel average, so a scene lit by one strong hue (red lamp light in a game's night town) meters like a neutral one, and that hue is driven about 2x over the target and clips. The new weight meters part of the way towards the strongest channel; neutral scenes do not change. At the default 0 the shader takes the plain average through a branch, so metering is exactly as before for every game.
 - Options: added `rtx.autoExposure.halo.saturatedLightWeight` (default 0, the old behaviour; 0.5 is a good value for games with strongly coloured lamps). It changes the metering, not quality.

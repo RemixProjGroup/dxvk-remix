@@ -4817,6 +4817,7 @@
     {"key": "__sky.lightningFromGame", "type": "bool", "meaning": "\"1\" stops the automatic lightning strikes, so the sky flashes only when the game does.", "reader": "NUMOS clouds", "enabledBy": "rtx.atmosphere.lightningEnable"},
     {"key": "__sky.settings", "type": "text", "meaning": "The game's live sky settings: \"key=value;key=value\" with NUMOS setting names.", "reader": "NUMOS weather", "enabledBy": "rtx.weather.gameSky"},
     {"key": "__sky.exposureBias", "type": "number", "meaning": "Exposure bias in stops, added to the tone mapper's.", "reader": "Tone mapping", "enabledBy": "rtx.weather.gameSky"},
+    {"key": "__sky.nightCompensation", "type": "number", "meaning": "How much of the Halo Meter's night compensation applies, 0 to 1 (1 without the value): 0 keeps dim interiors from being darkened like a night.", "reader": "Auto exposure", "enabledBy": "rtx.weather.gameSky"},
     {"key": "__sky.interior", "type": "bool", "meaning": "\"1\" while the player is in an interior: the second cloud layer is off and the v3 haze uses its interior settings.", "reader": "NUMOS weather", "enabledBy": "rtx.atmosphere.hazeMode"},
     {"key": "__sky.sealed", "type": "bool", "meaning": "\"1\" while the interior has no sky at all: the v3 haze then leaves out the sun and the sky.", "reader": "NUMOS weather", "enabledBy": "rtx.atmosphere.hazeMode"},
     {"key": "__mcrtx.world_origin.x", "type": "number", "meaning": "X of the render origin the host submits the scene relative to.", "reader": "Camera origin", "enabledBy": "rtx.worldOrigin.enable"},

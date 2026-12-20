@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-19: `__sky.nightCompensation` (`SetGameValue`): how much of the Halo Meter's night
+  compensation applies, 0 to 1, while `rtx.weather.gameSky` is on. 1 without the value. No
+  interface change. See `docs/RemixSkyAPI.md`.
 - 2026-12-13: version 1.13.0, hex tiling. New category bit
   `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
   repetition of the instance's tiled textures, like the texture list
