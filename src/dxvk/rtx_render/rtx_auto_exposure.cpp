@@ -100,6 +100,7 @@ namespace dxvk {
       RemixGui::DragFloat("Exposure Ceiling", &maxEvObject(),        0.1f,   0.0f,  24.0f, "%.1f EV", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::Checkbox("Meter Lighting (divide albedo out)", &demodulateAlbedoObject());
       RemixGui::Checkbox("Exclude View Model", &excludeViewModelObject());
+      RemixGui::DragFloat("Saturated Light Weight", &saturatedLightWeightObject(), 0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::Checkbox("Addon-Faithful Sky (no floor / hold)", &addonFaithfulObject());
       ImGui::BeginDisabled(addonFaithful());
       RemixGui::DragFloat("Sky Weight Max",       &skyWeightMaxObject(), 0.01f,  0.0f,   1.0f, "%.2f",    ImGuiSliderFlags_AlwaysClamp);
@@ -259,6 +260,7 @@ namespace dxvk {
     }
     args.demodulateAlbedo = demodulateAlbedo() ? 1u : 0u;
     args.excludeViewModel = excludeViewModel() ? 1u : 0u;
+    args.saturatedLightWeight = std::clamp(saturatedLightWeight(), 0.0f, 1.0f);
     if (addonFaithful()) {
       // The addon: sky at full weight whatever its brightness, no mean floor, no hold.
       args.skyWeightMax = 1.0f;
