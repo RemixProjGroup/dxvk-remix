@@ -634,6 +634,9 @@ struct RaytraceArgs {
   // authored at the original size, such as subsurface radii.
   float viewModelDistanceScale;
 
+  // rtx.skyProvider.sunReflectionFogPower, see skyProviderCloudShadowAndReflectionShare (sky_provider.slangh). 1 = off.
+  float sunReflectionFogPower;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

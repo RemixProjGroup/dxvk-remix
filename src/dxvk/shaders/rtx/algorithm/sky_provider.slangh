@@ -65,6 +65,24 @@ float skyProviderCloudShadow(vec3 worldPosition, vec3 directionToLight)
        * numosHazeLightTransmittance(worldPosition, directionToLight, skyArgs);
 }
 
+// skyProviderCloudShadow for the sun's own NEE sample: the same transmittance (same value, same order of operations),
+// and in reflectionShare what more the haze's fog takes from the light's reflection than from its diffuse light: the
+// fog's transmittance to the power rtx.skyProvider.sunReflectionFogPower - 1 (the return value already holds the
+// first power). A glossy surface mirrors a sun so much brighter than the rest of the picture that the fog's true share
+// of it still clips to white, so the sun seemed to shine on the surface as if nothing were in front of it.
+// The fog is evaluated once; at the default power of 1 reflectionShare is exactly 1 and no pow runs.
+float skyProviderCloudShadowAndReflectionShare(vec3 worldPosition, vec3 directionToLight, out float reflectionShare)
+{
+  const float hazeTransmittance = numosHazeLightTransmittance(worldPosition, directionToLight, skyArgs);
+  reflectionShare = 1.0f;
+  if (cb.sunReflectionFogPower > 1.0f)
+  {
+    reflectionShare = pow(max(hazeTransmittance, 1e-6f), cb.sunReflectionFogPower - 1.0f);
+  }
+  return sampleCloudGroundShadow_OptionB(worldPosition, directionToLight, skyArgs, cb.isZUp != 0)
+       * hazeTransmittance;
+}
+
 // Returns the sky light, clouds included, arriving from a direction, for particles and volumes.
 vec3 skyProviderAmbient(vec3 directionWorld)
 {

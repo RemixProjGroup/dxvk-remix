@@ -133,6 +133,7 @@ void evalNEEPrimary(
   out float illuminance,
   bool isValidLightSample,
   LightSample lightSample,
+  float specularShare,  // of the light's reflection (skyProviderCloudShadowAndReflectionShare), 1 for lights that are not the sky's
   float invSelectionPdf, 
   uint8_t sampledTransportPortalIndex, 
   GeometryFlags geometryFlags, 
@@ -189,7 +190,7 @@ void evalNEEPrimary(
 
     weightedLightRadiance = (invSelectionPdf / lightSample.solidAnglePdf) * lightSample.radiance;
     weightedDiffuseRadiance = throughput * (weightedLightRadiance * (splitWeight.diffuseReflectionWeight + splitWeight.diffuseTransmissionWeight));
-    weightedSpecularRadiance = throughput * (weightedLightRadiance * splitWeight.specularReflectionWeight);
+    weightedSpecularRadiance = throughput * (weightedLightRadiance * (specularShare * splitWeight.specularReflectionWeight));
   }
 
   // A sample whose unshadowed luminance is below cullBelowLuminance traces no ray and adds no light.
@@ -294,7 +295,7 @@ void evalNEEPrimary(
 
   // SSS is a generic version for diffuse, remove the diffuse lobe when SSS is enabled to avoid duplication.
   const vec3 diffuseLobeWeight = !isDiffusionProfileSss ? splitWeight.diffuseReflectionWeight : vec3(0.0f, 0.0f, 0.0f);
-  const vec3 specularLobeWeight = splitWeight.specularReflectionWeight;
+  const vec3 specularLobeWeight = specularShare * splitWeight.specularReflectionWeight;
   const vec3 diffuseTransmissionLobeWeight = splitWeight.diffuseTransmissionWeight;
 
   // TODO: Handle Transmission Weight
@@ -337,6 +338,7 @@ void evalDedicatedSunPrimary(
   out float hitDistance,
   out float contributionLuminance,
   LightSample lightSample,
+  float specularShare,
   float invSelectionPdf,
   GeometryFlags geometryFlags,
   Ray viewRay,
@@ -387,7 +389,7 @@ void evalDedicatedSunPrimary(
   const vec3 commonLightThroughput = (invSelectionPdf / lightSample.solidAnglePdf) * vec3(visibility.attenuation);
 
   const vec3 diffuseRadiance = lightSample.radiance * (diffuseLobeWeight + splitWeight.diffuseTransmissionWeight) * commonLightThroughput;
-  const vec3 specularRadiance = lightSample.radiance * splitWeight.specularReflectionWeight * commonLightThroughput;
+  const vec3 specularRadiance = lightSample.radiance * (specularShare * splitWeight.specularReflectionWeight) * commonLightThroughput;
 
   diffuseLobeRadiance += throughput * diffuseRadiance;
   specularLobeRadiance += throughput * specularRadiance;
@@ -436,20 +438,21 @@ bool sampleDedicatedSunPrimary(
   }
 
   // Same cloud shadow fold the single-sample path of integrateDirectPath applies to a sampled sun.
+  float specularShare = 1.0f;
   if (skyProviderActive())
   {
     const DecodedPolymorphicLight sunDecoded = decodePolymorphicLight(lights[sunLightIdx]);
     if (sunDecoded.atmosphereCloudShadowed)
     {
       const vec3 dirToSun = normalize(sunSample.position - primarySurfaceInteraction.position);
-      sunSample.radiance *= skyProviderCloudShadow(primarySurfaceInteraction.position, dirToSun);
+      sunSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToSun, specularShare);
     }
   }
 
   evalDedicatedSunPrimary(
     throughput, pixelCoordinate,
     sunDiffuseRadiance, sunSpecularRadiance, sunHitDistance, sunLuminance,
-    sunSample, sunInvPmf, geometryFlags,
+    sunSample, specularShare, sunInvPmf, geometryFlags,
     primaryRay, primaryMinimalRayInteraction, primarySurfaceInteraction,
     opaqueSurfaceMaterialInteraction);
   return true;
@@ -808,6 +811,7 @@ void integrateDirectPath(
 
     // Folds the per-pixel cloud transmittance onto the NEE radiance of the sky provider's cloud-shadowed lights (the sun).
     // It is correct indoors because the light's own shadow ray handles the roof.
+    float specularShare = 1.0f;
     if ((rtxdiLightSampleValid || risLightSampleValid)
         && skyProviderActive()
         && lightIdx != kInvalidLightIdx)
@@ -816,7 +820,7 @@ void integrateDirectPath(
       if (cloudShadowLight.atmosphereCloudShadowed)
       {
         const vec3 dirToLight = normalize(lightSample.position - primarySurfaceInteraction.position);
-        lightSample.radiance *= skyProviderCloudShadow(primarySurfaceInteraction.position, dirToLight);
+        lightSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToLight, specularShare);
       }
     }
 
@@ -851,7 +855,7 @@ void integrateDirectPath(
         throughput, pixelCoordinate,
         diffuseLobeRadiance, specularLobeRadiance, lightHitDistance, hasOpaqueHit, illuminance,
         isValidLightSample, lightSample,
-        inverseSelectionPdf, sampledTransportPortalIndex, geometryFlags,
+        specularShare, inverseSelectionPdf, sampledTransportPortalIndex, geometryFlags,
         primaryRay, primaryMinimalRayInteraction, primarySurfaceInteraction,
         opaqueSurfaceMaterialInteraction,
         localCullLuminance,
@@ -1131,6 +1135,7 @@ void integrateDirectShadePath(
         lightSample, inverseSelectionPdf, lightIdx, customIndex, cb.lightBvhPrimaryCandidateCount);
     }
 
+    float specularShare = 1.0f;
     if ((rtxdiLightSampleValid || risLightSampleValid)
         && skyProviderActive()
         && lightIdx != kInvalidLightIdx)
@@ -1139,7 +1144,7 @@ void integrateDirectShadePath(
       if (cloudShadowLight.atmosphereCloudShadowed)
       {
         const vec3 dirToLight = normalize(lightSample.position - primarySurfaceInteraction.position);
-        lightSample.radiance *= skyProviderCloudShadow(primarySurfaceInteraction.position, dirToLight);
+        lightSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToLight, specularShare);
       }
     }
 
@@ -1163,7 +1168,7 @@ void integrateDirectShadePath(
 
       const vec3 weightedLightRadiance = (inverseSelectionPdf / lightSample.solidAnglePdf) * lightSample.radiance;
       const vec3 weightedDiffuseRadiance = throughput * (weightedLightRadiance * (splitWeight.diffuseReflectionWeight + splitWeight.diffuseTransmissionWeight));
-      const vec3 weightedSpecularRadiance = throughput * (weightedLightRadiance * splitWeight.specularReflectionWeight);
+      const vec3 weightedSpecularRadiance = throughput * (weightedLightRadiance * (specularShare * splitWeight.specularReflectionWeight));
 
       header |= INTEGRATE_DIRECT_SPLIT_FLAG_LOCAL;
       header |= rtxdiLightSampleValid ? INTEGRATE_DIRECT_SPLIT_FLAG_RTXDI : 0u;
@@ -1192,13 +1197,14 @@ void integrateDirectShadePath(
                                 directIsThinOpaqueSubsurface(opaqueSurfaceMaterialInteraction), customIndex,
                                 sunLightIdx, sunSample, sunInvPmf))
       {
+        float sunSpecularShare = 1.0f;
         if (skyProviderActive())
         {
           const DecodedPolymorphicLight sunDecoded = decodePolymorphicLight(lights[sunLightIdx]);
           if (sunDecoded.atmosphereCloudShadowed)
           {
             const vec3 dirToSun = normalize(sunSample.position - primarySurfaceInteraction.position);
-            sunSample.radiance *= skyProviderCloudShadow(primarySurfaceInteraction.position, dirToSun);
+            sunSample.radiance *= skyProviderCloudShadowAndReflectionShare(primarySurfaceInteraction.position, dirToSun, sunSpecularShare);
           }
         }
 
@@ -1223,7 +1229,7 @@ void integrateDirectShadePath(
         DirectSplitRecords[directSplitAddress(pixelCoordinate, INTEGRATE_DIRECT_SPLIT_PLANE_SUN)] = uint4(
           directSplitPackRadiance(
             sunScale * (sunSample.radiance * (sunWeight.diffuseReflectionWeight + sunWeight.diffuseTransmissionWeight)),
-            sunScale * (sunSample.radiance * sunWeight.specularReflectionWeight)),
+            sunScale * (sunSample.radiance * (sunSpecularShare * sunWeight.specularReflectionWeight))),
           sphereDirectionToSnorm2x16(sunDirection));
       }
     }

@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### Fog can hide the sun's reflection more than it dims the sunlight
+A glossy surface mirrors the sun so brightly that the share of it thin ground fog lets through still clips to white, so wet or polished surfaces sparkled in fog as if nothing were in front of the sun. Haze v3's fog transmittance can now be applied to the sun's and moon's reflection as a power, without changing their diffuse light. At the default of 1 the picture is unchanged.
+- Options: added `rtx.skyProvider.sunReflectionFogPower` (default 1 = off), in the sky menu under Ground fog ("Fog Hides Sun Reflections").
+- Commits: this commit (from the Fallout 4 line, c4f3d2660ed).
+
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
 - Options: none.

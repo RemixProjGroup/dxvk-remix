@@ -441,6 +441,7 @@ namespace dxvk {
   void RtxNumos::beginFrame(RtxContext& ctx, RaytraceArgs& constants) {
     constants.skyRadianceUnscale = 1.0f;
     constants.skyArgsProbe = 0u;
+    constants.sunReflectionFogPower = std::clamp(sunReflectionFogPower(), 1.0f, 16.0f);
     if (!m_argsCleared) {
       ctx.clearBuffer(m_argsBuffer, 0, m_argsBuffer->info().size, 0);
       m_argsCleared = true;
