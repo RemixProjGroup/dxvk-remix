@@ -41,5 +41,5 @@ void main(uint2 pixel : SV_DispatchThreadID)
   }
 
   const float4 color = Color[pixel];
-  Color[pixel] = float4(color.rgb * cb.scale, color.a);
+  Color[pixel] = float4(min(color.rgb * cb.scale, 65504.0f), color.a);
 }

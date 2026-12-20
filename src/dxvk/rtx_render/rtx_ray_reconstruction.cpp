@@ -132,6 +132,8 @@ namespace dxvk {
   }
 
   float DxvkRayReconstruction::updateInputScale(bool resetHistory) {
+    // The input may stay this far from P: 16-bit floats have the range, and P often steps back soon after.
+    constexpr float kHeldStops = 6.0f;
     if (resetHistory || !smoothPreExposureSteps()) {
       m_inputScaleStops = 0.0f;
       return 1.0f;
@@ -139,12 +141,12 @@ namespace dxvk {
     if (PreExposure::stepped()) {
       // P moved by a power of two: this frame's input stays at the scale of the history.
       m_inputScaleStops -= std::log2(PreExposure::historyRatio());
-    } else {
-      // Back to P over about 100 frames for a step of two stops: to DLSS-RR, light that fades by about 1% per frame.
-      constexpr float kStopsPerFrame = 0.02f;
-      const float move = std::max(kStopsPerFrame, std::fabs(m_inputScaleStops) * 0.01f);
-      m_inputScaleStops = m_inputScaleStops > 0.0f ? std::max(m_inputScaleStops - move, 0.0f)
-                                                   : std::min(m_inputScaleStops + move, 0.0f);
+    } else if (std::fabs(m_inputScaleStops) > kHeldStops) {
+      // Too far from P: back to the edge of the held range. To DLSS-RR every move is a change of all light, and a faster
+      // one (0.05 stops per frame) visibly darkens the image and wears the history down.
+      constexpr float kStopsPerFrame = 0.004f;
+      const float excess = std::fabs(m_inputScaleStops) - kHeldStops;
+      m_inputScaleStops -= std::copysign(std::min(kStopsPerFrame, excess), m_inputScaleStops);
     }
     return std::exp2(m_inputScaleStops);
   }
@@ -270,8 +272,9 @@ namespace dxvk {
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
     }
 
-    // 1 except while the input is held at the scale of the history after a pre-exposure step: the two scale passes
-    // run only then.
+    // 1 until the first pre-exposure step after a history reset. After a step the input is held at the scale of the
+    // history until P steps back, the history resets or the option is turned off; the two scale passes run only while
+    // it is not 1.
     const float inputScale = updateInputScale(resetHistory);
     if (inputScale != 1.0f) {
       ScopedGpuProfileZone(ctx, "Scale DLSS-RR Input");
