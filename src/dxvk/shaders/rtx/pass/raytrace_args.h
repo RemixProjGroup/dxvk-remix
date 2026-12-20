@@ -634,6 +634,10 @@ struct RaytraceArgs {
   // authored at the original size, such as subsurface radii.
   float viewModelDistanceScale;
 
+  // rtx.hostCalibration.exposureRelativeViewModelEmissive: the emission of view model surfaces is multiplied by this
+  // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
+  float viewModelEmissiveExposureScale;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

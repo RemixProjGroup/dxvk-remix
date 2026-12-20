@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### First-person glow can follow the exposure (`rtx.hostCalibration.exposureRelativeViewModelEmissive`)
+Glowing view model surfaces (a wrist computer's screen and lamps, a weapon's lights) emit at a fixed level, so when auto exposure lifts a dark scene by several stops they are lifted too and a lit screen becomes a flat, clipped colour (Fallout 4's Pip-Boy). With the option on, their emission is multiplied by `viewModelEmissiveReferenceExposure / exposure`, so they look on screen as at the reference exposure whatever the scene, as a game draws them. The light they cast on the hands follows. Off by default: the scale is then 0 and the resolve multiplies nothing, so other games are unchanged.
+- Options: added `rtx.hostCalibration.exposureRelativeViewModelEmissive` (default off), `rtx.hostCalibration.viewModelEmissiveReferenceExposure` (default 1).
+- Commits: ported from the Fallout 4 line, aa1f6098cfa.
+
 ### Games can switch the night exposure off indoors (`__sky.nightCompensation`)
 The Halo Meter darkens dim scenes so that nights look like night. It did the same to dim interiors, which a game may show at normal brightness. The game can now report how much of it applies (`SetGameValue`, 0 to 1). Read only while `rtx.weather.gameSky` is on; without the value the factor is exactly 1, so games that do not send it are unchanged.
 - Options: none new (gated by `rtx.weather.gameSky`).
