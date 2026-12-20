@@ -28,10 +28,10 @@ namespace dxvk {
     RTX_OPTION_FLAG("rtx.preExposure", bool, forceUnity, false, RtxOptionFlags::NoSave,
                     "Debug: forces the pre-exposure to 1, for example to read radiance debug views in physical units or "
                     "to compare with pre-exposure off. Not saved.");
-    RTX_OPTION("rtx.preExposure", float, hysteresisStops, 1.0f,
+    RTX_OPTION("rtx.preExposure", float, hysteresisStops, 4.0f,
                "Pre-exposure: how far, in stops beyond half a stop, the exposure must move from the current "
                "pre-exposure before it steps to the nearest power of two. Each step rescales or resets temporal "
-               "history, so steps should be rare.");
+               "history, so steps should be rare; 16-bit buffers have the range for several stops of drift.");
     RTX_OPTION("rtx.preExposure", int32_t, minLog2, -16,
                "Pre-exposure: the lowest allowed pre-exposure, as a power of two.");
     RTX_OPTION("rtx.preExposure", int32_t, maxLog2, 20,
