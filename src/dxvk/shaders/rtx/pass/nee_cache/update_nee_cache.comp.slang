@@ -507,6 +507,16 @@ void updateTriangleSample(NEECell cell, uint2 localIndex, uint3 threadIndex)
       cell.setSample(i, sample);
     }
   }
+  else if (cb.preExposureHistoryRatio != 1.0f)
+  {
+    // The preserved samples hold radiance at the pre-exposure of the frame that wrote them (rtx_pre_exposure.h).
+    for (int i = localIndex.x; i < NEE_CACHE_SAMPLES; i += NEE_CACHE_ELEMENTS)
+    {
+      NEESample sample = cell.getSample(i);
+      sample.radiance *= cb.preExposureHistoryRatio;
+      cell.setSample(i, sample);
+    }
+  }
   GroupMemoryBarrierWithGroupSync();
 }
 

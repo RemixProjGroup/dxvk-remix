@@ -78,6 +78,9 @@ namespace dxvk {
 
     bool m_resetState = true;
     bool m_haloResetState = true;
+    // Frames the meter has run since the last pre-exposure step, saturating. The meter holds the exposure for the
+    // first frames after a step, see dispatchHaloMeter.
+    uint32_t m_framesSincePreExposureStep = ~0u;
 
     RTX_OPTION("rtx.autoExposure", bool, enabled, true,
                "Adjusts exposure automatically, so the image is neither too bright nor too dark. The meter is the "

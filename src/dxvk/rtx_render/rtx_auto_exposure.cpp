@@ -45,6 +45,12 @@
 namespace dxvk {
   // Defined within an unnamed namespace to ensure unique definition across binary
   namespace {
+    // The frames after a pre-exposure step the meter holds the exposure for. A step restarts the temporal histories
+    // that are not rescaled (the froxel radiance, NRC), so these frames are not a fair reading of the
+    // scene. Adapting to them can move the exposure far enough for the next step, which restarts the histories
+    // again. A step needs at least hysteresisStops + 0.5 stops of drift, so a short hold is not visible.
+    constexpr uint32_t kPreExposureStepHoldFrames = 8;
+
     // Halo Meter (halocedlaart Halo CE addon's Meter / MeterResolve, see the .comp.slang
     // headers for provenance).
     class AutoExposureHaloMeterShader : public ManagedShader {
@@ -281,6 +287,17 @@ namespace dxvk {
       dt = std::clamp(dt, 0.0f, 0.25f);
       const float speedValue = speed() > 0.0f ? speed() : 0.0f;
       args.adaptation = 1.0f - std::exp(-dt * speedValue);
+    }
+    // A blend of 0 keeps the adapted exposure. A snap after a reset still happens, because the resolve snaps
+    // whenever nothing has been metered since the reset.
+    if (PreExposure::stepped()) {
+      m_framesSincePreExposureStep = 0;
+    }
+    if (m_framesSincePreExposureStep < kPreExposureStepHoldFrames) {
+      args.adaptation = 0.0f;
+    }
+    if (m_framesSincePreExposureStep != ~0u) {
+      ++m_framesSincePreExposureStep;
     }
 
     ctx->pushConstants(0, sizeof(args), &args);

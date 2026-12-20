@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-19
 
+### Fix: auto exposure no longer pumps after a pre-exposure step
+A pre-exposure step restarts the temporal histories that are not rescaled (the froxel radiance, NRC), and the auto exposure meter adapted to those restarted frames far enough to cause the next step: a repeating brightness and colour cycle indoors (seen in Fallout 4 and New Vegas; forcing the pre-exposure to 1 stopped it). The meter now holds the exposure for 8 frames after a step; a step needs at least `rtx.preExposure.hysteresisStops` + 0.5 stops of drift, so the hold is not visible, and snaps after a reset still happen. Two histories that were kept in the wrong units on a step are fixed too: the NEE cache's preserved light samples are now rescaled by the step like the other preserved radiance, and Volume ReSTIR no longer reuses its reservoirs on a step frame (their weights are in the units of the frame that wrote them; the froxel radiance was already reset there). Changes every game that runs with pre-exposure (`rtx.preExposure.enable`, on by default), only on the frames after a step.
+- Options: none.
+- Commits: ported from the Fallout 4 line, 8b81f4bb514 and the volumetric part of 606caf5b1ac.
+
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
 - Options: none.
