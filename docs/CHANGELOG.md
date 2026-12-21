@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-20
+
+### Remix API 1.14: a light's bounce light
+API lights can scale the light they add after a bounce with `remixapi_LightInfoIndirectEXT`, so a host can keep a light's direct light on the surfaces the camera sees while dropping or weakening its bounce light, for games whose lights never lit their surroundings indirectly. The factor (default 1) is packed as a half float into spare bits of the light's flag word, so the light stays 64 bytes, and the indirect integrator multiplies the light sample by it before the light is evaluated; ReSTIR GI, SHaRC, NRC and the NEE cache take their light from those vertices and see the scaled value.
+- Options: none. The factor is per light API data, so there is no menu control.
+- Commits: feat/20261220-light-indirect-scale.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ## 2026-12-19
 
 ### Fix: more DXGI start-up hangs go to the system DXGI

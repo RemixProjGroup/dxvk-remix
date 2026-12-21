@@ -1231,6 +1231,19 @@ namespace remix {
     }
   };
 
+  // Chain on a LightInfo to scale the light's bounce light, see remixapi_LightInfoIndirectEXT.
+  struct LightInfoIndirectEXT : remixapi_LightInfoIndirectEXT {
+    LightInfoIndirectEXT() {
+      sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT;
+      pNext = nullptr;
+      bodySize = 16;
+      revision = 1;
+      indirectRadianceScale = 1.0f;
+      reserved = 0;
+      STATIC_ASSERT_SIZEOF(remixapi_LightInfoIndirectEXT, 32);
+    }
+  };
+
   struct LightInfoDomeEXT : remixapi_LightInfoDomeEXT {
     LightInfoDomeEXT() {
       sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT;

@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `13` |
+| `REMIXAPI_VERSION_MINOR` | `14` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -234,6 +234,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT` | `0x4E561008` | Added in 1.10. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT` | `0x4E561009` | Added in 1.11. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT` | `0x4E56100A` | Added in 1.12. |
+| `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT` | `0x4E56100B` | Added in 1.14. |
 
 ### `remixapi_ErrorCode`
 
@@ -1116,6 +1117,26 @@ bridge does not carry it yet.
 | `uint32_t` | `wrapMode` | REMIXAPI_LIGHT_GOBO_WRAP_*. |
 | `remixapi_Bool` | `invert` | Projects the inverse of the image. |
 | `remixapi_Bool` | `useAlpha` | Takes the image from the texture's alpha channel instead of its color. |
+
+### `remixapi_LightInfoIndirectEXT`
+
+Chain on the remixapi_LightInfo of any analytical light (sphere, rect, disk, cylinder, distant or USD) to scale the
+light that it adds at the secondary vertices of a path, the light that has bounced off at least one surface.
+The surfaces the camera sees directly, and those seen through mirrors and glass, keep the light's full direct
+light. 0 gives a light that lights only what the camera sees and adds no bounce light, 1 is the light's normal
+bounce light. A light without the struct uses 1. Dome lights ignore it.
+Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_LIGHT, ...) reports revision 1 or later;
+other runtimes ignore it. CreateLight, CreateLightBatched and UpdateLightDefinition read it; the 32-bit bridge does
+not carry it yet. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.14.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 16 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `float` | `indirectRadianceScale` | The factor on the light's bounce light, from 0 to 65504. Negative or non-finite values fail the call. |
+| `uint32_t` | `reserved` | 0 |
 
 ### `remixapi_LightInfoRectEXT`
 

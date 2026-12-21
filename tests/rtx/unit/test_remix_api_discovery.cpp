@@ -332,6 +332,15 @@ namespace {
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT,
                                          REMIXAPI_VERSION_MAKE(1, 12, 0)) == 1,
           "the bridge forwards the OpenPBR inputs as a flat struct");
+    // The bounce light factor of lights (1.14).
+    check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT), "the light's bounce light factor is a flat struct");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 1,
+          "both light functions read the bounce light factor");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 0,
+          "only lights read the bounce light factor");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 0,
+          "the bridge does not forward the bounce light factor");
     // Light gobos (1.8).
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT), "the light gobo is a flat struct");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1 &&

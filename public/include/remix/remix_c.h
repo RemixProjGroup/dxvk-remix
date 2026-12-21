@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 13
+#define REMIXAPI_VERSION_MINOR 14
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -193,6 +193,8 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT = 0x4E561009,
     // Added in 1.12.
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT           = 0x4E56100A,
+    // Added in 1.14.
+    REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT              = 0x4E56100B,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -1085,6 +1087,24 @@ extern "C" {
     // Takes the image from the texture's alpha channel instead of its color.
     remixapi_Bool       useAlpha;
   } remixapi_LightInfoGoboEXT;
+
+  // Chain on the remixapi_LightInfo of any analytical light (sphere, rect, disk, cylinder, distant or USD) to scale the
+  // light that it adds at the secondary vertices of a path, the light that has bounced off at least one surface.
+  // The surfaces the camera sees directly, and those seen through mirrors and glass, keep the light's full direct
+  // light. 0 gives a light that lights only what the camera sees and adds no bounce light, 1 is the light's normal
+  // bounce light. A light without the struct uses 1. Dome lights ignore it.
+  // Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_LIGHT, ...) reports revision 1 or later;
+  // other runtimes ignore it. CreateLight, CreateLightBatched and UpdateLightDefinition read it; the 32-bit bridge does
+  // not carry it yet. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.14.
+  typedef struct remixapi_LightInfoIndirectEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 16 for revision 1
+    uint32_t            revision;      // 1
+    // The factor on the light's bounce light, from 0 to 65504. Negative or non-finite values fail the call.
+    float               indirectRadianceScale;
+    uint32_t            reserved;      // 0
+  } remixapi_LightInfoIndirectEXT;
 
   typedef struct remixapi_LightInfoRectEXT {
     remixapi_StructType            sType;

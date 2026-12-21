@@ -47,6 +47,7 @@
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
 #include "rtx_remix_api_device.h"
+#include "rtx_remix_api_light.h"
 #include "rtx_remix_api_material.h"
 #include "rtx_host_settings.h"
 
@@ -1285,7 +1286,7 @@ namespace {
       return true;
     }
 
-    std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
+    std::optional<RtLight> toRtLightShape(const remixapi_LightInfo& info) {
       if (auto src = pnext::find<remixapi_LightInfoUSDEXT>(&info)) {
         if (auto lightData = LightData::tryCreate(*src)) {
           return lightData->toRtLight();
@@ -1373,6 +1374,20 @@ namespace {
       // Note: Return an empty optional if the LightInfo struct does not contain a supported
       // LightInfo extension struct.
       return {};
+    }
+
+    // Returns the light with the extensions that every analytical light type takes.
+    // Returns an empty optional when the shape or an extension holds values the API does not allow.
+    std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
+      std::optional<RtLight> light = toRtLightShape(info);
+      if (light.has_value()) {
+        if (const remixapi_LightInfoIndirectEXT* indirect = remix_light::findIndirect(info.pNext)) {
+          if (!remix_light::applyIndirect(*light, *indirect)) {
+            return {};
+          }
+        }
+      }
+      return light;
     }
 
     // --
