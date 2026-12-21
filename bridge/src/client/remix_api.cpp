@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <intrin.h>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -47,7 +48,65 @@ namespace remixapi {
 
 namespace {
 
-uint64_t g_appRemixApiVersion = 0;
+// Every accepted remixapi_InitializeLibrary call of the process (remixapi_version::ClientVersionSet). Several modules
+// of one game may initialise the API, and the client cannot tell them apart per call: it forwards structs for the
+// newest caller's version and reads changed struct layouts as the oldest caller's. The set and the names are guarded
+// by g_versionMutex; the calls read the two versions from the atomics.
+std::mutex g_versionMutex;
+remixapi_version::ClientVersionSet g_clientVersions;
+std::string g_newestCallerModule;
+std::atomic<uint64_t> g_forwardingVersion { 0 };
+std::atomic<uint64_t> g_layoutVersion { 0 };
+
+// Which structs the client forwards and what QueryStructSupport and QueryFormatSupport answer.
+uint64_t forwardingVersion() {
+  return g_forwardingVersion.load(std::memory_order_relaxed);
+}
+
+// How the client reads a caller's struct whose size changed between versions.
+uint64_t layoutVersion() {
+  return g_layoutVersion.load(std::memory_order_relaxed);
+}
+
+std::string versionText(uint64_t version) {
+  return std::to_string(REMIXAPI_VERSION_GET_MAJOR(version)) + "." + std::to_string(REMIXAPI_VERSION_GET_MINOR(version)) +
+         "." + std::to_string(REMIXAPI_VERSION_GET_PATCH(version));
+}
+
+// The file name of the module that holds the address, for the log.
+std::string moduleNameAt(const void* address) {
+  HMODULE module = nullptr;
+  char path[MAX_PATH] = {};
+  if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                         static_cast<LPCSTR>(address), &module) &&
+      module && GetModuleFileNameA(module, path, MAX_PATH) != 0) {
+    const char* base = std::strrchr(path, '\\');
+    return base ? base + 1 : path;
+  }
+  return "an unknown module";
+}
+
+// Records an accepted remixapi_InitializeLibrary call and logs it with the caller's module and version.
+void noteClientVersion(uint64_t version, const std::string& caller) {
+  std::lock_guard<std::mutex> lock(g_versionMutex);
+  const uint64_t newestBefore = g_clientVersions.highest;
+  const std::string newestCallerBefore = g_newestCallerModule;
+  const bool older = g_clientVersions.note(version);
+  if (version == g_clientVersions.highest) {
+    g_newestCallerModule = caller;
+  }
+  g_forwardingVersion.store(g_clientVersions.forwardingVersion(), std::memory_order_relaxed);
+  g_layoutVersion.store(g_clientVersions.layoutVersion(), std::memory_order_relaxed);
+  Logger::info("[remixapi_InitializeLibrary] " + caller + " initialised the Remix API with version " +
+               versionText(version) + " (call " + std::to_string(g_clientVersions.calls) + ").");
+  if (older) {
+    Logger::warn("[remixapi_InitializeLibrary] " + caller + " uses an older Remix API (" + versionText(version) +
+                 ") than " + newestCallerBefore + " (" + versionText(newestBefore) + "). The bridge keeps forwarding " +
+                 "the structs of " + versionText(newestBefore) + " and reads changed struct layouts as " +
+                 versionText(g_clientVersions.layoutVersion()) + ". Bridges before this change dropped the newer " +
+                 "structs for every caller in this case.");
+  }
+}
 
 // Chained structs that this client dropped instead of forwarding (remixapi_TakeIgnoredStructs).
 remixapi_discovery::IgnoredStructLog g_ignoredStructs;
@@ -76,12 +135,12 @@ void warnChainTooLong(std::atomic<bool>& warned, const char* walk) {
 constexpr uint64_t kVNextBridgeVersion = REMIXAPI_VERSION_MAKE(1, 5, 0);
 
 bool carriesVNext() {
-  return g_appRemixApiVersion >= kVNextBridgeVersion;
+  return forwardingVersion() >= kVNextBridgeVersion;
 }
 
 // Material descriptions, instance tints and texture formats are carried only for clients of version 1.6 or later.
 bool carriesMaterials() {
-  return g_appRemixApiVersion >= remixapi_discovery::kBridgeMaterialVersion;
+  return forwardingVersion() >= remixapi_discovery::kBridgeMaterialVersion;
 }
 
 // A buffer id that this client named. Only the client's checks read it: the server keeps the buffer itself.
@@ -177,7 +236,7 @@ namespace {
 // for a flat struct one whose body has a size the bridge accepts.
 bool chainedStructForwarded(uint32_t function, const void* pStruct) {
   const remixapi_StructType sType = getSType(pStruct);
-  if (!remixapi_discovery::bridgeForwardsStructForVersion(function, sType, g_appRemixApiVersion)) {
+  if (!remixapi_discovery::bridgeForwardsStructForVersion(function, sType, forwardingVersion())) {
     return false;
   }
   if (remixapi_discovery::isFlatStruct(sType)) {
@@ -349,8 +408,10 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
           auto* pOpaqueMat = static_cast<const remixapi_MaterialInfoOpaqueEXT* const>(infoItr);
           remixapi_MaterialInfoOpaqueEXT opaqueMat = { };
           // Upstream grew the struct at 0.6.5; on the Remix Plus ABI line that is 0.1000.1.
-          // 0.1000.0 shares the 0.6.4 layout, so the same 92-byte (x86) prefix copy applies.
-          if (g_appRemixApiVersion < REMIXAPI_VERSION_MAKE(0, 1000, 1)) {
+          // 0.1000.0 shares the 0.6.4 layout, so the same 92-byte (x86) prefix copy applies. The client cannot tell
+          // callers apart, so a 0.1000.0 caller anywhere in the process gets every caller this copy: no caller's
+          // struct is read past its end.
+          if (layoutVersion() < REMIXAPI_VERSION_MAKE(0, 1000, 1)) {
             constexpr size_t kOpaqueMaterialInfoSizeAtVersion064 = 92;
             std::memcpy(&opaqueMat, pOpaqueMat, kOpaqueMaterialInfoSizeAtVersion064);
             opaqueMat.enableDlssControlMask = true;
@@ -462,7 +523,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
         break;
       }
       if (hostImport == nullptr && sType == REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT &&
-          remixapi_discovery::bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, g_appRemixApiVersion)) {
+          remixapi_discovery::bridgeForwardsStructForVersion(REMIXAPI_FUNCTION_CREATE_TEXTURE, sType, forwardingVersion())) {
         static std::atomic<bool> s_logged { false };
         logForwardedOnce(s_logged, "[remixapi_CreateTexture] Forwarding remixapi_TextureInfoHostImportEXT");
         hostImport = static_cast<const remixapi_TextureInfoHostImportEXT*>(pStruct);
@@ -897,6 +958,7 @@ remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(const char* var, con
 }
 
 // The server runs the runtime of the same build, so the client answers from its own tables without a round trip.
+// It answers for the newest caller's version (forwardingVersion), whatever order the process's callers initialised in.
 remixapi_ErrorCode REMIXAPI_CALL bridge_QueryStructSupport(
   uint32_t            function,
   remixapi_StructType sType,
@@ -905,7 +967,7 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_QueryStructSupport(
   if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
   }
-  *out_revision = remixapi_discovery::bridgeStructRevisionForVersion(function, sType, g_appRemixApiVersion);
+  *out_revision = remixapi_discovery::bridgeStructRevisionForVersion(function, sType, forwardingVersion());
   return REMIXAPI_ERROR_CODE_SUCCESS;
 }
 
@@ -1429,7 +1491,11 @@ extern "C" {
     if (!out_result) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
+    // The module that called, for the log: several modules of one game may initialise the API.
+    const std::string caller = remixapi::moduleNameAt(_ReturnAddress());
     if (!isRemixApiVersionCompatible(info->version)) {
+      Logger::err("[remixapi_InitializeLibrary] " + caller + " asked for Remix API version " +
+                  remixapi::versionText(info->version) + ", which this bridge does not serve. It runs without the API.");
       return REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION;
     }
 
@@ -1494,7 +1560,7 @@ extern "C" {
 
     // Older apps allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));
-    remixapi::g_appRemixApiVersion = info->version;
+    remixapi::noteClientVersion(info->version, caller);
     remixapi::g_bInterfaceInitialized = true;
 
     return REMIXAPI_ERROR_CODE_SUCCESS;
