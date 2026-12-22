@@ -133,6 +133,7 @@ namespace bridge_util {
   bool Config::s_bIsInit = false;
 
   std::vector<Config::AppDefaultConfig> Config::appDefaultConfigs = {
+    { "F.E.A.R. 2", R"(\\FEAR2\.exe$)", {}, true },
     { "Source Engine", R"(\\hl2\.exe$)", {
       { "presentSemaphoreMaxFrames", "1" }
     }}
@@ -233,6 +234,7 @@ namespace bridge_util {
       Logger::info(std::string("Found default config for: ") + pFoundAppDefaultConfig->appName);
       Config appDefaultConfig;
       appDefaultConfig.m_options = pFoundAppDefaultConfig->options;
+      s_useTransientUploads = pFoundAppDefaultConfig->transientUploads;
       return appDefaultConfig;
     }
 

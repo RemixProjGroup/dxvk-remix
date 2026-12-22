@@ -28,7 +28,7 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-21
+## 2026-12-22
 
 ### Fix: an old Remix API plugin no longer turns off a newer one's structs behind the bridge
 The 32-bit bridge client kept one client version, the one from the last `remixapi_InitializeLibrary` call. When a game loaded a plugin built against an old Remix API header after a newer one (seen with New Vegas RTX: third-party plugins built for New Vegas RTX 1.3 next to the 1.4 wrapper), the bridge dropped the newer plugin's material extensions and answered 0 to its `QueryStructSupport` questions, so every API surface lost its normal maps. The client now forwards structs and answers for the newest version any caller passed, reads the one struct whose layout changed (0.1000.0 `remixapi_MaterialInfoOpaqueEXT`) as the oldest caller's, and logs every init with the calling module and its version.
@@ -36,7 +36,20 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
 
+## 2026-12-20
+
+### Fix F.E.A.R. 2 running out of address space during level loading
+The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.
+For every game, a buffer or surface lock that cannot get memory now returns an error to the game, a buffer lock that starts past the end of the buffer is refused, and buffers follow the shared heap settings for their own usage.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-19
+
+### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
+A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.
+- Options: none.
+- Commits: this branch (fix/20261219-api-replacement-lifetime).
 
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
