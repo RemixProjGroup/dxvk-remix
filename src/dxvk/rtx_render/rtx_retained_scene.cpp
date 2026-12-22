@@ -979,6 +979,7 @@ namespace dxvk {
       }
 
       Submesh& sub = entry.subs[i];
+      sub.pickingTextureHash = drawCall.pickingTextureHash;
       if (material.getIgnored()) {
         continue;
       }
@@ -1040,10 +1041,8 @@ namespace dxvk {
                                      pass.legacySurface.has_value() ? &*pass.legacySurface : nullptr);
       }
       instance->setSceneOwnedHandle(entry.handle);
-      // trackPickingMeta registers frontend-resolved entries once per frame, so registering them here too would log a
-      // duplicate picking value.
       if (!state.frontendResolved) {
-        m_scene.trackObjectPickingMeta(drawCall, instance->surface.objectPickingValue);
+        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(state.drawCall.drawCallID, *instance);
       }
       if (!isPlainInstance(*instance)) {
         // Not predicted from the description and its material; rare. The legacy lane takes it this frame.
@@ -1074,8 +1073,9 @@ namespace dxvk {
         service.flags |= kServiceStamp;
         entry.stamped = true;
       }
-      if (RtxOptions::shouldConvertToLight(drawCall.getMaterialData().getHash())) {
+      if (SceneManager::shouldConvertDrawToLight(drawCall)) {
         service.flags |= kServiceLight;
+        sub.convertsToLight = true;
       }
       const ExternalDrawState::SubmeshPart* part = submeshPart(state, i);
       if (state.optionalParticleDesc.has_value() || (part != nullptr && part->particleSystem.has_value()) ||
@@ -1739,7 +1739,11 @@ namespace dxvk {
           }
         }
         const uint32_t expected = entry.desc.categories.raw() | categoriesOf(material);
-        if (expected != instance->getCategoryFlags().raw()) {
+        const XXH64_hash_t texHash = SceneManager::materialPrimaryTextureHash(material);
+        const bool expectedLight = material != nullptr &&
+          (RtxOptions::shouldConvertToLight(material->getHash()) ||
+           (texHash != kEmptyHash && RtxOptions::shouldConvertToLight(texHash)));
+        if (expected != instance->getCategoryFlags().raw() || expectedLight != entry.subs[i].convertsToLight) {
           queueBuild(entry);
           ++rebuilt;
           break;
@@ -1923,7 +1927,11 @@ namespace dxvk {
       }
       for (const Submesh& sub : entry.subs) {
         if (sub.instance != nullptr && sub.geometry != nullptr) {
-          m_scene.trackObjectPickingMeta(sub.geometry->blas.input, sub.instance->surface.objectPickingValue);
+          if (entry.desc.frontendResolved) {
+            m_scene.trackObjectPickingMeta(sub.geometry->blas.input, sub.instance->surface.objectPickingValue);
+          } else {
+            m_scene.trackObjectPickingMeta(sub.pickingTextureHash, sub.instance->surface.objectPickingValue);
+          }
         }
       }
     }

@@ -78,7 +78,7 @@ What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/
 | 1.10 | none | `remixapi_MaterialInfoDielectricSpecularEXT` (revision 2: `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`) |
 | 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` |
 | 1.12 | none | `remixapi_MaterialInfoOpenPbrEXT` |
-| 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` |
+| 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`; flags of `ImportD3D9TextureVNext` (in place, sRGB, opaque alpha) |
 
 **Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
 albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is

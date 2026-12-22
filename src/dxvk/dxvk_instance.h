@@ -53,6 +53,13 @@ namespace dxvk {
     static Rc<DxvkInstance> getSharedInstance();
     // NV-DXVK end
 
+    // Returns true when the calling thread is inside the creation of the shared instance.
+    // Vulkan layers and drivers can call the DXGI exports from inside vkCreateInstance or vkEnumeratePhysicalDevices,
+    // and such a call must not wait for the instance it is part of.
+    static bool isBuildingSharedInstance() {
+      return s_buildingSharedInstance;
+    }
+
     DxvkInstance();
     ~DxvkInstance();
     
@@ -147,6 +154,8 @@ namespace dxvk {
     // Aftermath GPU crash dumps are registered once per process.
     static std::atomic<bool> s_aftermathEnabled;
     static bool              s_aftermathInitFailed;
+
+    static thread_local bool s_buildingSharedInstance;
     // NV-DXVK end
 
     Rc<vk::LibraryFn>       m_vkl;

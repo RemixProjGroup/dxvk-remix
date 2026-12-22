@@ -27,6 +27,7 @@
 #include "d3d9_texture.h"
 #include "d3d9_cubetexture.h"
 
+#include "client_memory_stats.h"
 #include "d3d9_surfacebuffer_helper.h"
 #include "util_bridge_assert.h"
 #include "util_gdi.h"
@@ -49,10 +50,11 @@ Direct3DSurface9_LSS::~Direct3DSurface9_LSS() {
     const auto surfaceSize =
       bridge_util::calcTotalSizeOfRect(m_desc.Width, m_desc.Height, m_desc.Format);
 
-    g_totalSurfaceShadow -= surfaceSize;
+    const uint64_t total = ClientMemoryStats::surfaceShadowBytes.fetch_sub(surfaceSize) - surfaceSize;
+    ClientMemoryStats::surfaceShadows.fetch_sub(1);
     Logger::trace(format_string("Releasing shadow of surface [%p] "
-                                "(size: %zd, total surface shadow size: %zd)",
-                                this, surfaceSize, g_totalSurfaceShadow));
+                                "(size: %zd, total surface shadow size: %llu)",
+                                this, surfaceSize, total));
   }
 }
 
@@ -222,10 +224,11 @@ bool Direct3DSurface9_LSS::lock(D3DLOCKED_RECT& lockedRect, const RECT* pRect, c
   } else {
     if (!m_shadow) {
       m_shadow.reset(new uint8_t[surfaceSize]);
-      g_totalSurfaceShadow += surfaceSize;
+      const uint64_t total = ClientMemoryStats::surfaceShadowBytes.fetch_add(surfaceSize) + surfaceSize;
+      ClientMemoryStats::surfaceShadows.fetch_add(1);
       Logger::trace(format_string("Allocated a shadow for surface [%p] "
-                                  "(size: %zd, total surface shadow size: %zd)",
-                                  this, surfaceSize, g_totalSurfaceShadow));
+                                  "(size: %zd, total surface shadow size: %llu)",
+                                  this, surfaceSize, total));
     }
 
     const size_t byteOffset = bridge_util::calcImageByteOffset(lockedRect.Pitch, rect, m_desc.Format);

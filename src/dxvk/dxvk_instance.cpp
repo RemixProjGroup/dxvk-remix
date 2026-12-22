@@ -61,6 +61,7 @@
 #include "../util/util_filesys.h"
 #include "../util/util_sentry.h"
 #include "../util/util_string.h"
+#include "../util/util_system_dxgi.h"
 // NV-DXVK end
 
 // NV-DXVK start: RTXIO
@@ -97,7 +98,23 @@ namespace dxvk {
       sentry::showCrashReportDialogIfNeeded();
       return true;
     }();
-    static Rc<DxvkInstance> instance = new DxvkInstance();
+    // A DXGI call made on this thread during creation re-enters this function and would wait forever on the static.
+    // The flag lets the DXGI exports hand such calls to the system DXGI instead.
+    static Rc<DxvkInstance> instance = [] {
+      // The system DXGI is loaded before any Vulkan call, so that serving a driver's DXGI call
+      // never loads it under the loader lock while another thread waits for this static.
+      getSystemDxgi();
+
+      s_buildingSharedInstance = true;
+      try {
+        Rc<DxvkInstance> created = new DxvkInstance();
+        s_buildingSharedInstance = false;
+        return created;
+      } catch (...) {
+        s_buildingSharedInstance = false;
+        throw;
+      }
+    }();
     return instance;
   }
   // NV-DXVK end
@@ -106,6 +123,8 @@ namespace dxvk {
   std::atomic<bool> DxvkInstance::s_aftermathEnabled{ false };
   bool DxvkInstance::s_aftermathInitFailed = false;
   // NV-DXVK end
+
+  thread_local bool DxvkInstance::s_buildingSharedInstance = false;
 
   // NV-DXVK start: debug callback context (stack trace + duplicate filtering)
   struct DxvkDebugUtilsContext {

@@ -653,6 +653,11 @@ struct LegacyMaterialDefaults {
              "The grazing-angle Fresnel reflectivity (F90) of non-replaced legacy materials, from 0 to 1. 1 keeps "
              "standard Schlick Fresnel, and lower values reduce the white sheen at glancing angles. Replacement "
              "materials keep their standard Fresnel response.");
+  RTX_OPTION("rtx.legacyMaterial", bool, applyToApiMaterials, false,
+             "Shades materials created through the Remix API, and replacement materials, with rtx.legacyMaterial.specularLevel "
+             "and rtx.legacyMaterial.fresnelGrazing, as non-replaced legacy materials are. Turn it on for a game integration "
+             "that converts its own materials to API materials, so they look like the same materials drawn through D3D9. "
+             "Read when a material is built.");
   RTX_OPTION("rtx.legacyMaterial", float, anisotropy, 0.f,
                   "The default roughness anisotropy to use for non-replaced \"legacy\" materials. "
                   "Should be in the range -1 to 1, where 0 is isotropic.");
