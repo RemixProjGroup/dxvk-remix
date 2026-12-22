@@ -8620,6 +8620,15 @@ in SDR and peak nits / paper white nits with HDR output. Within the ranges
 the curve rises monotonically and stays below the peak: it is monotonic
 for any shoulder up to e / 2, and the anchor stays below the lowest peak.
 Contrast pivots on mid gray (0.18) whatever the anchor.</p>
+<p>Preset files also take a toe, <code>grade.toe</code> (default 0, range 0..0.9). It
+darkens the values below the anchor and leaves the anchor and the shoulder
+as they are: with <code>u = color / anchor</code> the curve below the anchor is
+<code>color * (1 - toe * (1 - u)^2)</code>, which meets the anchor with slope 1 and
+leaves black with slope <code>1 - toe</code>. A toe of 0 is the standard curve.
+<code>remixapi_ColorGradeEXT</code> has no toe field: <code>SetColorGrade</code> and
+<code>SaveColorGradePreset</code> set a toe of 0, and <code>GetColorGrade</code> leaves it out.
+Presets with a toe keep it through <code>SetColorGradePreset</code> and
+<code>MixColorGradePresets</code>.</p>
 <p>Presets are the built-in "None", "Warm Amber" and "Olive Green", and the
 preset files in <code>rtx.tonemap.gradePresetDirectory</code> (default
 <code>rtx-remix/colorgrade</code> in the game folder). A preset file is
@@ -8630,6 +8639,7 @@ grade.saturation = 1
 grade.contrast = 1
 grade.anchor = 0.18
 grade.shoulder = 0.01
+grade.toe = 0
 </code></pre></div>
 <p>A missing key takes its neutral or default value. The developer menu's tone mapping
 settings edit, save, revert and delete preset files. Built-in presets
