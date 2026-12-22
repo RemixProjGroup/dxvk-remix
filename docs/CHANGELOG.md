@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### One texture that fails to load no longer stops all texture loading
+The threads that load replacement textures, with and without RTX IO, ended at the first exception, such as a file that could not be opened or an image that found no memory. Every texture after it stayed blurry or missing until the game was restarted. Now only the texture that failed is affected. It keeps the detail it already has, and is asked for again when the failure may be temporary. The same holds for textures that are uploaded on the render thread, where running out of memory threw out of the frame.
+- Options: none.
+- Commits: the commit that adds this entry, the first part ported from NVIDIA dxvk-remix f044dbafcd4.
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).
