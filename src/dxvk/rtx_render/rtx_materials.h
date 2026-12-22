@@ -37,6 +37,7 @@
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/instance_definitions.h"
+#include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
 #include "rtx/concept/surface_material/core_surface_material_shared.h"
 #include "rtx_material_data.h"
 #include "../../lssusd/mdl_helpers.h"
@@ -641,6 +642,9 @@ struct RtSurface {
   std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
   // instancesToObject came from the host (Remix API instancing), not a USD PointInstancer.
   bool instancesFromHost = false;
+  // rtx.windDeform.instanceShear: the wind that leans each host placement. Null: none. A pointer, since most
+  // instances have none.
+  std::shared_ptr<const PointInstancerWind> instanceWind;
 
   // Facing in world space, from the flags of the instance (InstanceManager::updateInstance).
   // Set when the instance is culled from behind, so emission leaves the front only.
@@ -1910,12 +1914,18 @@ struct RtSubsurfaceMaterial {
   }
 
   // Sets the opaque material's specular occlusion (SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION): B word 30,
-  // the occlusion constant (1 = open, 0 = fully occluded) in the low byte and its strength in the high byte.
-  void setSpecularOcclusion(float occlusion, float strength) {
+  // the occlusion constant (1 = open, 0 = fully occluded) in the low byte and its strength in the high byte. When
+  // textureIndex is valid, also writes B word 29 and sets SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE
+  // so the texture's red channel multiplies the constant per pixel.
+  void setSpecularOcclusion(float occlusion, float strength, uint32_t textureIndex = kSurfaceMaterialInvalidTextureIndex) {
     const uint32_t occlusionByte = uint32_t(std::lround(std::clamp(occlusion, 0.f, 1.f) * 255.f));
     const uint32_t strengthByte = uint32_t(std::lround(std::clamp(strength, 0.f, 1.f) * 255.f));
     m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_WORD] = uint16_t(occlusionByte | (strengthByte << 8));
     m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION;
+    if (textureIndex != kSurfaceMaterialInvalidTextureIndex) {
+      m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_TEXTURE_WORD] = uint16_t(textureIndex);
+      m_bsdfWords[0] |= SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE;
+    }
     updateCachedHash();
   }
 
@@ -2108,10 +2118,13 @@ struct RtSubsurfaceMaterial {
     fn(m_subsurfaceTransmittanceTextureIndex);
     fn(m_subsurfaceThicknessTextureIndex);
     fn(m_subsurfaceSingleScatteringAlbedoTextureIndex);
-    // The coat-weight texture its BSDF entry names (B word 1). Reported here, by the entry that owns the BSDF entry,
-    // because the scene manager retains and releases the textures of that entry only.
+    // The coat-weight and specular-occlusion textures its BSDF entry names (B words 1 and 29). Reported here, by the
+    // entry that owns the BSDF entry, because the scene manager retains and releases the textures of that entry only.
     if ((m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_COAT_WEIGHT_TEXTURE) != 0) {
       fn(uint32_t(m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_WEIGHT_TEXTURE_WORD]));
+    }
+    if ((m_bsdfWords[0] & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE) != 0) {
+      fn(uint32_t(m_bsdfWords[SURFACE_MATERIAL_BSDF_ENTRY_SPECULAR_OCCLUSION_TEXTURE_WORD]));
     }
     m_layers.forEachTextureIndex(fn);
   }

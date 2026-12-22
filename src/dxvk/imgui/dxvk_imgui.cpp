@@ -1225,6 +1225,7 @@ namespace dxvk {
     updateGameInputHold(freeCamera);
 
     showHudMessages(ctx);
+    showZoneOutlines(ctx);
 
     // The notice draws in the user menu's font, at the size the menu would pick for this output.
     const float noticeScale = std::max(1.0f, ImGui::GetMainViewport()->Size.y / 1080.0f);
@@ -3365,6 +3366,13 @@ namespace dxvk {
       m_graphGUI->showGraphVisualization(ctx);
       ImGui::Unindent();
     }
+
+    RemixGui::Separator();
+    if (RemixGui::CollapsingHeader("Zones", collapsingHeaderFlags)) {
+      ImGui::Indent();
+      showZonesSection(ctx);
+      ImGui::Unindent();
+    }
   }
   
   void ImGUI::showEnhancementsTab(const Rc<DxvkContext>& ctx) {
@@ -5503,6 +5511,8 @@ namespace dxvk {
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
       RemixGui::Checkbox("Refresh Meshes in Their Own Buffers", &RtxOptions::HostImport::refreshGeometryInPlaceObject());
+      RemixGui::Checkbox("Trees Sway in the Wind (when the game sends wind)", &RtxOptions::WindDeform::enableObject());
+      RemixGui::Checkbox("Grass Sways in the Wind (when the game sends wind)", &RtxOptions::WindDeform::instanceShearObject());
       if (SpecularOcclusionOptions::enable()) {
         // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.
         bool forcedOn = true;

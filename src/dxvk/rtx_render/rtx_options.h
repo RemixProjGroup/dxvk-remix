@@ -1831,6 +1831,22 @@ namespace dxvk {
                  "Amount of time to wait between filesystem OS events, for texture hot-reloading. In milliseconds.");
     };
 
+    // Host-driven vertex wind (remixapi_InstanceInfoWindEXT).
+    struct WindDeform {
+      RTX_OPTION("rtx.windDeform", bool, enable, false,
+                 "Moves the vertices of instances that carry a wind (remixapi_InstanceInfoWindEXT, e.g. Fallout 4's "
+                 "trees) on the GPU each frame with the game's wind formula, and refits their BLASes, so leaves and "
+                 "branches sway in the path-traced scene, its shadows and reflections. Each such instance gets geometry "
+                 "and a BLAS of its own, which costs VRAM and refit time; the host chooses which instances (a radius or "
+                 "a budget). Off: the wind is ignored and the image is unchanged.");
+      RTX_OPTION("rtx.windDeform", bool, instanceShear, false,
+                 "Leans each placement of a GPU-instanced draw that carries a grass wind (remixapi_InstanceInfoWindEXT "
+                 "revision 2, e.g. Fallout 4's grass) toward the wind each frame, as a shear of its ray-tracing "
+                 "transform: the tips move, the base stays. No geometry is copied or refit, so the cost is a few "
+                 "instructions per placement. Each placement leans as a whole, so blades of one clump move together. "
+                 "Off: the wind is ignored and the image is unchanged.");
+    };
+
     // Textures a native D3D11 host imports with remixapi_PrepareD3D11Texture / ImportD3D11TextureEx.
     struct HostImport {
       RTX_OPTION("rtx.hostImport", bool, shareImmutableTextures, true,

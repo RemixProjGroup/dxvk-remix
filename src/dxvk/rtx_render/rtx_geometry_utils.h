@@ -66,6 +66,9 @@ namespace dxvk {
     uint32_t m_skinningCommands = 0;
     // The skinning context's current batch: what it records until its next flush submits it.
     uint64_t m_skinningBatch = 1;
+    // rtx.windDeform statistics, taken by takeWindDeformStats.
+    uint64_t m_windInstances = 0;
+    uint64_t m_windVertices = 0;
     // The skinning constants of the last dispatch. Only the bones it used are current.
     std::unique_ptr<SkinningArgs> m_skinningArgs;
 
@@ -334,6 +337,24 @@ namespace dxvk {
       const RasterGeometry& input,
       RaytraceGeometry& geo,
       bool gpuOnly = false);
+
+    /**
+      * \brief rtx.windDeform: moves the geometry's positions in place with the draw's wind
+      * (SkinningData::wind, remixapi_InstanceInfoWindEXT). The buffer must hold the rest pose,
+      * as cacheVertexDataOnGPU leaves it, and must be the geometry's own (not aliased from the mesh).
+      */
+    void dispatchWindDeform(
+      const Rc<DxvkContext>& ctx,
+      const SceneDraw& drawCallState,
+      const RaytraceGeometry& geo);
+
+    // rtx.windDeform statistics since the last call: instances and vertices moved.
+    void takeWindDeformStats(uint64_t& instances, uint64_t& vertices) {
+      instances = m_windInstances;
+      vertices = m_windVertices;
+      m_windInstances = 0;
+      m_windVertices = 0;
+    }
 
     inline void flushCommandList() {
       if (m_skinningContext->getCommandList() != nullptr && m_skinningCommands > 0) {

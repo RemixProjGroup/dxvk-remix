@@ -643,6 +643,10 @@ struct RaytraceArgs {
   // walks, 1 to 128 (resolveVertexUnordered). 128, the camera rays' limit, keeps the old behaviour.
   uint psrUnorderedResolveMaxSteps;
 
+  // rtx.hostCalibration.exposureRelativeViewModelEmissive: the emission of view model surfaces is multiplied by this
+  // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
+  float viewModelEmissiveExposureScale;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

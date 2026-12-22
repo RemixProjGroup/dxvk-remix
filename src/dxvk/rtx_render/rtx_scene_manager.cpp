@@ -34,6 +34,7 @@
 #include "rtx_fork_material_census.h"
 #include "rtx_fork_core_material.h"
 #include "rtx_scene_manager.h"
+#include "rtx_fork_camera_origin.h"
 #include "rtx_game_lights.h"
 #include "rtx_retained_scene.h"
 #include "rtx_scene_transient.h"
@@ -628,6 +629,7 @@ namespace dxvk {
       // In-place copies must preserve BLAS position addresses and any post-processed vertex data.
       const bool canRefreshInPlace = optimizeAnimatedTexcoords() &&
         !drawCallState.usesVertexShader && drawCallState.getSkinningState().numBones == 0 &&
+        !drawCallState.getSkinningState().wind.has_value() &&
         input.numBonesPerVertex == 0 && !needsSmoothNormals &&
         (!m_opacityMicromapManager || !m_opacityMicromapManager->isActive()) &&
         input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() &&
@@ -750,9 +752,10 @@ namespace dxvk {
         }
 
         // rtx.deferVertexUploads: the write waits for flushVertexDataUploads (prepareSceneData).
-        // Smooth normals and skinning read or write the buffer right after this, and invalidateHistory copies it.
+        // Smooth normals, skinning and the wind (rtx.windDeform) read or write the buffer right after this, and
+        // invalidateHistory copies it.
         const bool deferUpload = RtxGeometryUtils::deferVertexUploads() && !invalidateHistory && !needsSmoothNormals &&
-          drawCallState.getSkinningState().numBones == 0;
+          drawCallState.getSkinningState().numBones == 0 && !drawCallState.getSkinningState().wind.has_value();
         if (deferUpload) {
           m_device->getCommon()->metaGeometryUtils().queueVertexDataUpload(input, output, forceNormals);
         } else {
@@ -773,6 +776,21 @@ namespace dxvk {
       }
       default:
         break;
+    }
+
+    // rtx.windDeform: the vertices just copied are the rest pose; the wind moves them in place. Not on a build: the
+    // BLAS is built at the rest pose (a better tree for the refits that follow), and a build may alias the mesh's own
+    // buffer (rtx.hostImport.deviceLocalStaticMeshes), which must never be written.
+    if (result == ObjectCacheState::kUpdateBVH && drawCallState.getSkinningState().wind.has_value() &&
+        output.historyBuffer[0] != nullptr && !isAliasableGeometryBuffer(*output.historyBuffer[0])) {
+      m_device->getCommon()->metaGeometryUtils().dispatchWindDeform(ctx, drawCallState, output);
+      // An instance that was not drawn last frame holds a pose from some older frame in its previous buffer: no
+      // motion is better than motion from that pose, so the previous positions become the current ones.
+      const uint32_t frame = m_device->getCurrentFrameId();
+      if (pBlas->frameLastTouched != frame && pBlas->frameLastTouched + 1 != frame && output.historyBuffer[1] != nullptr &&
+          output.historyBuffer[1]->info().size == output.historyBuffer[0]->info().size) {
+        ctx->copyBuffer(output.historyBuffer[1], 0, output.historyBuffer[0], 0, output.historyBuffer[0]->info().size);
+      }
     }
 
     // Update color buffer in BVH with SceneDraw
@@ -838,6 +856,23 @@ namespace dxvk {
         m_device->getCommon()->getTextureManager().getTextureCacheGeneration();
 
     manageTextureVram();
+
+    // rtx.windDeform: one line every 600 frames while it moves anything.
+    {
+      static uint64_t s_windFrames = 0, s_windInstances = 0, s_windVertices = 0;
+      uint64_t instances = 0, vertices = 0;
+      m_device->getCommon()->metaGeometryUtils().takeWindDeformStats(instances, vertices);
+      s_windInstances += instances;
+      s_windVertices += vertices;
+      if (++s_windFrames >= 600) {
+        if (s_windInstances > 0) {
+          Logger::info(str::format("[WindDeform] per frame over the last ", s_windFrames, " frames: ",
+                                   s_windInstances / s_windFrames, " instances, ", s_windVertices / s_windFrames,
+                                   " vertices moved and refit"));
+        }
+        s_windFrames = s_windInstances = s_windVertices = 0;
+      }
+    }
 
     m_sceneInput.log(m_device->getCurrentFrameId());
 
@@ -1408,6 +1443,17 @@ namespace dxvk {
         transforms.instancesToObject = composeHostInstancesForReplacement(
           input.getTransformData().instancesToObject, replacement, owner, index, frameId);
         transforms.instancesFromHost = true;
+        // rtx.windDeform.instanceShear: the weights are in the original mesh's space, the vertices in the replacement's.
+        if (transforms.instanceWind.has_value()) {
+          if (replacement.instancesToObject && !replacement.instancesToObject->empty()) {
+            transforms.instanceWind.reset();
+          } else {
+            const Matrix4& r = replacement.replacementToObject;
+            vec4& weight = transforms.instanceWind->weight;
+            const Vector3 g { weight.y, weight.z, weight.w };
+            weight = vec4(weight.x + dot(g, r[3].xyz()), dot(g, r[0].xyz()), dot(g, r[1].xyz()), dot(g, r[2].xyz()));
+          }
+        }
       } else {
         transforms.objectToWorld = transforms.objectToWorld * replacement.replacementToObject;
         transforms.objectToView = transforms.objectToView * replacement.replacementToObject;
@@ -1417,6 +1463,7 @@ namespace dxvk {
           transforms.instancesToObject = nullptr;
         }
         transforms.instancesFromHost = false;
+        transforms.instanceWind.reset();
       }
       // Mesh replacements don't support these.
       transforms.textureTransform = Matrix4();
@@ -2705,6 +2752,7 @@ namespace dxvk {
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().isImageEmpty() ? 0u : (1u << 10);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceRadiusTexture().isImageEmpty()          ? 0u : (1u << 11);
       texturePresenceMask |= opaqueMaterialData.getCoatWeightTexture().isImageEmpty()                ? 0u : (1u << 12);
+      texturePresenceMask |= opaqueMaterialData.getSpecularOcclusionTexture().isImageEmpty()         ? 0u : (1u << 13);
       preCreationHash = XXH64(&texturePresenceMask, sizeof(texturePresenceMask), preCreationHash);
 
       // Folding in the sRGB-linearization toggle makes a runtime change of rtx.linearizeSrgbTextures rebuild the
@@ -2898,8 +2946,13 @@ namespace dxvk {
       // BSDF entry. It is written only while rtx.specularOcclusion.enable is on and the material occludes anything.
       const float specularOcclusionConstant = opaqueMaterialData.getSpecularOcclusionConstant();
       const float specularOcclusionStrength = opaqueMaterialData.getSpecularOcclusionStrength();
+      uint32_t specularOcclusionTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+      if (SpecularOcclusionOptions::enable() && specularOcclusionStrength > 0.f && !RtxOptions::useWhiteMaterialMode()) {
+        trackTexture(opaqueMaterialData.getSpecularOcclusionTexture(), specularOcclusionTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      }
       const bool hasSpecularOcclusion = SpecularOcclusionOptions::enable()
-        && specularOcclusionConstant < 1.f && specularOcclusionStrength > 0.f;
+        && specularOcclusionStrength > 0.f
+        && (specularOcclusionConstant < 1.f || specularOcclusionTextureIndex != kSurfaceMaterialInvalidTextureIndex);
 
       // OpenPBR inputs (the USD inputs on AperturePBR_Opacity), carried by the BSDF entry only where the
       // energy-conserving BSDF shades the material: an opted-in material (bsdf_model 1) with the mode "Opt-in materials
@@ -3152,7 +3205,7 @@ namespace dxvk {
           subsurfaceMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
         }
         if (hasSpecularOcclusion) {
-          subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+          subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength, specularOcclusionTextureIndex);
         }
         if (hasOpenPbr) {
           subsurfaceMaterial.setOpenPbr(diffuseRoughness);
@@ -3185,7 +3238,7 @@ namespace dxvk {
           tintOnlyMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
         }
         if (hasSpecularOcclusion) {
-          tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+          tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength, specularOcclusionTextureIndex);
         }
         if (hasOpenPbr) {
           tintOnlyMaterial.setOpenPbr(diffuseRoughness);
@@ -3879,6 +3932,13 @@ namespace dxvk {
     m_graphManager.applySceneOverrides(ctx);
 
     m_terrainBaker->prepareSceneData(ctx);
+
+    {
+      const Vector3 origin = m_cameraManager.getWorldOrigin();
+      const Vector3d originD(origin.x, origin.y, origin.z);
+      const bool hasOrigin = WorldOrigin::enable() && m_cameraManager.hasWorldOrigin();
+      m_zoneManager.update(*m_pReplacer, hasOrigin ? &originD : nullptr, getCamera().getPosition(/*freecam=*/true));
+    }
 
     // Binds every instance's mesh to its cached SCCR shell buffer and builds the missing ones. This runs after garbage
     // collection and the anti-cull pass, so the instance table is final, and before the bindless buffer table is
