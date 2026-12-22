@@ -3,6 +3,8 @@
 //   and the tone curve chart's CPU mirror gives the same values through either path;
 // - the built-ins' anchor and shoulder give exactly the reference curve (anchor 0.18, shoulder 0.01),
 //   and any anchor and shoulder in range give the shader's curve, which rises monotonically below the peak;
+// - a toe of 0 leaves the curve bit for bit as it is, and any toe in range darkens the values below the anchor,
+//   meets the anchor with slope 1, rises monotonically and leaves the anchor and everything above it unchanged;
 // - the neutral grade is the identity;
 // - blends converge to their target, end exactly on it, and a new target during a blend does not jump;
 // - a two-preset mix is exact at its ends.
@@ -90,7 +92,7 @@ namespace {
       color = mul(kPrimaries1, color);
     }
     for (float& c : color) {
-      c = toneCurve(c, peak, g.anchor, g.shoulder);
+      c = toneCurve(c, peak, g.anchor, g.shoulder, g.toe);
     }
     if (basis) {
       color = mul(kPrimariesInverse1, color);
@@ -99,9 +101,16 @@ namespace {
   }
 
   // reinhardPiecewiseSmooth in tonemap_operator.slangh, line for line.
-  float shaderCurve(float x, float peak, float anchor, float shoulder) {
+  float shaderCurve(float x, float peak, float anchor, float shoulder, float toe) {
     if (x <= anchor) {
-      return x;
+      if (toe <= 0.0f) {
+        return x;
+      }
+      if (x <= 0.0f) {
+        return x * (1.0f - toe);
+      }
+      float u = x / anchor;
+      return x * (1.0f - toe * (1.0f - u) * (1.0f - u));
     }
     float range = peak - anchor;
     float t = (x - anchor) / range;
@@ -121,6 +130,7 @@ namespace {
     d = std::max(d, std::abs(a.contrast - b.contrast));
     d = std::max(d, std::abs(a.anchor - b.anchor));
     d = std::max(d, std::abs(a.shoulder - b.shoulder));
+    d = std::max(d, std::abs(a.toe - b.toe));
     return d;
   }
 
@@ -131,6 +141,7 @@ namespace {
     p.contrast = 1.2f;
     p.anchor = 0.25f;
     p.shoulder = 0.2f;
+    p.toe = 0.4f;
     return p;
   }
 }
@@ -180,13 +191,14 @@ int main() {
     check(toGpu(b.params).contrast == 1.0f, "built-ins have no contrast");
     check(toGpu(b.params).anchor == 0.18f, "built-ins have the anchor the shader hard-coded");
     check(toGpu(b.params).shoulder == 0.01f, "built-ins have the shoulder the shader hard-coded");
+    check(toGpu(b.params).toe == 0.0f, "built-ins have no toe");
   }
 
   // The default anchor and shoulder give the hard-coded curve bit for bit.
   for (float peak : { 1.0f, 4.926f, 125.0f }) {
     for (int i = 0; i < 400; ++i) {
       const float x = 0.18f * std::exp2(-10.0f + 30.0f * static_cast<float>(i) / 399.0f);
-      if (toneCurve(x, peak, Params {}.anchor, Params {}.shoulder) != curve(x, peak)) {
+      if (toneCurve(x, peak, Params {}.anchor, Params {}.shoulder, Params {}.toe) != curve(x, peak)) {
         std::printf("default curve differs: x %.6g peak %.3f\n", x, peak);
         ++g_failures;
       }
@@ -204,19 +216,54 @@ int main() {
         bool belowPeak = true;
         for (int i = 0; i < 2000; ++i) {
           const float x = anchor * std::exp2(-6.0f + 26.0f * static_cast<float>(i) / 1999.0f);
-          const float y = toneCurve(x, peak, anchor, shoulder);
-          same = same && y == shaderCurve(x, peak, anchor, shoulder);
+          const float y = toneCurve(x, peak, anchor, shoulder, 0.0f);
+          same = same && y == shaderCurve(x, peak, anchor, shoulder, 0.0f);
           // For inputs far above the peak the curve is within float rounding of it, so a step down of an ulp or two is allowed.
           monotonic = monotonic && y >= previous - 1e-6f * peak && std::isfinite(y);
           belowPeak = belowPeak && y <= peak;
           previous = y;
         }
-        const float justAbove = toneCurve(anchor * 1.0001f, peak, anchor, shoulder);
+        const float justAbove = toneCurve(anchor * 1.0001f, peak, anchor, shoulder, 0.0f);
         if (!same || !monotonic || !belowPeak || std::abs(justAbove - anchor * 1.0001f) > anchor * 1e-4f) {
           std::printf("curve fails: anchor %.3f shoulder %.4f peak %.3f (same %d, monotonic %d, below peak %d)\n",
                       anchor, shoulder, peak, same, monotonic, belowPeak);
           ++g_failures;
         }
+      }
+    }
+  }
+
+  // A toe in range: the CPU curve is the shader's. Below the anchor it is no brighter than the input,
+  // and darker by at most the toe. It rises monotonically and meets the anchor with slope 1.
+  // At and above the anchor it is the curve without a toe.
+  for (float anchor : { kAnchorMin, 0.18f, kAnchorMax }) {
+    for (float toe : { 0.05f, 0.3f, 0.6f, kToeMax }) {
+      bool same = true;
+      bool darker = true;
+      bool monotonic = true;
+      bool unchangedAbove = true;
+      float previous = -1.0f;
+      for (int i = 0; i < 2000; ++i) {
+        const float x = anchor * (-0.5f + 3.0f * static_cast<float>(i) / 1999.0f);
+        const float y = toneCurve(x, 1.0f, anchor, 0.01f, toe);
+        same = same && y == shaderCurve(x, 1.0f, anchor, 0.01f, toe);
+        monotonic = monotonic && y > previous && std::isfinite(y);
+        previous = y;
+        if (x > 0.0f && x < anchor) {
+          darker = darker && y <= x && y >= x * (1.0f - toe) * 0.99999f;
+        }
+        if (x >= anchor) {
+          unchangedAbove = unchangedAbove && y == toneCurve(x, 1.0f, anchor, 0.01f, 0.0f);
+        }
+      }
+      const float half = toneCurve(0.5f * anchor, 1.0f, anchor, 0.01f, toe);
+      darker = darker && half < 0.5f * anchor;
+      const float h = anchor * 1e-3f;
+      const float slope = (toneCurve(anchor, 1.0f, anchor, 0.01f, toe) - toneCurve(anchor - h, 1.0f, anchor, 0.01f, toe)) / h;
+      if (!same || !darker || !monotonic || !unchangedAbove || std::abs(slope - 1.0f) > 1e-2f) {
+        std::printf("toe fails: anchor %.3f toe %.3f (same %d, darker %d, monotonic %d, unchanged above %d, slope %.4f)\n",
+                    anchor, toe, same, darker, monotonic, unchangedAbove, slope);
+        ++g_failures;
       }
     }
   }
@@ -233,14 +280,14 @@ int main() {
       const float x = 0.18f * std::exp2(-8.0f + 20.0f * static_cast<float>(i) / 191.0f);
       Vec3 color = mul(kPrimaries1, apply(g, { x, x, x }));
       for (float& c : color) {
-        c = shaderCurve(c, 4.926f, 0.25f, 0.2f);
+        c = shaderCurve(c, 4.926f, 0.25f, 0.2f, 0.4f);
       }
       color = mul(kPrimariesInverse1, color);
       const float shader = 0.2126f * color[0] + 0.7152f * color[1] + 0.0722f * color[2];
       const float chart = newChart(x, 4.926f, p, true);
       const float error = std::abs(chart - shader) / std::max(std::abs(shader), 1e-4f);
       worst = std::max(worst, error);
-      check(error <= 1e-5f, "the chart matches the shader for a non-default anchor and shoulder");
+      check(error <= 1e-5f, "the chart matches the shader for a non-default anchor, shoulder and toe");
     }
     if (worst > 1e-5f) {
       std::printf("chart against shader: largest relative difference %.3g (allowed 1e-5)\n", worst);
@@ -252,10 +299,16 @@ int main() {
     Params p;
     p.anchor = 0.0f;
     p.shoulder = 5.0f;
-    check(clamped(p).anchor == kAnchorMin && clamped(p).shoulder == kShoulderMax, "anchor and shoulder clamp to range");
+    p.toe = 2.0f;
+    check(clamped(p).anchor == kAnchorMin && clamped(p).shoulder == kShoulderMax && clamped(p).toe == kToeMax,
+          "anchor, shoulder and toe clamp to range");
+    p.toe = -1.0f;
+    check(clamped(p).toe == 0.0f, "a negative toe clamps to 0");
     p.anchor = NAN;
     p.shoulder = INFINITY;
-    check(clamped(p).anchor == 0.18f && clamped(p).shoulder == 0.01f, "a non-finite anchor or shoulder takes the default");
+    p.toe = NAN;
+    check(clamped(p).anchor == 0.18f && clamped(p).shoulder == 0.01f && clamped(p).toe == 0.0f,
+          "a non-finite anchor, shoulder or toe takes the default");
   }
 
   // The chart through the reference switch and through the constants, for every built-in, with and without the basis.
@@ -304,6 +357,7 @@ int main() {
     const Params m = mix(a, b, 0.5f);
     check(std::abs(m.anchor - 0.5f * (a.anchor + b.anchor)) < 1e-6f, "a mix interpolates the anchor");
     check(std::abs(m.shoulder - 0.5f * (a.shoulder + b.shoulder)) < 1e-6f, "a mix interpolates the shoulder");
+    check(std::abs(m.toe - 0.5f * (a.toe + b.toe)) < 1e-6f, "a mix interpolates the toe");
   }
 
   // A blend converges, ends exactly on the target and changes only a little each frame.

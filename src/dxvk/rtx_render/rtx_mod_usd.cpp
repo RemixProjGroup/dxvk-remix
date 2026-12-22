@@ -2464,6 +2464,11 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
       geometryData.texcoordBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32G32_SFLOAT);
       geometryData.hashes[HashComponents::VertexTexcoord] = getNextGeomHash();
       break;
+    case lss::UsdMeshImporter::Texcoords1:
+      // The second set (primvars:st1) for the detail layers, interleaved right after the first set as the Remix API's
+      // second set is (documentation/SecondaryTexcoordLayers.md).
+      geometryData.texcoord1Buffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32G32_SFLOAT);
+      break;
     case lss::UsdMeshImporter::Colors:
       geometryData.color0Buffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_B8G8R8A8_UNORM);
       break;
