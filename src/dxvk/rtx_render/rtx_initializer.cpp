@@ -27,6 +27,7 @@
 #include "rtx_context.h"
 #include "rtx_options.h"
 #include "rtx_fork_light_bvh.h"
+#include "rtx_fork_frame_features.h"
 #include "../../util/thread.h"
 #include "dxvk_context.h"
 #include "dxvk_device.h"
@@ -243,6 +244,10 @@ namespace dxvk {
 
   void RtxInitializer::registerPrewarmShaders() {
     DxvkObjects* pCommon = m_device->getCommon();
+
+    // With these options, frames with a displaced material bind the relief twins. The frame's own value replaces this
+    // one before its first pass.
+    ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Relief, reliefExtrasConfigured());
 
     // Prewarm all the shaders we'll need for RT by registering them (per-pass) with the driver
     pCommon->metaPathtracerGbuffer().prewarmShaders(pCommon->pipelineManager());

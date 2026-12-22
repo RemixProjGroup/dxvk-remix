@@ -9,6 +9,7 @@
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_fork_light_bvh.h"
+#include "rtx_fork_sccr_shell.h"
 #include "rtx_pathtracer_gbuffer.h"
 #include "rtx_pathtracer_integrate_direct.h"
 #include "rtx_pathtracer_integrate_indirect.h"
@@ -81,6 +82,7 @@ namespace dxvk {
       { RtFrameFeatures::kModeSamplerBvh, "samplerBvh" },
       { RtFrameFeatures::kModeBvhSelectPass, "bvhSelectPass" },
       { RtFrameFeatures::kModeAtmosphereNee, "atmosphereNee" },
+      { RtFrameFeatures::kModeReliefExtras, "reliefExtras" },
       { RtFrameFeatures::kModeDebugView, "debugView" },
     };
 
@@ -107,6 +109,11 @@ namespace dxvk {
     uint32_t stickyBits(const RtFrameFeatures& f) {
       return (f.counts.stickyThinOpaque ? 1u : 0u) | (f.counts.stickyThinFilm ? 2u : 0u) | (f.counts.stickyRayPortal ? 4u : 0u);
     }
+  }
+
+  bool reliefExtrasConfigured() {
+    return SccrShellManager::active() ||
+           (RtxOptions::Displacement::mode() == DisplacementMode::SCCR && RtxOptions::Displacement::wallProjection() > 0);
   }
 
   RtFrameFeatures computeFrameFeatures(RtxContext& ctx, const RaytraceArgs& args) {
@@ -211,6 +218,8 @@ namespace dxvk {
     // The sky provider folds its cloud shadow whenever skyMode is NUMOS (sky_provider.slangh skyProviderActive, and
     // NUMOS decides where the shadow applies). The option, not args.skyMode, so a frame NUMOS forces off still counts.
     mode |= RtxOptions::skyMode() == SkyMode::Numos ? RtFrameFeatures::kModeAtmosphereNee : 0u;
+    mode |= args.pomMode == DisplacementMode::SCCR && (args.pomSccrShellMaxDistance > 0.0f || args.pomSccrWallProjection != 0)
+      ? RtFrameFeatures::kModeReliefExtras : 0u;
     mode |= args.debugView != 0 ? RtFrameFeatures::kModeDebugView : 0u;
     f.mode = mode;
 

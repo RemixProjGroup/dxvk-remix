@@ -46,6 +46,13 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define OPAQUE_MATERIAL_BSDF_LAYERS 1
 #endif
 
+// 1 compiles the optional SCCR relief code of the G-buffer into a kernel: the shell march (rtx.displacement.shell.enable)
+// and the wall projection (rtx.displacement.wallProjection). A kernel with a `relief` twin compiles it out
+// (OPAQUE_MATERIAL_RELIEF_EXTRAS=0) and its twin carries it. Every other kernel with displacement carries it.
+#ifndef OPAQUE_MATERIAL_RELIEF_EXTRAS
+#define OPAQUE_MATERIAL_RELIEF_EXTRAS 1
+#endif
+
 // The base reflectivity at and above which the grazing reflectance stays 1 when it follows the base reflectivity.
 // The standard dielectric F0 is 0.04; 0.039 absorbs the 16-bit float rounding of the stored base reflectivity.
 #define GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE 0.039f

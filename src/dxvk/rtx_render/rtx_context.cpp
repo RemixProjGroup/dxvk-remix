@@ -796,7 +796,8 @@ namespace dxvk {
         // The frame feature mask, after the TLAS build and the light upload, before every pass that reads it.
         m_frameFeatures = computeFrameFeatures(*this, rtOutput.m_raytraceArgs);
         logFrameFeatures(m_frameFeatures);
-        ShaderManager::getInstance()->setTwinSuffix(m_frameFeatures.bsdfLayers() ? "layers" : nullptr);
+        ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Relief, m_frameFeatures.reliefExtras());
+        ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Layers, m_frameFeatures.bsdfLayers());
         // The layer images, from the first frame with a material whose coat weight varies per pixel (kept: the flag is
         // sticky). Only the layers kernels use them, and that material selects those.
         if (getSceneManager().hasCreatedLayerImageMaterial() && !rtOutput.m_primaryLayers.isValid()) {

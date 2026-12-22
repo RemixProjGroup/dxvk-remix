@@ -103,19 +103,23 @@ namespace dxvk {
 #endif
   }
 
-  void ShaderManager::setTwinSuffix(const char* suffix) {
-    m_twinSuffix = suffix;
+  void ShaderManager::setTwinsEnabled(TwinKind kind, bool enabled) {
+    m_twinsEnabled[uint32_t(kind)].store(enabled, std::memory_order_relaxed);
   }
 
-  void ShaderManager::findTwin(const char* suffix, const char*& name, size_t& codeSize, const uint32_t*& staticCode) {
+  bool ShaderManager::findTwin(TwinKind kind, const char*& name, size_t& codeSize, const uint32_t*& staticCode) {
+    static constexpr const char* kSuffixes[] = { "relief", "layers" };
+    static_assert(std::size(kSuffixes) == size_t(TwinKind::Count));
+    const char* suffix = kSuffixes[uint32_t(kind)];
     for (const ShaderTwin& twin : kShaderTwins) {
       if (twin.base != nullptr && std::strcmp(twin.base, name) == 0 && std::strcmp(twin.suffix, suffix) == 0) {
         name = twin.name;
         codeSize = twin.codeSize;
         staticCode = twin.code;
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   ShaderManager* ShaderManager::getInstance() {

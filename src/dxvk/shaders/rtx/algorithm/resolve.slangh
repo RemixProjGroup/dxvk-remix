@@ -472,7 +472,7 @@ void resolveVertex<T: IBasePayloadState>(
     surfaceInteractionApplyHexTiling(surface, rayInteraction, surfaceInteraction);
 #endif
 
-#if defined(RAY_TRACING_PRIMARY_RAY) && defined(OPAQUE_MATERIAL_USE_POM)
+#if defined(RAY_TRACING_PRIMARY_RAY) && defined(OPAQUE_MATERIAL_USE_POM) && OPAQUE_MATERIAL_RELIEF_EXTRAS
     // The SCCR shell march of displaced primary and PSR hits (sccr_shell_march.slangh). It re-frames the surface
     // interaction to the triangle the march ends in and marks it, so the material interaction below skips its own POM
     // march. The hand-off distance is measured from the camera along the resolved ray.

@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-22
 
+### Smaller G-buffer kernels for displaced scenes
+Shell tracing (`rtx.displacement.shell.enable`) and the wall projection (`rtx.displacement.wallProjection`) are off by default, but every displaced G-buffer kernel carried their code. The displaced kernels of the default feature set now compile them out, and a `relief` twin with both is bound only while one of the two is on. The image is the same.
+- Options: none.
+- Measured: compiler statistics only (RADV, RDNA2, no layers), not yet run in a game. The displaced first hit kernel goes from 34,711 to 25,152 instructions and from 36 KiB of scratch memory per wave to none, the compact PSR kernel from 57,846 to 48,024 instructions and from 40 KiB to 6 KiB. The `relief` twins compile to the same machine code as the kernels before.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md)
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.

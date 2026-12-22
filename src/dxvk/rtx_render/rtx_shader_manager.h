@@ -243,16 +243,23 @@ namespace dxvk {
       return getShaderVariant<T>(T::getStage(), T::getStaticCodeSize(), T::getStaticCodeData(), T::getName());
     }
 
-    // Swaps every variant that has a twin with this suffix (a //!twin line, shader_twins.h) for the twin in
-    // getShaderVariant, until the next call. nullptr binds the variants themselves. RtxContext sets it once per frame,
-    // before the first pass, from RtFrameFeatures::bsdfLayers.
-    void setTwinSuffix(const char* suffix);
+    // The kinds of shader twins (//!twin lines, shader_twins.h), in the order getShaderVariant looks them up.
+    enum class TwinKind : uint32_t {
+      Relief = 0, // `<name>_relief`, from RtFrameFeatures::reliefExtras
+      Layers,     // `<name>_layers`, from RtFrameFeatures::bsdfLayers
+      Count
+    };
+
+    // While on, getShaderVariant returns the twin of this kind for every variant that has one. A variant with twins of
+    // several kinds gets the first kind that is on. RtxContext sets them once per frame, before the first pass.
+    void setTwinsEnabled(TwinKind kind, bool enabled);
 
     template<typename T>
     Rc<DxvkShader> getShaderVariant(VkShaderStageFlagBits stage, size_t codeSize, const uint32_t* staticCode, const char* name) {
-      const char* twinSuffix = m_twinSuffix.load(std::memory_order_relaxed);
-      if (twinSuffix != nullptr) {
-        findTwin(twinSuffix, name, codeSize, staticCode);
+      for (uint32_t kind = 0; kind < uint32_t(TwinKind::Count); kind++) {
+        if (m_twinsEnabled[kind].load(std::memory_order_relaxed) && findTwin(TwinKind(kind), name, codeSize, staticCode)) {
+          break;
+        }
       }
 
       std::string shaderName = name;
@@ -396,10 +403,10 @@ namespace dxvk {
     std::unordered_map<std::string, ShaderInfo> m_shaderMap;
     dxvk::mutex m_shaderMapLock;
 
-    // See setTwinSuffix. Read by the threads that prewarm pipelines too.
-    std::atomic<const char*> m_twinSuffix { nullptr };
-    // Replaces name, codeSize and staticCode with those of the variant's twin for the suffix, if it has one.
-    static void findTwin(const char* suffix, const char*& name, size_t& codeSize, const uint32_t*& staticCode);
+    // See setTwinsEnabled. Read by the threads that prewarm pipelines too.
+    std::atomic<bool> m_twinsEnabled[uint32_t(TwinKind::Count)] { };
+    // Replaces name, codeSize and staticCode with those of the variant's twin of this kind. Returns false if it has none.
+    static bool findTwin(TwinKind kind, const char*& name, size_t& codeSize, const uint32_t*& staticCode);
 
     // Runtime Shader Recompilation State
 
