@@ -2190,6 +2190,8 @@
       
         
       
+        
+      
     
     
     
@@ -2531,6 +2533,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../documentation/RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../documentation/LightGobos/" class="md-nav__link">
         
   
@@ -2740,6 +2770,8 @@
       
         
           
+        
+      
         
       
         
@@ -3463,6 +3495,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -5419,6 +5479,23 @@ these as <code>liveMesh</code>.</p>
 is refit rather than rebuilt, and motion vectors stay correct. Keep the surface count and topology the same, or the
 refresh is ignored. A new hash per update gives the scene a new object each time, with no motion vectors and no
 denoiser history, which shows as ghosting.</p>
+<p>A refresh with other vertex or index counts is rebuilt as new geometry for that frame (a full BLAS build, no motion
+vectors for that frame). A host whose element count varies, such as a particle system, can round the count up to a
+few size steps and pad with zero-area triangles, so the counts change rarely.</p>
+<p><strong>Refresh every frame without allocating.</strong> With <code>rtx.hostImport.refreshGeometryInPlace</code> (off by default), a refresh
+with the same vertex and index sizes as the surface's last refresh is written into that surface's own host-visible
+buffers. Each buffer keeps a few physical copies in rotation, and a copy is reused only once no GPU work reads it, as
+D3D9 does for a discarded dynamic buffer. Without it, every refresh allocates new buffers. The <code>[MeshRefresh]</code> line
+counts surfaces written in place and surfaces that allocated. Skinned surfaces, and indexed surfaces while
+<code>rtx.hostImport.deviceLocalStaticMeshes</code> is on, keep the usual path. One behaviour differs: the previous refresh's
+buffers are reused, so code that kept the previous geometry and reads its vertices on the CPU after the next refresh
+sees the new vertices. The runtime's own readers take the current geometry, but the option stays off by default
+because of this difference.</p>
+<p><strong>Particle BLASes.</strong> With <code>rtx.rebuildParticleBlas</code> (off by default), the BLAS of geometry with the particle category
+is rebuilt on every frame its vertices change instead of refit. Particles respawn in new places all the time, so a
+refit keeps the tree of the frame the BLAS was built and rays through the cloud test large, overlapping boxes. The
+rebuild alternates between the geometry's BLAS and a spare one, so it allocates nothing per frame. The <code>[AccelMem]</code> line
+counts <code>particle rebuilds</code> and how many went into the spare.</p>
 <p><strong>Keep surfaces few.</strong> Each surface of a mesh becomes its own instance in the scene. The legacy lane's preserve path
 applies only to single-surface draws. Merge surfaces that share a material before you send them.</p>
 <p><strong>Vertices are 64 bytes.</strong> <code>remixapi_HardcodedVertex</code> is a fixed 64 bytes whatever you use of it, and the runtime keeps

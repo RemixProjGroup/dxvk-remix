@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://remixplus.github.io/remix-plus/dev/documentation/RemixApiChangelog/">
       
       
-        <link rel="prev" href="../RemixGradeAPI/">
+        <link rel="prev" href="../RemixPrecipAPI/">
       
       
         <link rel="next" href="../RemixSDK/">
@@ -2190,6 +2190,8 @@
       
         
       
+        
+      
     
     
     
@@ -2531,6 +2533,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../LightGobos/" class="md-nav__link">
         
   
@@ -2740,6 +2770,8 @@
       
         
           
+        
+      
         
       
         
@@ -3090,6 +3122,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -5185,6 +5245,40 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 </ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>2026-12-19: version 1.17.0, instance ray visibility.
+  <code>remixapi_InstanceInfoRayVisibilityEXT</code>
+  (<code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT</code> = 0x4E56100D, a
+  flat struct, body 16 bytes, revision 1) chained on <code>DrawInstance</code>, with
+  <code>REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY</code>: camera rays skip the
+  instance, PSR and indirect rays see it, for particles a host also draws with
+  <code>remixapi_DrawParticleBatch</code>. <code>QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  ...)</code> reports revision 1. All zero is no change. Not tested through the
+  bridge. See <code>docs/RemixApi.md</code>, "Instance ray visibility (1.17)".</li>
+<li>2026-12-19: version 1.17.0, host particle batches. New function
+  <code>remixapi_DrawParticleBatch</code>, appended to <code>remixapi_Interface</code> as
+  <code>DrawParticleBatch</code> after <code>SetDistortionVolumes</code> (written only for callers
+  that pass 1.17 or later) and also exported by name, with
+  <code>remixapi_ParticleBatchInfo</code> (<code>REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO</code> =
+  0x4E560020), <code>remixapi_ParticleVertex</code>, <code>REMIXAPI_PARTICLE_BLEND_ALPHA</code> /
+  <code>_ADDITIVE</code> and <code>REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER</code>, <code>_UNLIT</code>,
+  <code>_CLAMP_U</code>, <code>_CLAMP_V</code> and <code>_HIDE_BEHIND_PSR</code>: a host's already simulated
+  particles, as textured quads, drawn by the raster particle pass over the
+  frame instead of being traced. Per frame, like <code>DrawInstance</code>. Not through
+  the bridge (the bridge client leaves the slot null). Not recorded by the API
+  recorder. See <code>docs/RemixApi.md</code>, "Host particle batches".</li>
+<li>2026-12-19: version numbers 1.14 to 1.16 skipped on dev. They are the
+  Fallout 4 alpha line's versions (OpenPBR revision 5, instance wind
+  <code>0x4E56100B</code>, translucent animated normals <code>0x4E56100C</code>), none of which
+  appends a slot. Dev goes from 1.13 to 1.17 so that 1.17 and its slot mean the
+  same on both lines and one plugin binary runs on both. A 1.14 to 1.16 caller
+  gets the 1.9 interface. <code>0x4E56100B</code> and <code>0x4E56100C</code> are reserved. See
+  <code>docs/RemixApi.md</code>, "Version numbers shared with the Fallout 4 line".</li>
+<li>2026-12-19: precipitation game values and weather preset keys, no struct or
+  slot changes. <code>SetGameValue</code> keys <code>__precip.scale</code>, <code>__precip.wind</code> (metres
+  per second), <code>__precip.timeScale</code> and <code>__precip.amount</code> drive the raster
+  particles' rain and snow while <code>rtx.rasterParticles.enable</code> is on. Weather
+  preset files take <code>weather.rain</code> and <code>weather.snow</code> (0..1). See
+  <code>documentation/RemixPrecipAPI.md</code>.</li>
 <li>2026-12-13: version 1.13.0, hex tiling. New category bit
   <code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code> (<code>1 &lt;&lt; 30</code>): hides the visible
   repetition of the instance's tiled textures, like the texture list
@@ -5832,7 +5926,7 @@ between them. Rebuild plugins/hosts against this header.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../RemixGradeAPI/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Grade API">
+          <a href="../RemixPrecipAPI/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Precipitation API">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -5842,7 +5936,7 @@ between them. Rebuild plugins/hosts against this header.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Grade API
+                Precipitation API
               </div>
             </div>
           </a>

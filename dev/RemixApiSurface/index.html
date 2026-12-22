@@ -2190,6 +2190,8 @@
       
         
       
+        
+      
     
     
     
@@ -2531,6 +2533,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../documentation/RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../documentation/LightGobos/" class="md-nav__link">
         
   
@@ -2740,6 +2770,8 @@
       
         
           
+        
+      
         
       
         
@@ -4015,6 +4047,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_instanceinforayvisibilityext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_InstanceInfoRayVisibilityEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_instancedescinfo" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4074,6 +4117,28 @@
     <span class="md-ellipsis">
       
         remixapi_DistortionVolume
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remixapi_particlevertex" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_ParticleVertex
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remixapi_particlebatchinfo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_ParticleBatchInfo
       
     </span>
   </a>
@@ -5098,6 +5163,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#pfn_remixapi_drawparticlebatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PFN_remixapi_DrawParticleBatch
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5295,6 +5371,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -7543,6 +7647,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_instanceinforayvisibilityext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_InstanceInfoRayVisibilityEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_instancedescinfo" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7602,6 +7717,28 @@
     <span class="md-ellipsis">
       
         remixapi_DistortionVolume
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remixapi_particlevertex" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_ParticleVertex
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#remixapi_particlebatchinfo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_ParticleBatchInfo
       
     </span>
   </a>
@@ -8626,6 +8763,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#pfn_remixapi_drawparticlebatch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PFN_remixapi_DrawParticleBatch
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -8738,7 +8886,7 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_MINOR</code></td>
-<td style="text-align: left;"><code>13</code></td>
+<td style="text-align: left;"><code>17</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_PATCH</code></td>
@@ -9013,6 +9161,10 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <td style="text-align: left;"><code>65536u</code></td>
 </tr>
 <tr>
+<td style="text-align: left;"><code>REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY</code></td>
+<td style="text-align: left;"><code>0x1u</code></td>
+</tr>
+<tr>
 <td style="text-align: left;"><code>REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN</code></td>
 <td style="text-align: left;"><code>0x1u</code></td>
 </tr>
@@ -9155,6 +9307,34 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_MAX_DISTORTION_VOLUMES</code></td>
 <td style="text-align: left;"><code>64u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BLEND_ALPHA</code></td>
+<td style="text-align: left;"><code>0u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BLEND_ADDITIVE</code></td>
+<td style="text-align: left;"><code>1u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER</code></td>
+<td style="text-align: left;"><code>0x1u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BATCH_FLAG_UNLIT</code></td>
+<td style="text-align: left;"><code>0x2u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_U</code></td>
+<td style="text-align: left;"><code>0x4u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_V</code></td>
+<td style="text-align: left;"><code>0x8u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR</code></td>
+<td style="text-align: left;"><code>0x10u</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_RETAINED_UPDATE_TRANSFORM</code></td>
@@ -9594,6 +9774,16 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT</code></td>
 <td style="text-align: center;"><code>0x4E56100A</code></td>
 <td style="text-align: left;">Added in 1.12.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO</code></td>
+<td style="text-align: center;"><code>0x4E560020</code></td>
+<td style="text-align: left;">0x4E56100B (instance wind, 1.15) and 0x4E56100C (translucent animated normals, 1.16) are taken on the Fallout 4 alpha line, which shares this numbering; never give them to another struct here. See docs/RemixApi.md "Version numbers shared with the Fallout 4 line". Added in 1.17. It holds a pointer and does not cross the bridge.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT</code></td>
+<td style="text-align: center;"><code>0x4E56100D</code></td>
+<td style="text-align: left;">Added in 1.17. A flat struct.</td>
 </tr>
 </tbody>
 </table>
@@ -14285,6 +14475,55 @@ Added in 1.6. Through the bridge on DrawInstance for callers of 1.6 or later.</p
 </tr>
 </tbody>
 </table>
+<h3 id="remixapi_instanceinforayvisibilityext"><code>remixapi_InstanceInfoRayVisibilityEXT</code><a class="headerlink" href="#remixapi_instanceinforayvisibilityext" title="Permanent link">&para;</a></h3>
+<p>Chained on remixapi_InstanceInfo (DrawInstance): which rays see the instance. All zero, or no struct, = every ray
+(no change). Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1
+or later; other runtimes ignore it, so a host that relies on it checks first. With
+REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY a particle mesh made of quads (triangles (0, 1, 2) and
+(0, 2, 3) of each four vertices, at most 65536 vertices, no zero-area quads) whose quads face the camera becomes
+intersection billboards and builds no triangle BLAS (documentation/RasterParticles.md, "Particles in
+reflections"). A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.17.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>remixapi_StructType</code></td>
+<td style="text-align: left;"><code>sType</code></td>
+<td style="text-align: left;">REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>void*</code></td>
+<td style="text-align: left;"><code>pNext</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>bodySize</code></td>
+<td style="text-align: left;">16 for revision 1</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>revision</code></td>
+<td style="text-align: left;">1</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>flags</code></td>
+<td style="text-align: left;">REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_*</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>reserved</code></td>
+<td style="text-align: left;">0</td>
+</tr>
+</tbody>
+</table>
 <h3 id="remixapi_instancedescinfo"><code>remixapi_InstanceDescInfo</code><a class="headerlink" href="#remixapi_instancedescinfo" title="Permanent link">&para;</a></h3>
 <p>A retained instance keyed by an id the caller chooses.
 transform holds 12 floats for the 3x4 layouts and 16 for the 4x4 ones (REMIXAPI_MATRIX_LAYOUT_*).
@@ -14678,6 +14917,118 @@ Added in 1.9.</p>
 <td style="text-align: left;"><code>float</code></td>
 <td style="text-align: left;"><code>strength</code></td>
 <td style="text-align: left;"></td>
+</tr>
+</tbody>
+</table>
+<h3 id="remixapi_particlevertex"><code>remixapi_ParticleVertex</code><a class="headerlink" href="#remixapi_particlevertex" title="Permanent link">&para;</a></h3>
+<p>One corner of a particle quad. 24 bytes.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>position[3]</code></td>
+<td style="text-align: left;">in the batch's space (remixapi_ParticleBatchInfo::transform), in world units</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>texcoord[2]</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>color</code></td>
+<td style="text-align: left;">0xAARRGGBB, as remixapi_HardcodedVertex::color; multiplies the texture</td>
+</tr>
+</tbody>
+</table>
+<h3 id="remixapi_particlebatchinfo"><code>remixapi_ParticleBatchInfo</code><a class="headerlink" href="#remixapi_particlebatchinfo" title="Permanent link">&para;</a></h3>
+<p>Particles a host has already simulated, drawn as textured quads over the rendered frame by the raster particle
+pass (documentation/RasterParticles.md, "Host particle batches"). They are lit like Remix's traced particles (the
+volumetric radiance cache, and the sky provider's light for skyLight), fogged by the sky provider, depth-tested
+against the scene with a soft fade, and drawn after the upscaler and before tone mapping. They are not part of the
+ray-traced scene: they cast no light or shadow and are not seen in reflections, refractions or indirect light.
+A batch is drawn in the frame of the next Present, like a DrawInstance, and must be submitted again every frame.
+Batches are drawn back to front by their mean depth, before the raster pass's own rain and snow.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>remixapi_StructType</code></td>
+<td style="text-align: left;"><code>sType</code></td>
+<td style="text-align: left;">REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>void*</code></td>
+<td style="text-align: left;"><code>pNext</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>const remixapi_ParticleVertex*</code></td>
+<td style="text-align: left;"><code>vertices</code></td>
+<td style="text-align: left;">4 per quad, around it in order: triangles (0, 1, 2) and (0, 2, 3)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>quadCount</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>blendMode</code></td>
+<td style="text-align: left;">REMIXAPI_PARTICLE_BLEND_*</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>flags</code></td>
+<td style="text-align: left;">REMIXAPI_PARTICLE_BATCH_FLAG_*</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>reserved0</code></td>
+<td style="text-align: left;">0</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint64_t</code></td>
+<td style="text-align: left;"><code>texture</code></td>
+<td style="text-align: left;">a texture's hash (as the material texture slots take it); 0 = white</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>transform[3][4]</code></td>
+<td style="text-align: left;">batch space to world, rows; all zero = identity</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>emission[3]</code></td>
+<td style="text-align: left;">radiance added to the scene's light, in the scene's units;</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>softDistance</code></td>
+<td style="text-align: left;">it is multiplied by the texture and the vertex color</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>skyLight</code></td>
+<td style="text-align: left;">scene; 0 = a hard depth test</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>reserved1</code></td>
+<td style="text-align: left;">as remixapi_MaterialInfoOpaqueSkyLitParticleEXT gives it, scaled by rtx.particles.skyAmbientScale</td>
 </tr>
 </tbody>
 </table>
@@ -15484,6 +15835,12 @@ not forward it. A runtime that predates it ignores the struct.</p>
 <li><code>const remixapi_DistortionVolume* volumes</code></li>
 <li><code>uint32_t count</code></li>
 </ul>
+<h3 id="pfn_remixapi_drawparticlebatch"><code>PFN_remixapi_DrawParticleBatch</code><a class="headerlink" href="#pfn_remixapi_drawparticlebatch" title="Permanent link">&para;</a></h3>
+<p>Returns: <code>remixapi_ErrorCode</code></p>
+<p>Parameters:</p>
+<ul>
+<li><code>const remixapi_ParticleBatchInfo* info</code></li>
+</ul>
 <hr />
 <h2 id="remixapi_interface-table"><code>remixapi_Interface</code> table<a class="headerlink" href="#remixapi_interface-table" title="Permanent link">&para;</a></h2>
 <p>The function-pointer table that <code>remixapi_InitializeLibrary</code> fills out. Each field points at the matching <code>PFN_*</code> typedef documented in the previous section.</p>
@@ -15779,6 +16136,11 @@ that existed at its own version, and the runtime writes only that prefix.</p>
 <td style="text-align: left;"><code>PFN_remixapi_SetDistortionVolumes</code></td>
 <td style="text-align: left;"><code>SetDistortionVolumes</code></td>
 <td style="text-align: left;">Added in 1.9. The runtime writes it only for callers that pass 1.9 or later.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>PFN_remixapi_DrawParticleBatch</code></td>
+<td style="text-align: left;"><code>DrawParticleBatch</code></td>
+<td style="text-align: left;">Added in 1.17. The runtime writes it only for callers that pass 1.17 or later.</td>
 </tr>
 </tbody>
 </table>

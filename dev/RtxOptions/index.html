@@ -2190,6 +2190,8 @@
       
         
       
+        
+      
     
     
     
@@ -2531,6 +2533,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../documentation/RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../documentation/LightGobos/" class="md-nav__link">
         
   
@@ -2738,6 +2768,8 @@
       
         
           
+        
+      
         
       
         
@@ -3085,6 +3117,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -4592,7 +4652,7 @@
 <tr>
 <td style="text-align: left;">rtx.aliasing.endPass</td>
 <td style="text-align: center;">int</td>
-<td style="text-align: center;">41</td>
+<td style="text-align: center;">42</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">The last render pass where the aliasing resource is bound in a frame.</td>
@@ -10846,6 +10906,14 @@
 <td style="text-align: left;">Leaves out the mips of an imported texture that are larger than this many texels on their longest side, to bound the VRAM Remix uses for imports. The game keeps its own full-resolution texture. A host can also pass its own limit through remixapi_PrepareD3D11TextureEx, and the smaller of the two applies. 0 = no limit. Takes effect for imports made after the change.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.hostImport.refreshGeometryInPlace</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Reduces CPU work and memory churn for meshes refreshed every frame with remixapi_MeshInfoRefreshGeometryEXT (particles, CPU-deformed meshes): a refresh with the same vertex and index sizes as the mesh's last one writes into that mesh's own buffers instead of allocating new ones. Each buffer keeps a few copies in rotation, so the GPU never reads a copy that is being written. Skinned surfaces, refreshes while rtx.hostImport.deviceLocalStaticMeshes is on, and refreshes with other sizes take the usual path. The image is the same. Takes effect immediately.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.hostImport.shareDefaultTextures</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">True</td>
@@ -14558,6 +14626,158 @@
 <td style="text-align: left;">Adjusts internal DLSS scaling factor, trades quality for performance.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.rasterParticles.ambient</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">100000</td>
+<td style="text-align: left;">A constant light, in the scene's radiance units before exposure, added to the volumetric radiance cache's light, for scenes where that cache holds no sky light.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.anisotropy</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.3</td>
+<td style="text-align: center;">-0.99</td>
+<td style="text-align: center;">0.99</td>
+<td style="text-align: left;">Forward scattering of the light the particles reflect (-1..1): above 0 they are brighter looking toward a light.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.backgroundLight</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: left;">How much of the sky and ground around a rain drop it shows as its own light, as a water drop refracts them. 0: lit by the volumetric radiance cache and the ambient light only. Snow does not take it.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.budget</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">65536</td>
+<td style="text-align: center;">1024</td>
+<td style="text-align: center;">1048576</td>
+<td style="text-align: left;">The most raster particles alive at once, over all emitters. Each takes 64 bytes of video memory. An emitter that finds no room in the pool spawns nothing.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.debugView</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">Raster particle debug view. 0: Off, 1: Overdraw (each fragment adds a constant orange).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.enable</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Simulates and draws raster particles (rain, snow and emitters a game creates) over the rendered frame. They are lit by the volumetric radiance cache, depth-tested against the scene and drawn before tone mapping, but they are not seen in reflections, refractions or shadows.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.hideAtViewModel</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Hides particles at pixels covered by the view model (first-person hands and weapon), whose depth does not match the world camera's.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.lightGain</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">100</td>
+<td style="text-align: left;">Multiplies the light the particles reflect.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.minWidthPixels</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">1.5</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">8</td>
+<td style="text-align: left;">Particles narrower than this many output pixels are widened and faded in proportion, so distant ones do not flicker.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.rain</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">Rain amount (0..1) added to the weather's own amount. With a sky provider the weather presets set the amount (weather.rain), or the game through __precip.amount.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.rainOpacity</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.3</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">Opacity of a rain streak at its centre.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.rainSpawnRate</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">30000</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">500000</td>
+<td style="text-align: left;">Rain drops spawned per second at a rain amount of 1, in a volume of 28 x 28 x 16 metres around the camera.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.rainSpeed</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">9</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">50</td>
+<td style="text-align: left;">Fall speed of rain drops, in metres per second.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.rainStreakSeconds</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.025</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.5</td>
+<td style="text-align: left;">Length of a rain streak, as the time a drop takes to fall it. Longer streaks read as faster rain.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.shelter</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Precipitation stops under roofs and other cover: a spawn with geometry above it is dropped, and a drop dies where its path meets the scene. Costs up to two rays per spawn.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.snow</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">Snow amount (0..1) added to the weather's own amount (weather.snow, or __precip.amount).</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.snowOpacity</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0.9</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: left;">Opacity of a snow flake at its centre.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.snowSpawnRate</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">4000</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">500000</td>
+<td style="text-align: left;">Snow flakes spawned per second at a snow amount of 1, in a volume of 24 x 24 x 12 metres around the camera.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rasterParticles.spawnBudget</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">8192</td>
+<td style="text-align: center;">64</td>
+<td style="text-align: center;">262144</td>
+<td style="text-align: left;">The most raster particles spawned per frame, over all emitters. Requests above it are scaled down evenly. Each spawn of a sheltered emitter traces up to two rays.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.rayPortalCameraHistoryCorrection</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>
@@ -14748,6 +14968,14 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Enables or disables raytracing for render-to-texture effects.  The render target to be raytraced must be specified in the texture selection menu.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.rebuildParticleBlas</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Rebuilds the BLAS of particle geometry (instances with the particle category) on every frame its vertices change, instead of refitting it. Particles keep respawning in new places, so a refit keeps a tree made for positions the particles left long ago, and rays through a particle cloud then test many large, overlapping boxes. The rebuild goes into a spare BLAS the geometry keeps for this, so it allocates nothing per frame. The image is the same. Takes effect immediately.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.recomputeTextureHashOnWrite</td>
@@ -16956,6 +17184,30 @@
 <td style="text-align: center;">0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">The distance (in game units) that an object can move in a single frame before it is no longer considered the same object.<br>If this is too low, fast moving objects may flicker and have bad lighting.  If it's too high, repeated objects may flicker.<br>This does not account for sceneScale.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.unorderedResolve.psrMaxSteps</td>
+<td style="text-align: center;">int</td>
+<td style="text-align: center;">128</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">128</td>
+<td style="text-align: left;">The most particle and decal hits a reflection or refraction ray off a mirror, glass or water (PSR) walks. 128 is the camera rays' own limit, which PSR rays shared before this option. A ray through thick smoke can cross well over a hundred smoke cards, and each costs a material and lighting evaluation, so a lower limit such as 32 (what indirect rays use) keeps reflected smoke cheap; beyond about 32 overlapping cards the smoke is nearly opaque anyway, and the cards past the limit are left out. Takes effect immediately.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.unorderedResolve.skipOpacityThreshold</td>
+<td style="text-align: center;">float</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">0.05</td>
+<td style="text-align: left;">With rtx.unorderedResolve.skipTransparentHits on, particle spots whose opacity (texture alpha times vertex alpha times the soft-particle fade) is at or below this value are skipped as well. 0 skips only fully see-through spots (no image change). Small values such as 0.004 (1/255) skip more work in thick smoke, but many very faint overlapping layers can then lose a little density.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.unorderedResolve.skipTransparentHits</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Makes particles and other alpha-blended effects cheaper to ray trace. Each place a ray crosses a particle first checks how see-through the particle is there, and skips the lighting and fog work for spots that add nothing to the image, such as the empty corners and soft edges of smoke sprites.<br>With the threshold at 0 only fully see-through spots are skipped and the image does not change. Particles that glow regardless of their opacity are always fully evaluated.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.upscalerType</td>

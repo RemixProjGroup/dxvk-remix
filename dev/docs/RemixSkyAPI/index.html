@@ -2190,6 +2190,8 @@
       
         
       
+        
+      
     
     
     
@@ -2531,6 +2533,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../documentation/RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../documentation/LightGobos/" class="md-nav__link">
         
   
@@ -2740,6 +2770,8 @@
       
         
           
+        
+      
         
       
         
@@ -3264,6 +3296,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -4743,7 +4803,9 @@ A key written <code>v3.rtx.atmosphere.&lt;name&gt; = &lt;value&gt;</code> applie
 off and rolling fog on) and keep its legacy look. These take absolute values only. Under v3 a <code>key=base</code> entry
 from <code>__sky.settings</code> leaves such a key alone, and tuning under v3 stores such a key back into the v3 lines. The
 editor lists them under Haze v3 overrides.
-<code>weather.enabled = false</code> keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
+<code>weather.enabled = false</code> keeps the preset from answering to its bindings. <code>weather.rain = 0..1</code> and
+<code>weather.snow = 0..1</code> set how much rain and snow the raster particles show while the preset shows (default 0,
+blended like the sky; <a href="../../documentation/RemixPrecipAPI/"><code>RemixPrecipAPI.md</code></a>). NUMOS's own presets (Clear, Fair,
 PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.</p>
 <p>Edit them in the dev menu: Sky &gt; Weather &gt; Open Weather Presets opens the editor window.</p>

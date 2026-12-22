@@ -2188,6 +2188,8 @@
       
         
       
+        
+      
     
     
     
@@ -2529,6 +2531,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../documentation/RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../documentation/LightGobos/" class="md-nav__link">
         
   
@@ -2736,6 +2766,8 @@
       
         
           
+        
+      
         
       
         
@@ -3083,6 +3115,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -4369,6 +4429,50 @@
   
     <nav class="md-nav" aria-label="2026-12-19">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#raster-particles-rain-and-snow-drawn-over-the-path-traced-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raster particles: rain and snow drawn over the path-traced frame
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#host-particles-drawn-without-ray-tracing-remix-api-117" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host particles drawn without ray tracing (Remix API 1.17)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cheaper-ray-tracing-through-particles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cheaper ray tracing through particles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cheaper-per-frame-mesh-refreshes-and-particle-blases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cheaper per-frame mesh refreshes and particle BLASes
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-per-frame-api-draws-of-a-mesh-with-a-usd-replacement-drew-nothing" class="md-nav__link">
@@ -11462,6 +11566,50 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#raster-particles-rain-and-snow-drawn-over-the-path-traced-frame" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raster particles: rain and snow drawn over the path-traced frame
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#host-particles-drawn-without-ray-tracing-remix-api-117" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Host particles drawn without ray tracing (Remix API 1.17)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cheaper-ray-tracing-through-particles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cheaper ray tracing through particles
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#cheaper-per-frame-mesh-refreshes-and-particle-blases" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cheaper per-frame mesh refreshes and particle BLASes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-per-frame-api-draws-of-a-mesh-with-a-usd-replacement-drew-nothing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -18511,6 +18659,29 @@ For every game, a buffer or surface lock that cannot get memory now returns an e
 - Options: none.
 - Commits: the commit that adds this entry.</p>
 <h2 id="2026-12-19">2026-12-19<a class="headerlink" href="#2026-12-19" title="Permanent link">&para;</a></h2>
+<h3 id="raster-particles-rain-and-snow-drawn-over-the-path-traced-frame">Raster particles: rain and snow drawn over the path-traced frame<a class="headerlink" href="#raster-particles-rain-and-snow-drawn-over-the-path-traced-frame" title="Permanent link">&para;</a></h3>
+<p>Rain and snow drawn as blended scene geometry cost every ray that crosses them and are smeared by the denoisers and the upscaler. Raster particles are GPU-simulated emitters drawn in linear HDR after the upscaler and DLSS-NR and before the post-processing stack: lit by the volumetric radiance cache and the sky, depth-tested against the scene at render resolution, kept out under cover by shelter rays that alpha-test cut-out roofs and stop at glass, inside the haze like the scene around them, and hidden at the view model. Rain and snow amounts come from the weather presets (<code>weather.rain</code>, <code>weather.snow</code>, blended like the sky) or the <code>__precip.*</code> game values. They are not seen in reflections, refractions or shadows. Ported from the Fallout 4 alpha line without its surface wetness, which is not on dev.
+- Options: added <code>rtx.rasterParticles.*</code> (<code>enable</code> default off; budget, spawn budget, rain and snow amounts and looks, shelter, light gain, background light, ambient, anisotropy, minimum width, view-model hiding, debug view). Graphics presets set the particle budget and spawn budget. With <code>enable</code> off nothing changes.
+- Measured: Fallout 4, rain at noon, 1920x1080 output, DLSS Performance, RTX 5080: the <code>RasterParticles</code> stage takes 0.06 ms (about 27,000 drops), where the game's own rain traced as blended sheets cost about 3.8 ms (two runs, not an in-run A/B).
+- Commits: this PR.
+- Docs: <a href="../../documentation/RasterParticles/">RasterParticles.md</a>, <a href="../../documentation/RemixPrecipAPI/">RemixPrecipAPI.md</a></p>
+<h3 id="host-particles-drawn-without-ray-tracing-remix-api-117">Host particles drawn without ray tracing (Remix API 1.17)<a class="headerlink" href="#host-particles-drawn-without-ray-tracing-remix-api-117" title="Permanent link">&para;</a></h3>
+<p>A host's own particles (smoke, dust, steam) could only be drawn as scene geometry, so every camera ray through them ran up to 128 any-hit steps with a material and lighting evaluation each, and their BLASes were rebuilt every frame. <code>remixapi_DrawParticleBatch</code> hands already simulated, textured quads to the raster particle pass instead: sorted back to front, lit like the traced particles (the volumetric radiance cache read per pixel, the sky provider's light scaled by the haze froxels' sky visibility), fogged by the haze, depth-tested against the scene with a soft fade, and drawn after the upscaler. A host can keep them in mirrors, glass and water by also drawing the same quads with <code>remixapi_InstanceInfoRayVisibilityEXT</code> (<code>REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY</code>): camera rays skip that copy, reflection, refraction and indirect rays see it, and it gets no opacity micromaps. Hosts that call neither see no change. Raster particles are also tested against mirrors and glass without a sky provider (the geometry resolver now writes the PSR surface distance in world units then; the composite without a sky provider does not read it). Batches sent while no frame is ray traced (ray tracing off, shaders still compiling) are dropped at the end of their frame.
+This changes the picture in every game with a first-person view model: what is seen reflected in or refracted through it (a scope lens, polished metal) now counts as part of the view model, so motion blur and depth of field leave it sharp like the rest of the weapon.
+- Options: added <code>rtx.unorderedResolve.psrMaxSteps</code> (default 128, the previous limit): the most particle and decal hits a PSR ray walks; 32 matches indirect rays.
+- API: 1.17. Dev goes from 1.13 to 1.17 so that the version and the new slot mean the same as on the Fallout 4 alpha line; 1.14 to 1.16 are that line's versions and append no slot (<a href="../RemixApi/">RemixApi.md</a>, "Version numbers shared with the Fallout 4 line").
+- Commits: this PR.
+- Docs: <a href="../RemixApi/">RemixApi.md</a>, <a href="../../documentation/RasterParticles/">RasterParticles.md</a></p>
+<h3 id="cheaper-ray-tracing-through-particles">Cheaper ray tracing through particles<a class="headerlink" href="#cheaper-ray-tracing-through-particles" title="Permanent link">&para;</a></h3>
+<p>Every place a primary or PSR ray crossed a particle ran the full material, the froxel lighting and the fog attenuation, even where the particle is fully see-through, such as the empty corners and soft edges of smoke sprites. With the option on, the hit's opacity (texture alpha, vertex alpha, soft-particle fade) is read first and a hit that adds nothing is skipped. At the default threshold of 0 the image is the same. Glowing materials whose emission does not follow their opacity, parallax and eye materials are always fully evaluated.
+- Options: added <code>rtx.unorderedResolve.skipTransparentHits</code> (default off) and <code>rtx.unorderedResolve.skipOpacityThreshold</code> (default 0; a small value such as 0.004 skips nearly see-through hits too, a quality trade-off).
+- Commits: this PR.</p>
+<h3 id="cheaper-per-frame-mesh-refreshes-and-particle-blases">Cheaper per-frame mesh refreshes and particle BLASes<a class="headerlink" href="#cheaper-per-frame-mesh-refreshes-and-particle-blases" title="Permanent link">&para;</a></h3>
+<p>Meshes refreshed every frame with <code>remixapi_MeshInfoRefreshGeometryEXT</code> (game particles, effect meshes) allocated new vertex and index buffers on every refresh, and particle BLASes were refit from a tree built for positions the particles had long left. A same-size refresh can now write into the surface's own buffers (a rotation of physical slices, as D3D9 discards a dynamic buffer), and particle BLASes can be rebuilt each frame into a spare BLAS, so neither allocates per frame. The image is the same.
+- Options: added <code>rtx.hostImport.refreshGeometryInPlace</code> (default off) and <code>rtx.rebuildParticleBlas</code> (default off).
+- Logs: <code>[MeshRefresh]</code> counts surfaces written in place and allocated; <code>[AccelMem]</code> counts particle rebuilds and spare reuses.
+- Commits: this PR.
+- Docs: <a href="../RemixApi-Performance/">RemixApi-Performance.md</a></p>
 <h3 id="fix-per-frame-api-draws-of-a-mesh-with-a-usd-replacement-drew-nothing">Fix: per-frame API draws of a mesh with a USD replacement drew nothing<a class="headerlink" href="#fix-per-frame-api-draws-of-a-mesh-with-a-usd-replacement-drew-nothing" title="Permanent link">&para;</a></h3>
 <p>A <code>DrawInstance</code> (not retained) of a mesh that a mod replaces in <code>/RootNode/meshes/mesh_&lt;hash&gt;</code> showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and <code>IgnoreAntiCulling</code> API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. <code>remix_testhost --usd-mod</code> also draws the replaced cube as a plain per-frame <code>DrawInstance</code>.
 - Options: none.

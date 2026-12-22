@@ -2190,6 +2190,8 @@
       
         
       
+        
+      
     
     
     
@@ -2531,6 +2533,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../documentation/RasterParticles/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raster particles
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../documentation/LightGobos/" class="md-nav__link">
         
   
@@ -2738,6 +2768,8 @@
       
         
           
+        
+      
         
       
         
@@ -3085,6 +3117,34 @@
     
   
     Grade API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/RemixPrecipAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Precipitation API
   
 
     
@@ -4330,6 +4390,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#openremix-particle-emitters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenRemix particle emitters
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4565,6 +4636,17 @@
     <span class="md-ellipsis">
       
         NightSightProductions/RTX-Remix-Artemis-Edition (KingVulpes)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#openremix-particle-emitters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OpenRemix particle emitters
       
     </span>
   </a>
@@ -4819,6 +4901,14 @@ code is under two licenses, and each file's header says which applies:</p>
   the ML versions, configuring frame generation before the prepare dispatch, the status in
   the menus, <code>rtx.fsr.forceNonMl</code>, the fallback when a version cannot start, and rendering at
   the output resolution when FSR cannot run.</li>
+</ul>
+<h3 id="openremix-particle-emitters">OpenRemix particle emitters<a class="headerlink" href="#openremix-particle-emitters" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Raster particles</strong> (<code>rtx_raster_particles.*</code>, <code>shaders/rtx/pass/particles/raster_particles_*</code>): the
+  emitter model, the range allocator, the rain and snow presets, the GPU simulate and spawn passes and the
+  billboard shapes are ported from OpenRemix's particle emitters
+  (https://github.com/OpenRenderCollective/OpenRemix, PR #21, by Kim2091), Apache License 2.0.
+  The port is rewritten in Slang on this runtime's resources and lighting.</li>
 </ul>
 <h2 id="ideas-from-other-projects">Ideas from other projects<a class="headerlink" href="#ideas-from-other-projects" title="Permanent link">&para;</a></h2>
 <h3 id="denoising">Denoising<a class="headerlink" href="#denoising" title="Permanent link">&para;</a></h3>
