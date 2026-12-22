@@ -23,5 +23,6 @@ X("__grade.saturation", "number", "Saturation of the game's colour grade.", "Gam
 X("__grade.contrast", "number", "Contrast of the game's colour grade.", "Game grade", "rtx.tonemap.gameGrade")
 X("__grade.brightness", "number", "Brightness of the game's colour grade.", "Game grade", "rtx.tonemap.gameGrade")
 X("__grade.tint", "text", "Tint of the game's colour grade: \"<r> <g> <b> <amount>\".", "Game grade", "rtx.tonemap.gameGrade")
+X("__world.id", "text", "Names the world or cell the game shows. Zones with \"Only in world\" set count only while it matches.", "Zones", "rtx.zones.enable")
 X("logic.*", "text", "Values graphs share: one graph writes logic.<name> with a Game Value Write component, others read it.", "Remix Logic graphs", "")
 X("*", "number", "Any key a RemixFx effect binds a parameter to with param.<id>.gameValue.", "RemixFx effects", "")
