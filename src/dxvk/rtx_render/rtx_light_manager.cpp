@@ -378,6 +378,22 @@ namespace dxvk {
       m_linearizedLights.emplace_back(&pair.second);
     }
 
+    // The slot mapping only covers the lights of the previous frame, so an API light that does not render this frame gives up its slot.
+    if (m_externalActiveLightList.size() != m_externalLights.size() || !m_externalLightReplacements.empty()) {
+      for (auto&& [handle, light] : m_externalLights) {
+        if (m_externalActiveLightList.count(handle) == 0 || m_externalLightReplacements.count(handle) != 0) {
+          light.setBufferIdx(kNewLightIdx);
+        }
+      }
+      for (auto&& [handle, replacement] : m_externalLightReplacements) {
+        if (m_externalActiveLightList.count(handle) == 0) {
+          for (RtLight& light : replacement.lights) {
+            light.setBufferIdx(kNewLightIdx);
+          }
+        }
+      }
+    }
+
     m_externalLightsReplaced = 0;
     for (auto& handle : m_externalActiveLightList) {
       auto found = m_externalLights.find(handle);
@@ -510,8 +526,10 @@ namespace dxvk {
         ++range.count;
 
         // RTXDI needs a mapping from previous light idx to current (to deal with light list reordering)
-        if (light.getBufferIdx() != kNewLightIdx)
+        assert(light.getBufferIdx() == kNewLightIdx || light.getBufferIdx() < previousLightActiveCount);
+        if (light.getBufferIdx() < previousLightActiveCount) {
           m_lightMappingData[m_currentActiveLightCount + light.getBufferIdx()] = (uint16_t)newBufferIdx;
+        }
 
         // Also a mapping from current light idx to previous (for unbiased resampling)
         m_lightMappingData[newBufferIdx] = light.getBufferIdx();
@@ -908,6 +926,10 @@ namespace dxvk {
   }
 
   void LightManager::addExternalLight(remixapi_LightHandle handle, const RtLight& rtlight) {
+    // A light that is added again before its removal is applied stays, and keeps its temporal data.
+    m_pendingExternalLightErases.erase(handle);
+    m_externalDomeLights.erase(handle);
+
     auto found = m_externalLights.find(handle);
     if (found != m_externalLights.end()) {
       // The host's update is the light's state, so there is no static-light sleep.
@@ -1060,6 +1082,8 @@ namespace dxvk {
 
   void LightManager::removeExternalLight(remixapi_LightHandle handle) {
     fork_hooks::disableExternalLightQueue(*this, handle);
+    m_externalLightKeys.erase(handle);
+    m_externalDomeLights.erase(handle);
   }
 
   bool LightManager::getActiveDomeLight(DomeLight& domeLightOut) {
@@ -1180,6 +1204,11 @@ namespace dxvk {
   }
 
   void LightManager::addExternalDomeLight(remixapi_LightHandle handle, const DomeLight& domeLight) {
+    // The dome light takes the place of an analytical light with the same handle.
+    if (m_externalLights.count(handle) != 0) {
+      fork_hooks::disableExternalLightQueue(*this, handle);
+    }
+
     auto found = m_externalDomeLights.find(handle);
     if (found != m_externalDomeLights.end()) {
       // TODO: warn the user about id collision,

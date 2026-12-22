@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-22: `DestroyLight` followed by `CreateLight` or `CreateLightBatched` with the same
+  hash in one frame replaces the light. Before, the light disappeared. A light that was
+  created and destroyed in one frame stayed when the game presents through its own D3D9
+  device, and is now removed there too. No interface or header change.
 - 2026-12-22: `SetConfigVariable` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a
   value that the option cannot read, and changes nothing. Before, a malformed texture hash
   list ended the process with an uncaught exception, and other bad values set the option to

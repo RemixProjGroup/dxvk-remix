@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### API lights: no crash with light replacements, no lost lights
+A light that a mod's light replacement hid, or that the host did not draw for a while, kept its old place in the light buffer. When it came back in a scene with fewer lights, the runtime wrote past the end of the light mapping and could crash. A light that the host destroyed and created again in one frame disappeared. It is now replaced and keeps its history.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ### Saving settings from the menu keeps what you wrote into the file by hand
 The menu's save rewrote `rtx.conf` or `user.conf` from the runtime's own options. Comments, DXVK settings (`d3d9.*`, `dxgi.*`), sections for other executables, settings from another Remix version, and hand-written options that the runtime never saves by itself (such as `rtx.isReflexEnabled`) were deleted. Saving now only changes the lines of settings that changed, and says in the log when the file cannot be written. A bad entry in a texture hash list no longer stops the game from starting: it is skipped with a line in the log.
 - Options: none.

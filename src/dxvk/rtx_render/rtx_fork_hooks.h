@@ -133,7 +133,7 @@ namespace dxvk {
     // Implementation in rtx_fork_capture.cpp.
     void captureCoordSystemSkip(lss::Export& exportPrep);
 
-    // Drains the deferred external-light erases, updates and activations, in that order,
+    // Drains the deferred external-light erases and activations, in that order,
     // then activates the persistent lights.
     // Called at the top of LightManager::prepareSceneData, before linearization.
     // Requires friend access to LightManager (see rtx_light_manager.h).

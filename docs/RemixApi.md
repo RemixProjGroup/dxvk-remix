@@ -1746,8 +1746,10 @@ remixapi_ErrorCode DestroyLight(remixapi_LightHandle handle);
 `CreateLight` registers a persistent light: it stays in every frame until
 `DestroyLight`. `CreateLightBatched` queues the create until the end of the frame
 (`Present`, `remixapi_RenderD3D11` or the D3D9 device's own `Present`).
-`DestroyLight` is queued the same way, and destroys apply before creates, so do not
-destroy and re-create a hash within one frame: use `UpdateLightDefinition`.
+`DestroyLight` is queued the same way. The calls for one hash count in the order you make
+them: a create after a destroy replaces the light and keeps its identity for temporal
+reuse, and a destroy after a create or an update removes the light. An update after a
+destroy does nothing.
 `remixapi_LightInfo` is the base; attach one of:
 
 | Extension | Light shape |
@@ -1885,7 +1887,7 @@ remixapi_ErrorCode UpdateLightDefinition(
 
 Queues a definition update for an existing handle, applied at the end of the
 frame on the render thread, in place. It keeps the light's identity for temporal
-reuse, which destroy + recreate loses. Through the bridge it is forwarded and
+reuse, which a destroy in one frame and a create in a later one loses. Through the bridge it is forwarded and
 returns without waiting for the server.
 
 ### Light replacements
