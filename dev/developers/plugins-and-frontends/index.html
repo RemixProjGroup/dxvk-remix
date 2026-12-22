@@ -1879,6 +1879,8 @@
       
         
       
+        
+      
     
     
     
@@ -1939,6 +1941,34 @@
     
   
     Setting up a game
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/WorldSpaceCaptureProxyGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a capture proxy
   
 
     
@@ -4716,7 +4746,9 @@ which lights exist), so it can give Remix a more complete and more stable scene 
 <li><strong>Through the bridge.</strong> The same for a 32-bit game. The plugin is 32-bit, gets the API from the bridge client
   (<code>exposeRemixApi = True</code> in <code>bridge.conf</code>) and has a subset of the calls.</li>
 <li><strong>A D3D9 wrapper.</strong> A proxy <code>d3d9.dll</code> loads the Remix runtime (or the bridge) behind itself under another name. It
-  decides per draw call what goes to Remix through the API and what stays plain D3D9, such as the HUD and menus.</li>
+  decides per draw call what goes to Remix through the API and what stays plain D3D9, such as the HUD and menus.
+  A much smaller proxy can leave every draw to <a href="../../documentation/WorldSpaceShaderCaptureGuide/">world-space capture</a>
+  and only give the shaders their constant names back. See the <a href="../../documentation/WorldSpaceCaptureProxyGuide/">capture proxy guide</a>.</li>
 <li><strong>A D3D11 host.</strong> A D3D11 game keeps its own device. The plugin registers it with <code>remixapi_RegisterD3D11Device</code>,
   imports the game's textures on the GPU, passes the UI as overlay layers and ends each frame with
   <code>remixapi_RenderD3D11</code>. The game must load the runtime's <code>d3d11.dll</code> and <code>dxgi.dll</code> forwarders, so the plugin's
@@ -4766,6 +4798,10 @@ the log. New Vegas RTX ships its own runtime and bridge build, so install them f
 <tr>
 <td style="text-align: left;"><a href="https://github.com/RemixPlus/remix-plus/blob/dev/examples/remixapi/first_frame.c"><code>examples/remixapi/first_frame.c</code></a></td>
 <td style="text-align: left;">The plugin guide's complete example: one window, one material, one mesh, one light, <code>Startup</code> and <code>Present</code>.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><a href="https://github.com/RemixPlus/remix-plus/blob/dev/examples/world_space_capture_proxy/README.md"><code>examples/world_space_capture_proxy/</code></a></td>
+<td style="text-align: left;">A template for a world-space capture proxy: a <code>d3d9.dll</code> that loads Remix behind itself, adds constant names to shaders and logs what the game draws with. It keeps the game's shaders and does not convert draws to fixed function.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><a href="https://github.com/RemixPlus/remix-plus/tree/dev/tests/rtx/apps/RemixAPI_C"><code>tests/rtx/apps/RemixAPI_C/</code></a> and <a href="https://github.com/RemixPlus/remix-plus/tree/dev/tests/rtx/apps/RemixAPI"><code>tests/rtx/apps/RemixAPI/</code></a></td>

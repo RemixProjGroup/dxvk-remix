@@ -16,7 +16,7 @@
         <link rel="prev" href="../../docs/D3D9-Performance/">
       
       
-        <link rel="next" href="../ShaderLightingTools/">
+        <link rel="next" href="../WorldSpaceCaptureProxyGuide/">
       
       
         
@@ -1898,6 +1898,8 @@
       
         
       
+        
+      
     
     
     
@@ -2060,6 +2062,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../WorldSpaceCaptureProxyGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a capture proxy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -4603,6 +4633,7 @@
 <ul>
 <li>The game must create its D3D9 device with hardware vertex processing. A device with software or mixed vertex processing is not captured, and the log says so once with a <code>[WorldSpaceCapture]</code> warning.</li>
 <li>Keep a copy of the game's <code>rtx.conf</code>.</li>
+<li>Capture finds constants and textures by the names in each shader's constant table. If the game ships its shaders without one, matrices are still traced by register, but the options that take a texture name find nothing. A small <a href="../WorldSpaceCaptureProxyGuide/">capture proxy</a> can put the names back.</li>
 </ul>
 <h2 id="set-up-a-new-game">Set up a new game<a class="headerlink" href="#set-up-a-new-game" title="Permanent link">&para;</a></h2>
 <ol>
@@ -4711,13 +4742,13 @@ rtx.worldSpaceCapture.cameraConstants = g_mView, g_mProj
         
         
           
-          <a href="../ShaderLightingTools/" class="md-footer__link md-footer__link--next" aria-label="Next: Shader lighting tools">
+          <a href="../WorldSpaceCaptureProxyGuide/" class="md-footer__link md-footer__link--next" aria-label="Next: Writing a capture proxy">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Shader lighting tools
+                Writing a capture proxy
               </div>
             </div>
             <div class="md-footer__button md-icon">

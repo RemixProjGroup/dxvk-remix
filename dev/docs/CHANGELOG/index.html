@@ -1877,6 +1877,8 @@
       
         
       
+        
+      
     
     
     
@@ -1937,6 +1939,34 @@
     
   
     Setting up a game
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/WorldSpaceCaptureProxyGuide/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Writing a capture proxy
   
 
     
@@ -4604,6 +4634,17 @@
     <span class="md-ellipsis">
       
         Zones: fog places from a mod's USD
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-guide-and-template-for-a-proxy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: guide and template for a proxy
       
     </span>
   </a>
@@ -12054,6 +12095,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#world-space-capture-guide-and-template-for-a-proxy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: guide and template for a proxy
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -19399,6 +19451,11 @@
 - Options: added <code>rtx.zones.enable</code> (default off) and <code>rtx.zones.showOutlines</code> (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
 - Commits: the commits of branch <code>feat/20261215-zones-1a</code>.
 - Docs: <a href="../../documentation/RemixZones/">RemixZones.md</a>, <a href="../../documentation/RemixWorldAPI/">RemixWorldAPI.md</a></p>
+<h3 id="world-space-capture-guide-and-template-for-a-proxy">World-space capture: guide and template for a proxy<a class="headerlink" href="#world-space-capture-guide-and-template-for-a-proxy" title="Permanent link">&para;</a></h3>
+<p>World-space capture finds textures, and more reliably the camera, by the constant names in a game's shaders, and some games ship shaders without them. A new guide explains when a game needs a small <code>d3d9.dll</code> of its own in front of Remix and how to find the names. <code>examples/world_space_capture_proxy</code> is the code to start from: it loads Remix behind itself, builds the missing constant tables from a text file and logs which shaders the game draws with. It keeps the game's shaders and is not a proxy that converts draws to fixed function. The runtime is unchanged. A unit test reads the template's tables with the runtime's own reader.
+- Options: none.
+- Commits: this commit.
+- Docs: <a href="../../documentation/WorldSpaceCaptureProxyGuide/">WorldSpaceCaptureProxyGuide.md</a>, <a href="https://github.com/RemixPlus/remix-plus/blob/dev/examples/world_space_capture_proxy/README.md">the template's README</a></p>
 <h3 id="ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader">CI: the shader compile time check finishes when a change touches every shader<a class="headerlink" href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" title="Permanent link">&para;</a></h3>
 <p>A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
 - Options: none. <code>scripts/measure_shader_compile.py</code> takes <code>--time-limit-minutes</code> and <code>--jobs</code>.
