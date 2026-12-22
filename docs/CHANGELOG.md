@@ -30,16 +30,21 @@ Entry format:
 
 ## 2026-12-22
 
-### Fix: a DLSS, Ray Reconstruction or XeSS that cannot start no longer leaves the picture unwritten
-A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. XeSS had the same gap: when it could not start or stopped working, the image was copied unscaled into a corner of the output on every frame. It now switches once to TAA-U in the same way. Port of part of upstream `f664a3e9fc8`; the XeSS part is ours.
-- Options: none.
-- Commits: branch `fix/20261222-dlss-start-failure`.
-- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
-
 ### Capture says what it is waiting for
 A capture that was asked for while ray tracing was off, the game's camera was not found, shaders were compiling or the scene was empty just did nothing. The Remix menu and the log now name the reason, and the capture starts when it is gone. A capture scheduled with `DXVK_RTX_CAPTURE_ENABLE_ON_FRAME` also starts on the next frame that can be captured, where it was skipped when exactly that frame could not be.
 - Options: none.
 - Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 4af259dfa.
+
+### Fix: DLSS runs when only Ray Reconstruction is missing
+On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: a DLSS, Ray Reconstruction or XeSS that cannot start no longer leaves the picture unwritten
+A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. XeSS had the same gap: when it could not start or stopped working, the image was copied unscaled into a corner of the output on every frame. It now switches once to TAA-U in the same way. Port of part of upstream `f664a3e9fc8`; the XeSS part is ours.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
 
 ### Capture says when it cannot write to its folder
 When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
