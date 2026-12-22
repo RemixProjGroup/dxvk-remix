@@ -979,6 +979,7 @@ namespace dxvk {
       }
 
       Submesh& sub = entry.subs[i];
+      sub.pickingTextureHash = drawCall.pickingTextureHash;
       if (material.getIgnored()) {
         continue;
       }
@@ -1040,10 +1041,8 @@ namespace dxvk {
                                      pass.legacySurface.has_value() ? &*pass.legacySurface : nullptr);
       }
       instance->setSceneOwnedHandle(entry.handle);
-      // trackPickingMeta registers frontend-resolved entries once per frame, so registering them here too would log a
-      // duplicate picking value.
       if (!state.frontendResolved) {
-        m_scene.trackObjectPickingMeta(drawCall, instance->surface.objectPickingValue);
+        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(state.drawCall.drawCallID, *instance);
       }
       if (!isPlainInstance(*instance)) {
         // Not predicted from the description and its material; rare. The legacy lane takes it this frame.
@@ -1074,8 +1073,9 @@ namespace dxvk {
         service.flags |= kServiceStamp;
         entry.stamped = true;
       }
-      if (RtxOptions::shouldConvertToLight(drawCall.getMaterialData().getHash())) {
+      if (SceneManager::shouldConvertDrawToLight(drawCall)) {
         service.flags |= kServiceLight;
+        sub.convertsToLight = true;
       }
       const ExternalDrawState::SubmeshPart* part = submeshPart(state, i);
       if (state.optionalParticleDesc.has_value() || (part != nullptr && part->particleSystem.has_value()) ||
@@ -1360,8 +1360,15 @@ namespace dxvk {
     }
   }
 
-  void RetainedScene::freeUnusedGeometry(uint32_t frame) {
+  // A geometry's dynamic BLAS can still be referenced by a TLAS in flight (rtx.trackDynamicBlasOnChange off), so it
+  // goes to the current command list before the geometry is destroyed, as the draw call cache's GC does.
+  void RetainedScene::freeUnusedGeometry(const Rc<DxvkContext>& ctx, uint32_t frame) {
     if (!m_clearedGeometry.empty()) {
+      if (ctx != nullptr) {
+        for (const std::unique_ptr<Geometry>& geometry : m_clearedGeometry) {
+          m_scene.m_accelManager.retireDynamicBlas(ctx, geometry->blas);
+        }
+      }
       m_clearedGeometry.clear();
     }
     if (m_geometryFree.empty()) {
@@ -1380,6 +1387,9 @@ namespace dxvk {
         continue;
       }
       m_scene.unregisterGeometryBuffers(geometry->blas.modifiedGeometryData);
+      if (ctx != nullptr) {
+        m_scene.m_accelManager.retireDynamicBlas(ctx, geometry->blas);
+      }
       if (!geometry->retired) {
         m_geometry.erase(geometry->key);
       } else {
@@ -1729,7 +1739,11 @@ namespace dxvk {
           }
         }
         const uint32_t expected = entry.desc.categories.raw() | categoriesOf(material);
-        if (expected != instance->getCategoryFlags().raw()) {
+        const XXH64_hash_t texHash = SceneManager::materialPrimaryTextureHash(material);
+        const bool expectedLight = material != nullptr &&
+          (RtxOptions::shouldConvertToLight(material->getHash()) ||
+           (texHash != kEmptyHash && RtxOptions::shouldConvertToLight(texHash)));
+        if (expected != instance->getCategoryFlags().raw() || expectedLight != entry.subs[i].convertsToLight) {
           queueBuild(entry);
           ++rebuilt;
           break;
@@ -1913,7 +1927,11 @@ namespace dxvk {
       }
       for (const Submesh& sub : entry.subs) {
         if (sub.instance != nullptr && sub.geometry != nullptr) {
-          m_scene.trackObjectPickingMeta(sub.geometry->blas.input, sub.instance->surface.objectPickingValue);
+          if (entry.desc.frontendResolved) {
+            m_scene.trackObjectPickingMeta(sub.geometry->blas.input, sub.instance->surface.objectPickingValue);
+          } else {
+            m_scene.trackObjectPickingMeta(sub.pickingTextureHash, sub.instance->surface.objectPickingValue);
+          }
         }
       }
     }
@@ -2016,7 +2034,7 @@ namespace dxvk {
     stats.moved = m_moved;
     m_moved = 0;
 
-    freeUnusedGeometry(frame);
+    freeUnusedGeometry(ctx, frame);
     consumeInvalidations();
     applyOrigin(origin);
 

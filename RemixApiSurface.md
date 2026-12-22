@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `12` |
+| `REMIXAPI_VERSION_MINOR` | `13` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -103,6 +103,9 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_INSTANCE_UPDATE_CATEGORIES` | `0x20u` |
 | `REMIXAPI_INSTANCE_UPDATE_STREAM` | `0x40u` |
 | `REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH` | `0x1u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE` | `0x2u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB` | `0x4u` |
+| `REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA` | `0x8u` |
 | `REMIXAPI_TEXTURE_CHANNEL_R` | `0u` |
 | `REMIXAPI_TEXTURE_CHANNEL_G` | `1u` |
 | `REMIXAPI_TEXTURE_CHANNEL_B` | `2u` |
@@ -320,6 +323,7 @@ InstanceCategories order.
 | `REMIXAPI_INSTANCE_CATEGORY_BIT_SMOOTH_NORMALS` | `1 << 24` |  |
 | `REMIXAPI_INSTANCE_CATEGORY_BIT_HAIR_CARDS` | `1 << 25` |  |
 | `REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL` | `1 << 26` |  |
+| `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` | `1 << 30` | Hides the visible repetition of the instance's textures (rtx.hexTiling). Ignored before version 1.13. Upstream assigns its bits upward, so this one leaves the bits from 27 free for it. |
 
 ### `remixapi_dxvk_CopyRenderingOutputType`
 
@@ -2296,6 +2300,18 @@ Returns: `void`
 Parameters:
 
 - *(none)*
+
+### `PFN_remixapi_PollHostSettings`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `uint64_t last_generation`
+- `uint64_t* out_generation`
+- `double* out_values`
+- `const remixapi_HostSettingHandle* handles`
+- `uint32_t count`
 
 ### `PFN_remixapi_SetColorGradePreset`
 

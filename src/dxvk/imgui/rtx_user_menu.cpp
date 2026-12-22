@@ -598,7 +598,11 @@ namespace dxvk {
         RtxOptions::resetUpscaler();
       }
 
-      RtxOptions::updateUpscalerFromDlssPreset();
+      // Only a preset change applies the preset again. Applying it every frame would write DLSS over a runtime
+      // fallback in the same layer while the menu is open, so a DLSS that cannot start would fail every frame.
+      if (RtxOptions::dlssPreset() != prevDlssPreset) {
+        RtxOptions::updateUpscalerFromDlssPreset();
+      }
     }
 
     RemixGui::Checkbox("Path Tracing: Performance", &PtPerformance::enableObject());
@@ -772,12 +776,8 @@ namespace dxvk {
     }
     sectionHeader("Screenshots");
 
-    if (ImGui::Button("Take Screenshot")) {
-      common->metaScreenshot().request();
-    }
-    RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG, with the game's interface and without this menu. "
-                                            "With HDR output active, an HDR PNG and an SDR PNG are saved.");
-    RemixGui::InputKeyBind("Screenshot Key", &RtxScreenshot::hotkeyObject());
+    common->metaScreenshot().showButtons();
+    RtxScreenshot::showKeySettings();
     RemixGui::InputText("Screenshot Folder", &RtxScreenshot::folderObject());
     ImGui::TextWrapped("Saved to: %s", RtxScreenshot::resolveFolder().c_str());
 

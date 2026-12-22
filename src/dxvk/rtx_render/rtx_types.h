@@ -229,6 +229,10 @@ struct ReplacementInstance {
   bool isSkinned = false;
   // SceneDraw::newGeometryEveryFrame of the last draw.
   bool newGeometryEveryFrame = false;
+  // The last draw was a per-frame Remix API draw with a mesh replacement, GPU-instanced by the host. Such an instance is
+  // never kept alive unseen (anti-culling): its bounding box covers the base transform only, not the host's placements,
+  // and a draw whose placement list changes can be matched to a new instance while the old one would stay.
+  bool hostInstancedReplacement = false;
 
   // When true, the aggregate object-space bounding boxes (geometryBoundingBox,
   // lightBoundingBox) will be recomputed from the replacement mesh/light data
@@ -470,7 +474,10 @@ struct GeometryBufferData {
   }
 
   uint32_t getIndex32(uint32_t i) const {
-    return (uint32_t)indexData[i * indexStride];
+    if (indexStride >= 2) {
+      return *reinterpret_cast<const uint32_t*>(indexData + i * indexStride);
+    }
+    return static_cast<uint32_t>(indexData[i * indexStride]);
   }
 
   Vector3& getPosition(uint32_t index) const {
@@ -581,6 +588,10 @@ struct SceneDraw {
   // materials and folds the material hash in for alpha-tested / blended ones (OMM safety).
   bool materialIndependentGeometry = false;
   XXH64_hash_t geometryShareKey = kEmptyHash;
+
+  // Primary texture hash of an API material, used by object picking and texture-based light conversion when
+  // LegacyMaterialData holds no color texture.
+  XXH64_hash_t pickingTextureHash = kEmptyHash;
 
   // The frontend's decal draw order (ExternalDrawState::sortOrder).
   // When set, it replaces the per-frame order InstanceManager gives decal instances.
@@ -835,6 +846,11 @@ struct BlasEntry {
 
   void clearMaterialCache() {
     m_materials.clear();
+  }
+
+  // The materials of other draws of this geometry in the frame it was last touched, keyed by material hash.
+  const std::unordered_map<XXH64_hash_t, LegacyMaterialData>& getCachedMaterials() const {
+    return m_materials;
   }
 
   void linkInstance(RtInstance* instance) {

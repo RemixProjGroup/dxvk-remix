@@ -37,11 +37,28 @@
 // and compares depths (0 at the mesh, 1 at the inner shell, the SCCR convention). Steps end at the prism's exit, so
 // they never read across a UV seam, and a point leaving through a side crosses into the welded neighbour.
 //
-// D is one world depth per material, totalHeight * referenceWorldUnitsPerUv, so neighbours agree on
-// their shared sides. The fold guard caps it per welded vertex where a triangle would start to fold
-// (SCCR_SHELL_VERTEX_*LIMIT*), which makes relief shallower at sharp convex corners and small features.
-// While shell tracing is on, the host sets cb.pomSccrZeroPlane to 1 and forces world-unit depth, so plain SCCR
-// matches the shell at the hand-off.
+// D is one world depth for a whole march (sccrShellWorldDepth). By default it is one depth per material,
+// totalHeight * referenceWorldUnitsPerUv, so neighbours agree on their shared sides, and the host forces world-unit
+// depth on plain SCCR, which then matches the shell at the hand-off.
+// With rtx.displacement.shell.followWorldUnitDepth (SCCR_SHELL_MARCH_FLAG_FOLLOW_DEPTH) D is sccrWorldDepth on the
+// triangle the ray enters, as plain SCCR takes it there. With world-unit depth that is the same depth on every
+// triangle. Without it D follows the entry triangle's texture density, and the relief depth steps where the density
+// changes between triangles; a hit then keeps that density in pomUvToWorld, also where it lies in another triangle, so
+// the self-shadow march and the wall projection rebuild the same D from it (SharedTextureCoord.z).
+// The fold guard caps D per welded vertex where a triangle would start to fold (SCCR_SHELL_VERTEX_*LIMIT*), which
+// makes relief shallower at sharp convex corners and small features.
+// While shell tracing is on, the host sets cb.pomSccrZeroPlane to 1.
+
+// The shell's world depth D of a relief of totalHeight UV units, for a march that enters on a triangle with
+// entryUvToWorld world units per UV.
+float sccrShellWorldDepth(float totalHeight, float entryUvToWorld)
+{
+  if ((cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FOLLOW_DEPTH) == 0u)
+  {
+    return totalHeight * cb.pomSccrReferenceUvToWorld;
+  }
+  return sccrWorldDepth(totalHeight, entryUvToWorld);
+}
 
 // Why a march returned (SccrShellResult.reason), also the colours of DEBUG_VIEW_SCCR_SHELL_RESULT.
 // sccrShellMarch returns false for these, and plain SCCR runs instead:
@@ -49,7 +66,8 @@
 #define SCCR_SHELL_RESULT_OFF 0u
 // - No shell data, or texture coordinates or vertices the march cannot read (generated, sprite sheets, eyes, moving).
 #define SCCR_SHELL_RESULT_NO_DATA 1u
-// - Beyond rtx.displacement.shell.maxDistance, or D is under kSccrShellMinDepthPixels pixel footprints there.
+// - Handed to plain SCCR: beyond rtx.displacement.shell.maxDistance, D under minDepthPixels pixel footprints, a flat
+//   entry triangle (flatSkipMaxErrorPixels) or one past the distortion limit.
 #define SCCR_SHELL_RESULT_DISTANCE 2u
 // - The entry prism is inverted or degenerate there, or the view ray does not enter the shell.
 #define SCCR_SHELL_RESULT_FAILED 3u
@@ -100,8 +118,8 @@ static const uint kSccrShellStepsPerCrossing = 4u;
 // A crossing straight from a step keeps that step's field sample when both triangles' texture coordinates agree there
 // within this fraction of the new triangle's UV extent. At a UV seam they do not, and the new prism samples again.
 static const float kSccrShellUvContinuity = 2e-3f;
-// The march runs only where D covers at least this many pixel footprints (2 x the ray cone's radius at the hit).
-static const float kSccrShellMinDepthPixels = 1.0f;
+// The march runs only where D covers at least cb.pomSccrShellMinDepthPixels pixel footprints (2 x the ray cone's radius
+// at the hit; rtx.displacement.shell.minDepthPixels).
 
 // The kinds of boundary exit (SccrShellResult.boundary): the SCCR_SHELL_NEIGHBOUR_* boundary kinds and Blocked.
 // No neighbour across the side: an open edge of the mesh.
@@ -124,7 +142,7 @@ uint sccrShellBoundaryKind(uint neighbourWord)
                                                             kSccrShellBoundaryOpen;
 }
 
-// A shell pixel's scene shadow ray starts this far (x D) off the mesh where the shell shadow march left it (12.14).
+// A shell pixel's scene shadow ray starts this far (x D) off the mesh where the shell shadow march left it.
 // It exceeds the kSccrShellDepthEpsilon of depth by which the recorded exit can lie under the surface.
 static const float kSccrShellShadowExitOffset = 1e-3f;
 
@@ -142,7 +160,20 @@ struct SccrShellResult
   uint boundary;    // kSccrShellBoundary*, the kind of a boundary exit.
   float orientation; // +1 or -1, the side the shell vectors point to, for the shell marker.
   float3 entryNormal; // The hit triangle's face normal on the viewer's side, in object space, not normalised.
+  // Where the view ray leaves the relief for good, as t (< 0: nowhere known), for the continuation at exits
+  // (sccrShellResolve): an OUTER exit through the top; a march that ran out of steps while rising, extrapolated to the
+  // top within kSccrShellMaxTopExtrapolation prism sizes; an exit through an open edge of the mesh.
+  float exitDistance;
+  // 1 when the flat skip handed the pixel to plain SCCR (reason DISTANCE); triangle and orientation are then the entry's,
+  // for the shell marker of its self-shadows (SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHADOWS).
+  uint flatSkipped;
+  // With flatSkipped: the entry prism's shell vector at the hit (object space, pointing into the relief).
+  float3 flatShellVector;
 };
+
+// A step-limited rising march is extrapolated to the top (depth 0) only within this many prism sizes of travel: the
+// prisms bend, so a longer straight extrapolation could end under the mesh.
+static const float kSccrShellMaxTopExtrapolation = 0.5f;
 
 // One triangle's prism, in object space relative to its first vertex.
 struct SccrShellPrism
@@ -248,53 +279,82 @@ float sccrShellVertexDepthLimit(uint vertexWord1, float orientation)
   return f16tof32(halfBits);
 }
 
-// Loads the prism of triangle triIndex at world depth D, with the shell vectors on the side orientation selects.
-// With the fold guard on, each vertex's object depth is capped at its limit for that orientation.
-// Returns false when the triangle or a vertex lies outside the data, a vertex did not weld, or the prism is degenerate.
-bool sccrShellPrismLoad(
-  Surface surface, SccrShellData data, uint triIndex, float worldDepth, float orientation, out SccrShellPrism prism)
+// A triangle's vertices as fetched from the geometry and the shell data, before a prism is built on them.
+struct SccrShellTriangle
 {
-  bool valid = triIndex < data.triangleCount;
-  const uint safeTriangle = valid ? triIndex : 0u;
-  float3 positions[3];
-  float2 texcoords[3];
-  float3 shell[3];
+  float3 positions[3]; // Object space.
+  float2 texcoords[3]; // After the texture transform.
+  uint2 words[3];      // SccrShellData::vertexWords.
+  bool valid;          // The triangle and its vertices lie inside the data.
+};
+
+SccrShellTriangle sccrShellTriangleLoad(Surface surface, SccrShellData data, uint triIndex)
+{
+  SccrShellTriangle tri;
+  tri.valid = triIndex < data.triangleCount;
+  const uint safeTriangle = tri.valid ? triIndex : 0u;
   [unroll]
   for (uint k = 0; k < 3; ++k)
   {
     const uint vertexIndex = sccrShellLoadVertexIndex(surface, safeTriangle * 3u + k);
     const bool vertexValid = vertexIndex < data.vertexCount;
     const uint safeVertex = vertexValid ? vertexIndex : 0u;
-    positions[k] = sccrShellLoadObjectPosition(surface, safeVertex);
-    texcoords[k] = sccrShellLoadTexcoord(surface, safeVertex);
-    const uint2 words = data.vertexWords(safeVertex);
-    const float3 direction = sccrShellDecodeDirection(words.x) * orientation;
+    tri.positions[k] = sccrShellLoadObjectPosition(surface, safeVertex);
+    tri.texcoords[k] = sccrShellLoadTexcoord(surface, safeVertex);
+    tri.words[k] = data.vertexWords(safeVertex);
+    tri.valid = tri.valid && vertexValid;
+  }
+  return tri;
+}
+
+// Builds the prism of a loaded triangle at world depth D, with the shell vectors on the side orientation selects. It
+// reads no buffers, so the march builds the entry prism for either side from one load.
+// With the fold guard on, each vertex's object depth is capped at its limit for that orientation.
+// Returns false when the triangle is not valid, a vertex did not weld, or the prism is degenerate.
+bool sccrShellPrismBuild(
+  Surface surface, SccrShellTriangle tri, uint triIndex, float worldDepth, float orientation, out SccrShellPrism prism)
+{
+  bool valid = tri.valid;
+  float3 shell[3];
+  [unroll]
+  for (uint k = 0; k < 3; ++k)
+  {
+    const float3 direction = sccrShellDecodeDirection(tri.words[k].x) * orientation;
     // D_obj = D / |M n| keeps the world depth along the shell direction under any instance scale.
     const float worldLength = length(mul(surface.objectToWorld, float4(direction, 0.0f)));
     float objectDepth = worldDepth / max(worldLength, 1e-20f);
     if ((cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FOLD_GUARD) != 0u)
     {
-      objectDepth = min(objectDepth, sccrShellVertexDepthLimit(words.y, orientation));
+      objectDepth = min(objectDepth, sccrShellVertexDepthLimit(tri.words[k].y, orientation));
     }
     shell[k] = direction * objectDepth;
-    valid = valid && vertexValid && (words.y & SCCR_SHELL_VERTEX_FLAG_UNWELDED) == 0u && worldLength > 0.0f;
+    valid = valid && (tri.words[k].y & SCCR_SHELL_VERTEX_FLAG_UNWELDED) == 0u && worldLength > 0.0f;
   }
   prism.triangle = triIndex;
-  prism.p0 = positions[0];
-  prism.e1 = positions[1] - positions[0];
-  prism.e2 = positions[2] - positions[0];
+  prism.p0 = tri.positions[0];
+  prism.e1 = tri.positions[1] - tri.positions[0];
+  prism.e2 = tri.positions[2] - tri.positions[0];
   prism.s0 = shell[0];
   prism.f1 = shell[1] - shell[0];
   prism.f2 = shell[2] - shell[0];
-  prism.uv0 = texcoords[0];
-  prism.duv1 = texcoords[1] - texcoords[0];
-  prism.duv2 = texcoords[2] - texcoords[0];
+  prism.uv0 = tri.texcoords[0];
+  prism.duv1 = tri.texcoords[1] - tri.texcoords[0];
+  prism.duv2 = tri.texcoords[2] - tri.texcoords[0];
   const float edge01 = length(prism.e1);
   const float edge02 = length(prism.e2);
-  const float edge12 = length(positions[2] - positions[1]);
+  const float edge12 = length(tri.positions[2] - tri.positions[1]);
   prism.maxStep = kSccrShellMaxStepEdges * min(min(edge01, edge02), edge12);
   prism.size = max(max(edge01, edge02), edge12);
   return valid && prism.maxStep > 0.0f && isValidValue(prism.p0) && isValidValue(prism.s0 + prism.f1 + prism.f2);
+}
+
+// Loads the prism of triangle triIndex: sccrShellTriangleLoad, then sccrShellPrismBuild.
+// Returns false when the triangle or a vertex lies outside the data, a vertex did not weld, or the prism is degenerate.
+bool sccrShellPrismLoad(
+  Surface surface, SccrShellData data, uint triIndex, float worldDepth, float orientation, out SccrShellPrism prism)
+{
+  const SccrShellTriangle tri = sccrShellTriangleLoad(surface, data, triIndex);
+  return sccrShellPrismBuild(surface, tri, triIndex, worldDepth, orientation, prism);
 }
 
 // The inverse Jacobian at x. J's columns are e1 - h f1, e2 - h f2 and -(s0 + b1 f1 + b2 f2).
@@ -419,22 +479,13 @@ void sccrShellRefine(
   float belowT = startBelowT;
   float3 belowX = startBelowX;
   float belowGap = startBelowGap;
-  uint bisections = cb.pomBinarySteps > 0u ? cb.pomBinarySteps - 1u : 0u;
-  bool falsePosition = cb.pomBinarySteps > 0u;
-  if (precisionT > 0.0f)
-  {
-    const float bracket = belowT - aboveT;
-    const uint needed = bracket > precisionT ? uint(ceil(log2(bracket / precisionT))) : 0u;
-    if (needed <= bisections)
-    {
-      bisections = needed;
-      falsePosition = false;
-    }
-  }
+  uint bisections;
+  bool falsePosition;
+  pomRefinementPlan(cb.pomBinarySteps, belowT - aboveT, precisionT, bisections, falsePosition);
   const uint refinements = bisections + (falsePosition ? 1u : 0u);
   for (uint j = 0; j < refinements; ++j)
   {
-    const float weight = j < bisections ? 0.5f : saturate(aboveGap / max(aboveGap - belowGap, 1e-6f));
+    const float weight = j < bisections ? 0.5f : pomSecantWeight(aboveGap, belowGap);
     const float middleT = lerp(aboveT, belowT, weight);
     float3 middleX = lerp(aboveX, belowX, weight);
     float3 solved = middleX;
@@ -459,7 +510,7 @@ void sccrShellRefine(
       belowGap = middleGap;
     }
   }
-  const float weight = saturate(aboveGap / max(aboveGap - belowGap, 1e-6f));
+  const float weight = pomSecantWeight(aboveGap, belowGap);
   hitT = lerp(aboveT, belowT, weight);
   hitX = lerp(aboveX, belowX, weight);
 }
@@ -473,24 +524,132 @@ void sccrShellResultSet(inout SccrShellResult result, uint reason, SccrShellPris
   result.depth = clamped.z;
   result.textureCoordinates = prism.textureCoordinates(clamped);
   result.distance = t;
+  result.exitDistance = -1.0f;
 }
 
-// Ends a march that ran out of steps or prisms (12.14). gap is the last sample's margin and rateDepth is dh/dt at x.
-// Returns true with an OUTER exit when the ray is rising above the field.
+// Ends a march that ran out of steps or prisms. gap is the last sample's margin and rateDepth is dh/dt at x.
+// Returns true with an OUTER exit when the ray is rising above the field. Its exitDistance is the straight
+// extrapolation to the top when that is short (kSccrShellMaxTopExtrapolation; objectToWorld scales prism sizes, which
+// are object-space, to the world t).
 // Returns false with LIMIT otherwise, and plain SCCR runs.
-bool sccrShellLimit(inout SccrShellResult result, SccrShellPrism prism, float3 x, float t, float rateDepth, float gap)
+bool sccrShellLimit(inout SccrShellResult result, SccrShellPrism prism, float3 x, float t, float rateDepth, float gap,
+                    float objectToWorld)
 {
   if (rateDepth < 0.0f && gap > 0.0f)
   {
     sccrShellResultSet(result, SCCR_SHELL_RESULT_OUTER, prism, x, t);
+    const float toTop = max(x.z, 0.0f) / -rateDepth;
+    if (toTop <= kSccrShellMaxTopExtrapolation * prism.size * objectToWorld)
+    {
+      // Past the top by the exit overshoot, as an exit through the top face lands.
+      result.exitDistance = t + toTop * (1.0f + kSccrShellExitOvershoot);
+    }
     return true;
   }
   sccrShellResultSet(result, SCCR_SHELL_RESULT_LIMIT, prism, x, t);
   return false;
 }
 
+// The sine of the view ray's angle above a triangle with unit normal faceNormal (0 where it cannot be computed).
+float sccrShellViewSin(float3 faceNormal, float3 rayDirection, float rayLength)
+{
+  const float viewSinRaw = abs(dot(faceNormal, rayDirection)) / rayLength;
+  return isValidValue(viewSinRaw) ? saturate(viewSinRaw) : 0.0f;
+}
+
+// Caps a step dt (world units along the ray) from x at the linearised distance to the prism's exit through a side, the
+// top or the bottom; rate is dx/dt. A capped step goes a little further, so the next solve lands on or past the face.
+// Returns whether the step was capped at a side or the top (sccrShellOutside's exitLimited), with the face in exitFace.
+bool sccrShellStepToExit(
+  SccrShellPrism prism, float3 x, float3 rate, float objectMaxStepScale, inout float dt, out uint exitFace)
+{
+  const float a = rate.z;
+  const float3 b = sccrShellBarycentrics(x);
+  const float3 db = float3(-(rate.x + rate.y), rate.x, rate.y);
+  float exitT = 1e30f;
+  exitFace = kSccrShellFaceNone;
+  [unroll]
+  for (uint i = 0; i < 3; ++i)
+  {
+    const float rateI = sccrShellComponent(db, i);
+    if (rateI < 0.0f)
+    {
+      const float faceT = max(sccrShellComponent(b, i), 0.0f) / -rateI;
+      if (faceT < exitT)
+      {
+        exitT = faceT;
+        exitFace = i;
+      }
+    }
+  }
+  if (a < 0.0f)
+  {
+    const float faceT = max(x.z, 0.0f) / -a;
+    if (faceT < exitT)
+    {
+      exitT = faceT;
+      exitFace = kSccrShellFaceTop;
+    }
+  }
+  else if (a > 0.0f)
+  {
+    const float faceT = max(1.0f - x.z, 0.0f) / a;
+    if (faceT < exitT)
+    {
+      exitT = faceT;
+      exitFace = kSccrShellFaceBottom;
+    }
+  }
+  bool exitLimited = false;
+  if (exitT <= dt)
+  {
+    dt = exitT * (1.0f + kSccrShellExitOvershoot) + kSccrShellExitNudge * prism.size * objectMaxStepScale;
+    exitLimited = exitFace < 3u || exitFace == kSccrShellFaceTop;
+  }
+  return exitLimited;
+}
+
+// Carries a march at x (ray parameter t) across side `face` of its prism into the welded neighbour: loads the
+// neighbour's prism and solves the point there. On success the prism, x (h at most 1), entryRelative, the inverse
+// Jacobian and rate are the neighbour's, and it returns true.
+// Otherwise nothing changes and it returns false: solveFailed says the neighbour loaded but the solve failed there;
+// without it the side is a boundary, of kind boundary (kSccrShellBoundary*).
+bool sccrShellCross(
+  Surface surface, SccrShellData data, float worldDepth, float orientation, float detSign,
+  float3 entryPoint, float3 rayDirection, float t, uint face,
+  inout SccrShellPrism prism, inout float3 x, inout float3 entryRelative, inout SccrShellJacobian inverse,
+  inout float3 rate, out uint boundary, out bool solveFailed)
+{
+  boundary = kSccrShellBoundaryOpen;
+  solveFailed = false;
+  const uint neighbourWord = data.neighbour(prism.triangle, face);
+  const bool boundaryEdge = SCCR_SHELL_NEIGHBOUR_IS_BOUNDARY(neighbourWord);
+  SccrShellPrism next;
+  if (boundaryEdge ||
+      !sccrShellPrismLoad(surface, data, neighbourWord & SCCR_SHELL_NEIGHBOUR_TRIANGLE_MASK, worldDepth, orientation, next))
+  {
+    boundary = boundaryEdge ? sccrShellBoundaryKind(neighbourWord) : kSccrShellBoundaryBlocked;
+    return false;
+  }
+  float3 nextX = sccrShellCarry(x, face, neighbourWord >> SCCR_SHELL_NEIGHBOUR_SLOT_SHIFT);
+  const float3 nextEntryRelative = entryPoint - next.p0;
+  SccrShellJacobian nextInverse;
+  if (!sccrShellSolve(next, nextEntryRelative + t * rayDirection, detSign, nextX, nextInverse))
+  {
+    solveFailed = true;
+    return false;
+  }
+  prism = next;
+  x = nextX;
+  x.z = min(x.z, 1.0f);
+  inverse = nextInverse;
+  entryRelative = nextEntryRelative;
+  rate = sccrShellJacobianMul(inverse, rayDirection);
+  return true;
+}
+
 // The march. viewDistance is the hit's distance from the camera along the possibly reflected ray.
-// Returns false where plain SCCR must run instead (OFF, NO_DATA, DISTANCE, FAILED, LIMIT or SOLVE, 12.14).
+// Returns false where plain SCCR must run instead (OFF, NO_DATA, DISTANCE, FAILED, LIMIT or SOLVE).
 // Returns true with HIT, or with the exits BOUNDARY and OUTER, each carrying the texture coordinates where it stopped.
 bool sccrShellMarch(
   OpaqueSurfaceMaterial opaqueSurfaceMaterial,
@@ -514,6 +673,9 @@ bool sccrShellMarch(
   result.boundary = kSccrShellBoundaryOpen;
   result.orientation = 1.0f;
   result.entryNormal = float3(0.0f, 0.0f, 0.0f);
+  result.exitDistance = -1.0f;
+  result.flatSkipped = 0u;
+  result.flatShellVector = float3(0.0f, 0.0f, 0.0f);
 
   if (cb.pomMode != DisplacementMode::SCCR || !(cb.pomSccrShellMaxDistance > 0.0f) ||
       !opaqueSurfaceMaterial.hasValidDisplacement())
@@ -537,20 +699,19 @@ bool sccrShellMarch(
   if (viewDistance > cb.pomSccrShellMaxDistance)
   {
     result.reason = SCCR_SHELL_RESULT_DISTANCE;
-    // Only the Result debug view reads this, to shade how far beyond the hand-off the hit lies.
+    // Only the Result debug view reads this, to shade how far beyond maxDistance the hit lies.
     result.distance = viewDistance;
     return false;
   }
 
   result.reason = SCCR_SHELL_RESULT_FAILED;
-  const float totalHeight = abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut);
-  const float worldDepth = totalHeight * cb.pomSccrReferenceUvToWorld;
+  const float worldDepth = sccrShellWorldDepth(sccrTotalHeight(opaqueSurfaceMaterial), surfaceInteraction.pomUvToWorld);
   if (!(worldDepth > 0.0f))
   {
     return false;
   }
-  // The pixel hand-off (12.14). Where D is under a pixel footprint, plain SCCR looks the same and costs less.
-  if (worldDepth < kSccrShellMinDepthPixels * 2.0f * rayInteraction.coneRadius)
+  // Where D is under minDepthPixels pixel footprints, plain SCCR looks the same and costs less.
+  if (worldDepth < cb.pomSccrShellMinDepthPixels * 2.0f * rayInteraction.coneRadius)
   {
     result.reason = SCCR_SHELL_RESULT_DISTANCE;
     result.distance = viewDistance;
@@ -562,23 +723,117 @@ bool sccrShellMarch(
   const float3 rayDirection = mul(transpose(surface.normalObjectToWorld), -rayInteraction.viewDirection);
   const float rayLength = length(rayDirection);
 
-  SccrShellPrism prism;
-  if (!sccrShellPrismLoad(surface, data, entryTriangle, worldDepth, 1.0f, prism) || !(rayLength > 0.0f))
-  {
-    return false;
-  }
+  const SccrShellTriangle entry = sccrShellTriangleLoad(surface, data, entryTriangle);
   // The inner shell lies on the mesh's far side from the viewer. The welded directions follow the winding, which can
-  // face either way, so the hit triangle picks the side. Primary rays cull back faces, so every hit on a mesh agrees.
+  // face either way, so the hit triangle picks the side before its prism is built (each side has its own fold limits).
+  // Primary rays cull back faces, so every hit on a mesh agrees.
   // With the shell vectors on the viewer's side, det(J) of a valid prism has the sign of -orientation.
-  // The other side loads again for its own fold limits.
-  const float orientation = dot(rayDirection, cross(prism.e1, prism.e2)) < 0.0f ? 1.0f : -1.0f;
-  if (orientation < 0.0f && !sccrShellPrismLoad(surface, data, entryTriangle, worldDepth, orientation, prism))
+  const float3 entryEdge1 = entry.positions[1] - entry.positions[0];
+  const float3 entryEdge2 = entry.positions[2] - entry.positions[0];
+  const float orientation = dot(rayDirection, cross(entryEdge1, entryEdge2)) < 0.0f ? 1.0f : -1.0f;
+  SccrShellPrism prism;
+  if (!sccrShellPrismBuild(surface, entry, entryTriangle, worldDepth, orientation, prism) || !(rayLength > 0.0f))
   {
     return false;
   }
   const float detSign = -orientation;
   result.orientation = orientation;
   result.entryNormal = cross(prism.e1, prism.e2) * orientation;
+
+  // Flat skip (rtx.displacement.shell.flatSkipMaxErrorPixels): plain SCCR runs where its relief would lie within that
+  // many pixels of the shell's, since it gives the same picture there for less. Plain SCCR extends the relief along one
+  // direction, the shell's at the hit (flatSkipShellFrame); the shell's directions turn by up to the angle between two
+  // corners' directions over the triangle. So over the ray's sideways reach under the surface, as a share of the
+  // triangle, the relief moves by about depth x sin(turn) x that share. In pixels this falls with distance and vanishes
+  // for views straight down, so it needs no view angle or distance settings. Without flatSkipShellFrame plain SCCR
+  // extends the relief along the flat face's normal instead, and the relief also moves by depth x sin(tilt) of the
+  // shell directions against it.
+  // The estimate is an upper bound: the move is counted in full, though the view foreshortens the part along it.
+  const float flatSkipErrorPixels = cb.pomSccrShellFlatSkipErrorPixels;
+  if (flatSkipErrorPixels > 0.0f)
+  {
+    const float3 faceNormal = normalize(cross(prism.e1, prism.e2));
+    const float viewSin = sccrShellViewSin(faceNormal, rayDirection, rayLength);
+    const float3 direction0 = normalize(prism.s0);
+    const float3 direction1 = normalize(prism.s0 + prism.f1);
+    const float3 direction2 = normalize(prism.s0 + prism.f2);
+    // The largest turn between two corners' shell directions.
+    const float turnCos01 = dot(direction0, direction1);
+    const float turnCos02 = dot(direction0, direction2);
+    const float turnCos12 = dot(direction1, direction2);
+    const float turnCos = clamp(min(turnCos01, min(turnCos02, turnCos12)), 0.0f, 1.0f);
+    const float turnSin = sqrt(max(1.0f - turnCos * turnCos, 0.0f));
+    const float viewCos = sqrt(max(1.0f - viewSin * viewSin, 0.0f));
+    // The ray's sideways travel over the full depth, as a share of the triangle's size (world units; rayLength
+    // converts the prism's object size).
+    const float reach = worldDepth * viewCos / max(viewSin, 1e-4f);
+    const float triangleSize = prism.size / rayLength;
+    const float reachShare = saturate(reach / max(triangleSize, 1e-20f));
+    const float depthPixels = worldDepth / max(2.0f * rayInteraction.coneRadius, 1e-20f);
+    float errorShare = turnSin * reachShare;
+    if ((cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHELL_FRAME) == 0u)
+    {
+      // Plain SCCR in the flat face's frame: the largest tilt of a shell direction against the face normal, in full.
+      const float tiltCos0 = abs(dot(faceNormal, direction0));
+      const float tiltCos1 = abs(dot(faceNormal, direction1));
+      const float tiltCos2 = abs(dot(faceNormal, direction2));
+      const float tiltCos = min(tiltCos0, min(tiltCos1, tiltCos2));
+      errorShare = max(errorShare, sqrt(max(1.0f - tiltCos * tiltCos, 0.0f)));
+    }
+    const float errorPixels = depthPixels * errorShare;
+    if (isValidValue(errorPixels) && errorPixels <= flatSkipErrorPixels)
+    {
+      result.reason = SCCR_SHELL_RESULT_DISTANCE;
+      result.distance = viewDistance;
+      result.flatSkipped = 1u;
+      // The shell vector at the hit, for plain SCCR's parallax normal there (rtx.displacement.shell.flatSkipShellFrame).
+      result.flatShellVector = prism.s0 + entryBary.y * prism.f1 + entryBary.z * prism.f2;
+      return false;
+    }
+  }
+
+  // Distortion limit (rtx.displacement.shell.distortionLimit): on meshes whose bumps are no wider than the relief is
+  // deep (scanned cliffs), the shell's directions spread and squeeze so much over the depth that the texture smears.
+  // Where an edge of the inner shell is longer or shorter than the mesh's by more than the limit (or the inner triangle
+  // turns over), plain SCCR runs instead. The shell stays at grazing views below distortionKeepAngle, where it carves the
+  // silhouette, and on triangles with an open mesh edge, where it cuts the relief off at the edge.
+  if (cb.pomSccrShellDistortionLimit > 1.0f)
+  {
+    const float3 faceCross = cross(prism.e1, prism.e2);
+    const float viewSin = sccrShellViewSin(normalize(faceCross), rayDirection, rayLength);
+    if (viewSin > cb.pomSccrShellDistortionKeepSin)
+    {
+      const float3 inner1 = prism.e1 + prism.f1;
+      const float3 inner2 = prism.e2 + prism.f2;
+      const float3 outer3 = prism.e2 - prism.e1;
+      const float3 inner3 = inner2 - inner1;
+      const float r1 = length(inner1) / max(length(prism.e1), 1e-20f);
+      const float r2 = length(inner2) / max(length(prism.e2), 1e-20f);
+      const float r3 = length(inner3) / max(length(outer3), 1e-20f);
+      const float stretch1 = max(r1, rcp(max(r1, 1e-6f)));
+      const float stretch2 = max(r2, rcp(max(r2, 1e-6f)));
+      const float stretch3 = max(r3, rcp(max(r3, 1e-6f)));
+      const bool turnedOver = !(dot(cross(inner1, inner2), faceCross) > 0.0f);
+      const float stretch = max(stretch1, max(stretch2, stretch3));
+      if (turnedOver || !isValidValue(stretch) || stretch > cb.pomSccrShellDistortionLimit)
+      {
+        bool openEdge = false;
+        [unroll]
+        for (uint e = 0u; e < 3u; ++e)
+        {
+          const uint neighbourWord = data.neighbour(entryTriangle, e);
+          openEdge = openEdge ||
+                     (SCCR_SHELL_NEIGHBOUR_IS_BOUNDARY(neighbourWord) && sccrShellBoundaryKind(neighbourWord) == kSccrShellBoundaryOpen);
+        }
+        if (!openEdge)
+        {
+          result.reason = SCCR_SHELL_RESULT_DISTANCE;
+          result.distance = viewDistance;
+          return false;
+        }
+      }
+    }
+  }
 
   // The entry is known exactly: the hit barycentrics at h = 0.
   float3 x = float3(entryBary.y, entryBary.z, 0.0f);
@@ -607,7 +862,8 @@ bool sccrShellMarch(
   // Step LOD (as sccrStepLod). Every step covers at least lodUv of texture.
   // A march whose whole travel is below kSccrSkipFootprints footprints takes one sample.
   const float2 entryUvRate = prism.duv1 * rate.x + prism.duv2 * rate.y;
-  const float footprintUv = cb.pomStepLodScale > 0.0f ? sccrViewFootprint(surfaceInteraction, entryUvRate) : 0.0f;
+  const float viewFootprintUv = sccrViewFootprint(surfaceInteraction, entryUvRate);
+  const float footprintUv = cb.pomStepLodScale > 0.0f ? viewFootprintUv : 0.0f;
   const float lodUv = footprintUv > 0.0f ? footprintUv / cb.pomStepLodScale : 0.0f;
   if (lodUv > 0.0f && length(entryUvRate) / rate.z * cb.pomStepLodScale < kSccrSkipFootprints * footprintUv)
   {
@@ -625,7 +881,16 @@ bool sccrShellMarch(
   }
 
   const uint maxPrisms = cb.pomSccrShellMaxPrisms;
-  const uint maxSteps = max(min(cb.pomSccrShellMaxSteps,
+  // Grazing steps (rtx.displacement.shell.grazingMaxSteps / grazingAngle): below grazingAngle above the surface the step
+  // budget rises linearly towards grazingMaxSteps, reached along the surface, since grazing views need the most steps
+  // and are few pixels. rate.z * D is the sine of that angle (as for numSamples).
+  float stepBudget = float(cb.pomSccrShellMaxSteps);
+  if (cb.pomSccrShellGrazingMaxSteps > cb.pomSccrShellMaxSteps && cb.pomSccrShellGrazingSin > 0.0f)
+  {
+    const float grazing = saturate(1.0f - saturate(rate.z * worldDepth) / cb.pomSccrShellGrazingSin);
+    stepBudget = lerp(stepBudget, float(cb.pomSccrShellGrazingMaxSteps), grazing);
+  }
+  const uint maxSteps = max(min(uint(stepBudget + 0.5f),
                                 cb.pomConeSteps + uint(ceil(numSamples)) + 1u + kSccrShellStepsPerCrossing * maxPrisms), 1u);
   result.stepBudget = maxSteps;
 
@@ -684,37 +949,34 @@ bool sccrShellMarch(
       if (pendingFace == kSccrShellFaceTop)
       {
         sccrShellResultSet(result, SCCR_SHELL_RESULT_OUTER, prism, x, t);
+        result.exitDistance = t;
         return true;
       }
       if (result.crossings >= maxPrisms || result.steps >= maxSteps)
       {
-        return sccrShellLimit(result, prism, x, t, rate.z, gap);
+        return sccrShellLimit(result, prism, x, t, rate.z, gap, objectMaxStepScale);
       }
       const bool crossingFromStep = pendingFromStep;
-      const uint neighbourWord = data.neighbour(prism.triangle, pendingFace);
-      const bool boundaryEdge = SCCR_SHELL_NEIGHBOUR_IS_BOUNDARY(neighbourWord);
-      SccrShellPrism next;
-      if (boundaryEdge ||
-          !sccrShellPrismLoad(surface, data, neighbourWord & SCCR_SHELL_NEIGHBOUR_TRIANGLE_MASK, worldDepth, orientation, next))
+      uint boundary;
+      bool solveFailed;
+      if (!sccrShellCross(surface, data, worldDepth, orientation, detSign, entryPoint, rayDirection, t, pendingFace,
+                          prism, x, entryRelative, inverse, rate, boundary, solveFailed))
       {
+        if (solveFailed)
+        {
+          sccrShellResultSet(result, SCCR_SHELL_RESULT_SOLVE, prism, x, t);
+          return false;
+        }
         sccrShellResultSet(result, SCCR_SHELL_RESULT_BOUNDARY, prism, x, t);
-        result.boundary = boundaryEdge ? sccrShellBoundaryKind(neighbourWord) : kSccrShellBoundaryBlocked;
+        result.boundary = boundary;
+        // An open edge of the mesh: past it there is no surface, so the ray may carry on (sccrShellResolve checks for
+        // a neighbouring mesh there). Every other boundary kind is a wall.
+        if (result.boundary == kSccrShellBoundaryOpen)
+        {
+          result.exitDistance = t;
+        }
         return true;
       }
-      float3 nextX = sccrShellCarry(x, pendingFace, neighbourWord >> SCCR_SHELL_NEIGHBOUR_SLOT_SHIFT);
-      const float3 nextEntryRelative = entryPoint - next.p0;
-      SccrShellJacobian nextInverse;
-      if (!sccrShellSolve(next, nextEntryRelative + t * rayDirection, detSign, nextX, nextInverse))
-      {
-        sccrShellResultSet(result, SCCR_SHELL_RESULT_SOLVE, prism, x, t);
-        return false;
-      }
-      prism = next;
-      x = nextX;
-      x.z = min(x.z, 1.0f);
-      inverse = nextInverse;
-      entryRelative = nextEntryRelative;
-      rate = sccrShellJacobianMul(inverse, rayDirection);
       result.crossings++;
       result.steps++;
       // Cone steps restart in every prism, and no bracket spans a crossing.
@@ -731,7 +993,7 @@ bool sccrShellMarch(
 
     if (result.steps >= maxSteps)
     {
-      return sccrShellLimit(result, prism, x, t, rate.z, gap);
+      return sccrShellLimit(result, prism, x, t, rate.z, gap, objectMaxStepScale);
     }
 
     // The step, in world units along the ray. a is dh/dt and uvRate is |duv/dt|.
@@ -751,50 +1013,8 @@ bool sccrShellMarch(
       dt = max(dt, lodUv / uvRate);
     }
     dt = min(dt, prism.maxStep * objectMaxStepScale);
-
-    // The linearised distance to the prism's exit through a side, the top or the bottom.
-    const float3 b = sccrShellBarycentrics(x);
-    const float3 db = float3(-(rate.x + rate.y), rate.x, rate.y);
-    float exitT = 1e30f;
-    uint exitFace = kSccrShellFaceNone;
-    [unroll]
-    for (uint i = 0; i < 3; ++i)
-    {
-      const float rateI = sccrShellComponent(db, i);
-      if (rateI < 0.0f)
-      {
-        const float faceT = max(sccrShellComponent(b, i), 0.0f) / -rateI;
-        if (faceT < exitT)
-        {
-          exitT = faceT;
-          exitFace = i;
-        }
-      }
-    }
-    if (a < 0.0f)
-    {
-      const float faceT = max(x.z, 0.0f) / -a;
-      if (faceT < exitT)
-      {
-        exitT = faceT;
-        exitFace = kSccrShellFaceTop;
-      }
-    }
-    else if (a > 0.0f)
-    {
-      const float faceT = max(1.0f - x.z, 0.0f) / a;
-      if (faceT < exitT)
-      {
-        exitT = faceT;
-        exitFace = kSccrShellFaceBottom;
-      }
-    }
-    bool exitLimited = false;
-    if (exitT <= dt)
-    {
-      dt = exitT * (1.0f + kSccrShellExitOvershoot) + kSccrShellExitNudge * prism.size * objectMaxStepScale;
-      exitLimited = exitFace < 3u || exitFace == kSccrShellFaceTop;
-    }
+    uint exitFace;
+    const bool exitLimited = sccrShellStepToExit(prism, x, rate, objectMaxStepScale, dt, exitFace);
 
     hasAbove = true;
     aboveT = t;
@@ -813,7 +1033,7 @@ bool sccrShellMarch(
     x.z = min(x.z, 1.0f);
     rate = sccrShellJacobianMul(inverse, rayDirection);
     result.steps++;
-    if (coneStep)
+    if (coneStep && coneStepsLeft > 0u)
     {
       coneStepsLeft--;
     }
@@ -821,14 +1041,15 @@ bool sccrShellMarch(
     pendingFromStep = true;
   }
 
-  return sccrShellLimit(result, prism, x, t, rate.z, gap);
+  return sccrShellLimit(result, prism, x, t, rate.z, gap, objectMaxStepScale);
 }
 
 // Re-frames a surface interaction to the result, so a normal map sampled at the carved texel is lit in the
 // frame of the face it belongs to. On success it takes the result's texture coordinates.
 // When the result lies in another triangle than the hit, it also takes that triangle's bent vertex normal, tangent
-// frame, UV density, and texture gradients scaled by the change of UV density. The curvature base surface is cleared.
-// The position, motion and shadow terminator offset stay the hit's on the mesh.
+// frame, and texture gradients scaled by the change of UV density. The curvature base surface is cleared.
+// The position, motion and shadow terminator offset stay the hit's on the mesh, and pomUvToWorld the hit's too: it
+// set the march's depth D, which the self-shadows and the wall projection rebuild from it.
 //
 // Returns false, with the interaction untouched, when the result's face (on the side the view ray entered from) faces
 // away from the viewer or lies more than 60 degrees from the hit's flat face (kSccrShellReframeMinCos). The light rays
@@ -913,6 +1134,12 @@ bool sccrShellReframe(
     surfaceInteraction.textureGradientX *= gradientScale;
     surfaceInteraction.textureGradientY *= gradientScale;
   }
+  // With followWorldUnitDepth: back to the entry triangle's density, which set D (sccrShellWorldDepth). Without it D
+  // needs no density, and the hit triangle's stays.
+  if ((cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FOLLOW_DEPTH) != 0u)
+  {
+    surfaceInteraction.pomUvToWorld = entryUvToWorld;
+  }
   return true;
 }
 
@@ -923,24 +1150,108 @@ bool sccrShellReframe(
 // shell marker and the depth offset from the march's along-ray distance, and returns true.
 // Otherwise the surface interaction is untouched, plain SCCR runs, and it returns false.
 //
-// Exits have no continuation, since outlines are not carved. The exit point is not a surface the ray sees, and
-// shading it would light it through the mesh. Plain SCCR at the hit shades those pixels instead.
+// The exit point itself is never shaded: it is not a surface the ray sees, and shading it would light it through the
+// mesh. With SCCR_SHELL_MARCH_FLAG_CONTINUE_EXITS an OUTER exit (the ray left through the mesh surface, at outlines and
+// ridges) sets continueRay: the caller carries the view ray on from continueOrigin (the world exit point, lifted off
+// the exit face along the ray's side), and continueDistance is the ray's length from the hit to there. Plain SCCR at
+// the hit shades every other exit, and an OUTER exit with the flag off.
 bool sccrShellResolve(
   OpaqueSurfaceMaterial opaqueSurfaceMaterial,
   Surface surface,
   RayInteraction rayInteraction,
   float viewDistance,
-  inout SurfaceInteraction surfaceInteraction)
+  inout SurfaceInteraction surfaceInteraction,
+  out bool continueRay,
+  out vec3 continueOrigin,
+  out float continueDistance,
+  out float seamProbeLength,
+  out vec3 seamProbeDirection)
 {
+  continueRay = false;
+  continueOrigin = vec3(0.0f);
+  continueDistance = 0.0f;
+  seamProbeLength = 0.0f;
+  seamProbeDirection = vec3(0.0f);
   if (cb.pomMode != DisplacementMode::SCCR || !(cb.pomSccrShellMaxDistance > 0.0f))
   {
     return false;
   }
   SccrShellResult result;
-  if (!sccrShellMarch(opaqueSurfaceMaterial, surface, rayInteraction, surfaceInteraction, viewDistance, result) ||
-      result.reason != SCCR_SHELL_RESULT_HIT)
+  const bool marched =
+    sccrShellMarch(opaqueSurfaceMaterial, surface, rayInteraction, surfaceInteraction, viewDistance, result);
+  // Where the march knows the ray leaves the relief for good (SccrShellResult.exitDistance): through the top, a
+  // step-limited rising march extrapolated to the top, or an open edge of the mesh. A step-limited march too far below
+  // the top keeps plain SCCR at the hit: carried on from under the mesh, the ray would meet it from behind (black on
+  // double-sided meshes).
+  const bool openEdgeExit = result.reason == SCCR_SHELL_RESULT_BOUNDARY && result.boundary == kSccrShellBoundaryOpen;
+  if (marched && (result.reason == SCCR_SHELL_RESULT_OUTER || openEdgeExit) && result.exitDistance >= 0.0f &&
+      (cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_CONTINUE_EXITS) != 0u && isValidValue(result.exitDistance))
   {
-    // An exit gets plain SCCR at the hit, never the exit point.
+    // The march's t is a world distance along the view ray from the hit (sccrShellMarch).
+    const vec3 rayDirection = -rayInteraction.viewDirection;
+    const vec3 exitPosition = surfaceInteraction.position + rayDirection * result.exitDistance;
+    // Lifted as the shadow march lifts its exit (sccrShellShadowVisibility): a small fraction of the shell depth.
+    const float worldDepth = sccrShellWorldDepth(sccrTotalHeight(opaqueSurfaceMaterial), surfaceInteraction.pomUvToWorld);
+    const float lift = kSccrShellShadowExitOffset * worldDepth;
+    if (openEdgeExit)
+    {
+      // Past the side wall along the ray. Another mesh may continue the surface past the edge (terrain pieces): the
+      // caller probes the shell depth above the exit, along the entry face's normal on the viewer's side, and keeps
+      // plain SCCR at the hit when that meets anything.
+      continueOrigin = exitPosition + rayDirection * lift;
+      seamProbeDirection = safeNormalize(mul(surface.normalObjectToWorld, result.entryNormal), -rayDirection);
+      seamProbeLength = 2.0f * worldDepth;
+    }
+    else
+    {
+      // The exit face's normal on the side the ray leaves to, to lift the origin off it.
+      const uint baseIndex = result.triangle * 3u;
+      const vec3 p0 = sccrShellLoadObjectPosition(surface, sccrShellLoadVertexIndex(surface, baseIndex));
+      const vec3 p1 = sccrShellLoadObjectPosition(surface, sccrShellLoadVertexIndex(surface, baseIndex + 1u));
+      const vec3 p2 = sccrShellLoadObjectPosition(surface, sccrShellLoadVertexIndex(surface, baseIndex + 2u));
+      vec3 exitNormal = safeNormalize(mul(surface.normalObjectToWorld, cross(p1 - p0, p2 - p0)), rayDirection);
+      if (dot(exitNormal, rayDirection) < 0.0f)
+      {
+        exitNormal = -exitNormal;
+      }
+      continueOrigin = exitPosition + exitNormal * lift;
+    }
+    continueDistance = result.exitDistance;
+    continueRay = isValidValue(continueOrigin) && isValidValue(seamProbeDirection);
+    return false;
+  }
+  if (!marched || result.reason != SCCR_SHELL_RESULT_HIT)
+  {
+    // Any other exit gets plain SCCR at the hit, never the exit point. A flat-skipped pixel keeps the shell's
+    // self-shadows: the marker (without pomShellDone) lets the shadow march start at plain SCCR's relief point in the
+    // entry triangle's prism, as the surface is flat there. Where that point lies outside the entry triangle, the
+    // texture-space self-shadow runs in the triangle's frame at the shell's depth (sccrShellShadowVisibility).
+    const uint flatSkipShadowFlags = SCCR_SHELL_MARCH_FLAG_SHADOWS | SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHADOWS;
+    if (result.flatSkipped != 0u && (cb.pomSccrShellFlags & flatSkipShadowFlags) == flatSkipShadowFlags)
+    {
+      surfaceInteraction.pomShellMarker = sccrShellMarkerEncode(result.triangle, result.orientation);
+    }
+    // Plain SCCR on a flat-skipped pixel takes the shell's direction at the hit as its parallax normal
+    // (rtx.displacement.shell.flatSkipShellFrame): the shell follows the welded vertex directions and plain SCCR the flat
+    // face, so the switch would show otherwise. Kept only within 60 degrees of the usual frame normal.
+    if (result.flatSkipped != 0u && (cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHELL_FRAME) != 0u)
+    {
+      const vec3 frameNormal = pomParallaxFrameNormal(surfaceInteraction);
+      const vec3 worldShell = mul(surface.objectToWorld, float4(result.flatShellVector, 0.0f)).xyz;
+      const float shellLength = length(worldShell);
+      if (shellLength > 0.0f && isValidValue(worldShell))
+      {
+        vec3 shellNormal = worldShell / shellLength;
+        if (dot(shellNormal, frameNormal) < 0.0f)
+        {
+          shellNormal = -shellNormal;
+        }
+        if (dot(shellNormal, frameNormal) > 0.5f)
+        {
+          surfaceInteraction.pomFlatShellNormal = shellNormal;
+        }
+      }
+    }
     return false;
   }
   if (!sccrShellReframe(surface, rayInteraction, result, surfaceInteraction))
@@ -975,7 +1286,7 @@ vec3 sccrShellDebugColor(uint mode, SccrShellResult result)
   default:
   case SCCR_SHELL_RESULT_OFF:      resultColor = vec3(0.0f, 0.0f, 0.0f); break;
   case SCCR_SHELL_RESULT_NO_DATA:  resultColor = vec3(0.25f, 0.25f, 0.25f); break;
-  // Blue fades to a quarter brightness at four times maxDistance, showing how far past the hand-off a surface lies.
+  // Blue fades to a quarter brightness at four times maxDistance, showing how far past it a surface lies.
   case SCCR_SHELL_RESULT_DISTANCE:
     resultColor = vec3(0.1f, 0.2f, 0.8f) *
       lerp(1.0f, 0.25f, saturate((result.distance / max(cb.pomSccrShellMaxDistance, 1e-3f) - 1.0f) / 3.0f));
@@ -1023,6 +1334,9 @@ struct SccrShellCarvedPoint
   float orientation;   // The primary march's orientation.
   float worldDepth;    // D
   float2 depthCone;    // The field at the texel.
+  // Whether the texel lies in the marked triangle. A shell pixel's always does. A flat-skipped pixel's plain SCCR texel
+  // may lie triangles away (the parallax shift at grazing views), and x is then clamped to the triangle's edge.
+  bool inside;
 };
 
 // Returns a prism with every field 0, for an out value where no triangle loads.
@@ -1044,6 +1358,31 @@ SccrShellPrism sccrShellPrismEmpty()
   return prism;
 }
 
+// The prism triangle's world units per UV as sccrSurfaceBaseCreate measures it: the larger of |dP/du| and |dP/dv|.
+// 0 for degenerate UVs.
+float sccrShellPrismUvToWorld(Surface surface, SccrShellPrism prism)
+{
+  const float determinant = prism.duv1.x * prism.duv2.y - prism.duv2.x * prism.duv1.y;
+  if (!(abs(determinant) >= 1e-8f))
+  {
+    return 0.0f;
+  }
+  const float invDeterminant = 1.0f / determinant;
+  const float3 dpdu = (prism.duv2.y * prism.e1 - prism.duv1.y * prism.e2) * invDeterminant;
+  const float3 dpdv = (prism.duv1.x * prism.e2 - prism.duv2.x * prism.e1) * invDeterminant;
+  const float3 worldDpdu = mul(surface.objectToWorld, float4(dpdu, 0.0f));
+  const float3 worldDpdv = mul(surface.objectToWorld, float4(dpdv, 0.0f));
+  const float uvToWorld = sqrt(max(dot(worldDpdu, worldDpdu), dot(worldDpdv, worldDpdv)));
+  if (!isValidValue(uvToWorld))
+  {
+    return 0.0f;
+  }
+  return uvToWorld;
+}
+
+// How far outside the marked triangle (in barycentrics) a texel may lie and still count as inside it.
+static const float kSccrShellCarvedInsideTolerance = 1e-3f;
+
 // Loads the carved point from SharedTextureCoord (texture coordinates in xy, the marker in w).
 // Returns false when w holds no marker, D is 0, there is no data, the prism does not load, or the UVs are degenerate.
 bool sccrShellCarvedPointLoad(
@@ -1060,8 +1399,11 @@ bool sccrShellCarvedPointLoad(
   carved.prism = sccrShellPrismEmpty();
   carved.x = float3(0.0f, 0.0f, 0.0f);
   carved.orientation = orientation;
-  carved.worldDepth = (abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut)) * cb.pomSccrReferenceUvToWorld;
+  // pomCoords.z: with followWorldUnitDepth, the UV density that set the view march's D, its entry triangle's
+  // (sccrSharedTextureCoord).
+  carved.worldDepth = sccrShellWorldDepth(sccrTotalHeight(opaqueSurfaceMaterial), pomCoords.z);
   carved.depthCone = float2(0.0f, 0.0f);
+  carved.inside = false;
   if (!hasMarker || !carved.data.valid || !(carved.worldDepth > 0.0f) ||
       !sccrShellPrismLoad(surface, carved.data, triIndex, carved.worldDepth, orientation, carved.prism))
   {
@@ -1079,6 +1421,8 @@ bool sccrShellCarvedPointLoad(
   const float b1 = (d.x * duv2.y - d.y * duv2.x) / det;
   const float b2 = (duv1.x * d.y - duv1.y * d.x) / det;
   carved.depthCone = field.sampleDepthCone(pomCoords.xy);
+  const float b0 = 1.0f - b1 - b2;
+  carved.inside = min(b0, min(b1, b2)) >= -kSccrShellCarvedInsideTolerance;
   carved.x = sccrShellClamp(float3(b1, b2, carved.depthCone.x));
   return isValidValue(carved.x);
 }
@@ -1144,7 +1488,11 @@ bool sccrShellShadowMarch(
   PomSingleConeField field = pomSingleConeFieldCreate(opaqueSurfaceMaterial);
   field.hasCone = field.hasCone && (cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_CONSERVATIVE_CONES) != 0u;
   SccrShellCarvedPoint carved;
-  if (!sccrShellCarvedPointLoad(opaqueSurfaceMaterial, surface, pomCoords, field, carved))
+  // With the flat skip's shadows: a texel outside the marked triangle (a flat-skipped pixel's plain SCCR texel) has no
+  // start point in the prisms.
+  const bool flatSkipShadows = (cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHADOWS) != 0u;
+  if (!sccrShellCarvedPointLoad(opaqueSurfaceMaterial, surface, pomCoords, field, carved) ||
+      (flatSkipShadows && !carved.inside))
   {
     return false;
   }
@@ -1186,11 +1534,9 @@ bool sccrShellShadowMarch(
   const float rateFloor = kSccrShellMinRate / worldDepth;
   const float objectMaxStepScale = rcp(rayLength);
 
-  // Step LOD uses the height map's texels, since a shadow ray has no pixel footprint (as sccrSampleVisibility).
-  // A light ray whose whole travel to the top is below kSccrSkipFootprints of that is lit.
-  uint width, height, mipLevels;
-  textures[nonuniformEXT(uint(opaqueSurfaceMaterial.heightTextureIndex))].GetDimensions(0, width, height, mipLevels);
-  const float texelUv = rcp(float(max(max(width, height), 1u)));
+  // Step LOD uses the height map's texels (as sccrSampleVisibility). A light ray whose whole travel to the top is below
+  // kSccrSkipFootprints of that is lit.
+  const float texelUv = sccrHeightTexelUv(opaqueSurfaceMaterial);
   const float lodUv = cb.pomStepLodScale > 0.0f ? texelUv / cb.pomStepLodScale : 0.0f;
   const float entryUvRate = length(prism.duv1 * rate.x + prism.duv2 * rate.y);
   if (lodUv > 0.0f && entryUvRate * texelDepth / -rate.z < kSccrSkipFootprints * lodUv)
@@ -1211,6 +1557,15 @@ bool sccrShellShadowMarch(
   // A point below the field at s >= 1.5 ramp steps lies inside an occluder, so visibility is 0 whatever follows.
   const float progressRate = -rate.z;
   const float occludedT = 1.5f * rampStep / progressRate;
+  // Soft shadows: the penumbra per unit of depth from the light's elevation over the shell, sin(e) = -rate.z x D (exact
+  // in a flat prism), as sccrShadowSoftness (elevation limited to 60 degrees). No pixel floor: the shell is near.
+  float softPenumbra = 0.0f;
+  if (cb.pomSccrShadowSoftTan > 0.0f)
+  {
+    const float sinElevation = clamp(progressRate * worldDepth, 1e-4f, 1.0f);
+    const float cotElevation = max(sqrt(max(1.0f - sinElevation * sinElevation, 0.0f)) / sinElevation, 0.57735f);
+    softPenumbra = cb.pomSccrShadowSoftTan * (1.0f + cotElevation * cotElevation) / cotElevation;
+  }
   const float precisionT = lodUv > 0.0f ? 0.125f * rampStep / max(-rate.z, rateFloor) : 0.0f;
 
   const uint maxPrisms = (cb.pomSccrShellFlags >> SCCR_SHELL_MARCH_SHADOW_PRISMS_SHIFT) & SCCR_SHELL_MARCH_SHADOW_PRISMS_MASK;
@@ -1281,6 +1636,12 @@ bool sccrShellShadowMarch(
             return true;
           }
         }
+        // Soft shadows (rtx.displacement.shadowSoftness), as plain SCCR's sccrSoftTerm: a sample gap above the field,
+        // s = t x progressRate of depth from the texel, darkens to gap / (s x softPenumbra).
+        if (gap > 0.0f && softPenumbra > 0.0f)
+        {
+          visibility = min(visibility, sccrSoftTerm(gap, t * progressRate, rampStep, softPenumbra, 0.0f));
+        }
       }
       sampleHere = true;
     }
@@ -1298,28 +1659,16 @@ bool sccrShellShadowMarch(
         sccrShellShadowFinish(shadow, SCCR_SHELL_RESULT_LIMIT, visibility);
         return true;
       }
-      const uint neighbourWord = carved.data.neighbour(prism.triangle, pendingFace);
-      SccrShellPrism next;
-      if (SCCR_SHELL_NEIGHBOUR_IS_BOUNDARY(neighbourWord) ||
-          !sccrShellPrismLoad(surface, carved.data, neighbourWord & SCCR_SHELL_NEIGHBOUR_TRIANGLE_MASK, worldDepth, carved.orientation, next))
+      uint boundary;
+      bool solveFailed;
+      if (!sccrShellCross(surface, carved.data, worldDepth, carved.orientation, detSign, entryPoint, rayDirection, t,
+                          pendingFace, prism, x, entryRelative, inverse, rate, boundary, solveFailed))
       {
-        sccrShellShadowFinish(shadow, SCCR_SHELL_RESULT_BOUNDARY, visibility);
+        // Lit from here on, whichever way the crossing failed.
+        const uint reason = solveFailed ? SCCR_SHELL_RESULT_SOLVE : SCCR_SHELL_RESULT_BOUNDARY;
+        sccrShellShadowFinish(shadow, reason, visibility);
         return true;
       }
-      float3 nextX = sccrShellCarry(x, pendingFace, neighbourWord >> SCCR_SHELL_NEIGHBOUR_SLOT_SHIFT);
-      const float3 nextEntryRelative = entryPoint - next.p0;
-      SccrShellJacobian nextInverse;
-      if (!sccrShellSolve(next, nextEntryRelative + t * rayDirection, detSign, nextX, nextInverse))
-      {
-        sccrShellShadowFinish(shadow, SCCR_SHELL_RESULT_SOLVE, visibility);
-        return true;
-      }
-      prism = next;
-      x = nextX;
-      x.z = min(x.z, 1.0f);
-      inverse = nextInverse;
-      entryRelative = nextEntryRelative;
-      rate = sccrShellJacobianMul(inverse, rayDirection);
       shadow.crossings++;
       shadow.steps++;
       coneStepsLeft = cb.pomConeShadowSteps;
@@ -1352,49 +1701,8 @@ bool sccrShellShadowMarch(
       dt = max(dt, lodUv / uvRate);
     }
     dt = min(dt, prism.maxStep * objectMaxStepScale);
-
-    const float3 b = sccrShellBarycentrics(x);
-    const float3 db = float3(-(rate.x + rate.y), rate.x, rate.y);
-    float exitT = 1e30f;
-    uint exitFace = kSccrShellFaceNone;
-    [unroll]
-    for (uint i = 0; i < 3; ++i)
-    {
-      const float rateI = sccrShellComponent(db, i);
-      if (rateI < 0.0f)
-      {
-        const float faceT = max(sccrShellComponent(b, i), 0.0f) / -rateI;
-        if (faceT < exitT)
-        {
-          exitT = faceT;
-          exitFace = i;
-        }
-      }
-    }
-    if (a < 0.0f)
-    {
-      const float faceT = max(x.z, 0.0f) / -a;
-      if (faceT < exitT)
-      {
-        exitT = faceT;
-        exitFace = kSccrShellFaceTop;
-      }
-    }
-    else if (a > 0.0f)
-    {
-      const float faceT = max(1.0f - x.z, 0.0f) / a;
-      if (faceT < exitT)
-      {
-        exitT = faceT;
-        exitFace = kSccrShellFaceBottom;
-      }
-    }
-    bool exitLimited = false;
-    if (exitT <= dt)
-    {
-      dt = exitT * (1.0f + kSccrShellExitOvershoot) + kSccrShellExitNudge * prism.size * objectMaxStepScale;
-      exitLimited = exitFace < 3u || exitFace == kSccrShellFaceTop;
-    }
+    uint exitFace;
+    const bool exitLimited = sccrShellStepToExit(prism, x, rate, objectMaxStepScale, dt, exitFace);
 
     t += dt;
     float3 nextX = x + rate * dt;
@@ -1422,7 +1730,8 @@ bool sccrShellShadowMarch(
 // The self-shadow of a shell pixel in SCCR mode, from the marker in pomCoords.w. surfaceIndex is the pixel's Surface,
 // or SURFACE_INDEX_INVALID when unknown.
 // Returns false when there is no marker or carved point, and the caller runs the texture-space self-shadow.
-// Full-detail queries (shadowFootprintUv = kSccrFullShadow) with rtx.displacement.shell.shadows on march the prisms.
+// Full-detail queries (shadowFootprintUv = kSccrFullShadow) with rtx.displacement.shell.shadows on march the prisms,
+// unless the texel lies outside the marked triangle (flat-skipped pixels), which take the path below.
 // Other queries run sccrSampleVisibility at the carved texel, in the carved triangle's frame and at the shell's depth
 // along its normal there, which includes the fold guard's clamp.
 //
@@ -1455,26 +1764,43 @@ bool sccrShellShadowVisibility(
   if (shadowFootprintUv < 0.0f && (cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_SHADOWS) != 0u)
   {
     SccrShellShadowResult shadow;
-    if (!sccrShellShadowMarch(opaqueSurfaceMaterial, surface, pomCoords, lightDirection, shadow))
+    if (sccrShellShadowMarch(opaqueSurfaceMaterial, surface, pomCoords, lightDirection, shadow))
+    {
+      visibility = shadow.visibility;
+      if (shadow.exited)
+      {
+        const float worldDepth = sccrShellWorldDepth(sccrTotalHeight(opaqueSurfaceMaterial), pomCoords.z);
+        exitNormal = safeNormalize(mul(surface.normalObjectToWorld, shadow.exitNormal), lightDirection);
+        exitPosition = mul(surface.objectToWorld, float4(shadow.exitPosition, 1.0f)).xyz +
+                       exitNormal * (kSccrShellShadowExitOffset * worldDepth);
+        hasExit = isValidValue(exitPosition) && isValidValue(exitNormal);
+      }
+      return true;
+    }
+    // Without the flat skip's shadows there is no carved point, and the caller runs the texture-space self-shadow.
+    if ((cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FLAT_SKIP_SHADOWS) == 0u)
     {
       return false;
     }
-    visibility = shadow.visibility;
-    if (shadow.exited)
-    {
-      const float worldDepth =
-        (abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut)) * cb.pomSccrReferenceUvToWorld;
-      exitNormal = safeNormalize(mul(surface.normalObjectToWorld, shadow.exitNormal), lightDirection);
-      exitPosition = mul(surface.objectToWorld, float4(shadow.exitPosition, 1.0f)).xyz +
-                     exitNormal * (kSccrShellShadowExitOffset * worldDepth);
-      hasExit = isValidValue(exitPosition) && isValidValue(exitNormal);
-    }
-    return true;
+    // With them, no start point in the prisms: a flat-skipped pixel's plain SCCR texel outside the entry triangle. The
+    // surface is flat there, so the texture-space self-shadow below, in the triangle's frame at the shell's unfaded
+    // depth, matches.
   }
 
   PomSingleConeField field = pomSingleConeFieldCreate(opaqueSurfaceMaterial);
   SccrShellCarvedPoint carved;
-  if (!(pomCoords.z > 0.0f) || !sccrShellCarvedPointLoad(opaqueSurfaceMaterial, surface, pomCoords, field, carved))
+  if (!sccrShellCarvedPointLoad(opaqueSurfaceMaterial, surface, pomCoords, field, carved))
+  {
+    return false;
+  }
+  // The carved triangle's UV density: pomCoords.z holds it, except with followWorldUnitDepth, where pomCoords.z is the
+  // entry triangle's and the prism gives the carved triangle's own.
+  float carvedUvToWorld = pomCoords.z;
+  if ((cb.pomSccrShellFlags & SCCR_SHELL_MARCH_FLAG_FOLLOW_DEPTH) != 0u)
+  {
+    carvedUvToWorld = sccrShellPrismUvToWorld(surface, carved.prism);
+  }
+  if (!(carvedUvToWorld > 0.0f))
   {
     return false;
   }
@@ -1483,9 +1809,9 @@ bool sccrShellShadowVisibility(
   const float3 shellVector = carved.prism.s0 + carved.x.x * carved.prism.f1 + carved.x.y * carved.prism.f2;
   const float3 worldShellVector = mul(surface.objectToWorld, float4(shellVector, 0.0f));
   const float normalDepth = abs(dot(worldShellVector, normal));
-  const float totalHeight = abs(float(opaqueSurfaceMaterial.displaceIn)) + float(opaqueSurfaceMaterial.displaceOut);
-  // sccrSampleVisibility's world depth is totalHeight x depthScale x the carved triangle's UV density (pomCoords.z).
-  const float depthScale = normalDepth / (totalHeight * pomCoords.z);
+  const float totalHeight = sccrTotalHeight(opaqueSurfaceMaterial);
+  // sccrSampleVisibility's world depth is totalHeight x depthScale x the carved triangle's UV density.
+  const float depthScale = normalDepth / (totalHeight * carvedUvToWorld);
   if (!(depthScale > 0.0f) || !isValidValue(depthScale))
   {
     return false;

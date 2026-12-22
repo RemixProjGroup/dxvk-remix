@@ -27,7 +27,7 @@ Notes:
 - Logs are in the game's rtx-remix/logs folder. Attach remix-dxvk.log (and
   bridge32.log and bridge64.log for a 32-bit game) to bug reports, and after
   a crash the newest .dmp file from rtx-remix/logs/.sentry-native/reports.
-- Bugs go to https://github.com/RemixProjGroup/dxvk-remix/issues, not to NVIDIA.
+- Bugs go to https://github.com/RemixPlus/remix-plus/issues, not to NVIDIA.
 - The d3d11-forwarders folder of the x64 package holds d3d11.dll and
   dxgi.dll for Remix API plugins that render a D3D11 game. Copy them next to
   d3d9.dll only when a plugin's instructions say so. With them in its folder,
@@ -39,4 +39,4 @@ This build contains code under the zlib license (DXVK), the MIT license
 (NVIDIA dxvk-remix and Remix Plus), and the licenses of the bundled libraries
 and SDKs. LICENSE, LICENSE-MIT, CREDITS.md and ThirdPartyLicenses.txt list
 them in full. Release packages include those files. They are also in the
-source tree at https://github.com/RemixProjGroup/dxvk-remix.
+source tree at https://github.com/RemixPlus/remix-plus.

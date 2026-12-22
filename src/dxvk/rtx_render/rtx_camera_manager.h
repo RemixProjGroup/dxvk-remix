@@ -22,6 +22,7 @@
 #pragma once
 
 #include "rtx_camera.h"
+#include "rtx_free_camera.h"
 #include "rtx_option.h"
 #include "rtx_types.h"
 #include "rtx_common_object.h"
@@ -47,6 +48,8 @@ namespace dxvk {
 
     const RtCamera& getMainCamera() const { return getCamera(CameraType::Main); }
     RtCamera& getMainCamera() { return getCamera(CameraType::Main); }
+
+    RtFreeCamera& getFreeCamera() { return m_freeCamera; }
 
     CameraType::Enum getLastSetCameraType() const { return m_lastSetCameraType; }
     
@@ -99,6 +102,7 @@ namespace dxvk {
 
   private:
     std::array<RtCamera, CameraType::Count> m_cameras;
+    RtFreeCamera m_freeCamera;
     CameraType::Enum m_lastSetCameraType = CameraType::Unknown;
     uint32_t m_lastCameraCutFrameId = -1;
     uint32_t m_lastCameraViewHistoryInvalidationFrameId = -1;
@@ -107,6 +111,7 @@ namespace dxvk {
     std::array<bool, CameraType::Count> m_externalCameraOriginValid {};
 
     DecomposeProjectionParams getOrDecomposeProjection(const Matrix4& viewToProjection);
+    void shiftCameraOrigin(CameraType::Enum type, const Vector3& offset);
     void updateExternalCamera(CameraType::Enum type, const Matrix4& worldToView, const Matrix4& viewToProjection,
                               const Matrix4d* preciseWorldToView);
 

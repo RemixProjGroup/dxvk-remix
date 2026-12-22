@@ -60,6 +60,13 @@ namespace dxvk {
       "(rtx.numos.cloudMotionVectors). The motion vectors blend from the surface's to the clouds' over 0.15 either "
       "side of it, and the depth switches at the value itself.",
       args.minValue = 0.0f, args.maxValue = 1.0f);
+    RTX_OPTION("rtx.numos", bool, gameFogInHaze, false,
+      "V3 haze: adds the game's own fog (the fixed-function fog it draws) to the haze. The haze's fog becomes the "
+      "denser of the configured fog and the game's, and takes the game's fog colour as the game's fog gets the "
+      "denser one. Distances follow the game's units (rtx.atmosphere.unitsPerMeter). The game's fog fades in and "
+      "out over about half a second. Turn it on for games whose fog matters to the look (weather, interiors, "
+      "night), since the v3 haze replaces the game's fog. Underwater fog (denser than "
+      "rtx.volumetrics.waterFogDensityThreshold) and fog replaced by a translucent medium are left out.");
 
     explicit RtxNumos(DxvkDevice* device);
     ~RtxNumos();
@@ -115,6 +122,8 @@ namespace dxvk {
     void bakeShapingAtlas(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput);
     // Reads the strikes the game reports (__sky.lightningStrike) into this frame's inputs.
     void readGameLightning(numos::Settings& settings, numos::FrameInputs& in);
+    // Fills the game's fog (rtx.numos.gameFogInHaze, rtx_numos_game_fog.h) into this frame's inputs.
+    void readGameFog(RtxContext& ctx, bool cut, numos::FrameInputs& in);
 
     std::unique_ptr<Impl> m_impl;
     Rc<DxvkBuffer> m_argsBuffer;

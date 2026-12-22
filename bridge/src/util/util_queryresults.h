@@ -23,7 +23,7 @@
 
 // Non-blocking D3D9 queries through the bridge.
 //
-// One shared block of result slots, mapped by both processes. The client sends GetData without waiting
+// One shared block, mapped by both processes, mostly result slots. The client sends GetData without waiting
 // (FlagBits::AsyncResult). The server runs the real GetData, writes hresult and data, then publishes the request's
 // sequence number. The client returns S_FALSE until its sequence number appears, and sends a new request after an
 // S_FALSE answer.
@@ -49,6 +49,12 @@ namespace bridge_util {
     static constexpr uint32_t kMaxSlots = 4096;
 
     QueryResultSlot slots[kMaxSlots];
+
+    // The low 32 bits of the runtime's host-settings generation. The server writes it at each Present once the client
+    // has polled host settings, so remixapi_PollHostSettings answers an unchanged one without a round trip.
+    std::atomic<uint32_t> hostSettingsGeneration;
+    // Nonzero once hostSettingsGeneration is written.
+    std::atomic<uint32_t> hostSettingsPublished;
   };
 
   class QueryResults {

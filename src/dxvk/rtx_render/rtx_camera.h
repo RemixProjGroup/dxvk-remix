@@ -22,6 +22,7 @@
 #pragma once
 
 #include "rtx_constants.h"
+#include "rtx_free_camera.h"
 #include "rtx_option.h"
 
 #include "rtx/concept/camera/camera.h"
@@ -29,7 +30,7 @@
 #include "../util/util_vector.h"
 #include "../util/util_matrix.h"
 
-#include <chrono>
+#include <atomic>
 
 namespace dxvk
 {
@@ -109,16 +110,26 @@ namespace dxvk
 
   class RtCamera
   {
-    RTX_OPTION_ENV("rtx.camera", bool, enableFreeCamera, false, "RTX_ENABLE_FREE_CAMERA", "Enables free camera.");
-    RTX_OPTION_ENV("rtx.camera", Vector3, freeCameraPosition, Vector3(0.f, 0.f, 0.f), "RTX_FREE_CAMERA_POSITION", "Free camera's position.");
-    RTX_OPTION_ENV("rtx.camera", float, freeCameraYaw, 0.f, "RTX_FREE_CAMERA_YAW", "Free camera's position.");
-    RTX_OPTION_ENV("rtx.camera", float, freeCameraPitch, 0.f, "RTX_FREE_CAMERA_PITCH", "Free camera's pitch.");
-    RTX_OPTION_ENV("rtx.camera", bool, lockFreeCamera, false, "RTX_LOCK_FREE_CAMERA", "Locks free camera.");
-    RTX_OPTION("rtx.camera", bool, freeCameraViewRelative, true, "Free camera transform is relative to the view.");
+    RTX_OPTION_ENV("rtx.camera", bool, enableFreeCamera, false, "RTX_ENABLE_FREE_CAMERA",
+                   "Turns on the free camera, which flies through the scene on its own.\n"
+                   "It starts where the game's camera is and does not follow it afterwards.");
+    RTX_OPTION_ENV("rtx.camera", Vector3, freeCameraPosition, Vector3(0.f, 0.f, 0.f), "RTX_FREE_CAMERA_POSITION",
+                   "Where the free camera starts, as an offset from the game's camera along the world's axes [game units].\n"
+                   "It is read when the free camera is turned on.");
+    RTX_OPTION_ENV("rtx.camera", float, freeCameraYaw, 0.f, "RTX_FREE_CAMERA_YAW",
+                   "How far the free camera is turned left or right from the game's camera when it starts [radians].\n"
+                   "Positive values turn right with a left-handed projection and left with a right-handed one.\n"
+                   "It is read when the free camera is turned on.");
+    RTX_OPTION_ENV("rtx.camera", float, freeCameraPitch, 0.f, "RTX_FREE_CAMERA_PITCH",
+                   "How far the free camera is tilted up or down from the game's camera when it starts [radians].\n"
+                   "Positive values look down with a left-handed projection and up with a right-handed one.\n"
+                   "It is read when the free camera is turned on.");
+    RTX_OPTION_ENV("rtx.camera", bool, lockFreeCamera, false, "RTX_LOCK_FREE_CAMERA",
+                   "Locks the free camera in place, so that keys and the mouse do not move it.");
     RTX_OPTION("rtx.camera", bool, useFreeCameraForComponents, true, "Use free camera for graph components when free camera is enabled.");
     RTX_OPTION("rtx", float, freeCameraSpeed, 200, "Free camera speed [GameUnits/s].");
-    RTX_OPTION("rtx", float, freeCameraTurningSpeed, 1, "Free camera turning speed (applies to keyboard, not mouse) [radians/s].");
-    RTX_OPTION("rtx", bool, freeCameraInvertY, false, "Invert free camera pitch direction.");
+    RTX_OPTION("rtx", float, freeCameraTurningSpeed, 1, "How fast the free camera turns while a look key is held. 1 is half a turn per second.");
+    RTX_OPTION("rtx", bool, freeCameraInvertY, false, "Swaps looking up and down with the free camera, for both the mouse and the keys.");
     RTX_OPTION("rtx.camera", bool, correctProjectionYFlip, false,
                "Some games (typically Unity titles) use a projection matrix with a negative Y scale, causing the "
                "ray-traced scene to render upside down. Enable this to automatically detect and correct the Y-flip "
@@ -129,7 +140,7 @@ namespace dxvk
     float m_jitter[2] = { 0, 0 };
     HaltonSamplePattern m_halton = {};
     bool m_firstUpdate = true;
-    CameraType::Enum m_type;
+    CameraType::Enum m_type = CameraType::Unknown;
 
     enum MatrixType {
       WorldToView = 0,
@@ -167,6 +178,15 @@ namespace dxvk
       FreeCamPreviousViewToTranslatedWorld,
       FreeCamTranslatedWorldToView,
       FreeCamPreviousTranslatedWorldToView,
+
+      FreeCamViewToProjection,
+      FreeCamPreviousViewToProjection,
+      FreeCamProjectionToView,
+      FreeCamPreviousProjectionToView,
+      FreeCamViewToProjectionJittered,
+      FreeCamPreviousViewToProjectionJittered,
+      FreeCamProjectionToViewJittered,
+      FreeCamPreviousProjectionToViewJittered,
 
       ViewToWorldToFreeCamViewToWorld,
 
@@ -233,9 +253,15 @@ namespace dxvk
 
     // Note: Start the camera off as invalid until it is set properly.
     uint32_t m_frameLastTouched = kInvalidFrameIndex;
-    std::chrono::time_point<std::chrono::system_clock> m_prevRunningTime = {};
 
-    static bool m_isFreeCameraEnabled;
+    // The last update of the Main camera rendered with the free camera.
+    static std::atomic<bool> m_isFreeCameraEnabled;
+
+    // The free camera's lens in this frame.
+    float m_freeCameraFov = 0.f;
+    double m_freeCameraProjectionScale = 1.0;
+    // The last update took its view from a camera sequence file.
+    bool m_playedSequence = false;
 
   public:
     RtCamera() = default;
@@ -247,7 +273,7 @@ namespace dxvk
     RtCamera& operator=(const RtCamera& other) = default;
 
     // Gets the Y axis (vertical) FoV of the camera's projection matrix in radians. Note this value will be positive always (even with strange camera types).
-    float getFov() const { return m_context.fov; }
+    float getFov(bool freecam = true) const { return readsFreeCamera(freecam) ? m_freeCameraFov : m_context.fov; }
     float getAspectRatio() const { return m_context.aspectRatio; }
 
     const Matrix4d& getWorldToView(bool freecam = true) const;
@@ -262,15 +288,15 @@ namespace dxvk
     const Matrix4d& getViewToTranslatedWorld(bool freecam = true) const;
     const Matrix4d& getPreviousViewToTranslatedWorld(bool freecam = true) const;
 
-    const Matrix4d& getViewToProjection() const { return m_matCache[MatrixType::ViewToProjection]; }
-    const Matrix4d& getPreviousViewToProjection() const { return m_matCache[MatrixType::PreviousViewToProjection]; }
-    const Matrix4d& getProjectionToView() const { return m_matCache[MatrixType::ProjectionToView]; }
-    const Matrix4d& getPreviousProjectionToView() const { return m_matCache[MatrixType::PreviousProjectionToView]; }
+    const Matrix4d& getViewToProjection(bool freecam = true) const;
+    const Matrix4d& getPreviousViewToProjection(bool freecam = true) const;
+    const Matrix4d& getProjectionToView(bool freecam = true) const;
+    const Matrix4d& getPreviousProjectionToView(bool freecam = true) const;
 
     const Matrix4d& getViewToWorldToFreeCamViewToWorld() const;
 
     const Matrix4& getWorldToViewf(bool freecam = true) const;
-    const Matrix4& getViewToProjectionf() const { return m_matCachef[MatrixType::ViewToProjection]; }
+    const Matrix4& getViewToProjectionf(bool freecam = true) const;
 
     const RtFrustum& getFrustum() const { return m_frustum; }
     RtFrustum& getFrustum() { return m_frustum; }
@@ -287,6 +313,8 @@ namespace dxvk
     void applyArtificialWorldOffset(const Vector3& worldOffset);
     const Vector3& getArtificialWorldOffset() const { return m_artificalWorldOffset; }
     const Vector3& getPreviousArtificialWorldOffset() const { return m_previousArtificalWorldOffset; }
+    // Moves the free camera's last view by an offset, before update() turns it into the previous one.
+    void shiftFreeCameraHistory(const Vector3& worldOffset);
 
     bool isValid(const uint32_t frameIdx) const { return m_frameLastTouched == frameIdx; }
     uint32_t getLastUpdateFrame() const { return m_frameLastTouched; }
@@ -315,13 +343,14 @@ namespace dxvk
     bool isCameraCut() const;
     // Returns whether the game camera jumped this frame, whatever the free camera does.
     bool isGameCameraCut() const;
+    // Any thread. Returns whether the Main camera renders with the free camera.
     static bool isFreeCameraEnabled();
     Vector3 getHorizontalForwardDirection() const;
 
-    const Matrix4d& getViewToProjectionJittered() const { return m_matCache[MatrixType::ViewToProjectionJittered]; }
-    const Matrix4d& getPreviousViewToProjectionJittered() const { return m_matCache[MatrixType::PreviousViewToProjectionJittered]; }
-    const Matrix4d& getProjectionToViewJittered() const { return m_matCache[MatrixType::ProjectionToViewJittered]; }
-    const Matrix4d& getPreviousProjectionToViewJittered() const { return m_matCache[MatrixType::PreviousProjectionToViewJittered]; }
+    const Matrix4d& getViewToProjectionJittered(bool freecam = true) const;
+    const Matrix4d& getPreviousViewToProjectionJittered(bool freecam = true) const;
+    const Matrix4d& getProjectionToViewJittered(bool freecam = true) const;
+    const Matrix4d& getPreviousProjectionToViewJittered(bool freecam = true) const;
 
     void setResolution(const uint32_t renderResolution[2], const uint32_t finalResolution[2]);
     bool update(
@@ -329,7 +358,9 @@ namespace dxvk
       float fov, float aspectRatio, float nearPlane, float farPlane, bool isLHS, uint32_t flags = (uint32_t)UpdateFlag::UpdateNormal,
       // rtx.worldOrigin.preciseCamera: the same world-to-view matrix in double precision. When set it
       // replaces newWorldToView for the camera's matrices (newWorldToView still fills the float context).
-      const Matrix4d* preciseWorldToView = nullptr
+      const Matrix4d* preciseWorldToView = nullptr,
+      // Main only: the free camera to advance by one frame. It replaces the game's view while it is on.
+      RtFreeCamera* pFreeCamera = nullptr
     );
     bool updateFromSetting(uint32_t frameIdx, const RtCameraSetting& setting, uint32_t flags = (uint32_t) UpdateFlag::UpdateNormal);
     void getJittering(float jitter[2]) const;
@@ -343,13 +374,17 @@ namespace dxvk
     Camera getShaderConstants(bool freecam = true) const;
     VolumeDefinitionCamera getVolumeShaderConstants(const float maxDistance, const float guardBand = 1.f) const;
 
-    static void showImguiSettings();
-
-    const RtCameraSetting& getSetting();
+    // Returns what a camera sequence records for this frame.
+    RtCameraSetting getRecordableSetting() const;
 
   private:
     Matrix4d getShakenViewToWorldMatrix(Matrix4d& viewToWorld, uint32_t flags);
-    Matrix4d updateFreeCamera(uint32_t flags);
+    // Only the Main camera has free camera matrices.
+    bool readsFreeCamera(bool freecam) const;
+    // Returns the free camera of a frame played back from a camera sequence file.
+    RtFreeCamera::View getSequenceFreeView() const;
+    void startFreeCameraHistory();
+    void updateFreeCameraProjection(double projectionScale);
     void updateAntiCulling(float fov, float aspectRatio, float nearPlane, float farPlane, bool isLHS);
     Matrix4d overrideNearPlane(const Matrix4d& modifiedViewToProj);
 

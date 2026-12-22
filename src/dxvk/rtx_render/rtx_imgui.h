@@ -349,6 +349,9 @@ namespace RemixGui {
     return changed;
   }
 
+  // Edits a text of up to 255 bytes. Returns true while it changes.
+  IMGUI_API bool EditText(const char* label, const char* hint, std::string& text);
+
   // Edits a key combination as comma-separated key names (as in rtx.conf, e.g. "CTRL, SHIFT, M").
   // The option is written when Enter is pressed or the box loses focus, and only if every name parses.
   IMGUI_API bool InputKeyBind(const char* label, dxvk::RtxOption<dxvk::VirtualKeys>* rtxOption);

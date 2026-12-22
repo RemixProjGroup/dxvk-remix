@@ -134,4 +134,9 @@ class "RemixInstanceCategoryAPI" (
         displayGroup = "Remix Categories"
         displayName = "Hair Cards"
     )
+    bool remix_category:hex_tiling = 0 (
+        doc = "Textures whose visible repetition should be hidden, such as ground, rock, plaster, dirt and grass.\nTagged surfaces show the texture as irregular patches, each taken from another place in it, that fade into each other. The controls are in the rtx.hexTiling options.\nDo not tag textures with a regular pattern, such as bricks, planks, tiles or text: their lines break at the patch borders. It also does not suit textures that hold several unrelated images.\nIt works on solid surfaces. Cutouts, blended surfaces, decals, water, UI, sky, hair, eyes, baked terrain and animated textures stay as they are."
+        displayGroup = "Remix Categories"
+        displayName = "Hex Tiling"
+    )
 }

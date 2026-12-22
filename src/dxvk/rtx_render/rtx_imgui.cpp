@@ -224,6 +224,16 @@ namespace RemixGui {
     IMGUI_RTXOPTION_WIDGET(Checkbox(label, &value, 0.9f))
   }
 
+  bool EditText(const char* label, const char* hint, std::string& text) {
+    std::array<char, 256> textBuffer {};
+    std::memcpy(textBuffer.data(), text.data(), std::min(text.size(), textBuffer.size() - 1));
+    if (!ImGui::InputTextWithHint(label, hint, textBuffer.data(), textBuffer.size())) {
+      return false;
+    }
+    text = textBuffer.data();
+    return true;
+  }
+
   bool InputKeyBind(const char* label, dxvk::RtxOption<dxvk::VirtualKeys>* rtxOption) {
     RemixGui::RtxOptionUxWrapper wrapper(rtxOption);
     std::array<char, 256> textBuffer {};
@@ -238,7 +248,13 @@ namespace RemixGui {
     }
 
     dxvk::VirtualKeys keys;
-    if (!dxvk::Config::parseOptionValue(std::string(textBuffer.data()), keys) || keys == rtxOption->get()) {
+    // An empty field removes the key. A stored option without a key counts as not set, so this only works for options
+    // that have no key by default.
+    const bool isBlank = std::string(textBuffer.data()).find_first_not_of(' ') == std::string::npos;
+    if (isBlank && !rtxOption->getDefaultValue().empty()) {
+      return false;
+    }
+    if ((!isBlank && !dxvk::Config::parseOptionValue(std::string(textBuffer.data()), keys)) || keys == rtxOption->get()) {
       return false;
     }
     CheckRtxOptionPopups(rtxOption);

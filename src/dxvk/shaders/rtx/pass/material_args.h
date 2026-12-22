@@ -54,8 +54,10 @@ struct OpaqueMaterialArgs {
   uint energyConservingBsdfMode = 0;
   // The energy-conserving BSDF's diffuse roughness as a fraction of the perceptual specular roughness.
   float energyConservingBsdfDiffuseRoughnessScale = 0.f;
-  uint pad0 = 0;
-  uint pad1 = 0;
+  // rtx.hexTiling: the cells per repeat of the texture (0 turns the effect off), and the packed HEX_TILING_SETTINGS_*
+  // (hex_tiling.h).
+  float hexTilingCellsPerUnit = 0.f;
+  uint hexTilingSettings = 0;
   // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr (documentation/EnergyConservingBsdf.md, "Split coat PSR").
   // Cleared on frames without the layers kernels, since only they write the split flag bits.
   uint enableSplitCoatPsr = 0;
@@ -84,6 +86,7 @@ static_assert((sizeof(TranslucentMaterialArgs) & 15) == 0);
 #include "../util/util_macro.h"
 #include <algorithm>
 #include "../shaders/rtx/utility/shared_constants.h"
+#include "rtx/utility/hex_tiling.h"
 
 namespace dxvk {
 
@@ -131,7 +134,7 @@ static_assert(static_cast<int>(EnergyConservingBsdfMode::Legacy) == ENERGY_CONSE
 struct EnergyConservingBsdfOptions {
   friend class ImGUI;
 
-  RTX_OPTION_ARGS("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::Legacy,
+  RTX_OPTION_ARGS("rtx.opaqueMaterial.energyConservingBsdf", EnergyConservingBsdfMode, mode, EnergyConservingBsdfMode::All,
              "Which opaque materials use the energy-conserving BSDF. 0: Legacy (none), 1: Opt-in materials only "
              "(materials with the USD input bsdf_model 1), 2: All opaque materials. A material's OpenPBR inputs "
              "(specular weight, colour and IOR, base diffuse roughness, coat, fuzz) apply only where this BSDF shades it.\n"
@@ -164,6 +167,44 @@ public:
     args.enableSplitCoatPsr = enableSplitCoatPsr();
     args.energyConservingBsdfMode = static_cast<uint32_t>(mode());
     args.energyConservingBsdfDiffuseRoughnessScale = std::clamp(diffuseRoughnessScale(), 0.0f, 1.0f);
+  }
+};
+
+struct HexTilingOptions {
+  friend class ImGUI;
+
+  RTX_OPTION("rtx.hexTiling", bool, enable, true,
+             "Hides the visible repetition of the textures in rtx.hexTilingTextures (\"Hide Texture Repetition\" in the texture "
+             "list of the Game Setup tab). Nothing changes until a texture is in that list, or a mod or plugin puts objects "
+             "in the Hex Tiling category. Turn this off to compare.");
+  RTX_OPTION("rtx.hexTiling", float, cellSize, 0.5f,
+             "The size of the patches a texture is broken into, in repeats of the texture, 0.1 to 10. Smaller patches hide the "
+             "repetition better but cut through large shapes in the texture. Larger ones keep big shapes whole and "
+             "repeat more visibly.");
+  RTX_OPTION("rtx.hexTiling", float, blendSharpness, 16.0f,
+             "How quickly one patch fades into the next, 1 to 64. Low values give wide, soft borders where the texture looks "
+             "washed out, high values give narrow borders that can show as lines.");
+  RTX_OPTION("rtx.hexTiling", float, heightInfluence, 32.0f,
+             "How strongly the height map decides which patch shows at a border, 0 to 63. The higher one wins, so stones and "
+             "twigs at a border mostly stay whole instead of looking half see-through. 0 ignores the height map. It has "
+             "no effect on materials without one.");
+  RTX_OPTION("rtx.hexTiling", bool, enableRotation, false,
+             "Also turns every patch by a random angle, which hides the repetition best. Use it only when the textures have "
+             "no direction, such as gravel or dirt. Wood grain, ripples and painted-in shadows would point every way.");
+  RTX_OPTION("rtx.hexTiling", bool, blendPrimarySurfaces, true,
+             "Mixes the patches smoothly on what the camera sees directly and in mirrors, with up to two more reads of each "
+             "texture near the patch borders. Off, one patch is picked at random per pixel and frame, which is slightly "
+             "faster but leaves noise at the patch borders that the denoiser has to remove. Light bounces always pick "
+             "one at random.");
+
+public:
+  static void fillShaderParams(OpaqueMaterialArgs& args) {
+    args.hexTilingCellsPerUnit = enable() ? 1.0f / std::clamp(cellSize(), 0.1f, 10.0f) : 0.0f;
+    args.hexTilingSettings =
+      static_cast<uint32_t>(std::clamp(blendSharpness(), 1.0f, 64.0f) * HEX_TILING_SETTINGS_SHARPNESS_SCALE) |
+      (static_cast<uint32_t>(std::clamp(heightInfluence(), 0.0f, 63.0f) * HEX_TILING_SETTINGS_HEIGHT_SCALE) << HEX_TILING_SETTINGS_HEIGHT_SHIFT) |
+      (enableRotation() ? HEX_TILING_SETTINGS_ROTATION : 0u) |
+      (blendPrimarySurfaces() ? HEX_TILING_SETTINGS_BLEND_PRIMARY : 0u);
   }
 };
 
@@ -230,6 +271,7 @@ public:
     args.specularOcclusionStrength = std::clamp(SpecularOcclusionOptions::strength(), 0.f, 1.f);
     args.grazingFollowsBaseReflectivity = grazingFollowsBaseReflectivity() || args.specularOcclusionMode != 0;
     EnergyConservingBsdfOptions::fillShaderParams(args);
+    HexTilingOptions::fillShaderParams(args);
   }
 };
 

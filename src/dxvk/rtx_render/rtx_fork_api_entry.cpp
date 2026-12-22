@@ -232,10 +232,11 @@ namespace fork_hooks {
       return REMIXAPI_UI_STATE_NONE;
     }
     switch (RtxOptions::showUI()) {
-      case UIType::None:     return REMIXAPI_UI_STATE_NONE;
-      case UIType::Basic:    return REMIXAPI_UI_STATE_BASIC;
-      case UIType::Advanced: return REMIXAPI_UI_STATE_ADVANCED;
-      default:               return REMIXAPI_UI_STATE_NONE;
+      case UIType::None:          return REMIXAPI_UI_STATE_NONE;
+      case UIType::Basic:
+      case UIType::FirstUseGuide: return REMIXAPI_UI_STATE_BASIC;
+      case UIType::Advanced:      return REMIXAPI_UI_STATE_ADVANCED;
+      default:                    return REMIXAPI_UI_STATE_NONE;
     }
   }
 

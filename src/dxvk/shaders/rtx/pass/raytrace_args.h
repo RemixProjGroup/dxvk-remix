@@ -131,8 +131,8 @@ struct EyeArgs {
 
   float irisRadius;
   float irisDepth;
+  float baseReflectivity;
   uint  pad0;
-  uint  pad1;
 };
 
 struct ShadowTerminatorArgs
@@ -450,13 +450,32 @@ struct RaytraceArgs {
   float pomSccrIndirectShadowFootprintScale;
   // rtx.displacement.enableDepthOffset: depth and motion at the relief point.
   uint pomSccrDepthOffset;
-  // The SCCR shell march (rtx.displacement.shell.*, SccrShellManager): the hand-off distance in world units (0 turns
-  // the march off), the most prisms crossed and steps taken per march, and its switches (SCCR_SHELL_MARCH_FLAG_*,
-  // sccr_shell_args.h, with the shadow march's prism budget in bits 8-15).
+  // The SCCR shell march (rtx.displacement.shell.*, SccrShellManager): the distance in world units beyond which plain
+  // SCCR runs (0 turns the march off), the most prisms crossed and steps taken per march, and its switches
+  // (SCCR_SHELL_MARCH_FLAG_*, sccr_shell_args.h, with the shadow march's prism budget in bits 8-15).
   float pomSccrShellMaxDistance;
   uint pomSccrShellMaxPrisms;
   uint pomSccrShellMaxSteps;
   uint pomSccrShellFlags;
+  // SCCR improvements (pom_sccr.slangh): the tan of the soft self-shadow radius (shadowSoftness, 0 = hard),
+  // the distance fade in on-screen relief pixels (distanceFadeStartPixels / EndPixels, off when Start <= End),
+  // the shell march's grazing step budget
+  // (rtx.displacement.shell.grazingMaxSteps, the sine of grazingAngle) and the smallest relief the shell marches, in
+  // pixel footprints (rtx.displacement.shell.minDepthPixels).
+  float pomSccrShadowSoftTan;
+  float pomSccrFadeStart;
+  float pomSccrFadeEnd;
+  uint pomSccrShellGrazingMaxSteps;
+  float pomSccrShellGrazingSin;
+  float pomSccrShellMinDepthPixels;
+  // The flat skip's largest on-screen error, in pixels (rtx.displacement.shell.flatSkipMaxErrorPixels, 0 = off).
+  float pomSccrShellFlatSkipErrorPixels;
+  // The distortion limit (rtx.displacement.shell.distortionLimit, 0 = off) and the sine of distortionKeepAngle.
+  float pomSccrShellDistortionLimit;
+  float pomSccrShellDistortionKeepSin;
+  // Relief wall projection of the normal map (rtx.displacement.wallProjection, sccr_wall_projection.slangh):
+  // 0 off, 3 triplanar.
+  uint pomSccrWallProjection;
   uint enableSssTransmission;
   uint enableSssTransmissionSingleScattering;
   uint sssTransmissionBsdfSampleCount;
@@ -618,8 +637,11 @@ struct RaytraceArgs {
   // opaque hit (visibility.slangh).
   uint shadowRayFirstHitSubsurface;
 
-  // INDIRECT_SPECULAR_FIREFLY_FILTER_* from rtx.integrateIndirect.specularFireflyFilterMode. Last in the struct, so the
-  // offsets of the other members do not move.
+  // Mean linear scale of the view-model correction applied this frame (1 without view models), for distances
+  // authored at the original size, such as subsurface radii.
+  float viewModelDistanceScale;
+
+  // INDIRECT_SPECULAR_FIREFLY_FILTER_* from rtx.integrateIndirect.specularFireflyFilterMode.
   uint indirectSpecularFireflyFilter;
 
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.

@@ -27,3 +27,22 @@ EXPORTS
   remixapi_GetColorGrade @ 44
   remixapi_SaveColorGradePreset @ 45
   BridgeClient_SetOuterDevice @ 46
+
+  ; Retained instances (resolve by name, as the runtime's exports).
+  remixapi_CreateRetainedInstance @ 47
+  remixapi_CreateRetainedInstances @ 48
+  remixapi_UpdateRetainedInstance @ 49
+  remixapi_UpdateRetainedInstances @ 50
+  remixapi_DestroyRetainedInstances @ 51
+  remixapi_DrawRetainedInstances @ 52
+
+  ; Host settings (resolve by name). PollHostSettings exists only here.
+  remixapi_RegisterHostSetting @ 53
+  remixapi_GetHostSettingsGeneration @ 54
+  remixapi_GetHostSettingValue @ 55
+  remixapi_SetHostSettingValue @ 56
+  remixapi_ClearHostSettings @ 57
+  remixapi_PollHostSettings @ 58
+
+  ; The client's CPU copies of surfaces and buffers (resolve by name).
+  BridgeClient_GetMemoryStats @ 59

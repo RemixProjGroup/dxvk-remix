@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 12
+#define REMIXAPI_VERSION_MINOR 13
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -941,6 +941,9 @@ extern "C" {
     REMIXAPI_INSTANCE_CATEGORY_BIT_SMOOTH_NORMALS            = 1 << 24,
     REMIXAPI_INSTANCE_CATEGORY_BIT_HAIR_CARDS                = 1 << 25,
     REMIXAPI_INSTANCE_CATEGORY_BIT_VIEW_MODEL                = 1 << 26,
+    // Hides the visible repetition of the instance's textures (rtx.hexTiling). Ignored before version 1.13. Upstream
+    // assigns its bits upward, so this one leaves the bits from 27 free for it.
+    REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING                = 1 << 30,
   } remixapi_InstanceCategoryBit;
 
   typedef uint32_t remixapi_InstanceCategoryFlags;
@@ -1518,6 +1521,20 @@ extern "C" {
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetHostSettingValue(
     remixapi_HostSettingHandle handle, double value);
   REMIXAPI void REMIXAPI_CALL remixapi_ClearHostSettings(void);
+
+  // Exported only by the 32-bit bridge client, where GetHostSettingsGeneration and GetHostSettingValue each wait for
+  // the server. The runtime does not export it.
+  // Writes the current generation to *out_generation. When it differs from last_generation, out_values[i] gets the
+  // value of handles[i], or NaN for a handle the runtime does not know. Otherwise out_values is left as it is.
+  // An unchanged generation is answered without waiting, from the copy that the server publishes at each Present.
+  // A last_generation of ~0 always reads the values.
+  // Returns REMIXAPI_ERROR_CODE_GENERAL_FAILURE when the server's runtime has no host settings.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_PollHostSettings)(
+    uint64_t last_generation, uint64_t* out_generation, double* out_values,
+    const remixapi_HostSettingHandle* handles, uint32_t count);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_PollHostSettings(
+    uint64_t last_generation, uint64_t* out_generation, double* out_values,
+    const remixapi_HostSettingHandle* handles, uint32_t count);
 
   // Color grading: the grade the tone mapper applies to the linear scene color before the tone curve.
   // Optional named exports; the versioned Interface table is unchanged. Probe with
@@ -2394,6 +2411,15 @@ extern "C" {
   // The texture's hash is the one the D3D9 path gives the image, so replacements, captures and rtx.conf texture lists
   // made for the game's own draws name it. hash must be 0.
   #define REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH 0x1u
+  // The host will not write the texture again, so the runtime samples the host's own image and makes no second copy in
+  // VRAM. The host may release the texture, and the image lives until DestroyTexture. A later write by the host would
+  // show in Remix. An image that the runtime cannot sample in place (a render target, a DYNAMIC or AUTOGENMIPMAP
+  // texture) is copied as without the flag. Added in 1.13.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE     0x2u
+  // The texels are read as sRGB. A format without an sRGB variant returns INVALID_ARGUMENTS. Added in 1.13.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB         0x4u
+  // Alpha reads as 1, for example for a DXT1 texture whose alpha is not meant. Added in 1.13.
+  #define REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA 0x8u
 
   // Makes a texture from an IDirect3DTexture9 of the registered D3D9 device under hash, or under the runtime's hash of
   // the image with REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH. Materials name it as they name a CreateTexture texture
