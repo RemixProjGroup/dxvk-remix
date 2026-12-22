@@ -327,6 +327,13 @@ vec3 decodedPolymorphicLightGetPosition(DecodedPolymorphicLight decodedPolymorph
   }
 }
 
+// Returns the factor on the light's contribution at secondary path vertices.
+// Note: Reads only the flag word, so callers that need nothing else from the light skip the full decode.
+float memoryPolymorphicLightGetIndirectRadianceScale(MemoryPolymorphicLight memoryPolymorphicLight)
+{
+  return uint16BitsToF32(uint16_t((memoryPolymorphicLight.data3.w >> lightIndirectRadianceScaleShift) & lightIndirectRadianceScaleMask));
+}
+
 vec3 memoryPolymorphicLightGetPosition(MemoryPolymorphicLight memoryPolymorphicLight)
 {
   const DecodedPolymorphicLight decodedPolymorphicLight = decodePolymorphicLight(memoryPolymorphicLight);  

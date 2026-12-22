@@ -63,7 +63,10 @@
   X(SecondaryTexture,                        secondary_texture,                    TextureRef, void, void, {}) \
   /* OpenPBR coat weight map: a channel of it (CoatWeightTextureChannel) multiplies the coat weight where the        */ \
   /* energy-conserving BSDF shades the material. An empty texture adds nothing to the hash.                           */ \
-  X(CoatWeightTexture,                       clear_coat_weight_texture,            TextureRef, void, void, {})
+  X(CoatWeightTexture,                       clear_coat_weight_texture,            TextureRef, void, void, {}) \
+  /* Specular occlusion map: its red channel (linear, [0, 1]) multiplies SpecularOcclusionConstant per pixel while   */ \
+  /* rtx.specularOcclusion.enable is on. An empty texture adds nothing to the hash.                                  */ \
+  X(SpecularOcclusionTexture,                specular_occlusion_texture,           TextureRef, void, void, {})
 
 
 #define LIST_OPAQUE_MATERIAL_CONSTANTS(X) \

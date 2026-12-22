@@ -636,18 +636,20 @@ The `[MaterialUpdate]` log line reports the totals: `inPlace`, `rebuilt`, `slots
 only updates caused, in frames whose scene was unchanged) and `liveSlots` (the surface material slots the live materials
 hold).
 
-### Specular occlusion (1.11)
+### Specular occlusion (1.11, rev 2 in 1.19)
 
 ```c
 typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   remixapi_StructType sType;   // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT
   void*               pNext;
-  uint32_t            bodySize; // 24
-  uint32_t            revision; // 1
+  uint32_t            bodySize; // 24 for revision 1, 32 for revision 2
+  uint32_t            revision; // 1 or 2
   float               occlusionConstant; // [0, 1]; 0 means 1
   float               strength;          // [0, 1]; 0 means 1
   uint32_t            flags;             // reserved, 0
   uint32_t            reserved;          // 0
+  // Revision 2 (bodySize >= 32):
+  uint64_t            occlusionTexture;  // hash of a texture created via remixapi_CreateTexture; 0 = none
 } remixapi_MaterialInfoSpecularOcclusionEXT;
 ```
 
@@ -655,7 +657,10 @@ typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   how much of the material's reflection is blocked by the small relief its
   normal map stands for (gaps between wood chips, pores, cracks), which a path
   tracer cannot see. `occlusionConstant` is an ambient occlusion value: the
-  share of open directions above the surface, 1 = none blocked.
+  share of open directions above the surface, 1 = none blocked. Revision 2 adds
+  `occlusionTexture` (the hash of a linear texture created via
+  `remixapi_CreateTexture`, 0 = none), whose red channel multiplies
+  `occlusionConstant` per pixel.
 - The runtime turns it into a factor on the material's final F0 with a
   cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016): the
   reduction grows toward grazing view angles and on smoother surfaces, and is
@@ -666,17 +671,21 @@ typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   reflections, RTXDI, ReSTIR GI and the denoiser guides agree. The occluded
   energy is lost, not given to the diffuse.
 - Applied while `rtx.specularOcclusion.enable` is on (default off). Off, or
-  with an occlusion of 1, the material is rendered as without the struct.
+  with an occlusion of 1 and no texture, the material is rendered as without
+  the struct.
 - `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...)` reports
-  revision 1. A flat struct; the bridge carries it as bytes. A runtime that
-  does not know it ignores it.
+  revision 2. A flat struct; the bridge carries it as bytes. Revision 1 callers
+  (`bodySize == 24`, `revision == 1`) remain accepted without a texture. A
+  runtime that does not know it ignores it.
 - The values fold into the material's content hash only when they differ from
-  1, so the keys of materials without it are unchanged. USD materials can set
-  the same values with `inputs:specular_occlusion_constant` and
-  `inputs:specular_occlusion_strength`.
-- The material's BSDF entry carries it (word 30,
-  `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION`, 8 bits each). Word 29
-  is kept for an occlusion texture in a later revision. See
+  1 (and an empty texture adds nothing), so the keys of materials without it
+  are unchanged. USD materials can set the same values with
+  `inputs:specular_occlusion_constant`, `inputs:specular_occlusion_strength`,
+  and `inputs:specular_occlusion_texture`.
+- The material's BSDF entry carries it: word 30 holds the constant and strength
+  (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION`, 8 bits each), and
+  word 29 holds the optional texture index
+  (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`). See
   `documentation/SurfaceMaterialExtension.md`.
 - `rtx.apiRecord` does not record it.
 - Known limits:
@@ -1091,6 +1100,7 @@ for additional behavior:
 | `remixapi_InstanceInfoGpuInstancingEXT` | Submits N GPU-instanced copies in one call. |
 | `remixapi_InstanceInfoRayVisibilityEXT` (1.17) | Camera rays skip the instance, reflection, refraction and indirect rays see it, for particles the host also draws with `DrawParticleBatch` ("Instance ray visibility (1.17)"). |
 | `remixapi_InstanceInfoDecalOrderEXT` | Sets the draw order of a decal instance (see below). |
+| `remixapi_InstanceInfoWindEXT` (1.15) | Moves the mesh's vertices with a wind model each frame and refits the instance's own BLAS, or leans each placement of a GPU-instanced draw ("Instance wind (1.15)"). |
 
 The full list of category bits is `remixapi_InstanceCategoryBit` in the
 header. Most plugins only need `WORLD_MATTE`, `SKY`, `PARTICLE`, the
@@ -1134,6 +1144,160 @@ painted sign on one wall.
   skips it with a warning, so decals drawn through the bridge keep the
   runtime's order.
 - A runtime that predates the struct ignores it.
+
+### Instance wind (1.15)
+
+```c
+#define REMIXAPI_WIND_MODEL_FO4_TREE  1u
+#define REMIXAPI_WIND_MODEL_FO4_GRASS 2u  // revision 2
+typedef struct remixapi_InstanceInfoWindEXT {  // flat, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT (0x4E56100B)
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;     // 64 for revision 1, 104 for revision 2
+  uint32_t            revision;     // 1 or 2
+  uint32_t            model;        // REMIXAPI_WIND_MODEL_*
+  uint32_t            flags;        // 0
+  float               amplitude;    // [0, 1]; 0 = rest pose (trees)
+  float               leafPhase, bendPhase;   // radians (trees)
+  float               ampMin, ampHalf, invHeight, leafScale;
+  float               direction[3]; // unit, world space
+  float               reserved[2];  // 0
+  // revision 2: grass
+  float               time, timePrev, speed;
+  float               weight[4];    // c, gx, gy, gz in mesh space
+  float               phaseOffset, gameScale;
+  float               reserved2;    // 0
+} remixapi_InstanceInfoWindEXT;
+```
+
+Body offsets (from `bodySize`): `model` 8, `amplitude` 16, `ampMin` 28,
+`direction` 44, `time` 64, `timePrev` 68, `speed` 72, `weight` 76,
+`phaseOffset` 92, `gameScale` 96, `reserved2` 100.
+
+Chain it on `remixapi_InstanceInfo` for `DrawInstance`. Only `DrawInstance`
+reads it: retained instances and `DescribeInstances` keep no per-frame state,
+so they skip it and `QueryStructSupport` reports revision 0 for them. Each
+frame the instance is drawn, a compute pass moves the mesh's positions with
+the wind model and the instance's own BLAS is refit, as for a skinned mesh:
+the instance gets geometry of its own (like the instances of a
+`REMIXAPI_MESH_FLAG_DEFORMING` mesh), and the previous positions give the
+motion vectors. Normals are not changed. The caller computes the phases, so
+the struct is the whole state of one frame; an unchanged struct does not
+update the geometry again.
+
+`REMIXAPI_WIND_MODEL_FO4_TREE` is Fallout 4's tree wind (the `Tree_Anim`
+technique), per vertex, with `p` the rest position, `n` its normal,
+`w = saturate(color.a) * amplitude` and `M` the linear part of the
+instance's transform:
+
+```
+L  = (sin(leafPhase + dot(normalize(n), 1) * 3) * ampHalf + ampMin) * leafScale * w
+d  = M * (p + normalize(n) * L)
+h  = (d.x + d.y + d.z) * invHeight
+s  = sin(bendPhase - 1.5 * h)
+B  = h * ((sin(pi s) * 0.3 + sin(2 pi s) + 2) * ampHalf + ampMin) / 3 * w
+p' = M^-1 * (normalize(d + direction * B) * length(d))
+```
+
+From the game's constants (Wind = angle, -, previous time, current time;
+WindParams = amplitude min, max, speed; TreeParams = height scale, -, leaf
+amplitude, leaf frequency; `T` the world translation): `phase = T.x + T.y +
+T.z`, `k = TreeParams.w * 20`, `leafPhase = Wind.w * k * WindParams.z * 5 +
+phase`, `bendPhase = Wind.w * WindParams.z * k + phase` (best wrapped to one
+turn in double precision), `ampMin = WindParams.x`, `ampHalf = (WindParams.y -
+WindParams.x) / 2`, `invHeight = 1 / TreeParams.x`, `leafScale = TreeParams.z
+* 0.035`, `direction = (cos Wind.x, sin Wind.x, 0)` in the game's world axes.
+A host whose world unit is `u` game units (its transform is the game's times
+`1/u`) sends `ampMin` and `ampHalf` divided by `u`, and `invHeight` and
+`leafScale` times `u`; the leaf length is in object space and must not
+scale.
+
+- Read while `rtx.windDeform.enable` is on (default off); off, the struct is
+  ignored and the instance renders as without it. An unknown model or an
+  amplitude of 0 is also ignored, and the instance shares its mesh's geometry.
+- Vertex positions must be 32-bit floats; normals 32-bit floats or the
+  runtime's octahedral encoding; the color B8G8R8A8, R8G8B8A8 or
+  R32G32B32A32. Otherwise the instance keeps its rest pose (a warning once).
+- The first frame of an instance shows the rest pose: the BLAS is built there,
+  and the wind moves it from the next frame on. Geometry shared with
+  `rtx.hostImport.deviceLocalStaticMeshes` is never written; the first
+  update gives the instance a copy of its own, which the wind moves.
+- An instance that was not drawn in the frame before starts with no motion,
+  instead of motion from the pose it had when it was last drawn.
+- `rtx.maxBlasRefitsBeforeRebuild` does not rebuild wind BLASes: they were
+  built at the rest pose, which every pose of the sway stays close to.
+- `rtx.rebuildParticleBlas` does not rebuild wind BLASes either, for the same
+  reason.
+- Known limit: a wind instance's own BLAS gets no opacity micromap; its
+  cutouts (leaf cards) are alpha tested while tracing. This runtime never
+  refits a BLAS that holds a micromap, because refitting one led to sporadic
+  device loss (PR #93), so a micromap would make every swaying tree a full
+  BLAS build each frame. The Fallout 4 alpha line refits wind BLASes with
+  their micromaps. A small wind mesh that lands in a merged BLAS
+  (`rtx.maxPrimsInMergedBLAS`, 50,000 triangles by default) keeps its micromap there; that BLAS is built
+  again whenever the wind moves, as on the Fallout 4 line.
+- A non-finite field, or a body shorter than revision 1, returns
+  `INVALID_ARGUMENTS`.
+- `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT)` answers 1 or later on a
+  runtime that reads it. A flat struct; a runtime that does not know it
+  ignores it.
+- Cost: one compute dispatch and one BLAS refit per wind instance and frame,
+  and one copy of the mesh's vertices per instance in VRAM. The `[WindDeform]`
+  log line counts instances and vertices.
+
+`REMIXAPI_WIND_MODEL_FO4_GRASS` (revision 2) is Fallout 4's grass wind as a
+shear of each placement. Chain it on a `DrawInstance` that carries
+`remixapi_InstanceInfoGpuInstancingEXT`: each placement's ray-tracing
+transform leans toward the wind, so no geometry is copied or refit, and a
+replacement mesh leans too. With `F` the placement's object-to-world transform
+(its instance transform times the draw's), `t` its translation (the
+placement's render position), `o` the render origin and `(c, g) = weight`:
+
+```
+ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
+f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
+amp = f * ampHalf + ampMin
+F'  = F + direction * amp * (g.x, g.y, g.z, c)    (each row r of F gets direction[r] * ...)
+```
+
+`o` is the origin the host publishes as `__mcrtx.world_origin.x/y/z` while
+`rtx.worldOrigin.enable` is on, else the scene origin of the last
+`DrawRetainedInstances`, else 0 ([LargeWorldPrecision.md](LargeWorldPrecision.md),
+section 4). The runtime adds it in double precision. A vertex at `p` in mesh
+space moves by `direction * amp * (c + g.p)` in world space. From the game's
+constants: `time` and `timePrev` are the grass wind timer of this and the
+previous frame (`Wind.w`, `Wind.z`; send the same value twice while the game
+is paused), `speed = WindParams.z`, `ampMin = WindParams.x / u` and `ampHalf =
+(WindParams.y - WindParams.x) / 2 / u` for a host whose world unit is `u` game
+units, `direction = (cos Wind.x, sin Wind.x, 0)` in world axes, and
+`gameScale = u`. The game's weight is `alpha^2 / 2` of the vertex color;
+`weight` is its best affine fit over the mesh's vertex positions as the mesh
+holds them. The game's phase uses `(x + y) / 128` of the placement inside its
+grass block, so `phaseOffset` is the block origin's `(x + y) / 128` in game
+units (0 gives a phase that follows the absolute position).
+
+- Read while `rtx.windDeform.instanceShear` is on (default off), only from a
+  revision 2 body, only with GPU instancing, and only when `weight` is not all
+  0. `amplitude`, `leafPhase`, `bendPhase`, `invHeight` and `leafScale` are
+  not read for this model.
+- The shear comes after the distance cull, so it never changes which
+  placements `rtx.pointInstancer` culls.
+- The previous transform uses `timePrev` and the draw's previous transform, so
+  motion vectors follow the sway.
+- A mesh replacement of the draw takes the weights through its
+  replacement-to-object transform. A replacement with its own point instancer
+  does not lean.
+- `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT)` answers 2 on a runtime that
+  reads the grass fields.
+
+Through the 32-bit bridge the struct travels as bytes, like every flat struct
+on `DrawInstance` for callers of 1.6 or later, and the bridge's
+`QueryStructSupport` answers as the runtime does. With both options off the
+struct is only checked (a malformed one still returns `INVALID_ARGUMENTS`) and
+otherwise ignored. An instance without it renders and costs exactly as before:
+no pass, no buffer, no change to its geometry or BLAS.
 
 ---
 
@@ -1648,6 +1812,57 @@ defaults.
   struct with a one-time warning. `CreateLight` returns `INVALID_ARGUMENTS` for a
   revision below 1, a `bodySize` below 48, an unknown `wrapMode` or a value that
   is not finite.
+- `QueryStructSupport` reports revision 1 on both light functions. The 32-bit
+  bridge does not carry it yet.
+
+### Bounce light of a light (1.19)
+
+```c
+typedef struct remixapi_LightInfoIndirectEXT {  // flat, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;               // 16 for revision 1
+  uint32_t            revision;               // 1
+  float               indirectRadianceScale;  // 0 to 65504; 1 is the light's normal bounce light
+  uint32_t            reserved;               // 0
+} remixapi_LightInfoIndirectEXT;
+```
+
+Chain `remixapi_LightInfoIndirectEXT` on the `remixapi_LightInfo` of a sphere,
+rect, disk, cylinder, distant or USD light (`CreateLight`, `CreateLightBatched`,
+`UpdateLightDefinition`) to scale the light it adds after a bounce, at every
+path vertex past the first surface. The first surface keeps the light's full
+direct light: what the camera sees, and what it sees in mirror-like reflections and
+through clear glass (primary surface replacement). Surfaces seen in other reflections,
+such as a rough wet road's, get the scaled light.
+
+Use it for lights the original game used only for direct lighting, such as street
+lamps that should light the road but not wash the walls around them with their
+colour. 0 removes the light's bounce light, values between 0 and 1 weaken it,
+and values above 1 strengthen it.
+
+```c
+remixapi_LightInfoIndirectEXT indirect = {
+  REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT, NULL, 16, 1, 0.0f, 0 };
+remixapi_LightInfoSphereEXT sphere = { REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT, &indirect };
+/* ... position, radius, shaping ... */
+remixapi_LightInfo info = { REMIXAPI_STRUCT_TYPE_LIGHT_INFO, &sphere };
+/* ... hash, radiance ... */
+remix.CreateLight(&info, &handle);
+```
+
+- A light without the struct uses 1. `UpdateLightDefinition` without the struct
+  sets the light back to 1.
+- The bounce light reaches the screen through ReSTIR GI, SHaRC, NRC and the NEE
+  cache, which all take their light from the same secondary vertices, so they
+  pick up the scaled light. After a change they settle at their usual speed.
+- Volumetric lighting is not affected; use `volumetricRadianceScale` for it. Dome
+  lights ignore the struct.
+- `CreateLight` returns `INVALID_ARGUMENTS` for a negative or non-finite factor,
+  and clamps a larger one to 65504. A struct with a `revision` below 1 or a
+  `bodySize` below 16 is ignored.
+- A light replacement (`light_<key>` in a mod) keeps the factor of the API light
+  it replaces.
 - `QueryStructSupport` reports revision 1 on both light functions. The 32-bit
   bridge does not carry it yet.
 
@@ -2353,7 +2568,7 @@ independently of the typed C API.
 | :-- | :-- | :-- |
 | `rtx.atmosphere.*`, `rtx.weather.*` | `SetConfigVariable` | [`RemixSkyAPI.md`](RemixSkyAPI.md) |
 | `__sky.lightningStrike`, `__sky.lightningFromGame` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#lightning-from-the-game-__sky) |
-| `__sky.settings`, `__sky.exposureBias` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings) |
+| `__sky.settings`, `__sky.exposureBias`, `__sky.nightCompensation` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings) |
 | `__sky.interior`, `__sky.sealed` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#interiors-__skyinterior-__skysealed) |
 | `__precip.scale`, `__precip.wind`, `__precip.timeScale`, `__precip.amount` | `SetGameValue` (read while `rtx.rasterParticles.enable` is on) | [`RemixPrecipAPI.md`](../documentation/RemixPrecipAPI.md) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |
@@ -2378,7 +2593,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.17.0. 1.6, 1.7, 1.8 and 1.10 to 1.16 append no slot to `remixapi_Interface`; 1.9
+The API version is 1.19.0. 1.6, 1.7, 1.8 1.10 to 1.16, 1.18 and 1.19 append no slot to `remixapi_Interface`; 1.9
 appends `SetDistortionVolumes` and 1.17 appends `DrawParticleBatch`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. See "Version numbers shared with the Fallout 4 line" below for 1.14 to 1.16
@@ -2400,23 +2615,32 @@ existing struct is a major-version event.
 ### Version numbers shared with the Fallout 4 line
 
 The Fallout 4 alpha runtime is built from its own branch of this runtime, and
-one Fallout 4 plugin binary runs on both. Its version numbers and slots must
-mean the same thing here, so dev took the next number after both lines:
+one Fallout 4 plugin binary runs on both. Version numbers, sTypes, struct
+layouts, revisions and slots mean the same thing on both lines:
 
-- 1.14 to 1.16 are the Fallout 4 line's versions: OpenPBR revision 5
-  (`thinFilmIor`, 1.14), instance wind (`remixapi_InstanceInfoWindEXT`,
-  `0x4E56100B`, 1.15) and translucent animated normals
-  (`remixapi_MaterialInfoTranslucentAnimatedNormalEXT`, `0x4E56100C`, 1.16).
-  None of them appends an interface slot, and dev does not have the structs,
-  so a 1.14 to 1.16 caller gets the 1.9 table and `QueryStructSupport`
-  reports revision 0 for those sTypes. `0x4E56100B` and `0x4E56100C` are
-  reserved: never give them to another struct.
+- 1.14 has no struct here. On the Fallout 4 line it is OpenPBR revision 5
+  (thin-film IOR, metal tint), which this line's
+  `remixapi_MaterialInfoOpenPbrEXT` already holds.
+- 1.15 is instance wind (`remixapi_InstanceInfoWindEXT`, `0x4E56100B`,
+  revisions 1 and 2) on both lines.
+- 1.16 is the Fallout 4 line's translucent animated normals
+  (`remixapi_MaterialInfoTranslucentAnimatedNormalEXT`, `0x4E56100C`). Dev
+  does not have the struct yet: `QueryStructSupport` reports revision 0 for
+  it, and `0x4E56100C` is reserved, never given to another struct.
+- 1.14 to 1.16 append no interface slot, so a 1.14 to 1.16 caller gets the
+  1.9 table.
 - 1.17 is the same on both lines: `DrawParticleBatch` in the slot after
   `SetDistortionVolumes`, `remixapi_ParticleBatchInfo` (`0x4E560020`) and
   `remixapi_InstanceInfoRayVisibilityEXT` (`0x4E56100D`), with the same
   layouts and revisions.
+- 1.18 and `0x4E56100E` are reserved for mesh levels of detail, which dev does
+  not have yet.
+- 1.19 is the bounce light factor of a light (`remixapi_LightInfoIndirectEXT`,
+  `0x4E56100F`). 1.18 and 1.19 append no interface slot.
 - The hex tiling bit and the D3D9 texture import flags that dev added as 1.13
   are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.
+  Hosts detect each feature with `QueryStructSupport`, not by the version
+  number.
 
 For the dated change log, see
 [`RemixApiChangelog.md`](../documentation/RemixApiChangelog.md).

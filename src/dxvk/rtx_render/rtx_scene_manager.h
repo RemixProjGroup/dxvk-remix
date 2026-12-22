@@ -278,6 +278,9 @@ public:
   // (render position + origin = world position), so this frame's draws move them from there and motion
   // vectors see no jump. Called before the Main camera update, ahead of the frame's draws.
   void applyWorldOrigin(const Vector3& origin);
+  // The render origin the host draws relative to (render position + origin = world position): the one of
+  // rtx.worldOrigin.enable while the host publishes it, else the retained scene origin, 0 without either.
+  Vector3 hostRenderOrigin() const { return m_worldOriginValid ? m_worldOrigin : m_retainedSceneOrigin; }
 
   // The scene owns the retained instances (rtx_retained_scene.h), so the retained commands above go to it.
   // It keeps what needs per-frame work on the legacy lane (the *Legacy functions).
