@@ -543,7 +543,7 @@ def main():
     parser.add_argument('--max-regress-pct', type=float, default=20.0,
                         help='Allowed increase per pipeline in percent of the base (default 20)...')
     parser.add_argument('--max-regress-seconds', type=float, default=2.0,
-                        help='...or in seconds, whichever is larger (default 2).')
+                        help='...or in seconds, whichever is larger (default 2). Also the least increase of the sum that counts.')
     parser.add_argument('--max-total-pct', type=float, default=10.0,
                         help='Allowed increase of the sum over all pipelines, in percent (default 10).')
     parser.add_argument('--probe', help=argparse.SUPPRESS)
@@ -597,8 +597,10 @@ def main():
                 breaches.append('%s: %.2f s -> %.2f s, more than +%.2f s' % (name, base['median'], new['median'], allowed))
     baseTotal = sum(r['base']['median'] for r in results.values() if r.get('base') and r['base'].get('median') is not None)
     newTotal = sum(r['new']['median'] for r in results.values() if r.get('new') and r['new'].get('median') is not None)
-    if baseShaders and baseTotal > 0 and newTotal > baseTotal * (1 + args.max_total_pct / 100.0):
-        breaches.append('total: %.1f s -> %.1f s, more than +%.0f %%' % (baseTotal, newTotal, args.max_total_pct))
+    # In seconds too: a few small shaders sum up to hundredths of a second, where 10 % is measuring noise.
+    allowedTotal = max(baseTotal * args.max_total_pct / 100.0, args.max_regress_seconds)
+    if baseShaders and baseTotal > 0 and newTotal - baseTotal > allowedTotal:
+        breaches.append('total: %.2f s -> %.2f s, more than +%.2f s' % (baseTotal, newTotal, allowedTotal))
 
     def worst(row):
         values = [row[k]['median'] for k in ('new', 'base') if row.get(k) and row[k].get('median') is not None]

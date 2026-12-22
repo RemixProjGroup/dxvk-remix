@@ -1,0 +1,67 @@
+#pragma once
+
+// What keeps rain and snow off, for the raster particles' shelter rays (documentation/RasterParticles.md, Shelter) and
+// the wetness cover map (documentation/Wetness.md, Cover map). Opaque surfaces, glass and water stop it. An
+// alpha-tested surface stops it where its texture is solid and lets it through its holes. Alpha-blended surfaces are
+// outside the mask.
+//
+// The including pass binds the common ray tracing resources and the bindless tables.
+
+#include "rtx/pass/instance_definitions.h"
+#include "rtx/utility/debug_view_helpers.slangh"
+#include "rtx/utility/texture.slangh"
+#include "rtx/utility/packing.slangh"
+#include "rtx/concept/ray/ray.slangh"
+#include "rtx/concept/surface/surface.slangh"
+#include "rtx/concept/surface_material/surface_material.slangh"
+
+// What a candidate triangle is to the rain at the hit.
+static const uint kPrecipitationHole = 0;
+static const uint kPrecipitationCutout = 1;  // the solid part of an alpha-tested surface
+static const uint kPrecipitationSolid = 2;   // a fully opaque surface, glass or water
+
+static const uint kPrecipitationCoverMask = OBJECT_MASK_OPAQUE | OBJECT_MASK_TRANSLUCENT;
+
+Ray precipitationCoverRay(vec3 origin, vec3 direction, float tMax)
+{
+  Ray ray = rayCreateEmpty();
+  ray.origin = origin;
+  ray.direction = direction;
+  ray.tMax = tMax;
+  return ray;
+}
+
+// Returns one of the three values above for the candidate triangle of a ray query. footprint is the width, in texture
+// coordinates, the opacity is read over.
+uint precipitationClassifyCandidate(Ray ray, RayHitInfo rayHitInfo, float footprint)
+{
+  const uint materialType = calculateMaterialType(rayHitInfo);
+  if (materialType == surfaceMaterialTypeTranslucent)
+  {
+    return kPrecipitationSolid;
+  }
+  if (materialType != surfaceMaterialTypeOpaque)
+  {
+    return kPrecipitationHole;
+  }
+
+  const RayInteraction rayInteraction = rayInteractionCreate(ray, rayHitInfo);
+  const uint surfaceIndex = uint(rayInteraction.surfaceIndex);
+  const Surface surface = surfaces[surfaceIndex];
+  SurfaceInteraction surfaceInteraction = surfaceInteractionCreate<SurfaceIgnoreTangents>(surface, rayInteraction, ray, false);
+  if (isSurfaceClipped(surface, surfaceInteraction))
+  {
+    return kPrecipitationHole;
+  }
+  if (surface.isFullyOpaque)
+  {
+    return kPrecipitationSolid;
+  }
+  surfaceInteraction.textureGradientX = vec2(footprint, 0.0f);
+  surfaceInteraction.textureGradientY = vec2(0.0f, footprint);
+
+  const OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(surfaceMaterials[surfaceIndex], true);
+  return opaqueSurfaceMaterialInteractionCalcOpacity(opaqueSurfaceMaterial, surface, surfaceInteraction) > 0.5f
+    ? kPrecipitationCutout
+    : kPrecipitationHole;
+}

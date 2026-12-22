@@ -1236,6 +1236,12 @@ namespace dxvk {
       return false;
     }
 
+    // An instance only secondary rays see (a host's reflection copy of raster smoke) is seen blurred in reflections and
+    // indirect light, where a micromap's memory and bake time buy little.
+    if (instance.isSecondaryRaysOnly()) {
+      return false;
+    }
+
     if ((instance.getMaterialType() != MaterialDataType::Opaque &&
          instance.getMaterialType() != MaterialDataType::RayPortal)) {
       return false;
