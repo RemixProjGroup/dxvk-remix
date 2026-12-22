@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Specular occlusion texture map
+Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
+- Options: none (gated by `rtx.specularOcclusion.enable`).
+- Commits: PR #115.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ### Remix API 1.19: a light's bounce light
 API lights can scale the light they add after a bounce with `remixapi_LightInfoIndirectEXT`, so a host can keep a light's direct light on the surfaces the camera sees while dropping or weakening its bounce light, for games whose lights never lit their surroundings indirectly. The factor (default 1) is packed as a half float into spare bits of the light's flag word, so the light stays 64 bytes, and the indirect integrator multiplies the light sample by it before the light is evaluated; ReSTIR GI, SHaRC, NRC and the NEE cache take their light from those vertices and see the scaled value.
 - Options: none. The factor is per light API data, so there is no menu control.

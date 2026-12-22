@@ -76,7 +76,7 @@ What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/
 | 1.8 | none | `remixapi_LightInfoGoboEXT` on sphere lights |
 | 1.9 | `SetDistortionVolumes` | `remixapi_DistortionVolume` |
 | 1.10 | none | `remixapi_MaterialInfoDielectricSpecularEXT` (revision 2: `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`) |
-| 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` |
+| 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` (revision 2, in 1.19: `occlusionTexture`) |
 | 1.12 | none | `remixapi_MaterialInfoOpenPbrEXT` |
 | 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`; flags of `ImportD3D9TextureVNext` (in place, sRGB, opaque alpha) |
 | 1.14 | none | no struct here (the Fallout 4 line's OpenPBR revision 5, which `remixapi_MaterialInfoOpenPbrEXT` already holds; see [RemixApi.md](RemixApi.md), "Version numbers shared with the Fallout 4 line") |

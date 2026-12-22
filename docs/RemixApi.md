@@ -636,18 +636,20 @@ The `[MaterialUpdate]` log line reports the totals: `inPlace`, `rebuilt`, `slots
 only updates caused, in frames whose scene was unchanged) and `liveSlots` (the surface material slots the live materials
 hold).
 
-### Specular occlusion (1.11)
+### Specular occlusion (1.11, rev 2 in 1.19)
 
 ```c
 typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   remixapi_StructType sType;   // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT
   void*               pNext;
-  uint32_t            bodySize; // 24
-  uint32_t            revision; // 1
+  uint32_t            bodySize; // 24 for revision 1, 32 for revision 2
+  uint32_t            revision; // 1 or 2
   float               occlusionConstant; // [0, 1]; 0 means 1
   float               strength;          // [0, 1]; 0 means 1
   uint32_t            flags;             // reserved, 0
   uint32_t            reserved;          // 0
+  // Revision 2 (bodySize >= 32):
+  uint64_t            occlusionTexture;  // hash of a texture created via remixapi_CreateTexture; 0 = none
 } remixapi_MaterialInfoSpecularOcclusionEXT;
 ```
 
@@ -655,7 +657,10 @@ typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   how much of the material's reflection is blocked by the small relief its
   normal map stands for (gaps between wood chips, pores, cracks), which a path
   tracer cannot see. `occlusionConstant` is an ambient occlusion value: the
-  share of open directions above the surface, 1 = none blocked.
+  share of open directions above the surface, 1 = none blocked. Revision 2 adds
+  `occlusionTexture` (the hash of a linear texture created via
+  `remixapi_CreateTexture`, 0 = none), whose red channel multiplies
+  `occlusionConstant` per pixel.
 - The runtime turns it into a factor on the material's final F0 with a
   cone-cone estimate (Oat and Sander 2007, Jimenez and others 2016): the
   reduction grows toward grazing view angles and on smoother surfaces, and is
@@ -666,17 +671,21 @@ typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
   reflections, RTXDI, ReSTIR GI and the denoiser guides agree. The occluded
   energy is lost, not given to the diffuse.
 - Applied while `rtx.specularOcclusion.enable` is on (default off). Off, or
-  with an occlusion of 1, the material is rendered as without the struct.
+  with an occlusion of 1 and no texture, the material is rendered as without
+  the struct.
 - `QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...)` reports
-  revision 1. A flat struct; the bridge carries it as bytes. A runtime that
-  does not know it ignores it.
+  revision 2. A flat struct; the bridge carries it as bytes. Revision 1 callers
+  (`bodySize == 24`, `revision == 1`) remain accepted without a texture. A
+  runtime that does not know it ignores it.
 - The values fold into the material's content hash only when they differ from
-  1, so the keys of materials without it are unchanged. USD materials can set
-  the same values with `inputs:specular_occlusion_constant` and
-  `inputs:specular_occlusion_strength`.
-- The material's BSDF entry carries it (word 30,
-  `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION`, 8 bits each). Word 29
-  is kept for an occlusion texture in a later revision. See
+  1 (and an empty texture adds nothing), so the keys of materials without it
+  are unchanged. USD materials can set the same values with
+  `inputs:specular_occlusion_constant`, `inputs:specular_occlusion_strength`,
+  and `inputs:specular_occlusion_texture`.
+- The material's BSDF entry carries it: word 30 holds the constant and strength
+  (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION`, 8 bits each), and
+  word 29 holds the optional texture index
+  (`SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`). See
   `documentation/SurfaceMaterialExtension.md`.
 - `rtx.apiRecord` does not record it.
 - Known limits:

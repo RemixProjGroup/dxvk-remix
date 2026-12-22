@@ -816,6 +816,8 @@ namespace {
       std::filesystem::path layerMaskTexture;
       // The coat-weight texture of remixapi_MaterialInfoOpenPbrEXT, by hash; empty without one.
       std::filesystem::path coatWeightTexture;
+      // The specular-occlusion texture of remixapi_MaterialInfoSpecularOcclusionEXT (revision 2), by hash; empty without one.
+      std::filesystem::path specularOcclusionTexture;
     };
 
     // The "0x<hex>" pseudo-path of an API texture (remixapi_CreateTexture), which the preload resolves by image hash.
@@ -849,6 +851,10 @@ namespace {
         const remixapi_MaterialInfoOpenPbrEXT* openPbr = dxvk::remix_material::findOpenPbr(info.pNext);
         if (openPbr != nullptr && (openPbr->flags & REMIXAPI_OPEN_PBR_FLAG_COAT) != 0 && openPbr->coatWeightTexture != 0) {
           preload.coatWeightTexture = textureHashPath(openPbr->coatWeightTexture);
+        }
+        const remixapi_MaterialInfoSpecularOcclusionEXT* specOcc = dxvk::remix_material::findSpecularOcclusion(info.pNext);
+        if (const uint64_t occTexHash = dxvk::remix_material::getSpecularOcclusionTextureHash(specOcc); occTexHash != 0) {
+          preload.specularOcclusionTexture = textureHashPath(occTexHash);
         }
         return preload;
       }
@@ -945,6 +951,7 @@ namespace {
           preloadTexture(preload.subsurfaceRadiusTexture),
           TextureRef(),
           preloadTexture(preload.coatWeightTexture),
+          preloadTexture(preload.specularOcclusionTexture),
           src.getAnisotropyConstant(),
           src.getEmissiveIntensity(),
           src.getAlbedoConstant(),
@@ -1164,6 +1171,7 @@ namespace {
           {},
           {},
           {}, // CoatWeightTexture
+          {}, // SpecularOcclusionTexture
           extOpaque->anisotropy,
           info.emissiveIntensity,
           tovec3(extOpaque->albedoConstant),
@@ -2033,8 +2041,12 @@ namespace {
     }
 
     if (const remixapi_MaterialInfoSpecularOcclusionEXT* occlusion = dxvk::remix_material::findSpecularOcclusion(info.pNext)) {
+      constexpr size_t kBodyOffset = offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize);
+      remixapi_MaterialInfoSpecularOcclusionEXT body{};
+      std::memcpy(&body.bodySize, &occlusion->bodySize,
+                  std::min<size_t>(occlusion->bodySize, sizeof(body) - kBodyOffset));
       pod(occlusion->sType);
-      bytes(&occlusion->bodySize, sizeof(*occlusion) - offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize));
+      bytes(&body.bodySize, sizeof(body) - kBodyOffset);
     }
 
     if (const remixapi_MaterialInfoOpenPbrEXT* openPbr = dxvk::remix_material::findOpenPbr(info.pNext)) {

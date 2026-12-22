@@ -569,16 +569,20 @@ extern "C" {
   // reflectance) that grows toward grazing view angles and on smoother surfaces. strength scales the effect.
   // A zero field means 1, so a zero-initialised struct has no effect. Applied while rtx.specularOcclusion.enable is
   // on. Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or
-  // later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.11.
+  // later; other runtimes ignore it. Revision 2 adds occlusionTexture (hash of a linear texture created via
+  // remixapi_CreateTexture; 0 = none), whose red channel multiplies occlusionConstant per pixel. A flat struct
+  // (docs/api-vnext-design.md, section 3.5). Added in 1.11; revision 2 added in 1.19.
   typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
     remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT
     void*               pNext;
-    uint32_t            bodySize;      // 24 for revision 1
-    uint32_t            revision;      // 1
+    uint32_t            bodySize;      // 24 for revision 1, 32 for revision 2
+    uint32_t            revision;      // 1 or 2
     float               occlusionConstant; // [0, 1]; 0 means 1
     float               strength;      // [0, 1]; 0 means 1
     uint32_t            flags;         // reserved, 0
     uint32_t            reserved;      // 0
+    // Revision 2 (bodySize >= 32):
+    uint64_t            occlusionTexture;  // hash of a texture created through remixapi_CreateTexture; 0 = none
   } remixapi_MaterialInfoSpecularOcclusionEXT;
 
   // Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. OpenPBR Surface

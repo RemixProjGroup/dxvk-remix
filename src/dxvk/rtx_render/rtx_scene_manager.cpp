@@ -2752,6 +2752,7 @@ namespace dxvk {
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().isImageEmpty() ? 0u : (1u << 10);
       texturePresenceMask |= opaqueMaterialData.getSubsurfaceRadiusTexture().isImageEmpty()          ? 0u : (1u << 11);
       texturePresenceMask |= opaqueMaterialData.getCoatWeightTexture().isImageEmpty()                ? 0u : (1u << 12);
+      texturePresenceMask |= opaqueMaterialData.getSpecularOcclusionTexture().isImageEmpty()         ? 0u : (1u << 13);
       preCreationHash = XXH64(&texturePresenceMask, sizeof(texturePresenceMask), preCreationHash);
 
       // Folding in the sRGB-linearization toggle makes a runtime change of rtx.linearizeSrgbTextures rebuild the
@@ -2945,8 +2946,13 @@ namespace dxvk {
       // BSDF entry. It is written only while rtx.specularOcclusion.enable is on and the material occludes anything.
       const float specularOcclusionConstant = opaqueMaterialData.getSpecularOcclusionConstant();
       const float specularOcclusionStrength = opaqueMaterialData.getSpecularOcclusionStrength();
+      uint32_t specularOcclusionTextureIndex = kSurfaceMaterialInvalidTextureIndex;
+      if (SpecularOcclusionOptions::enable() && specularOcclusionStrength > 0.f && !RtxOptions::useWhiteMaterialMode()) {
+        trackTexture(opaqueMaterialData.getSpecularOcclusionTexture(), specularOcclusionTextureIndex, hasTexcoords, true, &samplerFeedbackStamp);
+      }
       const bool hasSpecularOcclusion = SpecularOcclusionOptions::enable()
-        && specularOcclusionConstant < 1.f && specularOcclusionStrength > 0.f;
+        && specularOcclusionStrength > 0.f
+        && (specularOcclusionConstant < 1.f || specularOcclusionTextureIndex != kSurfaceMaterialInvalidTextureIndex);
 
       // OpenPBR inputs (the USD inputs on AperturePBR_Opacity), carried by the BSDF entry only where the
       // energy-conserving BSDF shades the material: an opted-in material (bsdf_model 1) with the mode "Opt-in materials
@@ -3199,7 +3205,7 @@ namespace dxvk {
           subsurfaceMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
         }
         if (hasSpecularOcclusion) {
-          subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+          subsurfaceMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength, specularOcclusionTextureIndex);
         }
         if (hasOpenPbr) {
           subsurfaceMaterial.setOpenPbr(diffuseRoughness);
@@ -3232,7 +3238,7 @@ namespace dxvk {
           tintOnlyMaterial.setDielectricSpecular(dielectricSpecular, dielectricSpecularDirectOnly);
         }
         if (hasSpecularOcclusion) {
-          tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength);
+          tintOnlyMaterial.setSpecularOcclusion(specularOcclusionConstant, specularOcclusionStrength, specularOcclusionTextureIndex);
         }
         if (hasOpenPbr) {
           tintOnlyMaterial.setOpenPbr(diffuseRoughness);

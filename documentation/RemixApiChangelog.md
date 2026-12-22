@@ -43,6 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-21: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
+  `occlusionTexture` (`uint64_t` hash of a linear texture created via
+  `remixapi_CreateTexture`, 0 = none), whose red channel multiplies
+  `occlusionConstant` per pixel when `rtx.specularOcclusion.enable` is on.
+  USD materials can set it with `inputs:specular_occlusion_texture`. Revision 1
+  callers (`bodySize == 24`, `revision == 1`) remain accepted. Hosts check
+  `QueryStructSupport` for revision 2. No interface slot added. See `docs/RemixApi.md`, "Specular occlusion (1.11, rev 2 in 1.19)".
 - 2026-12-21: version 1.19.0, a light's bounce light. New flat struct
   `remixapi_LightInfoIndirectEXT` (`REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT`
   = 0x4E56100F, revision 1, 16-byte body). Chained on the `remixapi_LightInfo`
