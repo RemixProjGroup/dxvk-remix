@@ -787,12 +787,12 @@ namespace dxvk {
     }
 
     const bool fsrWasFallback = fsr.upscalerFallback().fsrChosenAsFallback();
-    const bool wasReplacingFailure = fsr.upscalerFallback().replacingFailure();
+    const bool wasReplacingFailedDlss = fsr.upscalerFallback().replacingFailedDlss();
     const UpscalerFallback::Action action = fsr.upscalerFallback().update(selected, support);
     const UpscalerFallback::Failure* failure = fsr.upscalerFallback().replacedFailure();
 
     // The replacement may denoise with NRD instead of Ray Reconstruction, which needs other sampling settings.
-    if (wasReplacingFailure && failure != nullptr) {
+    if (wasReplacingFailedDlss && failure != nullptr) {
       updateLightingSetting();
     }
 
@@ -843,9 +843,11 @@ namespace dxvk {
     }
   }
 
-  void RtxOptions::replaceFailedDlss(DxvkDevice* device, const char* failedName, bool hadStarted, bool outOfVideoMemory) {
+  void RtxOptions::replaceFailedUpscaler(DxvkDevice* device, UpscalerType failed, const char* failedName, bool hadStarted, bool outOfVideoMemory) {
     // An upscaler at a high output resolution needs several hundred MiB.
     constexpr uint64_t kLowVideoMemoryMib = 512;
+
+    assert(failed == UpscalerType::DLSS || failed == UpscalerType::XeSS);
 
     DxvkObjects* common = device->getCommon();
     DxvkFSR& fsr = common->metaFSR();
@@ -853,11 +855,15 @@ namespace dxvk {
     // The same order as for an unsupported DLSS. Going through the fallback state also lets
     // replaceUnsupportedUpscaler replace a fallback FSR that cannot start.
     UpscalerFallback::Device support {};
-    support.fsrCanUpscale = fork_hooks::fsrUpscalerAvailable() && fsr.canUpscale();
-    support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
+    if (failed == UpscalerType::DLSS) {
+      support.fsrCanUpscale = fork_hooks::fsrUpscalerAvailable() && fsr.canUpscale();
+      support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
+    }
 
     const uint64_t freeMib = freeVideoMemoryMib(device);
-    const UpscalerFallback::Failure failure { failedName, hadStarted, outOfVideoMemory || freeMib < kLowVideoMemoryMib };
+    const UpscalerFallback::Failure failure {
+      failed == UpscalerType::XeSS ? UpscalerFallback::Selected::XeSS : UpscalerFallback::Selected::DLSS,
+      failedName, hadStarted, outOfVideoMemory || freeMib < kLowVideoMemoryMib };
     const bool alreadyLogged = fsr.upscalerFallback().replacingFailure();
     const UpscalerFallback::Action action = fsr.upscalerFallback().updateFailed(failure, support);
 

@@ -228,11 +228,6 @@ namespace dxvk {
     return true;
   }
 
-  void DxvkDLSS::writeFallbackOutput(Rc<RtxContext>& ctx, const Resources::RaytracingOutput& rtOutput) {
-    RtxContext::blitImageHelper(ctx.ptr(), rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
-                                rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image, VK_FILTER_LINEAR);
-  }
-
   void DxvkDLSS::dispatch(
     Rc<RtxContext> ctx,
     DxvkBarrierSet& barriers,
@@ -261,8 +256,8 @@ namespace dxvk {
     }
 
     if (!m_dlssContext) {
-      RtxOptions::replaceFailedDlss(device(), "DLSS", /* hadStarted */ false, m_startRanOutOfVideoMemory);
-      writeFallbackOutput(ctx, rtOutput);
+      RtxOptions::replaceFailedUpscaler(device(), UpscalerType::DLSS, "DLSS", /* hadStarted */ false, m_startRanOutOfVideoMemory);
+      RtxContext::stretchCompositeToOutput(ctx.ptr(), rtOutput);
       return;
     }
 
@@ -370,8 +365,8 @@ namespace dxvk {
       barriers.recordCommands(ctx->getCommandList());
 
       if (!evaluated) {
-        RtxOptions::replaceFailedDlss(device(), "DLSS", /* hadStarted */ true, m_dlssContext->ranOutOfVideoMemory());
-        writeFallbackOutput(ctx, rtOutput);
+        RtxOptions::replaceFailedUpscaler(device(), UpscalerType::DLSS, "DLSS", /* hadStarted */ true, m_dlssContext->ranOutOfVideoMemory());
+        RtxContext::stretchCompositeToOutput(ctx.ptr(), rtOutput);
       }
     }
   }
