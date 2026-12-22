@@ -80,6 +80,10 @@ namespace dxvk {
       k = std::clamp(k, lo, hi);
     }
     const float previous = s.p;
+    if (k != s.log2P) {
+      Logger::info(str::format("[HistoryReset] frame ", device->getCurrentFrameId(), ": pre-exposure step 2^", s.log2P,
+                               " -> 2^", k, " (tracked exposure ", s.tracked, "); histories are rescaled"));
+    }
     s.log2P = k;
     s.p = std::ldexp(1.0f, k);
     s.ratio = s.p / previous;  // a power of two: exact

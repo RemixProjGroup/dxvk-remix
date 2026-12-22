@@ -3,6 +3,7 @@
 #include "d3d11_resource.h"
 #include "d3d11_texture.h"
 #include "d3d11_view_srv.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -209,8 +210,7 @@ namespace dxvk {
       return S_OK;
     }
     
-    Logger::warn("D3D11ShaderResourceView::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11ShaderResourceView::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   

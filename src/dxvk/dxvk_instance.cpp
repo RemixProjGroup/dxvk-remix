@@ -590,7 +590,13 @@ namespace dxvk {
         "; disableNvPresentLayer=", RtxPerfLog::disableNvPresentLayer() ? "True" : "False", ")"));
     }
 
+    // Implicit layers and dual-GPU drivers do much of their work in vkEnumeratePhysicalDevices,
+    // so a log that ends after the first line names this step as the one that never returned.
+    Logger::info("Listing the GPUs (vkEnumeratePhysicalDevices)...");
+    const auto queryStart = std::chrono::steady_clock::now();
     m_adapters = this->queryAdapters();
+    const auto queryMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - queryStart).count();
+    Logger::info(str::format("Listed ", m_adapters.size(), " usable GPUs after ", queryMs, " ms."));
 
     for (const auto& provider : m_extProviders)
       provider->initDeviceExtensions(this);

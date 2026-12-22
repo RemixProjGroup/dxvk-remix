@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dxgi_swapchain.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -48,8 +49,7 @@ namespace dxvk {
         return S_OK;
       }
 
-      Logger::warn("DxgiSwapChainDispatcher::QueryInterface: Unknown interface query");
-      Logger::warn(str::format(riid));
+      logUnknownInterfaceQuery("DxgiSwapChainDispatcher::QueryInterface", riid);
       return m_dispatch->QueryInterface(riid, ppvObject);
     }
 

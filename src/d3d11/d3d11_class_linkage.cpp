@@ -1,5 +1,6 @@
 #include "d3d11_class_linkage.h"
 #include "d3d11_device.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -28,8 +29,7 @@ namespace dxvk {
       return S_OK;
     }
     
-    Logger::warn("D3D11ClassLinkage::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11ClassLinkage::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   
