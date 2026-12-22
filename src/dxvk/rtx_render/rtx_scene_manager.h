@@ -471,7 +471,6 @@ public:
   void onFrameEnd(Rc<DxvkContext> ctx, bool raytracedThisFrame);
 
   // GameCapturer
-  void triggerUsdCapture() const;
   bool isGameCapturerIdle() const;
 
   using SamplerIndex = uint32_t;
@@ -749,7 +748,6 @@ private:
   MaterialData determineMaterialData(const MaterialData* overrideMaterialData, const LegacyMaterialData& legacyMaterial);
   
   const uint32_t kInvalidMaterialCacheIndex = UINT32_MAX;
-  uint32_t m_beginUsdExportFrameNum = -1;
   bool m_previousFrameSceneAvailable = false;
 
   RtxGlobals m_globals;

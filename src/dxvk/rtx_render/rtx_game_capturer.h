@@ -85,6 +85,7 @@
 #include <vector>
 #include <unordered_map>
 #include <mutex>
+#include <optional>
 
 namespace dxvk 
 {
@@ -149,8 +150,16 @@ public:
   ~GameCapturer();
 
   void step(const Rc<DxvkContext> ctx, const HWND hwnd);
-  void triggerNewCapture() {
-    m_bTriggerCapture = true;
+  // Asks for a capture. It starts on the next ray traced frame that has something to capture.
+  void triggerNewCapture();
+  // Asks for the capture of DXVK_RTX_CAPTURE_ENABLE_ON_FRAME once that frame is reached.
+  void triggerScheduledCapture(const uint32_t frameId);
+  // Notes why a capture that was asked for cannot start this frame. Each reason is logged once per request.
+  void setWaitReason(const char* reason);
+  // Returns why the capture that was asked for has not started yet.
+  // Returns nullptr when none is waiting.
+  const char* getWaitReason() const {
+    return m_waitReason;
   }
   // The capture folder is checked once at startup.
   bool isCaptureDirWritable() const {
@@ -349,6 +358,9 @@ private:
 
   // State
   bool m_bTriggerCapture = false;
+  std::optional<uint32_t> m_scheduledCaptureFrameId;
+  const char* m_waitReason = nullptr;
+  std::vector<const char*> m_loggedWaitReasons;
   State m_state;
   bool m_captureDirWritable = false;
 

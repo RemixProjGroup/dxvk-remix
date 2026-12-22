@@ -55,6 +55,8 @@
 
 #include "../util/util_global_time.h"
 
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 
 #define BASE_DIR (util::RtxFileSys::path(util::RtxFileSys::Captures).string())
@@ -124,8 +126,10 @@ namespace dxvk {
     , m_exporter(exporter)
     , m_options{ getOptions() } {
 
-    if(!env::getEnvVar("DXVK_RTX_CAPTURE_ENABLE_ON_FRAME").empty()) {
-      Logger::info(str::format("[GameCapturer] DXVK_RTX_CAPTURE_ENABLE_ON_FRAME: ", env::getEnvVar("DXVK_RTX_CAPTURE_ENABLE_ON_FRAME")));
+    const std::string captureOnFrame = env::getEnvVar("DXVK_RTX_CAPTURE_ENABLE_ON_FRAME");
+    if (!captureOnFrame.empty()) {
+      Logger::info(str::format("[GameCapturer] DXVK_RTX_CAPTURE_ENABLE_ON_FRAME: ", captureOnFrame));
+      m_scheduledCaptureFrameId = static_cast<uint32_t>(std::stoul(captureOnFrame));
     }
     env::createDirectory(BASE_DIR);
     env::createDirectory(BASE_DIR + lss::commonDirName::texDir);
@@ -160,18 +164,44 @@ namespace dxvk {
     m_pCap->instanceFlags[rtInstance.getId()] |= (1 << uint8_t(flag));
   }
 
+  void GameCapturer::triggerNewCapture() {
+    m_bTriggerCapture = true;
+  }
+
+  void GameCapturer::triggerScheduledCapture(const uint32_t frameId) {
+    if (m_scheduledCaptureFrameId.has_value() && frameId >= *m_scheduledCaptureFrameId) {
+      m_scheduledCaptureFrameId.reset();
+      triggerNewCapture();
+    }
+  }
+
+  void GameCapturer::setWaitReason(const char* reason) {
+    if (!m_bTriggerCapture) {
+      return;
+    }
+    m_waitReason = reason;
+
+    const auto isSameReason = [reason](const char* logged) { return std::strcmp(logged, reason) == 0; };
+    if (std::none_of(m_loggedWaitReasons.begin(), m_loggedWaitReasons.end(), isSameReason)) {
+      m_loggedWaitReasons.push_back(reason);
+      Logger::warn(str::format("[GameCapturer] The capture is waiting to start: ", reason, "."));
+    }
+  }
+
   void GameCapturer::trigger(const Rc<DxvkContext> ctx) {
-    if (m_bTriggerCapture) {
-      m_bTriggerCapture = false;
-      if(isIdle()) {
-        if (RtxOptions::getEnableAnyReplacements()) {
-          Logger::warn("[GameCapturer] Cannot begin capture while replacement assets are enabled.");
-        } else if (m_state.has<State::Capturing>()) {
-          Logger::warn("[GameCapturer] Cannot begin new capture, one currently in progress.");
-        } else {
-          m_state.set<State::Initializing, true>();
-        }
-      }
+    if (!m_bTriggerCapture) {
+      return;
+    }
+    m_bTriggerCapture = false;
+    m_waitReason = nullptr;
+    m_loggedWaitReasons.clear();
+
+    if (!isIdle()) {
+      Logger::warn("[GameCapturer] Cannot begin new capture, one currently in progress.");
+    } else if (RtxOptions::getEnableAnyReplacements()) {
+      Logger::warn("[GameCapturer] Cannot begin capture while replacement assets are enabled.");
+    } else {
+      m_state.set<State::Initializing, true>();
     }
   }
 

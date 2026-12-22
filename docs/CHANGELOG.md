@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Capture says what it is waiting for
+A capture that was asked for while ray tracing was off, the game's camera was not found, shaders were compiling or the scene was empty just did nothing. The Remix menu and the log now name the reason, and the capture starts when it is gone. A capture scheduled with `DXVK_RTX_CAPTURE_ENABLE_ON_FRAME` also starts on the next frame that can be captured, where it was skipped when exactly that frame could not be.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 4af259dfa.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.
