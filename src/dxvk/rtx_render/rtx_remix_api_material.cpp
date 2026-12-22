@@ -80,7 +80,12 @@ namespace dxvk {
     constexpr uint32_t kAlbedoBodyRevision1 = 32;
     static_assert(sizeof(remixapi_MaterialInfoDielectricSpecularEXT) - offsetof(remixapi_MaterialInfoDielectricSpecularEXT, bodySize) == 24,
                   "The body of a flat struct is the same on x86 and x64");
-    static_assert(sizeof(remixapi_MaterialInfoSpecularOcclusionEXT) - offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == 24,
+    // The body of revision 1 of remixapi_MaterialInfoSpecularOcclusionEXT, without occlusionTexture.
+    constexpr uint32_t kSpecularOcclusionBodyRevision1 = 24;
+    static_assert(offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, occlusionTexture) -
+                  offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == kSpecularOcclusionBodyRevision1,
+                  "Revision 1 body size of remixapi_MaterialInfoSpecularOcclusionEXT must remain 24");
+    static_assert(sizeof(remixapi_MaterialInfoSpecularOcclusionEXT) - offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == 32,
                   "The body of a flat struct is the same on x86 and x64");
     static_assert(sizeof(remixapi_MaterialInfoOpenPbrEXT) - offsetof(remixapi_MaterialInfoOpenPbrEXT, bodySize) == 104,
                   "The body of a flat struct is the same on x86 and x64");
@@ -391,15 +396,22 @@ namespace dxvk {
            h = static_cast<const Header*>(h->pNext), ++walked) {
         if (h->sType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) {
           const auto* ext = reinterpret_cast<const remixapi_MaterialInfoSpecularOcclusionEXT*>(h);
-          constexpr uint32_t kBody = uint32_t(sizeof(remixapi_MaterialInfoSpecularOcclusionEXT) -
-                                              offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize));
-          return ext->bodySize >= kBody && ext->revision >= 1 ? ext : nullptr;
+          return ext->bodySize >= kSpecularOcclusionBodyRevision1 && ext->revision >= 1 ? ext : nullptr;
         }
         if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
           break;
         }
       }
       return nullptr;
+    }
+
+    uint64_t getSpecularOcclusionTextureHash(const remixapi_MaterialInfoSpecularOcclusionEXT* ext) {
+      constexpr uint32_t kBodyRev2 = uint32_t(sizeof(remixapi_MaterialInfoSpecularOcclusionEXT) -
+                                              offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize));
+      if (ext == nullptr || ext->revision < 2 || ext->bodySize < kBodyRev2) {
+        return 0;
+      }
+      return ext->occlusionTexture;
     }
 
     const remixapi_MaterialInfoOpenPbrEXT* findOpenPbr(const void* pNext) {

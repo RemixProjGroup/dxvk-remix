@@ -22,6 +22,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "../dxvk_format.h"
@@ -76,6 +77,7 @@ namespace dxvk {
     uint32_t tlasType;                             // Tlas::Type (Opaque, Unordered, SSS)
     uint32_t instanceBufferByteOffset;             // Absolute byte offset in m_vkInstanceBuffer (resolved before dispatch)
     bool fromHost;                                 // Host (Remix API) instancing rather than a USD PointInstancer
+    std::optional<PointInstancerWind> wind;        // rtx.windDeform.instanceShear: leans each placement
   };
 
   class RtxPointInstancerSystem : public CommonDeviceObject {
@@ -92,13 +94,15 @@ namespace dxvk {
       * \param instanceBuffer The TLAS instance buffer (m_vkInstanceBuffer).
       * \param batches        Batch descriptors from AccelManager.
       * \param cameraPosition World-space camera position for distance test.
+      * \param renderOriginSum x + y of the render origin (absolute = render position + origin), for the wind's phase.
       */
     void dispatchCulling(Rc<DxvkContext> ctx,
                          const Rc<DxvkBuffer>& instanceBuffer,
                          const Rc<DxvkBuffer>& surfaceBuffer,
                          const Rc<DxvkBuffer>& surfaceMaterialBuffer,
                          const std::vector<PointInstancerBatch>& batches,
-                         const Vector3& cameraPosition);
+                         const Vector3& cameraPosition,
+                         double renderOriginSum);
 
     /**
       * Displays ImGui settings for the point instancer culling system.
@@ -162,6 +166,7 @@ namespace dxvk {
     Rc<DxvkBuffer> m_transformsGpu; // All batches' input transforms, concatenated
     Rc<DxvkBuffer> m_batchesGpu;    // PointInstancerCullingBatch table
     Rc<DxvkBuffer> m_threadBatchGpu;// Global thread index -> batch index
+    Rc<DxvkBuffer> m_windGpu;       // PointInstancerWind per batch (rtx.windDeform.instanceShear)
 
     // -- Upload cache (rtx.pointInstancer.skipUnchangedUploads) ---------------
 
@@ -176,5 +181,6 @@ namespace dxvk {
     std::vector<uint32_t> m_transformFirstScratch;
     std::vector<Matrix4> m_transformScratch;
     std::vector<uint32_t> m_threadBatchScratch;
+    std::vector<PointInstancerWind> m_windScratch;
   };
 }
