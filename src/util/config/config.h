@@ -22,6 +22,8 @@
 #pragma once
 
 #include <string>
+#include <functional>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -350,6 +352,32 @@ namespace dxvk {
      */
     static void serializeCustomConfig(const Config& config, std::string filePath, std::string filterStr = std::string());
     // END
+
+    /**
+     * \brief Tells whether updateConfigText may change or remove the line of an option
+     */
+    using IsManagedKeyFn = std::function<bool(const std::string& key)>;
+
+    /**
+     * \brief Updates the values in the text of a configuration file
+     *
+     * Comments, blank lines, sections for other executables and options that are not managed stay as they are.
+     * The line of a managed option gets the new value, and is removed when \c values does not have the option.
+     * New options go to the end of the part that applies to this executable.
+     * \param [in] text Text of the file, or an empty string for a new file
+     * \param [in] values Values of the managed options
+     * \param [in] isManaged Tells which options are managed. Every option in \c values must be.
+     * \returns The new text of the file
+     */
+    static std::string updateConfigText(const std::string& text, const Config& values, const IsManagedKeyFn& isManaged);
+
+    /**
+     * \brief Updates the values in a configuration file, and creates the file if needed
+     *
+     * See \c updateConfigText for what stays in the file.
+     * \returns The options that the file has afterwards, or nullopt if the file could not be written
+     */
+    static std::optional<Config> updateConfigFile(const std::string& filePath, const Config& values, const IsManagedKeyFn& isManaged);
 
     // START
     /**

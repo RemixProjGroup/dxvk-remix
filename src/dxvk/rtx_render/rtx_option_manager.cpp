@@ -34,6 +34,7 @@ namespace dxvk {
   uint32_t RtxOptionManager::s_valueChangeGeneration = 0;
   std::vector<std::string> RtxOptionManager::s_changedOptionNames;
   uint32_t RtxOptionManager::s_changedOptionsUnnamed = 0;
+  std::vector<std::pair<RtxOptionImpl*, std::string>> RtxOptionManager::s_earlyUserValues;
 
   // Thread-local: each thread tracks its own active RtxOptionInvalidationScope independently.
   thread_local uint32_t RtxOptionInvalidationScope::s_requiredFlags = 0;
@@ -221,10 +222,14 @@ namespace dxvk {
       numResolves++;
 
       // If callbacks didn't generate any dirtied options, bail
+      // A host can set an option from another thread at any time, so the map is only used under the mutex.
+      lock.lock();
       if (dirtyOptions.empty()) {
-        break;
+        return;
       }
     }
+
+    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
 
 #if RTX_OPTION_DEBUG_LOGGING
     const bool unresolvedChanges = numResolves == maxResolves && !getDirtyOptionMap().empty();
@@ -237,7 +242,7 @@ namespace dxvk {
     }
 #endif
 
-    // Don't let dirty options persist across frames
+    // Don't let options that dirty each other persist across frames
     getDirtyOptionMap().clear();
   }
 
@@ -340,6 +345,33 @@ namespace dxvk {
       auto& impl = *pPair.second;
       impl.writeOption(options, layer, changedOptionsOnly);
     }
+  }
+
+  namespace {
+    void readUserValue(RtxOptionImpl& option, const std::string& value) {
+      Config config;
+      config.setOption(option.getFullName(), value);
+      // A NoSave option goes to the Derived layer, so the runtime's own menus, which write there too, can still change it.
+      option.readOption(config, option.getTargetLayer(RtxOptionLayer::getUserLayer()));
+    }
+  }
+
+  void RtxOptionManager::writeUserValue(RtxOptionImpl& option, const std::string& value) {
+    // The CS thread reads and clears the layer values and the dirty-option map under this mutex in applyPendingValues().
+    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    if (RtxOptionLayer::getUserLayer() == nullptr) {
+      s_earlyUserValues.emplace_back(&option, value);
+    } else {
+      readUserValue(option, value);
+    }
+  }
+
+  void RtxOptionManager::applyEarlyUserValues() {
+    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
+    for (const auto& [option, value] : s_earlyUserValues) {
+      readUserValue(*option, value);
+    }
+    s_earlyUserValues.clear();
   }
 
   void RtxOptionManager::loadAllEnvironmentVariables() {

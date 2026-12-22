@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-22: `SetConfigVariable` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a
+  value that the option cannot read, and changes nothing. Before, a malformed texture hash
+  list ended the process with an uncaught exception, and other bad values set the option to
+  0 or to an empty value while the call returned success. A number followed by other text
+  (`1.5f`) is still read. Values set before `Startup` are kept and applied when the runtime
+  loads its config files. Before, they were dropped while the call returned success. A value
+  set while the render thread was applying options could be dropped, which is fixed as well.
+  No interface or header change.
 - 2026-12-21: the 32-bit bridge client no longer lowers its version when a
   second module initialises the API with an older version. It forwards
   extension structs and answers `QueryStructSupport` / `QueryFormatSupport`

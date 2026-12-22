@@ -30,6 +30,18 @@ Entry format:
 
 ## 2026-12-22
 
+### Saving settings from the menu keeps what you wrote into the file by hand
+The menu's save rewrote `rtx.conf` or `user.conf` from the runtime's own options. Comments, DXVK settings (`d3d9.*`, `dxgi.*`), sections for other executables, settings from another Remix version, and hand-written options that the runtime never saves by itself (such as `rtx.isReflexEnabled`) were deleted. Saving now only changes the lines of settings that changed, and says in the log when the file cannot be written. A bad entry in a texture hash list no longer stops the game from starting: it is skipped with a line in the log.
+- Options: none.
+- Commits: the commit that adds this entry. The part for options that are never saved follows NVIDIA dxvk-remix e26315c91.
+- Docs: [RemixConfig.md](../documentation/RemixConfig.md)
+
+### Remix API: `SetConfigVariable` rejects bad values and keeps early ones
+A malformed value set through the API could end the process or set the option to 0, and values set before start-up were dropped without an error. Bad values are now refused, early values are applied once the config files have loaded, and a value set from another thread is no longer lost when the render thread applies options at that moment.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 728699bcba5.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ### One texture that fails to load no longer stops all texture loading
 The threads that load replacement textures, with and without RTX IO, ended at the first exception, such as a file that could not be opened or an image that found no memory. Every texture after it stayed blurry or missing until the game was restarted. Now only the texture that failed is affected. It keeps the detail it already has, and is asked for again when the failure may be temporary. The same holds for textures that are uploaded on the render thread, where running out of memory threw out of the frame.
 - Options: none.

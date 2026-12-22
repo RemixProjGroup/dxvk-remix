@@ -3153,23 +3153,26 @@ namespace {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
-    std::string strKey = std::string{ key };
-
-    dxvk::RtxOptionImpl* option = dxvk::RtxOptionImpl::getOptionByFullName(strKey);
+    dxvk::RtxOptionImpl* option = dxvk::RtxOptionImpl::getOptionByFullName(key);
     if (!option) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
 
-    dxvk::Config newSetting;
-    newSetting.setOptionMove(std::move(strKey), std::string{ value });
-    {
-      // readOption() writes the option's layer values and the global dirty-option map, which the CS thread
-      // reads and clears under this mutex in RtxOptionManager::applyPendingValues(). Lock order: s_mutex first.
-      std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
-      // A NoSave option goes to the Derived layer, so the runtime's own menus, which write there too, can still change it.
-      option->readOption(newSetting, option->getTargetLayer(dxvk::RtxOptionLayer::getUserLayer()));
+    // An empty value leaves the option as it is.
+    if (value[0] == '\0') {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!option->canReadConfigValue(value)) {
+      // A host may send the same value every frame.
+      static std::atomic<uint32_t> s_warningCount { 0 };
+      if (s_warningCount.fetch_add(1) < 16) {
+        dxvk::Logger::warn(dxvk::str::format("[RemixAPI] SetConfigVariable: ", key, " cannot be set to \"", std::string(value).substr(0, 160), "\"."));
+      }
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
+    // Takes the option update mutex. Lock order: s_mutex first.
+    dxvk::RtxOptionManager::writeUserValue(*option, value);
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 

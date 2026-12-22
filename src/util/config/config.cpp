@@ -28,6 +28,9 @@
 #include <filesystem>
 #include <algorithm>
 #include <limits>
+#include <optional>
+#include <unordered_set>
+#include <vector>
 
 #include "config.h"
 
@@ -1198,9 +1201,22 @@ namespace dxvk {
   };
 
 
-  static void parseUserConfigLine(Config& config, ConfigContext& ctx, const std::string& line) {
-    std::stringstream key;
-    std::stringstream value;
+  // A line of a configuration file.
+  struct ConfigLine {
+    enum class Kind {
+      Other,    // A comment, a blank line, or text that is not understood.
+      Section,  // The name of an executable. The lines below only apply to it.
+      Option,
+    };
+
+    Kind        kind = Kind::Other;
+    std::string key;    // Name of the section or of the option.
+    std::string value;
+  };
+
+
+  static ConfigLine parseConfigLine(const std::string& line) {
+    ConfigLine result;
 
     // Extract the key
     size_t n = skipWhitespace(line, 0);
@@ -1213,34 +1229,41 @@ namespace dxvk {
         e -= 1;
 
       while (n < e)
-        key << line[n++];
-      
-      ctx.active = key.str() == env::getExeName();
+        result.key += line[n++];
+
+      result.kind = ConfigLine::Kind::Section;
     } else {
       while (n < line.size() && isValidKeyChar(line[n]))
-        key << line[n++];
-      
+        result.key += line[n++];
+
       // Check whether the next char is a '='
       n = skipWhitespace(line, n);
       if (n >= line.size() || line[n] != '=')
-        return;
+        return result;
 
-      // Extract the value
-      bool insideString = false;
+      // Extract the value. White-space in it is kept, as vector entries may have some.
       n = skipWhitespace(line, n + 1);
 
       while (n < line.size()) {
-        // NV-DXVK start: allow white-space in vector entries within a line
-        // NV-DXVK end
-        if (line[n] == '"') {
-          insideString = !insideString;
-          n++;
-        } else
-          value << line[n++];
+        if (line[n] != '"')
+          result.value += line[n];
+        n++;
       }
-      
-      if (ctx.active)
-        config.setOption(key.str(), value.str());
+
+      result.kind = ConfigLine::Kind::Option;
+    }
+
+    return result;
+  }
+
+
+  static void parseUserConfigLine(Config& config, ConfigContext& ctx, const std::string& line) {
+    ConfigLine parsed = parseConfigLine(line);
+
+    if (parsed.kind == ConfigLine::Kind::Section) {
+      ctx.active = parsed.key == env::getExeName();
+    } else if (parsed.kind == ConfigLine::Kind::Option && ctx.active) {
+      config.setOptionMove(std::move(parsed.key), std::move(parsed.value));
     }
   }
 
@@ -1725,6 +1748,104 @@ namespace dxvk {
       if (filterStr.empty() || line.first.find(filterStr) != std::string::npos)
         stream << line.first << " = " << line.second << std::endl;
     }
+  }
+
+  std::string Config::updateConfigText(const std::string& text, const Config& values, const IsManagedKeyFn& isManaged) {
+    const char* lineEnd = text.empty() || text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+
+    std::vector<std::string> lines;
+    // Lines from here on are for another executable, so new options are inserted before them.
+    size_t activeEnd = 0;
+    std::unordered_set<std::string> writtenKeys;
+    bool isChanged = false;
+
+    ConfigContext ctx;
+    ctx.active = true;
+
+    std::stringstream stream(text);
+    std::string line;
+    while (std::getline(stream, line)) {
+      if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
+
+      const ConfigLine parsed = parseConfigLine(line);
+      if (parsed.kind == ConfigLine::Kind::Section) {
+        ctx.active = parsed.key == env::getExeName();
+      } else if (parsed.kind == ConfigLine::Kind::Option && ctx.active && isManaged(parsed.key)) {
+        const auto value = values.m_options.find(parsed.key);
+        // An option can be in the file twice. The first line gets the value.
+        if (value == values.m_options.end() || !writtenKeys.insert(parsed.key).second) {
+          isChanged = true;
+          continue;
+        }
+        if (value->second != parsed.value) {
+          line = parsed.key + " = " + value->second;
+          isChanged = true;
+        }
+      }
+
+      lines.push_back(std::move(line));
+      if (ctx.active) {
+        activeEnd = lines.size();
+      }
+    }
+
+    std::vector<std::string> newLines;
+    for (const auto& [key, value] : values.m_options) {
+      if (writtenKeys.count(key) == 0) {
+        newLines.push_back(key + " = " + value);
+      }
+    }
+    if (!isChanged && newLines.empty()) {
+      return text;
+    }
+    std::sort(newLines.begin(), newLines.end());
+    lines.insert(lines.begin() + activeEnd, newLines.begin(), newLines.end());
+
+    std::string result;
+    for (const std::string& newLine : lines) {
+      result += newLine;
+      result += lineEnd;
+    }
+    return result;
+  }
+
+  std::optional<Config> Config::updateConfigFile(const std::string& filePath, const Config& values, const IsManagedKeyFn& isManaged) {
+    const std::wstring path = str::tows(filePath.c_str());
+
+    std::string oldText;
+    bool isNewFile = true;
+    if (std::ifstream file { path.c_str(), std::ios::binary }) {
+      std::stringstream content;
+      content << file.rdbuf();
+      oldText = content.str();
+      isNewFile = false;
+    }
+
+    const std::string newText = updateConfigText(oldText, values, isManaged);
+    if (isNewFile || newText != oldText) {
+      std::ofstream file { path.c_str(), std::ios::binary | std::ios::trunc };
+      file << newText;
+      file.flush();
+      if (!file) {
+        Logger::err(str::format("Unable to write config file: ", filePath));
+        return std::nullopt;
+      }
+    }
+
+    Config config;
+    ConfigContext ctx;
+    ctx.active = true;
+    std::stringstream stream(newText);
+    std::string line;
+    while (std::getline(stream, line)) {
+      if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
+      parseUserConfigLine(config, ctx, line);
+    }
+    return config;
   }
 
   // NV-DXVK start: Extend logOptions function
