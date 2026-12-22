@@ -43,6 +43,16 @@ namespace dxvk {
                "With exposureRelativeEmissiveBlends: the exposed level, before tone mapping, that a blended emitter's "
                "brightest channel may reach. Range 0 to 16; around 1 is display white.");
 
+    RTX_OPTION("rtx.hostCalibration", bool, exposureRelativeViewModelEmissive, false,
+               "View model surfaces that glow (a first-person weapon's lights, a wrist computer's screen and lamps) glow "
+               "relative to the exposure: their emission is multiplied by viewModelEmissiveReferenceExposure / exposure, "
+               "so they look the same on screen in a dark room as in daylight, as a game draws them. Without it, auto "
+               "exposure lifting a dark scene lifts these too, and a lit screen turns into a flat, clipped colour. Applies "
+               "to every hit on a view model surface, so the light such a screen casts on the hands follows too.");
+    RTX_OPTION("rtx.hostCalibration", float, viewModelEmissiveReferenceExposure, 1.0f,
+               "With exposureRelativeViewModelEmissive: the exposure (linear, rtx.tonemap.exposureBias included) at which "
+               "view model surfaces glow at their authored level. Higher values make them brighter. Range 0.01 to 64.");
+
     RTX_OPTION("rtx", bool, emissiveFollowsAlphaBlend, false,
                "A surface with standard (or reverse) alpha blending emits in proportion to its opacity, as the game's "
                "blend (source x alpha) shows it. Off, its emission ignores the opacity, so a glowing particle card glows "

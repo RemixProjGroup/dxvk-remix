@@ -34,6 +34,7 @@
 #include "rtx_fork_material_census.h"
 #include "rtx_fork_core_material.h"
 #include "rtx_scene_manager.h"
+#include "rtx_fork_camera_origin.h"
 #include "rtx_game_lights.h"
 #include "rtx_retained_scene.h"
 #include "rtx_scene_transient.h"
@@ -3931,6 +3932,13 @@ namespace dxvk {
     m_graphManager.applySceneOverrides(ctx);
 
     m_terrainBaker->prepareSceneData(ctx);
+
+    {
+      const Vector3 origin = m_cameraManager.getWorldOrigin();
+      const Vector3d originD(origin.x, origin.y, origin.z);
+      const bool hasOrigin = WorldOrigin::enable() && m_cameraManager.hasWorldOrigin();
+      m_zoneManager.update(*m_pReplacer, hasOrigin ? &originD : nullptr, getCamera().getPosition(/*freecam=*/true));
+    }
 
     // Binds every instance's mesh to its cached SCCR shell buffer and builds the missing ones. This runs after garbage
     // collection and the anti-cull pass, so the instance table is final, and before the bindless buffer table is

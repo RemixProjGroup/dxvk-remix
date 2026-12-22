@@ -164,6 +164,13 @@ namespace dxvk {
     RemixGui::DragFloat("Effect glow display level", &HostCalibration::emissiveBlendDisplayLevelObject(), 0.01f, 0.0f, 16.0f, "%.2f");
     RemixGui::SetTooltipToLastRow("rtx.hostCalibration.emissiveBlendDisplayLevel: the exposed level of such an effect "
                                   "at emissive intensity 1.");
+    RemixGui::Checkbox("First-person glow relative to exposure", &HostCalibration::exposureRelativeViewModelEmissiveObject());
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.exposureRelativeViewModelEmissive: glowing parts of the view model "
+                                  "(weapon lights, a wrist screen) look the same on screen at any exposure, so auto "
+                                  "exposure in a dark place does not wash them out.");
+    RemixGui::DragFloat("First-person glow reference exposure", &HostCalibration::viewModelEmissiveReferenceExposureObject(), 0.01f, 0.01f, 64.0f, "%.2f");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.viewModelEmissiveReferenceExposure: the exposure at which they "
+                                  "glow at their authored level. Higher = brighter.");
   }
 
 }
