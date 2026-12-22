@@ -2584,7 +2584,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
 // Callers test the thin-walled transmission of the energy-conserving BSDF first.
 bool opaqueSurfaceMaterialInteractionMatchesLambertTransmission(OpaqueSurfaceMaterialInteraction material)
 {
-  return cb.opaqueMaterialArgs.matchThinOpaqueLighting != 0 &&
+  return cb.opaqueMaterialArgs.matchThinOpaqueLighting &&
     isThinOpaqueSubsurfaceMaterial(material) &&
     float(material.subsurfaceMaterialInteraction.measurementDistance) <= thinOpaqueLambertMaxMeasurementDistance;
 }
