@@ -225,6 +225,22 @@ bool initPixelCoordinateOnLaunch(inout uvec2 gbufferPixelCoordinate, out bool is
     return true;
   }
 
+#if SHARC_QUERY && !defined(RAY_PIPELINE) && !INDIRECT_SHARC_CACHE_PASS
+  // The split query's cache pass already picked the pixels.
+  if (indirectSplitArgs.launchOverList != 0u)
+  {
+    const uint entryIndex = indirectSplitEntryIndex(gbufferPixelCoordinate.x, gbufferPixelCoordinate.y);
+    if (entryIndex >= IndirectSplitList[INDIRECT_SPLIT_LIST_COUNT])
+    {
+      return false;
+    }
+
+    const uint entry = IndirectSplitList[INDIRECT_SPLIT_LIST_HEADER_SIZE + entryIndex];
+    gbufferPixelCoordinate = uvec2(indirectSplitPixelX(entry), indirectSplitPixelY(entry));
+    return true;
+  }
+#endif
+
   // Bounds-check before any per-pixel texture reads
   if (any(gbufferPixelCoordinate >= cb.camera.resolution))
   {

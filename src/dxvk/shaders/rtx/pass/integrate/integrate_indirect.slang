@@ -938,6 +938,17 @@
 //!>       INDIRECT_SLIM_NO_POM
 //!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
 
+/* The cache pass of the split SHaRC query (rtx.integrateIndirect.splitSharcQuery). It leaves every surface that the query
+   variants handle differently to them, so one kernel serves them all. */
+
+//!variant integrate_indirect_sharc_query_cache_pass_rayquery.comp
+//!>       ENABLE_SHARC=1
+//!>       SHARC_QUERY=1
+//!>       INDIRECT_SHARC_CACHE_PASS=1
+//!>       NEE_CACHE_ENABLE=0
+//!>       UNORDERED_RESOLVE_WBOIT
+//!>       INDIRECT_SLIM_NO_POM
+
 //!variant integrate_indirect_rayquery_wboit_lean.comp
 //!>       NEE_CACHE_ENABLE=0
 //!>       UNORDERED_RESOLVE_WBOIT
