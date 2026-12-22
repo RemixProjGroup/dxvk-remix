@@ -599,6 +599,13 @@ namespace remix_record {
     io.pod(s.useAlpha);
   }
 
+  template<class IO> void ioExt(IO& io, remixapi_LightInfoIndirectEXT& s) {
+    io.pod(s.bodySize);
+    io.pod(s.revision);
+    io.pod(s.indirectRadianceScale);
+    io.pod(s.reserved);
+  }
+
   template<class IO> void ioPresentInfo(IO& io, remixapi_PresentInfo& s) {
     io.chain(s.pNext);
     uint64_t hwnd = handleBits(s.hwndOverride);
@@ -643,7 +650,8 @@ namespace remix_record {
   X(REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT,       remixapi_MeshInfoRefreshGeometryEXT)     \
   X(REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT,     remixapi_MeshInfoSecondaryTexcoordEXT)   \
   X(REMIXAPI_STRUCT_TYPE_TEXTURE_INFO_HOST_IMPORT_EXT,         remixapi_TextureInfoHostImportEXT)       \
-  X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT,                  remixapi_LightInfoGoboEXT)
+  X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT,                  remixapi_LightInfoGoboEXT)                \
+  X(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT,              remixapi_LightInfoIndirectEXT)
 
   // 0 for an sType the format does not know.
   inline size_t extensionSize(remixapi_StructType sType) {

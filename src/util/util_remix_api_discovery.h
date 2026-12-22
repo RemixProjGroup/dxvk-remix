@@ -149,9 +149,11 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_CLEAR_COAT_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_DETAIL_LAYER_WEIGHTS_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
-    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT:
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT:
       return 1;
+    // Revision 2 takes occlusionTexture (per-pixel specular occlusion map).
+    case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT:
+      return 2;
     // Revision 2 takes REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY.
     case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT:
       return 2;
@@ -188,6 +190,9 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     // Per frame, so only on DrawInstance (REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY).
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT:
       return function == REMIXAPI_FUNCTION_DRAW_INSTANCE ? 1 : 0;
+    // Per frame, so only on DrawInstance. Revision 2 reads the grass fields (REMIXAPI_WIND_MODEL_FO4_GRASS).
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT:
+      return function == REMIXAPI_FUNCTION_DRAW_INSTANCE ? 2 : 0;
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_OBJECT_PICKING_EXT:
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_TRANSFORMS_EXT:
@@ -215,6 +220,7 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DOME_EXT:
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_USD_EXT:
     case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT:
+    case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT:
     case REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT:
       return 1;
     default:
@@ -248,6 +254,8 @@ constexpr uint32_t runtimeStructRevision(uint32_t function, remixapi_StructType 
     case REMIXAPI_STRUCT_TYPE_INSTANCE_STREAM_EXT:
       return 1;
     case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO:
+    // Per frame, so only on DrawInstance.
+    case REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT:
       return 0;
     default:
       return runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType);

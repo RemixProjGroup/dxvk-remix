@@ -47,6 +47,7 @@ namespace dxvk {
         RW_STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_MATERIAL_BUFFER)
         STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_BATCHES)
         STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_THREAD_BATCH)
+        STRUCTURED_BUFFER(POINT_INSTANCER_CULLING_BINDING_WIND)
       END_PARAMETER()
     };
 
@@ -84,7 +85,8 @@ namespace dxvk {
       const Rc<DxvkBuffer>& surfaceBuffer,
       const Rc<DxvkBuffer>& surfaceMaterialBuffer,
       const std::vector<PointInstancerBatch>& batches,
-      const Vector3& cameraPosition) {
+      const Vector3& cameraPosition,
+      double renderOriginSum) {
     ScopedGpuProfileZone(ctx, "PointInstancerCulling");
 
     if (batches.empty()) {
@@ -115,6 +117,7 @@ namespace dxvk {
     m_transformFirstScratch.resize(batchCount);
 
     const bool cullHost = cullHostInstancers();
+    bool anyWind = false;
     uint32_t threadCount = 0;
     uint32_t transformCount = 0;
     for (size_t i = 0; i < batchCount; ++i) {
@@ -148,6 +151,8 @@ namespace dxvk {
       gpu.firstTransform       = m_transformFirstScratch[i];
       gpu.writeSurfaceData     = isTwin ? 0u : 1u;
       gpu.cullable             = (!batch.fromHost || cullHost) ? 1u : 0u;
+      gpu.windFlags            = batch.wind.has_value();
+      anyWind |= batch.wind.has_value();
       m_batchScratch.push_back(gpu);
 
       threadCount += batch.instanceCount;
@@ -219,6 +224,24 @@ namespace dxvk {
       m_uploadedThreadCount = threadCount;
     }
 
+    // rtx.windDeform.instanceShear: the wind changes every frame, so its table is separate from the batch table, and it
+    // is made and uploaded only while a batch has wind. Without wind the shader never reads the binding, which then
+    // takes the batch table (larger than one wind entry), so a scene without wind has no wind buffer at all.
+    const size_t windSize = batchCount * sizeof(PointInstancerWind);
+    if (anyWind) {
+      ensureBuffer(m_windGpu, windSize, "RTX PointInstancer - Wind");
+      m_windScratch.assign(batchCount, PointInstancerWind {});
+      for (size_t i = 0; i < batchCount; ++i) {
+        if (batches[i].wind.has_value()) {
+          // The phase reads absolute positions: render position + origin, summed in double here.
+          m_windScratch[i] = *batches[i].wind;
+          m_windScratch[i].phaseBias = float(double(m_windScratch[i].phaseBias) + renderOriginSum * double(m_windScratch[i].phaseScale));
+        }
+      }
+      ctx->writeToBuffer(m_windGpu, 0, windSize, m_windScratch.data());
+    }
+    static_assert(sizeof(PointInstancerCullingBatch) >= sizeof(PointInstancerWind));
+
     // --- Dispatch ---
     // When culling is disabled, use FLT_MAX so every instance passes the distance test.
     const bool cullingEnabled = enable();
@@ -231,6 +254,8 @@ namespace dxvk {
                             DxvkBufferSlice(m_transformsGpu, 0, std::max<size_t>(transformsSize, sizeof(Matrix4))));
     ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_BATCHES, DxvkBufferSlice(m_batchesGpu, 0, batchesSize));
     ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_THREAD_BATCH, DxvkBufferSlice(m_threadBatchGpu, 0, threadBatchSize));
+    ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_WIND,
+                            anyWind ? DxvkBufferSlice(m_windGpu, 0, windSize) : DxvkBufferSlice(m_batchesGpu, 0, batchesSize));
     ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_INSTANCE_BUFFER, DxvkBufferSlice(instanceBuffer));
     ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_SURFACE_BUFFER, DxvkBufferSlice(surfaceBuffer));
     ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_MATERIAL_BUFFER, DxvkBufferSlice(surfaceMaterialBuffer));

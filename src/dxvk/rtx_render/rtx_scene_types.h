@@ -50,6 +50,9 @@ struct SkinningData {
   uint32_t numBonesPerVertex = 0;
   XXH64_hash_t boneHash = 0;
   uint32_t minBoneIndex = 0; // This is the smallest index of all bones actually used by vertex data
+  // rtx.windDeform: the instance's wind this frame. Part of the pose: boneHash covers it, so a new wind phase updates
+  // the geometry (kUpdateBVH) as a new bone pose does.
+  std::optional<WindDeformState> wind;
 
   void computeHash() {
     if (numBones > 0) {
@@ -59,6 +62,9 @@ struct SkinningData {
       boneHash = XXH3_64bits(firstBone, (numBones - minBoneIndex) * sizeof(Matrix4));
     } else {
       boneHash = 0;
+    }
+    if (wind.has_value()) {
+      boneHash = XXH3_64bits_withSeed(&*wind, sizeof(WindDeformState), boneHash ^ 0x57494E44ull);
     }
   }
 };
@@ -227,6 +233,8 @@ struct DrawCallTransforms {
   // instancesToObject came from the host through the Remix API (GPU-instanced draw), not from a
   // USD PointInstancer replacement. See rtx.pointInstancer.cullHostInstancers.
   bool instancesFromHost = false;
+  // rtx.windDeform.instanceShear: the wind that leans each host placement (instancesFromHost only).
+  std::optional<PointInstancerWind> instanceWind;
 
   void sanitize() {
     if (objectToWorld[3][3] == 0.f) objectToWorld[3][3] = 1.f;

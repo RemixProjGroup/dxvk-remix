@@ -94,6 +94,11 @@ struct ToneMappingHaloMeterArgs {
   float compensationNightStops;
   float compensationNightEv;
   float compensationDayEv;
+
+  float saturatedLightWeight; // Metered level = lerp(channel average, strongest channel, this weight); 0 = the average.
+  float pad0;
+  float pad1;
+  float pad2;
 };
 
 // Inputs for the apply-tonemapping pass (exposure, the tone curve in tonemap_operator.slangh,
