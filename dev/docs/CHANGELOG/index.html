@@ -4375,6 +4375,61 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-gpu-stage-timing-could-write-past-an-array" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: GPU stage timing could write past an array
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-up-log-times-the-gpu-listing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start-up log times the GPU listing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#historyreset-log-line-names-why-temporal-history-restarted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [HistoryReset] log line names why temporal history restarted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-present-wait-pacing-no-longer-locks-the-frame-rate-under-wine-and-proton" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: present-wait pacing no longer locks the frame rate under Wine and Proton
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-the-log-no-longer-fills-with-unknown-interface-query" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: the log no longer fills with "Unknown interface query"
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-an-old-remix-api-plugin-no-longer-turns-off-a-newer-ones-structs-behind-the-bridge" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11508,6 +11563,61 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-gpu-stage-timing-could-write-past-an-array" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: GPU stage timing could write past an array
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#start-up-log-times-the-gpu-listing" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start-up log times the GPU listing
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#historyreset-log-line-names-why-temporal-history-restarted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [HistoryReset] log line names why temporal history restarted
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-present-wait-pacing-no-longer-locks-the-frame-rate-under-wine-and-proton" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: present-wait pacing no longer locks the frame rate under Wine and Proton
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fix-the-log-no-longer-fills-with-unknown-interface-query" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: the log no longer fills with "Unknown interface query"
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-an-old-remix-api-plugin-no-longer-turns-off-a-newer-ones-structs-behind-the-bridge" class="md-nav__link">
@@ -18647,6 +18757,27 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="fix-gpu-stage-timing-could-write-past-an-array">Fix: GPU stage timing could write past an array<a class="headerlink" href="#fix-gpu-stage-timing-could-write-past-an-array" title="Permanent link">&para;</a></h3>
+<p>A frame records up to 80 GPU stage timestamps, but they were read back into an array of 64. With GPU stage timing on, a frame with more than 64 wrote past its end. Both sides now use one constant.
+- Options: none.
+- Commits: the commit that adds this entry.</p>
+<h3 id="start-up-log-times-the-gpu-listing">Start-up log times the GPU listing<a class="headerlink" href="#start-up-log-times-the-gpu-listing" title="Permanent link">&para;</a></h3>
+<p>The start-up log now writes "Listing the GPUs (vkEnumeratePhysicalDevices)..." before the runtime lists the GPUs and "Listed N usable GPUs after X ms." after it. Implicit layers and dual-GPU drivers do much of their work in that call, so a log of a game that hangs at start-up and ends after the first line names it as the step that never returned. Log only.
+- Options: none.
+- Commits: port of the GPU listing part of 539db8fb2fc (Fallout 4 line); its layer-name fix is already on dev.</p>
+<h3 id="historyreset-log-line-names-why-temporal-history-restarted"><code>[HistoryReset]</code> log line names why temporal history restarted<a class="headerlink" href="#historyreset-log-line-names-why-temporal-history-restarted" title="Permanent link">&para;</a></h3>
+<p>After a restart of the temporal history the image darkens and blurs for about a second, and the log did not say why. The runtime now writes one <code>[HistoryReset]</code> line per restart (a run of reset frames counts once) with the reasons: start, resolution or mode change, a camera jump and its distance, an invalidated view history, an indirect mode change, a sparse rendering rate change or a neural radiance cache reset. A pre-exposure step, DLSS-RR being created again and a light cache (SHaRC) clear each log their own <code>[HistoryReset]</code> line with their values. Log only; rendering is unchanged.
+- Options: none.
+- Commits: port of a7c6be4a137 (Fallout 4 line).</p>
+<h3 id="fix-present-wait-pacing-no-longer-locks-the-frame-rate-under-wine-and-proton">Fix: present-wait pacing no longer locks the frame rate under Wine and Proton<a class="headerlink" href="#fix-present-wait-pacing-no-longer-locks-the-frame-rate-under-wine-and-proton" title="Permanent link">&para;</a></h3>
+<p><code>rtx.present.presentWaitPacing = 1</code> waits for the previous present before a frame's ray tracing work. Under Wine a compositor can complete a present only when a screen refresh shows it, so every frame took a whole number of refreshes (on a 165 Hz screen: 82, 55 or 33 fps). 1 now does nothing under Wine and Proton, and says so once in the log; Windows is unchanged. The default stays 0 (off).
+- Options: <code>rtx.present.presentWaitPacing</code> gained the value 2, which also waits under Wine. A game that sets 1 no longer waits under Wine.
+- Commits: port of 25603b349c1 (Fallout 4 line).
+- Docs: <a href="../RemixApi-Performance/">RemixApi-Performance.md</a></p>
+<h3 id="fix-the-log-no-longer-fills-with-unknown-interface-query">Fix: the log no longer fills with "Unknown interface query"<a class="headerlink" href="#fix-the-log-no-longer-fills-with-unknown-interface-query" title="Permanent link">&para;</a></h3>
+<p>The D3D11 and DXGI front ends wrote two warning lines for every QueryInterface call with an interface they do not know. A game that queries the same unknown IID all the time fills the log: Fallout 4 queries two such IIDs on the DXGI device and on 1D textures, about 145,000 lines that reached the 20 MB log cap in 6.5 minutes, after which every later line was dropped. Each interface and IID pair is now logged once (<code>logUnknownInterfaceQuery</code>, <code>src/util/com/com_query_log.h</code>); the calls return what they returned before. The D3D9 front end is unchanged.
+- Options: none.
+- Commits: port of 4da499f85aa (Fallout 4 line).</p>
 <h3 id="fix-an-old-remix-api-plugin-no-longer-turns-off-a-newer-ones-structs-behind-the-bridge">Fix: an old Remix API plugin no longer turns off a newer one's structs behind the bridge<a class="headerlink" href="#fix-an-old-remix-api-plugin-no-longer-turns-off-a-newer-ones-structs-behind-the-bridge" title="Permanent link">&para;</a></h3>
 <p>The 32-bit bridge client kept one client version, the one from the last <code>remixapi_InitializeLibrary</code> call. When a game loaded a plugin built against an old Remix API header after a newer one (seen with New Vegas RTX: third-party plugins built for New Vegas RTX 1.3 next to the 1.4 wrapper), the bridge dropped the newer plugin's material extensions and answered 0 to its <code>QueryStructSupport</code> questions, so every API surface lost its normal maps. The client now forwards structs and answers for the newest version any caller passed, reads the one struct whose layout changed (0.1000.0 <code>remixapi_MaterialInfoOpaqueEXT</code>) as the oldest caller's, and logs every init with the calling module and its version.
 - Options: none.

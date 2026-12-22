@@ -14183,7 +14183,7 @@
 <td style="text-align: center;">0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Present pacing for D3D11 host swapchains (needs VK_KHR_present_id and VK_KHR_present_wait). 0 = off. 1 = before submitting a frame's ray tracing work, waits until the present rtx.present.presentWaitLag frames back has completed, so heavy ray tracing work cannot delay the previous frame's present on another queue. Costs GPU overlap, because the GPU idles during the wait.<br>Each wait is limited by rtx.present.presentWaitTimeoutMs, and 16 timeouts in a row turn it off until the swapchain is recreated or the option is toggled. Does nothing, and logs so, when the driver lacks the extensions.</td>
+<td style="text-align: left;">Present pacing for D3D11 host swapchains (needs VK_KHR_present_id and VK_KHR_present_wait). 0 = off. 1 = before submitting a frame's ray tracing work, waits until the present rtx.present.presentWaitLag frames back has completed, so heavy ray tracing work cannot delay the previous frame's present on another queue. Costs GPU overlap, because the GPU idles during the wait.<br>Each wait is limited by rtx.present.presentWaitTimeoutMs, and 16 timeouts in a row turn it off until the swapchain is recreated or the option is toggled. Does nothing, and logs so, when the driver lacks the extensions.<br>1 does nothing under Wine and Proton: a present there completes when a screen refresh shows it, so the wait would lock the frame rate to whole fractions of the refresh rate. 2 = also wait there.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.present.presentWaitPreGateFlush</td>
