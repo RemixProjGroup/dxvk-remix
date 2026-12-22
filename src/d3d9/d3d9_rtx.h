@@ -1053,9 +1053,18 @@ namespace dxvk {
       uint32_t general = 0;
       uint32_t multiply = 0;
       uint32_t raster = 0;
+      // Frames whose main camera came from the objects' draws, and those in which nothing gave one.
+      uint32_t objectVotes = 0;
+      uint32_t noVotes = 0;
       uint32_t frames = 0;
     } m_relativeClipCounts;
     void logRelativeClips();
+    // rtx.worldSpaceCapture.relativeClipMatrices: keeps the main camera with the scene when the usual votes are missing.
+    ShaderCameraHandover m_cameraHandover;
+    uint32_t m_cameraHandoverLogs = 0;
+    void recordCameraHandover(const WorldSpaceFrameCamera& camera, bool mainProjection);
+    // Adds the handover's cameras to the frame's votes. Returns true when they are votes of the objects' draws.
+    bool voteCameraHandover();
     // Per vertex shader and traced camera slot: how often the slot's value was the camera and how often it was not. A
     // slot that has been the camera in a shader many times and almost never anything else is trusted there, and is
     // replaced without the per-draw value test, which fast camera motion can fail.

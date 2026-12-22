@@ -227,19 +227,6 @@ namespace dxvk {
       return snapped;
     }
 
-    // True when the two views are within one world unit of each other and face the same way.
-    bool isNearCameraWithin(const Matrix4& worldToView, const Matrix4& referenceWorldToView, float maxDistance, float minFacing) {
-      const Matrix4 viewToWorld = inverseAffine(worldToView);
-      const Matrix4 referenceViewToWorld = inverseAffine(referenceWorldToView);
-      const float distance = length(viewToWorld[3].xyz() - referenceViewToWorld[3].xyz());
-      const float facing = dot(normalize(viewToWorld[2].xyz()), normalize(referenceViewToWorld[2].xyz()));
-      return distance < maxDistance && facing > minFacing;
-    }
-
-    bool isNearCamera(const Matrix4& worldToView, const Matrix4& referenceWorldToView) {
-      return isNearCameraWithin(worldToView, referenceWorldToView, 1.f, 0.99f);
-    }
-
     // Reads a matrix constant as D3D9 stores fixed-function transforms: one register per row.
     // Rows the constant does not hold are taken from identity.
     Matrix4 loadConstantMatrix(const D3D9ShaderConstantsVSSoftware& constants, const DxsoCtab::Constant& constant) {
@@ -1097,6 +1084,9 @@ namespace dxvk {
       if (validCamera && !pRegisterCombined->traced) {
         recordFrameCamera(candidate);
       }
+      if (splits && m_worldSpaceHasMainCamera && !pRegisterCombined->traced) {
+        recordCameraHandover(candidate, validCamera);
+      }
       // Without a main camera yet, the votes of the frame choose one when it ends.
       if (splits && (validCamera || !m_worldSpaceHasMainCamera)) {
         const Matrix4 parts[2] = { candidate.worldToView, candidate.viewToProjection };
@@ -1226,13 +1216,13 @@ namespace dxvk {
         const bool isCamera = trusted || (m_hasAutoCameraReference && isNearMatrix(value, m_autoCameraReference)) ||
                               isNearMatrix(value, pMainCamera->viewToProjection * pMainCamera->worldToView) ||
                               isNearMatrix(value, pMainCamera->worldToView) || isNearMatrix(value, pMainCamera->viewToProjection) ||
-                              (splits && isNearCamera(splitView, pMainCamera->worldToView)) ||
+                              (splits && shaderCamerasNear(splitView, pMainCamera->worldToView, 1.f, 0.99f)) ||
                               (carriesView && isMainCameraInMotion(splitView)) ||
                               (!splits && isRigidTransform(value) && isMainCameraInMotion(value));
         // A rejection counts only while the camera stands still, when a value that is not the camera holds something else,
         // such as an object's transform. In motion it can be the camera having moved further than the test allows.
         const bool cameraStill = !m_worldSpaceHasPreviousMainCamera ||
-          isNearCameraWithin(m_worldSpaceMainCamera.worldToView, m_worldSpacePreviousMainCamera.worldToView, 0.01f, 0.9999f);
+          shaderCamerasNear(m_worldSpaceMainCamera.worldToView, m_worldSpacePreviousMainCamera.worldToView, 0.01f, 0.9999f);
         if (!trusted && isCamera) {
           ++history.accepted;
         } else if (!trusted && cameraStill) {
@@ -1350,14 +1340,19 @@ namespace dxvk {
         const Matrix4 objectToWorld = loadConstantMatrix(constants, *pSource);
         Matrix4 view;
         Matrix4 projection;
-        const bool mainProjection = isAffineTransform(objectToWorld) && std::abs(determinant(objectToWorld)) > 1e-12 &&
-          splitShaderCamera(loadConstantMatrix(constants, *pTarget) * inverseAffine(objectToWorld), view, projection) &&
-          similarShaderProjection(projection, pMainCamera->viewToProjection);
+        const bool splits = isAffineTransform(objectToWorld) && std::abs(determinant(objectToWorld)) > 1e-12 &&
+          splitShaderCamera(loadConstantMatrix(constants, *pTarget) * inverseAffine(objectToWorld), view, projection);
+        const bool mainProjection = splits && similarShaderProjection(projection, pMainCamera->viewToProjection);
+        const WorldSpaceFrameCamera camera { view, projection };
         if (mainProjection) {
-          recordFrameCamera(WorldSpaceFrameCamera { view, projection });
+          recordFrameCamera(camera);
         }
-        if (mainProjection && isMainCameraInMotion(view)) {
-          substituteCamera = WorldSpaceFrameCamera { view, projection };
+        if (splits) {
+          recordCameraHandover(camera, mainProjection);
+        }
+        // Only a second view in the scene makes a camera that moved further than its last step doubtful.
+        if (mainProjection && (isMainCameraInMotion(view) || m_cameraHandover.onlyView(camera))) {
+          substituteCamera = camera;
           m_worldSpaceDraw.placement = isIdentityTransform(objectToWorld) ? Matrix4() : snapTransform(objectToWorld);
           for (uint32_t row = 0; row < pTarget->registerCount; ++row) {
             m_worldSpaceDraw.patches.emplace_back(pTarget->registerIndex + row, constantRegister(*pTarget, objectToWorld, row));
@@ -1845,8 +1840,62 @@ namespace dxvk {
     const RelativeClipCounts& counts = m_relativeClipCounts;
     Logger::info(str::format("[WorldSpaceCapture] camera-relative draws, last 300 frames: placed with their own camera ", counts.ownCamera,
                              ", with the frame camera ", counts.exact, ", by an object transform ", counts.general,
-                             ", multiplying blends left out ", counts.multiply, ", no camera fits (raster) ", counts.raster));
+                             ", multiplying blends left out ", counts.multiply, ", no camera fits (raster) ", counts.raster,
+                             " | frames whose main camera came from the objects ", counts.objectVotes, ", from nothing ", counts.noVotes));
     m_relativeClipCounts = RelativeClipCounts();
+  }
+
+  void D3D9Rtx::recordCameraHandover(const WorldSpaceFrameCamera& camera, bool mainProjection) {
+    const auto& rs = d3d9State().renderStates;
+    if (!WorldSpaceCapture::relativeClipMatrices() || !WorldSpaceCapture::autoDetect() || !rs[D3DRS_ZENABLE] ||
+        !rs[D3DRS_ZWRITEENABLE] || rs[D3DRS_ALPHABLENDENABLE] || rs[D3DRS_COLORWRITEENABLE] == 0) {
+      return;
+    }
+    m_cameraHandover.record(camera, d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash(), mainProjection);
+    const ShaderCameraPose* pMoved = m_cameraHandover.movedPlanes(m_worldSpaceMainCamera);
+    if (pMoved == nullptr || !isMainCameraInMotion(pMoved->worldToView)) {
+      return;
+    }
+    // The rest of this frame goes by the moved planes.
+    m_worldSpaceMainCamera.viewToProjection = pMoved->viewToProjection;
+    m_worldSpaceFrameCamera.resolved = m_worldSpaceFrameCamera.current;
+    m_sceneProjection.reset();
+    m_cameraHandover.takeMovedPlanes();
+  }
+
+  bool D3D9Rtx::voteCameraHandover() {
+    if (!WorldSpaceCapture::relativeClipMatrices() || !m_worldSpaceHasMainCamera) {
+      m_cameraHandover.reset();
+      return false;
+    }
+    const auto vote = [this](const ShaderDrawnCamera& drawn) {
+      const Matrix4 parts[2] = { drawn.camera.worldToView, drawn.camera.viewToProjection };
+      WorldSpaceFrameCamera& camera = m_worldSpaceFrameCameras[XXH3_64bits(parts, sizeof(parts))];
+      camera.worldToView = drawn.camera.worldToView;
+      camera.viewToProjection = drawn.camera.viewToProjection;
+      camera.draws = drawn.draws;
+    };
+    bool objectVotes = false;
+    if (const ShaderDrawnCamera* pNext = m_cameraHandover.finishFrame()) {
+      // The scene projection was validated for the projection the game left.
+      m_sceneProjection.reset();
+      m_worldSpaceFrameCameras.clear();
+      vote(*pNext);
+      constexpr uint32_t kMaxLogs = 20;
+      if (m_cameraHandoverLogs < kMaxLogs) {
+        ++m_cameraHandoverLogs;
+        Logger::info(str::format("[WorldSpaceCapture] frame ", m_d3d9FrameIndex, ": the main camera follows another projection that ",
+                                 pNext->draws, " draws agree on"));
+      }
+    } else if (m_worldSpaceFrameCameras.empty()) {
+      for (const ShaderDrawnCamera& drawn : m_cameraHandover.mainVotes()) {
+        vote(drawn);
+        objectVotes = true;
+      }
+      ++(objectVotes ? m_relativeClipCounts.objectVotes : m_relativeClipCounts.noVotes);
+    }
+    m_cameraHandover.reset();
+    return objectVotes;
   }
 
   void D3D9Rtx::logSceneMotion() {
@@ -1870,31 +1919,9 @@ namespace dxvk {
   }
 
   bool D3D9Rtx::isMainCameraInMotion(const Matrix4& worldToView) const {
-    if (!m_worldSpaceHasMainCamera) {
-      return false;
-    }
-    const Matrix4& main = m_worldSpaceMainCamera.worldToView;
-    if (isNearCamera(worldToView, main)) {
-      return true;
-    }
-    if (!m_worldSpaceHasPreviousMainCamera) {
-      return false;
-    }
-    const Matrix4& previous = m_worldSpacePreviousMainCamera.worldToView;
-    const Matrix4 mainToWorld = inverseAffine(main);
-    const Matrix4 previousToWorld = inverseAffine(previous);
-    const float speed = length(mainToWorld[3].xyz() - previousToWorld[3].xyz());
-    const float turn = std::acos(std::clamp(dot(normalize(mainToWorld[2].xyz()), normalize(previousToWorld[2].xyz())), -1.f, 1.f));
-    // A cut jumps further than a camera moves in a frame, and its first frame is not followed.
-    if (speed > 50.f || turn > 0.8f) {
-      return false;
-    }
-    // The camera keeps its last frame's motion: the same step from the main camera again.
-    const Matrix4 predicted = main * inverseAffine(previous) * main;
-    const float maxDistance = 1.f + 2.f * speed;
-    const float minFacing = std::cos(std::min(0.6f, 0.15f + 2.f * turn));
-    return isNearCameraWithin(worldToView, predicted, maxDistance, minFacing) ||
-           isNearCameraWithin(worldToView, main, maxDistance, minFacing);
+    return m_worldSpaceHasMainCamera &&
+      shaderCameraInMotion(worldToView, m_worldSpaceMainCamera.worldToView,
+                           m_worldSpaceHasPreviousMainCamera ? &m_worldSpacePreviousMainCamera.worldToView : nullptr);
   }
 
   bool D3D9Rtx::mainCameraMoved() const {
@@ -1970,6 +1997,7 @@ namespace dxvk {
     }
 #endif
 
+    const bool objectVotes = voteCameraHandover();
     ShaderProjectionResolver::Result projectionResult;
     if (WorldSpaceCapture::autoDetect()) {
       for (const auto& [key, camera] : m_worldSpaceFrameCameras) {
@@ -2089,7 +2117,10 @@ namespace dxvk {
         }
       }
     }
-    m_worldSpaceMainCameraSources.clear();
+    // The objects' draws name no sources, so the last ones stay known.
+    if (!objectVotes) {
+      m_worldSpaceMainCameraSources.clear();
+    }
     for (const auto& [source, camera] : m_worldSpaceCameraSources) {
       if (camera == mainKey) {
         m_worldSpaceMainCameraSources.insert(source);
@@ -3246,6 +3277,7 @@ namespace dxvk {
     // The path tracer casts the shadow such a blend draws.
     if (m_worldSpaceDraw.active && m_worldSpaceDraw.relativeMultiply) {
       ++m_relativeClipCounts.multiply;
+      m_worldSpaceDraw = WorldSpaceCaptureDraw();
       return prepareFlagsForIgnoredDraws;
     }
 

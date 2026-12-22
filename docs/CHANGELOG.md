@@ -31,10 +31,10 @@ Entry format:
 ## 2026-12-22
 
 ### World-space capture of geometry placed relative to the camera
-Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
 - Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
 - Commits: the commit that adds this entry.
-- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" and "Identity of camera-relative draws"
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
 
 ## 2026-12-20
 

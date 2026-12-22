@@ -594,6 +594,29 @@ namespace dxvk {
       return similarShaderProjection(a.viewToProjection, b.viewToProjection);
     }
 
+    bool sameCamera(const ShaderDrawnCamera& known, const ShaderCameraPose& camera) {
+      return length(known.eye - inverseAffine(camera.worldToView)[3].xyz()) <= shaderEyeTolerance(known.eye) &&
+        sameShaderViewAxes(known.camera, camera);
+    }
+
+    void addCamera(std::vector<ShaderDrawnCamera>& cameras, const ShaderCameraPose& camera, uint64_t shader) {
+      const Vector3 eye = inverseAffine(camera.worldToView)[3].xyz();
+      if (!std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)) {
+        return;
+      }
+      for (ShaderDrawnCamera& known : cameras) {
+        if (sameCamera(known, camera)) {
+          known.shared = known.shared || known.shader != shader;
+          ++known.draws;
+          return;
+        }
+      }
+      constexpr size_t kMaxCameras = 32;
+      if (cameras.size() < kMaxCameras) {
+        cameras.push_back({ camera, eye, shader, 1, false });
+      }
+    }
+
     bool hasRegister(const uint64_t* pMask, uint32_t reg) {
       return ((pMask[reg / 64] >> (reg % 64)) & 1u) != 0;
     }
@@ -734,19 +757,7 @@ namespace dxvk {
   }
 
   void ShaderFrameCameras::record(const ShaderCameraPose& camera, uint64_t shader) {
-    const Vector3 eye = inverseAffine(camera.worldToView)[3].xyz();
-    if (!std::isfinite(eye.x) || !std::isfinite(eye.y) || !std::isfinite(eye.z)) {
-      return;
-    }
-    for (Entry& entry : m_cameras) {
-      if (length(entry.eye - eye) <= shaderEyeTolerance(entry.eye) && sameShaderViewAxes(entry.camera, camera)) {
-        entry.shared = entry.shared || entry.shader != shader;
-        return;
-      }
-    }
-    if (m_cameras.size() < kMaxCameras) {
-      m_cameras.push_back({ camera, eye, shader, false });
-    }
+    addCamera(m_cameras, camera, shader);
   }
 
   int32_t ShaderFrameCameras::confirmEye(const Matrix4& clip, uint64_t shader, const Vector4* pRegisters, uint32_t count,
@@ -755,20 +766,143 @@ namespace dxvk {
     if (m_cameras.empty() || !splitRelativeCamera(clip, Vector3(0.f), atOrigin)) {
       return -1;
     }
-    for (const Entry& entry : m_cameras) {
-      if ((entry.shader == shader && !entry.shared) || !sameShaderViewAxes(entry.camera, atOrigin)) {
+    for (const ShaderDrawnCamera& known : m_cameras) {
+      if ((known.shader == shader && !known.shared) || !sameShaderViewAxes(known.camera, atOrigin)) {
         continue;
       }
-      const float tolerance = shaderEyeTolerance(entry.eye);
-      const bool learnedHolds = learned >= 0 && uint32_t(learned) < count && length(pRegisters[learned].xyz() - entry.eye) <= tolerance;
-      const int32_t reg = learnedHolds ? learned : findShaderEyeRegister(pRegisters, count, pMask, entry.eye, true);
+      const float tolerance = shaderEyeTolerance(known.eye);
+      const bool learnedHolds = learned >= 0 && uint32_t(learned) < count && length(pRegisters[learned].xyz() - known.eye) <= tolerance;
+      const int32_t reg = learnedHolds ? learned : findShaderEyeRegister(pRegisters, count, pMask, known.eye, true);
       // A clip matrix that takes world positions gives a camera somewhere else, and is refused here.
       if (reg >= 0 && splitRelativeCamera(clip, pRegisters[reg].xyz(), camera) &&
-          length(inverseAffine(camera.worldToView)[3].xyz() - entry.eye) <= 2.f * tolerance) {
+          length(inverseAffine(camera.worldToView)[3].xyz() - known.eye) <= 2.f * tolerance) {
         return reg;
       }
     }
     return -1;
+  }
+
+  void ShaderCameraHandover::record(const ShaderCameraPose& camera, uint64_t shader, bool mainProjection) {
+    ++m_draws;
+    m_mainDraws += mainProjection ? 1 : 0;
+    addCamera(mainProjection ? m_mainCameras : m_otherCameras, camera, shader);
+  }
+
+  const ShaderCameraPose* ShaderCameraHandover::movedPlanes(const ShaderCameraPose& main) const {
+    // A first object with a projection of its own does not decide alone.
+    constexpr uint32_t kMinDraws = 4;
+    if (m_mainDraws != 0 || m_draws < kMinDraws || m_otherCameras.size() != 1 || !m_otherCameras[0].shared ||
+        m_otherCameras[0].draws != m_draws) {
+      return nullptr;
+    }
+    // Only the row that gives clip z follows the near and far plane.
+    const ShaderCameraPose& camera = m_otherCameras[0].camera;
+    constexpr float kTolerance = 1e-3f;
+    for (uint32_t column = 0; column < 4; ++column) {
+      for (const uint32_t row : { 0u, 1u, 3u }) {
+        if (std::abs(camera.viewToProjection[column][row] - main.viewToProjection[column][row]) > kTolerance) {
+          return nullptr;
+        }
+      }
+    }
+    for (const Matrix4& beside : m_besideMain) {
+      if (similarShaderProjection(beside, camera.viewToProjection)) {
+        return nullptr;
+      }
+    }
+    return &camera;
+  }
+
+  void ShaderCameraHandover::takeMovedPlanes() {
+    m_mainCameras.swap(m_otherCameras);
+    m_otherCameras.clear();
+    m_mainDraws = m_draws;
+  }
+
+  bool ShaderCameraHandover::onlyView(const ShaderCameraPose& camera) const {
+    return m_oneView && m_mainCameras.size() == 1 && sameCamera(m_mainCameras[0], camera);
+  }
+
+  std::vector<ShaderDrawnCamera> ShaderCameraHandover::mainVotes() const {
+    std::vector<ShaderDrawnCamera> votes;
+    for (const ShaderDrawnCamera& camera : m_mainCameras) {
+      if (camera.shared) {
+        votes.push_back(camera);
+      }
+    }
+    return votes;
+  }
+
+  const ShaderDrawnCamera* ShaderCameraHandover::finishFrame() {
+    const ShaderDrawnCamera* pBest = nullptr;
+    for (const ShaderDrawnCamera& camera : m_otherCameras) {
+      if (camera.shared && (pBest == nullptr || camera.draws > pBest->draws)) {
+        pBest = &camera;
+      }
+    }
+    if (pBest != nullptr && pBest->draws * 2 > m_draws) {
+      ++m_majorityFrames;
+      const bool fewDraws = pBest->draws * 4 < m_lastMainDraws;
+      if (m_majorityFrames < (fewDraws ? kFewDrawsFrames : m_mainDraws == 0 ? 1 : kMajorityFrames)) {
+        pBest = nullptr;
+      }
+    } else {
+      pBest = nullptr;
+      m_majorityFrames = 0;
+    }
+
+    m_besideMain.clear();
+    if (pBest != nullptr) {
+      m_majorityFrames = 0;
+      m_lastMainDraws = pBest->draws;
+    } else if (m_mainDraws != 0) {
+      m_lastMainDraws = m_mainDraws;
+      for (const ShaderDrawnCamera& camera : m_otherCameras) {
+        m_besideMain.push_back(camera.camera.viewToProjection);
+      }
+    }
+    if (!m_mainCameras.empty()) {
+      m_oneView = m_mainCameras.size() == 1 && m_mainCameras[0].shared;
+    }
+    return pBest;
+  }
+
+  void ShaderCameraHandover::reset() {
+    m_mainCameras.clear();
+    m_otherCameras.clear();
+    m_draws = 0;
+    m_mainDraws = 0;
+  }
+
+  bool shaderCamerasNear(const Matrix4& worldToView, const Matrix4& reference, float maxDistance, float minFacing) {
+    const Matrix4 viewToWorld = inverseAffine(worldToView);
+    const Matrix4 referenceViewToWorld = inverseAffine(reference);
+    const float distance = length(viewToWorld[3].xyz() - referenceViewToWorld[3].xyz());
+    const float facing = dot(normalize(viewToWorld[2].xyz()), normalize(referenceViewToWorld[2].xyz()));
+    return distance < maxDistance && facing > minFacing;
+  }
+
+  bool shaderCameraInMotion(const Matrix4& worldToView, const Matrix4& main, const Matrix4* pPrevious) {
+    if (shaderCamerasNear(worldToView, main, 1.f, 0.99f)) {
+      return true;
+    }
+    if (pPrevious == nullptr) {
+      return false;
+    }
+    const Matrix4 mainToWorld = inverseAffine(main);
+    const Matrix4 previousToWorld = inverseAffine(*pPrevious);
+    const float speed = length(mainToWorld[3].xyz() - previousToWorld[3].xyz());
+    const float turn = std::acos(std::clamp(dot(normalize(mainToWorld[2].xyz()), normalize(previousToWorld[2].xyz())), -1.f, 1.f));
+    // A cut jumps further than a camera moves in a frame, and its first frame is not followed.
+    if (speed > 50.f || turn > 0.8f) {
+      return false;
+    }
+    // The camera keeps its last frame's motion: the same step from the main camera again.
+    const Matrix4 predicted = main * inverseAffine(*pPrevious) * main;
+    const float maxDistance = 1.f + 2.f * speed;
+    const float minFacing = std::cos(std::min(0.6f, 0.15f + 2.f * turn));
+    return shaderCamerasNear(worldToView, predicted, maxDistance, minFacing) ||
+           shaderCamerasNear(worldToView, main, maxDistance, minFacing);
   }
 
   ShaderEyeRegisters::Sample& ShaderEyeRegisters::findCopy(Source& source, const Learned& learned, const Vector3& eye,

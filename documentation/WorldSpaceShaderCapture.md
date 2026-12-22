@@ -88,6 +88,17 @@ A blend that multiplies the picture and writes no depth, such as a drop shadow, 
 
 The `[WorldSpaceCapture] vertex shader` log line names the matrix, the test it passed and the register with the camera position, or the reason why the draw stays raster. With `logChangingConstants`, a line every 300 frames counts the draws per outcome.
 
+### Main camera of scenes with camera-relative draws
+
+The main camera of a frame is chosen from the draws that hold the whole camera in one constant. Camera-relative draws stand at their right place in the world but are seen through this camera, so they show every error in the choice. With `rtx.worldSpaceCapture.relativeClipMatrices` and `rtx.worldSpaceCapture.autoDetect` on, `ShaderCameraHandover` (`d3d9_shader_matrix.h`) therefore also uses the opaque draws that write depth and whose own constants give a camera exactly, such as a combined matrix beside its object transform:
+
+- **No draw holds the whole camera.** This happens when only ground, objects and trees are in view. The main camera would stand still while the game's camera moves on, and the trees would stick to the screen. The frame's votes are then the cameras that two or more vertex shaders agree on and that have the main camera's projection.
+- **A fast first step.** The camera of a draw normally counts only when the main camera can have moved there since the last frame, so that a second view is not taken for it. When the last frame had only one view and this frame has shown only one so far, the camera counts however far it moved.
+- **A moved near plane.** A game can move the near plane of the whole scene, for example when the view zooms out, so that no draw has the main camera's projection any more. When the first four draws of a frame, from two or more vertex shaders, agree on the main camera's lens with other planes, the main camera takes these planes at once. A projection that the last frame drew beside the main camera's, as a weapon's is, does not count.
+- **Another projection for the whole scene.** Any other camera takes over at the end of a frame when two or more vertex shaders and more than half of the draws agree on it. This happens at once when no draw has the main camera's projection, and after 3 frames when some still have it. A camera with less than a quarter of the main camera's draws needs 30 frames, so a small preview shown for a moment does not replace the scene.
+
+The first 20 cameras that take over this way are logged as `the main camera follows another projection`. With `logChangingConstants`, the line that counts the camera-relative draws also counts the frames whose main camera came from the objects and those in which nothing gave one.
+
 ### Identity of camera-relative draws
 
 The constants of a camera-relative draw change whenever the camera moves. They hold the place of a tree minus the camera position, or the camera position itself. Hashed as they are, they would give the draw a new identity in every frame, and its geometry would be captured and rebuilt each time. `ShaderEyeRegisters` (`d3d9_shader_matrix.h`) finds these registers and gives the world value each stands for. The capture change test, the geometry hash and the frontend's draw identity take these values instead (`stableRegisters` in `d3d9_rtx.h`):

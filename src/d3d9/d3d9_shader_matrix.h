@@ -139,6 +139,17 @@ namespace dxvk {
   // Such a matrix takes positions relative to the camera and holds no object transform.
   bool shaderCameraAtOrigin(const Matrix4& combined, const Vector3& sceneEye);
 
+  // A camera that draws of the current frame gave.
+  struct ShaderDrawnCamera {
+    ShaderCameraPose camera;
+    Vector3 eye;
+    // The first vertex shader that gave it.
+    uint64_t shader = 0;
+    uint32_t draws = 0;
+    // A second vertex shader gave it too.
+    bool shared = false;
+  };
+
   // The cameras that draws of the current frame gave, which confirm a camera-relative draw's own camera.
   // See documentation/WorldSpaceShaderCapture.md, "Camera-relative clip matrices".
   class ShaderFrameCameras {
@@ -153,16 +164,56 @@ namespace dxvk {
                        int32_t learned, ShaderCameraPose& camera) const;
 
   private:
-    static constexpr size_t kMaxCameras = 32;
-    struct Entry {
-      ShaderCameraPose camera;
-      Vector3 eye;
-      uint64_t shader = 0;
-      // A second shader gave the same camera, so it confirms any shader's.
-      bool shared = false;
-    };
-    std::vector<Entry> m_cameras;
+    std::vector<ShaderDrawnCamera> m_cameras;
   };
+
+  // Keeps the main camera with the scene when none of the frame's draws holds the whole camera in one constant, or when
+  // the game moves the scene's near plane, so that no draw has the main camera's projection any more.
+  // See documentation/WorldSpaceShaderCapture.md, "Main camera of scenes with camera-relative draws".
+  class ShaderCameraHandover {
+  public:
+    // Frames in a row that a camera needs the majority of the draws when some still have the main camera's projection.
+    static constexpr uint32_t kMajorityFrames = 3;
+    // The same for a camera with few draws, such as a small preview shown alone for a moment.
+    static constexpr uint32_t kFewDrawsFrames = 30;
+
+    // Takes a camera that a draw of this frame gave exactly, and whether its projection is the main camera's.
+    void record(const ShaderCameraPose& camera, uint64_t shader, bool mainProjection);
+    // Returns the camera of the first draws when they agree on the main camera's lens with a moved near or far plane.
+    // Returns null otherwise, also when the last frame drew that projection beside the main camera's, as a weapon's is.
+    const ShaderCameraPose* movedPlanes(const ShaderCameraPose& main) const;
+    // Counts the draws so far as the main camera's, after it took the projection movedPlanes returned.
+    void takeMovedPlanes();
+    // True when the camera is the only one with the main camera's projection, in this frame so far and in the last frame
+    // that had any. It is then the scene's camera however far it moved.
+    bool onlyView(const ShaderCameraPose& camera) const;
+    // Returns the cameras with the main camera's projection that two or more vertex shaders agree on.
+    std::vector<ShaderDrawnCamera> mainVotes() const;
+    // Returns the camera that takes over from the main camera, or null to keep it. It is valid until reset.
+    const ShaderDrawnCamera* finishFrame();
+    // Starts the next frame.
+    void reset();
+
+  private:
+    std::vector<ShaderDrawnCamera> m_mainCameras;
+    std::vector<ShaderDrawnCamera> m_otherCameras;
+    uint32_t m_draws = 0;
+    uint32_t m_mainDraws = 0;
+    // The draws of the main camera in the last frame that had any.
+    uint32_t m_lastMainDraws = 0;
+    uint32_t m_majorityFrames = 0;
+    // The last frame with draws of the main camera's projection had one such camera.
+    bool m_oneView = false;
+    // The projections drawn beside the main camera's in the last frame.
+    std::vector<Matrix4> m_besideMain;
+  };
+
+  // True when the views are less than maxDistance world units apart and the cosine between their directions is above minFacing.
+  bool shaderCamerasNear(const Matrix4& worldToView, const Matrix4& reference, float maxDistance, float minFacing);
+
+  // True when the view is the main camera's, or where it can be after moving on by up to about twice its last step.
+  // pPrevious is the main camera's view one frame earlier, or null when there is none.
+  bool shaderCameraInMotion(const Matrix4& worldToView, const Matrix4& main, const Matrix4* pPrevious);
 
   // Finds the registers of camera-relative draws that follow the camera, such as a tree's place minus the camera position
   // or the camera position itself, and gives the world value each stands for. A draw identified by these values keeps its

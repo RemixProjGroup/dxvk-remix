@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 
 #include "../../../src/d3d9/d3d9_shader_matrix.h"
@@ -356,6 +358,301 @@ namespace {
     require(confirm(0.8f, 5) == -1, "Another view at the same place confirms the camera.");
   }
 
+  dxvk::ShaderCameraPose cameraPose(const dxvk::Vector3& eye, float yaw, float nearPlane) {
+    dxvk::ShaderCameraPose camera;
+    camera.worldToView = cameraView(eye, yaw);
+    camera.viewToProjection = projection(60.f, nearPlane);
+    return camera;
+  }
+
+  void testCameraHandover() {
+    using namespace dxvk;
+    const ShaderCameraPose before = cameraPose(Vector3(840.f, 40.f, 1000.f), 0.f, 0.1f);
+    const ShaderCameraPose after = cameraPose(Vector3(840.f, 40.f, 900.f), 0.f, 0.2f);
+    const ShaderCameraPose other = cameraPose(Vector3(840.f, 40.f, 300.f), 0.f, 0.2f);
+    require(!similarShaderProjection(before.viewToProjection, after.viewToProjection), "A near plane twice as far is the same projection.");
+    const Matrix4 relative = after.viewToProjection * cameraView(Vector3(0.f), 0.f);
+    require(!solveShaderRelativeClip(relative, before.worldToView, before.viewToProjection).accepted,
+            "A camera-relative draw behind a moved near plane fits the old camera.");
+    require(solveShaderRelativeClip(relative, after.worldToView, after.viewToProjection).exact,
+            "A camera-relative draw behind a moved near plane does not fit its own camera.");
+
+    ShaderCameraHandover handover;
+    const auto draw = [&](const ShaderCameraPose& camera, uint32_t count, uint32_t shaders, bool mainProjection) {
+      for (uint32_t i = 0; i < count; ++i) {
+        handover.record(camera, 1 + i % shaders, mainProjection);
+      }
+    };
+    // Ends the frame and returns whether the camera takes over.
+    const auto takesOver = [&](const ShaderCameraPose& camera) {
+      const ShaderDrawnCamera* pNext = handover.finishFrame();
+      const bool taken = pNext != nullptr;
+      require(!taken || pNext->camera.worldToView == camera.worldToView, "Another camera takes over.");
+      handover.reset();
+      return taken;
+    };
+    require(!takesOver(after), "A frame without draws hands the camera over.");
+    draw(after, 2, 1, false);
+    require(!takesOver(after), "One shader alone hands the camera over.");
+    draw(after, 5, 2, false);
+    draw(other, 2, 2, false);
+    require(takesOver(after), "The camera most draws agree on does not take over.");
+    draw(after, 3, 2, false);
+    draw(other, 3, 2, false);
+    require(!takesOver(after), "A camera without more than half of the draws takes over.");
+
+    // All draws have the moved near plane at once.
+    handover = ShaderCameraHandover();
+    draw(before, 650, 5, true);
+    require(!takesOver(after), "The main camera is handed over while its draws go on.");
+    draw(after, 640, 5, false);
+    require(takesOver(after), "A moved near plane waits although every draw has it.");
+
+    // A small preview shown for a moment does not take over from the scene. Shown alone for a while, it is the scene.
+    const auto framesUntil = [&](const ShaderCameraPose& camera, const auto& drawFrame) {
+      uint32_t frames = 0;
+      do {
+        drawFrame();
+        ++frames;
+      } while (!takesOver(camera) && frames < 100);
+      return frames;
+    };
+    handover = ShaderCameraHandover();
+    draw(before, 650, 5, true);
+    takesOver(after);
+    draw(after, 10, 2, false);
+    require(!takesOver(after), "Ten draws take over from 650.");
+    draw(before, 650, 5, true);
+    require(!takesOver(after), "The main camera is lost after a frame without its draws.");
+    require(framesUntil(after, [&]() { draw(after, 10, 2, false); }) == ShaderCameraHandover::kFewDrawsFrames,
+            "A small scene shown alone does not become the main one in time.");
+    // A few draws still have the preview's projection when the scene is back.
+    require(framesUntil(before, [&]() { draw(after, 10, 2, true); draw(before, 650, 5, false); }) == ShaderCameraHandover::kMajorityFrames,
+            "A wrong main camera with a few draws keeps the scene out.");
+
+    // A weapon has a near plane of its own and is often drawn first.
+    handover = ShaderCameraHandover();
+    for (uint32_t frame = 0; frame < 200; ++frame) {
+      draw(after, 10, 2, false);
+      require(frame == 0 || handover.movedPlanes(before) == nullptr, "A weapon's projection passes for a moved near plane.");
+      draw(before, 100, 3, true);
+      require(!takesOver(after), "A weapon takes the main camera over.");
+    }
+  }
+
+  // The first draws of a frame already show that the near plane moved.
+  void testNearPlaneMovesWithinFrame() {
+    using namespace dxvk;
+    const ShaderCameraPose before = cameraPose(Vector3(840.f, 40.f, 1000.f), 0.f, 0.1f);
+    const ShaderCameraPose after = cameraPose(Vector3(840.f, 40.f, 900.f), 0.f, 0.2f);
+    const ShaderCameraPose later = cameraPose(Vector3(840.f, 40.f, 880.f), 0.f, 0.3f);
+    ShaderCameraHandover handover;
+    const auto draw = [&](const ShaderCameraPose& camera, uint32_t count, uint32_t shaders, bool mainProjection) {
+      for (uint32_t i = 0; i < count; ++i) {
+        handover.record(camera, 1 + i % shaders, mainProjection);
+      }
+    };
+    draw(before, 650, 5, true);
+    handover.finishFrame();
+    handover.reset();
+    draw(after, 3, 2, false);
+    require(handover.movedPlanes(before) == nullptr, "Three draws are enough to move the near plane.");
+    draw(after, 1, 2, false);
+    require(handover.movedPlanes(before) != nullptr, "A moved near plane is not seen within the frame.");
+    handover.takeMovedPlanes();
+    require(handover.movedPlanes(after) == nullptr, "A taken near plane is found again.");
+    draw(after, 600, 5, true);
+    require(handover.finishFrame() == nullptr, "A near plane taken within the frame is handed over again.");
+    handover.reset();
+
+    draw(later, 4, 2, false);
+    require(handover.movedPlanes(after) != nullptr, "The next step of the near plane is not seen.");
+    handover.reset();
+    ShaderCameraPose lens = later;
+    lens.viewToProjection[0].x *= 1.2f;
+    draw(lens, 8, 2, false);
+    require(handover.movedPlanes(after) == nullptr, "Another field of view passes for a moved near plane.");
+    handover.reset();
+    draw(later, 8, 2, false);
+    draw(after, 1, 1, false);
+    require(handover.movedPlanes(after) == nullptr, "Draws that disagree move the near plane.");
+  }
+
+  void testObjectsVoteForMainCamera() {
+    using namespace dxvk;
+    constexpr uint64_t kTerrain = 1;
+    constexpr uint64_t kRoad = 2;
+    const Vector3 eye(812.f, 41.f, 1040.f);
+    const ShaderCameraPose still = cameraPose(eye, 0.5f, 0.25f);
+    ShaderCameraHandover handover;
+    handover.record(still, kTerrain, true);
+    handover.record(still, kTerrain, true);
+    require(handover.mainVotes().empty(), "One shader alone moves the main camera.");
+    handover.record(still, kRoad, true);
+    require(handover.mainVotes().size() == 1 && handover.mainVotes()[0].draws == 3, "The objects' draws do not agree on one camera.");
+    handover.finishFrame();
+    handover.reset();
+    require(handover.mainVotes().empty(), "A frame's cameras stay for the next.");
+
+    // The camera of a water reflection is mirrored, which its projection shows.
+    Matrix4 mirror;
+    mirror[1].y = -1.f;
+    ShaderCameraPose reflected;
+    require(splitShaderCamera(still.viewToProjection * still.worldToView * mirror, reflected.worldToView, reflected.viewToProjection) &&
+            !similarShaderProjection(reflected.viewToProjection, still.viewToProjection), "A mirrored view passes for the main camera's.");
+
+    // The first step after a still frame is larger than the motion test follows.
+    const ShaderCameraPose jumped = cameraPose(eye + Vector3(1.2f, 0.f, 1.3f), 0.5f, 0.25f);
+    const ShaderCameraPose second = cameraPose(eye + Vector3(90.f, 0.f, 10.f), 0.5f, 0.25f);
+    require(!shaderCameraInMotion(jumped.worldToView, still.worldToView, &still.worldToView), "The first step is too small to show the fault.");
+    for (const bool twoViews : { false, true }) {
+      ShaderCameraHandover views;
+      views.record(still, kTerrain, true);
+      views.record(still, kRoad, true);
+      if (twoViews) {
+        views.record(second, kTerrain, true);
+      }
+      views.finishFrame();
+      views.reset();
+      require(!views.onlyView(jumped), "A camera that no draw of this frame gave is followed.");
+      views.record(jumped, kTerrain, true);
+      require(views.onlyView(jumped) != twoViews, "The first frame of a fast move is refused, or a second view is followed.");
+      views.record(second, kRoad, true);
+      require(!views.onlyView(jumped) && !views.onlyView(second), "A frame with two views still counts as one.");
+    }
+  }
+
+  // A house, a piece of terrain and a tree under a moving camera, with no draw that holds the whole camera in one constant.
+  // Each has to stand where the game draws it. The picture is seen through the camera of the first draw.
+  void testSceneUnderMovingCamera() {
+    using namespace dxvk;
+    constexpr uint32_t kFrames = 40;
+    constexpr uint32_t kHouse = 0;
+    constexpr uint32_t kTerrain = 1;
+    constexpr uint32_t kTree = 2;
+    // Still for five frames, then a large first step and an even pan.
+    const auto eyeAt = [](uint32_t frame) {
+      const float pan = frame < 5 ? 0.f : 1.4f + 0.2f * float(frame - 5);
+      return Vector3(850.f + pan, 40.f, 1090.f);
+    };
+    const auto screen = [](const Matrix4& clip, const Vector3& world) {
+      const Vector4 at = clip * Vector4(world, 1.f);
+      return Vector3(at.x / at.w, at.y / at.w, 0.f);
+    };
+    Matrix4 places[2] = { cameraView(Vector3(0.f), 0.3f), Matrix4(Vector3(848.f, 0.f, 1080.f)) };
+    places[kHouse][3] = Vector4(856.f, 36.f, 1125.f, 1.f);
+    const Vector3 locals[2] = { Vector3(1.f, 2.f, 0.5f), Vector3(4.f, 35.f, 40.f) };
+    const Vector3 treeTop(846.f, 43.f, 1122.f);
+
+    struct Seen {
+      float off[3] = {};
+      // Frames in which only the tree is off its place.
+      uint32_t treeAlone = 0;
+    };
+    const auto play = [&](bool followObjects, bool treeFirst) {
+      Seen seen;
+      ShaderCameraPose main = cameraPose(eyeAt(0), 0.f, 0.25f);
+      ShaderCameraPose previous = main;
+      const Matrix4 treeClip = main.viewToProjection * cameraView(Vector3(0.f), 0.f);
+      ShaderCameraHandover handover;
+      for (uint32_t frame = 1; frame < kFrames; ++frame) {
+        const Vector3 eye = eyeAt(frame);
+        const ShaderCameraPose truth = cameraPose(eye, 0.f, 0.25f);
+        const Matrix4 trueClip = truth.viewToProjection * truth.worldToView;
+        // A register that no shader of this frame sets keeps the camera position of an earlier one.
+        Vector4 registers[8];
+        registers[1] = Vector4(frame < 8 ? eyeAt(0) - Vector3(0.6f, 0.f, 0.f) : eyeAt(frame / 8 * 8 - 1), 1.f);
+        registers[4] = Vector4(eye, 1.f);
+        const uint64_t everyRegister = 0xFF;
+
+        ShaderFrameCameras cameras;
+        std::optional<ShaderCameraPose> frameCamera;
+        std::optional<ShaderCameraPose> picture;
+        struct Placed {
+          Vector3 world;
+          ShaderCameraPose reference;
+          // The capture is placed again once the frame's camera is known.
+          bool waits = false;
+        } placed[3];
+        const auto drawObject = [&](uint32_t which) {
+          const Matrix4 clip = trueClip * places[which];
+          ShaderCameraPose camera;
+          require(splitShaderCamera(clip * inverseAffine(places[which]), camera.worldToView, camera.viewToProjection) &&
+                  similarShaderProjection(camera.viewToProjection, main.viewToProjection), "An object gives no camera.");
+          handover.record(camera, which, true);
+          cameras.record(camera, which);
+          Matrix4 objectToWorld = places[which];
+          if (shaderCameraInMotion(camera.worldToView, main.worldToView, &previous.worldToView) ||
+              (followObjects && handover.onlyView(camera))) {
+            frameCamera = frameCamera.has_value() ? frameCamera : camera;
+          } else {
+            camera = frameCamera.has_value() ? *frameCamera : main;
+            objectToWorld = shaderObjectToWorld(clip, camera.worldToView, camera.viewToProjection);
+          }
+          placed[which] = { (objectToWorld * Vector4(locals[which], 1.f)).xyz(), camera };
+        };
+        const auto drawTree = [&]() {
+          ShaderCameraPose camera;
+          int32_t eyeRegister = cameras.confirmEye(treeClip, kTree, registers, 8, &everyRegister, -1, camera);
+          const bool own = eyeRegister >= 0;
+          Vector3 fitted;
+          if (!own) {
+            camera = frameCamera.has_value() ? *frameCamera : main;
+            const ShaderRelativeClip fit = solveShaderRelativeClip(treeClip, camera.worldToView, camera.viewToProjection);
+            require(fit.exact, "The tree does not fit the camera.");
+            fitted = fit.objectToWorld[3].xyz();
+            eyeRegister = findShaderEyeRegister(registers, 8, &everyRegister, fitted, false);
+          }
+          const Vector3 at = eyeRegister >= 0 ? registers[eyeRegister].xyz() : fitted;
+          const bool moving = main.worldToView[3] != previous.worldToView[3];
+          placed[kTree] = { treeTop - eye + at, camera, !own && (moving || eyeRegister < 0) };
+        };
+        const auto draw = [&](uint32_t which) {
+          if (which == kTree) {
+            drawTree();
+          } else {
+            drawObject(which);
+          }
+          if (!placed[which].waits && !picture.has_value()) {
+            picture = placed[which].reference;
+          }
+        };
+        for (uint32_t i = 0; i < 3; ++i) {
+          draw(treeFirst ? (i + kTree) % 3 : i);
+        }
+        require(handover.finishFrame() == nullptr, "The main camera is handed over while its draws go on.");
+        const std::vector<ShaderDrawnCamera> votes = handover.mainVotes();
+        handover.reset();
+        require(picture.has_value() && votes.size() == 1, "The scene gives no camera.");
+
+        float off[3];
+        for (uint32_t which = 0; which < 3; ++which) {
+          Vector3 world = placed[which].world;
+          if (placed[which].waits && frameCamera.has_value()) {
+            world = (shaderCaptureReferenceTransform(placed[which].reference, *frameCamera) * Vector4(world, 1.f)).xyz();
+          }
+          const Vector3 trueWorld = which == kTree ? treeTop : (places[which] * Vector4(locals[which], 1.f)).xyz();
+          off[which] = length(screen(picture->viewToProjection * picture->worldToView, world) - screen(trueClip, trueWorld));
+          seen.off[which] = std::max(seen.off[which], off[which]);
+        }
+        seen.treeAlone += off[kTree] > 0.01f && off[kHouse] < 1e-3f && off[kTerrain] < 1e-3f ? 1 : 0;
+        if (followObjects) {
+          previous = main;
+          main = votes[0].camera;
+        }
+      }
+      return seen;
+    };
+    for (const bool treeFirst : { false, true }) {
+      const Seen seen = play(true, treeFirst);
+      require(seen.off[kHouse] < 2e-3f, "The house leaves its place on screen while the camera moves.");
+      require(seen.off[kTerrain] < 2e-3f, "The terrain leaves its place on screen while the camera moves.");
+      require(seen.off[kTree] < 2e-3f, "The tree leaves its place on screen while the camera moves.");
+    }
+    // Without the objects' votes, only the tree leaves its place.
+    require(play(false, false).treeAlone > 20, "The test does not show the fault of a main camera that stands still.");
+  }
+
   // The hash a draw's identity takes from its constants.
   uint64_t stableIdentity(dxvk::ShaderEyeRegisters& eyes, const dxvk::Vector3& eye, std::vector<dxvk::Vector4>& registers) {
     const uint64_t everyRegister = ~uint64_t(0);
@@ -447,6 +744,10 @@ int main() {
     testRelativeClip();
     testRelativeClipFarFromOrigin();
     testFrameCameras();
+    testCameraHandover();
+    testNearPlaneMovesWithinFrame();
+    testObjectsVoteForMainCamera();
+    testSceneUnderMovingCamera();
     testEyeRegistersKeepIdentity();
     testEyeRegistersTellCopiesApartByPlace();
   } catch (const std::exception& error) {
