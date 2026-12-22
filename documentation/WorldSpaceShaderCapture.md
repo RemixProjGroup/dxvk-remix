@@ -88,6 +88,17 @@ A blend that multiplies the picture and writes no depth, such as a drop shadow, 
 
 The `[WorldSpaceCapture] vertex shader` log line names the matrix, the test it passed and the register with the camera position, or the reason why the draw stays raster. With `logChangingConstants`, a line every 300 frames counts the draws per outcome.
 
+### Identity of camera-relative draws
+
+The constants of a camera-relative draw change whenever the camera moves. They hold the place of a tree minus the camera position, or the camera position itself. Hashed as they are, they would give the draw a new identity in every frame, and its geometry would be captured and rebuilt each time. `ShaderEyeRegisters` (`d3d9_shader_matrix.h`) finds these registers and gives the world value each stands for. The capture change test, the geometry hash and the frontend's draw identity take these values instead (`stableRegisters` in `d3d9_rtx.h`):
+
+- A register follows the camera when it changes by the camera's move, or by the opposite of it, from one frame to the next. This is learned per vertex shader, so a draw changes its identity once, when the camera first moves.
+- Only registers that count in the hashes are followed. Others can hold values that another draw left there.
+- `(place - camera) + camera` differs in its last bits from frame to frame, so a world value is kept as long as new ones differ from it only by rounding.
+- Copies of a mesh are told apart by their world values and not by their draw order, because many games sort their draws by distance.
+
+The hashes leave out the camera position only when one of these registers reaches the position output, as the shader analysis below finds it. An object without such a register moves with the camera, as a held weapon does, and is captured again. The same goes for a shader the analysis cannot read. Constants that change by themselves, such as wind, still change the identity.
+
 ### Constants that reach the captured outputs
 
 A world-space capture whose inputs equal the previous frame's is skipped, and the scene keeps its geometry. The inputs are the vertex and index buffers, the draw range, the shader, its integer and bool constants, its float constants as the replay sees them (placement instead of patched registers, `ignoredConstants` left out) and the material. Many shaders also read float constants that feed only outputs the capture never keeps, such as fog, a shadow-map coordinate, view-dependent lighting or a time value for a pixel effect. Each change of such a constant re-captures geometry that did not change.
@@ -141,7 +152,8 @@ With `skipRepeatPasses` enabled, a normal-only opaque depth pass establishes lig
 - **Camera-relative skies.** With `rtx.worldSpaceCapture.relativeClipMatrices`, a sky that is drawn relative to the camera with the scene's own projection is captured as a shell around the camera unless its texture is in `rtx.skyBoxTextures`.
 - **Pixel shaders.** Translation is limited to the recognized products and sampler roles above. Arbitrary shading is not executed.
 - **Instanced draws** stay raster.
-- **Geometry reuse in motion.** A draw that waits for the frame camera gets a new geometry identity in each frame it waits, so it is rebuilt rather than reused. Draws placed through the frame camera hash their rounded placement instead of their replaced registers and keep their identity while the camera moves, but a shader whose other constants follow the camera, such as bones already moved into view space, changes identity every frame the camera moves.
+- **Geometry reuse in motion.** A draw that waits for the frame camera gets a new geometry identity in each frame it waits, so it is rebuilt rather than reused. Draws placed through the frame camera hash their rounded placement instead of their replaced registers and keep their identity while the camera moves, but a shader whose other constants follow the camera, such as bones already moved into view space, changes identity every frame the camera moves. Draws placed by `rtx.worldSpaceCapture.relativeClipMatrices` keep theirs (see "Identity of camera-relative draws").
+- **Shapes that depend on the camera's position.** A camera-relative draw keeps its identity while the camera moves, so a mesh that its vertex shader bends, turns or shrinks by the distance or direction to the camera can keep the shape of an earlier frame until another constant changes.
 - **Dropped skips.** When a skipped capture cannot keep its object, the next frame captures every draw again, not only that one.
 - **Software and mixed vertex processing** devices are not captured (see above).
 - **Validation.** Unit tests cover the shader analysis and camera math. Nothing tests the capture path in a running game automatically, so every new game needs a check while the camera moves.

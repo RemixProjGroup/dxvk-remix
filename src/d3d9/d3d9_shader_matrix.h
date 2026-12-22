@@ -2,6 +2,7 @@
 
 #include <array>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../util/util_matrix.h"
@@ -161,6 +162,50 @@ namespace dxvk {
       bool shared = false;
     };
     std::vector<Entry> m_cameras;
+  };
+
+  // Finds the registers of camera-relative draws that follow the camera, such as a tree's place minus the camera position
+  // or the camera position itself, and gives the world value each stands for. A draw identified by these values keeps its
+  // identity while the camera moves.
+  // See documentation/WorldSpaceShaderCapture.md, "Identity of camera-relative draws".
+  class ShaderEyeRegisters {
+  public:
+    // Returns the registers in pMask that follow the camera with their world values, in register order.
+    // A value stays the same to the bit while the camera-relative one only changes by rounding.
+    // The source names the mesh and shader, whose copies are told apart by their world values.
+    std::vector<std::pair<uint32_t, Vector4>> stabilize(uint64_t shader, uint64_t source, const Vector3& eye,
+                                                        const Vector4* pRegisters, uint32_t count, const uint64_t* pMask);
+    void finishFrame();
+
+  private:
+    static constexpr uint32_t kRegisters = 256;
+    struct Learned {
+      // What times the camera position turns the register into its world value: 1 for a place minus the camera position,
+      // -1 for the camera position itself and 0 for a register that does not follow the camera.
+      std::array<int8_t, kRegisters> eyeScale {};
+      // The registers that follow the camera, in order.
+      std::vector<uint32_t> registers;
+    };
+    struct Sample {
+      Vector3 eye;
+      std::vector<Vector4> raw;
+      // The world values handed out, for the registers set in valid.
+      std::vector<Vector4> world;
+      std::array<uint64_t, kRegisters / 64> valid {};
+      uint32_t lastFrame = 0;
+    };
+    struct Source {
+      std::vector<Sample> copies;
+      // Where the search for the next draw's copy starts, since most games keep their draw order.
+      size_t next = 0;
+      uint32_t frame = 0;
+    };
+    Sample& findCopy(Source& source, const Learned& learned, const Vector3& eye, const Vector4* pRegisters, uint32_t count,
+                     const uint64_t* pMask);
+
+    std::unordered_map<uint64_t, Learned> m_shaders;
+    std::unordered_map<uint64_t, Source> m_sources;
+    uint32_t m_frame = 1;
   };
 
   Matrix4 shaderCaptureReferenceTransform(const ShaderCameraPose& captured, const ShaderCameraPose& target);

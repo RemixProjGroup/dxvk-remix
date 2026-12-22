@@ -339,6 +339,11 @@ namespace dxvk {
     const uint32_t count = std::min<uint32_t>(registerCount, caps::MaxFloatConstantsVS);
     std::array<Vector4, caps::MaxFloatConstantsVS> registers;
     std::memcpy(registers.data(), &constants.fConsts[0], count * sizeof(Vector4));
+    for (const auto& [reg, value] : m_worldSpaceDraw.stableRegisters) {
+      if (reg < count) {
+        registers[reg] = value;
+      }
+    }
     // A patched register holds identity or the object's transform, which is recomputed from the camera each frame and
     // differs in its last bits while the object stays still. The rounded placement stands in for it, so the hash
     // changes only when the object moves.
@@ -349,7 +354,7 @@ namespace dxvk {
     }
     seed = XXH3_64bits_withSeed(&m_worldSpaceDraw.placement, sizeof(m_worldSpaceDraw.placement), seed);
     // The constants of an object that moves with the camera, such as a held weapon, do not change when it moves.
-    if (m_worldSpaceDraw.eyeRelative) {
+    if (m_worldSpaceDraw.eyeRelative && !m_worldSpaceDraw.placedByConstants) {
       const Matrix4 eye = snapTransform(Matrix4(m_worldSpaceDraw.eye));
       seed = XXH3_64bits_withSeed(&eye, sizeof(eye), seed);
     }
@@ -1003,6 +1008,8 @@ namespace dxvk {
     m_worldSpaceDraw.patches.clear();
     m_worldSpaceDraw.unhashed.clear();
     m_worldSpaceDraw.eyeRelative = false;
+    m_worldSpaceDraw.stableRegisters.clear();
+    m_worldSpaceDraw.placedByConstants = false;
     m_worldSpaceDraw.ownCamera = false;
     m_worldSpaceDraw.cameraUnconfirmed = false;
     m_worldSpaceDraw.relativeMultiply = false;
@@ -1653,7 +1660,41 @@ namespace dxvk {
     m_worldSpaceDraw.deferSubmission = needsCurrentCamera && !m_worldSpaceFrameCamera.current;
     m_worldSpaceDraw.reference.worldToView = transformData.worldToView;
     m_worldSpaceDraw.reference.viewToProjection = transformData.viewToProjection;
+    // The camera position of a draw that waits is the last frame's, so its registers would give wrong world values.
+    if (m_worldSpaceDraw.eyeRelative && !m_worldSpaceDraw.deferSubmission) {
+      stabilizeEyeRegisters(meshKey);
+    }
     return true;
+  }
+
+  void D3D9Rtx::stabilizeEyeRegisters(XXH64_hash_t meshKey) {
+    // Only registers that count in the hashes are followed. Others can hold values that another draw left there.
+    DxsoConstantMask mask;
+    if (keptConstants(mask) == nullptr) {
+      mask.fill(~uint64_t(0));
+    }
+    const auto leaveOut = [&mask](uint32_t reg) {
+      if (reg < caps::MaxFloatConstantsVS) {
+        mask[reg / 64] &= ~(uint64_t(1) << (reg % 64));
+      }
+    };
+    for (const auto& [reg, value] : m_worldSpaceDraw.patches) {
+      leaveOut(reg);
+    }
+    for (const uint32_t reg : m_worldSpaceDraw.unhashed) {
+      leaveOut(reg);
+    }
+
+    const XXH64_hash_t shader = d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash();
+    const uint64_t source[2] = { meshKey, shader };
+    const uint32_t count = std::min<uint32_t>(m_parent->m_consts[DxsoProgramTypes::VertexShader].meta.maxConstIndexF, caps::MaxFloatConstantsVS);
+    m_worldSpaceDraw.stableRegisters = m_eyeRegisters.stabilize(shader, XXH3_64bits(source, sizeof(source)), m_worldSpaceDraw.eye,
+                                                                &d3d9State().vsConsts.fConsts[0], count, mask.data());
+
+    DxsoConstantMask position;
+    m_worldSpaceDraw.placedByConstants = positionConstants(position) &&
+      std::any_of(m_worldSpaceDraw.stableRegisters.begin(), m_worldSpaceDraw.stableRegisters.end(),
+                  [&](const auto& stable) { return ((position[stable.first / 64] >> (stable.first % 64)) & 1u) != 0; });
   }
 
   std::optional<D3D9Rtx::WorldSpaceFrameCamera> D3D9Rtx::resolveRelativeClip(const std::vector<DxsoCtab::Constant>& ctab,
@@ -1895,6 +1936,7 @@ namespace dxvk {
     m_worldSpaceFrameCamera.current = false;
     m_worldSpaceFrameCamera.committed = false;
     m_frameCameras.reset();
+    m_eyeRegisters.finishFrame();
     logRelativeClips();
     m_shaderLightsThisFrame.clear();
     submitVertexColorLights();
@@ -5703,7 +5745,11 @@ namespace dxvk {
       // The kept registers depend on the pixel shader's selectors as well, so they are part of the cache key.
       DxsoConstantMask kept;
       const DxsoConstantMask* pKept = keptConstants(kept);
-      const XXH64_hash_t mask = pKept != nullptr ? XXH3_64bits(pKept, sizeof(*pKept)) : 0;
+      XXH64_hash_t mask = pKept != nullptr ? XXH3_64bits(pKept, sizeof(*pKept)) : 0;
+      // The world values of a camera-relative draw also depend on the camera position.
+      for (const auto& [reg, value] : m_worldSpaceDraw.stableRegisters) {
+        mask = XXH3_64bits_withSeed(&value, sizeof(value), mask + reg);
+      }
       if (constantsVersion != m_frontendVsConstantsVersion || in.vsBytecode != m_frontendVsConstantsShader ||
           mask != m_frontendVsConstantsMask) {
         // The registers this shader can read, as the VertexShader geometry hash component takes them.

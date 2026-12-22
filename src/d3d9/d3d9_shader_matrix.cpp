@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <vector>
 
@@ -592,6 +593,23 @@ namespace dxvk {
       }
       return similarShaderProjection(a.viewToProjection, b.viewToProjection);
     }
+
+    bool hasRegister(const uint64_t* pMask, uint32_t reg) {
+      return ((pMask[reg / 64] >> (reg % 64)) & 1u) != 0;
+    }
+
+    // The rounding of a world value made from a camera-relative one and the camera position.
+    float shaderWorldRounding(const Vector3& eye) {
+      return 1e-3f + 4e-6f * length(eye);
+    }
+
+    bool sameWorldValue(const Vector4& a, const Vector4& b, float rounding) {
+      return length(a.xyz() - b.xyz()) <= rounding + 4e-6f * length(a.xyz()) && a.w == b.w;
+    }
+
+    Vector4 worldValue(const Vector4& value, const Vector3& eye, float eyeScale) {
+      return Vector4(value.xyz() + eye * eyeScale, value.w);
+    }
   }
 
   ShaderRelativeClip solveShaderRelativeClip(const Matrix4& clip, const Matrix4& worldToView, const Matrix4& viewToProjection) {
@@ -686,11 +704,11 @@ namespace dxvk {
       return -1;
     }
     const float reach = shaderEyeTolerance(eye);
-    const float rounding = 1e-3f + 4e-6f * length(eye);
+    const float rounding = shaderWorldRounding(eye);
     int32_t nearest = -1;
     float nearestDistance = reach;
     for (uint32_t reg = 0; reg < count; ++reg) {
-      if (((pMask[reg / 64] >> (reg % 64)) & 1u) == 0) {
+      if (!hasRegister(pMask, reg)) {
         continue;
       }
       const float distance = length(pRegisters[reg].xyz() - eye);
@@ -751,6 +769,120 @@ namespace dxvk {
       }
     }
     return -1;
+  }
+
+  ShaderEyeRegisters::Sample& ShaderEyeRegisters::findCopy(Source& source, const Learned& learned, const Vector3& eye,
+                                                           const Vector4* pRegisters, uint32_t count, const uint64_t* pMask) {
+    std::vector<Sample>& copies = source.copies;
+    if (source.frame != m_frame) {
+      source.frame = m_frame;
+      source.next = 0;
+    }
+    const size_t first = source.next++;
+
+    const float rounding = shaderWorldRounding(eye);
+    for (size_t i = 0; i < copies.size() && !learned.registers.empty(); ++i) {
+      const size_t index = (first + i) % copies.size();
+      Sample& sample = copies[index];
+      if (sample.lastFrame == m_frame) {
+        continue;
+      }
+      bool compared = false;
+      bool same = true;
+      for (const uint32_t reg : learned.registers) {
+        if (reg < count && hasRegister(pMask, reg) && hasRegister(sample.valid.data(), reg)) {
+          compared = true;
+          same = sameWorldValue(worldValue(pRegisters[reg], eye, learned.eyeScale[reg]), sample.world[reg], rounding);
+          if (!same) {
+            break;
+          }
+        }
+      }
+      if (compared && same) {
+        source.next = index + 1;
+        return sample;
+      }
+    }
+
+    // Before anything is learned, only the draw order tells copies apart.
+    if (learned.registers.empty() && first < copies.size() && copies[first].lastFrame != m_frame) {
+      return copies[first];
+    }
+
+    // The draw is new or has moved, so it takes over a sample that no copy used in this frame or the last one.
+    constexpr size_t kMaxCopies = 1024;
+    Sample* pOldest = nullptr;
+    for (Sample& sample : copies) {
+      if (pOldest == nullptr || sample.lastFrame < pOldest->lastFrame) {
+        pOldest = &sample;
+      }
+    }
+    if (pOldest != nullptr && (pOldest->lastFrame + 1 < m_frame || copies.size() >= kMaxCopies)) {
+      *pOldest = Sample();
+      return *pOldest;
+    }
+    copies.emplace_back();
+    return copies.back();
+  }
+
+  std::vector<std::pair<uint32_t, Vector4>> ShaderEyeRegisters::stabilize(uint64_t shader, uint64_t source, const Vector3& eye,
+                                                                          const Vector4* pRegisters, uint32_t count,
+                                                                          const uint64_t* pMask) {
+    count = std::min(count, kRegisters);
+    Learned& learned = m_shaders[shader];
+    Sample& sample = findCopy(m_sources[source], learned, eye, pRegisters, count, pMask);
+    sample.lastFrame = m_frame;
+
+    // A register whose change is the camera's move, or its negation, follows the camera.
+    const float rounding = shaderWorldRounding(eye);
+    const Vector3 move = eye - sample.eye;
+    const float distance = length(move);
+    if (sample.raw.size() == count && distance > 4.f * rounding) {
+      const float tolerance = rounding + 1e-3f * distance;
+      for (uint32_t reg = 0; reg < count; ++reg) {
+        if (learned.eyeScale[reg] != 0 || !hasRegister(pMask, reg)) {
+          continue;
+        }
+        const Vector3 change = pRegisters[reg].xyz() - sample.raw[reg].xyz();
+        if (length(change + move) <= tolerance) {
+          learned.eyeScale[reg] = 1;
+        } else if (length(change - move) <= tolerance) {
+          learned.eyeScale[reg] = -1;
+        } else {
+          continue;
+        }
+        learned.registers.insert(std::lower_bound(learned.registers.begin(), learned.registers.end(), reg), reg);
+      }
+    }
+    sample.eye = eye;
+    sample.raw.assign(pRegisters, pRegisters + count);
+    sample.world.resize(count);
+
+    std::vector<std::pair<uint32_t, Vector4>> stable;
+    for (const uint32_t reg : learned.registers) {
+      if (reg >= count || !hasRegister(pMask, reg)) {
+        continue;
+      }
+      const Vector4 value = worldValue(pRegisters[reg], eye, learned.eyeScale[reg]);
+      if (!hasRegister(sample.valid.data(), reg) || !sameWorldValue(value, sample.world[reg], rounding)) {
+        sample.world[reg] = value;
+        sample.valid[reg / 64] |= uint64_t(1) << (reg % 64);
+      }
+      stable.emplace_back(reg, sample.world[reg]);
+    }
+    return stable;
+  }
+
+  void ShaderEyeRegisters::finishFrame() {
+    ++m_frame;
+    // A mesh in a buffer the game refills is a new source in every frame, so sources are forgotten soon.
+    constexpr uint32_t kForgetFrames = 60;
+    if (m_frame % kForgetFrames != 0) {
+      return;
+    }
+    for (auto it = m_sources.begin(); it != m_sources.end();) {
+      it = it->second.frame + kForgetFrames < m_frame ? m_sources.erase(it) : std::next(it);
+    }
   }
 
   Matrix4 loadShaderMatrix(const Vector4* pRegisters, uint32_t registerCount, bool transposed) {

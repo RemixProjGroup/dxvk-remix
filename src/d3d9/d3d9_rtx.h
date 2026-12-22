@@ -863,6 +863,11 @@ namespace dxvk {
       // and only the shader's other constants tell where the object stands.
       bool eyeRelative = false;
       Vector3 eye;
+      // The registers of a camera-relative draw that follow the camera, in order, with the world value each stands for.
+      // The hashes take these values instead of the registers.
+      std::vector<std::pair<uint32_t, Vector4>> stableRegisters;
+      // One of them reaches the position, so the draw stands in the world and does not move with the camera.
+      bool placedByConstants = false;
       // The camera-relative draw was placed with the camera its own constants hold, so it does not wait for the frame camera.
       bool ownCamera = false;
       // The camera position the draw was placed with is not in its constants, so the camera has moved since.
@@ -1039,6 +1044,7 @@ namespace dxvk {
     // that held the camera position in an earlier draw.
     ShaderFrameCameras m_frameCameras;
     std::unordered_map<XXH64_hash_t, uint32_t> m_relativeEyeRegisters;
+    ShaderEyeRegisters m_eyeRegisters;
     void recordFrameCamera(const WorldSpaceFrameCamera& camera);
     // rtx.worldSpaceCapture.logChangingConstants: camera-relative draws by outcome since the last log line.
     struct RelativeClipCounts {
@@ -1081,6 +1087,8 @@ namespace dxvk {
     // pNote receives the reason for the log when it is not null.
     std::optional<WorldSpaceFrameCamera> resolveRelativeClip(const std::vector<DxsoCtab::Constant>& ctab,
                                                              const WorldSpaceFrameCamera* pMainCamera, std::string* pNote);
+    // Lets a camera-relative draw keep its identity while the camera moves.
+    void stabilizeEyeRegisters(XXH64_hash_t meshKey);
 
     // True when every vertex element the draw reads lies inside its stream's buffer,
     // and a stream with a stride holds the whole range.

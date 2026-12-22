@@ -5,6 +5,7 @@
 #include "../../../src/d3d9/d3d9_shader_matrix.h"
 #include "../../../src/d3d9/d3d9_constant_set.h"
 #include "../../../src/d3d9/d3d9_constant_layout.h"
+#include "../../../src/util/xxHash/xxhash.h"
 
 namespace dxvk {
   Logger Logger::s_instance("test_shader_matrix.log");
@@ -355,6 +356,81 @@ namespace {
     require(confirm(0.8f, 5) == -1, "Another view at the same place confirms the camera.");
   }
 
+  // The hash a draw's identity takes from its constants.
+  uint64_t stableIdentity(dxvk::ShaderEyeRegisters& eyes, const dxvk::Vector3& eye, std::vector<dxvk::Vector4>& registers) {
+    const uint64_t everyRegister = ~uint64_t(0);
+    int32_t last = -1;
+    for (const auto& [reg, value] : eyes.stabilize(7, 42, eye, registers.data(), uint32_t(registers.size()), &everyRegister)) {
+      require(int32_t(reg) > last, "The registers that follow the camera are out of order.");
+      last = int32_t(reg);
+      registers[reg] = value;
+    }
+    return XXH3_64bits(registers.data(), registers.size() * sizeof(dxvk::Vector4));
+  }
+
+  void testEyeRegistersKeepIdentity() {
+    using namespace dxvk;
+    ShaderEyeRegisters eyes;
+    const Vector3 plants[2] = { Vector3(803.1f, 40.2f, -590.7f), Vector3(820.6f, 39.8f, -611.3f) };
+    // One draw places a batch of plants relative to the camera.
+    const auto batch = [&](const Vector3& eye, const Vector3& moved) {
+      return std::vector<Vector4> { Vector4(eye, 1.f), Vector4(0.8f, 0.f, 0.6f, 0.f), Vector4(plants[0] - eye, 1.f),
+                                    Vector4(1.f, 1.f, 1.f, 0.f), Vector4(plants[1] + moved - eye, 2.f) };
+    };
+    uint64_t first = 0;
+    for (uint32_t frame = 0; frame < 12; ++frame) {
+      const Vector3 eye(812.25f + 0.37f * frame, 41.5f + 0.01f * frame, -603.75f - 0.29f * frame);
+      // A camera position solved from a clip matrix has rounding of its own.
+      const Vector3 solved = eye + Vector3(float(frame % 3) * 1e-4f, -float(frame % 2) * 1e-4f, 5e-5f);
+      std::vector<Vector4> registers = batch(eye, Vector3(0.f));
+      const uint64_t identity = stableIdentity(eyes, solved, registers);
+      // The first camera movement shows which registers follow the camera.
+      if (frame == 1) {
+        first = identity;
+      }
+      require(frame < 2 || identity == first, "A moving camera changed the identity of a camera-relative draw.");
+      eyes.finishFrame();
+    }
+
+    std::vector<Vector4> registers = batch(Vector3(820.f, 41.6f, -610.f), Vector3(0.5f, 0.f, 0.f));
+    require(stableIdentity(eyes, Vector3(820.f, 41.6f, -610.f), registers) != first, "A plant that moved kept its identity.");
+    require(length(registers[2].xyz() - plants[0]) < 1e-2f && length(registers[4].xyz() - plants[1] - Vector3(0.5f, 0.f, 0.f)) < 1e-2f,
+            "A camera-relative register does not give its place in the world.");
+    require(length(registers[0].xyz()) < 1e-2f, "The camera position itself does not count as following the camera.");
+    require(registers[1].x == 0.8f && registers[3].x == 1.f && registers[4].w == 2.f, "A value that does not follow the camera changed.");
+
+    // A register left out of the mask can hold another draw's value.
+    const uint64_t masked = 0x1F & ~(uint64_t(1) << 4);
+    eyes.finishFrame();
+    registers = batch(Vector3(821.f, 41.6f, -610.f), Vector3(0.f));
+    const auto stable = eyes.stabilize(7, 42, Vector3(821.f, 41.6f, -610.f), registers.data(), 5, &masked);
+    require(stable.size() == 2 && stable[0].first == 0 && stable[1].first == 2, "A register outside the mask was followed.");
+  }
+
+  // Many games sort their draws by distance, so the copies of a mesh change their order while the camera turns.
+  void testEyeRegistersTellCopiesApartByPlace() {
+    using namespace dxvk;
+    const Vector3 plants[3] = { Vector3(803.1f, 40.2f, -590.7f), Vector3(820.6f, 39.8f, -611.3f), Vector3(790.4f, 41.1f, -620.9f) };
+    ShaderEyeRegisters eyes;
+    uint64_t first[3] = {};
+    for (uint32_t frame = 0; frame < 16; ++frame) {
+      const Vector3 eye(812.25f + 0.37f * frame, 41.5f + 0.01f * frame, -603.75f - 0.29f * frame);
+      const Vector3 solved = eye + Vector3(float(frame % 3) * 1e-4f, -float(frame % 2) * 1e-4f, 5e-5f);
+      // The order holds for the first frames, in which the camera movement shows which register follows it.
+      constexpr uint32_t kOrders[3][3] = { { 0, 1, 2 }, { 2, 0, 1 }, { 1, 0, 2 } };
+      for (const uint32_t plant : kOrders[frame < 4 ? 0 : frame % 3]) {
+        std::vector<Vector4> registers = { Vector4(plants[plant] - eye, 1.f), Vector4(0.8f, 0.f, 0.6f, 0.f) };
+        const uint64_t identity = stableIdentity(eyes, solved, registers);
+        if (frame == 2) {
+          first[plant] = identity;
+        }
+        require(frame < 2 || identity == first[plant], "A copy drawn in another order changed its identity.");
+        require(frame < 2 || length(registers[0].xyz() - plants[plant]) < 1e-2f, "A copy took another copy's place.");
+      }
+      eyes.finishFrame();
+    }
+  }
+
 }
 
 int main() {
@@ -371,6 +447,8 @@ int main() {
     testRelativeClip();
     testRelativeClipFarFromOrigin();
     testFrameCameras();
+    testEyeRegistersKeepIdentity();
+    testEyeRegistersTellCopiesApartByPlace();
   } catch (const std::exception& error) {
     std::cerr << error.what() << std::endl;
     return 1;
