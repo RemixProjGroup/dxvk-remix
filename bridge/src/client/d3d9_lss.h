@@ -74,7 +74,6 @@ class Direct3D9Ex_LSS: public D3DBase<IDirect3D9Ex> {
   std::unordered_map<size_t, UINT> m_adapterModeCount;
   std::unordered_map<size_t, D3DDISPLAYMODE> m_enumAdapterMode;
   std::unordered_map<size_t, D3DCAPS9> m_deviceCaps;
-  std::unordered_map<UINT, D3DDISPLAYMODE> m_adapterDisplayMode;
   void onDestroy() override;
 
 public:

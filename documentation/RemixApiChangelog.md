@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface or header change. See `docs/RemixApi.md`, "Object picking values".
 
 ### Changed
+- 2026-12-22: through the bridge, `SetGameValue` returns without waiting for the 64-bit
+  runtime. It checks its arguments as the runtime does, and a later `GetGameValue` reads the
+  new value. A failure in the 64-bit process is in the server's log. No interface or header
+  change.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent
@@ -61,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-22: the 32-bit bridge client exports `remixapi_UpdateMaterial`,
+  `remixapi_UpdateTexture`, `remixapi_CreateConfigLayer`, `remixapi_SetConfigLayerBlends`,
+  `remixapi_DestroyConfigLayer` and `remixapi_GetConfigValue`. No interface or header change.
+  See `docs/RemixApi.md`, "Updates and config layers through the bridge".
 - 2026-12-21: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
   `occlusionTexture` (`uint64_t` hash of a linear texture created via
   `remixapi_CreateTexture`, 0 = none), whose red channel multiplies

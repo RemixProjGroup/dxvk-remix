@@ -24,6 +24,7 @@
 #include "d3d9_swapchain.h"
 #include "d3d9_surface.h"
 #include "d3d9_surfacebuffer_helper.h"
+#include "display_mode.h"
 #include "swapchain_map.h"
 #include "util_monitor.h"
 #include "../../../src/util/util_frame_pacer.h"
@@ -298,19 +299,19 @@ HRESULT Direct3DSwapChain9_LSS::GetRasterStatus(D3DRASTER_STATUS* pRasterStatus)
   if (pRasterStatus == nullptr)
     return D3DERR_INVALIDCALL;
 
-  D3DDISPLAYMODEEX mode;
-  mode.Size = sizeof(mode);
-  if (m_pDevice->GetDisplayModeEx(0, &mode, nullptr) != S_OK)
+  D3DDISPLAYMODE mode;
+  if (FAILED(getPrimaryDisplayMode(&mode))) {
     return D3DERR_INVALIDCALL;
+  }
 
-  uint32_t scanLineCount = mode.Height + vBlankLineCount;
+  // Windows reports 0 or 1 for the display's default refresh rate.
+  const uint64_t refreshRate = mode.RefreshRate > 1 ? mode.RefreshRate : 60;
+  const uint64_t scanLineCount = mode.Height + vBlankLineCount;
+  const uint64_t frameNs = 1000000000ull / refreshRate;
+  const uint64_t nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+    std::chrono::high_resolution_clock::now().time_since_epoch()).count();
 
-  auto nowUs = std::chrono::time_point_cast<std::chrono::microseconds>(std::chrono::high_resolution_clock::now()).time_since_epoch();
-
-  auto frametimeUs = std::chrono::microseconds(1000000u / mode.RefreshRate);
-  auto scanLineUs = frametimeUs / scanLineCount;
-
-  pRasterStatus->ScanLine = (nowUs % frametimeUs) / scanLineUs;
+  pRasterStatus->ScanLine = static_cast<UINT>((nowNs % frameNs) * scanLineCount / frameNs);
   pRasterStatus->InVBlank = pRasterStatus->ScanLine >= mode.Height;
 
   if (pRasterStatus->InVBlank)

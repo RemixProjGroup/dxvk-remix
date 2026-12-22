@@ -30,6 +30,18 @@ Entry format:
 
 ## 2026-12-22
 
+### 32-bit games: plugins can update materials and textures and fade config layers
+The bridge client now forwards `remixapi_UpdateMaterial`, `remixapi_UpdateTexture`, the config layer calls and `remixapi_GetConfigValue`, which only 64-bit hosts could use. A plugin for a 32-bit game no longer has to destroy and create a material to change its wetness, or upload a whole texture to change a corner of it. The updates and blends do not wait for the 64-bit process.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md#updates-and-config-layers-through-the-bridge)
+
+### 32-bit games: no wait for the server on display mode questions and game values
+A game that asks for the display mode every frame, as New Vegas does through its engine, waited each time until the 64-bit process had worked through everything queued before. The bridge client now asks Windows itself and keeps the answer for a quarter of a second, or until the screen size changes. `GetAdapterDisplayMode` no longer returns the mode from the game's start after a mode change. `GetRasterStatus`, which always failed through the bridge, now works. `GetDisplayModeEx` and `GetAdapterDisplayModeEx` accept a null rotation. A plugin's `SetGameValue` returns without waiting as well, and a failure on the server is in the server's log.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.

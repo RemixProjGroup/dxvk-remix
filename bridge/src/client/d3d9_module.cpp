@@ -23,6 +23,7 @@
 
 #include "d3d9_device.h"
 #include "d3d9_swapchain.h"
+#include "display_mode.h"
 #include "remix_state.h"
 
 #include "util_bridge_assert.h"
@@ -239,39 +240,12 @@ HRESULT Direct3D9Ex_LSS::EnumAdapterModes(UINT Adapter, D3DFORMAT Format, UINT M
 HRESULT Direct3D9Ex_LSS::GetAdapterDisplayMode(UINT Adapter, D3DDISPLAYMODE* pMode) {
   LogFunctionCall();
 
-  // Check Adapter Count if cached
-  if (m_adapterCount != 0 && Adapter >= m_adapterCount) {
-    return  D3DERR_INVALIDCALL;
+  // Adapter 0 always exists, so only a question about another one has to know the adapter count.
+  if (Adapter != 0 && Adapter >= GetAdapterCount()) {
+    return D3DERR_INVALIDCALL;
   }
 
-  if (m_adapterDisplayMode.find(Adapter) != m_adapterDisplayMode.end()) {
-    *pMode = m_adapterDisplayMode[Adapter];
-    return S_OK;
-  }
-
-  ModuleBridge::ResponseTransaction responseTransaction;
-
-  UID currentUID = 0;
-  // Send command to server and wait for response
-  {
-    ModuleClientCommand c(Commands::IDirect3D9Ex_GetAdapterDisplayMode);
-    currentUID = c.get_uid();
-    c.send_data(Adapter);
-  }
-  WAIT_FOR_SERVER_RESPONSE("GetAdapterDisplayMode()", D3DERR_INVALIDCALL, currentUID);
-
-  HRESULT hresult = ModuleBridge::get_data();
-  if (SUCCEEDED(hresult)) {
-    D3DDISPLAYMODE& displayMode = m_adapterDisplayMode[Adapter];
-    uint32_t len = ModuleBridge::copy_data(displayMode);
-    if (len != sizeof(D3DDISPLAYMODE) && len != 0) {
-      Logger::err("GetAdapterDisplayMode() failed due to issue with data returned from server.");
-      hresult =  D3DERR_INVALIDCALL;
-    }
-    *pMode = displayMode;
-  }
-  ModuleBridge::pop_front();
-  return hresult;
+  return getPrimaryDisplayMode(pMode);
 }
 
 HRESULT Direct3D9Ex_LSS::CheckDeviceType(UINT Adapter, D3DDEVTYPE CheckType, D3DFORMAT DisplayFormat, D3DFORMAT BackBufferFormat, BOOL Windowed) {
@@ -549,44 +523,12 @@ HRESULT Direct3D9Ex_LSS::GetAdapterDisplayModeEx(UINT Adapter, D3DDISPLAYMODEEX*
   assert(m_ex);
   LogFunctionCall();
 
-  // Check Adapter Count if cached
-  if (m_adapterCount != 0 && Adapter >= m_adapterCount) {
-    return  D3DERR_INVALIDCALL;
+  // Adapter 0 always exists, so only a question about another one has to know the adapter count.
+  if (pMode == nullptr || (Adapter != 0 && Adapter >= GetAdapterCount())) {
+    return D3DERR_INVALIDCALL;
   }
 
-  if (pMode == nullptr) {
-    return  D3DERR_INVALIDCALL;
-  }
-
-  ModuleBridge::ResponseTransaction responseTransaction;
-
-  UID currentUID = 0;
-  // Send command to server and wait for response
-  {
-    ModuleClientCommand c(Commands::IDirect3D9Ex_GetAdapterDisplayModeEx);
-    currentUID = c.get_uid();
-    c.send_data(Adapter);
-    c.send_data(sizeof(D3DDISPLAYMODEEX), pMode);
-    c.send_data(sizeof(D3DDISPLAYROTATION), pRotation);
-  }
-  WAIT_FOR_SERVER_RESPONSE("GetAdapterDisplayModeEx()", D3DERR_INVALIDCALL, currentUID);
-
-  HRESULT hresult = ModuleBridge::get_data();
-  if (SUCCEEDED(hresult)) {
-    uint32_t len = ModuleBridge::copy_data(*pMode);
-    if (len != sizeof(D3DDISPLAYMODEEX) && len != 0) {
-      Logger::err("GetAdapterDisplayModeEx() failed due to issue with data returned from server.");
-      hresult = D3DERR_INVALIDCALL;
-    }
-
-    len = ModuleBridge::copy_data(*pRotation);
-    if (len != sizeof(D3DDISPLAYROTATION) && len != 0) {
-      Logger::err("GetAdapterDisplayModeEx() failed due to issue with data returned from server.");
-      hresult = D3DERR_INVALIDCALL;
-    }
-  }
-  ModuleBridge::pop_front();
-  return hresult;
+  return getPrimaryDisplayMode(pMode, pRotation);
 }
 
 HRESULT Direct3D9Ex_LSS::CreateDeviceEx(

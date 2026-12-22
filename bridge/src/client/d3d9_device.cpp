@@ -37,6 +37,7 @@
 #include "d3d9_volumetexture.h"
 #include "shadow_map.h"
 #include "client_options.h"
+#include "display_mode.h"
 #include "swapchain_map.h"
 #include "config/global_options.h"
 #include "remix_api.h"
@@ -331,29 +332,12 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetDisplayMode(UINT iSwapChain, D3DDI
   ZoneScoped;
   LogFunctionCall();
 
-  if (pMode == NULL)
+  // The runtime answers for the implicit swap chain only.
+  if (iSwapChain != 0) {
     return D3DERR_INVALIDCALL;
-
-  DeviceBridge::ResponseTransaction responseTransaction;
-
-  UID currentUID = 0;
-  {
-    ClientMessage c(Commands::IDirect3DDevice9Ex_GetDisplayMode, getId());
-    currentUID = c.get_uid();
-    c.send_data(iSwapChain);
   }
-  WAIT_FOR_SERVER_RESPONSE("GetDisplayMode()", D3DERR_INVALIDCALL, currentUID);
 
-  HRESULT hresult = DeviceBridge::get_data();
-  if (SUCCEEDED(hresult)) {
-    uint32_t len = DeviceBridge::copy_data(*pMode);
-    if (len != sizeof(D3DDISPLAYMODE) && len != 0) {
-      Logger::err("GetDisplayMode() failed due to issue with data returned from server.");
-      hresult = D3DERR_INVALIDCALL;
-    }
-  }
-  DeviceBridge::pop_front();
-  return hresult;
+  return getPrimaryDisplayMode(pMode);
 }
 
 template<bool EnableSync>
@@ -3736,38 +3720,12 @@ HRESULT Direct3DDevice9Ex_LSS<EnableSync>::GetDisplayModeEx(UINT iSwapChain, D3D
   assert(m_ex);
   LogFunctionCall();
 
-  if (pMode == NULL || pRotation == NULL)
+  // The runtime answers for the implicit swap chain only.
+  if (iSwapChain != 0) {
     return D3DERR_INVALIDCALL;
-
-  
-  DeviceBridge::ResponseTransaction responseTransaction;
-
-
-  UID currentUID = 0;
-  {
-    ClientMessage c(Commands::IDirect3DDevice9Ex_GetDisplayModeEx, getId());
-    currentUID = c.get_uid();
-    c.send_data(iSwapChain);
   }
-  WAIT_FOR_SERVER_RESPONSE("GetDisplayModeEx()", D3DERR_INVALIDCALL, currentUID);
 
-  HRESULT hresult = DeviceBridge::get_data();
-
-  if (SUCCEEDED(hresult)) {
-    uint32_t len = DeviceBridge::copy_data(*pMode);
-    if (len != sizeof(D3DDISPLAYMODEEX) && len != 0) {
-      Logger::err("GetDisplayModeEx() failed getting display mode due to issue with data returned from server.");
-      hresult = D3DERR_INVALIDCALL;
-    }
-
-    len = DeviceBridge::copy_data(*pRotation);
-    if (len != sizeof(D3DDISPLAYROTATION) && len != 0) {
-      Logger::err("GetDisplayModeEx() failed getting display rotation due to issue with data returned from server.");
-      hresult = D3DERR_INVALIDCALL;
-    }
-  }
-  DeviceBridge::pop_front();
-  return hresult;
+  return getPrimaryDisplayMode(pMode, pRotation);
 }
 
 using ShaderType = BaseDirect3DDevice9Ex_LSS::ShaderConstants::ShaderType;
