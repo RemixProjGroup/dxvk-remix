@@ -21,12 +21,15 @@
  */
 #include "pch.h"
 
+#include <new>
+
 #include "d3d9_lss.h"
 #include "d3d9_util.h"
 #include "d3d9_surface.h"
 #include "d3d9_texture.h"
 #include "d3d9_cubetexture.h"
 
+#include "client_memory_stats.h"
 #include "d3d9_surfacebuffer_helper.h"
 #include "util_bridge_assert.h"
 #include "util_gdi.h"
@@ -49,10 +52,11 @@ Direct3DSurface9_LSS::~Direct3DSurface9_LSS() {
     const auto surfaceSize =
       bridge_util::calcTotalSizeOfRect(m_desc.Width, m_desc.Height, m_desc.Format);
 
-    g_totalSurfaceShadow -= surfaceSize;
+    const uint64_t total = ClientMemoryStats::surfaceShadowBytes.fetch_sub(surfaceSize) - surfaceSize;
+    ClientMemoryStats::surfaceShadows.fetch_sub(1);
     Logger::trace(format_string("Releasing shadow of surface [%p] "
-                                "(size: %zd, total surface shadow size: %zd)",
-                                this, surfaceSize, g_totalSurfaceShadow));
+                                "(size: %zd, total surface shadow size: %llu)",
+                                this, surfaceSize, total));
   }
 }
 
@@ -221,11 +225,16 @@ bool Direct3DSurface9_LSS::lock(D3DLOCKED_RECT& lockedRect, const RECT* pRect, c
     m_lockInfoQueue.push({ lockedRect, rect, flags, m_bufferId, discardBufId });
   } else {
     if (!m_shadow) {
-      m_shadow.reset(new uint8_t[surfaceSize]);
-      g_totalSurfaceShadow += surfaceSize;
+      m_shadow.reset(new (std::nothrow) uint8_t[std::max<size_t>(surfaceSize, 1)]);
+      if (!m_shadow) {
+        Logger::err(format_string("Surface lock failed to allocate %zu bytes in the bridge client.", size_t(surfaceSize)));
+        return false;
+      }
+      const uint64_t total = ClientMemoryStats::surfaceShadowBytes.fetch_add(surfaceSize) + surfaceSize;
+      ClientMemoryStats::surfaceShadows.fetch_add(1);
       Logger::trace(format_string("Allocated a shadow for surface [%p] "
-                                  "(size: %zd, total surface shadow size: %zd)",
-                                  this, surfaceSize, g_totalSurfaceShadow));
+                                  "(size: %zd, total surface shadow size: %llu)",
+                                  this, surfaceSize, total));
     }
 
     const size_t byteOffset = bridge_util::calcImageByteOffset(lockedRect.Pitch, rect, m_desc.Format);
@@ -249,11 +258,28 @@ HRESULT Direct3DSurface9_LSS::unlock() {
     SharedHeap::deallocate(lockInfo.discardBufId);
   }
 
-  // If this is a read only access then don't bother sending anything to the server
-  if ((lockInfo.flags & D3DLOCK_READONLY) == 0) {
-    return sendDataToServer(lockInfo);
+  if (lockInfo.flags & D3DLOCK_READONLY) {
+    return S_OK;
   }
-  return S_OK;
+
+  const HRESULT result = sendDataToServer(lockInfo);
+  if (!bridge_util::Config::useTransientUploads() || FAILED(result) || m_isBackBuffer || m_keepClientCopy ||
+      m_bUseSharedHeap || !m_shadow || !m_lockInfoQueue.empty()) {
+    return result;
+  }
+
+  // Video decoding updates only the changed pixels of the L8 and A8 planes even on a full lock.
+  const RECT& rect = lockInfo.rect;
+  const bool fullUpload = rect.left == 0 && rect.top == 0 &&
+    rect.right == LONG(m_desc.Width) && rect.bottom == LONG(m_desc.Height);
+  const bool videoPlane = m_desc.Format == D3DFMT_L8 || m_desc.Format == D3DFMT_A8;
+  if (fullUpload && !videoPlane && !(m_desc.Usage & D3DUSAGE_DYNAMIC)) {
+    const auto size = bridge_util::calcTotalSizeOfRect(m_desc.Width, m_desc.Height, m_desc.Format);
+    m_shadow.reset();
+    ClientMemoryStats::surfaceShadowBytes.fetch_sub(size);
+    ClientMemoryStats::surfaceShadows.fetch_sub(1);
+  }
+  return result;
 }
 
 RECT Direct3DSurface9_LSS::resolveLockInfoRect(const RECT* const pRect, const D3DSURFACE_DESC& desc) {
@@ -308,7 +334,7 @@ HRESULT Direct3DSurface9_LSS::sendDataToServer(const LockInfo& lockInfo) const {
         const uint32_t blobRows = std::min(rowsPerBlob, numRows - row);
         uint8_t* blobPacketPtr = c.begin_data_blob(size_t(blobRows) * rowSize);
         if (blobPacketPtr == nullptr) {
-          break;
+          return E_OUTOFMEMORY;
         }
         for (uint32_t r = 0; r < blobRows; ++r) {
           memcpy(blobPacketPtr + size_t(r) * rowSize,

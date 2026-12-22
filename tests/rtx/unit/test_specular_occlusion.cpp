@@ -146,7 +146,7 @@ namespace dxvk {
     }
 
     void testArgs() {
-      static_assert(sizeof(OpaqueMaterialArgs) == 96, "The opaque material arguments are six 16-byte rows.");
+      static_assert(sizeof(OpaqueMaterialArgs) == 112, "The opaque material arguments are seven 16-byte rows.");
       const OpaqueMaterialArgs defaults;
       require(defaults.specularOcclusionMode == 0, "Specular occlusion must be off by default in the shader arguments.");
       OpaqueMaterialArgs filled;

@@ -1,0 +1,107 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include "rtx/utility/hex_tiling.h"
+
+// Hides the repetition of a tiled texture on surfaces of the Hex Tiling category (documentation/HexTiling.md).
+// Included by surface_interaction.slangh. The maths is in hex_tiling.h.
+
+// Returns true when the hit's textures are read through the hexagonal cells. A cell count of 0 is the off switch.
+bool surfaceUsesHexTiling(Surface surface)
+{
+  return surface.isHexTiled && cb.opaqueMaterialArgs.hexTilingCellsPerUnit > 0.0f;
+}
+
+HexTilingGrid surfaceHexTilingGrid(vec2 textureCoordinates)
+{
+  const float sharpness =
+    float(cb.opaqueMaterialArgs.hexTilingSettings & HEX_TILING_SETTINGS_SHARPNESS_MASK) / HEX_TILING_SETTINGS_SHARPNESS_SCALE;
+  return hexTilingCreateGrid(textureCoordinates, cb.opaqueMaterialArgs.hexTilingCellsPerUnit, sharpness);
+}
+
+// Moves the interaction's texture coordinates to one cell of the grid, picked at random by weight, so every later
+// texture read of the hit (parallax included) sees that cell. With rotation the gradients, the tangent frame and the
+// base surface of the displacement turn along. The gradients otherwise stay those of the unmoved coordinates.
+//
+// Call it once per hit, before the material is evaluated, and only where the hit's opacity is not in question: the
+// opacity-only paths read the unmoved coordinates. The random number is a hash of the hit and the frame. It takes
+// nothing from the path's random sequences, and evaluating the same hit twice in a frame picks the same cell.
+//
+// grid is the grid at the unmoved coordinates (surfaceHexTilingGrid). Its weights may have been changed.
+void surfaceInteractionMoveToHexCell(HexTilingGrid grid, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
+{
+  const float cellsPerUnit = cb.opaqueMaterialArgs.hexTilingCellsPerUnit;
+
+  uint hash = hexTilingHashCombine(hexTilingHash(cb.frameIdx), rayInteraction.barycentricCoordinates);
+  hash = hexTilingHashCombine(hash, rayInteraction.primitiveIndex);
+  hash = hexTilingHashCombine(hash, rayInteraction.surfaceIndex);
+
+  const uint corner = hexTilingPickCorner(grid, hexTilingHashToFloat(hash));
+  const HexTilingCell cell = hexTilingCorner(grid, corner);
+  const bool rotate = (cb.opaqueMaterialArgs.hexTilingSettings & HEX_TILING_SETTINGS_ROTATION) != 0;
+  const HexTilingTransform transform = hexTilingCellTransform(cell, rotate);
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+  if ((cb.opaqueMaterialArgs.hexTilingSettings & HEX_TILING_SETTINGS_BLEND_PRIMARY) != 0)
+  {
+    surfaceInteraction.hexTilingBaseCoordinates = surfaceInteraction.textureCoordinates;
+    surfaceInteraction.hexTilingCorner = corner + 1;
+    surfaceInteraction.hexTilingWeights = vec3(grid.weights[0], grid.weights[1], grid.weights[2]);
+  }
+#endif
+
+  surfaceInteraction.textureCoordinates =
+    hexTilingTextureCoordinates(cell, transform, surfaceInteraction.textureCoordinates, cellsPerUnit);
+
+  if (rotate)
+  {
+    surfaceInteraction.textureGradientX = hexTilingRotate(transform, surfaceInteraction.textureGradientX);
+    surfaceInteraction.textureGradientY = hexTilingRotate(transform, surfaceInteraction.textureGradientY);
+
+    // The derivatives of the position over the turned coordinates.
+    const vec3 rawTangent = surfaceInteraction.rawTangent;
+    surfaceInteraction.rawTangent = transform.cosine * rawTangent - transform.sine * surfaceInteraction.rawBitangent;
+    surfaceInteraction.rawBitangent = transform.sine * rawTangent + transform.cosine * surfaceInteraction.rawBitangent;
+    const vec3 geometryTangent = surfaceInteraction.geometryTangent;
+    surfaceInteraction.geometryTangent = transform.cosine * geometryTangent - transform.sine * surfaceInteraction.geometryBitangent;
+    surfaceInteraction.geometryBitangent = transform.sine * geometryTangent + transform.cosine * surfaceInteraction.geometryBitangent;
+
+    // The base surface's slope and second derivatives (uu, uv, vv) over the turned coordinates.
+    const vec3 quadric = surfaceInteraction.pomBaseQuadric;
+    const vec2 column0 = hexTilingRotate(transform, vec2(quadric.x, quadric.y));
+    const vec2 column1 = hexTilingRotate(transform, vec2(quadric.y, quadric.z));
+    const vec2 row0 = hexTilingRotate(transform, vec2(column0.x, column1.x));
+    const vec2 row1 = hexTilingRotate(transform, vec2(column0.y, column1.y));
+    surfaceInteraction.pomBaseQuadric = vec3(row0.x, row0.y, row1.y);
+    surfaceInteraction.pomBaseLinear.yz = hexTilingRotate(transform, surfaceInteraction.pomBaseLinear.yz);
+  }
+}
+
+// Moves a hit of a hex-tiled surface to one cell. Light bounces and light samples use this one, which reads no texture.
+void surfaceInteractionApplyHexTiling(Surface surface, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
+{
+  if (surfaceUsesHexTiling(surface))
+  {
+    surfaceInteractionMoveToHexCell(surfaceHexTilingGrid(surfaceInteraction.textureCoordinates), rayInteraction, surfaceInteraction);
+  }
+}

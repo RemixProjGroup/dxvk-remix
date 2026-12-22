@@ -242,6 +242,11 @@ namespace dxvk {
     RTX_OPTION("rtx", fast_unordered_set, hairCardTextures, {},
                   "Textures on draw calls that should be treated as alpha-tested hair cards.\n"
                   "Tagged materials preserve fine texture detail, render as cutouts instead of alpha blends, and disable backface culling.");
+    RTX_OPTION("rtx", fast_unordered_set, hexTilingTextures, {},
+                  "Textures whose visible repetition should be hidden, such as ground, rock, plaster, dirt and grass.\n"
+                  "Tagged surfaces show the texture as irregular patches, each taken from another place in it, that fade into each other. The controls are in the rtx.hexTiling options.\n"
+                  "Do not tag textures with a regular pattern, such as bricks, planks, tiles or text: their lines break at the patch borders. It also does not suit textures that hold several unrelated images.\n"
+                  "It works on solid surfaces. Cutouts, blended surfaces, decals, water, UI, sky, hair, eyes, baked terrain and animated textures stay as they are.");
     RTX_OPTION("rtx", float, hairCardMipBias, -32.0f,
                "The mip level bias applied to textures on materials tagged as hair cards. Large negative values preserve thin strand detail at a distance.");
     RTX_OPTION("rtx", float, hairCardRoughnessScale, 1.0f,
@@ -364,6 +369,9 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx", TaauPreset, taauPreset, TaauPreset::Balanced,  "Adjusts TAA-U scaling factor, trades quality for performance.",
                     args.flags = RtxOptionFlags::UserSetting);
     static void graphicsPresetOnChange(DxvkDevice* device);
+    static void recordFallback(RtxOptionImpl& option, int value);
+    // Removes the recorded fallbacks that the Quality layer still holds, and forgets all recorded fallbacks.
+    static void dropFallbacksFromQualityLayer();
     RTX_OPTION_ARGS("rtx", GraphicsPreset, graphicsPreset, GraphicsPreset::Auto, "Overall rendering preset, higher presets result in higher image quality, lower presets result in better performance. 0: Ultra, 1: High, 2: Medium, 3: Low, 4: Custom, 5: Auto (chosen from the GPU at startup: Low on NVIDIA GPUs older than Ampere, on other vendors' GPUs and on Ampere GPUs with 8 GB of video memory or less, Medium on the others), 6: Very Low (Low's values). Medium, Low and Very Low switch performance mode (rtx.ptPerformance.enable) on, and Ultra and High switch it off.",
                     args.environment = "DXVK_GRAPHICS_PRESET_TYPE",
                     args.onChangeCallback = &graphicsPresetOnChange,
@@ -549,7 +557,8 @@ namespace dxvk {
                  "rtx.displacement.referenceWorldUnitsPerUv divided by the triangle's world units per UV, limited by "
                  "rtx.displacement.maxWorldUnitDepthScale, so the same material depth only gives the same relief as "
                  "the other modes at the reference density. Self-shadows use the same depth. Shell tracing "
-                 "(rtx.displacement.shell.enable) always uses world-unit depth.");
+                 "(rtx.displacement.shell.enable) always uses world-unit depth, unless "
+                 "rtx.displacement.shell.followWorldUnitDepth is on.");
       RTX_OPTION("rtx.displacement", float, referenceWorldUnitsPerUv, 256.0f,
                  "SCCR: the texture density, in world units per UV unit (the world size of one texture repeat), at "
                  "which rtx.displacement.enableWorldUnitDepth leaves material depths unchanged. This depends on the "
@@ -579,6 +588,29 @@ namespace dxvk {
                  "relief point the march found instead of at the mesh. Upscalers such as DLSS then reproject the carved "
                  "texels with their own depth, which stops deep relief from smearing or swimming when the camera moves. "
                  "Shading positions, lighting distances and self-shadows still use the mesh.");
+      // Opt-in SCCR additions: each one's off value leaves the picture as it was.
+      RTX_OPTION("rtx.displacement", float, shadowSoftness, 0.0f,
+                 "SCCR: soft self-shadows. The angular radius in degrees of a penumbra added on top of the light's own "
+                 "size (which the path tracer already samples): the shadow fades out where the light ray passes the "
+                 "relief by less than this cone, so it widens with the occluder's distance and stays sharp at contact. "
+                 "0 = hard self-shadows (the default). The Max SCCR quality level sets 3. At most 45.");
+      RTX_OPTION("rtx.displacement", int, wallProjection, 0,
+                 "SCCR: wall projection of the normal map. Steep walls in the relief (stone sides, brick edges, roots) "
+                 "stretch the top-down normal map, so they are lit like flat ground; this blends the normal map's two "
+                 "side projections in there (triplanar), each view weighed by the relief normal's component along it. "
+                 "0 = off (the default), 3 = on (the Max SCCR quality level sets it). The colour, roughness "
+                 "and metallic maps keep the top-down read. Two more height reads and up to two more normal map reads "
+                 "per camera hit (plain SCCR and shell); other rays are not affected.");
+      RTX_OPTION("rtx.displacement", float, distanceFadeStartPixels, 0.0f,
+                 "SCCR: the relief fades out once it is too small to see. Its size on screen is the parallax it can "
+                 "show, in camera pixels: the world depth, times the view's slope over the surface, over a pixel's "
+                 "world size there. At this many pixels the relief has its full depth; it fades to flat at "
+                 "rtx.displacement.distanceFadeEndPixels. From the camera position only, so self-shadows fade alike. "
+                 "Saves GPU time and shimmer far away without a visible line. 0 = off (the default); it runs only when the "
+                 "start is above the end, for example 16 and 7.");
+      RTX_OPTION("rtx.displacement", float, distanceFadeEndPixels, 7.0f,
+                 "SCCR: the relief's on-screen size, in camera pixels, at which the distance fade reaches flat "
+                 "(see rtx.displacement.distanceFadeStartPixels). 7 by default; it acts only while the start is above it.");
     } displacement;
 
     // Underwater look (sun absorption, procedural caustics, depth murk) on primary
@@ -651,17 +683,17 @@ namespace dxvk {
 
     // Camera
     struct FreeCam{
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveFaster,  {VirtualKey{VK_LSHIFT}}, "Move faster in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveForward = RSHIFT'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveForward, {VirtualKey{'W'}}, "Move forward in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveForward = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveLeft,    {VirtualKey{'A'}}, "Move left in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveLeft = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveBack,    {VirtualKey{'S'}}, "Move back in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveBack = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveRight,   {VirtualKey{'D'}}, "Move right in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveRight = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveUp,      {VirtualKey{'E'}}, "Move up in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveUp = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveDown,    {VirtualKey{'Q'}}, "Move down in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyMoveDown = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchDown,   {VirtualKey{'I'}}, "Pitch down in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyPitchDown = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchUp,     {VirtualKey{'K'}}, "Pitch up in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyPitchUp = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawLeft,     {VirtualKey{'J'}}, "Yaw left in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyYawLeft = P'");
-      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawRight,    {VirtualKey{'L'}}, "Yaw right in free camera mode.\nExample override: 'rtx.rtx.freeCam.keyYawRight = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveFaster,  {VirtualKey{VK_LSHIFT}}, "Moves the free camera four times as fast while held.\nExample override: 'rtx.freeCam.keyMoveFaster = RSHIFT'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveForward, {VirtualKey{'W'}}, "Moves the free camera forward.\nExample override: 'rtx.freeCam.keyMoveForward = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveLeft,    {VirtualKey{'A'}}, "Moves the free camera left.\nExample override: 'rtx.freeCam.keyMoveLeft = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveBack,    {VirtualKey{'S'}}, "Moves the free camera back.\nExample override: 'rtx.freeCam.keyMoveBack = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveRight,   {VirtualKey{'D'}}, "Moves the free camera right.\nExample override: 'rtx.freeCam.keyMoveRight = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveUp,      {VirtualKey{'E'}}, "Moves the free camera up.\nExample override: 'rtx.freeCam.keyMoveUp = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyMoveDown,    {VirtualKey{'Q'}}, "Moves the free camera down.\nExample override: 'rtx.freeCam.keyMoveDown = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchDown,   {VirtualKey{'I'}}, "Tilts the free camera so that it looks up, as pulling a flight stick down does.\nExample override: 'rtx.freeCam.keyPitchDown = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyPitchUp,     {VirtualKey{'K'}}, "Tilts the free camera so that it looks down, as pushing a flight stick up does.\nExample override: 'rtx.freeCam.keyPitchUp = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawLeft,     {VirtualKey{'J'}}, "Turns the free camera left.\nExample override: 'rtx.freeCam.keyYawLeft = P'");
+      RTX_OPTION("rtx.freeCam", VirtualKeys, keyYawRight,    {VirtualKey{'L'}}, "Turns the free camera right.\nExample override: 'rtx.freeCam.keyYawRight = P'");
     } freeCam;
     RTX_OPTION_ENV("rtx", bool, shakeCamera, false, "RTX_FREE_CAMERA_ENABLE_ANIMATION", "Enables animation of the free camera.");
     RTX_OPTION_ENV("rtx", CameraAnimationMode, cameraAnimationMode, CameraAnimationMode::CameraShake_Pitch, "RTX_FREE_CAMERA_ANIMATION_MODE", "Free camera's animation mode.");
@@ -698,10 +730,12 @@ namespace dxvk {
                    "by a sparse update pass that traces one path per screen tile. The indirect pass ends a path in a "
                    "cell once that cell has converged.\n"
                    "Where the device lacks the features of the selected cache (SHARC: 64-bit buffer atomics, 16-bit "
-                   "storage and ray queries. NRC: an NVIDIA GPU), ReSTIR GI is used instead.",
+                   "storage and ray queries. NRC: an NVIDIA GPU), or the cache cannot start, ReSTIR GI is used instead.\n"
+                   "NRC switches to SHARC first where the device supports SHARC.",
                    args.environment = "RTX_INTEGRATE_INDIRECT_MODE",
                    args.flags = RtxOptionFlags::UserSetting);
-    RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset.",
+    RTX_OPTION_ARGS("rtx", UpscalerType, upscalerType, UpscalerType::DLSS, "Upscaling boosts performance with varying degrees of image quality tradeoff depending on the type of upscaler and the quality mode/preset."
+                    " When DLSS (or Ray Reconstruction) is not supported or fails to start, FSR is used instead, then XeSS, then TAA-U, whichever works; the replacement is not saved to the user settings.",
                     args.environment = "DXVK_UPSCALER_TYPE",
                     args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx", FrameGenerationType, frameGenerationType, FrameGenerationType::None,
@@ -740,10 +774,9 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx", bool, showUICursor, true, "If true, the ImGUI mouse cursor will be shown when the UI is active.\n"
                     "Can be toggled with Alt + Delete.", args.onChangeCallback = &showUICursorOnChange);
     
-    public: static void blockInputToGameInUIOnChange(DxvkDevice* device);
     RTX_OPTION_ARGS("rtx", bool, blockInputToGameInUI, true,
                     "If true, input will not be passed to the game when the UI is active.\n"
-                    "Can be toggled with Alt + Backspace", args.onChangeCallback = &blockInputToGameInUIOnChange, args.flags = RtxOptionFlags::NoSave);
+                    "Can be toggled with Alt + Backspace", args.flags = RtxOptionFlags::NoSave);
 
     RTX_OPTION_ARGS("rtx", bool, restoreCursorPosition, false,
                     "If true, the game's mouse cursor position will be restored when the Remix UI is closed.\n"
@@ -881,11 +914,11 @@ namespace dxvk {
                  "When off, anti-culling stops while the free camera is on and the objects it kept are dropped.");
 
       inline static bool isObjectAntiCullingEnabled() {
-        return anti_culling::active(Object::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
+        return anti_culling::active(Object::enable(), RtCamera::isFreeCameraEnabled(), enableWithFreeCamera());
       }
 
       inline static bool isLightAntiCullingEnabled() {
-        return anti_culling::active(Light::enable(), RtCamera::enableFreeCamera(), enableWithFreeCamera());
+        return anti_culling::active(Light::enable(), RtCamera::isFreeCameraEnabled(), enableWithFreeCamera());
       }
     };
 
@@ -1960,6 +1993,10 @@ namespace dxvk {
                  "The radius of the sphere used for eye normals on the cornea, in world units. Larger values make the "
                  "cornea look more spherical.");
       RTX_OPTION("rtx.eye", float, eyeWhitesAlbedoScale, 0.5F, "Brightness multiplier for the eye whites.");
+      RTX_OPTION_ARGS("rtx.eye", float, baseReflectivity, 0.04F,
+                      "Reflectivity of the eye surface at normal incidence (F0). "
+                      "0.04 is the value of other non-metal materials; larger values make the eye's reflections brighter.",
+                      args.minValue = 0.F, args.maxValue = 1.F);
       RTX_OPTION("rtx.eye", float, irisRadius, 0.165F,
                  "Size of an iris in the iris texture. "
                  "If the iris texture is sampled outside of this radius, it's assumed that that area is a transition to the eye whites, "
@@ -2080,6 +2117,23 @@ namespace dxvk {
     // Replaces DLSS when it is selected but unsupported, with FSR, then XeSS, then TAA-U, whichever the device supports first.
     // When FSR was picked here and then cannot start, replaces it with XeSS, then TAA-U. An FSR the user picked stays.
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
+
+    // Replaces DLSS (or DLSS-RR) after it failed at runtime, with FSR, then XeSS, then TAA-U, as for an unsupported DLSS.
+    // failedName names the upscaler in the log line.
+    static void replaceFailedDlss(DxvkDevice* device, const char* failedName);
+
+    // The layer that runtime fallbacks write to: the Quality layer, which no menu saves. It outranks the user's
+    // settings, and an edit in the user menu clears it there, so the user can select the failed feature again.
+    static const RtxOptionLayer* fallbackLayer();
+
+    // Writes a fallback value into fallbackLayer() and records it, so that a switch to the Custom graphics preset
+    // drops it instead of moving it into the user settings with the other Quality layer values.
+    // Only for bool, int and enum options.
+    template<typename T>
+    static void setFallback(RtxOption<T>& option, const T& value) {
+      option.setDeferred(value, fallbackLayer());
+      recordFallback(option, static_cast<int>(value));
+    }
 
     static void Create() {
       if (s_instance == nullptr) {

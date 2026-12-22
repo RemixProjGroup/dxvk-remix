@@ -288,11 +288,13 @@ void resolveVertexFinalContinue<T : IBasePayloadState>(
   }
   else
   {
-    // Note: This will cause slight floating point error along the ray as the origin is shifted around without updating the direction,
-    // but it is likely fine. Ideally the tMin value instead could just be updated, but the hardware may not start the ray at tMin, resulting in excessive work.
+    // Resolve loops continue from the offset origin unless continueAlongRay is set and the offset skips any surface that is closer behind the hit than the offset.
     // Note: Triangle normal always faces the viewer, so using it negated will always allow the ray to be pushed through the triangle hit. This is important to properly offset
     // the ray to allow it to continue, using the ray direction instead will not work on triangles at a grazing angle.
     resolveVertexState.origin = rayOffsetSurfaceOriginHelper(surfaceInteraction, true);
+
+    // Continuing along the ray keeps every surface behind the hit but the next segment traverses from the original ray origin.
+    resolveVertexState.continueAlongRay = resolveVertexState.continueResolving;
   }
 }
 
@@ -464,14 +466,52 @@ void resolveVertex<T: IBasePayloadState>(
     }
 #endif
 
+#ifdef RAY_TRACING_PRIMARY_RAY
+    opaqueSurfaceMaterialApplyHexTiling(opaqueSurfaceMaterial, surface, rayInteraction, surfaceInteraction);
+#else
+    surfaceInteractionApplyHexTiling(surface, rayInteraction, surfaceInteraction);
+#endif
+
 #if defined(RAY_TRACING_PRIMARY_RAY) && defined(OPAQUE_MATERIAL_USE_POM)
     // The SCCR shell march of displaced primary and PSR hits (sccr_shell_march.slangh). It re-frames the surface
     // interaction to the triangle the march ends in and marks it, so the material interaction below skips its own POM
     // march. The hand-off distance is measured from the camera along the resolved ray.
+    bool sccrContinue;
+    vec3 sccrContinueOrigin;
+    float sccrContinueDistance;
+    float sccrSeamProbeLength;
+    vec3 sccrSeamProbeDirection;
     sccrShellResolve(
       opaqueSurfaceMaterial, surface, rayInteraction,
       length(ray.origin - cameraGetWorldPosition(camera)) + rayInteraction.hitDistance,
-      surfaceInteraction);
+      surfaceInteraction, sccrContinue, sccrContinueOrigin, sccrContinueDistance,
+      sccrSeamProbeLength, sccrSeamProbeDirection);
+    // An exit through an open edge of the mesh carries on only where no other mesh continues the surface: a short
+    // probe up from the exit (the shell depth, both faces) that meets anything means a seam, and plain SCCR shades the
+    // hit as before.
+    if (sccrContinue && sccrSeamProbeLength > 0.0f)
+    {
+      Ray seamProbe = ray;
+      seamProbe.origin = sccrContinueOrigin;
+      seamProbe.direction = sccrSeamProbeDirection;
+      seamProbe.tMax = sccrSeamProbeLength;
+      RayQuery<0> seamQuery = RayQuery<0>();
+      seamQuery.TraceRayInline(
+        topLevelAS, RAY_FLAG_FORCE_OPAQUE | RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,
+        uint(resolveVertexState.rayMask) & OBJECT_MASK_OPAQUE, rayToRayDesc(seamProbe));
+      while (seamQuery.Proceed()) {}
+      sccrContinue = seamQuery.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+    }
+    // The view ray left the relief again through the mesh (an outline or ridge) or past an open edge: carry it on from
+    // the exit point, as for clipped geometry, so what lies behind shows. On the resolve loop's last interaction plain
+    // SCCR shades the hit instead. The segment runs on to the exit, so the accumulated hit distance stays
+    // along the ray.
+    if (sccrContinue && resolveVertexState.continueResolving)
+    {
+      resolveVertexState.origin = sccrContinueOrigin;
+      resolveVertexState.segmentHitDistance = rayInteraction.hitDistance + sccrContinueDistance;
+      return;
+    }
 #endif
 
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =

@@ -85,7 +85,7 @@ void Camera::updateRange(const Rc<DxvkContext>& context, const size_t start, con
     cameraForward = camera.getDirection(useFreeCam);
     cameraRight = camera.getRight(useFreeCam);
     cameraUp = camera.getUp(useFreeCam);
-    cameraFovRadians = camera.getFov();
+    cameraFovRadians = camera.getFov(useFreeCam);
     cameraAspectRatio = camera.getAspectRatio();
     cameraNearPlane = camera.getNearPlane();
     cameraFarPlane = camera.getFarPlane();

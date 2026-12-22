@@ -147,6 +147,12 @@ namespace dxvk {
       initializeRayReconstruction(ctx);
     }
 
+    // This frame's output stays unwritten, and the switch takes effect on the next frame.
+    if (!m_rayReconstructionContext) {
+      RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction");
+      return;
+    }
+
     SceneManager& sceneManager = device()->getCommon()->getSceneManager();
     DebugView& debugView = ctx->getDevice()->getCommon()->metaDebugView();
 
@@ -412,14 +418,21 @@ namespace dxvk {
     if (!m_rayReconstructionContext) {
       m_rayReconstructionContext = m_device->getCommon()->metaNGXContext().createRayReconstructionContext();
     }
-    if (m_rayReconstructionContext) {
-      const auto optimalSettings = m_rayReconstructionContext->queryOptimalSettings(displaySize, perfQuality);
+
+    NGXRayReconstructionContext::QuerySettings optimalSettings;
+    if (m_rayReconstructionContext && m_rayReconstructionContext->queryOptimalSettings(displaySize, perfQuality, optimalSettings)) {
       logRenderSize("DLSS-RR", mActualProfile, displaySize, optimalSettings.optimalRenderSize,
                     optimalSettings.minRenderSize, optimalSettings.maxRenderSize);
-
-      mInputSize[0] = outRenderSize[0] = optimalSettings.optimalRenderSize[0];
-      mInputSize[1] = outRenderSize[1] = optimalSettings.optimalRenderSize[1];
+      mInputSize[0] = optimalSettings.optimalRenderSize[0];
+      mInputSize[1] = optimalSettings.optimalRenderSize[1];
+    } else {
+      // The display size is always a valid DLSS-RR input size.
+      mInputSize[0] = displaySize[0];
+      mInputSize[1] = displaySize[1];
     }
+
+    outRenderSize[0] = mInputSize[0];
+    outRenderSize[1] = mInputSize[1];
 
     mDLSSOutputSize[0] = displaySize[0];
     mDLSSOutputSize[1] = displaySize[1];
@@ -469,7 +482,8 @@ namespace dxvk {
         break;
       }
 
-      auto optimalSettings = m_rayReconstructionContext->queryOptimalSettings(mInputSize, perfQuality);
+      NGXRayReconstructionContext::QuerySettings optimalSettings;
+      m_rayReconstructionContext->queryOptimalSettings(mInputSize, perfQuality, optimalSettings);
 
       m_rayReconstructionContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssdModel, perfQuality);
 

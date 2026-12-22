@@ -200,6 +200,9 @@ namespace dxvk {
 
     RTX_OPTION("rtx.particles", bool, enable, true, "Enables particle simulation and rendering.");
     RTX_OPTION("rtx.particles", bool, enableSpawning, true, "Controls whether or not any particle system can currently spawn new particles.");
+    RTX_OPTION("rtx.particles", bool, parallelSpawnContextPrep, false,
+               "Prepares the per-emitter spawn data for the GPU on several CPU threads in frames with 256 or more spawning emitters. "
+               "Frames with fewer emitters are prepared on one thread either way. The particles are the same with it on or off.");
     RTX_OPTION("rtx.particles", float, timeScale, 1.f, "Time modifier, can be used to slow/speed up time.");
     RTX_OPTION_ARGS("rtx.particles", float, minScreenSize, 2.f, "Particles smaller than this on screen are not drawn, in pixels of the render resolution, which upscalers such as DLSS lower. Lower values keep small particles (snow, rain, sparks) visible farther away, at more cost.", args.minValue = 0.0f);
     RTX_OPTION_ARGS("rtx.particles", float, skyAmbientScale, 1.f, "Strength of the sky light on sky-lit particle materials (USD materials with sky_lit_particle, Remix API materials with remixapi_MaterialInfoOpaqueSkyLitParticleEXT) while a sky provider such as NUMOS is active. 1 is the sky's own light, 0 turns the sky light on particles off.", args.minValue = 0.0f);

@@ -29,25 +29,30 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 
 namespace remixapi {
   extern remixapi_Interface g_remix;
   extern bool g_remix_initialized;
   extern HMODULE g_remix_dll;
 
-  // A color grading export of the runtime, looked up by name once. Returns null, and logs once, when the runtime
-  // has no such export.
+  // Returns the runtime's export of that name, looked up once per name.
+  // Returns null when the runtime has no such export, and logs it the first time.
   template<typename Pfn>
-  Pfn colorGradeFn(const char* name) {
-    static Pfn fn = nullptr;
-    static bool looked = false;
-    if (!looked && g_remix_dll != nullptr) {
-      looked = true;
-      fn = reinterpret_cast<Pfn>(GetProcAddress(g_remix_dll, name));
-      if (fn == nullptr) {
-        Logger::err(std::string("[RemixApi] the runtime has no ") + name + " export");
-      }
+  Pfn runtimeExport(const char* name) {
+    static std::unordered_map<std::string, Pfn> exports;
+    if (g_remix_dll == nullptr) {
+      return nullptr;
     }
+    const auto found = exports.find(name);
+    if (found != exports.end()) {
+      return found->second;
+    }
+    const Pfn fn = reinterpret_cast<Pfn>(GetProcAddress(g_remix_dll, name));
+    if (fn == nullptr) {
+      Logger::err(std::string("[RemixApi] the runtime has no ") + name + " export");
+    }
+    exports.emplace(name, fn);
     return fn;
   }
 

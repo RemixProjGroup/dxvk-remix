@@ -396,9 +396,12 @@ struct RtSurface {
 
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
+    // textureFlags bits 19-21 reserved for upstream's alphaBlendDissolve field (not ported yet)
+    textureFlags |= isViewModel ?        (1 << 22) : 0;  // Same bit as upstream
     textureFlags |= isOneSided ?         (1 << 23) : 0;
     textureFlags |= isFrontFaceFlipped ? (1 << 24) : 0;
-    // textureFlags bits 25-31 unused
+    // textureFlags bits 25-30 unused
+    textureFlags |= isHexTiled ? (1u << 31) : 0;
 
     writeGPUHelper(data, offset, textureFlags);
 
@@ -465,6 +468,10 @@ struct RtSurface {
   bool isMotionBlurMaskOut = false;
   bool skipSurfaceInteractionSpritesheetAdjustment = false;
   bool spriteSheetEmissiveOnly = false;
+  // Set on view-model instances, which the view-model perspective correction shrinks around the camera.
+  bool isViewModel = false;
+  // Reads the textures through random hexagonal cells (rtx.hexTiling). Set on eligible instances of the Hex Tiling category.
+  bool isHexTiled = false;
 
   RtTextureArgSource textureColorArg1Source = RtTextureArgSource::Texture;
   RtTextureArgSource textureColorArg2Source = RtTextureArgSource::None;
@@ -536,6 +543,7 @@ struct RtSurface {
       "  isMotionBlurMaskOut: ", isMotionBlurMaskOut, "\n",
       "  skipSurfaceInteractionSpritesheetAdjustment: ", skipSurfaceInteractionSpritesheetAdjustment, "\n",
       "  spriteSheetEmissiveOnly: ", spriteSheetEmissiveOnly, "\n",
+      "  isHexTiled: ", isHexTiled, "\n",
       "  isOneSided: ", isOneSided, "\n",
       "  isFrontFaceFlipped: ", isFrontFaceFlipped));
     
@@ -654,6 +662,11 @@ struct LegacyMaterialDefaults {
              "The grazing-angle Fresnel reflectivity (F90) of non-replaced legacy materials, from 0 to 1. 1 keeps "
              "standard Schlick Fresnel, and lower values reduce the white sheen at glancing angles. Replacement "
              "materials keep their standard Fresnel response.");
+  RTX_OPTION("rtx.legacyMaterial", bool, applyToApiMaterials, false,
+             "Shades materials created through the Remix API, and replacement materials, with rtx.legacyMaterial.specularLevel "
+             "and rtx.legacyMaterial.fresnelGrazing, as non-replaced legacy materials are. Turn it on for a game integration "
+             "that converts its own materials to API materials, so they look like the same materials drawn through D3D9. "
+             "Read when a material is built.");
   RTX_OPTION("rtx.legacyMaterial", float, anisotropy, 0.f,
                   "The default roughness anisotropy to use for non-replaced \"legacy\" materials. "
                   "Should be in the range -1 to 1, where 0 is isotropic.");

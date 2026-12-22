@@ -53,6 +53,7 @@ namespace dxvk {
 
   class RetainedScene {
     friend class TransientLane;  // The transient lane builds from the same geometry table.
+    friend class AllocationTrace; // Counts the textures its geometry and entries reference.
   public:
     struct FrameStats {
       uint32_t direct = 0;      // direct entries
@@ -167,6 +168,9 @@ namespace dxvk {
     size_t entryCount() const { return m_entries.size(); }
     // The entries whose description a frontend resolved (ExternalDrawState::frontendResolved).
     size_t frontendEntryCount() const { return m_frontendEntries; }
+    // Geometry replaced under its key and kept until its last user is unlinked.
+    size_t retiredGeometryCount() const { return m_retiredGeometry.size(); }
+    size_t geometryCount() const { return m_geometry.size(); }
     // The transient lane (rtx_scene_transient.h).
     TransientLane& transient() { return *m_transient; }
 
@@ -205,6 +209,8 @@ namespace dxvk {
     struct Submesh {
       RtInstance* instance = nullptr;
       Geometry* geometry = nullptr;
+      XXH64_hash_t pickingTextureHash = kEmptyHash;
+      bool convertsToLight = false;
     };
 
     struct Entry {
@@ -354,7 +360,7 @@ namespace dxvk {
     void consumeInvalidations();
     void recheckCategories(uint32_t frame);
     void settle(uint32_t frame, FrameStats& stats);
-    void freeUnusedGeometry(uint32_t frame);
+    void freeUnusedGeometry(const Rc<DxvkContext>& ctx, uint32_t frame);
     void selfCheck(const Rc<DxvkContext>& ctx);
     void logLanes(uint32_t frame);
     uint32_t m_lastLaneLog = 0;

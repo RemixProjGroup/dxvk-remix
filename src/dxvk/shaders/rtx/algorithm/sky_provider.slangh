@@ -57,11 +57,12 @@ vec3 skyProviderHazeSky(vec3 skyRadiance, vec3 originWorld, vec3 directionWorld,
   return skyRadiance * transmittance + inScatter * cb.skyRadianceUnscale;
 }
 
-// Returns the transmittance of the clouds between a surface and a light the sky provider marked
+// Returns the transmittance of the clouds and of the v3 haze's fog between a surface and a light the sky provider marked
 // cloud-shadowed (DecodedPolymorphicLight::atmosphereCloudShadowed). It multiplies the light's radiance.
 float skyProviderCloudShadow(vec3 worldPosition, vec3 directionToLight)
 {
-  return sampleCloudGroundShadow_OptionB(worldPosition, directionToLight, skyArgs, cb.isZUp != 0);
+  return sampleCloudGroundShadow_OptionB(worldPosition, directionToLight, skyArgs, cb.isZUp != 0)
+       * numosHazeLightTransmittance(worldPosition, directionToLight, skyArgs);
 }
 
 // Returns the sky light, clouds included, arriving from a direction, for particles and volumes.

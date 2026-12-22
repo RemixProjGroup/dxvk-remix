@@ -379,6 +379,36 @@ namespace dxvk {
     collectReplacementInstances(lifetime, parallelScan);
   }
 
+  namespace {
+    // Geometry that is new every frame is drawn under a new instance every frame, so its last instance is stale as soon
+    // as a frame does not draw it.
+    bool isStaleReplacementInstance(const ReplacementInstance& ri, const translator::LifetimeFrame& lifetime) {
+      return ri.frameLastSeen + (ri.newGeometryEveryFrame ? 1u : lifetime.framesToKeepObjects) <= lifetime.currentFrame;
+    }
+  }
+
+  bool DrawCallTracker::keepReplacementInstance(const ReplacementInstance& replacementInstance,
+                                                const translator::LifetimeFrame& lifetime) {
+    if (!isStaleReplacementInstance(replacementInstance, lifetime)) {
+      return true;
+    }
+    if (replacementInstance.newGeometryEveryFrame || replacementInstance.hostInstancedReplacement) {
+      return false;
+    }
+
+    // translator::LifetimePolicy (shared with the scene's transient lane).
+    translator::UnseenObject unseen;
+    unseen.frameLastSeen = replacementInstance.frameLastSeen;
+    unseen.frameCreated = replacementInstance.frameCreated;
+    unseen.categories = replacementInstance.categoryFlags;
+    unseen.skinned = replacementInstance.isSkinned;
+    unseen.wasMovingWhenLastSeen = replacementInstance.dirtyFlags.test(ReplacementInstance::DirtyFlag::Transform);
+    unseen.geometryBounds = &replacementInstance.geometryBoundingBox;
+    unseen.lightBounds = &replacementInstance.lightBoundingBox;
+    unseen.objectToWorld = &replacementInstance.objectToWorld;
+    return translator::LifetimePolicy::keepUnseen(unseen, lifetime);
+  }
+
   void DrawCallTracker::collectReplacementInstances(const translator::LifetimeFrame& lifetimeIn, bool parallelScan) {
     const uint32_t currentFrame = frameId();
     const bool forceGC = (m_replacementInstances.size() >=
@@ -386,11 +416,8 @@ namespace dxvk {
     translator::LifetimeFrame lifetime = lifetimeIn;
     lifetime.currentFrame = currentFrame;
     lifetime.forceCollect = forceGC;
-    const uint32_t numFramesToKeepObjects = lifetime.framesToKeepObjects;
-    // Geometry that is new every frame is drawn under a new instance every frame, so its last instance is stale as soon
-    // as a frame does not draw it.
     const auto isStale = [&](const ReplacementInstance& ri) {
-      return ri.frameLastSeen + (ri.newGeometryEveryFrame ? 1u : numFramesToKeepObjects) <= currentFrame;
+      return isStaleReplacementInstance(ri, lifetime);
     };
 
     // rtx.parallelScenePrepScans: the stale replacement instances are found on worker threads, and the
@@ -420,29 +447,15 @@ namespace dxvk {
       }
       ReplacementInstance* replacementInstance = m_replacementInstances[i].get();
 
-      if (isStale(*replacementInstance)) {
-        // translator::LifetimePolicy (shared with the scene's transient lane).
-        translator::UnseenObject unseen;
-        unseen.frameLastSeen = replacementInstance->frameLastSeen;
-        unseen.frameCreated = replacementInstance->frameCreated;
-        unseen.categories = replacementInstance->categoryFlags;
-        unseen.skinned = replacementInstance->isSkinned;
-        unseen.wasMovingWhenLastSeen = replacementInstance->dirtyFlags.test(ReplacementInstance::DirtyFlag::Transform);
-        unseen.geometryBounds = &replacementInstance->geometryBoundingBox;
-        unseen.lightBounds = &replacementInstance->lightBoundingBox;
-        unseen.objectToWorld = &replacementInstance->objectToWorld;
-        const bool keepAlive = !replacementInstance->newGeometryEveryFrame && translator::LifetimePolicy::keepUnseen(unseen, lifetime);
-
-        if (!keepAlive) {
-          destroyReplacementInstance(replacementInstance);
-          std::swap(m_replacementInstances[i], m_replacementInstances.back());
-          m_replacementInstances.pop_back();
-          if (useStaleFlags) {
-            stale[i] = stale.back();
-            stale.pop_back();
-          }
-          continue;
+      if (!keepReplacementInstance(*replacementInstance, lifetime)) {
+        destroyReplacementInstance(replacementInstance);
+        std::swap(m_replacementInstances[i], m_replacementInstances.back());
+        m_replacementInstances.pop_back();
+        if (useStaleFlags) {
+          stale[i] = stale.back();
+          stale.pop_back();
         }
+        continue;
       }
       ++i;
     }

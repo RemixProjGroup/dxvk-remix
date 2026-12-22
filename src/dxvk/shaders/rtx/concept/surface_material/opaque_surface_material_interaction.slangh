@@ -1109,15 +1109,22 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughputShell(
     // Shell pixels march from the relief point (direct light) or take the carved triangle's frame and shell depth
     // (indirect light).
     float shellVisibility;
-    if (sccrShellShadowVisibility(minimalSurfaceInteraction, rayDirection, opaqueSurfaceMaterial, pomCoords,
-                                  shadowFootprintUv, surfaceIndex, lightDirTangentSpace, shellVisibility,
-                                  hasShellExit, shellExitPosition, shellExitNormal)) {
+    const bool shellShadow = sccrShellShadowVisibility(minimalSurfaceInteraction, rayDirection, opaqueSurfaceMaterial, pomCoords,
+                                                       shadowFootprintUv, surfaceIndex, lightDirTangentSpace, shellVisibility,
+                                                       hasShellExit, shellExitPosition, shellExitNormal);
+    if (shellShadow) {
       return shellVisibility;
     }
-    return pomSampleVisibility(
+    // The primary march's depth with its distance and grazing fades, so shadows fade with the relief; full-detail queries
+    // also take the camera pixel's footprint (the soft shadows' floor).
+    const float depthScale = sccrFadedDepthScale(opaqueSurfaceMaterial, minimalSurfaceInteraction.position, pomCoords.z,
+                                                 minimalSurfaceInteraction.geometryNormal);
+    const float directFootprintUv =
+      shadowFootprintUv < 0.0f ? sccrCameraFootprintUv(minimalSurfaceInteraction.position, pomCoords.z) : 0.0f;
+    return sccrSampleVisibility(
       opaqueSurfaceMaterial, pomCoords.xy,
       sccrShadowLightDir(minimalSurfaceInteraction, rayDirection, pomCoords, lightDirTangentSpace),
-      sccrDepthScale(pomCoords.z), shadowFootprintUv);
+      depthScale, shadowFootprintUv, directFootprintUv);
   }
   return pomSampleVisibility(opaqueSurfaceMaterial, pomCoords.xy, lightDirTangentSpace);
 }
@@ -1138,6 +1145,10 @@ float opaqueSurfaceMaterialInteractionCalcHeightThroughput(
     hasShellExit, shellExitPosition, shellExitNormal);
 }
 #endif // OPAQUE_MATERIAL_USE_POM
+
+// Wall stretch fix: relief wall projection of the material's maps at SCCR camera hits. Outside the POM block,
+// since the texture reads below call it in every variant (without POM it is the plain read).
+#include "rtx/concept/surface_material/sccr_wall_projection.slangh"
 
 SubsurfaceMaterialInteraction subsurfaceMaterialInteractionCreate(
   SubsurfaceMaterial subsurfaceMaterial,
@@ -1358,8 +1369,9 @@ void overrideMaterialInteractionForEye(
   );
   opaqueSurfaceMaterialInteraction.albedo           = albedoToAdjustedAlbedo(eyeAlbedo, eyeMetallic, eyeOpacity);
   // NV-DXVK start: Material-scoped Fresnel controls.
-  opaqueSurfaceMaterialInteraction.baseReflectivity = calcBaseReflectivity(eyeAlbedo, eyeMetallic, eyeOpacity,
-    opaqueSurfaceMaterialInteractionGetSpecularLevel(opaqueSurfaceMaterialInteraction));
+  // rtx.eye.baseReflectivity replaces the dielectric 0.04; the eye is never metallic.
+  opaqueSurfaceMaterialInteraction.baseReflectivity = vec3(cb.eyeArgs.baseReflectivity) * eyeOpacity *
+    opaqueSurfaceMaterialInteractionGetSpecularLevel(opaqueSurfaceMaterialInteraction);
   // NV-DXVK end
   opaqueSurfaceMaterialInteraction.opacity          = eyeOpacity;
 
@@ -1681,6 +1693,145 @@ void opaqueSurfaceMaterialApplySecondaryTexcoordLayers(
   }
 }
 
+// Decodes a normal map texel to a tangent-space normal, scaled by the global normal intensity.
+vec3 opaqueSurfaceMaterialDecodeNormal(OpaqueSurfaceMaterial opaqueSurfaceMaterial, vec4 normalSample)
+{
+  return (opaqueSurfaceMaterial.flags & OPAQUE_SURFACE_MATERIAL_FLAG_NORMAL_TANGENT_XY)
+    ? unsignedTangentXYToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity)
+    : unsignedOctahedralToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity);
+}
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+// surfaceInteractionApplyHexTiling for directly visible surfaces and mirrors. Where the material has a height map, the
+// cell that is higher at the hit gets more of the weight, which costs one read of the height map per cell. The heights
+// are those of the undisplaced surface. Far away the mip chain flattens them, and the borders turn soft again.
+void opaqueSurfaceMaterialApplyHexTiling(
+  OpaqueSurfaceMaterial opaqueSurfaceMaterial, Surface surface, RayInteraction rayInteraction, inout SurfaceInteraction surfaceInteraction)
+{
+  if (!surfaceUsesHexTiling(surface))
+  {
+    return;
+  }
+
+  HexTilingGrid grid = surfaceHexTilingGrid(surfaceInteraction.textureCoordinates);
+  const float influence =
+    float(cb.opaqueMaterialArgs.hexTilingSettings >> HEX_TILING_SETTINGS_HEIGHT_SHIFT) / HEX_TILING_SETTINGS_HEIGHT_SCALE;
+
+  if (influence > 0.0f && opaqueSurfaceMaterial.heightTextureIndex != BINDING_INDEX_INVALID)
+  {
+    const bool rotate = (cb.opaqueMaterialArgs.hexTilingSettings & HEX_TILING_SETTINGS_ROTATION) != 0;
+    vec3 heights = vec3(0.0f);
+
+    [loop]
+    for (uint corner = 0; corner < 3; corner++)
+    {
+      const HexTilingCell cell = hexTilingCorner(grid, corner);
+      const HexTilingTransform transform = hexTilingCellTransform(cell, rotate);
+      SurfaceInteraction cellInteraction = surfaceInteraction;
+      cellInteraction.textureCoordinates = hexTilingTextureCoordinates(
+        cell, transform, surfaceInteraction.textureCoordinates, cb.opaqueMaterialArgs.hexTilingCellsPerUnit);
+      cellInteraction.textureGradientX = hexTilingRotate(transform, surfaceInteraction.textureGradientX);
+      cellInteraction.textureGradientY = hexTilingRotate(transform, surfaceInteraction.textureGradientY);
+
+      vec4 texel = vec4(0.0f);
+      surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.heightTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel);
+      heights[corner] = texel.x;
+    }
+
+    grid = hexTilingApplyHeights(grid, heights, influence);
+  }
+
+  surfaceInteractionMoveToHexCell(grid, rayInteraction, surfaceInteraction);
+}
+
+// Cells below this weight are not read. Their weight goes to the picked cell.
+static const float kHexTilingMinimumBlendWeight = 1.0f / 256.0f;
+
+// The weighted texels of the hexagonal cells the hit did not pick, and the weight left for the picked one.
+struct HexTilingBlend
+{
+  vec4 albedoOpacity = vec4(0.0f);
+  // In the tangent frame of the picked cell.
+  vec3 normal = vec3(0.0f);
+  vec4 roughness = vec4(0.0f);
+  vec4 metallic = vec4(0.0f);
+  vec3 emissiveColor = vec3(0.0f);
+  float pickedWeight = 1.0f;
+};
+
+// Reads the material through the cells that surfaceInteractionApplyHexTiling did not pick, so that the G-buffer gets
+// the noise-free mix of all three. Parallax comes from the picked cell alone. Cells with next to no weight are not
+// read, so most of a surface still takes one read. The texels are mixed as stored, like a texture filter mixes them.
+HexTilingBlend opaqueSurfaceMaterialReadHexTilingBlend(
+  OpaqueSurfaceMaterial opaqueSurfaceMaterial, SurfaceInteraction surfaceInteraction, float materialLodBias)
+{
+  const float cellsPerUnit = cb.opaqueMaterialArgs.hexTilingCellsPerUnit;
+  const bool rotate = (cb.opaqueMaterialArgs.hexTilingSettings & HEX_TILING_SETTINGS_ROTATION) != 0;
+  const HexTilingGrid grid = surfaceHexTilingGrid(surfaceInteraction.hexTilingBaseCoordinates);
+  const uint pickedCorner = surfaceInteraction.hexTilingCorner - 1;
+  const HexTilingCell pickedCell = hexTilingCorner(grid, pickedCorner);
+  const HexTilingTransform pickedTransform = hexTilingCellTransform(pickedCell, rotate);
+  const vec2 pickedDistance = surfaceInteraction.textureCoordinates - pickedTransform.offset;
+
+  HexTilingBlend blend;
+
+  [loop]
+  for (uint i = 1; i < 3; i++)
+  {
+    const uint corner = (pickedCorner + i) % 3;
+    const float weight = surfaceInteraction.hexTilingWeights[corner];
+
+    if (weight < kHexTilingMinimumBlendWeight)
+    {
+      continue;
+    }
+
+    const HexTilingCell cell = hexTilingCorner(grid, corner);
+    const HexTilingTransform transform = hexTilingCellTransform(cell, rotate);
+    const HexTilingTransform relative = hexTilingRelativeRotation(transform, pickedTransform);
+
+    SurfaceInteraction cellInteraction = surfaceInteraction;
+    cellInteraction.textureCoordinates = hexTilingRotate(relative, pickedDistance) +
+      hexTilingRotate(transform, hexTilingCellDistance(cell, pickedCell, cellsPerUnit)) + transform.offset;
+    cellInteraction.textureGradientX = hexTilingRotate(relative, surfaceInteraction.textureGradientX);
+    cellInteraction.textureGradientY = hexTilingRotate(relative, surfaceInteraction.textureGradientY);
+
+    vec4 texel;
+
+    if (surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.albedoOpacityTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel, materialLodBias))
+    {
+      blend.albedoOpacity += weight * texel;
+    }
+
+    if (surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.normalTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel, materialLodBias))
+    {
+      const vec3 normal = opaqueSurfaceMaterialDecodeNormal(opaqueSurfaceMaterial, texel);
+      blend.normal += weight * vec3(hexTilingRotateBack(relative, normal.xy), normal.z);
+    }
+
+    if (surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.roughnessTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel, materialLodBias))
+    {
+      blend.roughness += weight * texel;
+    }
+
+    if (surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.metallicTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel, materialLodBias))
+    {
+      blend.metallic += weight * texel;
+    }
+
+    if (opaqueSurfaceMaterial.emissiveIntensity != 0.0f &&
+        surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.emissiveColorTextureIndex, opaqueSurfaceMaterial.samplerIndex, cellInteraction, texel, materialLodBias))
+    {
+      blend.emissiveColor += weight * texel.xyz;
+    }
+
+    blend.pickedWeight -= weight;
+  }
+
+  return blend;
+}
+#endif
+
 // Opaque Surface Material Interaction Functions
 
 OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
@@ -1753,6 +1904,20 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   }
 #endif
 
+  // The wall projection of this hit (rtx.displacement.wallProjection), from the texture coordinates the SCCR
+  // march (plain or shell) placed, for the normal map below. Not on baked terrain, whose maps are already blended in
+  // its own space.
+  bool wallProjectionNormalMap = false;
+#if SCCR_WALL_PROJECTION_ENABLED && defined(OPAQUE_MATERIAL_USE_POM)
+  g_sccrWallProjection.mode = SCCR_WALL_PROJECTION_MODE_OFF;
+  if ((surfaceInteraction.pomShellDone || (cb.pomMode == DisplacementMode::SCCR && opaqueSurfaceMaterial.hasValidDisplacement())) &&
+      surface.texcoordGenerationMode != uint(TexGenMode::CascadedViewPositions))
+  {
+    sccrWallProjectionAtHit(opaqueSurfaceMaterial, surfaceInteraction, surfaceInteraction.pomShellDone);
+    wallProjectionNormalMap = true;
+  }
+#endif
+
   // Sample from each Opaque Surface Material texture
 
   vec4 albedoOpacitySample;
@@ -1785,6 +1950,19 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   const bool tangentLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.tangentTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, tangentSample, materialLodBias);
   const bool roughnessLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.roughnessTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, roughnessSample, materialLodBias);
   const bool metallicLoaded = surfaceMaterialInteractionTextureReadHelper(opaqueSurfaceMaterial.metallicTextureIndex, opaqueSurfaceMaterial.samplerIndex, surfaceInteraction, metallicSample, materialLodBias);
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+  HexTilingBlend hexTilingBlend;
+  const bool mixHexTilingCells = surfaceInteraction.hexTilingCorner != 0;
+
+  if (mixHexTilingCells)
+  {
+    hexTilingBlend = opaqueSurfaceMaterialReadHexTilingBlend(opaqueSurfaceMaterial, surfaceInteraction, materialLodBias);
+    albedoOpacitySample = albedoOpacitySample * hexTilingBlend.pickedWeight + hexTilingBlend.albedoOpacity;
+    roughnessSample = roughnessSample * hexTilingBlend.pickedWeight + hexTilingBlend.roughness;
+    metallicSample = metallicSample * hexTilingBlend.pickedWeight + hexTilingBlend.metallic;
+  }
+#endif
 
   // Load Albedo/Opacity
 
@@ -1861,9 +2039,20 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     else // Decode encoded normal sample
     {
       // Note: Using f16 from texture to decode from is fine as the original texture is only 8 bits of precision.
-      tangentNormal = normalIsTangentXY
-        ? unsignedTangentXYToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity)
-        : unsignedOctahedralToHemisphereDirection(vec2(normalSample.xy), cb.opaqueMaterialArgs.normalIntensity);
+      tangentNormal = opaqueSurfaceMaterialDecodeNormal(opaqueSurfaceMaterial, normalSample);
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+      if (mixHexTilingCells)
+      {
+        tangentNormal = normalize(tangentNormal * hexTilingBlend.pickedWeight + hexTilingBlend.normal);
+      }
+#endif
+      // The wall projection of the normal map (blends the side planes' decoded normals in).
+      if (wallProjectionNormalMap)
+      {
+        tangentNormal = sccrWallProjectionBlendNormal(tangentNormal, opaqueSurfaceMaterial.normalTextureIndex,
+                                              opaqueSurfaceMaterial.samplerIndex, materialLodBias, normalIsTangentXY);
+      }
     }
     
     const f16mat3 tangentToWorld = transpose(worldToTangent);
@@ -2210,6 +2399,13 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     if (emissiveColorLoaded)
     {
       emissiveColor = emissiveColorSample.xyz;
+
+#ifdef RAY_TRACING_PRIMARY_RAY
+      if (mixHexTilingCells)
+      {
+        emissiveColor = emissiveColor * hexTilingBlend.pickedWeight + hexTilingBlend.emissiveColor;
+      }
+#endif
     }
 
     opaqueSurfaceMaterialApplyEmissiveTextureOperations(surface, surfaceInteraction, emissiveColor);

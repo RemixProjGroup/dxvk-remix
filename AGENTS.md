@@ -263,6 +263,7 @@ Any change to shader code, shader variants or shader build flags runs the `shade
 - `docs/` holds plans, handoffs, `CHANGELOG.md`, `BRANCHING.md`, `CONTRIBUTING.md` and `upstream-sync.md`. Some feature documents still live in `docs/` (`RemixApi.md`, `RemixSkyAPI.md`, `RemixFx.md`, `PostProcessingStack.md`, `ShaderVariants.md`); they move to `documentation/` in the cleanup before release. New feature documents go in `documentation/`.
 - `docs/archive/` holds retired documents, kept for history. They are not rules.
 - Rationale for a change goes in the commit message, not in comments or feature documents.
+- The documentation site builds with `mkdocs build --strict`, which fails on a page that is not in the `nav` of `mkdocs.yml`. A new page under `documentation/`, `docs/` or `wiki/` gets its `nav` line in the same commit. Check with `pip install -r wiki/requirements.txt` and `mkdocs build --strict --site-dir <temporary folder>` before pushing.
 
 ### API Documentation
 
