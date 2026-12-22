@@ -693,6 +693,11 @@ struct PooledBlas : public RcObject {
   Rc<DxvkAccelStructure> accelStructure;
   uint64_t accelerationStructureReference = 0;
 
+  // The geometry flags a per-geometry BLAS was last built with. The instances that share it can want others,
+  // which AccelManager::getDynamicBlasInstanceFlags expresses through their instance flags.
+  // Not set for merged BLASes, where every geometry has its own instance and flags.
+  VkGeometryFlagsKHR geometryFlags = 0;
+
   // Frame when this BLAS was last used in a TLAS
   uint32_t frameLastTouched = kInvalidFrameIndex;
 

@@ -203,6 +203,7 @@ dxvk_src = files([
   'rtx_render/rtx_bindless_buffer_mirror.h',
   'rtx_render/rtx_bindless_resource_manager.cpp',
   'rtx_render/rtx_bindless_resource_manager.h',
+  'rtx_render/rtx_blas_geometry_flags.h',
   'rtx_render/rtx_bloom.cpp',
   'rtx_render/rtx_bloom.h',
   'rtx_render/rtx_bridge_message_channel.h',

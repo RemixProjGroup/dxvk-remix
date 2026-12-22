@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### A mesh drawn both solid and alpha tested no longer mixes the two up
+When a game draws the same mesh and texture once with and once without alpha testing, the draws share their ray tracing geometry, and it was built as solid or as cutout depending on which draw came first. The cutouts could then turn solid, or the solid ones paid for alpha tests they do not need. Every instance now has its own setting: in merged geometry through its own copy of the flags, and on a mesh's own acceleration structure through the instance flags of the scene structure, without rebuilding or duplicating it.
+- Options: none.
+- Commits: own fix, prompted by NVIDIA dxvk-remix bb049623461 and 30ba63b461f.
+
 ### Sparse rendering no longer brightens the image
 With the blue noise source, the default, one noise value too many counted as active, so the inactive pixels were made up for with slightly too much light: 0.7 % at the High preset's base rate (0.357), 1.3 % at Medium's (0.228), 2.7 % at Low's (0.125) and 5.8 % at the lowest rate. The share of active pixels and the brightness correction now use the same number, exactly, for every rate. The noise is also read at a new position every 64 frames, because a pixel is not active for exactly the requested share of one 64 frame cycle, and that error used to stay at the same pixels for good.
 - Options: none.
