@@ -83,6 +83,23 @@ namespace dxvk {
     constexpr uint32_t kD3D9CtrCount = uint32_t(perf::D3D9Ctr::Count);
   }
 
+  bool RtxPerfLog::presentWaitPacingActive() {
+    const uint32_t pacing = presentWaitPacing();
+    if (pacing != 1) {
+      return pacing > 1;
+    }
+    static const bool underWine = [] {
+      const HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+      const bool wine = ntdll != nullptr && ::GetProcAddress(ntdll, "wine_get_version") != nullptr;
+      if (wine) {
+        Logger::info("[PresentWait] rtx.present.presentWaitPacing = 1 does nothing under Wine, where the wait would lock the"
+          " frame rate to whole fractions of the refresh rate; 2 turns it on here too");
+      }
+      return wine;
+    }();
+    return !underWine;
+  }
+
   void RtxPerfLog::syncGlobals() {
     const bool detailed = detailedLogging();
     perf::g_perfDetailed.store(detailed, std::memory_order_relaxed);
@@ -92,7 +109,7 @@ namespace dxvk {
     perf::g_presentPacingLogInterval.store(pacingLogIntervalPresents(), std::memory_order_relaxed);
     perf::g_presentGateMaxWaitUs.store(uint32_t(std::clamp(gpuQueueLimitMaxWaitMs(), 0.1f, 200.f) * 1000.f), std::memory_order_relaxed);
     perf::g_presentTraceCsv.store(traceCsv(), std::memory_order_relaxed);
-    perf::g_presentWaitPacing.store(std::min(presentWaitPacing(), 1u), std::memory_order_relaxed);
+    perf::g_presentWaitPacing.store(presentWaitPacingActive() ? 1u : 0u, std::memory_order_relaxed);
     perf::g_presentWaitLag.store(std::min(presentWaitLag(), 8u), std::memory_order_relaxed);
     perf::g_presentWaitTimeoutUs.store(uint32_t(std::clamp(presentWaitTimeoutMs(), 1.f, 1000.f) * 1000.f), std::memory_order_relaxed);
     g_rtxOptionLockFreeScalarReads.store(RtxOptions::lockFreeScalarOptionReads(), std::memory_order_relaxed);

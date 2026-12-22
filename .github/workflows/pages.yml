@@ -7,6 +7,8 @@
 # - Push to main or a release tag (remix-plus-X.Y.Z): strict build, then mike
 #   deploys the release version "X.Y" with the alias "latest", the default
 #   version. On main, X.Y comes from the newest release tag on main.
+# - Every deploy also writes the site's front page and sitemap
+#   (wiki/gen/site_root.py).
 # - A manual run deploys like a push to the same ref; on other branches it only
 #   builds.
 # Deploying also needs the repository variable PAGES_PUBLISH set to "true" and
@@ -117,6 +119,7 @@ jobs:
           mike list latest > /dev/null 2>&1 || mike set-default --push dev
         env:
           DOCS_DEV: "true"
+          DOCS_CANONICAL: dev
           DOCS_SOURCE_BRANCH: dev
 
       - name: Deploy the release docs
@@ -127,3 +130,14 @@ jobs:
         env:
           DOCS_DEV: "false"
           DOCS_SOURCE_BRANCH: main
+
+      - name: Write the front page and the sitemap
+        if: steps.version.outputs.kind != 'none' && vars.PAGES_PUBLISH == 'true'
+        # mike's own front page is only a redirect, which search engines have nothing to index from.
+        run: |
+          git worktree add ../gh-pages gh-pages
+          python wiki/gen/site_root.py ../gh-pages
+          cd ../gh-pages
+          git add index.html sitemap.xml
+          git diff --cached --quiet || git commit -m "Front page and sitemap"
+          git push origin gh-pages

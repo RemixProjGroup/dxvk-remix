@@ -19,7 +19,7 @@ It consists of a [plain C header](../public/include/remix/remix_c.h) file with a
 The SDK needs no build step of its own:
 
 * **Headers:** `public/include/remix/` (`remix_c.h`, `remix.h`) and, for 32-bit plugins that use the bridge, `public/include/remixapi/`. Copy them into your project.
-* **Runtime:** a Remix Plus release from the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page (its `api/` folder also has the `remix` headers and the API documents), or your own build. To build the runtime, meet the requirements in the [README's build instructions](../README.md#build-from-source) and run `.\scripts\build.ps1`; it installs the runtime's `d3d9.dll` and the files it loads into `_output/`.
+* **Runtime:** a Remix Plus release from the [Releases](https://github.com/RemixPlus/remix-plus/releases) page (its `api/` folder also has the `remix` headers and the API documents), or your own build. To build the runtime, meet the requirements in the [README's build instructions](../README.md#build-from-source) and run `.\scripts\build.ps1`; it installs the runtime's `d3d9.dll` and the files it loads into `_output/`.
 
 <br>
 

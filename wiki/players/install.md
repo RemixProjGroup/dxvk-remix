@@ -4,7 +4,7 @@ How to install Remix Plus for 32-bit and 64-bit D3D9 games, update it and remove
 
 ## Download
 
-Releases are on the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page. A release is one zip,
+Releases are on the [Releases](https://github.com/RemixPlus/remix-plus/releases) page. A release is one zip,
 `Remix_Plus_v<version>.zip`, for 32-bit and 64-bit games alike. Its `.sha256` file holds the zip's checksum. A game
 that ships with its own Remix Plus setup, such as a game plugin or an RTX mod, may include the files or name a
 version: follow its instructions first.
@@ -32,7 +32,7 @@ from another Remix release.
      `.trex` folder). Replace an existing `.trex` folder completely; do not merge into it.
    - **64-bit games**: copy the **contents** of `game folder/.trex` instead, and leave out the bridge's `d3d9.dll`.
 3. Start the game.
-4. Press **Alt+X** to open the Remix menu.
+4. Press **Alt+X** to open the Remix menu, and **Alt+X** or **Esc** to close it.
 
 The runtime loads many DLLs that ship beside its `d3d9.dll`, and the `usd` and `numos` folders. A partial copy fails
 to load, so always copy every file.
@@ -70,7 +70,7 @@ when the shaders are already cached. The runtime keeps its compiled pipelines in
 later launches start faster.
 
 The first time Remix Plus runs in a game, a welcome window shows the key that opens the menus. **Never Show This
-Again** hides it for that game.
+Again** (or Esc) hides it for that game.
 
 Next: [the Alt+X menu](alt-x-menu.md) and [presets and performance](presets-and-performance.md).
 

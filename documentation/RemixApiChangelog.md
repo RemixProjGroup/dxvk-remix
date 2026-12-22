@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-21: the 32-bit bridge client no longer lowers its version when a
+  second module initialises the API with an older version. It forwards
+  extension structs and answers `QueryStructSupport` / `QueryFormatSupport`
+  for the newest version any caller passed, and reads the 0.1000.0
+  `remixapi_MaterialInfoOpaqueEXT` layout when any caller is 0.1000.0. Before,
+  the last `remixapi_InitializeLibrary` call won, so an old plugin that
+  initialised after a newer one made the bridge drop the newer one's structs.
+  Every call is logged with the caller's module and version. No interface or
+  header change. See `docs/RemixApi-Migration.md`, "Two plugins in one process".
 - 2026-12-19: `GetUIState` returns `REMIXAPI_UI_STATE_BASIC` instead of
   `REMIXAPI_UI_STATE_NONE` while the first-use welcome screen is shown. No
   interface or header change.

@@ -1,4 +1,5 @@
 #include "d3d11_cuda.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -19,8 +20,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("CubinShaderWrapper::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("CubinShaderWrapper::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 
