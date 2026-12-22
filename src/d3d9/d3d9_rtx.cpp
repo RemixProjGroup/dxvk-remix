@@ -1634,6 +1634,7 @@ namespace dxvk {
     transformData.worldToView = useMainCamera ? mainCamera.worldToView : m_worldSpaceWorldToView;
     transformData.viewToProjection = useMainCamera ? mainCamera.viewToProjection : m_worldSpaceViewToProjection;
     m_worldSpaceDraw.active = true;
+    m_worldSpaceDraw.texcoordSelector = findTexcoordSelector();
     if (WorldSpaceCapture::autoDetect()) {
       if (const Matrix4* projection = m_sceneProjection.sceneProjection()) {
         m_activeDrawCallState.shaderMainFov = 2.f * std::atan(1.f / std::abs((*projection)[1].y));
@@ -2335,18 +2336,30 @@ namespace dxvk {
     return DxvkBufferSlice(createVertexCaptureBuffer(m_parent->GetDXVKDevice().ptr(), size));
   }
 
-  uint32_t D3D9Rtx::captureTexcoordSelector() const {
-    if (!m_worldSpaceDraw.active || !WorldSpaceCapture::autoDetect() || !useVertexCapturedTexcoords() ||
-        !WorldSpaceCapture::albedoSamplers().empty() ||
-        d3d9State().pixelShader == nullptr || d3d9State().vertexShader == nullptr) { return 0; }
-    const auto& material = d3d9State().pixelShader->GetCommonShader()->GetBaseColor(WorldSpaceCapture::recoverLitMaterials());
-    if (!material.valid || material.texcoord < 0 || material.sampler < 0 ||
-        findAutoAlbedoStage() != uint32_t(material.sampler)) { return 0; }
+  bool D3D9Rtx::hasReadableInputTexcoords() const {
+    if (d3d9State().vertexDecl == nullptr) { return false; }
+    for (const auto& element : d3d9State().vertexDecl->GetElements()) {
+      if (element.Usage == D3DDECLUSAGE_TEXCOORD && element.UsageIndex == 0) {
+        return RtxGeometryUtils::isTexcoordFormatValid(DecodeDecltype(D3DDECLTYPE(element.Type)));
+      }
+    }
+    return false;
+  }
+
+  uint32_t D3D9Rtx::findTexcoordSelector() {
+    if (!WorldSpaceCapture::autoDetect() || d3d9State().pixelShader == nullptr || d3d9State().vertexShader == nullptr ||
+        (!useVertexCapturedTexcoords() && hasReadableInputTexcoords())) {
+      return 0;
+    }
+    const uint32_t stage = findAlbedoStage();
+    if (stage == kNoAlbedoStage) { return 0; }
+    const DxsoSamplerTexcoord& coord = d3d9State().pixelShader->GetCommonShader()->GetSamplerTexcoord(stage);
+    if (coord.texcoord < 0) { return 0; }
     const auto& outputs = d3d9State().vertexShader->GetCommonShader()->GetOsgn();
     for (uint32_t i = 0; i < outputs.elemCount; ++i) {
       if (outputs.elems[i].semantic.usage == DxsoUsage::Texcoord &&
-          outputs.elems[i].semantic.usageIndex == uint32_t(material.texcoord)) {
-        return uint32_t(material.texcoord + 1) | (material.texcoordSwizzle << 8);
+          outputs.elems[i].semantic.usageIndex == uint32_t(coord.texcoord)) {
+        return uint32_t(coord.texcoord + 1) | (coord.swizzle << 8);
       }
     }
     return 0;

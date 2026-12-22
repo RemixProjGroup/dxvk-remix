@@ -88,6 +88,10 @@ namespace dxvk {
       return separateLighting && analysis.litBaseColor.valid ? analysis.litBaseColor : analysis.baseColor;
     }
 
+    const DxsoSamplerTexcoord& GetSamplerTexcoord(uint32_t sampler) const {
+      return GetCaptureInfo().analysis.samplerTexcoords[sampler];
+    }
+
     uint32_t GetTextureModulationScale() const { return GetCaptureInfo().analysis.textureModulationScale; }
 
     // A pixel shader's oC0.a with constantCount float registers of the draw. Reads the bytecode again on every call.

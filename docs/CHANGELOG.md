@@ -137,6 +137,13 @@ D3D9's alpha test compares the alpha the pixel shader writes, but captured draws
 - Commits: the commit that adds this entry.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
 
+### World-space capture: leaves no longer stretch
+The capture takes texture coordinates from the vertex shader when the mesh's own have a format ray tracing cannot read, as packed foliage has. It then used TEXCOORD0 unless the color was a plain product of one texture, so trees whose shader keeps a light direction there showed stretched leaves. It now uses the coordinate the pixel shader reads the color texture with, also in shader model 2.
+- Behavior change: needs `rtx.worldSpaceCapture.autoDetect`. The affected draws get new geometry hashes, also those with `rtx.useVertexCapturedTexcoords` on whose coordinate was not recognized before, so replacement assets keyed on them need new hashes. Meshes with readable texture coordinates keep them while that option is off.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#unlit-material-products-and-linked-texture-coordinates)
+
 ### World-space capture: objects no longer get another object's motion
 Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
 - Options: none.

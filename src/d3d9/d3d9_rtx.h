@@ -856,6 +856,8 @@ namespace dxvk {
     struct WorldSpaceCaptureDraw {
       bool active = false;
       bool vertexLightingResolved = false;
+      // D3D9RtxVertexCaptureData::texcoordSelector: the vertex shader output the material's color texture reads.
+      uint32_t texcoordSelector = 0;
       bool deferSubmission = false;
       uint64_t deferredSerial = 0;
       ShaderCameraPose reference;
@@ -989,7 +991,10 @@ namespace dxvk {
     bool m_loggedInvalidAutoCamera = false;
     // rtx.worldSpaceCapture.autoDetect: the first texture of the pixel shader that is not a render target or depth buffer.
     uint32_t findAutoAlbedoStage() const;
-    uint32_t captureTexcoordSelector() const;
+    uint32_t captureTexcoordSelector() const { return m_worldSpaceDraw.active ? m_worldSpaceDraw.texcoordSelector : 0u; }
+    uint32_t findTexcoordSelector();
+    // Whether the mesh has texture coordinates of its own that ray tracing can read.
+    bool hasReadableInputTexcoords() const;
     bool isAlbedoLessShaderDraw();
     // Returns true when the vertex shader's captured output holds the world normal.
     static bool capturesOutputNormal(const D3D9CommonShader* pVertexShader);
