@@ -29,6 +29,7 @@
 #include "../../lssusd/mdl_helpers.h"
 
 #include "../../lssusd/usd_include_begin.h"
+#include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/usd/usd/attribute.h>
@@ -336,7 +337,7 @@ struct name##Data {                                                             
     name##Data target;                                                                               \
     X_CONSTANTS(WRITE_CONSTANT_DESERIALIZER)                                                         \
     X_TEXTURES(WRITE_TEXTURE_DESERIALIZER)                                                           \
-    target.m_layers = LAYERS::deserialize(shader);                                                   \
+    target.m_layers = LAYERS::deserialize(getTexture, shader);                                       \
     target.sanitizeData();                                                                           \
     /* Note: Called after data is sanitized to have the hashed value reflect the adjusted values. */ \
     target.updateCachedHash();                                                                       \
@@ -444,11 +445,38 @@ namespace dxvk {
     }
   }
 
+  // Reads a two-component input of a USD shader (float2, texCoord2f or their double and half forms) into target.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, Vector2& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<pxr::GfVec2f>()) {
+      const pxr::GfVec2f v = value.Cast<pxr::GfVec2f>().UncheckedGet<pxr::GfVec2f>();
+      target = Vector2(v[0], v[1]);
+    }
+  }
+
+  // Reads a channel input of a USD shader (int, or any other numeric type) into target. A negative value reads as 0;
+  // the caller clamps the top of the range.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, uint32_t& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<int>()) {
+      target = uint32_t(std::max(value.Cast<int>().UncheckedGet<int>(), 0));
+    }
+  }
+
+  // Reads a switch input of a USD shader (bool, or a number where non-zero is on) into target.
+  inline void readUsdInput(const pxr::UsdPrim& shader, const char* name, bool& target) {
+    pxr::VtValue value;
+    if (shader.GetAttribute(pxr::TfToken(name)).Get(&value) && value.CanCast<bool>()) {
+      target = value.Cast<bool>().UncheckedGet<bool>();
+    }
+  }
+
   // Layers of a material beyond its USD constants and textures, set by the Remix API or by USD inputs that only some
   // material types read. A material without them hashes as before. merge keeps a material's own layers and takes the
   // input's when it has none.
   struct NoMaterialLayers {
-    static NoMaterialLayers deserialize(const pxr::UsdPrim&) {
+    template<typename F>
+    static NoMaterialLayers deserialize(const F&, const pxr::UsdPrim&) {
       return {};
     }
 
@@ -463,12 +491,55 @@ namespace dxvk {
 
   // The opaque material's layers: the detail normal and the masked layer read with the second texture coordinate set
   // (remixapi_MaterialInfoOpaqueDetailLayersEXT, documentation/SecondaryTexcoordLayers.md), and the clear coat and the
-  // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md). The clear coat and
-  // the pearlescent tint can also come from USD inputs; the detail layers come only from the Remix API.
+  // pearlescent tint (remixapi_MaterialInfoOpaqueClearCoatEXT, documentation/ClearCoatMaterial.md). All of them can also
+  // come from USD inputs of an opaque shader, read by deserialize.
   struct OpaqueMaterialLayers {
-    // Reads the clear coat and pearlescent inputs of a USD shader. An input the shader does not author keeps its default.
-    static OpaqueMaterialLayers deserialize(const pxr::UsdPrim& shader) {
+    // Reads the layer inputs of a USD shader. An input the shader does not author keeps its default, so a shader with
+    // none of them has no layers. The names are the Remix API fields in USD spelling (documentation/SecondaryTexcoordLayers.md,
+    // "From USD"). getTexture is the material's texture loader, as for its other textures.
+    template<typename F>
+    static OpaqueMaterialLayers deserialize(const F& getTexture, const pxr::UsdPrim& shader) {
       OpaqueMaterialLayers layers;
+      const auto readTexture = [&](const char* name, TextureRef& target) {
+        const pxr::TfToken token(name);
+        if (shader.HasAttribute(token)) {
+          target = TextureRef(getTexture(shader, token));
+        }
+      };
+
+      // remixapi_MaterialInfoOpaqueDetailLayersEXT
+      readTexture("inputs:detail_normal_texture", layers.detailNormalTexture);
+      readUsdInput(shader, "inputs:detail_normal_strength", layers.detailNormalStrength);
+      readUsdInput(shader, "inputs:detail_normal_texcoord_scale", layers.detailNormalTexcoordScale);
+      readTexture("inputs:layer_mask_texture", layers.layerMaskTexture);
+      readUsdInput(shader, "inputs:layer_mask_channel", layers.layerMaskChannel);
+      readUsdInput(shader, "inputs:layer_mask_strength", layers.layerMaskStrength);
+      readUsdInput(shader, "inputs:layer_albedo", layers.layerAlbedo);
+      readUsdInput(shader, "inputs:layer_roughness", layers.layerRoughness);
+      readUsdInput(shader, "inputs:layer_metallic", layers.layerMetallic);
+      readUsdInput(shader, "inputs:layer_texcoord_scale", layers.layerTexcoordScale);
+      // As with the API struct: the detail normal needs its texture, and a (0, 0) scale reads as (1, 1).
+      if (!layers.detailNormalTexture.isValid()) {
+        layers.detailNormalStrength = 0.f;
+      }
+      const auto toScale = [](const Vector2& scale) {
+        return (scale.x == 0.f && scale.y == 0.f) ? Vector2(1.f) : scale;
+      };
+      layers.detailNormalTexcoordScale = toScale(layers.detailNormalTexcoordScale);
+      layers.layerTexcoordScale = toScale(layers.layerTexcoordScale);
+
+      // remixapi_MaterialInfoOpaqueDetailLayerWeightsEXT: one switch per flag.
+      bool detailNormalVertexWeight = false;
+      bool layerMaskVertexThreshold = false;
+      readUsdInput(shader, "inputs:detail_normal_vertex_weight", detailNormalVertexWeight);
+      readUsdInput(shader, "inputs:layer_mask_vertex_threshold", layerMaskVertexThreshold);
+      layers.vertexWeightFlags = (detailNormalVertexWeight ? kVertexWeightDetailNormal : 0u) |
+                                 (layerMaskVertexThreshold ? kVertexWeightLayerMaskThreshold : 0u);
+      readUsdInput(shader, "inputs:detail_normal_vertex_weight_channel", layers.detailNormalWeightChannel);
+      readUsdInput(shader, "inputs:layer_mask_vertex_threshold_channel", layers.layerMaskWeightChannel);
+      readUsdInput(shader, "inputs:layer_mask_edge_width", layers.layerMaskEdgeWidth);
+
+      // remixapi_MaterialInfoOpaqueClearCoatEXT
       readUsdInput(shader, "inputs:clear_coat_weight", layers.clearCoatWeight);
       readUsdInput(shader, "inputs:clear_coat_roughness", layers.clearCoatRoughness);
       readUsdInput(shader, "inputs:pearlescent_color", layers.pearlescentColor);

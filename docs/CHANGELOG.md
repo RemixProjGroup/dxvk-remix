@@ -35,6 +35,12 @@ Particle systems were keyed by the game draw's material and the particle descrip
 - Options: none.
 - Commits: the commits of branch `fix/20261210-usd-particle-system-key`.
 
+### USD mods: second texture coordinate set and detail layers
+A USD mod can now use the detail normal and masked layer that only the Remix API could set: a mesh's `primvars:st1` is read as its second texture coordinate set, and an opaque shader's 15 `inputs:detail_*` / `inputs:layer_*` inputs fill the same layers as `remixapi_MaterialInfoOpaqueDetailLayersEXT` and its weights struct, under the names the toolkit already writes. The first set's lookup order is unchanged, so `st1` is the second set only next to `st`, `uv` or `st0`, and a mesh with `UVMap` and `st1` keeps reading `st1` first and logs a warning. Materials and meshes without them keep their hashes.
+- Options: none.
+- Commits: the commits of branch `feat/20261210-usd-detail-layers`.
+- Docs: [SecondaryTexcoordLayers.md](../documentation/SecondaryTexcoordLayers.md#from-usd)
+
 ### Fix: menu tooltips, greyed-out rows and labels from the ImGui review
 Bug fixes from a review of the menus before v2.1.
 - Tooltips that a menu row adds after an option control now show over the whole row (label and control), with the option name and layer details under them. Before, about 60 rows showed them only over the reset dot, where they also hid "Reset to default". NUMOS rows no longer cover the reset dot with their description.
