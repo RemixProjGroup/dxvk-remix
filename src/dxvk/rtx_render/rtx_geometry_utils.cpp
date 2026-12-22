@@ -31,6 +31,7 @@
 #include <rtx_shaders/decode_and_add_opacity.h>
 #include <rtx_shaders/interleave_geometry.h>
 #include <rtx_shaders/smooth_normals.h>
+#include <rtx_shaders/wind_deform.h>
 #include <rtx_shaders/omm_class_census.h>
 #include <rtx_shaders/omm_micro_census.h>
 #include <rtx_shaders/omm_sw_pack.h>
@@ -52,6 +53,7 @@
 #include "rtx/pass/gpu_skinning_binding_indices.h"
 #include "rtx/pass/skinning.h"
 #include "rtx/pass/smooth_normals_binding_indices.h"
+#include "rtx/pass/wind_deform_binding_indices.h"
 #include "rtx/pass/smooth_normals.h"
 #include "rtx/pass/gen_tri_list_index_buffer.h"
 #include "rtx/pass/interleave_geometry_indices.h"
@@ -168,6 +170,19 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(SmoothNormalsShader);
+
+    // rtx.windDeform. Not prewarmed, since it only runs with the option on.
+    class WindDeformShader : public ManagedShader {
+      SHADER_SOURCE(WindDeformShader, VK_SHADER_STAGE_COMPUTE_BIT, wind_deform)
+
+      PUSH_CONSTANTS(WindDeformArgs)
+
+      BEGIN_PARAMETER()
+        RW_STRUCTURED_BUFFER(WIND_DEFORM_BINDING_POSITION_RW)
+        STRUCTURED_BUFFER(WIND_DEFORM_BINDING_NORMAL_RO)
+        STRUCTURED_BUFFER(WIND_DEFORM_BINDING_COLOR_RO)
+      END_PARAMETER()
+    };
 
     // rtx.alphaBake.census. Not prewarmed, since it only runs with the census on.
     class OmmClassCensusShader : public ManagedShader {
@@ -1657,5 +1672,81 @@ namespace dxvk {
     // Update the buffer format metadata so downstream readers (surface_interaction, skinning)
     // correctly decode the normals.
     geo.normalBuffer.setVertexFormat(VK_FORMAT_R32_UINT);
+  }
+
+  void RtxGeometryUtils::dispatchWindDeform(const Rc<DxvkContext>& ctx, const SceneDraw& drawCallState,
+                                            const RaytraceGeometry& geo) {
+    const std::optional<WindDeformState>& wind = drawCallState.getSkinningState().wind;
+    if (!wind.has_value() || geo.vertexCount == 0 || !geo.positionBuffer.defined() || !geo.normalBuffer.defined() ||
+        !geo.color0Buffer.defined()) {
+      return;
+    }
+    const VkFormat positionFormat = geo.positionBuffer.vertexFormat();
+    if (positionFormat != VK_FORMAT_R32G32B32_SFLOAT && positionFormat != VK_FORMAT_R32G32B32A32_SFLOAT) {
+      ONCE(Logger::warn("[WindDeform] positions are not 32-bit floats; the instance keeps its rest pose"));
+      return;
+    }
+    uint32_t flags = 0;
+    switch (geo.normalBuffer.vertexFormat()) {
+    case VK_FORMAT_R32_UINT: flags |= WIND_DEFORM_FLAG_OCTAHEDRAL_NORMALS; break;
+    case VK_FORMAT_R32G32B32_SFLOAT:
+    case VK_FORMAT_R32G32B32A32_SFLOAT: break;
+    default:
+      ONCE(Logger::warn("[WindDeform] unsupported normal format; the instance keeps its rest pose"));
+      return;
+    }
+    switch (geo.color0Buffer.vertexFormat()) {
+    case VK_FORMAT_B8G8R8A8_UNORM:
+    case VK_FORMAT_R8G8B8A8_UNORM: flags |= WIND_DEFORM_FLAG_COLOR_UNORM8; break;
+    case VK_FORMAT_R32G32B32A32_SFLOAT: flags |= WIND_DEFORM_FLAG_COLOR_FLOAT4; break;
+    default:
+      ONCE(Logger::warn("[WindDeform] unsupported color format; the instance keeps its rest pose"));
+      return;
+    }
+
+    ScopedGpuProfileZone(ctx, "windDeform");
+
+    // The geometry is in object space; the wind's direction and the bend's height axis are in world space.
+    const Matrix4& m = drawCallState.getTransformData().objectToWorld;
+    WindDeformArgs args = {};
+    args.row0.x = m[0][0];
+    args.row0.y = m[1][0];
+    args.row0.z = m[2][0];
+    args.row0.w = wind->amplitude;
+    args.row1.x = m[0][1];
+    args.row1.y = m[1][1];
+    args.row1.z = m[2][1];
+    args.row1.w = wind->leafPhase;
+    args.row2.x = m[0][2];
+    args.row2.y = m[1][2];
+    args.row2.z = m[2][2];
+    args.row2.w = wind->bendPhase;
+    args.direction.x = wind->direction.x;
+    args.direction.y = wind->direction.y;
+    args.direction.z = wind->direction.z;
+    args.direction.w = wind->ampMin;
+    args.ampHalf = wind->ampHalf;
+    args.invHeight = wind->invHeight;
+    args.leafScale = wind->leafScale;
+    args.numVertices = geo.vertexCount;
+    args.positionOffset = uint32_t(geo.positionBuffer.offsetFromSlice());
+    args.positionStride = uint32_t(geo.positionBuffer.stride());
+    args.normalOffset = uint32_t(geo.normalBuffer.offsetFromSlice());
+    args.normalStride = uint32_t(geo.normalBuffer.stride());
+    args.colorOffset = uint32_t(geo.color0Buffer.offsetFromSlice());
+    args.colorStride = uint32_t(geo.color0Buffer.stride());
+    args.flags = flags;
+
+    ctx->bindResourceBuffer(WIND_DEFORM_BINDING_POSITION_RW, DxvkBufferSlice(geo.positionBuffer.buffer()));
+    ctx->bindResourceBuffer(WIND_DEFORM_BINDING_NORMAL_RO, DxvkBufferSlice(geo.normalBuffer.buffer()));
+    ctx->bindResourceBuffer(WIND_DEFORM_BINDING_COLOR_RO, DxvkBufferSlice(geo.color0Buffer.buffer()));
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, WindDeformShader::getShader());
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx->pushConstants(0, sizeof(WindDeformArgs), &args);
+    const VkExtent3D workgroups = util::computeBlockCount(VkExtent3D { geo.vertexCount, 1, 1 }, VkExtent3D { 128, 1, 1 });
+    ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+
+    ++m_windInstances;
+    m_windVertices += geo.vertexCount;
   }
 }

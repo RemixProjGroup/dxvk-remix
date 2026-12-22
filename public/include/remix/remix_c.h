@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 17
+#define REMIXAPI_VERSION_MINOR 19
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -193,13 +193,18 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT = 0x4E561009,
     // Added in 1.12.
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT           = 0x4E56100A,
-    // 0x4E56100B (instance wind, 1.15) and 0x4E56100C (translucent animated normals, 1.16) are taken on the Fallout 4
-    // alpha line, which shares this numbering; never give them to another struct here. See docs/RemixApi.md,
-    // "Version numbers shared with the Fallout 4 line".
+    // Added in 1.15.
+    REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT               = 0x4E56100B,
+    // 0x4E56100C (translucent animated normals, 1.16) is taken on the Fallout 4 alpha line, which shares this
+    // numbering; never give it to another struct here. See docs/RemixApi.md, "Version numbers shared with the
+    // Fallout 4 line".
     // Added in 1.17. It holds a pointer and does not cross the bridge.
     REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO                  = 0x4E560020,
     // Added in 1.17. A flat struct.
     REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT     = 0x4E56100D,
+    // 1.18 and 0x4E56100E are reserved for mesh levels of detail; never give them to another struct.
+    // Added in 1.19. A flat struct.
+    REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT              = 0x4E56100F,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -564,16 +569,20 @@ extern "C" {
   // reflectance) that grows toward grazing view angles and on smoother surfaces. strength scales the effect.
   // A zero field means 1, so a zero-initialised struct has no effect. Applied while rtx.specularOcclusion.enable is
   // on. Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or
-  // later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.11.
+  // later; other runtimes ignore it. Revision 2 adds occlusionTexture (hash of a linear texture created via
+  // remixapi_CreateTexture; 0 = none), whose red channel multiplies occlusionConstant per pixel. A flat struct
+  // (docs/api-vnext-design.md, section 3.5). Added in 1.11; revision 2 added in 1.19.
   typedef struct remixapi_MaterialInfoSpecularOcclusionEXT {
     remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT
     void*               pNext;
-    uint32_t            bodySize;      // 24 for revision 1
-    uint32_t            revision;      // 1
+    uint32_t            bodySize;      // 24 for revision 1, 32 for revision 2
+    uint32_t            revision;      // 1 or 2
     float               occlusionConstant; // [0, 1]; 0 means 1
     float               strength;      // [0, 1]; 0 means 1
     uint32_t            flags;         // reserved, 0
     uint32_t            reserved;      // 0
+    // Revision 2 (bodySize >= 32):
+    uint64_t            occlusionTexture;  // hash of a texture created through remixapi_CreateTexture; 0 = none
   } remixapi_MaterialInfoSpecularOcclusionEXT;
 
   // Valid only if remixapi_MaterialInfo contains remixapi_MaterialInfoOpaqueEXT in its pNext chain. OpenPBR Surface
@@ -1092,6 +1101,24 @@ extern "C" {
     // Takes the image from the texture's alpha channel instead of its color.
     remixapi_Bool       useAlpha;
   } remixapi_LightInfoGoboEXT;
+
+  // Chain on the remixapi_LightInfo of any analytical light (sphere, rect, disk, cylinder, distant or USD) to scale the
+  // light that it adds at the secondary vertices of a path, the light that has bounced off at least one surface.
+  // The surfaces the camera sees directly, and those it sees in mirror-like reflections and through clear glass (primary
+  // surface replacement), keep the light's full direct light. Surfaces seen in other reflections, such as a rough floor's,
+  // get the scaled light. 0 gives a light that adds no bounce light, 1 is the light's normal bounce light. A light without the struct uses 1. Dome lights ignore it.
+  // Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_LIGHT, ...) reports revision 1 or later;
+  // other runtimes ignore it. CreateLight, CreateLightBatched and UpdateLightDefinition read it; the 32-bit bridge does
+  // not carry it yet. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.19.
+  typedef struct remixapi_LightInfoIndirectEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 16 for revision 1
+    uint32_t            revision;      // 1
+    // The factor on the light's bounce light, from 0 to 65504. Negative or non-finite values fail the call.
+    float               indirectRadianceScale;
+    uint32_t            reserved;      // 0
+  } remixapi_LightInfoIndirectEXT;
 
   typedef struct remixapi_LightInfoRectEXT {
     remixapi_StructType            sType;
@@ -2304,6 +2331,68 @@ extern "C" {
     uint32_t            revision;      // 1
     float               tint[4];
   } remixapi_InstanceTintEXT;
+
+  // Wind models of remixapi_InstanceInfoWindEXT.
+  // Fallout 4's tree wind (the Tree_Anim technique of BSDFPrePassShader and BSLightingShader): a leaf flutter along
+  // the normal and a length-preserving bend away from the object origin, both weighted by the vertex color's alpha.
+  #define REMIXAPI_WIND_MODEL_FO4_TREE 1u
+  // Fallout 4's grass wind, as a shear of each placement of a GPU-instanced draw (revision 2). Read while
+  // rtx.windDeform.instanceShear is on, from a struct chained next to remixapi_InstanceInfoGpuInstancingEXT.
+  #define REMIXAPI_WIND_MODEL_FO4_GRASS 2u
+
+  // Chained on remixapi_InstanceInfo (DrawInstance): the runtime moves the mesh's vertices with a wind model on the
+  // GPU in each frame the instance is drawn, and refits the instance's own BLAS. The positions the mesh was made with
+  // are the rest pose; normals are not changed. The caller computes the frame's phases, so the struct holds the whole
+  // state of one frame. While amplitude is above 0 the instance has geometry of its own, as the instances of a
+  // REMIXAPI_MESH_FLAG_DEFORMING mesh have. Read while rtx.windDeform.enable is on, by a runtime whose
+  // QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1 or later; other runtimes ignore it.
+  // Only DrawInstance reads it: retained instances and DescribeInstances keep no per-frame state and skip it. A flat
+  // struct (docs/api-vnext-design.md, section 3.5). Added in 1.15. Through the bridge on DrawInstance for callers of
+  // 1.6 or later.
+  //
+  // REMIXAPI_WIND_MODEL_FO4_TREE, per vertex (p the rest position, n its normal, w = saturate(color.a), a = amplitude,
+  // M the linear part of the instance's object-to-world transform):
+  //   L  = (sin(leafPhase + dot(normalize(n), 1) * 3) * ampHalf + ampMin) * leafScale * w * a
+  //   d  = M * (p + normalize(n) * L)
+  //   h  = (d.x + d.y + d.z) * invHeight
+  //   s  = sin(bendPhase - 1.5 * h)
+  //   B  = h * ((sin(pi s) * 0.3 + sin(2 pi s) + 2) * ampHalf + ampMin) / 3 * w * a
+  //   p' = M^-1 * (normalize(d + direction * B) * length(d))
+  //
+  // REMIXAPI_WIND_MODEL_FO4_GRASS (revision 2, body 104 bytes), per placement of the draw's GPU instancing, with F the
+  // placement's object-to-world transform (instance transform times the draw's), t its translation (the placement's
+  // render position), o the render origin (__mcrtx.world_origin while rtx.worldOrigin.enable is on, else the origin
+  // of the last DrawRetainedInstances, else 0; t + o is the absolute position), and (c, g) = weight:
+  //   ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
+  //   f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
+  //   amp = f * ampHalf + ampMin
+  //   F'  = F + direction * amp * (g, c)^T   (a vertex at p moves by direction * amp * (c + g.p))
+  // The previous transform uses timePrev. amplitude, leafPhase, bendPhase, invHeight and leafScale are not read.
+  typedef struct remixapi_InstanceInfoWindEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 64 for revision 1, 104 for revision 2
+    uint32_t            revision;      // 1 or 2
+    uint32_t            model;         // REMIXAPI_WIND_MODEL_*
+    uint32_t            flags;         // reserved, 0
+    float               amplitude;     // [0, 1], a fade; 0 = the rest pose, and the instance shares its mesh's geometry
+    float               leafPhase;     // radians
+    float               bendPhase;     // radians
+    float               ampMin;        // the game's amplitude minimum
+    float               ampHalf;       // half the game's amplitude range
+    float               invHeight;     // 1 / the model's height scale
+    float               leafScale;     // the leaf flutter's length scale
+    float               direction[3];  // unit wind direction in world space
+    float               reserved[2];   // 0
+    // Revision 2 (REMIXAPI_WIND_MODEL_FO4_GRASS). ampMin and ampHalf above are in world units for this model.
+    float               time;          // the game's wind timer this frame, radians
+    float               timePrev;      // the timer of the previous frame; the same as time while the game is paused
+    float               speed;         // the game's wind speed (WindParams.z)
+    float               weight[4];     // c, gx, gy, gz: the weight c + g.p of a vertex at p (mesh positions as sent); all 0 = none
+    float               phaseOffset;   // subtracted from the placements' absolute game-space (x + y) / 128
+    float               gameScale;     // game units per render unit, for the phase
+    float               reserved2;     // 0
+  } remixapi_InstanceInfoWindEXT;
 
   // remixapi_InstanceInfoRayVisibilityEXT::flags. Other bits are reserved and must be 0.
   // Camera rays pass through the instance; reflection and refraction (PSR) rays and indirect rays still see it. For
