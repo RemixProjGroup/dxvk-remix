@@ -19,6 +19,7 @@ breach and 2 on a usage or driver error. See .agents/skills/shader-compile-time/
 """
 
 import argparse
+import concurrent.futures
 import ctypes
 import fnmatch
 import hashlib
@@ -61,6 +62,26 @@ def readWords(path):
     if words[0] != 0x07230203:
         return None
     return words
+
+
+def codeSignature(path):
+    """Hashes the opcodes and lengths of the instructions in the function bodies, without their operands.
+
+    Two shaders with the same signature do the same work with other constants, offsets or names, as when a field
+    is added to a constant buffer they share."""
+    words = readWords(path)
+    body = []
+    inFunction = False
+    i = 5
+    while i < len(words):
+        wc = words[i] >> 16
+        if wc == 0:
+            break
+        inFunction = inFunction or (words[i] & 0xffff) == 54  # OpFunction
+        if inFunction:
+            body.append(words[i])
+        i += wc
+    return hashlib.sha256(struct.pack('<%dI' % len(body), *body)).hexdigest()
 
 
 def spirvStats(path):
@@ -441,6 +462,10 @@ def probe(spvPath, timeoutPayload):
 # Measuring a set of shaders
 # ---------------------------------------------------------------------------------------------------------------
 
+# A changed pipeline that the time limit leaves unmeasured may have this many more instructions than its base.
+MAX_UNMEASURED_GROWTH_PCT = 5.0
+
+
 def shaderDir(path):
     candidate = os.path.join(path, 'src', 'dxvk', 'rtx_shaders')
     return candidate if os.path.isdir(candidate) else path
@@ -508,6 +533,98 @@ def measureOne(path, runs, timeout, icd, payload):
     }
 
 
+def measurePair(base, new, args):
+    """Compiles both versions at the same time, so that both see the same load, and repeats when it is close."""
+    def one(shader, runs):
+        return measureOne(shader['path'], runs, args.timeout, args.icd, args.payload)
+
+    if base is None:
+        return None, one(new, 1)
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        def both(runs):
+            jobs = [pool.submit(one, base, runs), pool.submit(one, new, runs)]
+            return [j.result() for j in jobs]
+
+        first = both(1)
+        if args.runs == 1 or any(m['error'] or m['median'] is None for m in first):
+            return first
+        if first[1]['median'] - first[0]['median'] <= 0.5 * allowedIncrease(first[0]['median'], args):
+            return first
+        more = both(args.runs - 1)
+    for a, b in zip(first, more):
+        a['runs'] += b['runs']
+        a['median'] = statistics.median(a['runs'])
+        a['error'] = b['error']
+    return first
+
+
+def allowedIncrease(baseSeconds, args):
+    return max(baseSeconds * args.max_regress_pct / 100.0, args.max_regress_seconds)
+
+
+def measureWithinLimit(baseShaders, newShaders, args):
+    """Measures the pipelines whose code changed until the time limit, the likeliest regressions first.
+
+    A field added to a shared constant buffer changes nearly every .spv, and compiling all of them takes a CPU
+    driver many hours. Returns (results, notes, breaches)."""
+    start = time.monotonic()
+    deadline = start + args.time_limit_minutes * 60
+    results = {}
+    sameCode = 0
+    families = {}
+    for name in sorted(newShaders):
+        base = baseShaders.get(name)
+        if base and base['hash'] == newShaders[name]['hash']:
+            continue
+        if base and codeSignature(base['path']) == codeSignature(newShaders[name]['path']):
+            sameCode += 1
+            continue
+        count = spirvStats(newShaders[name]['path'])['instructions']
+        growth = 100.0 * (count / spirvStats(base['path'])['instructions'] - 1) if base else float('inf')
+        families.setdefault('_'.join(name.split('_')[:3]), []).append((growth, name))
+
+    # Variants of one shader change alike, so each family's most grown one goes first, then its second, and so on.
+    ranked = []
+    for members in families.values():
+        members.sort(key=lambda m: (-m[0], m[1]))
+        ranked += [(rank, -growth, name) for rank, (growth, name) in enumerate(members)]
+    ranked.sort()
+
+    skipped = []
+
+    def run(item):
+        _, shrink, name = item
+        if time.monotonic() >= deadline:
+            skipped.append((-shrink, name))
+            return
+        base, new = measurePair(baseShaders.get(name), newShaders[name], args)
+        row = {'pipeline': name, 'new': describe(newShaders, name, new)}
+        if base:
+            row['base'] = describe(baseShaders, name, base)
+        results[name] = row
+        print('[%d/%d, %.0f min] %s: %s -> %s s%s' % (
+            len(results), len(ranked), (time.monotonic() - start) / 60, name, formatTime(base and base['median']),
+            formatTime(new['median']), ' (%s)' % new['error'] if new['error'] else ''), file=sys.stderr, flush=True)
+
+    with concurrent.futures.ThreadPoolExecutor(max(args.jobs, 1)) as pool:
+        list(pool.map(run, ranked))
+
+    notes = ['%d changed pipeline(s) have new code, %d of them measured.' % (len(ranked), len(results))]
+    if sameCode:
+        notes.append('%d more changed only in constants, offsets or names, so they were not measured.' % sameCode)
+    breaches = []
+    if skipped:
+        known = [s for s in skipped if s[0] != float('inf')]
+        added = len(skipped) - len(known)
+        notes.append('%d not measured within %g minutes%s.%s' % (
+            len(skipped), args.time_limit_minutes, ' (%d of them new)' % added if added else '',
+            ' Their instruction counts grew by %.2f %% at most.' % max(max(known)[0], 0) if known else ''))
+        for growth, name in sorted(known, reverse=True):
+            if growth > MAX_UNMEASURED_GROWTH_PCT:
+                breaches.append('%s: %.1f %% more instructions, and the time limit left it unmeasured' % (name, growth))
+    return results, notes, breaches
+
+
 def describe(shaders, name, measured):
     entry = {'stage': shaders[name]['stage'], 'spv': spirvStats(shaders[name]['path']),
              'preOpt': spirvStats(shaders[name]['path'][:-4] + '.slangc.bin')}
@@ -546,6 +663,14 @@ def main():
                         help='...or in seconds, whichever is larger (default 2). Also the least increase of the sum that counts.')
     parser.add_argument('--max-total-pct', type=float, default=10.0,
                         help='Allowed increase of the sum over all pipelines, in percent (default 10).')
+    parser.add_argument('--time-limit-minutes', type=float, default=0.0,
+                        help='Start no compile after this many minutes (default 0, no limit). Needs --base. Measures only '
+                             'pipelines whose code changed, the most grown of each family first, once each and --runs '
+                             'times when it is close to a limit. A pipeline it leaves out fails if its instruction count '
+                             'grew by more than %g %%%%.' % MAX_UNMEASURED_GROWTH_PCT)
+    parser.add_argument('--jobs', type=int, default=1,
+                        help='With --time-limit-minutes, pipelines measured at once, each with a base and a new compile '
+                             '(default 1).')
     parser.add_argument('--probe', help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -559,6 +684,8 @@ def main():
 
     if not args.new:
         parser.error('--new is required')
+    if args.time_limit_minutes > 0 and (not args.base or args.all):
+        parser.error('--time-limit-minutes needs --base and does not go with --all')
     newDir = shaderDir(args.new)
     newShaders = listShaders(newDir, args.filter)
     baseShaders = listShaders(shaderDir(args.base), args.filter) if args.base else {}
@@ -567,7 +694,12 @@ def main():
         return 2
 
     results = {}
+    notes = []
+    breaches = []
     names = sorted(set(newShaders) | set(baseShaders))
+    if args.time_limit_minutes > 0:
+        results, notes, breaches = measureWithinLimit(baseShaders, newShaders, args)
+        names = []
     for index, name in enumerate(names):
         row = {'pipeline': name}
         if name in baseShaders:
@@ -583,7 +715,6 @@ def main():
                 row['new'] = describe(newShaders, name, measureOne(newShaders[name]['path'], args.runs, args.timeout, args.icd, args.payload))
         results[name] = row
 
-    breaches = []
     for name, row in results.items():
         new = row.get('new')
         base = row.get('base')
@@ -592,11 +723,15 @@ def main():
         if new and new.get('median') is not None and args.budget_seconds > 0 and new['median'] > args.budget_seconds:
             breaches.append('%s: %.2f s cold, over the %.0f s budget' % (name, new['median'], args.budget_seconds))
         if new and base and new.get('median') is not None and base.get('median') is not None:
-            allowed = max(base['median'] * args.max_regress_pct / 100.0, args.max_regress_seconds)
+            allowed = allowedIncrease(base['median'], args)
             if new['median'] - base['median'] > allowed:
                 breaches.append('%s: %.2f s -> %.2f s, more than +%.2f s' % (name, base['median'], new['median'], allowed))
     baseTotal = sum(r['base']['median'] for r in results.values() if r.get('base') and r['base'].get('median') is not None)
     newTotal = sum(r['new']['median'] for r in results.values() if r.get('new') and r['new'].get('median') is not None)
+    if args.time_limit_minutes > 0:
+        # Only a part of the base is measured, so the time of added pipelines has nothing to be a percentage of.
+        newTotal = sum(r['new']['median'] for r in results.values() if r.get('base') and r['new'].get('median') is not None)
+        notes.append('The total leaves out added pipelines.')
     # In seconds too: a few small shaders sum up to hundredths of a second, where 10 % is measuring noise.
     allowedTotal = max(baseTotal * args.max_total_pct / 100.0, args.max_regress_seconds)
     if baseShaders and baseTotal > 0 and newTotal - baseTotal > allowedTotal:
@@ -627,13 +762,15 @@ def main():
     print('%-48s %-5s %9s %9s' % ('total', '', formatTime(baseTotal if baseShaders else None), formatTime(newTotal)))
     devices = {r[k].get('device') for r in results.values() for k in ('base', 'new') if r.get(k) and r[k].get('device')}
     print('device: %s' % ', '.join(sorted(devices)))
+    for note in notes:
+        print(note)
 
     with open(args.json, 'w') as f:
         json.dump({'device': sorted(devices), 'runs': args.runs, 'icd': args.icd,
                    'totals': {'base': baseTotal if baseShaders else None, 'new': newTotal},
                    'budgets': {'seconds': args.budget_seconds, 'regressPct': args.max_regress_pct,
                                'regressSeconds': args.max_regress_seconds, 'totalPct': args.max_total_pct},
-                   'breaches': breaches, 'pipelines': ordered}, f, indent=1)
+                   'notes': notes, 'breaches': breaches, 'pipelines': ordered}, f, indent=1)
     if breaches:
         print('\nBudget breaches:')
         for b in breaches:

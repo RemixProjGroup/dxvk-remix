@@ -30,23 +30,25 @@ Entry format:
 
 ## 2026-12-22
 
-### World-space capture of geometry placed relative to the camera
-Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
-- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
-- Commits: the commit that adds this entry.
-- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
+### Trees and grass sway in the wind (Remix API 1.15, opt-in)
+Ported from the Fallout 4 alpha runtime. Trees and grass in the path-traced scene stood still while the game's raster moved them with its vertex-shader wind. A host can now chain `remixapi_InstanceInfoWindEXT` on `DrawInstance`. Trees (`REMIXAPI_WIND_MODEL_FO4_TREE`): a compute pass moves the instance's vertices with Fallout 4's tree wind and the instance's own BLAS is refit, so shadows, reflections and motion vectors follow. Grass (`REMIXAPI_WIND_MODEL_FO4_GRASS`, revision 2): the instancing pass leans each GPU-instanced placement's ray-tracing transform toward the wind, with no geometry copies or refits. Both options are off by default; off, or without the struct, the runtime renders and costs exactly as before. The API version stays 1.17; 1.15 is the version this struct has on both lines, and 1.14 and 1.16 still have no struct on dev.
+- Known limit: a wind tree's own BLAS is built without an opacity micromap, so its leaf cutouts are alpha tested while tracing. Dev never refits a BLAS that holds a micromap (the device-loss guard of PR #93, kept), so with one every swaying tree would be fully rebuilt every frame. The Fallout 4 alpha line refits wind BLASes with their micromaps. Refitting them on dev behind an option that is off by default is left for a decision after a device-loss test. Wind BLASes are also not rebuilt by `rtx.rebuildParticleBlas`.
+- Options: added `rtx.windDeform.enable` (default off, "Trees Sway in the Wind") and `rtx.windDeform.instanceShear` (default off, "Grass Sways in the Wind"), under Host Integration (API).
+- Commits: the commit that adds this entry (Fallout 4 line 81f74907699, c68d7bc5a02).
+- Docs: [RemixApi.md](RemixApi.md), "Instance wind (1.15)" and "Version numbers shared with the Fallout 4 line"
 
-### World-space capture: alpha tests follow the pixel shader
-D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
-- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
-- Commits: the commit that adds this entry.
-- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+### Zones: fog places from a mod's USD
+A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones` that add fog, keep fog out or replace the fog there, through NUMOS's v3 haze fog volumes. Zones are in world coordinates (the render origin is subtracted every frame), reload when the USD file is saved, can be tied to one world with the new `__world.id` game value, and the developer menu lists them and draws their outlines. NUMOS now keeps the fog volumes within its budget: it culls them to the view, keeps at most 8 per 8 x 8 froxel block (the highest priority first) and fades them out toward the end of the near range.
+- Measured (NUMOS viewer, 1920x1080, froxel size 4, RTX 5080 Laptop; haze lit pass plus the new mask pass): no volume in view 2.97 ms before and after; an outdoor scene with 24 volumes 4.38 to 2.98 ms; 64 volumes spread through the view 7.44 to 3.04 ms; 16 stacked volumes that each fill the view 5.81 to 3.90 ms (the cap). Each stacked view-filling volume costs 0.118 ms, so the cap of 8 keeps fog volumes within 1 ms.
+- Options: added `rtx.zones.enable` (default off) and `rtx.zones.showOutlines` (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
+- Commits: the commits of branch `feat/20261215-zones-1a`.
+- Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
 
-### World-space capture: objects no longer get another object's motion
-Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
-- Options: none.
-- Commits: the commit that adds this entry.
-- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
+### CI: the shader compile time check finishes when a change touches every shader
+A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
+- Options: none. `scripts/measure_shader_compile.py` takes `--time-limit-minutes` and `--jobs`.
+- Commits: this commit.
+- Docs: [CONTRIBUTING.md](CONTRIBUTING.md#shader-compile-time)
 
 ### ESC closes the Remix menu
 ESC closes the open Remix menu, like the menu hotkey, unless a text field, key binding field or popup in the menu is using it, in which case ESC cancels that first. ESC on the first-use guide closes it and, like its Never Show This Again button, keeps it from showing on later launches. The menu hotkey still closes the guide for this session only. Through the bridge, DirectInput keys that are still down when the menu closes stay hidden from the game until they are released, so the closing key does not also reach the game as a new press.
@@ -122,6 +124,24 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Options: none.
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### World-space capture of geometry placed relative to the camera
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
+
+### World-space capture: alpha tests follow the pixel shader
+D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+
+### World-space capture: objects no longer get another object's motion
+Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
 
 ## 2026-12-20
 

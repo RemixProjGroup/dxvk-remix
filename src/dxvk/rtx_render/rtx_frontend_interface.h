@@ -39,6 +39,7 @@
 
 #include "rtx_scene_input.h"
 
+#include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
 #include "rtx/pass/particles/particle_system_common.h"
 
 namespace dxvk {
@@ -52,6 +53,18 @@ namespace dxvk {
   struct MaterialData;
   struct RasterGeometry;
   struct SurfaceDescs;
+
+  // rtx.windDeform: one frame of an instance's wind (remixapi_InstanceInfoWindEXT, REMIXAPI_WIND_MODEL_FO4_TREE).
+  struct WindDeformState {
+    float amplitude = 0.f;
+    float leafPhase = 0.f;
+    float bendPhase = 0.f;
+    float ampMin = 0.f;
+    float ampHalf = 0.f;
+    float invHeight = 0.f;
+    float leafScale = 0.f;
+    Vector3 direction { 0.f, 0.f, 0.f };
+  };
 
   namespace frontend {
 
@@ -180,6 +193,8 @@ namespace dxvk {
       std::optional<RtxParticleSystemDesc> particles;
       // Per-copy transforms of a GPU-instanced draw, relative to objectToWorld.
       std::vector<Matrix4> gpuInstancing;
+      // rtx.windDeform.instanceShear: the wind that leans each gpuInstancing placement.
+      std::optional<PointInstancerWind> instanceWind;
 
       // The geometry travels with the description instead of being a mesh made earlier, usually from
       // SceneInterface::createMesh.
@@ -193,6 +208,8 @@ namespace dxvk {
       std::optional<AssetKeys> assetKeys;
       // The geometry changes from description to description, so the backend never shares it with other instances.
       bool deforming = false;
+      // rtx.windDeform: the backend moves the vertices with this wind (and deforming is set).
+      std::optional<WindDeformState> wind;
       // The decal draw order of the instance's decal instances. Unset: the order the instances were made in.
       std::optional<uint8_t> sortOrder;
       // Where the vertex shader places the mesh, for vertices already in world space: objectToWorld does not hold that
