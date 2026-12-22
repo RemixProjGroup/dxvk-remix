@@ -30,6 +30,56 @@ Entry format:
 
 ## 2026-12-22
 
+### Fix: DLSS runs when only Ray Reconstruction is missing
+On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: a DLSS, Ray Reconstruction or XeSS that cannot start no longer leaves the picture unwritten
+A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. XeSS had the same gap: when it could not start or stopped working, the image was copied unscaled into a corner of the output on every frame. It now switches once to TAA-U in the same way. Port of part of upstream `f664a3e9fc8`; the XeSS part is ours.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
+### Capture says when it cannot write to its folder
+When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
+- Options: none.
+- Commits: the commit that adds this entry, after NVIDIA dxvk-remix 9db40d7d136.
+
+### Bridge: no crash when the runtime's API does not start
+With `exposeRemixApi` on, the 64-bit process crashed at device creation when the runtime had not initialized its API, for example with a bridge and a runtime from different releases. The game now runs without the API, and `remixapi_InitializeLibrary` returns the runtime's error instead of success.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 57bba448d.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Fewer ways for bad input or low video memory to break a session
+A light with a NaN value from a mod file or the Remix API is no longer rendered with it, which could turn the picture black. A mod's NaN takes the default of its attribute, and the API refuses the light. A buffer or image whose video memory cannot be allocated no longer leaves its Vulkan object behind, and a host that presents through an external swapchain can present before the first rendered frame.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### API lights: no crash with light replacements, no lost lights
+A light that a mod's light replacement hid, or that the host did not draw for a while, kept its old place in the light buffer. When it came back in a scene with fewer lights, the runtime wrote past the end of the light mapping and could crash. A light that the host destroyed and created again in one frame disappeared. It is now replaced and keeps its history.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Saving settings from the menu keeps what you wrote into the file by hand
+The menu's save rewrote `rtx.conf` or `user.conf` from the runtime's own options. Comments, DXVK settings (`d3d9.*`, `dxgi.*`), sections for other executables, settings from another Remix version, and hand-written options that the runtime never saves by itself (such as `rtx.isReflexEnabled`) were deleted. Saving now only changes the lines of settings that changed, and says in the log when the file cannot be written. A bad entry in a texture hash list no longer stops the game from starting: it is skipped with a line in the log.
+- Options: none.
+- Commits: the commit that adds this entry. The part for options that are never saved follows NVIDIA dxvk-remix e26315c91.
+- Docs: [RemixConfig.md](../documentation/RemixConfig.md)
+
+### Remix API: `SetConfigVariable` rejects bad values and keeps early ones
+A malformed value set through the API could end the process or set the option to 0, and values set before start-up were dropped without an error. Bad values are now refused, early values are applied once the config files have loaded, and a value set from another thread is no longer lost when the render thread applies options at that moment.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 728699bcba5.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### One texture that fails to load no longer stops all texture loading
+The threads that load replacement textures, with and without RTX IO, ended at the first exception, such as a file that could not be opened or an image that found no memory. Every texture after it stayed blurry or missing until the game was restarted. Now only the texture that failed is affected. It keeps the detail it already has, and is asked for again when the failure may be temporary. The same holds for textures that are uploaded on the render thread, where running out of memory threw out of the frame.
+- Options: none.
+- Commits: the commit that adds this entry, the first part ported from NVIDIA dxvk-remix f044dbafcd4.
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

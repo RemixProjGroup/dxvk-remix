@@ -423,6 +423,12 @@ namespace dxvk {
     DxvkBufferHandle allocBuffer(
       VkDeviceSize sliceCount, DxvkMemoryStats::Category category) const;
 
+    // Allocates and binds the memory of a buffer that was created with info. Throws on failure.
+    void allocBufferMemory(
+            DxvkBufferHandle&         handle,
+      const VkBufferCreateInfo&       info,
+            DxvkMemoryStats::Category category) const;
+
     VkDeviceSize computeSliceAlignment() const;
 
   // NV-DXVK start: buffer clones for orphaned slices

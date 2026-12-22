@@ -152,6 +152,10 @@ public:
   void triggerNewCapture() {
     m_bTriggerCapture = true;
   }
+  // The capture folder is checked once at startup.
+  bool isCaptureDirWritable() const {
+    return m_captureDirWritable;
+  }
   
   // Instance Flags
   enum class InstFlag : uint8_t {
@@ -346,6 +350,7 @@ private:
   // State
   bool m_bTriggerCapture = false;
   State m_state;
+  bool m_captureDirWritable = false;
 
   // Handles
   DxvkDevice* const m_pDevice;
