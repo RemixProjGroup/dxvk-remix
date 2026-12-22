@@ -614,10 +614,15 @@ namespace dxvk {
 
     m_device->setPresentThrottleDelay(computedPresentThrottleDelay);
 
+    // Before the early outs, so a capture scheduled for a frame that is not ray traced starts on a later one.
+    const Rc<GameCapturer> capturer = common->capturer();
+    capturer->triggerScheduledCapture(m_device->getCurrentFrameId());
+
     // Early out if ray tracing is not supported or if Remix has already been injected
 
     if (!m_rayTracingSupported) {
       ONCE(Logger::info(str::format("[RTX-Compatibility-Info] Raytracing doesn't appear to be supported on this HW.")));
+      capturer->setWaitReason("this graphics card does not support ray tracing");
       return;
     }
 
@@ -679,11 +684,6 @@ namespace dxvk {
       const bool captureScreenImage = captureTestScreenshot && !s_capturePrePresentTestScreenshot;
       const bool captureDebugImage = RtxOptions::captureDebugImage();
       
-      if (s_triggerUsdCapture) {
-        s_triggerUsdCapture = false;
-        m_common->capturer()->triggerNewCapture();
-      }
-
       if (captureTestScreenshot) {
         Logger::info(str::format("RTX: Test screenshot capture triggered"));
         Logger::info(str::format("RTX: Use separate denoiser ", RtxOptions::resolvedDenoiseDirectAndIndirectLightingSeparately()));
@@ -1033,6 +1033,12 @@ namespace dxvk {
       }
       m_perfCpu = RtxPerfLog::CpuFrame();
       m_perfCpuActive = m_perfLog.active();
+    } else if (!isRaytracingEnabled) {
+      capturer->setWaitReason("ray tracing is turned off");
+    } else if (!isCameraValid) {
+      capturer->setWaitReason("Remix has not found the game's camera");
+    } else {
+      capturer->setWaitReason("shaders are still compiling");
     }
 
     onInjectRtxFrameEnd(raytracedThisFrame);

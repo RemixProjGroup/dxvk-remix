@@ -284,6 +284,9 @@ namespace dxvk {
     ImGui::ProgressBar(m_percent);
     ImGui::PopStyleColor();
     ImGui::PushTextWrapPos(ImGui::GetItemRectSize().x);
+    if (const char* waitReason = ctx->getCommonObjects()->capturer()->getWaitReason()) {
+      ImGui::Text("Waiting to capture: %s.", waitReason);
+    }
     if (m_failed) {
       ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(220, 64, 64, 255));
     }

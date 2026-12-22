@@ -163,7 +163,6 @@ namespace dxvk {
     SceneManager& getSceneManager();
     Resources& getResourceManager();
   
-    static void triggerUsdCapture() { s_triggerUsdCapture = true; }
 
     void bindCommonRayTracingResources(const Resources::RaytracingOutput& rtOutput);
 
@@ -387,7 +386,6 @@ namespace dxvk {
     bool shouldUseXeSS() const;
     bool shouldUseUpscaler() const { return shouldUseDLSS() || shouldUseNIS() || shouldUseTAA() || shouldUseXeSS() || RtxOptions::isFSREnabled(); }
 
-    inline static bool s_triggerUsdCapture = false;
     inline static const bool s_capturePrePresentTestScreenshot = env::getEnvVar("RTX_TAKE_PRE_PRESENT_SCREENSHOT_FRAME") != "";
 
     bool m_rayTracingSupported;

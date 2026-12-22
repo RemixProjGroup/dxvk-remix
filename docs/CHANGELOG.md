@@ -36,6 +36,11 @@ A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when vid
 - Commits: branch `fix/20261222-dlss-start-failure`.
 - Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
 
+### Capture says what it is waiting for
+A capture that was asked for while ray tracing was off, the game's camera was not found, shaders were compiling or the scene was empty just did nothing. The Remix menu and the log now name the reason, and the capture starts when it is gone. A capture scheduled with `DXVK_RTX_CAPTURE_ENABLE_ON_FRAME` also starts on the next frame that can be captured, where it was skipped when exactly that frame could not be.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 4af259dfa.
+
 ### Capture says when it cannot write to its folder
 When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
 - Options: none.
