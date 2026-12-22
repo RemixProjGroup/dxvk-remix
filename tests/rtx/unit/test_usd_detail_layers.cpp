@@ -55,7 +55,7 @@ namespace dxvk {
   namespace {
     void require(bool condition, const std::string& message) {
       if (!condition) {
-        throw DxvkError(message);
+        throw DxvkError(std::string(message));
       }
     }
 
