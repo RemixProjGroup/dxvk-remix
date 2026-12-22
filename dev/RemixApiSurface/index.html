@@ -4079,6 +4079,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_instanceinfowindext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_InstanceInfoWindEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_instanceinforayvisibilityext" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7707,6 +7718,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_instanceinfowindext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_InstanceInfoWindEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_instanceinforayvisibilityext" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -9221,6 +9243,14 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <td style="text-align: left;"><code>65536u</code></td>
 </tr>
 <tr>
+<td style="text-align: left;"><code>REMIXAPI_WIND_MODEL_FO4_TREE</code></td>
+<td style="text-align: left;"><code>1u</code></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_WIND_MODEL_FO4_GRASS</code></td>
+<td style="text-align: left;"><code>2u</code></td>
+</tr>
+<tr>
 <td style="text-align: left;"><code>REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY</code></td>
 <td style="text-align: left;"><code>0x1u</code></td>
 </tr>
@@ -9836,9 +9866,14 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <td style="text-align: left;">Added in 1.12.</td>
 </tr>
 <tr>
+<td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT</code></td>
+<td style="text-align: center;"><code>0x4E56100B</code></td>
+<td style="text-align: left;">Added in 1.15.</td>
+</tr>
+<tr>
 <td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO</code></td>
 <td style="text-align: center;"><code>0x4E560020</code></td>
-<td style="text-align: left;">0x4E56100B (instance wind, 1.15) and 0x4E56100C (translucent animated normals, 1.16) are taken on the Fallout 4 alpha line, which shares this numbering; never give them to another struct here. See docs/RemixApi.md "Version numbers shared with the Fallout 4 line". Added in 1.17. It holds a pointer and does not cross the bridge.</td>
+<td style="text-align: left;">0x4E56100C (translucent animated normals, 1.16) is taken on the Fallout 4 alpha line, which shares this numbering; never give it to another struct here. See docs/RemixApi.md, "Version numbers shared with the Fallout 4 line". Added in 1.17. It holds a pointer and does not cross the bridge.</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT</code></td>
@@ -14532,6 +14567,154 @@ Added in 1.6. Through the bridge on DrawInstance for callers of 1.6 or later.</p
 <td style="text-align: left;"><code>float</code></td>
 <td style="text-align: left;"><code>tint[4]</code></td>
 <td style="text-align: left;"></td>
+</tr>
+</tbody>
+</table>
+<h3 id="remixapi_instanceinfowindext"><code>remixapi_InstanceInfoWindEXT</code><a class="headerlink" href="#remixapi_instanceinfowindext" title="Permanent link">&para;</a></h3>
+<p>Chained on remixapi_InstanceInfo (DrawInstance): the runtime moves the mesh's vertices with a wind model on the
+GPU in each frame the instance is drawn, and refits the instance's own BLAS. The positions the mesh was made with
+are the rest pose; normals are not changed. The caller computes the frame's phases, so the struct holds the whole
+state of one frame. While amplitude is above 0 the instance has geometry of its own, as the instances of a
+REMIXAPI_MESH_FLAG_DEFORMING mesh have. Read while rtx.windDeform.enable is on, by a runtime whose
+QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1 or later; other runtimes ignore it.
+Only DrawInstance reads it: retained instances and DescribeInstances keep no per-frame state and skip it. A flat
+struct (docs/api-vnext-design.md, section 3.5). Added in 1.15. Through the bridge on DrawInstance for callers of
+1.6 or later.</p>
+<p>REMIXAPI_WIND_MODEL_FO4_TREE, per vertex (p the rest position, n its normal, w = saturate(color.a), a = amplitude,
+M the linear part of the instance's object-to-world transform):
+L  = (sin(leafPhase + dot(normalize(n), 1) * 3) * ampHalf + ampMin) * leafScale * w * a
+d  = M * (p + normalize(n) * L)
+h  = (d.x + d.y + d.z) * invHeight
+s  = sin(bendPhase - 1.5 * h)
+B  = h * ((sin(pi s) * 0.3 + sin(2 pi s) + 2) * ampHalf + ampMin) / 3 * w * a
+p' = M^-1 * (normalize(d + direction * B) * length(d))</p>
+<p>REMIXAPI_WIND_MODEL_FO4_GRASS (revision 2, body 104 bytes), per placement of the draw's GPU instancing, with F the
+placement's object-to-world transform (instance transform times the draw's), t its translation (the placement's
+render position), o the render origin (__mcrtx.world_origin while rtx.worldOrigin.enable is on, else the origin
+of the last DrawRetainedInstances, else 0; t + o is the absolute position), and (c, g) = weight:
+ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
+f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
+amp = f * ampHalf + ampMin
+F'  = F + direction * amp * (g, c)^T   (a vertex at p moves by direction * amp * (c + g.p))
+The previous transform uses timePrev. amplitude, leafPhase, bendPhase, invHeight and leafScale are not read.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>remixapi_StructType</code></td>
+<td style="text-align: left;"><code>sType</code></td>
+<td style="text-align: left;">REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>void*</code></td>
+<td style="text-align: left;"><code>pNext</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>bodySize</code></td>
+<td style="text-align: left;">64 for revision 1, 104 for revision 2</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>revision</code></td>
+<td style="text-align: left;">1 or 2</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>model</code></td>
+<td style="text-align: left;">REMIXAPI_WIND_MODEL_*</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>flags</code></td>
+<td style="text-align: left;">reserved, 0</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>amplitude</code></td>
+<td style="text-align: left;">[0, 1], a fade; 0 = the rest pose, and the instance shares its mesh's geometry</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>leafPhase</code></td>
+<td style="text-align: left;">radians</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>bendPhase</code></td>
+<td style="text-align: left;">radians</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>ampMin</code></td>
+<td style="text-align: left;">the game's amplitude minimum</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>ampHalf</code></td>
+<td style="text-align: left;">half the game's amplitude range</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>invHeight</code></td>
+<td style="text-align: left;">1 / the model's height scale</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>leafScale</code></td>
+<td style="text-align: left;">the leaf flutter's length scale</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>direction[3]</code></td>
+<td style="text-align: left;">unit wind direction in world space</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>reserved[2]</code></td>
+<td style="text-align: left;">0</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>time</code></td>
+<td style="text-align: left;">Revision 2 (REMIXAPI_WIND_MODEL_FO4_GRASS). ampMin and ampHalf above are in world units for this model.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>timePrev</code></td>
+<td style="text-align: left;">the timer of the previous frame; the same as time while the game is paused</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>speed</code></td>
+<td style="text-align: left;">the game's wind speed (WindParams.z)</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>weight[4]</code></td>
+<td style="text-align: left;">c, gx, gy, gz: the weight c + g.p of a vertex at p (mesh positions as sent); all 0 = none</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>phaseOffset</code></td>
+<td style="text-align: left;">subtracted from the placements' absolute game-space (x + y) / 128</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>gameScale</code></td>
+<td style="text-align: left;">game units per render unit, for the phase</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>reserved2</code></td>
+<td style="text-align: left;">0</td>
 </tr>
 </tbody>
 </table>

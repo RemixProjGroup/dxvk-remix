@@ -3398,6 +3398,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#instance-wind-115" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instance wind (1.15)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -5761,6 +5772,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#instance-wind-115" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Instance wind (1.15)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -7512,6 +7534,10 @@ for additional behavior:</p>
 <td style="text-align: left;"><code>remixapi_InstanceInfoDecalOrderEXT</code></td>
 <td style="text-align: left;">Sets the draw order of a decal instance (see below).</td>
 </tr>
+<tr>
+<td style="text-align: left;"><code>remixapi_InstanceInfoWindEXT</code> (1.15)</td>
+<td style="text-align: left;">Moves the mesh's vertices with a wind model each frame and refits the instance's own BLAS, or leans each placement of a GPU-instanced draw ("Instance wind (1.15)").</td>
+</tr>
 </tbody>
 </table>
 <p>The full list of category bits is <code>remixapi_InstanceCategoryBit</code> in the
@@ -7553,6 +7579,150 @@ painted sign on one wall.</p>
   runtime's order.</li>
 <li>A runtime that predates the struct ignores it.</li>
 </ul>
+<h3 id="instance-wind-115">Instance wind (1.15)<a class="headerlink" href="#instance-wind-115" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="cp">#define REMIXAPI_WIND_MODEL_FO4_TREE  1u</span>
+<span class="cp">#define REMIXAPI_WIND_MODEL_FO4_GRASS 2u  </span><span class="c1">// revision 2</span>
+<span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">remixapi_InstanceInfoWindEXT</span><span class="w"> </span><span class="p">{</span><span class="w">  </span><span class="c1">// flat, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT (0x4E56100B)</span>
+<span class="w">  </span><span class="n">remixapi_StructType</span><span class="w"> </span><span class="n">sType</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w">               </span><span class="n">pNext</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">bodySize</span><span class="p">;</span><span class="w">     </span><span class="c1">// 64 for revision 1, 104 for revision 2</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">revision</span><span class="p">;</span><span class="w">     </span><span class="c1">// 1 or 2</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">model</span><span class="p">;</span><span class="w">        </span><span class="c1">// REMIXAPI_WIND_MODEL_*</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">flags</span><span class="p">;</span><span class="w">        </span><span class="c1">// 0</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">amplitude</span><span class="p">;</span><span class="w">    </span><span class="c1">// [0, 1]; 0 = rest pose (trees)</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">leafPhase</span><span class="p">,</span><span class="w"> </span><span class="n">bendPhase</span><span class="p">;</span><span class="w">   </span><span class="c1">// radians (trees)</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">ampMin</span><span class="p">,</span><span class="w"> </span><span class="n">ampHalf</span><span class="p">,</span><span class="w"> </span><span class="n">invHeight</span><span class="p">,</span><span class="w"> </span><span class="n">leafScale</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">direction</span><span class="p">[</span><span class="mi">3</span><span class="p">];</span><span class="w"> </span><span class="c1">// unit, world space</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">reserved</span><span class="p">[</span><span class="mi">2</span><span class="p">];</span><span class="w">  </span><span class="c1">// 0</span>
+<span class="w">  </span><span class="c1">// revision 2: grass</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">time</span><span class="p">,</span><span class="w"> </span><span class="n">timePrev</span><span class="p">,</span><span class="w"> </span><span class="n">speed</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">weight</span><span class="p">[</span><span class="mi">4</span><span class="p">];</span><span class="w">    </span><span class="c1">// c, gx, gy, gz in mesh space</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">phaseOffset</span><span class="p">,</span><span class="w"> </span><span class="n">gameScale</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">reserved2</span><span class="p">;</span><span class="w">    </span><span class="c1">// 0</span>
+<span class="p">}</span><span class="w"> </span><span class="n">remixapi_InstanceInfoWindEXT</span><span class="p">;</span>
+</code></pre></div>
+<p>Body offsets (from <code>bodySize</code>): <code>model</code> 8, <code>amplitude</code> 16, <code>ampMin</code> 28,
+<code>direction</code> 44, <code>time</code> 64, <code>timePrev</code> 68, <code>speed</code> 72, <code>weight</code> 76,
+<code>phaseOffset</code> 92, <code>gameScale</code> 96, <code>reserved2</code> 100.</p>
+<p>Chain it on <code>remixapi_InstanceInfo</code> for <code>DrawInstance</code>. Only <code>DrawInstance</code>
+reads it: retained instances and <code>DescribeInstances</code> keep no per-frame state,
+so they skip it and <code>QueryStructSupport</code> reports revision 0 for them. Each
+frame the instance is drawn, a compute pass moves the mesh's positions with
+the wind model and the instance's own BLAS is refit, as for a skinned mesh:
+the instance gets geometry of its own (like the instances of a
+<code>REMIXAPI_MESH_FLAG_DEFORMING</code> mesh), and the previous positions give the
+motion vectors. Normals are not changed. The caller computes the phases, so
+the struct is the whole state of one frame; an unchanged struct does not
+update the geometry again.</p>
+<p><code>REMIXAPI_WIND_MODEL_FO4_TREE</code> is Fallout 4's tree wind (the <code>Tree_Anim</code>
+technique), per vertex, with <code>p</code> the rest position, <code>n</code> its normal,
+<code>w = saturate(color.a) * amplitude</code> and <code>M</code> the linear part of the
+instance's transform:</p>
+<div class="highlight"><pre><span></span><code>L  = (sin(leafPhase + dot(normalize(n), 1) * 3) * ampHalf + ampMin) * leafScale * w
+d  = M * (p + normalize(n) * L)
+h  = (d.x + d.y + d.z) * invHeight
+s  = sin(bendPhase - 1.5 * h)
+B  = h * ((sin(pi s) * 0.3 + sin(2 pi s) + 2) * ampHalf + ampMin) / 3 * w
+p' = M^-1 * (normalize(d + direction * B) * length(d))
+</code></pre></div>
+<p>From the game's constants (Wind = angle, -, previous time, current time;
+WindParams = amplitude min, max, speed; TreeParams = height scale, -, leaf
+amplitude, leaf frequency; <code>T</code> the world translation): <code>phase = T.x + T.y +
+T.z</code>, <code>k = TreeParams.w * 20</code>, <code>leafPhase = Wind.w * k * WindParams.z * 5 +
+phase</code>, <code>bendPhase = Wind.w * WindParams.z * k + phase</code> (best wrapped to one
+turn in double precision), <code>ampMin = WindParams.x</code>, <code>ampHalf = (WindParams.y -
+WindParams.x) / 2</code>, <code>invHeight = 1 / TreeParams.x</code>, <code>leafScale = TreeParams.z
+* 0.035</code>, <code>direction = (cos Wind.x, sin Wind.x, 0)</code> in the game's world axes.
+A host whose world unit is <code>u</code> game units (its transform is the game's times
+<code>1/u</code>) sends <code>ampMin</code> and <code>ampHalf</code> divided by <code>u</code>, and <code>invHeight</code> and
+<code>leafScale</code> times <code>u</code>; the leaf length is in object space and must not
+scale.</p>
+<ul>
+<li>Read while <code>rtx.windDeform.enable</code> is on (default off); off, the struct is
+  ignored and the instance renders as without it. An unknown model or an
+  amplitude of 0 is also ignored, and the instance shares its mesh's geometry.</li>
+<li>Vertex positions must be 32-bit floats; normals 32-bit floats or the
+  runtime's octahedral encoding; the color B8G8R8A8, R8G8B8A8 or
+  R32G32B32A32. Otherwise the instance keeps its rest pose (a warning once).</li>
+<li>The first frame of an instance shows the rest pose: the BLAS is built there,
+  and the wind moves it from the next frame on. Geometry shared with
+  <code>rtx.hostImport.deviceLocalStaticMeshes</code> is never written; the first
+  update gives the instance a copy of its own, which the wind moves.</li>
+<li>An instance that was not drawn in the frame before starts with no motion,
+  instead of motion from the pose it had when it was last drawn.</li>
+<li><code>rtx.maxBlasRefitsBeforeRebuild</code> does not rebuild wind BLASes: they were
+  built at the rest pose, which every pose of the sway stays close to.</li>
+<li><code>rtx.rebuildParticleBlas</code> does not rebuild wind BLASes either, for the same
+  reason.</li>
+<li>Known limit: a wind instance's own BLAS gets no opacity micromap; its
+  cutouts (leaf cards) are alpha tested while tracing. This runtime never
+  refits a BLAS that holds a micromap, because refitting one led to sporadic
+  device loss (PR #93), so a micromap would make every swaying tree a full
+  BLAS build each frame. The Fallout 4 alpha line refits wind BLASes with
+  their micromaps. A small wind mesh that lands in a merged BLAS
+  (<code>rtx.maxPrimsInMergedBLAS</code>, 50,000 triangles by default) keeps its micromap there; that BLAS is built
+  again whenever the wind moves, as on the Fallout 4 line.</li>
+<li>A non-finite field, or a body shorter than revision 1, returns
+  <code>INVALID_ARGUMENTS</code>.</li>
+<li><code>QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT)</code> answers 1 or later on a
+  runtime that reads it. A flat struct; a runtime that does not know it
+  ignores it.</li>
+<li>Cost: one compute dispatch and one BLAS refit per wind instance and frame,
+  and one copy of the mesh's vertices per instance in VRAM. The <code>[WindDeform]</code>
+  log line counts instances and vertices.</li>
+</ul>
+<p><code>REMIXAPI_WIND_MODEL_FO4_GRASS</code> (revision 2) is Fallout 4's grass wind as a
+shear of each placement. Chain it on a <code>DrawInstance</code> that carries
+<code>remixapi_InstanceInfoGpuInstancingEXT</code>: each placement's ray-tracing
+transform leans toward the wind, so no geometry is copied or refit, and a
+replacement mesh leans too. With <code>F</code> the placement's object-to-world transform
+(its instance transform times the draw's), <code>t</code> its translation (the
+placement's render position), <code>o</code> the render origin and <code>(c, g) = weight</code>:</p>
+<div class="highlight"><pre><span></span><code>ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
+f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
+amp = f * ampHalf + ampMin
+F'  = F + direction * amp * (g.x, g.y, g.z, c)    (each row r of F gets direction[r] * ...)
+</code></pre></div>
+<p><code>o</code> is the origin the host publishes as <code>__mcrtx.world_origin.x/y/z</code> while
+<code>rtx.worldOrigin.enable</code> is on, else the scene origin of the last
+<code>DrawRetainedInstances</code>, else 0 (<a href="../LargeWorldPrecision/">LargeWorldPrecision.md</a>,
+section 4). The runtime adds it in double precision. A vertex at <code>p</code> in mesh
+space moves by <code>direction * amp * (c + g.p)</code> in world space. From the game's
+constants: <code>time</code> and <code>timePrev</code> are the grass wind timer of this and the
+previous frame (<code>Wind.w</code>, <code>Wind.z</code>; send the same value twice while the game
+is paused), <code>speed = WindParams.z</code>, <code>ampMin = WindParams.x / u</code> and <code>ampHalf =
+(WindParams.y - WindParams.x) / 2 / u</code> for a host whose world unit is <code>u</code> game
+units, <code>direction = (cos Wind.x, sin Wind.x, 0)</code> in world axes, and
+<code>gameScale = u</code>. The game's weight is <code>alpha^2 / 2</code> of the vertex color;
+<code>weight</code> is its best affine fit over the mesh's vertex positions as the mesh
+holds them. The game's phase uses <code>(x + y) / 128</code> of the placement inside its
+grass block, so <code>phaseOffset</code> is the block origin's <code>(x + y) / 128</code> in game
+units (0 gives a phase that follows the absolute position).</p>
+<ul>
+<li>Read while <code>rtx.windDeform.instanceShear</code> is on (default off), only from a
+  revision 2 body, only with GPU instancing, and only when <code>weight</code> is not all<ol>
+<li><code>amplitude</code>, <code>leafPhase</code>, <code>bendPhase</code>, <code>invHeight</code> and <code>leafScale</code> are
+not read for this model.</li>
+</ol>
+</li>
+<li>The shear comes after the distance cull, so it never changes which
+  placements <code>rtx.pointInstancer</code> culls.</li>
+<li>The previous transform uses <code>timePrev</code> and the draw's previous transform, so
+  motion vectors follow the sway.</li>
+<li>A mesh replacement of the draw takes the weights through its
+  replacement-to-object transform. A replacement with its own point instancer
+  does not lean.</li>
+<li><code>QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT)</code> answers 2 on a runtime that
+  reads the grass fields.</li>
+</ul>
+<p>Through the 32-bit bridge the struct travels as bytes, like every flat struct
+on <code>DrawInstance</code> for callers of 1.6 or later, and the bridge's
+<code>QueryStructSupport</code> answers as the runtime does. With both options off the
+struct is only checked (a malformed one still returns <code>INVALID_ARGUMENTS</code>) and
+otherwise ignored. An instance without it renders and costs exactly as before:
+no pass, no buffer, no change to its geometry or BLAS.</p>
 <hr />
 <h2 id="scene-conventions-and-instances-by-id-14">Scene conventions and instances by id (1.4)<a class="headerlink" href="#scene-conventions-and-instances-by-id-14" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="n">remixapi_ErrorCode</span><span class="w"> </span><span class="nf">SetSceneConventions</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">remixapi_SceneConventionsInfo</span><span class="o">*</span><span class="w"> </span><span class="n">info</span><span class="p">);</span>
@@ -8896,23 +9066,28 @@ new EXT structs is a minor-version event; changing the layout of an
 existing struct is a major-version event.</p>
 <h3 id="version-numbers-shared-with-the-fallout-4-line">Version numbers shared with the Fallout 4 line<a class="headerlink" href="#version-numbers-shared-with-the-fallout-4-line" title="Permanent link">&para;</a></h3>
 <p>The Fallout 4 alpha runtime is built from its own branch of this runtime, and
-one Fallout 4 plugin binary runs on both. Its version numbers and slots must
-mean the same thing here, so dev took the next number after both lines:</p>
+one Fallout 4 plugin binary runs on both. Version numbers, sTypes, struct
+layouts, revisions and slots mean the same thing on both lines:</p>
 <ul>
-<li>1.14 to 1.16 are the Fallout 4 line's versions: OpenPBR revision 5
-  (<code>thinFilmIor</code>, 1.14), instance wind (<code>remixapi_InstanceInfoWindEXT</code>,
-  <code>0x4E56100B</code>, 1.15) and translucent animated normals
-  (<code>remixapi_MaterialInfoTranslucentAnimatedNormalEXT</code>, <code>0x4E56100C</code>, 1.16).
-  None of them appends an interface slot, and dev does not have the structs,
-  so a 1.14 to 1.16 caller gets the 1.9 table and <code>QueryStructSupport</code>
-  reports revision 0 for those sTypes. <code>0x4E56100B</code> and <code>0x4E56100C</code> are
-  reserved: never give them to another struct.</li>
+<li>1.14 has no struct here. On the Fallout 4 line it is OpenPBR revision 5
+  (thin-film IOR, metal tint), which this line's
+  <code>remixapi_MaterialInfoOpenPbrEXT</code> already holds.</li>
+<li>1.15 is instance wind (<code>remixapi_InstanceInfoWindEXT</code>, <code>0x4E56100B</code>,
+  revisions 1 and 2) on both lines.</li>
+<li>1.16 is the Fallout 4 line's translucent animated normals
+  (<code>remixapi_MaterialInfoTranslucentAnimatedNormalEXT</code>, <code>0x4E56100C</code>). Dev
+  does not have the struct yet: <code>QueryStructSupport</code> reports revision 0 for
+  it, and <code>0x4E56100C</code> is reserved, never given to another struct.</li>
+<li>1.14 to 1.16 append no interface slot, so a 1.14 to 1.16 caller gets the
+  1.9 table.</li>
 <li>1.17 is the same on both lines: <code>DrawParticleBatch</code> in the slot after
   <code>SetDistortionVolumes</code>, <code>remixapi_ParticleBatchInfo</code> (<code>0x4E560020</code>) and
   <code>remixapi_InstanceInfoRayVisibilityEXT</code> (<code>0x4E56100D</code>), with the same
   layouts and revisions.</li>
 <li>The hex tiling bit and the D3D9 texture import flags that dev added as 1.13
-  are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.</li>
+  are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.
+  Hosts detect each feature with <code>QueryStructSupport</code>, not by the version
+  number.</li>
 </ul>
 <p>For the dated change log, see
 <a href="../../documentation/RemixApiChangelog/"><code>RemixApiChangelog.md</code></a>.</p>

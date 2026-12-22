@@ -5305,6 +5305,20 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 </ul>
 <h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
 <ul>
+<li>2026-12-19: instance wind, version 1.15 (the runtime reports 1.17.0). New flat struct
+  <code>remixapi_InstanceInfoWindEXT</code> (<code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT</code>
+  = 0x4E56100B) chained on <code>remixapi_InstanceInfo</code> (<code>DrawInstance</code> only).
+  Revision 1 (body 64 bytes) with <code>REMIXAPI_WIND_MODEL_FO4_TREE</code>: the runtime
+  moves the mesh's vertices with Fallout 4's tree wind on the GPU each frame and
+  refits the instance's own BLAS. Read while <code>rtx.windDeform.enable</code> is on.
+  Revision 2 (body 104 bytes) appends <code>time</code>, <code>timePrev</code>, <code>speed</code>, <code>weight[4]</code>,
+  <code>phaseOffset</code>, <code>gameScale</code> and <code>reserved2</code>, with
+  <code>REMIXAPI_WIND_MODEL_FO4_GRASS</code>: chained on a GPU-instanced <code>DrawInstance</code>,
+  each placement's transform leans toward the wind. Read while
+  <code>rtx.windDeform.instanceShear</code> is on. <code>QueryStructSupport</code> reports revision 2
+  on <code>DrawInstance</code> and 0 on retained instances and <code>DescribeInstances</code>. The
+  same struct, values and revisions as the Fallout 4 alpha line. No interface
+  slot added. See <code>docs/RemixApi.md</code>, "Instance wind (1.15)".</li>
 <li>2026-12-19: version 1.17.0, instance ray visibility.
   <code>remixapi_InstanceInfoRayVisibilityEXT</code>
   (<code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT</code> = 0x4E56100D, a
@@ -5326,12 +5340,13 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
   frame instead of being traced. Per frame, like <code>DrawInstance</code>. Not through
   the bridge (the bridge client leaves the slot null). Not recorded by the API
   recorder. See <code>docs/RemixApi.md</code>, "Host particle batches".</li>
-<li>2026-12-19: version numbers 1.14 to 1.16 skipped on dev. They are the
-  Fallout 4 alpha line's versions (OpenPBR revision 5, instance wind
-  <code>0x4E56100B</code>, translucent animated normals <code>0x4E56100C</code>), none of which
-  appends a slot. Dev goes from 1.13 to 1.17 so that 1.17 and its slot mean the
-  same on both lines and one plugin binary runs on both. A 1.14 to 1.16 caller
-  gets the 1.9 interface. <code>0x4E56100B</code> and <code>0x4E56100C</code> are reserved. See
+<li>2026-12-19: version numbers 1.14 and 1.16 have no struct on dev. They are
+  the Fallout 4 alpha line's versions (OpenPBR revision 5, which dev's OpenPBR
+  struct already holds; translucent animated normals <code>0x4E56100C</code>). 1.15,
+  instance wind (<code>0x4E56100B</code>), is the same on both lines. None of the three
+  appends a slot: dev goes from 1.13 to 1.17 so that 1.17 and its slot mean
+  the same on both lines and one plugin binary runs on both. A 1.14 to 1.16
+  caller gets the 1.9 interface. <code>0x4E56100C</code> is reserved. See
   <code>docs/RemixApi.md</code>, "Version numbers shared with the Fallout 4 line".</li>
 <li>2026-12-19: precipitation game values and weather preset keys, no struct or
   slot changes. <code>SetGameValue</code> keys <code>__precip.scale</code>, <code>__precip.wind</code> (metres

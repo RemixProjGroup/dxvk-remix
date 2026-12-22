@@ -5377,7 +5377,7 @@ made) with the version the runtime was built with:</p>
   <code>remixapi_lib_loadRemixDllAndInitialize</code> unloads the DLL and returns that code.</li>
 </ul>
 <p>The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.</p>
-<p>Remix Plus reports API version <strong>1.13.0</strong>. <code>rebased-9-19</code> and the first Remix Plus release candidate report
+<p>Remix Plus reports API version <strong>1.17.0</strong>. <code>rebased-9-19</code> and the first Remix Plus release candidate report
 <code>0.1000.1</code>. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.</p>
 <table>
@@ -5496,6 +5496,26 @@ that runtime's minor stay null. Structs a runtime does not read are reported wit
 <td style="text-align: left;">1.13</td>
 <td style="text-align: left;">none</td>
 <td style="text-align: left;"><code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code>; flags of <code>ImportD3D9TextureVNext</code> (in place, sRGB, opaque alpha)</td>
+</tr>
+<tr>
+<td style="text-align: left;">1.14</td>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;">no struct here (the Fallout 4 line's OpenPBR revision 5, which <code>remixapi_MaterialInfoOpenPbrEXT</code> already holds; see <a href="../RemixApi/">RemixApi.md</a>, "Version numbers shared with the Fallout 4 line")</td>
+</tr>
+<tr>
+<td style="text-align: left;">1.15</td>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;"><code>remixapi_InstanceInfoWindEXT</code> (revision 2: <code>REMIXAPI_WIND_MODEL_FO4_GRASS</code>)</td>
+</tr>
+<tr>
+<td style="text-align: left;">1.16</td>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;">no struct here yet (the Fallout 4 line's translucent animated normals; sType <code>0x4E56100C</code> is reserved)</td>
+</tr>
+<tr>
+<td style="text-align: left;">1.17</td>
+<td style="text-align: left;"><code>DrawParticleBatch</code></td>
+<td style="text-align: left;"><code>remixapi_ParticleBatchInfo</code>, <code>remixapi_InstanceInfoRayVisibilityEXT</code></td>
 </tr>
 </tbody>
 </table>
