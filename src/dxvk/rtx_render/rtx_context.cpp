@@ -311,6 +311,13 @@ namespace dxvk {
   }
 
   void RtxContext::resetScreenResolution(const VkExtent3D& upscaleExtent) {
+    // A D3D9 game gets here while it creates its device.
+    if (RtxOptions::isDLSSOrRayReconstructionEnabled() && !m_common->metaNGXContext().isStartFinished()) {
+      m_pendingScreenResolution = upscaleExtent;
+      return;
+    }
+    m_pendingScreenResolution.reset();
+
     // Calculate extents based on if DLSS is enabled or not
     const VkExtent3D downscaleExtent = setDownscaleExtent(upscaleExtent);
 
@@ -342,6 +349,13 @@ namespace dxvk {
     // Therefore reloadTextureWhenResolutionChanged is set to OFF by default to improve performance. 
     if (RtxOptions::reloadTextureWhenResolutionChanged()) {
       getSceneManager().requestTextureVramFree();
+    }
+  }
+
+  void RtxContext::finishScreenResolutionReset() {
+    if (m_pendingScreenResolution) {
+      m_common->metaNGXContext().waitForStart();
+      resetScreenResolution(VkExtent3D(*m_pendingScreenResolution));
     }
   }
 
@@ -634,6 +648,11 @@ namespace dxvk {
       m_frameLastInjected = m_device->getCurrentFrameId();
     }
 
+    // Frames without ray tracing, such as a game's first menus, go on while NGX starts.
+    if (isRaytracingEnabled && isCameraValid && !asyncShaderCompilationActive) {
+      common->metaNGXContext().waitForStart();
+    }
+    common->getRtxInitializer().checkDlssExpectation();
     RtxOptions::replaceUnsupportedUpscaler(m_device.ptr());
 
     common->metaFrameGenerationStatus().update();
@@ -3569,6 +3588,7 @@ namespace dxvk {
   void RtxContext::rasterizeToSkyMatte(const frontend::RasterDrawInfo& info, const std::function<void(const frontend::RasterPass&)>& draw,
                                        frontend::RasterPass& pass) {
     ScopedGpuProfileZone(this, "rasterizeToSkyMatte");
+    finishScreenResolutionReset();
 
     const RtCamera& camera = getSceneManager().getCamera();
 

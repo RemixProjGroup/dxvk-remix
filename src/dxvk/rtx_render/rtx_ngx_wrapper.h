@@ -33,11 +33,13 @@
 #endif
 #endif
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 #include "../util/rc/util_rc_ptr.h"
+#include "../util/thread.h"
 #include "rtx_semaphore.h"
 
 // run DLFG in graphics queue for debugging
@@ -80,6 +82,9 @@ namespace dxvk {
   class NGXDLFGContext;
   class NGXNeuralRenderingContext;
 
+  // Starts NGX on its own thread, because loading the DLSS libraries takes seconds and the game waits for its device.
+  // Until NGX has started, the questions that decide what to prepare are answered from the GPU and the installed files,
+  // or wait when those do not settle it. The first ray traced frame waits for the start.
   class NGXContext final {
   public:
     explicit NGXContext(DxvkDevice* device);
@@ -95,47 +100,77 @@ namespace dxvk {
 
     void shutdown();
 
-    bool supportsDLSS() {
+    // Returns true once NGX has started or failed to start.
+    bool isStartFinished() const {
+      return m_startFinished.load(std::memory_order_acquire);
+    }
+
+    // After this call, every question below has its final answer.
+    void waitForStart() const;
+
+    // Before the start has finished, this and supportsRayReconstruction() can return true for a GPU
+    // that turns out not to support the feature, for example because of an outdated driver.
+    bool supportsDLSS() const {
+      if (!isStartFinished()) {
+        if (m_expectsDLSS) {
+          return true;
+        }
+        waitForStart();
+      }
       return m_supportsDLSS;
     }
 
-    bool supportsDLFG() {
-      return m_supportsDLFG;
-    }
-
-    uint32_t dlfgMaxInterpolatedFrames() {
-      return m_dlfgMaxInterpolatedFrames;
-    }
-
-    bool supportsRayReconstruction() {
+    bool supportsRayReconstruction() const {
+      if (!isStartFinished()) {
+        if (m_expectsRayReconstruction) {
+          return true;
+        }
+        waitForStart();
+      }
       return m_supportsRayReconstruction;
     }
 
+    // Returns true when a feature that was expected before the start turned out to be unsupported.
+    bool wasExpectationWrong() const {
+      return isStartFinished() && ((m_expectsDLSS && !m_supportsDLSS) || (m_expectsRayReconstruction && !m_supportsRayReconstruction));
+    }
+
+    // Returns false until the start has finished, so a swap chain presents without frame generation until then.
+    bool supportsDLFG() const {
+      return isStartFinished() && m_supportsDLFG;
+    }
+
+    uint32_t dlfgMaxInterpolatedFrames() const {
+      return isStartFinished() ? m_dlfgMaxInterpolatedFrames : 0;
+    }
+
     bool supportsDlssNeuralRendering() const {
-      return m_supportsDlssNeuralRendering;
+      return isStartFinished() && m_supportsDlssNeuralRendering;
     }
 
     bool isDlssNeuralRenderingSupportChecked() const {
-      return m_dlssNeuralRenderingSupportChecked;
+      return isStartFinished() && m_dlssNeuralRenderingSupportChecked;
     }
 
-    const std::string& getDLFGNotSupportedReason() {
+    const std::string& getDLFGNotSupportedReason() const {
+      waitForStart();
       return m_dlfgNotSupportedReason;
     }
 
     // Returns the directories NGX searches for feature DLLs, in search order, joined for display.
-    // Returns an empty string before NGX has been initialized.
     std::string getFeatureSearchPathText() const;
 
     // Returns true when the nvngx_dlssd.dll that NGX uses accepts the CNN Ray Reconstruction presets A to C.
     // Versions before 310.4 accept them.
     bool rayReconstructionSupportsCnnPresets() const {
+      waitForStart();
       return m_rayReconstructionSupportsCnnPresets;
     }
 
     // Returns the file version of the nvngx_dlssd.dll that NGX uses, such as "310.2.1.0".
     // Returns "unknown" when no copy was found or it has no version resource.
     const std::string& getRayReconstructionLibraryVersion() const {
+      waitForStart();
       return m_rayReconstructionLibraryVersion;
     }
 
@@ -149,9 +184,22 @@ namespace dxvk {
     std::unique_ptr<NGXNeuralRenderingContext> createDlssNeuralRenderingContext();
     
   private:
+    void findFeatureDirectories();
+    void start();
     bool initialize();
 
     DxvkDevice* m_device = nullptr;
+    unsigned long long m_applicationId = 0;
+
+    // The start thread writes the members below up to m_startFinished. Other threads read them only after that is set.
+    dxvk::thread m_startThread;
+    mutable dxvk::mutex m_startMutex;
+    mutable dxvk::condition_variable m_startCondition;
+    std::atomic<bool> m_startFinished = { false };
+
+    // Set by the constructor.
+    bool m_expectsDLSS = false;
+    bool m_expectsRayReconstruction = false;
 
     bool m_initialized = false;
     bool m_supportsDLSS = false;
@@ -172,7 +220,7 @@ namespace dxvk {
     std::string m_rayReconstructionLibraryVersion = "unknown";
     std::wstring m_rayReconstructionLibraryPath;
 
-    // Set up by initialize() and passed to NGX as NVSDK_NGX_FeatureCommonInfo::PathListInfo.
+    // Set up by the constructor and passed to NGX as NVSDK_NGX_FeatureCommonInfo::PathListInfo.
     std::vector<std::wstring> m_featureSearchPaths;
   };
 

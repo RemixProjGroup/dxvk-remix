@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Start-up: DLSS loads in the background
+Creating the graphics device waited until NVIDIA's NGX library had loaded every DLSS feature. NGX now starts on a thread of its own while the game goes on loading, and the first 3D frame waits for whatever is left. Until then the runtime prepares shaders and presets for what the GPU and the installed DLLs should support. If NGX then refuses, for example because of an old driver, the user's saved upscaler comes back. DLSS Frame Generation starts once NGX is ready, and its status shows "starting" until then. The log says how long NGX took and whether a frame had to wait for it.
+- Options: none. Always on, because the picture does not change.
+- Measured: in logs of earlier builds, device creation spent 2.3 to 3.9 s in NGX on testers' PCs (RTX 5060 to 5070 Ti) and 1.9 to 4.5 s on an RTX 5080 Laptop. How much of that a game saves depends on how long it loads after creating the device, and has not been measured yet.
+- Commits: the commit that adds this entry, after the NGX part of NVIDIA dxvk-remix 54b144a0b.
+
 ### Fix: a DLSS, Ray Reconstruction or XeSS that cannot start no longer leaves the picture unwritten
 A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. XeSS had the same gap: when it could not start or stopped working, the image was copied unscaled into a corner of the output on every frame. It now switches once to TAA-U in the same way. Port of part of upstream `f664a3e9fc8`; the XeSS part is ours.
 - Options: none.

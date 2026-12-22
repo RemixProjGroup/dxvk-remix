@@ -100,6 +100,9 @@ namespace dxvk {
       // The DLSS preset only applies where DLSS runs. Elsewhere it would select DLSS at every start,
       // and the fallback to TAA-U would replace the upscaler the user saved.
       if (m_device->getCommon()->metaDLSS().supportsDLSS()) {
+        if (RtxOptions::dlssPreset() != DlssPreset::Custom) {
+          m_settingsBeforeDlssPreset = UpscalerSettings { RtxOptions::upscalerType(), RtxOptions::qualityDLSS(), RtxOptions::reflexMode() };
+        }
         RtxOptions::updateUpscalerFromDlssPreset();
       }
       RtxOptions::updateGraphicsPresets(m_device);
@@ -151,8 +154,6 @@ namespace dxvk {
     } else {
       loadAssets();
     }
-    pCommon->metaDLSS(); // Lazy allocator triggers init in ctor
-    pCommon->metaDLFG();
 
     if (!asyncShaderFinalizing()) {
       // Wait for all prewarming to complete before calling "RTX initialized"
@@ -297,6 +298,33 @@ namespace dxvk {
     progress.done = total > pending ? total - pending : 0u;
     progress.elapsedSeconds = elapsedSeconds;
     return progress;
+  }
+
+  void RtxInitializer::checkDlssExpectation() {
+    const NGXContext& ngxContext = m_device->getCommon()->metaNGXContext();
+    if (m_dlssExpectationChecked || !ngxContext.isStartFinished()) {
+      return;
+    }
+    m_dlssExpectationChecked = true;
+
+    if (!ngxContext.wasExpectationWrong()) {
+      return;
+    }
+
+    Logger::warn("[DLSS] This GPU and the installed files looked like DLSS would work, but NGX does not support all of it here. "
+                 "The upscaler settings are set up again.");
+
+    if (m_settingsBeforeDlssPreset && !ngxContext.supportsDLSS()) {
+      RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::Derived);
+      // The upscaler is picked right after this call, in the same frame.
+      RtxOptions::upscalerType.setImmediately(m_settingsBeforeDlssPreset->upscaler);
+      RtxOptions::qualityDLSS.setImmediately(m_settingsBeforeDlssPreset->dlssProfile);
+      RtxOptions::reflexMode.setImmediately(m_settingsBeforeDlssPreset->reflex);
+      RtxOptions::updateGraphicsPresets(m_device);
+    }
+
+    // Makes refreshPrewarm register the shaders again, because some of them depend on Ray Reconstruction.
+    m_prewarmOptionGeneration = RtxOptionManager::valueChangeGeneration() - 1;
   }
 
   void RtxInitializer::refreshPrewarm() {

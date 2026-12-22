@@ -576,6 +576,9 @@ namespace dxvk {
     DxvkDLFG& dlfg = common->metaDLFG();
     const RtxReflex& reflex = m_device->getCommon()->metaReflex();
 
+    // The rows below reset a selected feature that is not supported.
+    common->metaNGXContext().waitForStart();
+
     const bool dlssSupported = dlss.supportsDLSS();
     const bool dlfgSupported = dlfg.supportsDLFG();
     const bool dlssRRSupported = rayReconstruction.supportsRayReconstruction();

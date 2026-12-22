@@ -21,6 +21,7 @@
 */
 #pragma once
 #include <chrono>
+#include <optional>
 
 #include "../../util/rc/util_rc_ptr.h"
 #include "../dxvk_pipecache.h"
@@ -29,6 +30,9 @@
 
 namespace dxvk {
   class DxvkDevice;
+  enum class DLSSProfile : uint32_t;
+  enum class ReflexMode : int;
+  enum class UpscalerType : int;
 
   class RtxInitializer : public CommonDeviceObject {
   public:
@@ -65,6 +69,10 @@ namespace dxvk {
     // Before the first ray traced frame, those compiles reopen the startup prewarm and its wait screen.
     void refreshPrewarm();
 
+    // Called on the render thread before each frame picks its upscaler.
+    // Undoes what initialize() decided for DLSS when NGX has started since and does not support it after all.
+    void checkDlssExpectation();
+
     // Called once per ray traced frame on the render thread.
     // Logs the pipelines compiled in the first kFirstFramesReportSeconds of ray traced frames.
     void onRaytracedFrame();
@@ -83,6 +91,15 @@ namespace dxvk {
     DxvkPipelineCache::CompileCounts m_startupPrewarmCountsBase;
     uint32_t m_prewarmOptionGeneration = 0;
     std::chrono::steady_clock::time_point m_lastPrewarmRefresh;
+
+    // The settings the DLSS preset replaced while NGX was still starting.
+    struct UpscalerSettings {
+      UpscalerType upscaler;
+      DLSSProfile dlssProfile;
+      ReflexMode reflex;
+    };
+    std::optional<UpscalerSettings> m_settingsBeforeDlssPreset;
+    bool m_dlssExpectationChecked = false;
 
     bool m_raytracedFrameSeen = false;
     bool m_firstFramesReported = false;

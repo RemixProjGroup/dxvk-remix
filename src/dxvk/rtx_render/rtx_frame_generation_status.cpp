@@ -102,6 +102,9 @@ namespace dxvk {
   FrameGenerationStatus::Info FrameGenerationStatus::evaluateDlss() const {
     DxvkObjects* common = m_device->getCommon();
     NGXContext& ngx = common->metaNGXContext();
+    if (!ngx.isStartFinished()) {
+      return { State::Starting, "starting.", "DLSS is still loading." };
+    }
     if (!ngx.supportsDLFG()) {
       const std::string& reason = ngx.getDLFGNotSupportedReason();
       return { State::Unavailable, "unavailable - DLSS Frame Generation is not supported here.",
