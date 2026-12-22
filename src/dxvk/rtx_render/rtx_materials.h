@@ -398,8 +398,10 @@ struct RtSurface {
     static_assert(static_cast<uint32_t>(TexGenMode::Count) <= 4);
     textureFlags |= ((static_cast<uint32_t>(texgenMode) & 0x3) << 17);
     // textureFlags bits 19-21 reserved for upstream's alphaBlendDissolve field (not ported yet)
-    textureFlags |= isViewModel ? (1 << 22) : 0;  // Same bit as upstream
-    // textureFlags bits 23-30 unused
+    textureFlags |= isViewModel ?        (1 << 22) : 0;  // Same bit as upstream
+    textureFlags |= isOneSided ?         (1 << 23) : 0;
+    textureFlags |= isFrontFaceFlipped ? (1 << 24) : 0;
+    // textureFlags bits 25-30 unused
     textureFlags |= isHexTiled ? (1u << 31) : 0;
 
     writeGPUHelper(data, offset, textureFlags);
@@ -542,7 +544,9 @@ struct RtSurface {
       "  isMotionBlurMaskOut: ", isMotionBlurMaskOut, "\n",
       "  skipSurfaceInteractionSpritesheetAdjustment: ", skipSurfaceInteractionSpritesheetAdjustment, "\n",
       "  spriteSheetEmissiveOnly: ", spriteSheetEmissiveOnly, "\n",
-      "  isHexTiled: ", isHexTiled));
+      "  isHexTiled: ", isHexTiled, "\n",
+      "  isOneSided: ", isOneSided, "\n",
+      "  isFrontFaceFlipped: ", isFrontFaceFlipped));
     
     // Print alpha state
     Logger::warn("=== Alpha State ===");
@@ -641,6 +645,11 @@ struct RtSurface {
   // rtx.windDeform.instanceShear: the wind that leans each host placement. Null: none. A pointer, since most
   // instances have none.
   std::shared_ptr<const PointInstancerWind> instanceWind;
+
+  // Facing in world space, from the flags of the instance (InstanceManager::updateInstance).
+  // Set when the instance is culled from behind, so emission leaves the front only.
+  bool isOneSided = false;
+  bool isFrontFaceFlipped = false;
   // on the GPU, multiple copies of this surface with different transforms will exist.  They will be in a continuous block, starting at surfaceIndexOfFirstInstance.
   size_t surfaceIndexOfFirstInstance = SIZE_MAX;
 };

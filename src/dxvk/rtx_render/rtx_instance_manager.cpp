@@ -194,7 +194,7 @@ namespace dxvk {
   namespace {
     template<int RtInstanceSize> struct CheckRtInstanceSize {
       // The second line of the build error should contain the new size of RtInstance in the template argument, i.e. `dxvk::CheckRtInstanceSize<newSize>`
-      static_assert(RtInstanceSize == 872,"RtInstance size has changed.  Fix the copy constructor above this message, then update the expected size.");
+      static_assert(RtInstanceSize == 880,"RtInstance size has changed.  Fix the copy constructor above this message, then update the expected size.");
     };
     CheckRtInstanceSize<sizeof(RtInstance)> _rtInstanceSizeTest;
   }
@@ -1309,6 +1309,13 @@ namespace dxvk {
     if (currentInstance.m_materialType == MaterialDataType::RayPortal) {
       currentInstance.m_vkInstance.flags &= ~VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
     }
+
+    // Tell the GPU which side of the surface emits light. The unordered resolve does not cull, and the normals of eyes do
+    // not come from their triangles, so both count as two-sided.
+    currentInstance.surface.isOneSided =
+      (currentInstance.m_vkInstance.flags & VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR) == 0 &&
+      !currentInstance.m_isUnordered && !currentInstance.surface.eyeParams.has_value();
+    currentInstance.surface.isFrontFaceFlipped = currentInstance.isFrontFaceFlipped;
 
     // Update mask
     {

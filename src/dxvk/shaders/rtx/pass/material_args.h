@@ -61,6 +61,11 @@ struct OpaqueMaterialArgs {
   // rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr (documentation/EnergyConservingBsdf.md, "Split coat PSR").
   // Cleared on frames without the layers kernels, since only they write the split flag bits.
   uint enableSplitCoatPsr = 0;
+  // rtx.subsurface.matchThinOpaqueLighting (documentation/FoliageSystem.md, "Thin-walled transmission").
+  uint matchThinOpaqueLighting = 0;
+  uint pad0 = 0;
+  uint pad1 = 0;
+  uint pad2 = 0;
 };
 
 struct TranslucentMaterialArgs {

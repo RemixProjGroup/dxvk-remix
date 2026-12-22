@@ -495,7 +495,7 @@ struct RaytraceArgs {
   float vertexColorStrength;
   float alphaBlendSurfacePackMult; // for packing/unpacking hitT into Float16 in AlphaBlendSurface
 
-  float wboitEnergyLossCompensation;
+  float wboitEnergyLossCompensation; // Negative: rtx.wboitPhysicalBrightness, see oitResolve.
   float wboitDepthWeightTuning;
   uint wboitEnabled;
 

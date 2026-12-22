@@ -108,7 +108,9 @@ int convertLightIndex(int lightIndex)
   }
 
   bool currentToPrevious = false;
-  return lightMapping[lightIndex + (currentToPrevious ? 0 : cb.lightCount)];
+  // Note: The mapping marks a light that is gone with the 16-bit LIGHT_INDEX_INVALID, not with NEE_CACHE_INVALID_ID.
+  const uint16_t mappedLightIndex = lightMapping[lightIndex + (currentToPrevious ? 0 : cb.lightCount)];
+  return mappedLightIndex != LIGHT_INDEX_INVALID ? int(mappedLightIndex) : NEE_CACHE_INVALID_ID;
 }
 
 // Sort tasks in descending order based on y component
@@ -503,6 +505,7 @@ void updateTriangleSample(NEECell cell, uint2 localIndex, uint3 threadIndex)
         sample.pdf = lightSample.solidAnglePdf;
         sample.radiance = lightSample.radiance;
         sample.triangleID = NEECacheUtils.convertIDToPrefixSumID(candidate.getSurfaceID(), primitiveID, PrimitiveIDPrefixSum);
+        sample.isOneSided = surfaces[uint(candidate.getSurfaceID())].isOneSided;
       }
       cell.setSample(i, sample);
     }

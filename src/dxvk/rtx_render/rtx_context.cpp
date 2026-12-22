@@ -2052,6 +2052,7 @@ namespace dxvk {
     OpaqueMaterialOptions::fillShaderParams(constants.opaqueMaterialArgs);
     constants.opaqueMaterialArgs.legacySpecularLevel = std::clamp(LegacyMaterialDefaults::specularLevel(), 0.0f, 1.0f);
     constants.opaqueMaterialArgs.legacyFresnelGrazing = std::clamp(LegacyMaterialDefaults::fresnelGrazing(), 0.0f, 1.0f);
+    constants.opaqueMaterialArgs.matchThinOpaqueLighting = RtxOptions::SubsurfaceScattering::matchThinOpaqueLighting();
     TranslucentMaterialOptions::fillShaderParams(constants.translucentMaterialArgs);
     ViewDistanceOptions::fillShaderParams(constants.viewDistanceArgs, RtxOptions::getMeterToWorldUnitScale());
     constants.alphaBlendSurfacePackMult = RtxOptions::getMeterToWorldUnitScale();
@@ -2197,7 +2198,8 @@ namespace dxvk {
     // Same sentinel to NUMOS's cloud pass, which tests it to tell a sky pixel from a surface.
     getCommonObjects()->metaNumos().setMissLinearViewZ(primaryDirectNrdArgs.missLinearViewZ);
 
-    constants.wboitEnergyLossCompensation = RtxOptions::wboitEnergyLossCompensation();
+    constants.wboitEnergyLossCompensation =
+      RtxOptions::wboitPhysicalBrightness() ? -1.0f : std::max(RtxOptions::wboitEnergyLossCompensation(), 0.0f);
     constants.wboitDepthWeightTuning = RtxOptions::wboitDepthWeightTuning();
     constants.wboitEnabled = RtxOptions::wboitEnabled();
     constants.unorderedSkipHitOpacity = RtxOptions::skipTransparentHits()

@@ -24,12 +24,17 @@
 // Cylinder Light Helper Functions
 
 // Note: Light vector information outputted to allow for no duplicate math for visibility weighting.
-float cylinderLightCalcPositionalWeight(CylinderLight cylinderLight, vec3 position, inout vec3 lightVector, inout vec3 edgeLightVector)
+// The light's position is the center of its axis, the same as in cylinderLightSampleArea.
+float cylinderLightCalcPositionalWeight(CylinderLight cylinderLight, vec3 position, out vec3 startLightVector, out vec3 endLightVector)
 {
-  lightVector = cylinderLight.position - position;
-  edgeLightVector = lightVector + cylinderLight.axis * cylinderLight.axisLength;
+  const vec3 centerLightVector = cylinderLight.position - position;
+  const float halfLength = 0.5f * cylinderLight.axisLength;
+  startLightVector = centerLightVector - cylinderLight.axis * halfLength;
+  endLightVector = centerLightVector + cylinderLight.axis * halfLength;
 
-  const float lightDistance2 = min(squareLength(lightVector), squareLength(edgeLightVector));
+  // Use the point on the axis closest to the position.
+  const float closestOffset = clamp(-dot(centerLightVector, cylinderLight.axis), -halfLength, halfLength);
+  const float lightDistance2 = squareLength(centerLightVector + cylinderLight.axis * closestOffset);
 
   // Note: Treat the light as a point light and get the incoming luminance to the viewer
   return safePositiveDivide(
@@ -39,11 +44,11 @@ float cylinderLightCalcPositionalWeight(CylinderLight cylinderLight, vec3 positi
   );
 }
 
-bool cylinderLightCalcVisibilityWeight(CylinderLight cylinderLight, vec3 triangleNormal, vec3 lightVector, vec3 edgeLightVector)
+bool cylinderLightCalcVisibilityWeight(CylinderLight cylinderLight, vec3 triangleNormal, vec3 startLightVector, vec3 endLightVector)
 {
   // Cull the cylinders that are completely hidden below the surface.
-  const bool frontSideCylinder = dot(lightVector, vec3(triangleNormal)) > float(-cylinderLight.radius) ||
-                                 dot(edgeLightVector, vec3(triangleNormal)) > float(-cylinderLight.radius);
+  const bool frontSideCylinder = dot(startLightVector, vec3(triangleNormal)) > float(-cylinderLight.radius) ||
+                                 dot(endLightVector, vec3(triangleNormal)) > float(-cylinderLight.radius);
 
   return frontSideCylinder;
 }
@@ -88,10 +93,10 @@ vec3 cylinderLightCalcPower(CylinderLight cylinderLight)
 
 float cylinderLightCalcWeight(CylinderLight cylinderLight, MinimalSurfaceInteraction viewSurfaceInteraction, const bool isThinOpaqueSubsurface)
 {
-  vec3 lightVector;
-  vec3 edgeLightVector;
-  const float positionalWeight = cylinderLightCalcPositionalWeight(cylinderLight, viewSurfaceInteraction.position, lightVector, edgeLightVector);
-  const bool visibilityWeight = cylinderLightCalcVisibilityWeight(cylinderLight, viewSurfaceInteraction.geometryNormal, lightVector, edgeLightVector);
+  vec3 startLightVector;
+  vec3 endLightVector;
+  const float positionalWeight = cylinderLightCalcPositionalWeight(cylinderLight, viewSurfaceInteraction.position, startLightVector, endLightVector);
+  const bool visibilityWeight = cylinderLightCalcVisibilityWeight(cylinderLight, viewSurfaceInteraction.geometryNormal, startLightVector, endLightVector);
 
   // Note: Ideally this if statement is re-ordered to avoid the calculation of the positional weight when the visibility test fails now that the logic has been abstracted
   // into functions.
@@ -104,9 +109,9 @@ float cylinderLightCalcWeight(CylinderLight cylinderLight, MinimalSurfaceInterac
 
 float cylinderLightCalcWeight(CylinderLight cylinderLight, VolumeInteraction viewVolumeInteraction)
 {
-  vec3 lightVector;
-  vec3 edgeLightVector;
-  const float positionalWeight = cylinderLightCalcPositionalWeight(cylinderLight, viewVolumeInteraction.position, lightVector, edgeLightVector);
+  vec3 startLightVector;
+  vec3 endLightVector;
+  const float positionalWeight = cylinderLightCalcPositionalWeight(cylinderLight, viewVolumeInteraction.position, startLightVector, endLightVector);
 
   return positionalWeight;
 }

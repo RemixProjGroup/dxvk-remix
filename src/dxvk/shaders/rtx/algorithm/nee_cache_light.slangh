@@ -135,6 +135,8 @@ struct NEECacheUtils
     Ray ray = {};
     ray.origin = shadingPosition;
     ray.spreadAngle = spreadAngle;
+    // Note: Without a view direction the geometry normal keeps the side given by the triangle's winding.
+    rayInteracton.viewDirection = 0;
     surfaceInteraction = surfaceInteractionCreate<SurfaceIgnoreTangents>(surface, rayInteracton, ray, false, footprintMode);
     surfaceInteraction.textureGradientX *= cb.neeCacheArgs.emissiveTextureSampleFootprintScale;
     surfaceInteraction.textureGradientY *= cb.neeCacheArgs.emissiveTextureSampleFootprintScale;
@@ -169,7 +171,15 @@ struct NEECacheUtils
     }
     lightSample.solidAnglePdf = lightPdf;
     lightSample.radiance = 0;
-    if (dot(lightSample.normal, shadingPosition - lightSample.position) < 0)
+    bool isFacingShadingPosition = true;
+    if (surface.isOneSided)
+    {
+      // Rays pass through the back of a one-sided triangle, so it only emits from its front.
+      // Note: Without a solid angle PDF there is no shading position yet, see NEECell.getCachedLightSample().
+      lightSample.normal = surface.isFrontFaceFlipped ? -lightSample.normal : lightSample.normal;
+      isFacingShadingPosition = !useSolidAnglePdf || dot(lightSample.normal, shadingPosition - lightSample.position) > 0;
+    }
+    else if (dot(lightSample.normal, shadingPosition - lightSample.position) < 0)
     {
       // Flip the normal if it's not facing the shading point,
       // because backfacing triangles are also considered.
@@ -177,7 +187,7 @@ struct NEECacheUtils
     }
 
     // The light sample and the shading point may be one the same triangle. In this case, solid angle PDF is 0.
-    if (lightSample.solidAnglePdf > 0 && memoryPolymorphicSurfaceMaterial.isOpaque())
+    if (lightSample.solidAnglePdf > 0 && isFacingShadingPosition && memoryPolymorphicSurfaceMaterial.isOpaque())
     {
       OpaqueSurfaceMaterial opaqueSurfaceMaterial = opaqueSurfaceMaterialCreate(memoryPolymorphicSurfaceMaterial);
   #if USE_SIMPLIFIED_MODEL

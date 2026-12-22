@@ -5280,6 +5280,7 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Enable Thin Opaque", &RtxOptions::SubsurfaceScattering::enableThinOpaqueObject());
+      RemixGui::Checkbox("Match Direct and Bounce Light on Leaves", &RtxOptions::SubsurfaceScattering::matchThinOpaqueLightingObject());
       RemixGui::Checkbox("Enable Texture Maps", &RtxOptions::SubsurfaceScattering::enableTextureMapsObject());
 
       RemixGui::Checkbox("Enable Diffusion Profile SSS", &RtxOptions::SubsurfaceScattering::enableDiffusionProfileObject());
@@ -5329,7 +5330,10 @@ namespace dxvk {
       if (RemixGui::CollapsingHeader("Weighted Blended OIT", collapsingHeaderClosedFlags)) {
         RemixGui::Checkbox("Enable", &RtxOptions::wboitEnabledObject());
         ImGui::BeginDisabled(!RtxOptions::wboitEnabled());
+        RemixGui::Checkbox("Physical Brightness", &RtxOptions::wboitPhysicalBrightnessObject());
+        ImGui::BeginDisabled(RtxOptions::wboitPhysicalBrightness());
         RemixGui::SliderFloat("Energy Compensation", &RtxOptions::wboitEnergyLossCompensationObject(), 1.f, 10.f);
+        ImGui::EndDisabled();
         RemixGui::SliderFloat("Depth Weight Tuning", &RtxOptions::wboitDepthWeightTuningObject(), 0.01f, 10.f);
         ImGui::EndDisabled();
       }

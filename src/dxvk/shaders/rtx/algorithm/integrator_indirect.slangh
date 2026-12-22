@@ -561,7 +561,8 @@ void integratePathVertex(
       }
 #endif
 
-      if (pathState.neeCacheSampled)
+      // Note: The sample leaves out the back of a one-sided surface, which rays inside a medium can hit.
+      if (pathState.neeCacheSampled && (rayInteraction.frontHit || !surface.isOneSided))
       {
         lightSelectionPDF = cell.searchCandidate(surfaceIndex, primitiveIndex);
         if (lightSelectionPDF > 0.0 && shouldSampleObject)

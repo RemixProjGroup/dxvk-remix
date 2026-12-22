@@ -30,6 +30,42 @@ Entry format:
 
 ## 2026-12-22
 
+### Add: physical brightness for blended particles
+Smoke, dust, fire and other blended effects counted their opacity twice, and a fixed factor of 4 made up for it on average. That is right only at 25% opacity: a particle of 5% opacity got a fifth of its light, and one of 100% opacity four times its light. The new option blends them as if they were sorted one over the other.
+- Options: `rtx.wboitPhysicalBrightness`, off by default, which keeps the current look ("Physical Brightness" under Weighted Blended OIT). On, thin smoke and dust get brighter, dense particles darker, and `rtx.wboitEnergyLossCompensation` is not used. Effects whose brightness was raised or lowered to suit the old result need a new look. Use it with `rtx.emissiveFollowsAlphaBlend`, or glowing cards with plain alpha blending show their whole rectangle, as they already do with `rtx.wboitEnabled` off.
+- Commits: this commit.
+
+### Add: leaves lit the same way by direct and by bounce light
+In legacy shading, very thin leaves and grass were lit in two ways that disagree. Light that reached them by bouncing was split: half reflected, half shining through. Light taken straight from lamps and the sun was reflected in full and hardly shone through at all. The new option makes light sources use the same split.
+- Options: `rtx.subsurface.matchThinOpaqueLighting`, off by default, which keeps the current look. On, leaves lit from the front get up to half as bright, and leaves lit from behind get much brighter.
+- Commits: this commit.
+- Docs: documentation/FoliageSystem.md.
+
+### Fix: one-sided emissive surfaces no longer light what is behind them
+A surface with back face culling can only be seen from its front, and bounce rays find its light only there. The NEE cache sampled such emissive triangles from both sides, so a one-sided sign, screen or lamp shade without a back also lit the floor and walls behind it. It now lights its front side only, and the samples spent on its back go to other emissive triangles.
+- Options: none. Only with `rtx.neeCache.enable`. Surfaces without back face culling, particles and `rtx.enableCulling` off are unchanged.
+- Commits: this commit.
+
+### Fix: very dark colors keep their light
+Before denoising, the light on a surface is divided by its color, and afterwards multiplied by it again. The division used at least 0.01, the multiplication did not, so a color channel below 0.01 came out too dark: 0.005 showed half of its light, 0.002 a fifth. This also hit single channels of strong colors, such as the blue of a pure yellow. The limit is now 0.001.
+- Options: none. With every denoiser and with DLSS Ray Reconstruction, whose color inputs are unchanged. Visible on near-black surfaces in strong light.
+- Commits: this commit.
+
+### Fix: the NEE cache drops lights that are gone
+A light that was switched off or removed stayed in the NEE cache for a frame under an index past the end of the light list, and the next frame looked that index up past the end of the light mapping. Such lights now leave the cache at once, so their share of the samples goes to the lights that are left.
+- Options: none. Only with `rtx.neeCache.enable`.
+- Commits: this commit.
+
+### Fix: cylinder lights reach every surface that sees part of them
+The test that skips a light behind a surface looked at the middle of the tube and at a point one full length further along its axis, not at its two ends. A surface that could see only the other half of the tube got no light from it. The test now uses both ends, and the light's weight uses the nearest point of the tube.
+- Options: none. Only cylinder lights, when lights are picked with RTXDI or RIS. The light BVH already used the right ends.
+- Commits: this commit.
+
+### Fix: the stronger of two overlapping decals wins in reflections and bounce light
+A bounce ray keeps one of the decals that overlap where it hits, picked at random by opacity. The pick was reversed, so the more transparent decal won: of two decals with opacity 0.9 and 0.1 the strong one was kept 10% of the time instead of 90%.
+- Options: none. Only where two or more decals overlap and none of them is nearly opaque. The camera's own view was not affected.
+- Commits: this commit.
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

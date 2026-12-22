@@ -34,12 +34,10 @@ static const vec3 baseReflectivityThreshold = vec3(1.0f / 256.0f);
 // Note: Threshold value to use for considering the roughness (not the perceptual roughness) zero or non-zero for some calculations.
 // Must be greater than materialMinimumRoughness in the BRDF helpers as all roughnesses will be clamped to at minimum this value.
 static const float roughnessThreshold = float(0.001f);
-#if OPAQUE_MATERIAL_BSDF_LAYERS
 // The largest measurement distance of a thin-opaque material's Lambert transmission model, where the energy-conserving
 // BSDF gives it thin-walled transmission. Above it the Hanrahan single-scattering model applies
 // (documentation/FoliageSystem.md, "Thin-walled transmission").
 static const float thinOpaqueLambertMaxMeasurementDistance = 0.05f;
-#endif
 
 // Note: When set to 1 this enables bounded VNDF sampling, when set to 0 this uses original unbounded VNDF sampling.
 // Generally bounded should be preferred as it has better performance (due to using spherical cap sampling) as well
@@ -2590,6 +2588,16 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   return opaqueSurfaceMaterialInteraction;
 }
 
+// Whether light sampling evaluates the legacy Lambert model of a thin-opaque material as indirect rays sample it: half
+// of the diffuse reflection, and the other half of the albedo transmitted (rtx.subsurface.matchThinOpaqueLighting).
+// Callers test the thin-walled transmission of the energy-conserving BSDF first.
+bool opaqueSurfaceMaterialInteractionMatchesLambertTransmission(OpaqueSurfaceMaterialInteraction material)
+{
+  return cb.opaqueMaterialArgs.matchThinOpaqueLighting &&
+    isThinOpaqueSubsurfaceMaterial(material) &&
+    float(material.subsurfaceMaterialInteraction.measurementDistance) <= thinOpaqueLambertMaxMeasurementDistance;
+}
+
 #if OPAQUE_MATERIAL_BSDF_LAYERS
 // The thin-walled diffuse transmission of the energy-conserving BSDF (documentation/FoliageSystem.md, "Thin-walled
 // transmission"). It applies to thin-opaque materials at or below the Lambert distance. Above it, and in legacy
@@ -4177,16 +4185,22 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
   {
     diffuseTransmissionWeight = subsurfaceMaterial.singleScatteringAlbedo;
   }
+  float diffuseReflectionScale = 1.0f;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // Thin-walled transmission: t on the far side, and 1 - s of the albedo on the near side, as it is shaded.
-  float thinWalledReflectionScale = 1.0f;
   if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
   {
     diffuseTransmissionWeight = opaqueSurfaceMaterialInteractionGetThinWalledTransmission(opaqueSurfaceMaterialInteraction);
-    thinWalledReflectionScale =
+    diffuseReflectionScale =
       1.0f - opaqueSurfaceMaterialInteractionCalcThinWalledShare(opaqueSurfaceMaterialInteraction, diffuseTransmissionWeight);
   }
+  else
 #endif
+  if (opaqueSurfaceMaterialInteractionMatchesLambertTransmission(opaqueSurfaceMaterialInteraction))
+  {
+    diffuseTransmissionWeight = opaqueSurfaceMaterialInteraction.albedo * 0.5f;
+    diffuseReflectionScale = 0.5f;
+  }
 
   if (normalDotOutputDirection < 0.0f || normalDotInputDirection < 0.0f)
   {
@@ -4230,12 +4244,10 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcApprox
   const float normalDistributionFunction = evalGGXNormalDistributionIsotropic(opaqueSurfaceMaterialInteraction.isotropicRoughness, normalDotMicrofacetNormal);
   // Note: Actual shadowing/masking (G) function omitted from visibility calculation for a cheaper approximation.
   const float visibility = safePositiveDivide(float(1), float(4) * normalDotInputDirection * normalDotOutputDirection, materialEpsilon);
-  vec3 diffuseReflectionWeight = opaqueSurfaceMaterialInteraction.albedo;
+  vec3 diffuseReflectionWeight = opaqueSurfaceMaterialInteraction.albedo * diffuseReflectionScale;
   vec3 specularReflectionWeight = min(normalDistributionFunction * visibility * fresnel, vec3(float16Max));
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  diffuseReflectionWeight *= thinWalledReflectionScale;
-
   // The OpenPBR coat, with the same approximations: the base gets what the coat lets through, and the coat lobe adds to
   // the specular weight.
   if (opaqueSurfaceMaterialInteractionHasCoat(opaqueSurfaceMaterialInteraction))
@@ -4326,6 +4338,7 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
   const bool isThinOpaqueSubsurface = isThinOpaqueSubsurfaceMaterial(opaqueSurfaceMaterialInteraction);
 
   vec3 diffuseTransmissionWeight = vec3(0.0f, 0.0f, 0.0f);
+  float diffuseReflectionScale = 1.0f;
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   if (opaqueSurfaceMaterialInteractionUsesThinWalledTransmission(opaqueSurfaceMaterialInteraction))
   {
@@ -4335,7 +4348,22 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
   }
   else
 #endif
-  if (isThinOpaqueSubsurface && normalDotOutputDirection > 0.0f) {
+  if (opaqueSurfaceMaterialInteractionMatchesLambertTransmission(opaqueSurfaceMaterialInteraction))
+  {
+    // The same terms as opaqueSurfaceMaterialInteractionCalcDiffuseTransmissionSample and the halved reflection of
+    // opaqueSurfaceMaterialInteractionCalcDiffuseReflectionSample.
+    diffuseReflectionScale = 0.5f;
+
+    if (normalDotOutputDirection > 0.0f && transmissionNormalDotInputDirection > 0.0f)
+    {
+      const vec3 transmissionFresnel = vec3(1.0f) - evalOpaqueSchlickFresnel(
+        opaqueSurfaceMaterialInteraction.baseReflectivity, normalDotOutputDirection,
+        opaqueSurfaceMaterialInteractionGetFresnelGrazing(opaqueSurfaceMaterialInteraction));
+
+      diffuseTransmissionWeight = transmissionFresnel * opaqueSurfaceMaterialInteraction.albedo * rcp(twoPi);
+    }
+  }
+  else if (isThinOpaqueSubsurface && normalDotOutputDirection > 0.0f) {
     diffuseTransmissionWeight = evalHanrahanSingleScatteringDiffuseTransmission(
       opaqueSurfaceMaterialInteraction.baseReflectivity,
       subsurfaceMaterial.volumetricAttenuationCoefficient, subsurfaceMaterial.measurementDistance,
@@ -4470,6 +4498,8 @@ SurfaceMaterialInteractionSplitWeight opaqueSurfaceMaterialInteractionCalcProjec
       normalDotOutputDirection, normalDotMicrofacetNormal);
     specularReflectionWeight = min(finalFresnel * normalDistributionFunction * visibility, vec3(float16Max));
   }
+
+  diffuseReflectionWeight *= diffuseReflectionScale;
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // The legacy clear coat's GGX lobe over the base lobes, which keep the light that crosses the coat both ways.
