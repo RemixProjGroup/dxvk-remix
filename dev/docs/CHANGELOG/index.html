@@ -4375,6 +4375,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI: the shader compile time check finishes when a change touches every shader
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#esc-closes-the-remix-menu" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11629,6 +11640,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        CI: the shader compile time check finishes when a change touches every shader
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#esc-closes-the-remix-menu" class="md-nav__link">
@@ -18889,6 +18911,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader">CI: the shader compile time check finishes when a change touches every shader<a class="headerlink" href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" title="Permanent link">&para;</a></h3>
+<p>A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
+- Options: none. <code>scripts/measure_shader_compile.py</code> takes <code>--time-limit-minutes</code> and <code>--jobs</code>.
+- Commits: this commit.
+- Docs: <a href="../CONTRIBUTING/#shader-compile-time">CONTRIBUTING.md</a></p>
 <h3 id="esc-closes-the-remix-menu">ESC closes the Remix menu<a class="headerlink" href="#esc-closes-the-remix-menu" title="Permanent link">&para;</a></h3>
 <p>ESC closes the open Remix menu, like the menu hotkey, unless a text field, key binding field or popup in the menu is using it, in which case ESC cancels that first. ESC on the first-use guide closes it and, like its Never Show This Again button, keeps it from showing on later launches. The menu hotkey still closes the guide for this session only. Through the bridge, DirectInput keys that are still down when the menu closes stay hidden from the game until they are released, so the closing key does not also reach the game as a new press.
 - Options: none. The <code>rtx.remixMenuKeyBinds</code> description now mentions ESC.
