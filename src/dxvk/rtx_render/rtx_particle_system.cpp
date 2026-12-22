@@ -29,6 +29,7 @@
 #include "rtx_context.h"
 #include "rtx_fork_hooks.h"
 #include "rtx_imgui.h"
+#include "rtx_particle_system_key.h"
 
 #include "../util/thread.h"
 #include "../util/util_global_time.h"
@@ -483,7 +484,8 @@ namespace dxvk {
       disableMaterialSpriteSheet = true;
     }
 
-    const XXH64_hash_t particleSystemHash = drawCallState.getMaterialData().getHash() ^ desc.calcHash();
+    const XXH64_hash_t particleSystemHash =
+      calcParticleSystemKey(drawCallState.getMaterialData().getHash(), renderMaterialData.getHash(), desc.calcHash());
 
     auto materialSystemIt = m_particleSystems.find(particleSystemHash);
     if (materialSystemIt == m_particleSystems.end()) {
@@ -501,7 +503,7 @@ namespace dxvk {
         particleRenderMaterial.resetTextureTransform();
       }
 
-      auto pNewParticleSystem = std::make_shared<ParticleSystem>(desc, particleRenderMaterial, drawCallState.getMaterialData(), drawCallState.getCategoryFlags(), m_particleSystemCounter++);
+      auto pNewParticleSystem = std::make_shared<ParticleSystem>(desc, particleRenderMaterial, drawCallState.getMaterialData(), drawCallState.getCategoryFlags(), m_particleSystemCounter++, particleSystemHash);
 
       pNewParticleSystem->allocStaticBuffers(ctx);
       auto insertResult = m_particleSystems.insert({ particleSystemHash, pNewParticleSystem });
@@ -1041,16 +1043,16 @@ namespace dxvk {
     }
   }
 
-  RtxParticleSystemManager::ParticleSystem::ParticleSystem(const RtxParticleSystemDesc& desc, const MaterialData& matData, const LegacyMaterialData& legacyMatData, const CategoryFlags& cats, const uint32_t seed) : context(desc)
+  RtxParticleSystemManager::ParticleSystem::ParticleSystem(const RtxParticleSystemDesc& desc, const MaterialData& matData, const LegacyMaterialData& legacyMatData, const CategoryFlags& cats, const uint32_t seed, const XXH64_hash_t key) : context(desc)
     , materialData(matData)
     , legacyMaterialData(legacyMatData)
     , categories(cats)
     , lastSpawnTimeMs(GlobalTime::get().absoluteTimeMs()) {
     // Seed the RNG with a parameter from the manager, so we get unique random values for each particle system
     generator = std::default_random_engine(seed);
-    // Store this hash since it cannot change now.
-    // NOTE: This material data hash is stable within a run, but since hash depends on VK handles, it is not reliable across runs.
-    m_cachedHash = materialData.getHash() ^ desc.calcHash();
+    // The manager's key for this system, which spawn contexts carry back to it (writeSpawnContextsToGpu).
+    // It is stable within a run, but material hashes depend on VK handles, so it is not stable across runs.
+    m_cachedHash = key;
     context.numVerticesPerParticle = getVerticesPerParticle();
 
     // Copy CPU-only animation data from RtxParticleSystemDesc

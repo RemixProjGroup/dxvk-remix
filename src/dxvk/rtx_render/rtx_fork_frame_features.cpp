@@ -494,13 +494,13 @@ namespace dxvk {
 
   void showFrameFeaturesImguiSettings() {
     RemixGui::Checkbox("Frame Features: Live Material Counts", &RtxOptions::FrameFeatures::liveMaterialCountsObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "rtx.frameFeatures.liveMaterialCounts. The slim shader selectors treat thin-film, ray portal and thin-opaque\n"
       "materials as present only while an instance bound to one is alive, instead of from the first time such a material\n"
       "was ever created. Same image; slimmer levels in sessions where such a material once existed.\n"
       "[FrameFeatures] in the log shows the mask, live counts and sticky flags while a slim option is on.");
     RemixGui::Checkbox("Frame Features: Validate (forces Full kernels)", &RtxOptions::FrameFeatures::validateObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "rtx.frameFeatures.validate. Diagnostic: forces the Full kernels and records which features the frame's pixels used;\n"
       "[FrameFeatures] VIOLATION hit=<bit> in the log means the mask missed a feature the frame needed. Slower while on.");
     const RtFrameFeatures& f = s_lastFeatures;

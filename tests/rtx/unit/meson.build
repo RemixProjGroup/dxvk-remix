@@ -208,6 +208,10 @@ exe = executable('test_particle_drag', files('test_particle_drag.cpp'), include_
 test('test_particle_drag', exe, env: test_env)
 tests += exe
 
+exe = executable('test_particle_system_key', files('test_particle_system_key.cpp'), include_directories : test_include_path, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_particle_system_key', exe, env: test_env)
+tests += exe
+
 exe = executable('test_graph_usd_parser',  files('graph/test_component.h', 'graph/test_flexible_component.h', 'graph/test_flexible_component.cpp', 'test_graph_usd_parser.cpp'),
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_usd_parser', exe, env: test_env)
@@ -266,6 +270,21 @@ tests += exe
 # SCCR shell tracing: the prism march against plain POM and a brute-force reference (self-contained).
 exe = executable('test_sccr_shell_march',  files('test_sccr_shell_march.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_sccr_shell_march', exe, env: test_env, timeout: 120)
+tests += exe
+
+# The decisions behind in-place mesh refreshes and particle BLAS rebuilds (self-contained, no runtime link).
+exe = executable('test_mesh_refresh',  files('test_mesh_refresh.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_mesh_refresh', exe, env: test_env)
+tests += exe
+
+# The argument checks and back-to-front order of host particle batches (self-contained, no runtime link).
+exe = executable('test_host_particles',  files('test_host_particles.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_host_particles', exe, env: test_env)
+tests += exe
+
+# The raster particles' scene test helpers: the jittered render-pixel mapping and the silhouette sharpening (self-contained).
+exe = executable('test_raster_particle_edge',  files('test_raster_particle_edge.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_raster_particle_edge', exe, env: test_env)
 tests += exe
 
 # The input checks of the scene interface boundary (self-contained, no runtime link).
@@ -391,6 +410,12 @@ tests += exe
 exe = executable('test_remix_api_slots', files('test_remix_api_slots.cpp'),
   include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_remix_api_slots', exe, env: test_env)
+tests += exe
+
+# The detail layers and the second texture coordinate set read from a USD mod.
+exe = executable('test_usd_detail_layers', files('test_usd_detail_layers.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_usd_detail_layers', exe, env: test_env)
 tests += exe
 
 alias_target('unit_tests', tests)

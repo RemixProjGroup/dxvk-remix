@@ -14,6 +14,11 @@ the OS cursor is restored to that same echoed position — not wherever it was b
 so the game's first post-close delta is also zero, even if its recenter target moved while the menu
 was open (e.g. after a resolution change made from the menu itself).
 
+Keys that are still down when the UI closes, such as the ESC or hotkey press that closed it, stay
+hidden from the game's DirectInput `GetDeviceState` reads until they are released. Otherwise a game
+that polls the keyboard would see the held key as a new press and act on it, for example by opening
+its own pause menu.
+
 ## Supported input types
 
 - **Cursor recenter loop** (`GetCursorPos`/`SetCursorPos`) — echoes the game's own recenter target.
@@ -23,7 +28,8 @@ was open (e.g. after a resolution change made from the menu itself).
   accumulated raw input directly, bypassing `GetRawInputData`. Drained so it doesn't pile up
   and replay once the UI closes, but reported to the caller as empty.
 - **DirectInput, polled and buffered** (`GetDeviceState`/`GetDeviceData`) — device state and
-  buffered events are wiped after being captured for tracking purposes.
+  buffered events are wiped after being captured for tracking purposes. After the UI closes, polled
+  keys that were held at the close read as up until they are released.
 - **Window messages** (`RemixWndProc`) — messages classified as input (`WM_MOUSEMOVE`,
   `WM_KEYDOWN`, `WM_INPUT`, etc.) are swallowed rather than forwarded to the game's own WndProc.
 

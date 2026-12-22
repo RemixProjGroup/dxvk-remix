@@ -55,9 +55,9 @@
 #pragma once
 
 // The tone curve, shared by the apply pass and the DLSS-NR fast / inverse passes.
-// A per-channel smooth Reinhard shoulder above the grade's anchor (values below pass through), in a desaturated
+// A per-channel smooth Reinhard shoulder above the grade's anchor and an optional toe below it, in a desaturated
 // primaries basis. Output peaks at `peak`: 1 for SDR, peak nits / paper white nits for HDR (1 = paper white).
-// The grade before it, and the curve's anchor and shoulder, come from ToneMappingGradeArgs (tonemapping.h).
+// The grade before it, and the curve's anchor, shoulder and toe, come from ToneMappingGradeArgs (tonemapping.h).
 // rtx_color_grade_math.h mirrors the grade and the curve on the CPU (apply, toneCurve).
 // The grade clamps the anchor below 1 and the shoulder to at most 1, which keeps the curve monotonic.
 
@@ -82,10 +82,19 @@ static const float3x3 customPrimariesInverse2 = float3x3(
     -0.099761623f, -0.380976904f, 1.480738594f);
 
 // `shoulder`: a larger value keeps the curve straight further above the anchor and bends it later and harder.
-float reinhardPiecewiseSmooth(float x, float peak, float anchor, float shoulder)
+// `toe`: below the anchor the curve is x * (1 - toe * (1 - x / anchor)^2), which darkens the shadows and meets the
+// anchor with slope 1. Negative values keep the slope at black, 1 - toe. A toe of 0 passes them through.
+float reinhardPiecewiseSmooth(float x, float peak, float anchor, float shoulder, float toe)
 {
     if (x <= anchor)
-        return x;
+    {
+        if (toe <= 0.0f)
+            return x;
+        if (x <= 0.0f)
+            return x * (1.0f - toe);
+        float u = x / anchor;
+        return x * (1.0f - toe * (1.0f - u) * (1.0f - u));
+    }
 
     float range = peak - anchor;
     float t = (x - anchor) / range;
@@ -93,11 +102,11 @@ float reinhardPiecewiseSmooth(float x, float peak, float anchor, float shoulder)
     return anchor + range * t / (1.0 + t * s);
 }
 
-float3 reinhardPiecewiseSmooth(float3 color, float peak, float anchor, float shoulder) {
+float3 reinhardPiecewiseSmooth(float3 color, float peak, float anchor, float shoulder, float toe) {
   return float3(
-      reinhardPiecewiseSmooth(color.x, peak, anchor, shoulder),
-      reinhardPiecewiseSmooth(color.y, peak, anchor, shoulder),
-      reinhardPiecewiseSmooth(color.z, peak, anchor, shoulder));
+      reinhardPiecewiseSmooth(color.x, peak, anchor, shoulder, toe),
+      reinhardPiecewiseSmooth(color.y, peak, anchor, shoulder, toe),
+      reinhardPiecewiseSmooth(color.z, peak, anchor, shoulder, toe));
 }
 
 // The color grade: the folded matrix, then the contrast around mid gray (0.18).
@@ -118,18 +127,19 @@ float3 tonemap(float3 color, float peak, uint primaries, ToneMappingGradeArgs gr
   color = applyGrade(color, grade);
   const float anchor = grade.row1.w;
   const float shoulder = grade.row2.w;
+  const float toe = grade.row3.x;
 
   if (primaries == tonemapPrimariesCustom1) {
     color = mul(customPrimaries1, color);
-    color = reinhardPiecewiseSmooth(color, peak, anchor, shoulder);
+    color = reinhardPiecewiseSmooth(color, peak, anchor, shoulder, toe);
     color = mul(customPrimariesInverse1, color);
   } else if (primaries == tonemapPrimariesCustom2) {
     color = mul(customPrimaries2, color);
-    color = reinhardPiecewiseSmooth(color, peak, anchor, shoulder);
+    color = reinhardPiecewiseSmooth(color, peak, anchor, shoulder, toe);
     color = mul(customPrimariesInverse2, color);
   } else {
     // BT.709: the curve per channel, no basis change.
-    color = reinhardPiecewiseSmooth(color, peak, anchor, shoulder);
+    color = reinhardPiecewiseSmooth(color, peak, anchor, shoulder, toe);
   }
 
   return color;

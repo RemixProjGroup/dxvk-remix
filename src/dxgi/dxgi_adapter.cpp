@@ -12,6 +12,7 @@
 #include "dxgi_output.h"
 
 #include "../util/util_luid.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -101,8 +102,7 @@ namespace dxvk {
       return S_OK;
     }
     
-    Logger::warn("DxgiAdapter::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("DxgiAdapter::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   
