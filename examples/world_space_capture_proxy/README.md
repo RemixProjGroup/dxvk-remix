@@ -1,10 +1,15 @@
-# D3D9 proxy template
+# World-space capture proxy template
 
-A `d3d9.dll` that sits between a game and Remix Plus. It passes every call on, gives shaders their constant names back
-and logs what the game draws with. Copy this folder and change it for your game.
+A `d3d9.dll` that sits between a D3D9 game and Remix Plus, for games that run with
+[world-space capture](../../documentation/WorldSpaceShaderCaptureGuide.md). It passes every call on, gives shaders their
+constant names back and logs what the game draws with. Copy this folder and change it for your game.
 
-[Writing a D3D9 proxy for a game](../../documentation/D3D9ProxyGuide.md) explains when you need one and how to find the
-names.
+**This is not a proxy that converts a game to fixed function (FFP).** It leaves the game's shaders on, and Remix captures
+their output. The guide
+[compares the two](../../documentation/WorldSpaceCaptureProxyGuide.md#not-the-proxy-that-converts-a-game-to-fixed-function).
+
+[Writing a proxy for world-space capture](../../documentation/WorldSpaceCaptureProxyGuide.md) explains when you need
+one and how to find the names.
 
 ## Files
 

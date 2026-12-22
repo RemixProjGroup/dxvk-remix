@@ -3,11 +3,11 @@
 #include <stdexcept>
 #include <vector>
 
-#include "../../../examples/d3d9_proxy/src/constant_table.h"
-#include "../../../examples/d3d9_proxy/src/shader_names.h"
+#include "../../../examples/world_space_capture_proxy/src/constant_table.h"
+#include "../../../examples/world_space_capture_proxy/src/shader_names.h"
 #include "../../../src/dxso/dxso_ctab.h"
 
-// The proxy template in examples/d3d9_proxy writes constant tables that the runtime has to read.
+// The proxy template in examples/world_space_capture_proxy writes constant tables that the runtime has to read.
 
 namespace {
   void require(bool condition, const char* message) {
@@ -148,6 +148,6 @@ int main() {
     std::cerr << error.what() << std::endl;
     return 1;
   }
-  std::cout << "D3D9 proxy template tests passed." << std::endl;
+  std::cout << "Capture proxy template tests passed." << std::endl;
   return 0;
 }

@@ -1,12 +1,27 @@
-# Writing a D3D9 proxy for a game
+# Writing a proxy for world-space capture
 
-A proxy is a small `d3d9.dll` of your own that sits between a game and Remix. The game loads it as if it were
-Direct3D, and it passes every call on to Remix. On the way it can fix what Remix cannot know, or write down what the
-game does.
+A world-space capture proxy is a small `d3d9.dll` of your own that sits between a D3D9 game and Remix. The game loads
+it as if it were Direct3D, and it passes every call on to Remix. On the way it can fix what Remix cannot know, or write
+down what the game does.
 
 This guide is for modders who know some C++ and want to run a shader-driven D3D9 game with
 [world-space capture](WorldSpaceShaderCaptureGuide.md). The code to start from is in
-[`examples/d3d9_proxy`](../examples/d3d9_proxy/README.md).
+[`examples/world_space_capture_proxy`](../examples/world_space_capture_proxy/README.md).
+
+## Not the proxy that converts a game to fixed function
+
+Two kinds of D3D9 proxy are used with Remix, and both are a `d3d9.dll` next to the game. The better known one converts
+a game's shader draws to the fixed-function pipeline (FFP). This guide and its template are for the other kind:
+
+| | FFP conversion proxy | World-space capture proxy (this guide) |
+| :-- | :-- | :-- |
+| The game's shaders | Taken off the draws that Remix should ray trace | Stay on. Every draw is passed on unchanged. |
+| Who finds the camera and places the geometry | The proxy, usually from registers you look up for each game | Remix, with [world-space capture](WorldSpaceShaderCaptureGuide.md) |
+| What the proxy adds | The matrices and texture stages of fixed function | The names of the constants, where the shaders lost them |
+| `rtx.worldSpaceCapture.enable` | Not needed | Must be on |
+
+Settings and advice for one kind do not apply to the other. Do not run both on the same draws: capture reads the vertex
+shader, so it finds nothing in a draw that was converted.
 
 ## Do you need one?
 
@@ -82,7 +97,7 @@ refers to the names you gave.
 ### 3. Give them to the proxy
 
 For a handful of shaders, or an engine with fixed registers, write them in `shader_names.txt`. The template's
-[README](../examples/d3d9_proxy/README.md#shader_namestxt) describes the format. For names from the game's own files,
+[README](../examples/world_space_capture_proxy/README.md#shader_namestxt) describes the format. For names from the game's own files,
 replace the `ShaderNames` class with a reader for them. It has one function that matters: it gets the hash of a shader
 and returns that shader's constants.
 

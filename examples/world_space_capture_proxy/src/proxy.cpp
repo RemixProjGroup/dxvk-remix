@@ -1,4 +1,5 @@
-// A d3d9.dll that sits between a game and Remix. It passes every call on and does two things on the way:
+// A d3d9.dll for Remix's world-space capture. It sits between a game and Remix, leaves the game's shaders on and does
+// not convert draws to fixed function. It passes every call on and does two things on the way:
 // it adds the names of the constants to shaders that lost them, and it logs which shaders the game draws with.
 // README.md in this folder describes how to build, install and change it.
 

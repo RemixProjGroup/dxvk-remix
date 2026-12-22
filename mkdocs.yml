@@ -175,7 +175,7 @@ nav:
           - D3D9 performance for content: docs/D3D9-Performance.md
       - Shader games (world-space capture):
           - Setting up a game: documentation/WorldSpaceShaderCaptureGuide.md
-          - Writing a D3D9 proxy: documentation/D3D9ProxyGuide.md
+          - Writing a capture proxy: documentation/WorldSpaceCaptureProxyGuide.md
           - Shader lighting tools: documentation/ShaderLightingTools.md
       - Post-processing:
           - modders/post-processing.md
