@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Capture says when it cannot write to its folder
+When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
+- Options: none.
+- Commits: the commit that adds this entry, after NVIDIA dxvk-remix 9db40d7d136.
+
 ### Bridge: no crash when the runtime's API does not start
 With `exposeRemixApi` on, the 64-bit process crashed at device creation when the runtime had not initialized its API, for example with a bridge and a runtime from different releases. The game now runs without the API, and `remixapi_InitializeLibrary` returns the runtime's error instead of success.
 - Options: none.
