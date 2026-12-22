@@ -1297,8 +1297,11 @@ namespace dxvk {
       stamp("GBufferPSRPrepare");
     };
 
+    // Without unordered geometry the pass finds no decal or particle and writes nothing. The debug views still need it,
+    // because it clears their image.
+    const bool hasUnorderedGeometry = !ctx->getSceneManager().getAccelManager().isUnorderedTlasEmpty();
     auto dispatchDeferredDecals = [&]() {
-      if (!deferUnorderedDecals) {
+      if (!deferUnorderedDecals || (!hasUnorderedGeometry && !debugViewEnabled)) {
         return;
       }
 

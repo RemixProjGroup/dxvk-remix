@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### The decal pass does no work for particles or empty scenes
+The pass that blends decals into the G-buffer ran in every frame, also without a decal or particle in the scene, and its walk evaluated the full material of every particle on the way before it dropped the hit. It is now skipped without unordered geometry, and a walk that resolves only decals or only particles drops the other kind first. The picture does not change. A player with a Radeon RX 9070 XT proposed both.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.
