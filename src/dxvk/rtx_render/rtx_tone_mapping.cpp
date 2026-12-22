@@ -121,10 +121,10 @@ namespace dxvk {
       }
 
       // Returns the BT.709 luminance of tonemap() for a gray of `exposed` in every channel.
-      // Without the shoulder, only the grade is applied.
-      float toneMapNeutral(float exposed, float peak, uint32_t primaries, const color_grade::Gpu& grade, bool withShoulder) {
+      // Without the curve, only the grade is applied.
+      float toneMapNeutral(float exposed, float peak, uint32_t primaries, const color_grade::Gpu& grade, bool withCurve) {
         Color color = color_grade::apply(grade, { exposed, exposed, exposed });
-        if (withShoulder) {
+        if (withCurve) {
           const Mat3* basis = nullptr;
           const Mat3* inverse = nullptr;
           if (primaries == tonemapPrimariesCustom1) {
@@ -138,7 +138,7 @@ namespace dxvk {
             color = multiply(*basis, color);
           }
           for (float& c : color) {
-            c = color_grade::toneCurve(c, peak, grade.anchor, grade.shoulder);
+            c = color_grade::toneCurve(c, peak, grade.anchor, grade.shoulder, grade.toe);
           }
           if (inverse != nullptr) {
             color = multiply(*inverse, color);
@@ -188,11 +188,15 @@ namespace dxvk {
       Anchor,
       Shoulder,
       Peak,
+      Toe,
     };
 
     // The input, in stops from mid gray, where the contrast handle sits on the curve. It is below the default
     // anchor, where the shoulder does not act, so the curve there moves with the grade alone.
     constexpr float kContrastHandleStops = -3.f;
+    // The toe handle sits on the curve where the curve's input is this fraction of the anchor, 5 stops below it.
+    // There the curve's output is anchor * u * (1 - toe * (1 - u)^2), so dragging it spans about one decade.
+    constexpr float kToeHandleFraction = 1.f / 32.f;
     // The input where the peak handle sits on the peak line, far enough right that the curve is close to it.
     constexpr float kPeakHandleStops = 10.f;
     constexpr float kHandleRadius = 4.5f;
@@ -216,6 +220,19 @@ namespace dxvk {
         }
       }
       return 0.5f * (low + high);
+    }
+
+    // Returns the curve's output at the toe handle.
+    float toeHandleOutput(float anchor, float toe) {
+      const float u = kToeHandleFraction;
+      return anchor * u * (1.f - toe * (1.f - u) * (1.f - u));
+    }
+
+    // Inverts toeHandleOutput, within the toe's range.
+    float toeThrough(float target, float anchor) {
+      const float u = kToeHandleFraction;
+      const float toe = (1.f - target / (anchor * u)) / ((1.f - u) * (1.f - u));
+      return std::clamp(toe, 0.f, color_grade::kToeMax);
     }
 
     // Returns the input, in stops from mid gray, at which the chart's curve reaches `target`.
@@ -254,7 +271,7 @@ namespace dxvk {
 
   // Plots the neutral tone curve that reaches the screen, against input stops from mid gray (0.18).
   // The output axis is the display-linear value before the output encode, on a log10 scale.
-  // Handles on the chart edit the exposure, the edited grade preset's contrast, anchor and shoulder and, with HDR
+  // Handles on the chart edit the exposure, the edited grade preset's toe, contrast, anchor and shoulder and, with HDR
   // output, the peak.
   void DxvkToneMapping::showToneCurve() {
     if (!ImGui::TreeNode("Tone Curve")) {
@@ -328,7 +345,8 @@ namespace dxvk {
       return ImVec2(std::clamp(toX(stops), plotMin.x, plotMax.x), std::clamp(toY(value), plotMin.y, plotMax.y));
     };
     const float kneeOutput = grade.anchor + (peak - grade.anchor) * kneeOutputFraction(grade.shoulder);
-    const std::array<Handle, 5> handles { {
+    const float toeOutput = toeHandleOutput(grade.anchor, grade.toe);
+    const std::array<Handle, 6> handles { {
       { CurveHandle::Exposure, ImVec2(toX(std::clamp(exposureBias(), kExposureMin, kExposureMax)), plotMax.y), true, true },
       { CurveHandle::Contrast,
         onCurve(kContrastHandleStops, tone_curve::toneMapNeutral(contrastInput, peak, primaries, grade, true)),
@@ -336,6 +354,7 @@ namespace dxvk {
       { CurveHandle::Anchor, onCurve(inputStopsFor(grade.anchor, peak, primaries, grade), grade.anchor), hasEdited, gradeEditable },
       { CurveHandle::Shoulder, onCurve(inputStopsFor(kneeOutput, peak, primaries, grade), kneeOutput), hasEdited, gradeEditable },
       { CurveHandle::Peak, ImVec2(toX(kPeakHandleStops), std::clamp(toY(peak), plotMin.y, plotMax.y)), hdr, true },
+      { CurveHandle::Toe, onCurve(inputStopsFor(toeOutput, peak, primaries, grade), toeOutput), hasEdited, gradeEditable },
     } };
     auto findHandle = [&](CurveHandle id) -> const Handle& {
       return handles[static_cast<int>(id) - 1];
@@ -376,6 +395,10 @@ namespace dxvk {
         break;
       case CurveHandle::Shoulder:
         edited.shoulder = color_grade::Params {}.shoulder;
+        ColorGrade::editPreset(edited);
+        break;
+      case CurveHandle::Toe:
+        edited.toe = color_grade::Params {}.toe;
         ColorGrade::editPreset(edited);
         break;
       case CurveHandle::Peak:
@@ -432,6 +455,14 @@ namespace dxvk {
           const float shoulder = shoulderForKnee((valueAt(mouse.y + offset) - edited.anchor) / (peak - edited.anchor));
           if (shoulder != edited.shoulder) {
             edited.shoulder = shoulder;
+            ColorGrade::editPreset(edited);
+          }
+          break;
+        }
+        case CurveHandle::Toe: {
+          const float toe = toeThrough(valueAt(mouse.y + offset), edited.anchor);
+          if (toe != edited.toe) {
+            edited.toe = toe;
             ColorGrade::editPreset(edited);
           }
           break;
@@ -561,11 +592,15 @@ namespace dxvk {
         break;
       case CurveHandle::Anchor:
         ImGui::Text("Anchor: %.3f (grade preset %s)", edited.anchor, ColorGrade::gradePreset().c_str());
-        ImGui::TextDisabled("Values below the anchor pass through. The shoulder starts here.");
+        ImGui::TextDisabled("The shoulder starts here. Below it, values pass through unless the toe darkens them.");
         break;
       case CurveHandle::Shoulder:
         ImGui::Text("Shoulder: %.4f (grade preset %s)", edited.shoulder, ColorGrade::gradePreset().c_str());
         ImGui::TextDisabled("The dot marks the knee. Higher keeps the curve straight longer and bends it later and harder.");
+        break;
+      case CurveHandle::Toe:
+        ImGui::Text("Toe: %.3f (grade preset %s)", edited.toe, ColorGrade::gradePreset().c_str());
+        ImGui::TextDisabled("Darkens the shadows below the anchor. 0 leaves them unchanged.");
         break;
       case CurveHandle::Peak:
         ImGui::Text("Peak Brightness: %.0f nits (%.2f x paper white)", hdrPeakNits(), peak);
@@ -574,7 +609,8 @@ namespace dxvk {
       default:
         break;
       }
-      if (pointed == CurveHandle::Contrast || pointed == CurveHandle::Anchor || pointed == CurveHandle::Shoulder) {
+      if (pointed == CurveHandle::Contrast || pointed == CurveHandle::Anchor || pointed == CurveHandle::Shoulder ||
+          pointed == CurveHandle::Toe) {
         if (editedBuiltIn) {
           ImGui::TextDisabled("A built-in preset is read-only. Save As in Color Grade makes an editable copy.");
         } else {
@@ -597,7 +633,7 @@ namespace dxvk {
         } else {
           ImGui::Text("Tone curve: %.4g", toned);
         }
-        ImGui::Text("No shoulder: %.4g", tone_curve::toneMapNeutral(input, peak, primaries, grade, false));
+        ImGui::Text("Grade only: %.4g", tone_curve::toneMapNeutral(input, peak, primaries, grade, false));
       }
       ImGui::EndTooltip();
     }
@@ -607,16 +643,16 @@ namespace dxvk {
     } else {
       ImGui::Text("Peak %.3f   Mid gray %.3f -> %.3f", peak, tone_curve::kMidGray, midGrayOnScreen);
     }
-    ImGui::Text("Anchor %.3f   Shoulder %.4f", grade.anchor, grade.shoulder);
-    ImGui::TextDisabled("Solid: the tone curve with the grade and primaries. Dashed: the grade only, no shoulder.");
+    ImGui::Text("Anchor %.3f   Shoulder %.4f   Toe %.3f", grade.anchor, grade.shoulder, grade.toe);
+    ImGui::TextDisabled("Solid: the tone curve with the grade and primaries. Dashed: the grade only, without the tone curve.");
     ImGui::TextDisabled(hdr
       ? "X: stops from mid gray (0.18). Y: display-linear output before the output encode, log scale, 1 = paper white."
       : "X: stops from mid gray (0.18). Y: display-linear output before the output encode, log scale, 1 = white.");
     ImGui::TextDisabled(hdr
-      ? "Handles: the triangle sets the exposure. The dots on the curve set the grade's contrast, anchor and shoulder, left "
-        "to right, and the dot on the peak line the peak brightness."
-      : "Handles: the triangle sets the exposure. The dots on the curve set the grade's contrast, anchor and shoulder, left "
-        "to right.");
+      ? "Handles: the triangle sets the exposure. The dots on the curve set the grade's toe, contrast, anchor and "
+        "shoulder, left to right, and the dot on the peak line the peak brightness."
+      : "Handles: the triangle sets the exposure. The dots on the curve set the grade's toe, contrast, anchor and "
+        "shoulder, left to right.");
     ImGui::TreePop();
   }
 
@@ -629,6 +665,7 @@ namespace dxvk {
       args.row0 = vec4(g.rows[0][0], g.rows[0][1], g.rows[0][2], g.contrast);
       args.row1 = vec4(g.rows[1][0], g.rows[1][1], g.rows[1][2], g.anchor);
       args.row2 = vec4(g.rows[2][0], g.rows[2][1], g.rows[2][2], g.shoulder);
+      args.row3 = vec4(g.toe, 0.0f, 0.0f, 0.0f);
       return args;
     }
   }
