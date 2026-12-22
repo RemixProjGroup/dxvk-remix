@@ -3576,6 +3576,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#bounce-light-of-a-light-119" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounce light of a light (1.19)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#drawlightinstance" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5950,6 +5961,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#bounce-light-of-a-light-119" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounce light of a light (1.19)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#drawlightinstance" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8277,6 +8299,51 @@ defaults.</p>
 <li><code>QueryStructSupport</code> reports revision 1 on both light functions. The 32-bit
   bridge does not carry it yet.</li>
 </ul>
+<h3 id="bounce-light-of-a-light-119">Bounce light of a light (1.19)<a class="headerlink" href="#bounce-light-of-a-light-119" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="k">typedef</span><span class="w"> </span><span class="k">struct</span><span class="w"> </span><span class="nc">remixapi_LightInfoIndirectEXT</span><span class="w"> </span><span class="p">{</span><span class="w">  </span><span class="c1">// flat, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT</span>
+<span class="w">  </span><span class="n">remixapi_StructType</span><span class="w"> </span><span class="n">sType</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w">               </span><span class="n">pNext</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">bodySize</span><span class="p">;</span><span class="w">               </span><span class="c1">// 16 for revision 1</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">revision</span><span class="p">;</span><span class="w">               </span><span class="c1">// 1</span>
+<span class="w">  </span><span class="kt">float</span><span class="w">               </span><span class="n">indirectRadianceScale</span><span class="p">;</span><span class="w">  </span><span class="c1">// 0 to 65504; 1 is the light's normal bounce light</span>
+<span class="w">  </span><span class="kt">uint32_t</span><span class="w">            </span><span class="n">reserved</span><span class="p">;</span><span class="w">               </span><span class="c1">// 0</span>
+<span class="p">}</span><span class="w"> </span><span class="n">remixapi_LightInfoIndirectEXT</span><span class="p">;</span>
+</code></pre></div>
+<p>Chain <code>remixapi_LightInfoIndirectEXT</code> on the <code>remixapi_LightInfo</code> of a sphere,
+rect, disk, cylinder, distant or USD light (<code>CreateLight</code>, <code>CreateLightBatched</code>,
+<code>UpdateLightDefinition</code>) to scale the light it adds after a bounce, at every
+path vertex past the first surface. The first surface keeps the light's full
+direct light: what the camera sees, and what it sees in mirror-like reflections and
+through clear glass (primary surface replacement). Surfaces seen in other reflections,
+such as a rough wet road's, get the scaled light.</p>
+<p>Use it for lights the original game used only for direct lighting, such as street
+lamps that should light the road but not wash the walls around them with their
+colour. 0 removes the light's bounce light, values between 0 and 1 weaken it,
+and values above 1 strengthen it.</p>
+<div class="highlight"><pre><span></span><code><span class="n">remixapi_LightInfoIndirectEXT</span><span class="w"> </span><span class="n">indirect</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT</span><span class="p">,</span><span class="w"> </span><span class="nb">NULL</span><span class="p">,</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mf">0.0f</span><span class="p">,</span><span class="w"> </span><span class="mi">0</span><span class="w"> </span><span class="p">};</span>
+<span class="n">remixapi_LightInfoSphereEXT</span><span class="w"> </span><span class="n">sphere</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">indirect</span><span class="w"> </span><span class="p">};</span>
+<span class="cm">/* ... position, radius, shaping ... */</span>
+<span class="n">remixapi_LightInfo</span><span class="w"> </span><span class="n">info</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">REMIXAPI_STRUCT_TYPE_LIGHT_INFO</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">sphere</span><span class="w"> </span><span class="p">};</span>
+<span class="cm">/* ... hash, radiance ... */</span>
+<span class="n">remix</span><span class="p">.</span><span class="n">CreateLight</span><span class="p">(</span><span class="o">&amp;</span><span class="n">info</span><span class="p">,</span><span class="w"> </span><span class="o">&amp;</span><span class="n">handle</span><span class="p">);</span>
+</code></pre></div>
+<ul>
+<li>A light without the struct uses 1. <code>UpdateLightDefinition</code> without the struct
+  sets the light back to 1.</li>
+<li>The bounce light reaches the screen through ReSTIR GI, SHaRC, NRC and the NEE
+  cache, which all take their light from the same secondary vertices, so they
+  pick up the scaled light. After a change they settle at their usual speed.</li>
+<li>Volumetric lighting is not affected; use <code>volumetricRadianceScale</code> for it. Dome
+  lights ignore the struct.</li>
+<li><code>CreateLight</code> returns <code>INVALID_ARGUMENTS</code> for a negative or non-finite factor,
+  and clamps a larger one to 65504. A struct with a <code>revision</code> below 1 or a
+  <code>bodySize</code> below 16 is ignored.</li>
+<li>A light replacement (<code>light_&lt;key&gt;</code> in a mod) keeps the factor of the API light
+  it replaces.</li>
+<li><code>QueryStructSupport</code> reports revision 1 on both light functions. The 32-bit
+  bridge does not carry it yet.</li>
+</ul>
 <h3 id="drawlightinstance"><code>DrawLightInstance</code><a class="headerlink" href="#drawlightinstance" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="n">remixapi_ErrorCode</span><span class="w"> </span><span class="nf">DrawLightInstance</span><span class="p">(</span><span class="n">remixapi_LightHandle</span><span class="w"> </span><span class="n">lightHandle</span><span class="p">);</span>
 </code></pre></div>
@@ -9047,7 +9114,7 @@ the doc-update discipline.</p>
 <code>REMIXAPI_VERSION_MAKE(major, minor, patch)</code> to
 <code>remixapi_InitializeLibrary</code> and check the return for
 <code>REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION</code>.</p>
-<p>The API version is 1.17.0. 1.6, 1.7, 1.8 and 1.10 to 1.16 append no slot to <code>remixapi_Interface</code>; 1.9
+<p>The API version is 1.19.0. 1.6, 1.7, 1.8 1.10 to 1.16, 1.18 and 1.19 append no slot to <code>remixapi_Interface</code>; 1.9
 appends <code>SetDistortionVolumes</code> and 1.17 appends <code>DrawParticleBatch</code>. The sType <code>0x4E561005</code> is
 reserved for layered materials, which are deferred to a later version; <code>QueryStructSupport</code>
 reports revision 0 for it. See "Version numbers shared with the Fallout 4 line" below for 1.14 to 1.16
@@ -9084,6 +9151,10 @@ layouts, revisions and slots mean the same thing on both lines:</p>
   <code>SetDistortionVolumes</code>, <code>remixapi_ParticleBatchInfo</code> (<code>0x4E560020</code>) and
   <code>remixapi_InstanceInfoRayVisibilityEXT</code> (<code>0x4E56100D</code>), with the same
   layouts and revisions.</li>
+<li>1.18 and <code>0x4E56100E</code> are reserved for mesh levels of detail, which dev does
+  not have yet.</li>
+<li>1.19 is the bounce light factor of a light (<code>remixapi_LightInfoIndirectEXT</code>,
+  <code>0x4E56100F</code>). 1.18 and 1.19 append no interface slot.</li>
 <li>The hex tiling bit and the D3D9 texture import flags that dev added as 1.13
   are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.
   Hosts detect each feature with <code>QueryStructSupport</code>, not by the version

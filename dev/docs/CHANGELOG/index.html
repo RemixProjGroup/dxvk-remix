@@ -4435,6 +4435,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#remix-api-119-a-lights-bounce-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remix API 1.19: a light's bounce light
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#first-person-glow-can-follow-the-exposure-rtxhostcalibrationexposurerelativeviewmodelemissive" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11755,6 +11766,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#remix-api-119-a-lights-bounce-light" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Remix API 1.19: a light's bounce light
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#first-person-glow-can-follow-the-exposure-rtxhostcalibrationexposurerelativeviewmodelemissive" class="md-nav__link">
@@ -19081,6 +19103,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="remix-api-119-a-lights-bounce-light">Remix API 1.19: a light's bounce light<a class="headerlink" href="#remix-api-119-a-lights-bounce-light" title="Permanent link">&para;</a></h3>
+<p>API lights can scale the light they add after a bounce with <code>remixapi_LightInfoIndirectEXT</code>, so a host can keep a light's direct light on the surfaces the camera sees while dropping or weakening its bounce light, for games whose lights never lit their surroundings indirectly. The factor (default 1) is packed as a half float into spare bits of the light's flag word, so the light stays 64 bytes, and the indirect integrator multiplies the light sample by it before the light is evaluated; ReSTIR GI, SHaRC, NRC and the NEE cache take their light from those vertices and see the scaled value.
+- Options: none. The factor is per light API data, so there is no menu control.
+- Commits: PR #131.
+- Docs: <a href="../RemixApi/">RemixApi.md</a></p>
 <h3 id="first-person-glow-can-follow-the-exposure-rtxhostcalibrationexposurerelativeviewmodelemissive">First-person glow can follow the exposure (<code>rtx.hostCalibration.exposureRelativeViewModelEmissive</code>)<a class="headerlink" href="#first-person-glow-can-follow-the-exposure-rtxhostcalibrationexposurerelativeviewmodelemissive" title="Permanent link">&para;</a></h3>
 <p>Glowing view model surfaces (a wrist computer's screen and lamps, a weapon's lights) emit at a fixed level, so when auto exposure lifts a dark scene by several stops they are lifted too and a lit screen becomes a flat, clipped colour (Fallout 4's Pip-Boy). With the option on, their emission is multiplied by <code>viewModelEmissiveReferenceExposure / exposure</code>, so they look on screen as at the reference exposure whatever the scene, as a game draws them. The light they cast on the hands follows. Off by default: the scale is then 0 and the resolve multiplies nothing, so other games are unchanged.
 - Options: added <code>rtx.hostCalibration.exposureRelativeViewModelEmissive</code> (default off), <code>rtx.hostCalibration.viewModelEmissiveReferenceExposure</code> (default 1).

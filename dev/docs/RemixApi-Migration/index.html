@@ -5377,7 +5377,7 @@ made) with the version the runtime was built with:</p>
   <code>remixapi_lib_loadRemixDllAndInitialize</code> unloads the DLL and returns that code.</li>
 </ul>
 <p>The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.</p>
-<p>Remix Plus reports API version <strong>1.17.0</strong>. <code>rebased-9-19</code> and the first Remix Plus release candidate report
+<p>Remix Plus reports API version <strong>1.19.0</strong>. <code>rebased-9-19</code> and the first Remix Plus release candidate report
 <code>0.1000.1</code>. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.</p>
 <table>
@@ -5516,6 +5516,16 @@ that runtime's minor stay null. Structs a runtime does not read are reported wit
 <td style="text-align: left;">1.17</td>
 <td style="text-align: left;"><code>DrawParticleBatch</code></td>
 <td style="text-align: left;"><code>remixapi_ParticleBatchInfo</code>, <code>remixapi_InstanceInfoRayVisibilityEXT</code></td>
+</tr>
+<tr>
+<td style="text-align: left;">1.18</td>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;">no struct here yet (mesh levels of detail; sType <code>0x4E56100E</code> is reserved)</td>
+</tr>
+<tr>
+<td style="text-align: left;">1.19</td>
+<td style="text-align: left;">none</td>
+<td style="text-align: left;"><code>remixapi_LightInfoIndirectEXT</code> (a light's bounce light factor)</td>
 </tr>
 </tbody>
 </table>

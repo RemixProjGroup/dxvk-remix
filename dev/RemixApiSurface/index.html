@@ -3716,6 +3716,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_lightinfoindirectext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_LightInfoIndirectEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_lightinforectext" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -7355,6 +7366,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#remixapi_lightinfoindirectext" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        remixapi_LightInfoIndirectEXT
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#remixapi_lightinforectext" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8968,7 +8990,7 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_MINOR</code></td>
-<td style="text-align: left;"><code>17</code></td>
+<td style="text-align: left;"><code>19</code></td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>REMIXAPI_VERSION_PATCH</code></td>
@@ -9879,6 +9901,11 @@ the API, see <a href="../docs/RemixApi/"><code>docs/RemixApi.md</code></a>.</p>
 <td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT</code></td>
 <td style="text-align: center;"><code>0x4E56100D</code></td>
 <td style="text-align: left;">Added in 1.17. A flat struct.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT</code></td>
+<td style="text-align: center;"><code>0x4E56100F</code></td>
+<td style="text-align: left;">1.18 and 0x4E56100E are reserved for mesh levels of detail; never give them to another struct. Added in 1.19. A flat struct.</td>
 </tr>
 </tbody>
 </table>
@@ -12876,6 +12903,56 @@ bridge does not carry it yet.</p>
 <td style="text-align: left;"><code>remixapi_Bool</code></td>
 <td style="text-align: left;"><code>useAlpha</code></td>
 <td style="text-align: left;">Takes the image from the texture's alpha channel instead of its color.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="remixapi_lightinfoindirectext"><code>remixapi_LightInfoIndirectEXT</code><a class="headerlink" href="#remixapi_lightinfoindirectext" title="Permanent link">&para;</a></h3>
+<p>Chain on the remixapi_LightInfo of any analytical light (sphere, rect, disk, cylinder, distant or USD) to scale the
+light that it adds at the secondary vertices of a path, the light that has bounced off at least one surface.
+The surfaces the camera sees directly, and those it sees in mirror-like reflections and through clear glass (primary
+surface replacement), keep the light's full direct light. Surfaces seen in other reflections, such as a rough floor's,
+get the scaled light. 0 gives a light that adds no bounce light, 1 is the light's normal bounce light. A light without the struct uses 1. Dome lights ignore it.
+Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_LIGHT, ...) reports revision 1 or later;
+other runtimes ignore it. CreateLight, CreateLightBatched and UpdateLightDefinition read it; the 32-bit bridge does
+not carry it yet. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.19.</p>
+<table>
+<thead>
+<tr>
+<th style="text-align: left;">Type</th>
+<th style="text-align: left;">Field</th>
+<th style="text-align: left;">Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;"><code>remixapi_StructType</code></td>
+<td style="text-align: left;"><code>sType</code></td>
+<td style="text-align: left;">REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>void*</code></td>
+<td style="text-align: left;"><code>pNext</code></td>
+<td style="text-align: left;"></td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>bodySize</code></td>
+<td style="text-align: left;">16 for revision 1</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>revision</code></td>
+<td style="text-align: left;">1</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>float</code></td>
+<td style="text-align: left;"><code>indirectRadianceScale</code></td>
+<td style="text-align: left;">The factor on the light's bounce light, from 0 to 65504. Negative or non-finite values fail the call.</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint32_t</code></td>
+<td style="text-align: left;"><code>reserved</code></td>
+<td style="text-align: left;">0</td>
 </tr>
 </tbody>
 </table>
