@@ -316,13 +316,19 @@ namespace {
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT,
                                          REMIXAPI_VERSION_MAKE(1, 10, 0)) == 2,
           "the bridge forwards the dielectric specular as a flat struct");
-    // Specular occlusion (1.11).
-    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) == 1 &&
+    // Specular occlusion (1.11, revision 2 adds occlusionTexture).
+    static_assert(offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, occlusionTexture) -
+                  offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == 24,
+                  "Revision 1 bodySize of remixapi_MaterialInfoSpecularOcclusionEXT must remain 24.");
+    static_assert(sizeof(remixapi_MaterialInfoSpecularOcclusionEXT) -
+                  offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize) == 32,
+                  "Revision 2 bodySize of remixapi_MaterialInfoSpecularOcclusionEXT must be 32.");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) == 2 &&
           runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) == 0,
-          "CreateMaterial reads the specular occlusion");
+          "CreateMaterial reads the specular occlusion (revision 2)");
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT) &&
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT,
-                                         REMIXAPI_VERSION_MAKE(1, 11, 0)) == 1,
+                                         REMIXAPI_VERSION_MAKE(1, 11, 0)) == 2,
           "the bridge forwards the specular occlusion as a flat struct");
     // OpenPBR inputs (1.12).
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT) == 1 &&
@@ -332,6 +338,32 @@ namespace {
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT,
                                          REMIXAPI_VERSION_MAKE(1, 12, 0)) == 1,
           "the bridge forwards the OpenPBR inputs as a flat struct");
+    // Instance wind (1.15): revision 2 on DrawInstance only, a flat struct the bridge forwards from 1.6 on.
+    check(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT == 0x4E56100B && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT),
+          "the instance wind is the flat sType 0x4E56100B, as on the Fallout 4 line");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 2 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 0 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 0 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 0,
+          "only DrawInstance reads the per-frame instance wind, at revision 2");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT,
+                                         REMIXAPI_VERSION_MAKE(1, 15, 0)) == 2 &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT, k15) == 0,
+          "the bridge forwards the instance wind as a flat struct to 1.6 and later callers");
+    for (uint32_t function : kFunctions) {
+      check(runtimeStructRevision(function, static_cast<remixapi_StructType>(0x4E56100Cu)) == 0,
+            "0x4E56100C, reserved for the Fallout 4 line's 1.16, is read by no function");
+    }
+    // The bounce light factor of lights (1.19).
+    check(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT == 0x4E56100F && isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT),
+          "the light's bounce light factor is the flat sType 0x4E56100F");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 1,
+          "both light functions read the bounce light factor");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 0,
+          "only lights read the bounce light factor");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 0,
+          "the bridge does not forward the bounce light factor");
     // Light gobos (1.8).
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT), "the light gobo is a flat struct");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1 &&

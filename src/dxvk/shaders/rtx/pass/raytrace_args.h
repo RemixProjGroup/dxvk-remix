@@ -650,6 +650,10 @@ struct RaytraceArgs {
   // walks, 1 to 128 (resolveVertexUnordered). 128, the camera rays' limit, keeps the old behaviour.
   uint psrUnorderedResolveMaxSteps;
 
+  // rtx.hostCalibration.exposureRelativeViewModelEmissive: the emission of view model surfaces is multiplied by this
+  // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
+  float viewModelEmissiveExposureScale;
+
   // INDIRECT_SPECULAR_FIREFLY_FILTER_* from rtx.integrateIndirect.specularFireflyFilterMode.
   uint indirectSpecularFireflyFilter;
 

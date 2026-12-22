@@ -96,6 +96,7 @@ namespace dxvk {
       transforms.objectToWorld = desc.objectToWorld;
       transforms.textureTransform = desc.textureTransform;
       transforms.texgenMode = TexGenMode(desc.texGen);
+      transforms.instanceWind = desc.instanceWind;
       if (desc.clipPlane.has_value()) {
         transforms.enableClipPlane = true;
         transforms.clipPlane = *desc.clipPlane;
@@ -119,6 +120,10 @@ namespace dxvk {
         skinning.numBonesPerVertex = desc.skinning->bonesPerVertex;
         skinning.pBoneMatrices = std::move(desc.skinning->bones);
         skinning.computeHash();
+      }
+      if (desc.wind.has_value()) {
+        drawCall.skinningData.wind = desc.wind;
+        drawCall.skinningData.computeHash();
       }
 
       if (desc.legacyMaterial != nullptr) {

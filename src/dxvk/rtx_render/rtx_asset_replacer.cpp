@@ -40,6 +40,12 @@ void AssetReplacer::getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>&
   }
 }
 
+void AssetReplacer::getZones(std::vector<Zone>& out) {
+  for (const auto& mod : m_modManager.mods()) {
+    mod->replacements().appendZones(out);
+  }
+}
+
 std::shared_ptr<const ReplacementBucket> AssetReplacer::getReplacementsForMesh(XXH64_hash_t hash) {
   if (!RtxOptions::getEnableReplacementMeshes())
     return nullptr;
@@ -361,6 +367,7 @@ uint32_t AssetReplacer::applyTextureRefreshes() {
       refresh(m.getSubsurfaceRadiusTexture());
       refresh(m.getSecondaryTexture());
       refresh(m.getCoatWeightTexture());
+      refresh(m.getSpecularOcclusionTexture());
       refresh(m.getLayers().detailNormalTexture);
       refresh(m.getLayers().layerMaskTexture);
       break;

@@ -830,12 +830,18 @@ void integratePathVertex(
 
       lightSample.solidAnglePdf = invSelectionPdf > 0 ? lightSample.solidAnglePdf / invSelectionPdf : 0.0;
 
-      // Applies the cloud shadow to the sky provider's cloud-shadowed lights (the sun) on secondary bounces.
-      // integrator_direct.slangh does the same on the primary path.
-      if (lightSampleValid && skyProviderActive() && lightIdx != kInvalidLightIdx)
+      if (lightSampleValid && lightIdx != kInvalidLightIdx)
       {
-        const DecodedPolymorphicLight cloudShadowLight = decodePolymorphicLight(lights[lightIdx]);
-        if (cloudShadowLight.atmosphereCloudShadowed)
+        // Scales the light by its bounce light factor (remixapi_LightInfoIndirectEXT). Every vertex here is a secondary
+        // one, so the primary surfaces lit in integrator_direct.slangh keep the light's full contribution.
+        // Note: The scale is applied before the light is evaluated, so the NEE cache's choice below and its light tasks
+        // see the scaled contribution.
+        const MemoryPolymorphicLight sampledLight = lights[lightIdx];
+        lightSample.radiance *= memoryPolymorphicLightGetIndirectRadianceScale(sampledLight);
+
+        // Applies the cloud shadow to the sky provider's cloud-shadowed lights (the sun) on secondary bounces.
+        // integrator_direct.slangh does the same on the primary path.
+        if (skyProviderActive() && decodePolymorphicLight(sampledLight).atmosphereCloudShadowed)
         {
           const vec3 dirToLight = normalize(lightSample.position - surfaceInteraction.position);
           lightSample.radiance *= skyProviderCloudShadow(surfaceInteraction.position, dirToLight);

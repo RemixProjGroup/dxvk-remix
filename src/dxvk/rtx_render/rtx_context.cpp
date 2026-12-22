@@ -2111,6 +2111,15 @@ namespace dxvk {
         constants.emissiveBlendExposureScale = HostCalibration::emissiveBlendDisplayLevel() / exposure;
       }
     }
+    // View model emitters are held at their authored level for the reference exposure (rtx_host_calibration.h).
+    constants.viewModelEmissiveExposureScale = 0.0f;
+    if (HostCalibration::exposureRelativeViewModelEmissive()) {
+      const float exposure = PreExposure::trackedExposure();
+      if (std::isfinite(exposure) && exposure > 0.0f) {
+        const float reference = std::clamp(HostCalibration::viewModelEmissiveReferenceExposure(), 0.01f, 64.0f);
+        constants.viewModelEmissiveExposureScale = reference / exposure;
+      }
+    }
 
     constants.skyMode = static_cast<uint32_t>(RtxOptions::skyMode());
     // Sky light on particle materials flagged OPAQUE_SURFACE_MATERIAL_FLAG_SKY_LIT_PARTICLE.

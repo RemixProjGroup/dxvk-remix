@@ -49,6 +49,7 @@
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
 #include "rtx_remix_api_device.h"
+#include "rtx_remix_api_light.h"
 #include "rtx_remix_api_material.h"
 #include "rtx_host_settings.h"
 
@@ -513,10 +514,97 @@ namespace {
     return nullptr;
   }
 
+  // Returns the remixapi_InstanceInfoWindEXT chained from pNext, or null.
+  const remixapi_InstanceInfoWindEXT* findInstanceWind(const void* pNext) {
+    struct Header { remixapi_StructType sType; void* pNext; };
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+         h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (h->sType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) {
+        return reinterpret_cast<const remixapi_InstanceInfoWindEXT*>(h);
+      }
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+    }
+    return nullptr;
+  }
+
   constexpr uint32_t kRayVisibilityBodyRev1 =
     uint32_t(sizeof(remixapi_InstanceInfoRayVisibilityEXT) - offsetof(remixapi_InstanceInfoRayVisibilityEXT, bodySize));
   static_assert(kRayVisibilityBodyRev1 == 16, "The body of a flat struct is the same on x86 and x64");
   constexpr uint32_t kRayVisibilityKnownFlags = REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY;
+
+  // The body sizes of remixapi_InstanceInfoWindEXT revisions 1 and 2.
+  constexpr uint32_t kWindBodyRev1 = uint32_t(offsetof(remixapi_InstanceInfoWindEXT, time) - offsetof(remixapi_InstanceInfoWindEXT, bodySize));
+  constexpr uint32_t kWindBodyRev2 = uint32_t(sizeof(remixapi_InstanceInfoWindEXT) - offsetof(remixapi_InstanceInfoWindEXT, bodySize));
+  static_assert(kWindBodyRev1 == 64 && kWindBodyRev2 == 104, "The body of a flat struct is the same on x86 and x64");
+
+  // Returns true when the struct carries the revision 2 fields.
+  bool windHasRevision2(const remixapi_InstanceInfoWindEXT& w) {
+    return w.revision >= 2 && w.bodySize >= kWindBodyRev2;
+  }
+
+  bool windFinite(const remixapi_InstanceInfoWindEXT& w) {
+    const float* f = &w.amplitude;
+    for (int i = 0; i < 10; ++i) {
+      if (!std::isfinite(f[i])) {
+        return false;
+      }
+    }
+    if (windHasRevision2(w)) {
+      const float* f2 = &w.time;
+      for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(f2[i])) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // The wind of an instance as the scene keeps it, or none: the option is off, the model is unknown, or the amplitude
+  // is 0 (the rest pose, which shares the mesh's geometry).
+  std::optional<dxvk::WindDeformState> instanceWind(const remixapi_InstanceInfoWindEXT* ext) {
+    if (ext == nullptr || !dxvk::RtxOptions::WindDeform::enable() || ext->model != REMIXAPI_WIND_MODEL_FO4_TREE ||
+        !(ext->amplitude > 0.f)) {
+      return std::nullopt;
+    }
+    dxvk::WindDeformState w;
+    w.amplitude = std::min(ext->amplitude, 1.f);
+    w.leafPhase = ext->leafPhase;
+    w.bendPhase = ext->bendPhase;
+    w.ampMin = ext->ampMin;
+    w.ampHalf = ext->ampHalf;
+    w.invHeight = ext->invHeight;
+    w.leafScale = ext->leafScale;
+    w.direction = dxvk::Vector3(ext->direction[0], ext->direction[1], ext->direction[2]);
+    return w;
+  }
+
+  // The grass wind of a GPU-instanced draw as the scene keeps it, or none: the option is off, the model is not grass,
+  // the struct is older than revision 2, or the weights are all 0.
+  std::optional<PointInstancerWind> instanceShearWind(const remixapi_InstanceInfoWindEXT* ext) {
+    if (ext == nullptr || !dxvk::RtxOptions::WindDeform::instanceShear() || ext->model != REMIXAPI_WIND_MODEL_FO4_GRASS ||
+        !windHasRevision2(*ext)) {
+      return std::nullopt;
+    }
+    if (ext->weight[0] == 0.f && ext->weight[1] == 0.f && ext->weight[2] == 0.f && ext->weight[3] == 0.f) {
+      return std::nullopt;
+    }
+    PointInstancerWind w {};
+    w.weight = vec4(ext->weight[0], ext->weight[1], ext->weight[2], ext->weight[3]);
+    w.direction = vec3(ext->direction[0], ext->direction[1], ext->direction[2]);
+    w.time = ext->time;
+    w.timePrev = ext->timePrev;
+    w.speed = ext->speed;
+    w.ampMin = ext->ampMin;
+    w.ampHalf = ext->ampHalf;
+    // The render origin's part of the bias is added at the dispatch (RtxPointInstancerSystem::dispatchCulling).
+    w.phaseBias = -ext->phaseOffset;
+    w.phaseScale = ext->gameScale / 128.f;
+    return w;
+  }
 
   // An instance tint as the scene keeps it: clamped to [0, 1], and none for (1, 1, 1, 1).
   std::optional<dxvk::Vector4> instanceTint(const float (&tint)[4]) {
@@ -543,6 +631,11 @@ namespace {
     if (const remixapi_InstanceInfoRayVisibilityEXT* rays = findInstanceRayVisibility(info.pNext)) {
       if (rays->revision < 1 || rays->bodySize < kRayVisibilityBodyRev1 || (rays->flags & ~kRayVisibilityKnownFlags) != 0 ||
           rays->reserved != 0) {
+        return dxvk::SceneInput::Data;
+      }
+    }
+    if (const remixapi_InstanceInfoWindEXT* wind = findInstanceWind(info.pNext)) {
+      if (wind->revision < 1 || wind->bodySize < kWindBodyRev1 || !windFinite(*wind)) {
         return dxvk::SceneInput::Data;
       }
     }
@@ -723,6 +816,8 @@ namespace {
       std::filesystem::path layerMaskTexture;
       // The coat-weight texture of remixapi_MaterialInfoOpenPbrEXT, by hash; empty without one.
       std::filesystem::path coatWeightTexture;
+      // The specular-occlusion texture of remixapi_MaterialInfoSpecularOcclusionEXT (revision 2), by hash; empty without one.
+      std::filesystem::path specularOcclusionTexture;
     };
 
     // The "0x<hex>" pseudo-path of an API texture (remixapi_CreateTexture), which the preload resolves by image hash.
@@ -756,6 +851,10 @@ namespace {
         const remixapi_MaterialInfoOpenPbrEXT* openPbr = dxvk::remix_material::findOpenPbr(info.pNext);
         if (openPbr != nullptr && (openPbr->flags & REMIXAPI_OPEN_PBR_FLAG_COAT) != 0 && openPbr->coatWeightTexture != 0) {
           preload.coatWeightTexture = textureHashPath(openPbr->coatWeightTexture);
+        }
+        const remixapi_MaterialInfoSpecularOcclusionEXT* specOcc = dxvk::remix_material::findSpecularOcclusion(info.pNext);
+        if (const uint64_t occTexHash = dxvk::remix_material::getSpecularOcclusionTextureHash(specOcc); occTexHash != 0) {
+          preload.specularOcclusionTexture = textureHashPath(occTexHash);
         }
         return preload;
       }
@@ -852,6 +951,7 @@ namespace {
           preloadTexture(preload.subsurfaceRadiusTexture),
           TextureRef(),
           preloadTexture(preload.coatWeightTexture),
+          preloadTexture(preload.specularOcclusionTexture),
           src.getAnisotropyConstant(),
           src.getEmissiveIntensity(),
           src.getAlbedoConstant(),
@@ -1071,6 +1171,7 @@ namespace {
           {},
           {},
           {}, // CoatWeightTexture
+          {}, // SpecularOcclusionTexture
           extOpaque->anisotropy,
           info.emissiveIntensity,
           tovec3(extOpaque->albedoConstant),
@@ -1331,7 +1432,7 @@ namespace {
       return true;
     }
 
-    std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
+    std::optional<RtLight> toRtLightShape(const remixapi_LightInfo& info) {
       if (auto src = pnext::find<remixapi_LightInfoUSDEXT>(&info)) {
         if (auto lightData = LightData::tryCreate(*src)) {
           return lightData->toRtLight();
@@ -1419,6 +1520,20 @@ namespace {
       // Note: Return an empty optional if the LightInfo struct does not contain a supported
       // LightInfo extension struct.
       return {};
+    }
+
+    // Returns the light with the extensions that every analytical light type takes.
+    // Returns an empty optional when the shape or an extension holds values the API does not allow.
+    std::optional<RtLight> toRtLight(const remixapi_LightInfo& info) {
+      std::optional<RtLight> light = toRtLightShape(info);
+      if (light.has_value()) {
+        if (const remixapi_LightInfoIndirectEXT* indirect = remix_light::findIndirect(info.pNext)) {
+          if (!remix_light::applyIndirect(*light, *indirect)) {
+            return {};
+          }
+        }
+      }
+      return light;
     }
 
     // --
@@ -1599,8 +1714,9 @@ namespace {
     }
 
     // What the host stated about an instance, in the scene interface's terms. The extension structs are copied, so the
-    // description outlives the host's pointers.
-    frontend::SceneInstanceDesc toSceneInstanceDesc(const remixapi_InstanceInfo& info) {
+    // description outlives the host's pointers. drawInstance: the description is DrawInstance's, which alone reads the
+    // per-frame remixapi_InstanceInfoWindEXT (a retained instance or a description would keep one frame's wind).
+    frontend::SceneInstanceDesc toSceneInstanceDesc(const remixapi_InstanceInfo& info, bool drawInstance = false) {
       frontend::SceneInstanceDesc desc;
       desc.mesh = reinterpret_cast<frontend::MeshHandle>(info.mesh);
       desc.objectToWorld = tomat4(info.transform);
@@ -1667,11 +1783,22 @@ namespace {
       if (const remixapi_InstanceInfoRayVisibilityEXT* rays = findInstanceRayVisibility(info.pNext)) {
         desc.secondaryRaysOnly = (rays->flags & REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY) != 0;
       }
+      // rtx.windDeform: the runtime moves the vertices each frame, so the instance also has geometry of its own.
+      const bool readWind = drawInstance &&
+        (dxvk::RtxOptions::WindDeform::enable() || dxvk::RtxOptions::WindDeform::instanceShear());
+      const remixapi_InstanceInfoWindEXT* wind = readWind ? findInstanceWind(info.pNext) : nullptr;
+      desc.wind = instanceWind(wind);
+      if (desc.wind.has_value()) {
+        desc.deforming = true;
+      }
+      if (!desc.gpuInstancing.empty()) {
+        desc.instanceWind = instanceShearWind(wind);
+      }
       return desc;
     }
 
-    frontend::PreparedInstance toPreparedInstance(const remixapi_InstanceInfo& info) {
-      return frontend::prepareInstance(toSceneInstanceDesc(info));
+    frontend::PreparedInstance toPreparedInstance(const remixapi_InstanceInfo& info, bool drawInstance = false) {
+      return frontend::prepareInstance(toSceneInstanceDesc(info, drawInstance));
     }
   }
 }
@@ -1914,8 +2041,12 @@ namespace {
     }
 
     if (const remixapi_MaterialInfoSpecularOcclusionEXT* occlusion = dxvk::remix_material::findSpecularOcclusion(info.pNext)) {
+      constexpr size_t kBodyOffset = offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize);
+      remixapi_MaterialInfoSpecularOcclusionEXT body{};
+      std::memcpy(&body.bodySize, &occlusion->bodySize,
+                  std::min<size_t>(occlusion->bodySize, sizeof(body) - kBodyOffset));
       pod(occlusion->sType);
-      bytes(&occlusion->bodySize, sizeof(*occlusion) - offsetof(remixapi_MaterialInfoSpecularOcclusionEXT, bodySize));
+      bytes(&body.bodySize, sizeof(body) - kBodyOffset);
     }
 
     if (const remixapi_MaterialInfoOpenPbrEXT* openPbr = dxvk::remix_material::findOpenPbr(info.pNext)) {
@@ -2807,7 +2938,7 @@ namespace {
     }
 
     // Hoist conversion outside of mutex
-    dxvk::frontend::PreparedInstance instance = convert::toPreparedInstance(*info);
+    dxvk::frontend::PreparedInstance instance = convert::toPreparedInstance(*info, true);
     if (!instance) {
       countInput(instance.input());
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
