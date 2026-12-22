@@ -51,7 +51,8 @@
 //
 // --usd-mod: writes <runtime>/rtx-remix/mods/testhost_usd/mod.usda before startup, replacing the cube mesh (hash
 // 0x8000000000000002) with a pyramid plus a sphere light prim, and removes it at exit. Retained cube 0 moves every
-// frame, so the replacement's prims and light must follow it.
+// frame, so the replacement's prims and light must follow it. The GPU-instanced row of three and one more per-frame
+// DrawInstance at (0, 0.5, 3.5) draw the same mesh, so they show pyramids with lights too.
 //
 // --particles: two more retained cubes, one with remixapi_InstanceInfoParticleSystemEXT (spawning, emitter hidden),
 // one with the PARTICLE_EMITTER category (global particle settings), and one with the VIEW_MODEL category.
@@ -4653,6 +4654,12 @@ int wmain(int argc, wchar_t** argv) {
     ii.mesh = cubeMesh;
     ii.doubleSided = 0;
     check(g_remix.DrawInstance(&ii), "DrawInstance cubes");
+    // --usd-mod: the replaced cube once more as a plain per-frame draw, without GPU instancing.
+    if (usdMod) {
+      ii.pNext = nullptr;
+      ii.transform = translate(0.f, 0.5f, 3.5f);
+      check(g_remix.DrawInstance(&ii), "DrawInstance replaced cube");
+    }
 
     meshDeformFrame(t);
     meshSkinFrame(t);
