@@ -5146,6 +5146,15 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <h2 id="unreleased">[Unreleased]<a class="headerlink" href="#unreleased" title="Permanent link">&para;</a></h2>
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
 <ul>
+<li>2026-12-21: the 32-bit bridge client no longer lowers its version when a
+  second module initialises the API with an older version. It forwards
+  extension structs and answers <code>QueryStructSupport</code> / <code>QueryFormatSupport</code>
+  for the newest version any caller passed, and reads the 0.1000.0
+  <code>remixapi_MaterialInfoOpaqueEXT</code> layout when any caller is 0.1000.0. Before,
+  the last <code>remixapi_InitializeLibrary</code> call won, so an old plugin that
+  initialised after a newer one made the bridge drop the newer one's structs.
+  Every call is logged with the caller's module and version. No interface or
+  header change. See <code>docs/RemixApi-Migration.md</code>, "Two plugins in one process".</li>
 <li>2026-12-19: <code>GetUIState</code> returns <code>REMIXAPI_UI_STATE_BASIC</code> instead of
   <code>REMIXAPI_UI_STATE_NONE</code> while the first-use welcome screen is shown. No
   interface or header change.</li>
