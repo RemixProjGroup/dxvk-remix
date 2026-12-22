@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-20
+
+### Fix F.E.A.R. 2 running out of address space during level loading
+The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.
+For every game, a buffer or surface lock that cannot get memory now returns an error to the game, a buffer lock that starts past the end of the buffer is refused, and buffers follow the shared heap settings for their own usage.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-19
 
 ### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
