@@ -82,6 +82,14 @@ exe = executable('test_dxso_ctab', files('test_dxso_ctab.cpp', '../../../src/dxs
 test('test_dxso_ctab', exe, env: test_env)
 tests += exe
 
+# The template's own sources, so that it keeps compiling and the runtime keeps reading the tables it writes.
+exe = executable('test_capture_proxy_template', files('test_capture_proxy_template.cpp',
+  '../../../examples/world_space_capture_proxy/src/constant_table.cpp', '../../../examples/world_space_capture_proxy/src/shader_names.cpp',
+  '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_capture_proxy_template', exe, env: test_env)
+tests += exe
+
 exe = executable('test_external_effect_manifest', files('test_external_effect_manifest.cpp'), include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 # The sample effects are handed in so they are parsed as part of the test: they
 # are the worked documentation for the format, and one that stopped loading

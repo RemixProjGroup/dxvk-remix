@@ -8,6 +8,7 @@ All controls are in the developer menu, **Game Setup → Step 2: Parameter Tunin
 
 - The game must create its D3D9 device with hardware vertex processing. A device with software or mixed vertex processing is not captured, and the log says so once with a `[WorldSpaceCapture]` warning.
 - Keep a copy of the game's `rtx.conf`.
+- Capture finds constants and textures by the names in each shader's constant table. If the game ships its shaders without one, matrices are still traced by register, but the options that take a texture name find nothing. A small [capture proxy](WorldSpaceCaptureProxyGuide.md) can put the names back.
 
 ## Set up a new game
 

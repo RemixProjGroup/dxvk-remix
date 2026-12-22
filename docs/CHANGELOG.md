@@ -122,6 +122,12 @@ A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones`
 - Commits: the commits of branch `feat/20261215-zones-1a`.
 - Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
 
+### World-space capture: guide and template for a proxy
+World-space capture finds textures, and more reliably the camera, by the constant names in a game's shaders, and some games ship shaders without them. A new guide explains when a game needs a small `d3d9.dll` of its own in front of Remix and how to find the names. `examples/world_space_capture_proxy` is the code to start from: it loads Remix behind itself, builds the missing constant tables from a text file and logs which shaders the game draws with. It keeps the game's shaders and is not a proxy that converts draws to fixed function. The runtime is unchanged. A unit test reads the template's tables with the runtime's own reader.
+- Options: none.
+- Commits: this commit.
+- Docs: [WorldSpaceCaptureProxyGuide.md](../documentation/WorldSpaceCaptureProxyGuide.md), [the template's README](../examples/world_space_capture_proxy/README.md)
+
 ### CI: the shader compile time check finishes when a change touches every shader
 A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
 - Options: none. `scripts/measure_shader_compile.py` takes `--time-limit-minutes` and `--jobs`.
