@@ -263,7 +263,7 @@ HRESULT Direct3DSurface9_LSS::unlock() {
   }
 
   const HRESULT result = sendDataToServer(lockInfo);
-  if (!bridge_util::Config::useTransientUploads() || FAILED(result) || m_isBackBuffer ||
+  if (!bridge_util::Config::useTransientUploads() || FAILED(result) || m_isBackBuffer || m_keepClientCopy ||
       m_bUseSharedHeap || !m_shadow || !m_lockInfoQueue.empty()) {
     return result;
   }

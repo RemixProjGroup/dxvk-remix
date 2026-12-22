@@ -120,7 +120,7 @@ protected:
   }
 
   HRESULT lock(const UINT offset, const UINT size, void** ppbData, const DWORD flags) {
-    if (ppbData == nullptr || offset >= m_desc.Size) {
+    if (ppbData == nullptr || offset > m_desc.Size) {
       return D3DERR_INVALIDCALL;
     }
     *ppbData = nullptr;
@@ -172,8 +172,9 @@ protected:
         blobAddr = align<uintptr_t>(blobAddr, kSIMDAlign);
         *ppbData = reinterpret_cast<void*>(blobAddr);
       } else if (bridge_util::Config::useTransientUploads() && !m_sendWhole && !(flags & D3DLOCK_READONLY) &&
-                 (m_desc.Usage & (D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC))) {
+                 (m_desc.Usage & D3DUSAGE_WRITEONLY)) {
         // The server applies each range in order. Keep its storage alive until the matching unlock.
+        // Only a write-only buffer can do without a full copy: the game may read any other buffer back.
         upload.reset(new (std::nothrow) uint8_t[dataSize]());
         if (!upload) {
           return E_OUTOFMEMORY;
