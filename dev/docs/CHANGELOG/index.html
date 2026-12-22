@@ -4375,6 +4375,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#fix-gpu-particle-emitters-with-different-particle-materials-on-one-draw-no-longer-share-a-system" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: GPU particle emitters with different particle materials on one draw no longer share a system
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#usd-mods-second-texture-coordinate-set-and-detail-layers" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11596,6 +11607,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-gpu-particle-emitters-with-different-particle-materials-on-one-draw-no-longer-share-a-system" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix: GPU particle emitters with different particle materials on one draw no longer share a system
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#usd-mods-second-texture-coordinate-set-and-detail-layers" class="md-nav__link">
@@ -18823,6 +18845,10 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="fix-gpu-particle-emitters-with-different-particle-materials-on-one-draw-no-longer-share-a-system">Fix: GPU particle emitters with different particle materials on one draw no longer share a system<a class="headerlink" href="#fix-gpu-particle-emitters-with-different-particle-materials-on-one-draw-no-longer-share-a-system" title="Permanent link">&para;</a></h3>
+<p>Particle systems were keyed by the game draw's material and the particle description only, so USD replacement prims on one draw whose particle materials differ (for example a sky-lit and a plain emitter) shared one system and all rendered with the first emitter's material. The key now also includes the material the particles render with, mixed so that equal hashes cannot cancel, and the system stores the same key, so a spawn context whose emitter was destroyed finds its system again.
+- Options: none.
+- Commits: the commits of branch <code>fix/20261210-usd-particle-system-key</code>.</p>
 <h3 id="usd-mods-second-texture-coordinate-set-and-detail-layers">USD mods: second texture coordinate set and detail layers<a class="headerlink" href="#usd-mods-second-texture-coordinate-set-and-detail-layers" title="Permanent link">&para;</a></h3>
 <p>A USD mod can now use the detail normal and masked layer that only the Remix API could set: a mesh's <code>primvars:st1</code> is read as its second texture coordinate set, and an opaque shader's 15 <code>inputs:detail_*</code> / <code>inputs:layer_*</code> inputs fill the same layers as <code>remixapi_MaterialInfoOpaqueDetailLayersEXT</code> and its weights struct, under the names the toolkit already writes. The first set's lookup order is unchanged, so <code>st1</code> is the second set only next to <code>st</code>, <code>uv</code> or <code>st0</code>, and a mesh with <code>UVMap</code> and <code>st1</code> keeps reading <code>st1</code> first and logs a warning. Materials and meshes without them keep their hashes.
 - Options: none.
