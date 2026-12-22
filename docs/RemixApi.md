@@ -132,7 +132,9 @@ and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
   not forward, and for functions it does not forward at all (before 1.5 every
-  v-next function).
+  v-next function). When several modules of a process initialise the API, the
+  bridge answers and forwards for the newest version any of them passed (see
+  `RemixApi-Migration.md`, "Two plugins in one process").
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`

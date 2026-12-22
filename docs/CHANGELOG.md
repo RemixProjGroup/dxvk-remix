@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-22
+
+### Fix: an old Remix API plugin no longer turns off a newer one's structs behind the bridge
+The 32-bit bridge client kept one client version, the one from the last `remixapi_InitializeLibrary` call. When a game loaded a plugin built against an old Remix API header after a newer one (seen with New Vegas RTX: third-party plugins built for New Vegas RTX 1.3 next to the 1.4 wrapper), the bridge dropped the newer plugin's material extensions and answered 0 to its `QueryStructSupport` questions, so every API surface lost its normal maps. The client now forwards structs and answers for the newest version any caller passed, reads the one struct whose layout changed (0.1000.0 `remixapi_MaterialInfoOpaqueEXT`) as the oldest caller's, and logs every init with the calling module and its version.
+- Options: none.
+- Commits: this change.
+- Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading
