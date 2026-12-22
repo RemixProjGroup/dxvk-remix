@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `14` |
+| `REMIXAPI_VERSION_MINOR` | `19` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -94,6 +94,9 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_INSTANCE_STREAM_LAYOUT_POS_ROT_SCALE` | `1u` |
 | `REMIXAPI_INSTANCE_STREAM_NO_FIELD` | `0xFFFFFFFFu` |
 | `REMIXAPI_INSTANCE_STREAM_MAX_COUNT` | `65536u` |
+| `REMIXAPI_WIND_MODEL_FO4_TREE` | `1u` |
+| `REMIXAPI_WIND_MODEL_FO4_GRASS` | `2u` |
+| `REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY` | `0x1u` |
 | `REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN` | `0x1u` |
 | `REMIXAPI_INSTANCE_UPDATE_TRANSFORM` | `0x01u` |
 | `REMIXAPI_INSTANCE_UPDATE_VISIBILITY` | `0x02u` |
@@ -130,6 +133,13 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_PALETTE_FLAG_LINEAR` | `0x2u` |
 | `REMIXAPI_MAX_PALETTE_BANDS` | `64u` |
 | `REMIXAPI_MAX_DISTORTION_VOLUMES` | `64u` |
+| `REMIXAPI_PARTICLE_BLEND_ALPHA` | `0u` |
+| `REMIXAPI_PARTICLE_BLEND_ADDITIVE` | `1u` |
+| `REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER` | `0x1u` |
+| `REMIXAPI_PARTICLE_BATCH_FLAG_UNLIT` | `0x2u` |
+| `REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_U` | `0x4u` |
+| `REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_V` | `0x8u` |
+| `REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR` | `0x10u` |
 | `REMIXAPI_RETAINED_UPDATE_TRANSFORM` | `0x1u` |
 | `REMIXAPI_RETAINED_UPDATE_VISIBILITY` | `0x2u` |
 | `REMIXAPI_SCREEN_OVERLAY_LAYER_PREMULTIPLIED` | `0x1u  // RGB already multiplied by alpha` |
@@ -234,7 +244,10 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_DIELECTRIC_SPECULAR_EXT` | `0x4E561008` | Added in 1.10. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT` | `0x4E561009` | Added in 1.11. |
 | `REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT` | `0x4E56100A` | Added in 1.12. |
-| `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT` | `0x4E56100B` | Added in 1.14. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT` | `0x4E56100B` | Added in 1.15. |
+| `REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO` | `0x4E560020` | 0x4E56100C (translucent animated normals, 1.16) is taken on the Fallout 4 alpha line, which shares this numbering; never give it to another struct here. See docs/RemixApi.md, "Version numbers shared with the Fallout 4 line". Added in 1.17. It holds a pointer and does not cross the bridge. |
+| `REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT` | `0x4E56100D` | Added in 1.17. A flat struct. |
+| `REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT` | `0x4E56100F` | 1.18 and 0x4E56100E are reserved for mesh levels of detail; never give them to another struct. Added in 1.19. A flat struct. |
 
 ### `remixapi_ErrorCode`
 
@@ -1122,12 +1135,12 @@ bridge does not carry it yet.
 
 Chain on the remixapi_LightInfo of any analytical light (sphere, rect, disk, cylinder, distant or USD) to scale the
 light that it adds at the secondary vertices of a path, the light that has bounced off at least one surface.
-The surfaces the camera sees directly, and those seen through mirrors and glass, keep the light's full direct
-light. 0 gives a light that lights only what the camera sees and adds no bounce light, 1 is the light's normal
-bounce light. A light without the struct uses 1. Dome lights ignore it.
+The surfaces the camera sees directly, and those it sees in mirror-like reflections and through clear glass (primary
+surface replacement), keep the light's full direct light. Surfaces seen in other reflections, such as a rough floor's,
+get the scaled light. 0 gives a light that adds no bounce light, 1 is the light's normal bounce light. A light without the struct uses 1. Dome lights ignore it.
 Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_LIGHT, ...) reports revision 1 or later;
 other runtimes ignore it. CreateLight, CreateLightBatched and UpdateLightDefinition read it; the 32-bit bridge does
-not carry it yet. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.14.
+not carry it yet. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.19.
 
 | Type | Field | Notes |
 | :-- | :-- | :-- |
@@ -1656,6 +1669,81 @@ Added in 1.6. Through the bridge on DrawInstance for callers of 1.6 or later.
 | `uint32_t` | `revision` | 1 |
 | `float` | `tint[4]` |  |
 
+### `remixapi_InstanceInfoWindEXT`
+
+Chained on remixapi_InstanceInfo (DrawInstance): the runtime moves the mesh's vertices with a wind model on the
+GPU in each frame the instance is drawn, and refits the instance's own BLAS. The positions the mesh was made with
+are the rest pose; normals are not changed. The caller computes the frame's phases, so the struct holds the whole
+state of one frame. While amplitude is above 0 the instance has geometry of its own, as the instances of a
+REMIXAPI_MESH_FLAG_DEFORMING mesh have. Read while rtx.windDeform.enable is on, by a runtime whose
+QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1 or later; other runtimes ignore it.
+Only DrawInstance reads it: retained instances and DescribeInstances keep no per-frame state and skip it. A flat
+struct (docs/api-vnext-design.md, section 3.5). Added in 1.15. Through the bridge on DrawInstance for callers of
+1.6 or later.
+
+REMIXAPI_WIND_MODEL_FO4_TREE, per vertex (p the rest position, n its normal, w = saturate(color.a), a = amplitude,
+M the linear part of the instance's object-to-world transform):
+L  = (sin(leafPhase + dot(normalize(n), 1) * 3) * ampHalf + ampMin) * leafScale * w * a
+d  = M * (p + normalize(n) * L)
+h  = (d.x + d.y + d.z) * invHeight
+s  = sin(bendPhase - 1.5 * h)
+B  = h * ((sin(pi s) * 0.3 + sin(2 pi s) + 2) * ampHalf + ampMin) / 3 * w * a
+p' = M^-1 * (normalize(d + direction * B) * length(d))
+
+REMIXAPI_WIND_MODEL_FO4_GRASS (revision 2, body 104 bytes), per placement of the draw's GPU instancing, with F the
+placement's object-to-world transform (instance transform times the draw's), t its translation (the placement's
+render position), o the render origin (__mcrtx.world_origin while rtx.worldOrigin.enable is on, else the origin
+of the last DrawRetainedInstances, else 0; t + o is the absolute position), and (c, g) = weight:
+ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
+f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
+amp = f * ampHalf + ampMin
+F'  = F + direction * amp * (g, c)^T   (a vertex at p moves by direction * amp * (c + g.p))
+The previous transform uses timePrev. amplitude, leafPhase, bendPhase, invHeight and leafScale are not read.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 64 for revision 1, 104 for revision 2 |
+| `uint32_t` | `revision` | 1 or 2 |
+| `uint32_t` | `model` | REMIXAPI_WIND_MODEL_* |
+| `uint32_t` | `flags` | reserved, 0 |
+| `float` | `amplitude` | [0, 1], a fade; 0 = the rest pose, and the instance shares its mesh's geometry |
+| `float` | `leafPhase` | radians |
+| `float` | `bendPhase` | radians |
+| `float` | `ampMin` | the game's amplitude minimum |
+| `float` | `ampHalf` | half the game's amplitude range |
+| `float` | `invHeight` | 1 / the model's height scale |
+| `float` | `leafScale` | the leaf flutter's length scale |
+| `float` | `direction[3]` | unit wind direction in world space |
+| `float` | `reserved[2]` | 0 |
+| `float` | `time` | Revision 2 (REMIXAPI_WIND_MODEL_FO4_GRASS). ampMin and ampHalf above are in world units for this model. |
+| `float` | `timePrev` | the timer of the previous frame; the same as time while the game is paused |
+| `float` | `speed` | the game's wind speed (WindParams.z) |
+| `float` | `weight[4]` | c, gx, gy, gz: the weight c + g.p of a vertex at p (mesh positions as sent); all 0 = none |
+| `float` | `phaseOffset` | subtracted from the placements' absolute game-space (x + y) / 128 |
+| `float` | `gameScale` | game units per render unit, for the phase |
+| `float` | `reserved2` | 0 |
+
+### `remixapi_InstanceInfoRayVisibilityEXT`
+
+Chained on remixapi_InstanceInfo (DrawInstance): which rays see the instance. All zero, or no struct, = every ray
+(no change). Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1
+or later; other runtimes ignore it, so a host that relies on it checks first. With
+REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY a particle mesh made of quads (triangles (0, 1, 2) and
+(0, 2, 3) of each four vertices, at most 65536 vertices, no zero-area quads) whose quads face the camera becomes
+intersection billboards and builds no triangle BLAS (documentation/RasterParticles.md, "Particles in
+reflections"). A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.17.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT |
+| `void*` | `pNext` |  |
+| `uint32_t` | `bodySize` | 16 for revision 1 |
+| `uint32_t` | `revision` | 1 |
+| `uint32_t` | `flags` | REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_* |
+| `uint32_t` | `reserved` | 0 |
+
 ### `remixapi_InstanceDescInfo`
 
 A retained instance keyed by an id the caller chooses.
@@ -1781,6 +1869,42 @@ Added in 1.9.
 | `remixapi_Float3D` | `position` |  |
 | `float` | `radius` |  |
 | `float` | `strength` |  |
+
+### `remixapi_ParticleVertex`
+
+One corner of a particle quad. 24 bytes.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `float` | `position[3]` | in the batch's space (remixapi_ParticleBatchInfo::transform), in world units |
+| `float` | `texcoord[2]` |  |
+| `uint32_t` | `color` | 0xAARRGGBB, as remixapi_HardcodedVertex::color; multiplies the texture |
+
+### `remixapi_ParticleBatchInfo`
+
+Particles a host has already simulated, drawn as textured quads over the rendered frame by the raster particle
+pass (documentation/RasterParticles.md, "Host particle batches"). They are lit like Remix's traced particles (the
+volumetric radiance cache, and the sky provider's light for skyLight), fogged by the sky provider, depth-tested
+against the scene with a soft fade, and drawn after the upscaler and before tone mapping. They are not part of the
+ray-traced scene: they cast no light or shadow and are not seen in reflections, refractions or indirect light.
+A batch is drawn in the frame of the next Present, like a DrawInstance, and must be submitted again every frame.
+Batches are drawn back to front by their mean depth, before the raster pass's own rain and snow.
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `remixapi_StructType` | `sType` | REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO |
+| `void*` | `pNext` |  |
+| `const remixapi_ParticleVertex*` | `vertices` | 4 per quad, around it in order: triangles (0, 1, 2) and (0, 2, 3) |
+| `uint32_t` | `quadCount` |  |
+| `uint32_t` | `blendMode` | REMIXAPI_PARTICLE_BLEND_* |
+| `uint32_t` | `flags` | REMIXAPI_PARTICLE_BATCH_FLAG_* |
+| `uint32_t` | `reserved0` | 0 |
+| `uint64_t` | `texture` | a texture's hash (as the material texture slots take it); 0 = white |
+| `float` | `transform[3][4]` | batch space to world, rows; all zero = identity |
+| `float` | `emission[3]` | radiance added to the scene's light, in the scene's units; |
+| `float` | `softDistance` | it is multiplied by the texture and the vertex color |
+| `float` | `skyLight` | scene; 0 = a hard depth test |
+| `uint32_t` | `reserved1` | as remixapi_MaterialInfoOpaqueSkyLitParticleEXT gives it, scaled by rtx.particles.skyAmbientScale |
 
 ### `remixapi_RetainedInstanceUpdate`
 
@@ -2642,6 +2766,14 @@ Parameters:
 - `const remixapi_DistortionVolume* volumes`
 - `uint32_t count`
 
+### `PFN_remixapi_DrawParticleBatch`
+
+Returns: `remixapi_ErrorCode`
+
+Parameters:
+
+- `const remixapi_ParticleBatchInfo* info`
+
 ---
 
 ## `remixapi_Interface` table
@@ -2712,3 +2844,4 @@ that existed at its own version, and the runtime writes only that prefix.
 | `PFN_remixapi_ImportD3D9Buffer` | `ImportD3D9Buffer` | Added in 1.5. The runtime writes them only for callers that pass 1.5 or later. |
 | `PFN_remixapi_ImportD3D9TextureVNext` | `ImportD3D9TextureVNext` |  |
 | `PFN_remixapi_SetDistortionVolumes` | `SetDistortionVolumes` | Added in 1.9. The runtime writes it only for callers that pass 1.9 or later. |
+| `PFN_remixapi_DrawParticleBatch` | `DrawParticleBatch` | Added in 1.17. The runtime writes it only for callers that pass 1.17 or later. |

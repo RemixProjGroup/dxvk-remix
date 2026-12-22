@@ -34,16 +34,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
-- 2026-12-20: version 1.14.0, a light's bounce light. New flat struct
+- 2026-12-21: version 1.19.0, a light's bounce light. New flat struct
   `remixapi_LightInfoIndirectEXT` (`REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT`
-  = 0x4E56100B, revision 1, 16-byte body). Chained on the `remixapi_LightInfo`
+  = 0x4E56100F, revision 1, 16-byte body). Chained on the `remixapi_LightInfo`
   of any analytical light (`CreateLight`, `CreateLightBatched`,
   `UpdateLightDefinition`), `indirectRadianceScale` scales the light at the
   secondary vertices of a path, so 0 keeps the light's direct light and drops its
   bounce light. A light without the struct uses 1. `QueryStructSupport` reports
   it on both light functions. The bridge does not forward it. The C++ wrapper
   has `remix::LightInfoIndirectEXT`. See `docs/RemixApi.md`, "Bounce light of a
-  light (1.14)".
+  light (1.19)". 1.18 and `0x4E56100E` are reserved for mesh levels of detail.
+- 2026-12-19: instance wind, version 1.15 (the runtime reports 1.17.0). New flat struct
+  `remixapi_InstanceInfoWindEXT` (`REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT`
+  = 0x4E56100B) chained on `remixapi_InstanceInfo` (`DrawInstance` only).
+  Revision 1 (body 64 bytes) with `REMIXAPI_WIND_MODEL_FO4_TREE`: the runtime
+  moves the mesh's vertices with Fallout 4's tree wind on the GPU each frame and
+  refits the instance's own BLAS. Read while `rtx.windDeform.enable` is on.
+  Revision 2 (body 104 bytes) appends `time`, `timePrev`, `speed`, `weight[4]`,
+  `phaseOffset`, `gameScale` and `reserved2`, with
+  `REMIXAPI_WIND_MODEL_FO4_GRASS`: chained on a GPU-instanced `DrawInstance`,
+  each placement's transform leans toward the wind. Read while
+  `rtx.windDeform.instanceShear` is on. `QueryStructSupport` reports revision 2
+  on `DrawInstance` and 0 on retained instances and `DescribeInstances`. The
+  same struct, values and revisions as the Fallout 4 alpha line. No interface
+  slot added. See `docs/RemixApi.md`, "Instance wind (1.15)".
+- 2026-12-19: version 1.17.0, instance ray visibility.
+  `remixapi_InstanceInfoRayVisibilityEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT` = 0x4E56100D, a
+  flat struct, body 16 bytes, revision 1) chained on `DrawInstance`, with
+  `REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY`: camera rays skip the
+  instance, PSR and indirect rays see it, for particles a host also draws with
+  `remixapi_DrawParticleBatch`. `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  ...)` reports revision 1. All zero is no change. Not tested through the
+  bridge. See `docs/RemixApi.md`, "Instance ray visibility (1.17)".
+- 2026-12-19: version 1.17.0, host particle batches. New function
+  `remixapi_DrawParticleBatch`, appended to `remixapi_Interface` as
+  `DrawParticleBatch` after `SetDistortionVolumes` (written only for callers
+  that pass 1.17 or later) and also exported by name, with
+  `remixapi_ParticleBatchInfo` (`REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO` =
+  0x4E560020), `remixapi_ParticleVertex`, `REMIXAPI_PARTICLE_BLEND_ALPHA` /
+  `_ADDITIVE` and `REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER`, `_UNLIT`,
+  `_CLAMP_U`, `_CLAMP_V` and `_HIDE_BEHIND_PSR`: a host's already simulated
+  particles, as textured quads, drawn by the raster particle pass over the
+  frame instead of being traced. Per frame, like `DrawInstance`. Not through
+  the bridge (the bridge client leaves the slot null). Not recorded by the API
+  recorder. See `docs/RemixApi.md`, "Host particle batches".
+- 2026-12-19: version numbers 1.14 and 1.16 have no struct on dev. They are
+  the Fallout 4 alpha line's versions (OpenPBR revision 5, which dev's OpenPBR
+  struct already holds; translucent animated normals `0x4E56100C`). 1.15,
+  instance wind (`0x4E56100B`), is the same on both lines. None of the three
+  appends a slot: dev goes from 1.13 to 1.17 so that 1.17 and its slot mean
+  the same on both lines and one plugin binary runs on both. A 1.14 to 1.16
+  caller gets the 1.9 interface. `0x4E56100C` is reserved. See
+  `docs/RemixApi.md`, "Version numbers shared with the Fallout 4 line".
+- 2026-12-19: precipitation game values and weather preset keys, no struct or
+  slot changes. `SetGameValue` keys `__precip.scale`, `__precip.wind` (metres
+  per second), `__precip.timeScale` and `__precip.amount` drive the raster
+  particles' rain and snow while `rtx.rasterParticles.enable` is on. Weather
+  preset files take `weather.rain` and `weather.snow` (0..1). See
+  `documentation/RemixPrecipAPI.md`.
 - 2026-12-13: version 1.13.0, hex tiling. New category bit
   `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
   repetition of the instance's tiled textures, like the texture list

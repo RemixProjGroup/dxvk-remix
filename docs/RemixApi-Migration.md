@@ -43,7 +43,7 @@ made) with the version the runtime was built with:
 
 The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.
 
-Remix Plus reports API version **1.14.0**. `rebased-9-19` and the first Remix Plus release candidate report
+Remix Plus reports API version **1.19.0**. `rebased-9-19` and the first Remix Plus release candidate report
 `0.1000.1`. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.
 
@@ -79,7 +79,12 @@ What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/
 | 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` |
 | 1.12 | none | `remixapi_MaterialInfoOpenPbrEXT` |
 | 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`; flags of `ImportD3D9TextureVNext` (in place, sRGB, opaque alpha) |
-| 1.14 | none | `remixapi_LightInfoIndirectEXT` (a light's bounce light factor) |
+| 1.14 | none | no struct here (the Fallout 4 line's OpenPBR revision 5, which `remixapi_MaterialInfoOpenPbrEXT` already holds; see [RemixApi.md](RemixApi.md), "Version numbers shared with the Fallout 4 line") |
+| 1.15 | none | `remixapi_InstanceInfoWindEXT` (revision 2: `REMIXAPI_WIND_MODEL_FO4_GRASS`) |
+| 1.16 | none | no struct here yet (the Fallout 4 line's translucent animated normals; sType `0x4E56100C` is reserved) |
+| 1.17 | `DrawParticleBatch` | `remixapi_ParticleBatchInfo`, `remixapi_InstanceInfoRayVisibilityEXT` |
+| 1.18 | none | no struct here yet (mesh levels of detail; sType `0x4E56100E` is reserved) |
+| 1.19 | none | `remixapi_LightInfoIndirectEXT` (a light's bounce light factor) |
 
 **Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
 albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is

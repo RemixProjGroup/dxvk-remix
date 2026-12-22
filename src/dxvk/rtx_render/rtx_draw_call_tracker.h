@@ -85,6 +85,11 @@ public:
   // The same once its inputs are read (lifetime.currentFrame and forceCollect are filled in here).
   void collectReplacementInstances(const translator::LifetimeFrame& lifetimeIn, bool parallelScan = false);
 
+  // The collection's verdict on one instance at lifetime.currentFrame.
+  // Returns true when the instance stays: it was drawn recently enough, or anti-culling keeps it.
+  // Returns false when the collection destroys it.
+  static bool keepReplacementInstance(const ReplacementInstance& replacementInstance, const translator::LifetimeFrame& lifetime);
+
   size_t getReplacementInstanceCount() const { return m_replacementInstances.size(); }
 
   void clear();

@@ -37,6 +37,7 @@
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/instance_definitions.h"
+#include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
 #include "rtx/concept/surface_material/core_surface_material_shared.h"
 #include "rtx_material_data.h"
 #include "../../lssusd/mdl_helpers.h"
@@ -637,6 +638,9 @@ struct RtSurface {
   std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
   // instancesToObject came from the host (Remix API instancing), not a USD PointInstancer.
   bool instancesFromHost = false;
+  // rtx.windDeform.instanceShear: the wind that leans each host placement. Null: none. A pointer, since most
+  // instances have none.
+  std::shared_ptr<const PointInstancerWind> instanceWind;
   // on the GPU, multiple copies of this surface with different transforms will exist.  They will be in a continuous block, starting at surfaceIndexOfFirstInstance.
   size_t surfaceIndexOfFirstInstance = SIZE_MAX;
 };

@@ -43,6 +43,8 @@
 #include "rtx_texture_manager.h"
 #include "rtx_vram_budget.h"
 #include "rtx_geometry_utils.h"
+#include "rtx_mesh_refresh.h"
+#include "rtx_raster_particles.h"
 
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
@@ -217,6 +219,23 @@ namespace {
   // queued), so a repeated create of a live handle, which the CS would drop, can be dropped
   // before the host thread pays for buffers and copies.
   std::unordered_set<remixapi_MeshHandle> s_liveMeshHandles;
+  // rtx.hostImport.refreshGeometryInPlace: the host-visible vertex and index buffers of the last refresh of each
+  // surface of a mesh (by source surface index), guarded by s_mutex. A refresh with the same sizes writes into a fresh
+  // physical slice of these buffers (DxvkBuffer::allocSlice, which hands out only slices no GPU work still reads) and
+  // the command stream makes that slice current (DxvkContext::invalidateBuffer) in order with the frame's other work,
+  // the way D3D9 discards a dynamic buffer. Freed by DestroyMesh and on device registration.
+  struct RefreshSlot {
+    dxvk::Rc<dxvk::DxvkBuffer> vertexBuffer;
+    dxvk::Rc<dxvk::DxvkBuffer> indexBuffer;
+    size_t vertexBytes = 0;
+    size_t indexBytes = 0;
+  };
+  std::unordered_map<remixapi_MeshHandle, std::vector<RefreshSlot>> s_refreshSlots;
+  // [MeshRefresh] counters for the periodic log line: refreshes written in place, refreshes that allocated (first one
+  // of a surface or a size change), and the bytes copied by both.
+  std::atomic<uint64_t> s_refreshInPlace { 0 };
+  std::atomic<uint64_t> s_refreshAllocated { 0 };
+  std::atomic<uint64_t> s_refreshBytes { 0 };
   // A buffer named by remixapi_CreateBufferFromData, remixapi_ImportD3D11Buffer, remixapi_ImportD3D9Buffer or
   // remixapi_CreateHostBuffer.
   struct ApiBuffer {
@@ -479,6 +498,114 @@ namespace {
   static_assert(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize) == 24,
                 "The body of a flat struct is the same on x86 and x64");
 
+  // Returns the remixapi_InstanceInfoRayVisibilityEXT chained from pNext, or null.
+  const remixapi_InstanceInfoRayVisibilityEXT* findInstanceRayVisibility(const void* pNext) {
+    struct Header { remixapi_StructType sType; void* pNext; };
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+         h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (h->sType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT) {
+        return reinterpret_cast<const remixapi_InstanceInfoRayVisibilityEXT*>(h);
+      }
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+    }
+    return nullptr;
+  }
+
+  // Returns the remixapi_InstanceInfoWindEXT chained from pNext, or null.
+  const remixapi_InstanceInfoWindEXT* findInstanceWind(const void* pNext) {
+    struct Header { remixapi_StructType sType; void* pNext; };
+    uint32_t walked = 0;
+    for (const Header* h = static_cast<const Header*>(pNext); h != nullptr && walked < remixapi_discovery::kMaxChainLength;
+         h = static_cast<const Header*>(h->pNext), ++walked) {
+      if (h->sType == REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) {
+        return reinterpret_cast<const remixapi_InstanceInfoWindEXT*>(h);
+      }
+      if (h->sType == REMIXAPI_STRUCT_TYPE_NONE) {
+        break;
+      }
+    }
+    return nullptr;
+  }
+
+  constexpr uint32_t kRayVisibilityBodyRev1 =
+    uint32_t(sizeof(remixapi_InstanceInfoRayVisibilityEXT) - offsetof(remixapi_InstanceInfoRayVisibilityEXT, bodySize));
+  static_assert(kRayVisibilityBodyRev1 == 16, "The body of a flat struct is the same on x86 and x64");
+  constexpr uint32_t kRayVisibilityKnownFlags = REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY;
+
+  // The body sizes of remixapi_InstanceInfoWindEXT revisions 1 and 2.
+  constexpr uint32_t kWindBodyRev1 = uint32_t(offsetof(remixapi_InstanceInfoWindEXT, time) - offsetof(remixapi_InstanceInfoWindEXT, bodySize));
+  constexpr uint32_t kWindBodyRev2 = uint32_t(sizeof(remixapi_InstanceInfoWindEXT) - offsetof(remixapi_InstanceInfoWindEXT, bodySize));
+  static_assert(kWindBodyRev1 == 64 && kWindBodyRev2 == 104, "The body of a flat struct is the same on x86 and x64");
+
+  // Returns true when the struct carries the revision 2 fields.
+  bool windHasRevision2(const remixapi_InstanceInfoWindEXT& w) {
+    return w.revision >= 2 && w.bodySize >= kWindBodyRev2;
+  }
+
+  bool windFinite(const remixapi_InstanceInfoWindEXT& w) {
+    const float* f = &w.amplitude;
+    for (int i = 0; i < 10; ++i) {
+      if (!std::isfinite(f[i])) {
+        return false;
+      }
+    }
+    if (windHasRevision2(w)) {
+      const float* f2 = &w.time;
+      for (int i = 0; i < 9; ++i) {
+        if (!std::isfinite(f2[i])) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // The wind of an instance as the scene keeps it, or none: the option is off, the model is unknown, or the amplitude
+  // is 0 (the rest pose, which shares the mesh's geometry).
+  std::optional<dxvk::WindDeformState> instanceWind(const remixapi_InstanceInfoWindEXT* ext) {
+    if (ext == nullptr || !dxvk::RtxOptions::WindDeform::enable() || ext->model != REMIXAPI_WIND_MODEL_FO4_TREE ||
+        !(ext->amplitude > 0.f)) {
+      return std::nullopt;
+    }
+    dxvk::WindDeformState w;
+    w.amplitude = std::min(ext->amplitude, 1.f);
+    w.leafPhase = ext->leafPhase;
+    w.bendPhase = ext->bendPhase;
+    w.ampMin = ext->ampMin;
+    w.ampHalf = ext->ampHalf;
+    w.invHeight = ext->invHeight;
+    w.leafScale = ext->leafScale;
+    w.direction = dxvk::Vector3(ext->direction[0], ext->direction[1], ext->direction[2]);
+    return w;
+  }
+
+  // The grass wind of a GPU-instanced draw as the scene keeps it, or none: the option is off, the model is not grass,
+  // the struct is older than revision 2, or the weights are all 0.
+  std::optional<PointInstancerWind> instanceShearWind(const remixapi_InstanceInfoWindEXT* ext) {
+    if (ext == nullptr || !dxvk::RtxOptions::WindDeform::instanceShear() || ext->model != REMIXAPI_WIND_MODEL_FO4_GRASS ||
+        !windHasRevision2(*ext)) {
+      return std::nullopt;
+    }
+    if (ext->weight[0] == 0.f && ext->weight[1] == 0.f && ext->weight[2] == 0.f && ext->weight[3] == 0.f) {
+      return std::nullopt;
+    }
+    PointInstancerWind w {};
+    w.weight = vec4(ext->weight[0], ext->weight[1], ext->weight[2], ext->weight[3]);
+    w.direction = vec3(ext->direction[0], ext->direction[1], ext->direction[2]);
+    w.time = ext->time;
+    w.timePrev = ext->timePrev;
+    w.speed = ext->speed;
+    w.ampMin = ext->ampMin;
+    w.ampHalf = ext->ampHalf;
+    // The render origin's part of the bias is added at the dispatch (RtxPointInstancerSystem::dispatchCulling).
+    w.phaseBias = -ext->phaseOffset;
+    w.phaseScale = ext->gameScale / 128.f;
+    return w;
+  }
+
   // An instance tint as the scene keeps it: clamped to [0, 1], and none for (1, 1, 1, 1).
   std::optional<dxvk::Vector4> instanceTint(const float (&tint)[4]) {
     const dxvk::Vector4 clamped {
@@ -498,6 +625,17 @@ namespace {
     if (const remixapi_InstanceTintEXT* tint = findInstanceTint(info.pNext)) {
       constexpr uint32_t kBody = uint32_t(sizeof(remixapi_InstanceTintEXT) - offsetof(remixapi_InstanceTintEXT, bodySize));
       if (tint->revision < 1 || tint->bodySize < kBody || !tintFinite(tint->tint)) {
+        return dxvk::SceneInput::Data;
+      }
+    }
+    if (const remixapi_InstanceInfoRayVisibilityEXT* rays = findInstanceRayVisibility(info.pNext)) {
+      if (rays->revision < 1 || rays->bodySize < kRayVisibilityBodyRev1 || (rays->flags & ~kRayVisibilityKnownFlags) != 0 ||
+          rays->reserved != 0) {
+        return dxvk::SceneInput::Data;
+      }
+    }
+    if (const remixapi_InstanceInfoWindEXT* wind = findInstanceWind(info.pNext)) {
+      if (wind->revision < 1 || wind->bodySize < kWindBodyRev1 || !windFinite(*wind)) {
         return dxvk::SceneInput::Data;
       }
     }
@@ -1568,8 +1706,9 @@ namespace {
     }
 
     // What the host stated about an instance, in the scene interface's terms. The extension structs are copied, so the
-    // description outlives the host's pointers.
-    frontend::SceneInstanceDesc toSceneInstanceDesc(const remixapi_InstanceInfo& info) {
+    // description outlives the host's pointers. drawInstance: the description is DrawInstance's, which alone reads the
+    // per-frame remixapi_InstanceInfoWindEXT (a retained instance or a description would keep one frame's wind).
+    frontend::SceneInstanceDesc toSceneInstanceDesc(const remixapi_InstanceInfo& info, bool drawInstance = false) {
       frontend::SceneInstanceDesc desc;
       desc.mesh = reinterpret_cast<frontend::MeshHandle>(info.mesh);
       desc.objectToWorld = tomat4(info.transform);
@@ -1633,11 +1772,25 @@ namespace {
       }
       // A deforming mesh is refit every frame, so each instance keeps geometry of its own.
       desc.deforming = isDeformingMesh(info.mesh);
+      if (const remixapi_InstanceInfoRayVisibilityEXT* rays = findInstanceRayVisibility(info.pNext)) {
+        desc.secondaryRaysOnly = (rays->flags & REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY) != 0;
+      }
+      // rtx.windDeform: the runtime moves the vertices each frame, so the instance also has geometry of its own.
+      const bool readWind = drawInstance &&
+        (dxvk::RtxOptions::WindDeform::enable() || dxvk::RtxOptions::WindDeform::instanceShear());
+      const remixapi_InstanceInfoWindEXT* wind = readWind ? findInstanceWind(info.pNext) : nullptr;
+      desc.wind = instanceWind(wind);
+      if (desc.wind.has_value()) {
+        desc.deforming = true;
+      }
+      if (!desc.gpuInstancing.empty()) {
+        desc.instanceWind = instanceShearWind(wind);
+      }
       return desc;
     }
 
-    frontend::PreparedInstance toPreparedInstance(const remixapi_InstanceInfo& info) {
-      return frontend::prepareInstance(toSceneInstanceDesc(info));
+    frontend::PreparedInstance toPreparedInstance(const remixapi_InstanceInfo& info, bool drawInstance = false) {
+      return frontend::prepareInstance(toSceneInstanceDesc(info, drawInstance));
     }
   }
 }
@@ -2029,6 +2182,29 @@ namespace {
     return local;
   }
 
+  // rtx.hostImport.refreshGeometryInPlace: a physical slice written on the calling thread, made current on the command
+  // stream.
+  struct SlotRename {
+    dxvk::Rc<dxvk::DxvkBuffer> buffer;
+    dxvk::DxvkBufferSliceHandle slice;
+  };
+
+  // Logs the [MeshRefresh] counters once per kRefreshLogInterval refreshes that went through the option.
+  void noteRefreshCounters() {
+    constexpr uint64_t kRefreshLogInterval = 4096;
+    const uint64_t inPlace = s_refreshInPlace.load(std::memory_order_relaxed);
+    const uint64_t allocated = s_refreshAllocated.load(std::memory_order_relaxed);
+    if (inPlace + allocated < kRefreshLogInterval) {
+      return;
+    }
+    const uint64_t bytes = s_refreshBytes.exchange(0, std::memory_order_relaxed);
+    s_refreshInPlace.fetch_sub(inPlace, std::memory_order_relaxed);
+    s_refreshAllocated.fetch_sub(allocated, std::memory_order_relaxed);
+    dxvk::Logger::info(dxvk::str::format("[MeshRefresh] last ", inPlace + allocated, " refreshed surfaces: ", inPlace,
+                                         " written in place, ", allocated, " allocated new buffers, ",
+                                         (bytes + 512 * 1024) / (1024 * 1024), " MiB copied"));
+  }
+
   void copyStagedMeshBuffers(dxvk::DxvkContext* ctx, const std::vector<StagedMeshBuffer>& staged) {
     for (const auto& s : staged) {
       ctx->copyBuffer(s.dst, 0, s.src, 0, s.src->info().size);
@@ -2075,8 +2251,11 @@ namespace {
 
     auto allocatedSurfaces = std::vector<dxvk::RasterGeometry> {};
     auto stagedBuffers = std::vector<StagedMeshBuffer> {};
+    auto slotRenames = std::vector<SlotRename> {};
     uint32_t usedBones = 0;
     bool blendIndexFixed = false;
+    const bool refreshInPlace = refreshGeometry && dxvk::RtxOptions::HostImport::refreshGeometryInPlace();
+    const bool deviceLocalStatic = dxvk::RtxOptions::HostImport::deviceLocalStaticMeshes();
 
     for (size_t i = 0; i < info->surfaces_count && info->surfaces_values != nullptr; i++) {
       const remixapi_MeshInfoSurfaceTriangles& src = info->surfaces_values[i];
@@ -2108,23 +2287,92 @@ namespace {
            "Remix API mesh buffer");
       };
 
-      dxvk::Rc<dxvk::DxvkBuffer> vertexBuffer = allocBuffer(remixDevice, vertexDataSize);
-      dxvk::Rc<dxvk::DxvkBuffer> indexBuffer = allocBuffer(remixDevice, indexDataSize);
-      dxvk::Rc<dxvk::DxvkBuffer> skinningBuffer = nullptr;
-
-      auto vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
-      memcpy(vertexSlice.mapPtr(0), src.vertices_values, vertexDataSize);
-
-      auto indexSlice = dxvk::DxvkBufferSlice {};
-      if (indexDataSize > 0) {
-        indexSlice = dxvk::DxvkBufferSlice { indexBuffer };
-        memcpy(indexSlice.mapPtr(0), src.indices_values, indexDataSize);
+      // rtx.hostImport.refreshGeometryInPlace: pick the surface's path (rtx_mesh_refresh.h).
+      dxvk::mesh_refresh::SurfacePath path = dxvk::mesh_refresh::SurfacePath::Usual;
+      dxvk::Rc<dxvk::DxvkBuffer> vertexBuffer;
+      dxvk::Rc<dxvk::DxvkBuffer> indexBuffer;
+      if (refreshInPlace) {
+        dxvk::mesh_refresh::SurfaceInput in;
+        in.refresh = true;
+        in.optionOn = true;
+        in.skinned = src.skinning_hasvalue;
+        in.deviceLocalStatic = deviceLocalStatic;
+        in.vertexBytes = vertexDataSize;
+        in.indexBytes = indexDataSize;
+        std::lock_guard lock { s_mutex };
+        auto found = s_refreshSlots.find(handle);
+        if (found != s_refreshSlots.end() && i < found->second.size() && found->second[i].vertexBuffer != nullptr) {
+          const RefreshSlot& slot = found->second[i];
+          in.haveSlot = true;
+          in.slotVertexBytes = slot.vertexBytes;
+          in.slotIndexBytes = slot.indexBytes;
+          path = dxvk::mesh_refresh::chooseSurfacePath(in);
+          if (path == dxvk::mesh_refresh::SurfacePath::InPlace) {
+            vertexBuffer = slot.vertexBuffer;
+            indexBuffer = slot.indexBuffer;
+          }
+        } else {
+          path = dxvk::mesh_refresh::chooseSurfacePath(in);
+        }
       }
-      fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count,
-                 indexDataSize > 0 ? static_cast<uint32_t*>(indexSlice.mapPtr(0)) : nullptr, src.indices_count);
+
+      dxvk::Rc<dxvk::DxvkBuffer> skinningBuffer = nullptr;
+      auto vertexSlice = dxvk::DxvkBufferSlice {};
+      auto indexSlice = dxvk::DxvkBufferSlice {};
+      // remixapi_MeshInfoSecondaryTexcoordEXT, written into the vertices on both paths.
       const remixapi_Float2D* secondaryTexcoords = findSecondaryTexcoords(*info, i, src.vertices_count);
-      if (secondaryTexcoords != nullptr) {
-        writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count, secondaryTexcoords);
+      if (path == dxvk::mesh_refresh::SurfacePath::InPlace) {
+        // Write a fresh physical slice of the slot's buffers. The command stream makes it current before this
+        // refresh's geometry is registered (SlotRename), so earlier frames keep reading their own slices.
+        const dxvk::DxvkBufferSliceHandle vertexPhys = vertexBuffer->allocSlice();
+        memcpy(vertexPhys.mapPtr, src.vertices_values, vertexDataSize);
+        slotRenames.push_back({ vertexBuffer, vertexPhys });
+        uint32_t* indexDst = nullptr;
+        if (indexDataSize > 0) {
+          const dxvk::DxvkBufferSliceHandle indexPhys = indexBuffer->allocSlice();
+          memcpy(indexPhys.mapPtr, src.indices_values, indexDataSize);
+          slotRenames.push_back({ indexBuffer, indexPhys });
+          indexDst = static_cast<uint32_t*>(indexPhys.mapPtr);
+        }
+        fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexPhys.mapPtr), src.vertices_count, indexDst, src.indices_count);
+        if (secondaryTexcoords != nullptr) {
+          writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexPhys.mapPtr), src.vertices_count, secondaryTexcoords);
+        }
+        vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
+        if (indexDataSize > 0) {
+          indexSlice = dxvk::DxvkBufferSlice { indexBuffer };
+        }
+        s_refreshInPlace.fetch_add(1, std::memory_order_relaxed);
+        s_refreshBytes.fetch_add(vertexDataSize + indexDataSize, std::memory_order_relaxed);
+      } else {
+        vertexBuffer = allocBuffer(remixDevice, vertexDataSize);
+        indexBuffer = allocBuffer(remixDevice, indexDataSize);
+
+        vertexSlice = dxvk::DxvkBufferSlice { vertexBuffer };
+        memcpy(vertexSlice.mapPtr(0), src.vertices_values, vertexDataSize);
+
+        if (indexDataSize > 0) {
+          indexSlice = dxvk::DxvkBufferSlice { indexBuffer };
+          memcpy(indexSlice.mapPtr(0), src.indices_values, indexDataSize);
+        }
+        fixSurface(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count,
+                   indexDataSize > 0 ? static_cast<uint32_t*>(indexSlice.mapPtr(0)) : nullptr, src.indices_count);
+        if (secondaryTexcoords != nullptr) {
+          writeSecondaryTexcoords(static_cast<remixapi_HardcodedVertex*>(vertexSlice.mapPtr(0)), src.vertices_count, secondaryTexcoords);
+        }
+
+        if (path == dxvk::mesh_refresh::SurfacePath::Allocate) {
+          // These buffers stay host-visible (the usual path keeps such a surface host-visible too) and become the
+          // surface's slot for its next refresh.
+          std::lock_guard lock { s_mutex };
+          std::vector<RefreshSlot>& slots = s_refreshSlots[handle];
+          if (slots.size() < info->surfaces_count) {
+            slots.resize(info->surfaces_count);
+          }
+          slots[i] = RefreshSlot { vertexBuffer, indexBuffer, vertexDataSize, indexDataSize };
+          s_refreshAllocated.fetch_add(1, std::memory_order_relaxed);
+          s_refreshBytes.fetch_add(vertexDataSize + indexDataSize, std::memory_order_relaxed);
+        }
       }
 
       auto blendWeightsSlice = dxvk::DxvkBufferSlice {};
@@ -2232,9 +2480,16 @@ namespace {
       s_meshBones[handle] = usedBones;
     }
 
+    if (refreshInPlace) {
+      noteRefreshCounters();
+    }
+
     remixDevice->EmitCs([cHandle = handle, cSurfaces = std::move(allocatedSurfaces),
-                         cStaged = std::move(stagedBuffers),
+                         cStaged = std::move(stagedBuffers), cRenames = std::move(slotRenames),
                          cRefresh = refreshGeometry](dxvk::DxvkContext* ctx) mutable {
+      for (const SlotRename& rename : cRenames) {
+        ctx->invalidateBuffer(rename.buffer, rename.slice);
+      }
       copyStagedMeshBuffers(ctx, cStaged);
       dxvk::SceneManager& sceneManager = ctx->getCommonObjects()->getSceneManager();
       if (!sceneManager.getAssetReplacer()->registerExternalMesh(cHandle, std::move(cSurfaces), cRefresh)) {
@@ -2541,6 +2796,7 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     s_meshBones.erase(handle);
+    s_refreshSlots.erase(handle);
     s_updatableMeshes.erase(handle);
     s_updatableMeshSources.erase(handle);
     if (s_deformingMeshes.erase(handle) != 0) {
@@ -2670,7 +2926,7 @@ namespace {
     }
 
     // Hoist conversion outside of mutex
-    dxvk::frontend::PreparedInstance instance = convert::toPreparedInstance(*info);
+    dxvk::frontend::PreparedInstance instance = convert::toPreparedInstance(*info, true);
     if (!instance) {
       countInput(instance.input());
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -3137,6 +3393,7 @@ namespace {
     {
       std::lock_guard lock { s_mutex };
       s_buffers.clear();
+      s_refreshSlots.clear();
       // Updatable meshes hold device buffers, which must go before the device does.
       s_updatableMeshes.clear();
       s_updatableMeshSources.clear();
@@ -5457,6 +5714,43 @@ extern "C"
     return 1;
   }
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawParticleBatch(const remixapi_ParticleBatchInfo* info) {
+    dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+    if (!remixDevice) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    if (info == nullptr || !dxvk::host_particles::checkBatch(*info)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    ScopedCpuProfileZone();
+    dxvk::fork_hooks::notifyBeginScene();
+
+    // The copy into world space runs on the caller's thread, so the render thread only sorts and uploads.
+    dxvk::RtxRasterParticles::HostBatch batch;
+    uint32_t skippedQuads = 0;
+    dxvk::host_particles::copyQuads(*info, batch.vertices, skippedQuads);
+    static std::atomic<bool> s_warnedNonFinite { false };
+    if (skippedQuads && !s_warnedNonFinite.exchange(true)) {
+      dxvk::Logger::warn("[RasterParticles] remixapi_DrawParticleBatch: quads with a position that is not finite are not drawn.");
+    }
+    if (batch.vertices.empty()) {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    batch.texture = info->texture;
+    batch.flags = info->flags;
+    batch.additive = info->blendMode == REMIXAPI_PARTICLE_BLEND_ADDITIVE;
+    batch.emission = dxvk::Vector3(info->emission[0], info->emission[1], info->emission[2]);
+    batch.softDistance = info->softDistance;
+    batch.skyLight = info->skyLight;
+
+    std::lock_guard lock { s_mutex };
+    remixDevice->EmitCs<false>([cBatch = std::move(batch)](dxvk::DxvkContext* dxvkCtx) mutable {
+      dxvk::RtxContext& ctx = *static_cast<dxvk::RtxContext*>(dxvkCtx);
+      ctx.getCommonObjects()->metaRasterParticles().queueHostBatch(ctx, std::move(cBatch));
+    });
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
   // remixapi_InstanceInfoMaterialOverrideEXT revision. The override itself is always
   // honoured; rtx.hostImport.shareGeometryAcrossMaterials only controls geometry sharing.
   REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetInstanceMaterialOverrideVersion(void) {
@@ -6213,12 +6507,13 @@ extern "C"
       interf.DestroyInstances = remixapi_DestroyInstances;
       interf.ImportD3D9Buffer = remixapi_ImportD3D9Buffer;
       interf.SetDistortionVolumes = remixapi_SetDistortionVolumes;
+      interf.DrawParticleBatch = remixapi_DrawParticleBatch;
       // The extern "C" vtable slots.
       dxvk::fork_hooks::remixApiVtableInit(interf);
       // Startup and the D3D9 device's slots.
       dxvk::remix_api::fillDeviceEntries(interf);
     }
-    static_assert(sizeof(interf) == 464, "Add/remove function registration");
+    static_assert(sizeof(interf) == 472, "Add/remove function registration");
 
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));
@@ -6241,6 +6536,7 @@ namespace dxvk {
         std::lock_guard lock { s_mutex };
         s_liveMeshHandles.clear();
         s_meshBones.clear();
+        s_refreshSlots.clear();
         s_liveMaterials.clear();
         fork_hooks::forgetApiTextures();
         s_buffers.clear();
@@ -6356,6 +6652,7 @@ namespace dxvk {
       s_liveMaterials.clear();
       dxvk::fork_hooks::forgetApiTextures();
       s_buffers.clear();
+      s_refreshSlots.clear();
       s_updatableMeshSources.clear();
       s_vnextInstances.clear();
       s_dxvkDevice = create();

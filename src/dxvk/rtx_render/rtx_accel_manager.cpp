@@ -35,6 +35,7 @@
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_scene_manager.h"
 #include "rtx_accel_manager.h"
+#include "rtx_mesh_refresh.h"
 #include "rtx_point_instancer_system.h"
 #include "rtx_scene_interface.h"
 
@@ -336,6 +337,11 @@ namespace dxvk {
     if (blasEntry.dynamicBlas != nullptr) {
       retireActiveDynamicBlas(ctx, blasEntry.dynamicBlas);
       blasEntry.dynamicBlas = nullptr;
+    }
+    // rtx.rebuildParticleBlas: the spare was the geometry's BLAS a frame ago, so the previous TLAS may still use it.
+    if (blasEntry.spareDynamicBlas != nullptr) {
+      retireActiveDynamicBlas(ctx, blasEntry.spareDynamicBlas);
+      blasEntry.spareDynamicBlas = nullptr;
     }
   }
 
@@ -1021,6 +1027,8 @@ namespace dxvk {
     const uint32_t optClusterFoldsPerFrame = std::max(RtxOptions::clusterFoldsPerFrame(), 1u);
     const bool optPreferFastTraceForStaticBlas = RtxOptions::preferFastTraceForStaticBlas();
     const uint32_t optMaxBlasRefitsBeforeRebuild = RtxOptions::maxBlasRefitsBeforeRebuild();
+    const bool optRebuildParticleBlas = RtxOptions::rebuildParticleBlas();
+    const uint32_t previousTlasFrames = RtxOptions::enablePreviousTLAS() ? 1u : 0u;
     const bool optSeparateUnordered = RtxOptions::enableSeparateUnorderedApproximations();
     const uint32_t optChronicDirtyFrames = RtxOptions::ownBlasForChronicallyDirtyFrames();
     const uint32_t optChronicHoldFrames = RtxOptions::ownBlasChronicallyDirtyHoldFrames();
@@ -1855,6 +1863,10 @@ namespace dxvk {
           m_blasPool.push_back(std::move(blasEntry->dynamicBlas));
           blasEntry->dynamicBlas = nullptr;
         }
+        if (blasEntry->spareDynamicBlas != nullptr) {
+          m_blasPool.push_back(std::move(blasEntry->spareDynamicBlas));
+          blasEntry->spareDynamicBlas = nullptr;
+        }
 
         // Calculate the device address for the current instance's transform and write the transform data
         // TODO: only do this for non-identity transforms
@@ -2062,6 +2074,14 @@ namespace dxvk {
               (shared != OpacityMicromapManager::SharedBlasOmm::Compatible || !optBindSharedBlasOmm)) {
             D3d9Alpha::noteSharedBlasOmm(sharedOmmOutcome, uint32_t(uniqueBlasEntry.instances.size()));
           }
+        }
+
+        // rtx.windDeform: a wind BLAS is refit every frame, and a BLAS with a micromap is never refit (the full-build
+        // guard below, PR #93), so with one it would be fully built every frame. It is built without a micromap
+        // instead: its cutouts are alpha tested in the any-hit shader. Only instances that chain the wind struct with
+        // the option on carry a wind state.
+        if (blasEntry->input.getSkinningState().wind.has_value()) {
+          ommsCompatible = false;
         }
 
         if (ommsCompatible) {
@@ -2305,21 +2325,63 @@ namespace dxvk {
       // rtx.maxBlasRefitsBeforeRebuild: after this many consecutive refits the BLAS is rebuilt to restore trace
       // quality. The rebuild goes into a fresh BLAS below, like every full build. The previous frame's TLAS still
       // references the current one, and ray tracing traverses that TLAS this frame, so no full build may land in it.
+      // A wind BLAS (rtx.windDeform) is exempt: it was built at the rest pose, and every pose of the sway stays close
+      // to it, while a rebuild would land on whatever pose the wind has that frame.
       const uint32_t maxRefits = optMaxBlasRefitsBeforeRebuild;
-      if (update && !build && maxRefits != 0 && selectedBlas->refitCount >= maxRefits) {
+      if (update && !build && maxRefits != 0 && selectedBlas->refitCount >= maxRefits &&
+          !blasEntry->input.getSkinningState().wind.has_value()) {
         update = false;
         build = true;
         m_buildStats.refitLimitRebuilds++;
       }
 
+      // rtx.rebuildParticleBlas: particles respawn in new places all the time, so a refit keeps boxes sized for where
+      // they were when the tree was built. Rebuild instead, into the geometry's spare BLAS when it is free.
+      // A wind BLAS (rtx.windDeform) never takes this path: its refits stay close to the rest-pose tree (see above).
+      bool particleRebuild = false;
+      if (optRebuildParticleBlas && update && !build && !blasEntry->input.getSkinningState().wind.has_value()) {
+        bool particle = false;
+        for (const RtInstance* instance : uniqueBlasEntry.instances) {
+          if (instance->testCategoryFlags(InstanceCategories::Particle)) {
+            particle = true;
+            break;
+          }
+        }
+        if (mesh_refresh::rebuildInsteadOfRefit(true, particle, update, build)) {
+          update = false;
+          build = true;
+          particleRebuild = true;
+          m_buildStats.particleRebuilds++;
+        }
+      }
+
       // There is no such BLAS - create one
       if (build) {
-        if (selectedBlas.ptr()) {
-          // Move the BLAS used by this geometry to the common pool.
-          // This also ensures the dynamic blas resource that's still being used by previous TLAS is properly tracked for the next frame
-          m_blasPool.push_back(std::move(selectedBlas));
+        Rc<PooledBlas>& spare = blasEntry->spareDynamicBlas;
+        const bool spareFree = particleRebuild && spare.ptr() != nullptr &&
+          mesh_refresh::spareCanTakeBuild(true, spare->frameLastTouched, currentFrame, previousTlasFrames,
+                                          spare->accelStructure->info().size, sizeInfo.accelerationStructureSize,
+                                          spare->isCompacted());
+        if (spareFree) {
+          // The current BLAS is still in the previous frame's TLAS: it becomes the spare.
+          std::swap(selectedBlas, spare);
+          m_buildStats.particleSpareReuses++;
+        } else {
+          if (spare.ptr() != nullptr) {
+            m_blasPool.push_back(std::move(spare));
+            spare = nullptr;
+          }
+          if (selectedBlas.ptr()) {
+            // A particle rebuild keeps the current BLAS as the spare for the next one. Otherwise it moves to the
+            // common pool, which also keeps it tracked for the previous TLAS that still uses it.
+            if (particleRebuild && !selectedBlas->isCompacted()) {
+              spare = std::move(selectedBlas);
+            } else {
+              m_blasPool.push_back(std::move(selectedBlas));
+            }
+          }
+          selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
         }
-        selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
       }
 
       assert(selectedBlas.ptr());
@@ -2972,6 +3034,7 @@ namespace dxvk {
             batch.tlasType = primaryType;
             batch.instanceBufferByteOffset = 0; // resolved before dispatch
             batch.fromHost = inst->surface.instancesFromHost;
+            batch.wind = inst->surface.instanceWind != nullptr ? std::make_optional(*inst->surface.instanceWind) : std::nullopt;
             m_pointInstancerBatches[cursor.batches++] = batch;
             if (!unordered && inst->isSubsurface()) {
               PointInstancerBatch sssBatch = batch;
@@ -3543,11 +3606,26 @@ namespace dxvk {
       batch.prevObjectToWorld = m_reorderedSurfaces[batch.baseSurfaceIndex]->surface.prevObjectToWorld;
     }
 
+    // rtx.windDeform.instanceShear: the wind changes every frame without changing the scene, so a frame that kept the
+    // last frame's batches (the unchanged-scene path) takes it from the instances here.
+    for (auto& batch : m_pointInstancerBatches) {
+      if (batch.fromHost && batch.baseSurfaceIndex < m_reorderedSurfaces.size()) {
+        const RtInstance* instance = m_reorderedSurfaces[batch.baseSurfaceIndex];
+        batch.wind = instance != nullptr && instance->surface.instanceWind != nullptr
+          ? std::make_optional(*instance->surface.instanceWind)
+          : std::nullopt;
+      }
+    }
+
     // Dispatch the GPU culling compute shader via PointInstancerSystem
     RtxPointInstancerSystem& system = m_device->getCommon()->metaPointInstancerSystem();
     const Vector3 cameraPos = cameraManager.getMainCamera().getPosition();
 
-    system.dispatchCulling(ctx, m_vkInstanceBuffer, m_surfaceBuffer, surfaceMaterialBuffer, m_pointInstancerBatches, cameraPos);
+    // rtx.windDeform.instanceShear: the grass phase reads absolute positions (render position + render origin).
+    const Vector3 origin = m_device->getCommon()->getSceneManager().hostRenderOrigin();
+    const double renderOriginSum = double(origin.x) + double(origin.y);
+    system.dispatchCulling(ctx, m_vkInstanceBuffer, m_surfaceBuffer, surfaceMaterialBuffer, m_pointInstancerBatches, cameraPos,
+                           renderOriginSum);
   }
 
   // rtx.accelIncrementalSelfCheckFrames ([PointInstancerCheck]). The GPU culling pass writes every
@@ -4919,6 +4997,7 @@ namespace dxvk {
     batch.tlasType = primaryType;
     batch.instanceBufferByteOffset = 0; // resolved before dispatch
     batch.fromHost = rtInstance->surface.instancesFromHost;
+    batch.wind = rtInstance->surface.instanceWind != nullptr ? std::make_optional(*rtInstance->surface.instanceWind) : std::nullopt;
     m_pointInstancerBatches.push_back(batch);
 
     // Also reserve SSS TLAS slots if needed

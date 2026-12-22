@@ -264,6 +264,21 @@ exe = executable('test_sccr_shell_march',  files('test_sccr_shell_march.cpp'),  
 test('test_sccr_shell_march', exe, env: test_env, timeout: 120)
 tests += exe
 
+# The decisions behind in-place mesh refreshes and particle BLAS rebuilds (self-contained, no runtime link).
+exe = executable('test_mesh_refresh',  files('test_mesh_refresh.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_mesh_refresh', exe, env: test_env)
+tests += exe
+
+# The argument checks and back-to-front order of host particle batches (self-contained, no runtime link).
+exe = executable('test_host_particles',  files('test_host_particles.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_host_particles', exe, env: test_env)
+tests += exe
+
+# The raster particles' scene test helpers: the jittered render-pixel mapping and the silhouette sharpening (self-contained).
+exe = executable('test_raster_particle_edge',  files('test_raster_particle_edge.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_raster_particle_edge', exe, env: test_env)
+tests += exe
+
 # The input checks of the scene interface boundary (self-contained, no runtime link).
 exe = executable('test_scene_input',  files('test_scene_input.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_scene_input', exe, env: test_env)
@@ -282,6 +297,11 @@ tests += exe
 exe = executable('test_specular_occlusion', files('test_specular_occlusion.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_specular_occlusion', exe, env: test_env)
+tests += exe
+
+exe = executable('test_wind_deform', files('test_wind_deform.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_wind_deform', exe, env: test_env)
 tests += exe
 
 exe = executable('test_bsdf_energy', files('test_bsdf_energy.cpp'),
@@ -359,6 +379,12 @@ tests += exe
 exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_frustum.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_anticulling_game_frustum', exe, env: test_env)
+tests += exe
+
+# A replacement instance's lifetime: marked seen in the frame of its draw, anti-culling exemptions.
+exe = executable('test_replacement_instance_lifetime', files('test_replacement_instance_lifetime.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_replacement_instance_lifetime', exe, env: test_env)
 tests += exe
 
 # The RayQuery G-buffer slim variant coverage over every feature combination (self-contained, no runtime link).

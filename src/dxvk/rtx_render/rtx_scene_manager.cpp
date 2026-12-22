@@ -628,6 +628,7 @@ namespace dxvk {
       // In-place copies must preserve BLAS position addresses and any post-processed vertex data.
       const bool canRefreshInPlace = optimizeAnimatedTexcoords() &&
         !drawCallState.usesVertexShader && drawCallState.getSkinningState().numBones == 0 &&
+        !drawCallState.getSkinningState().wind.has_value() &&
         input.numBonesPerVertex == 0 && !needsSmoothNormals &&
         (!m_opacityMicromapManager || !m_opacityMicromapManager->isActive()) &&
         input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() &&
@@ -750,9 +751,10 @@ namespace dxvk {
         }
 
         // rtx.deferVertexUploads: the write waits for flushVertexDataUploads (prepareSceneData).
-        // Smooth normals and skinning read or write the buffer right after this, and invalidateHistory copies it.
+        // Smooth normals, skinning and the wind (rtx.windDeform) read or write the buffer right after this, and
+        // invalidateHistory copies it.
         const bool deferUpload = RtxGeometryUtils::deferVertexUploads() && !invalidateHistory && !needsSmoothNormals &&
-          drawCallState.getSkinningState().numBones == 0;
+          drawCallState.getSkinningState().numBones == 0 && !drawCallState.getSkinningState().wind.has_value();
         if (deferUpload) {
           m_device->getCommon()->metaGeometryUtils().queueVertexDataUpload(input, output, forceNormals);
         } else {
@@ -773,6 +775,21 @@ namespace dxvk {
       }
       default:
         break;
+    }
+
+    // rtx.windDeform: the vertices just copied are the rest pose; the wind moves them in place. Not on a build: the
+    // BLAS is built at the rest pose (a better tree for the refits that follow), and a build may alias the mesh's own
+    // buffer (rtx.hostImport.deviceLocalStaticMeshes), which must never be written.
+    if (result == ObjectCacheState::kUpdateBVH && drawCallState.getSkinningState().wind.has_value() &&
+        output.historyBuffer[0] != nullptr && !isAliasableGeometryBuffer(*output.historyBuffer[0])) {
+      m_device->getCommon()->metaGeometryUtils().dispatchWindDeform(ctx, drawCallState, output);
+      // An instance that was not drawn last frame holds a pose from some older frame in its previous buffer: no
+      // motion is better than motion from that pose, so the previous positions become the current ones.
+      const uint32_t frame = m_device->getCurrentFrameId();
+      if (pBlas->frameLastTouched != frame && pBlas->frameLastTouched + 1 != frame && output.historyBuffer[1] != nullptr &&
+          output.historyBuffer[1]->info().size == output.historyBuffer[0]->info().size) {
+        ctx->copyBuffer(output.historyBuffer[1], 0, output.historyBuffer[0], 0, output.historyBuffer[0]->info().size);
+      }
     }
 
     // Update color buffer in BVH with SceneDraw
@@ -838,6 +855,23 @@ namespace dxvk {
         m_device->getCommon()->getTextureManager().getTextureCacheGeneration();
 
     manageTextureVram();
+
+    // rtx.windDeform: one line every 600 frames while it moves anything.
+    {
+      static uint64_t s_windFrames = 0, s_windInstances = 0, s_windVertices = 0;
+      uint64_t instances = 0, vertices = 0;
+      m_device->getCommon()->metaGeometryUtils().takeWindDeformStats(instances, vertices);
+      s_windInstances += instances;
+      s_windVertices += vertices;
+      if (++s_windFrames >= 600) {
+        if (s_windInstances > 0) {
+          Logger::info(str::format("[WindDeform] per frame over the last ", s_windFrames, " frames: ",
+                                   s_windInstances / s_windFrames, " instances, ", s_windVertices / s_windFrames,
+                                   " vertices moved and refit"));
+        }
+        s_windFrames = s_windInstances = s_windVertices = 0;
+      }
+    }
 
     m_sceneInput.log(m_device->getCurrentFrameId());
 
@@ -1408,6 +1442,17 @@ namespace dxvk {
         transforms.instancesToObject = composeHostInstancesForReplacement(
           input.getTransformData().instancesToObject, replacement, owner, index, frameId);
         transforms.instancesFromHost = true;
+        // rtx.windDeform.instanceShear: the weights are in the original mesh's space, the vertices in the replacement's.
+        if (transforms.instanceWind.has_value()) {
+          if (replacement.instancesToObject && !replacement.instancesToObject->empty()) {
+            transforms.instanceWind.reset();
+          } else {
+            const Matrix4& r = replacement.replacementToObject;
+            vec4& weight = transforms.instanceWind->weight;
+            const Vector3 g { weight.y, weight.z, weight.w };
+            weight = vec4(weight.x + dot(g, r[3].xyz()), dot(g, r[0].xyz()), dot(g, r[1].xyz()), dot(g, r[2].xyz()));
+          }
+        }
       } else {
         transforms.objectToWorld = transforms.objectToWorld * replacement.replacementToObject;
         transforms.objectToView = transforms.objectToView * replacement.replacementToObject;
@@ -1417,6 +1462,7 @@ namespace dxvk {
           transforms.instancesToObject = nullptr;
         }
         transforms.instancesFromHost = false;
+        transforms.instanceWind.reset();
       }
       // Mesh replacements don't support these.
       transforms.textureTransform = Matrix4();
@@ -5162,6 +5208,16 @@ namespace dxvk {
   }
 
   namespace {
+    // Marks an external draw's instance drawn this frame, with the draw properties DrawCallTracker::keepReplacementInstance
+    // judges it by once it goes unseen.
+    void markExternalDrawSeen(ReplacementInstance& replacementInstance, const SceneDraw& drawCall, uint32_t frameId,
+                              bool hostInstancedReplacement) {
+      replacementInstance.frameLastSeen = frameId;
+      replacementInstance.categoryFlags = drawCall.getCategoryFlags().raw();
+      replacementInstance.isSkinned = drawCall.getSkinningState().numBones > 0;
+      replacementInstance.hostInstancedReplacement = hostInstancedReplacement;
+    }
+
     // A material's vertex color use (remixapi_MaterialInfoMappingEXT) sets the stages of the instance's texture stage state
     // that are the default, as a D3D9 stage that modulates the texture by the diffuse color does. The stages the previous
     // submesh's material set are reset first, since submeshes have materials of their own.
@@ -5414,14 +5470,13 @@ namespace dxvk {
         replacementInstance->setup({}, pReplacements->replacements.size(), pReplacements);
       }
       drawReplacements(ctx, &replacementDrawCall, pReplacements, renderMaterialData, replacementInstance);
-      // drawReplacements does not mark the replacement instance seen, so a second
-      // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match
-      // (two retained instances fighting over one, both invisible), and the unseen-instance GC recreates it every
-      // few frames. Marked seen here for retained draws (in their own spatial map, see above). For per-frame draws,
-      // the instance is not marked: marking a GPU-instanced one seen piles up point-instancer batches.
-      if (retainedOwnMap) {
-        replacementInstance->frameLastSeen = m_device->getCurrentFrameId();
-      }
+
+      // Unmarked, the instance would be collected with all its prims before this frame's TLAS build, and a second
+      // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match.
+      const DrawCallTransforms& transforms = replacementDrawCall.getTransformData();
+      const bool hostInstanced = !retainedOwnMap && transforms.instancesFromHost &&
+        transforms.instancesToObject != nullptr && !transforms.instancesToObject->empty();
+      markExternalDrawSeen(*replacementInstance, replacementDrawCall, m_device->getCurrentFrameId(), hostInstanced);
       return;
     }
 
@@ -5456,7 +5511,7 @@ namespace dxvk {
       geometryBBox.unionWith(submeshes[i].boundingBox);
     }
 
-    replacementInstance->frameLastSeen = m_device->getCurrentFrameId();
+    markExternalDrawSeen(*replacementInstance, state.drawCall, m_device->getCurrentFrameId(), false);
 
     if (geometryBBox.isValid()) {
       replacementInstance->geometryBoundingBox = geometryBBox;
@@ -5753,6 +5808,7 @@ namespace dxvk {
       " | merged BLAS: rebuilt ", bs.bucketsBuilt, ", refit ", bs.bucketsRefit, ", unchanged-skip ", bs.bucketsBuildSkipped,
       " (", bs.bucketPrimsBuilt / f, " prims/frame), cap splits ", bs.bucketsSplitByCap, ", cluster pulls ", bs.clusterPulls, ", young folds ", bs.clusterFolds, ", OMM-BLAS refits avoided ", bs.ommBlasRefitsAvoided,
       " | per-geometry BLAS: built ", bs.dynamicBuilt, ", refit ", bs.dynamicRefit, ", refit-limit rebuilds ", bs.refitLimitRebuilds,
+      ", particle rebuilds ", bs.particleRebuilds, " (", bs.particleSpareReuses, " into the spare)",
       "; promoted to own BLAS: moved ", bs.promotedMoved, ", hidden/shown ", bs.promotedToggled, ", chronically dirty ", bs.promotedChronic,
       ", mover backoffs ", bs.moverBackoffs,
       " | TLAS: built ", bs.tlasBuilt, " (refit ", bs.tlasRefit, "), skipped ", bs.tlasSkipped,
