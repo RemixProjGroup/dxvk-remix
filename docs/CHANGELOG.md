@@ -28,7 +28,7 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-19
+## 2026-12-22
 
 ### NUMOS: a different sky each session
 Every session started the clouds' wind drift and evolution at zero, so each launch opened on the same clouds in the same places. The first frame now moves both to a random place within 200 km. Switching the option off returns the clouds to the fixed start, and switching it on picks a new place, so a test route can pin the sky after loading. A seed with clocks still sets the clouds' place, and a GPU device reset no longer moves the clouds back to the start. Replays: `tools/remix_replay/bench.py` pins the start by itself; other image comparisons pass `--set rtx.atmosphere.cloudRandomStart=False` (or set it in `rtx.conf`).
@@ -61,6 +61,21 @@ With froxels smaller than the default 8 pixels, the per-pixel glow around lamps 
 The sky LUT and voxel grid cache keys compared the whole C++ `AtmosphereArgs`, including 4 bytes of tail padding that C++ does not promise to zero or copy. Depending on the compiler's code, the keys then differed in every frame and the sky LUTs re-baked every frame (NUMOS's own `testSkyLutsStayCached` failed on dev's NUMOS pin). The keys now compare the struct up to its last member. Not measured in a game.
 - Options: none.
 - Commits: NUMOS 3698127 (new in this sync, not on the Fallout 4 line), and this commit.
+
+## 2026-12-20
+
+### Fix F.E.A.R. 2 running out of address space during level loading
+The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.
+For every game, a buffer or surface lock that cannot get memory now returns an error to the game, a buffer lock that starts past the end of the buffer is refused, and buffers follow the shared heap settings for their own usage.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+## 2026-12-19
+
+### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
+A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.
+- Options: none.
+- Commits: this branch (fix/20261219-api-replacement-lifetime).
 
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
