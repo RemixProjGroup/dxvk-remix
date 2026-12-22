@@ -67,6 +67,11 @@ namespace bridge_util {
      */
     static void init(const App app, void* hModuleConfigOwner = NULL);
 
+    // Only profiles that fully rewrite their uploads can discard client copies between locks.
+    static bool useTransientUploads() {
+      return s_useTransientUploads;
+    }
+
     /**
      * \brief Sets an option
      *
@@ -151,6 +156,7 @@ namespace bridge_util {
     static Config& getUserSettings();
     static bool s_userSettingsLoaded;
     static bool s_bIsInit;
+    inline static bool s_useTransientUploads = false;
     using OptionMap = std::unordered_map<std::string, std::string>;
     OptionMap m_options;
 
@@ -168,6 +174,7 @@ namespace bridge_util {
       char* appName;
       char* regex;
       OptionMap options;
+      bool transientUploads = false;
     };
     static std::vector<AppDefaultConfig> appDefaultConfigs;
 

@@ -62,8 +62,8 @@ constexpr size_t kInterfaceSize1_0 = offsetof(remixapi_Interface, GetGameValue) 
 // Returns the size in bytes of the remixapi_Interface prefix that a client of the given version allocates.
 // Every minor version that appends a function pointer adds a branch here. A version that appends none gets the
 // interface of the version before it.
-// 1.10 to 1.16 append no slot, and 1.17 appends DrawParticleBatch. 1.14 to 1.16 are versions of the Fallout 4 alpha
-// line (its structs are not on dev); dev goes from 1.13 to 1.17 so both lines put DrawParticleBatch in the same slot.
+// 1.10 to 1.16 append no slot, 1.17 appends DrawParticleBatch, and 1.18 and 1.19 append none. 1.14 to 1.16 are versions
+// of the Fallout 4 alpha line; dev goes from 1.13 to 1.17 so both lines put DrawParticleBatch in the same slot.
 constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(1, 1, 0)) {
     return kInterfaceSize1_0;
@@ -88,6 +88,43 @@ constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   }
   return sizeof(remixapi_Interface);
 }
+
+// The versions that the remixapi_InitializeLibrary calls of one process passed. The 32-bit bridge client serves every
+// caller in the process from one set of globals and cannot tell callers apart per call, so it keeps two versions:
+// - forwardingVersion(), the newest caller's: which extension structs the client forwards and what QueryStructSupport
+//   and QueryFormatSupport answer. A caller never chains a struct newer than its header, so forwarding the newer
+//   structs costs an older caller nothing, and a newer caller keeps what it asked for whatever order the callers
+//   initialise in. Before, the last call won: a plugin built against an old header that initialised after a newer
+//   one made the bridge drop the newer one's structs (New Vegas RTX: every surface lost its normal maps).
+// - layoutVersion(), the oldest caller's: how the client reads a struct whose size changed between versions, so it
+//   never reads past the end of an older caller's struct.
+struct ClientVersionSet {
+  uint64_t highest = 0;
+  uint64_t lowest = 0;
+  uint32_t calls = 0;
+
+  // Records an accepted remixapi_InitializeLibrary call. Returns true when the version is older than the newest one
+  // seen before, the case that used to lower the bridge's version for every caller.
+  bool note(uint64_t version) {
+    const bool older = calls != 0 && version < highest;
+    if (calls == 0 || version < lowest) {
+      lowest = version;
+    }
+    if (calls == 0 || version > highest) {
+      highest = version;
+    }
+    ++calls;
+    return older;
+  }
+
+  uint64_t forwardingVersion() const {
+    return highest;
+  }
+
+  uint64_t layoutVersion() const {
+    return lowest;
+  }
+};
 
 static_assert(offsetof(remixapi_Interface, QueryStructSupport) == kInterfaceSize1_0, "The 1.1 slots follow GetGameValue");
 static_assert(offsetof(remixapi_Interface, DrawParticleBatch) == offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),

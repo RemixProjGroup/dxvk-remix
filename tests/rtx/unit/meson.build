@@ -146,6 +146,10 @@ exe = executable('test_numos_game_fog',  files('test_numos_game_fog.cpp'), win_s
 test('test_numos_game_fog', exe, env: test_env)
 tests += exe
 
+exe = executable('test_zones',  files('test_zones.cpp'), dependencies : [ test_unit_deps, numos_dep ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_zones', exe, env: test_env)
+tests += exe
+
 exe = executable('test_upscaler_fallback',  files('test_upscaler_fallback.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_upscaler_fallback', exe, env: test_env)
 tests += exe
@@ -204,9 +208,18 @@ exe = executable('test_particle_drag', files('test_particle_drag.cpp'), include_
 test('test_particle_drag', exe, env: test_env)
 tests += exe
 
+exe = executable('test_particle_system_key', files('test_particle_system_key.cpp'), include_directories : test_include_path, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_particle_system_key', exe, env: test_env)
+tests += exe
+
 exe = executable('test_graph_usd_parser',  files('graph/test_component.h', 'graph/test_flexible_component.h', 'graph/test_flexible_component.cpp', 'test_graph_usd_parser.cpp'),
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_usd_parser', exe, env: test_env)
+tests += exe
+
+exe = executable('test_zones_usd', files('test_zones_usd.cpp'),
+  include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
+test('test_zones_usd', exe, env: test_env)
 tests += exe
 
 exe = executable('test_replacement_graph_lifetime', files('test_replacement_graph_lifetime.cpp'),
@@ -304,6 +317,11 @@ exe = executable('test_specular_occlusion', files('test_specular_occlusion.cpp')
 test('test_specular_occlusion', exe, env: test_env)
 tests += exe
 
+exe = executable('test_wind_deform', files('test_wind_deform.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_wind_deform', exe, env: test_env)
+tests += exe
+
 exe = executable('test_bsdf_energy', files('test_bsdf_energy.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_bsdf_energy', exe, env: test_env)
@@ -352,6 +370,12 @@ tests += exe
 exe = executable('test_light_gobo', files('test_light_gobo.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_light_gobo', exe, env: test_env)
+tests += exe
+
+# The bounce light factor of API lights: the struct, the light's stored value and its packed flag bits.
+exe = executable('test_light_indirect_scale', files('test_light_indirect_scale.cpp'),
+  include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_light_indirect_scale', exe, env: test_env)
 tests += exe
 
 # The free camera's maths: level horizon, directions, frame rate independence and start offset.
@@ -407,6 +431,12 @@ tests += exe
 exe = executable('test_remix_api_slots', files('test_remix_api_slots.cpp'),
   include_directories : [ test_include_path, remix_api_include_path ], dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_remix_api_slots', exe, env: test_env)
+tests += exe
+
+# The detail layers and the second texture coordinate set read from a USD mod.
+exe = executable('test_usd_detail_layers', files('test_usd_detail_layers.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_usd_detail_layers', exe, env: test_env)
 tests += exe
 
 alias_target('unit_tests', tests)

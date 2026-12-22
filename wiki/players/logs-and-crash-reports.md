@@ -49,7 +49,7 @@ You can delete the `.sentry-native` folder while the game is closed. Remix recre
 
 ## Reporting a bug
 
-Open an issue in the [Remix Plus issue tracker](https://github.com/RemixProjGroup/dxvk-remix/issues), not with NVIDIA
+Open an issue in the [Remix Plus issue tracker](https://github.com/RemixPlus/remix-plus/issues), not with NVIDIA
 or DXVK. If a game's plugin or mod has its own support channel, check there first: the **Get Help** button in the Alt+X
 menu opens it when the game names one.
 

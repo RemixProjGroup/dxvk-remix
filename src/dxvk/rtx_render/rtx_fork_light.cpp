@@ -18,6 +18,7 @@ namespace dxvk {
   bool RtLight::isUnchangedBy(const RtLight& newLight) const {
     if (m_type != newLight.m_type || isDynamic != newLight.isDynamic || isSkyProviderLight != newLight.isSkyProviderLight ||
         ignoreViewModel != newLight.ignoreViewModel || atmosphereCloudShadowed != newLight.atmosphereCloudShadowed ||
+        indirectRadianceScale != newLight.indirectRadianceScale ||
         m_cachedInitialHash != newLight.m_cachedInitialHash || m_isMarkedForGarbageCollection != newLight.m_isMarkedForGarbageCollection ||
         m_anticullingType != newLight.m_anticullingType) {
       return false;

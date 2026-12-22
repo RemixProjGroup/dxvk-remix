@@ -42,7 +42,7 @@ namespace dxvk::perf {
   // g_presentTraceCsv: rtx.present.traceCsv, one row per Remix present to remix-present-trace.csv.
   inline std::atomic<bool>     g_presentTraceCsv          { false };
   // rtx.present.presentWaitPacing / presentWaitLag / presentWaitTimeoutMs.
-  // g_presentWaitPacing: 0 = off (presents carry no id, nothing waits); 1 = before a frame's first ray tracing
+  // g_presentWaitPacing (after the Wine rule, RtxPerfLog::presentWaitPacingActive): 0 = off (presents carry no id, nothing waits); 1 = before a frame's first ray tracing
   // command list is submitted, the submission thread waits (vkWaitForPresentKHR) for present (last - lag).
   inline std::atomic<uint32_t> g_presentWaitPacing        { 0 };
   inline std::atomic<uint32_t> g_presentWaitLag           { 0 };

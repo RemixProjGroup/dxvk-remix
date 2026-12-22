@@ -820,6 +820,11 @@ struct RtLight {
   // When set, NEE multiplies this light's contribution by the per-pixel atmosphere cloud-on-terrain
   // transmittance (for the injected sun distant light). Encoded as distant-light GPU flags bit 2.
   bool atmosphereCloudShadowed = false;
+  // The factor on the light's contribution at secondary path vertices, its bounce light (remixapi_LightInfoIndirectEXT).
+  // Packed as a half float, so it stays within [0, kMaxIndirectRadianceScale].
+  float indirectRadianceScale = 1.0f;
+
+  static constexpr float kMaxIndirectRadianceScale = 65504.0f;
 
 private:
   // Type-specific Light Information

@@ -85,6 +85,9 @@ private:
   // Last known key state
   static inline BYTE s_KS[256] = { 0 };
 
+  // Keys that were down when the Remix UI closed and have not been released since.
+  static inline bool s_heldAtUIClose[256] = { false };
+
   // Last known mouse state
   static inline BYTE s_mouseButtons[8] = { 0 };
   static inline LONG s_mouseX = 0;
@@ -170,6 +173,33 @@ public:
     s_mouseLButton = { 0 };
     s_mouseRButton = { 0 };
     s_mouseWheel = { 0 };
+  }
+
+  // Hides the keys that are down when the Remix UI closes from the game until they are released,
+  // so the key that closed the menu does not reach the game as a new press.
+  static void holdPressedKeys() {
+    for (uint32_t vsc = 0; vsc < 256; vsc++) {
+      s_heldAtUIClose[vsc] = (s_KS[vsc] & 0x80) != 0;
+    }
+  }
+
+  static void maskHeldKeys(LPBYTE KS) {
+    for (uint32_t vsc = 0; vsc < 256; vsc++) {
+      if (!s_heldAtUIClose[vsc]) {
+        continue;
+      }
+      if (KS[vsc] & 0x80) {
+        KS[vsc] = 0;
+      } else {
+        s_heldAtUIClose[vsc] = false;
+      }
+    }
+  }
+
+  static void releaseHeldKey(DWORD vsc) {
+    if (vsc < 256) {
+      s_heldAtUIClose[vsc] = false;
+    }
   }
 
   static void updateKeyState(LPBYTE KS) {
@@ -477,6 +507,9 @@ protected:
       break;
     case 256:
       DirectInputForwarder::updateKeyState(static_cast<LPBYTE>(data));
+      if (!RemixState::isUIActive()) {
+        DirectInputForwarder::maskHeldKeys(static_cast<LPBYTE>(data));
+      }
       KeyboardDeviceStateUsed = true;
 #ifdef _DEBUG
       ONCE(Logger::info("DirectInput keyboard state captured."));
@@ -536,6 +569,9 @@ protected:
             const DIDEVICEOBJECTDATA& object = *element(n);
             if (object.dwOfs < sizeof(data)) {
               data[object.dwOfs] = (BYTE) object.dwData;
+              if (!(object.dwData & 0x80)) {
+                DirectInputForwarder::releaseHeldKey(object.dwOfs);
+              }
             }
           }
           DirectInputForwarder::updateKeyState(data);
@@ -1037,6 +1073,10 @@ void DI::onRemixUIActivated() {
 }
 
 void DI::onRemixUIDeactivated() {
+  if (RemixState::isUIActive()) {
+    DirectInputForwarder::holdPressedKeys();
+  }
+
   if (g_uiActiveCursorPosValid && OrigSetCursorPos) {
     // Restore what the game was told, not the pre-UI position, so its next delta is zero.
     OrigSetCursorPos(g_uiActiveCursorPos.x, g_uiActiveCursorPos.y);

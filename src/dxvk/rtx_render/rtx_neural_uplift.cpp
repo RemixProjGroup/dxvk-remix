@@ -472,48 +472,34 @@ namespace dxvk {
     constexpr ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp;
 
     modelCombo.getKey(&modelObject());
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.Style. Conditioning inputs to one network rather than three networks -\n"
-                        "the network itself is chosen by Network Preset under Advanced Settings.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.Style. Conditioning inputs to one network rather than three networks -\n"
+                                  "the network itself is chosen by Network Preset under Advanced Settings.");
 
     RemixGui::DragFloat("Structure Intensity", &structuralStrengthObject(), 0.01f, 0.0f, 1.0f, "%.3f", sliderFlags);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.LocalStructureStrength. Adjustments to details, shadows and materials.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.LocalStructureStrength. Adjustments to details, shadows and materials.");
 
     RemixGui::DragFloat("Tone Intensity", &toneStrengthObject(), 0.01f, 0.0f, 1.0f, "%.3f", sliderFlags);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.LocalToneStrength. Adjustments to lightness, darkness and colour. This is\n"
-                        "also how far the selected Model is blended in from neutral, so 0 makes any\n"
-                        "Model a no-op.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.LocalToneStrength. Adjustments to lightness, darkness and colour. This is\n"
+                                  "also how far the selected Model is blended in from neutral, so 0 makes any\n"
+                                  "Model a no-op.");
 
     RemixGui::DragFloat("Overall Intensity", &intensityObject(), 0.01f, 0.0f, 1.0f, "%.3f", sliderFlags);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.Intensity. Blend of the enhanced image against the original. Below 1 the\n"
-                        "feature keeps an extra copy of the input to blend against, so it also costs\n"
-                        "slightly more.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.Intensity. Blend of the enhanced image against the original. Below 1 the\n"
+                                  "feature keeps an extra copy of the input to blend against, so it also costs\n"
+                                  "slightly more.");
 
     RemixGui::Checkbox("Enable Auto Mask", &useAutoMaskObject());
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.UseAutoMask. Adds the feature's own per-pixel character mask to the\n"
-                        "per-material DLSS control mask. Mask Blend Mode sets how the two combine.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.UseAutoMask. Adds the feature's own per-pixel character mask to the\n"
+                                  "per-material DLSS control mask. Mask Blend Mode sets how the two combine.");
 
     const bool autoMaskEnabled = useAutoMask();
     ImGui::BeginDisabled(!autoMaskEnabled);
     maskBlendModeCombo.getKey(&maskBlendModeObject());
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.MaskBlendMode. None keeps the control mask's values. Mean averages the two\n"
-                        "masks, Min takes the lower value per pixel and Max the higher.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.MaskBlendMode. None keeps the control mask's values. Mean averages the two\n"
+                                  "masks, Min takes the lower value per pixel and Max the higher.");
     RemixGui::DragFloat("Character Intensity", &skinStructureStrengthObject(), 0.01f, 0.0f, 1.0f, "%.3f", sliderFlags);
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("DLSSNR.SkinStructureStrength. Applied only through the automatic mask, which is the\n"
-                        "only thing that classifies skin.");
-    }
+    RemixGui::SetTooltipToLastRow("DLSSNR.SkinStructureStrength. Applied only through the automatic mask, which is the\n"
+                                  "only thing that classifies skin.");
     ImGui::EndDisabled();
 
     ImGui::Separator();
@@ -521,29 +507,23 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Highlight Recovery", &enableHighlightRecoveryObject());
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Recovers highlights compressed by the LDR-domain processing. Applied by the\n"
-                          "inverse tone map on the way back to HDR.");
-      }
+      RemixGui::SetTooltipToLastRow("Recovers highlights compressed by the LDR-domain processing. Applied by the\n"
+                                    "inverse tone map on the way back to HDR.");
       // Thresholds: (exposed HDR max-channel min/max, LDR max-channel min/max)
       RemixGui::DragFloat4("Highlight Recovery Thresholds", &highlightRecoveryThresholdsObject(), 0.01f, 0.0f, 32.0f, "%.3f", sliderFlags);
 
       RemixGui::Checkbox("Volumetric Improvement", &enableVolumetricControlMaskObject());
 
       RemixGui::DragInt("Pass Count", &passCountObject(), 1.0f, 1, kNeuralUpliftMaxPassCount, "%d", sliderFlags);
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Runs the pass this many times over, each one enhancing what the last produced.\n"
-                          "Costs a full evaluation and one image copy per extra pass, plus its own\n"
-                          "temporal history. Changing this recreates the feature and resets the history.");
-      }
+      RemixGui::SetTooltipToLastRow("Runs the pass this many times over, each one enhancing what the last produced.\n"
+                                    "Costs a full evaluation and one image copy per extra pass, plus its own\n"
+                                    "temporal history. Changing this recreates the feature and resets the history.");
 
       RemixGui::DragInt("Network Preset", &presetObject(), 1.0f, 0, kNeuralUpliftMaxPreset, "%d", sliderFlags);
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("DLSSNR.Hint.Render.Preset - the network selector, distinct from Model above.\n"
-                          "0 leaves the choice to the SDK; 1-7 pin presets A-G. Asking for one the\n"
-                          "installed build does not ship falls back to its default with a log line.\n"
-                          "Changing it recreates the feature and resets the temporal history.");
-      }
+      RemixGui::SetTooltipToLastRow("DLSSNR.Hint.Render.Preset - the network selector, distinct from Model above.\n"
+                                    "0 leaves the choice to the SDK; 1-7 pin presets A-G. Asking for one the\n"
+                                    "installed build does not ship falls back to its default with a log line.\n"
+                                    "Changing it recreates the feature and resets the temporal history.");
 
       ImGui::Unindent();
     }

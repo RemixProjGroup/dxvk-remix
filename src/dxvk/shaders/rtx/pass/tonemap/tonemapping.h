@@ -41,12 +41,13 @@ static const uint32_t tonemapPrimariesCustom2    = 1;
 static const uint32_t tonemapPrimariesBt709      = 2;  // The curve per channel, no basis change.
 
 // The color grade applied before the tone curve (rtx_color_grade_math.h, color_grade::Gpu): the grade's matrix,
-// balance and saturation folded into one matrix, its contrast around mid gray (0.18), and the tone curve's anchor
-// and shoulder.
+// balance and saturation folded into one matrix, its contrast around mid gray (0.18), and the tone curve's anchor,
+// shoulder and toe.
 struct ToneMappingGradeArgs {
   vec4 row0;                 // xyz = the first row of the matrix, w = contrast (1 = none)
   vec4 row1;                 // xyz = the second row, w = the tone curve's anchor (0.18 by default)
   vec4 row2;                 // xyz = the third row, w = the tone curve's shoulder (0.01 by default)
+  vec4 row3;                 // x = the tone curve's toe (0 = none), yzw unused
 };
 
 // Halo-meter pass bindings (auto_exposure_halo_meter / _resolve).
@@ -93,6 +94,11 @@ struct ToneMappingHaloMeterArgs {
   float compensationNightStops;
   float compensationNightEv;
   float compensationDayEv;
+
+  float saturatedLightWeight; // Metered level = lerp(channel average, strongest channel, this weight); 0 = the average.
+  float pad0;
+  float pad1;
+  float pad2;
 };
 
 // Inputs for the apply-tonemapping pass (exposure, the tone curve in tonemap_operator.slangh,
@@ -116,7 +122,7 @@ struct ToneMappingApplyToneMappingArgs {
   uint pad1;
   uint pad2;
 
-  // Color grade (48 bytes).
+  // Color grade (64 bytes).
   ToneMappingGradeArgs grade;
 };
 
@@ -142,8 +148,8 @@ struct FastToneMappingArgs {
 };
 
 #ifdef __cplusplus
-// 16B flags + 16B state + 16B tone curve selection + 48B grade.
-static_assert(sizeof(ToneMappingApplyToneMappingArgs) == 96,
+// 16B flags + 16B state + 16B tone curve selection + 64B grade.
+static_assert(sizeof(ToneMappingApplyToneMappingArgs) == 112,
               "ToneMappingApplyToneMappingArgs layout drift.");
 #endif
 

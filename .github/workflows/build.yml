@@ -219,8 +219,11 @@ jobs:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       # The 30 s budget for one pipeline is for an NVIDIA GPU. Lavapipe keeps only the checks against the base:
-      # +20 % or +2 s per pipeline, whichever is larger, and +10 % in total (see the shader-compile-time skill).
-      MEASURE_ARGS: --budget-seconds 0
+      # +20 % or +2 s per pipeline and +10 % or +2 s in total, whichever is larger (see the shader-compile-time skill).
+      # A change to a constant buffer that every shader includes changes over 600 .spv files, about a day of lavapipe
+      # compiles, so only new code is measured, the most grown shader of each family first, until the time limit.
+      # One pair at a time: a single lavapipe compile can take 7 GB, and the runner has 16 GB.
+      MEASURE_ARGS: --budget-seconds 0 --time-limit-minutes 45 --jobs 1
     steps:
     - uses: actions/checkout@v7
       with:

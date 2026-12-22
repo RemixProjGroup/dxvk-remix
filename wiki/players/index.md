@@ -2,9 +2,9 @@
 
 Start page for players: what to read first, from install to troubleshooting.
 
-Remix Plus is a community fork of NVIDIA RTX Remix, the runtime that path-traces classic games. It is not affiliated
-with, endorsed by or supported by NVIDIA. Report Remix Plus bugs in
-[its issue tracker](https://github.com/RemixProjGroup/dxvk-remix/issues), not to NVIDIA.
+Remix Plus is a community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games. It is not
+affiliated with, endorsed by or supported by NVIDIA. Report Remix Plus bugs in
+[its issue tracker](https://github.com/RemixPlus/remix-plus/issues), not to NVIDIA.
 
 1. **Check your setup.** [Supported games and setups](supported-setups.md): 32-bit and 64-bit D3D9 games and game
    plugins, and what NVIDIA, AMD and Intel GPUs get.

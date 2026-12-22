@@ -43,6 +43,11 @@ static const uint lightFlagGoboUseAlpha = 1u << 7;
 static const uint lightFlagGoboGrayscale = 1u << 8;
 static const uint lightFlagGoboDecodeSrgb = 1u << 9;
 
+// The factor on the light's contribution at secondary path vertices (remixapi_LightInfoIndirectEXT), stored as a half
+// float in bits 10 to 25 of the flag word.
+static const uint lightIndirectRadianceScaleShift = 10;
+static const uint lightIndirectRadianceScaleMask = 0xFFFF;
+
 static const uint lightGoboWrapClamp = 0;
 static const uint lightGoboWrapRepeat = 1;
 static const uint lightGoboWrapMirror = 2;

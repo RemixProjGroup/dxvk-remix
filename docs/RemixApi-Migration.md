@@ -43,7 +43,7 @@ made) with the version the runtime was built with:
 
 The 32-bit bridge client applies the same rule to the version a 32-bit game passes to it.
 
-Remix Plus reports API version **1.13.0**. `rebased-9-19` and the first Remix Plus release candidate report
+Remix Plus reports API version **1.19.0**. `rebased-9-19` and the first Remix Plus release candidate report
 `0.1000.1`. Major 1 marks the Remix Plus line as distinct from NVIDIA dxvk-remix (0.x) and from other forks
 (for example 0.1003.x), whose tables have other layouts.
 
@@ -76,9 +76,15 @@ What each minor added (details in [RemixApi.md](RemixApi.md) and `documentation/
 | 1.8 | none | `remixapi_LightInfoGoboEXT` on sphere lights |
 | 1.9 | `SetDistortionVolumes` | `remixapi_DistortionVolume` |
 | 1.10 | none | `remixapi_MaterialInfoDielectricSpecularEXT` (revision 2: `REMIXAPI_DIELECTRIC_SPECULAR_FLAG_DIRECT_ONLY`) |
-| 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` |
+| 1.11 | none | `remixapi_MaterialInfoSpecularOcclusionEXT` (revision 2, in 1.19: `occlusionTexture`) |
 | 1.12 | none | `remixapi_MaterialInfoOpenPbrEXT` |
 | 1.13 | none | `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING`; flags of `ImportD3D9TextureVNext` (in place, sRGB, opaque alpha) |
+| 1.14 | none | no struct here (the Fallout 4 line's OpenPBR revision 5, which `remixapi_MaterialInfoOpenPbrEXT` already holds; see [RemixApi.md](RemixApi.md), "Version numbers shared with the Fallout 4 line") |
+| 1.15 | none | `remixapi_InstanceInfoWindEXT` (revision 2: `REMIXAPI_WIND_MODEL_FO4_GRASS`) |
+| 1.16 | none | no struct here yet (the Fallout 4 line's translucent animated normals; sType `0x4E56100C` is reserved) |
+| 1.17 | `DrawParticleBatch` | `remixapi_ParticleBatchInfo`, `remixapi_InstanceInfoRayVisibilityEXT` |
+| 1.18 | none | no struct here yet (mesh levels of detail; sType `0x4E56100E` is reserved) |
+| 1.19 | none | `remixapi_LightInfoIndirectEXT` (a light's bounce light factor) |
 
 **Reserved sType `0x4E561005`.** Layered materials (`remixapi_MaterialInfoLayersEXT`, a per-hit blend of up to four
 albedo, normal and roughness layers) were planned for 1.7 and are deferred to a later API version. The value is
@@ -698,3 +704,10 @@ otherwise refuses to compile for 32 bits.
 **Two plugins in one process.** Each one calls `remixapi_InitializeLibrary` and gets its own copy of the table. They
 share one runtime: only one of them may call `Startup` or register a device, and the runtime keeps the version of
 the last `remixapi_InitializeLibrary` call for its version-gated struct fields. Build both against the same header.
+The 32-bit bridge client cannot tell its callers apart per call either. Since 2026-12-21 it forwards extension
+structs, and answers `QueryStructSupport` and `QueryFormatSupport`, for the newest version any caller passed, and
+reads a struct whose layout changed (the 0.1000.0 `remixapi_MaterialInfoOpaqueEXT`) as the oldest caller's. Before,
+the last call won: a plugin built against an old header that initialised after a newer one made the bridge drop the
+newer one's structs, and its `QueryStructSupport` answers went to 0. The bridge log names every caller and its
+version (`[remixapi_InitializeLibrary] <module> initialised the Remix API with version ...`) and warns when an older
+caller follows a newer one.
