@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### CI: the shader compile time check finishes when a change touches every shader
+A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
+- Options: none. `scripts/measure_shader_compile.py` takes `--time-limit-minutes` and `--jobs`.
+- Commits: this commit.
+- Docs: [CONTRIBUTING.md](CONTRIBUTING.md#shader-compile-time)
+
 ### ESC closes the Remix menu
 ESC closes the open Remix menu, like the menu hotkey, unless a text field, key binding field or popup in the menu is using it, in which case ESC cancels that first. ESC on the first-use guide closes it and, like its Never Show This Again button, keeps it from showing on later launches. The menu hotkey still closes the guide for this session only. Through the bridge, DirectInput keys that are still down when the menu closes stay hidden from the game until they are released, so the closing key does not also reach the game as a new press.
 - Options: none. The `rtx.remixMenuKeyBinds` description now mentions ESC.
