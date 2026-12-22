@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-22
+
+### World-space capture of geometry placed relative to the camera
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices"
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading

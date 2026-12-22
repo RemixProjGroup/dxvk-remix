@@ -182,6 +182,12 @@ namespace dxvk {
                  "Comma-separated vertex shader constant names that mark effect shaders, such as billboards and particles, whose "
                  "vertex shader also uses the camera for screen offsets or fading. A draw whose vertex shader has one of them is not "
                  "replayed. Its own output is turned back into world space with the main camera instead.");
+      RTX_OPTION("rtx.worldSpaceCapture", bool, relativeClipMatrices, false,
+                 "Ray traces geometry that a game places relative to the camera, as many engines do for trees, bushes and fences. "
+                 "Turn it on when such objects are missing from the ray traced scene or slide along with the camera. "
+                 "Drop shadows and other darkening layers the game blends over the scene this way are left out, since Remix casts "
+                 "its own shadows. A sky drawn this way needs its texture in rtx.skyBoxTextures, or it is ray traced as a shell "
+                 "around the camera. Turn it on before the first camera detection when rtx.worldSpaceCapture.autoDetect is used.");
       RTX_OPTION("rtx.worldSpaceCapture", bool, rasterizeBlendedEffects, false,
                  "Keeps alpha-blended vertex shader draws that write no depth and whose vertex shader has no "
                  "rtx.worldSpaceCapture.worldToViewConstant as raster draws instead of ray tracing them. These are mostly particles, "
@@ -847,12 +853,22 @@ namespace dxvk {
       // Registers of ignored constants, left out of the hashes.
       std::vector<uint32_t> unhashed;
       // The object-to-world matrix the replay writes, which places the object for the frontend's instance matching.
-      // Identity when the draw writes none.
+      // Identity when the draw writes none, and for a camera-relative draw, whose matrix only holds the camera position.
       Matrix4 placement;
       // The draw's captured vertices, which only the replay writes.
       DxvkBufferSlice capturedVertices;
       // The capture inputs equal the last frame's, so neither the capture nor the replay runs.
       bool captureSkipped = false;
+      // The draw's positions are relative to the camera, so the replay adds the camera position,
+      // and only the shader's other constants tell where the object stands.
+      bool eyeRelative = false;
+      Vector3 eye;
+      // The camera-relative draw was placed with the camera its own constants hold, so it does not wait for the frame camera.
+      bool ownCamera = false;
+      // The camera position the draw was placed with is not in its constants, so the camera has moved since.
+      bool cameraUnconfirmed = false;
+      // The camera-relative draw darkens what is behind it, as a drop shadow does.
+      bool relativeMultiply = false;
     } m_worldSpaceDraw;
 
     ShaderSceneMotion m_sceneMotion;
@@ -868,6 +884,11 @@ namespace dxvk {
     std::unordered_set<XXH64_hash_t> m_worldSpaceSentMeshes;
     // Identifies the mesh range a draw reads, without its shader or constants.
     XXH64_hash_t meshRangeKey(const VertexContext vertexContext[caps::MaxStreams], const DrawContext& drawContext) const;
+    // Identifies where the captured draw stands, to tell another pass of a mesh from a copy of it elsewhere.
+    XXH64_hash_t worldSpacePlaceKey() const;
+    // Sets mask to the float constants that can reach the bound vertex shader's position.
+    // Returns false and sets every register when the shader could not be analysed.
+    bool positionConstants(DxsoConstantMask& mask) const;
 
     // rtx.worldSpaceCapture.shadowPassKeepsObjects: the scene objects drawn from each mesh range, and the frame they
     // were last drawn in, so a shadow-map draw of the same range keeps them.
@@ -1012,6 +1033,23 @@ namespace dxvk {
     // True when the view is the main camera moved on by up to about twice its last frame's motion, which lets a fast
     // camera keep its draws although the main camera was chosen a frame earlier.
     bool isMainCameraInMotion(const Matrix4& worldToView) const;
+    // True when the main camera's view changed in the last frame.
+    bool mainCameraMoved() const;
+    // rtx.worldSpaceCapture.relativeClipMatrices: the cameras this frame's draws gave, and per vertex shader the register
+    // that held the camera position in an earlier draw.
+    ShaderFrameCameras m_frameCameras;
+    std::unordered_map<XXH64_hash_t, uint32_t> m_relativeEyeRegisters;
+    void recordFrameCamera(const WorldSpaceFrameCamera& camera);
+    // rtx.worldSpaceCapture.logChangingConstants: camera-relative draws by outcome since the last log line.
+    struct RelativeClipCounts {
+      uint32_t ownCamera = 0;
+      uint32_t exact = 0;
+      uint32_t general = 0;
+      uint32_t multiply = 0;
+      uint32_t raster = 0;
+      uint32_t frames = 0;
+    } m_relativeClipCounts;
+    void logRelativeClips();
     // Per vertex shader and traced camera slot: how often the slot's value was the camera and how often it was not. A
     // slot that has been the camera in a shader many times and almost never anything else is trusted there, and is
     // replaced without the per-draw value test, which fast camera motion can fail.
@@ -1038,6 +1076,11 @@ namespace dxvk {
     // turned on after the device was created logs once and stays off until the next start.
     bool worldSpaceCaptureEnabled() const;
     bool resolveWorldSpaceCapture(DrawCallTransforms& transformData, XXH64_hash_t meshKey);
+    // rtx.worldSpaceCapture.relativeClipMatrices: places a draw through a matrix that takes positions relative to the camera.
+    // Returns the camera it is placed with, or nothing when no matrix fits.
+    // pNote receives the reason for the log when it is not null.
+    std::optional<WorldSpaceFrameCamera> resolveRelativeClip(const std::vector<DxsoCtab::Constant>& ctab,
+                                                             const WorldSpaceFrameCamera* pMainCamera, std::string* pNote);
 
     // True when every vertex element the draw reads lies inside its stream's buffer,
     // and a stream with a stride holds the whole range.

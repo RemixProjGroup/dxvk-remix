@@ -20,7 +20,10 @@ namespace dxvk {
     bool committed = false;
 
     // Rejected draws leave the reference provisional. The first accepted capture commits it for the frame.
-    bool resolve(const ShaderCameraPose* pCandidate, const ShaderCameraPose& previous, bool knownSource);
+    // A candidate from an unknown source must lie less than reach world units from the previous camera,
+    // and the cosine between their view directions must be above minFacing.
+    bool resolve(const ShaderCameraPose* pCandidate, const ShaderCameraPose& previous, bool knownSource,
+                 float reach = 1.f, float minFacing = 0.99f);
     void commit() { committed = resolved && current; }
   };
 
@@ -113,6 +116,51 @@ namespace dxvk {
     Matrix4 m_projection, m_pending;
     uint32_t m_frame = 0, m_pendingFrames = 0, m_emptyFrames = 0, m_badFrames = 0;
     bool m_validated = false;
+  };
+
+  // A clip matrix of positions given relative to a point, such as the camera, solved against the frame's camera.
+  // See documentation/WorldSpaceShaderCapture.md, "Camera-relative clip matrices".
+  struct ShaderRelativeClip {
+    // Replaces the clip matrix in the replay, which then writes world positions.
+    Matrix4 objectToWorld;
+    bool accepted = false;
+    // The clip matrix shares the camera's first three columns, so the transform is a translation.
+    bool exact = false;
+  };
+  ShaderRelativeClip solveShaderRelativeClip(const Matrix4& clip, const Matrix4& worldToView, const Matrix4& viewToProjection);
+
+  // Returns the register whose xyz lies nearest to the eye, up to the float error of a position read back from a matrix.
+  // pMask selects the registers to search.
+  // Returns -1 when none lies there, or with unique, when two registers hold different points there.
+  int32_t findShaderEyeRegister(const Vector4* pRegisters, uint32_t count, const uint64_t* pMask, const Vector3& eye, bool unique);
+
+  // True when the combined matrix is a camera at the origin while the scene's camera is elsewhere.
+  // Such a matrix takes positions relative to the camera and holds no object transform.
+  bool shaderCameraAtOrigin(const Matrix4& combined, const Vector3& sceneEye);
+
+  // The cameras that draws of the current frame gave, which confirm a camera-relative draw's own camera.
+  // See documentation/WorldSpaceShaderCapture.md, "Camera-relative clip matrices".
+  class ShaderFrameCameras {
+  public:
+    void record(const ShaderCameraPose& camera, uint64_t shader);
+    void reset() { m_cameras.clear(); }
+    // Finds the register with the eye position the clip matrix projects relative to, and sets the camera both give.
+    // Only a camera that another shader recorded in this frame confirms it.
+    // Tries the learned register first when it is not negative, then the registers in pMask.
+    // Returns -1 when no register is confirmed.
+    int32_t confirmEye(const Matrix4& clip, uint64_t shader, const Vector4* pRegisters, uint32_t count, const uint64_t* pMask,
+                       int32_t learned, ShaderCameraPose& camera) const;
+
+  private:
+    static constexpr size_t kMaxCameras = 32;
+    struct Entry {
+      ShaderCameraPose camera;
+      Vector3 eye;
+      uint64_t shader = 0;
+      // A second shader gave the same camera, so it confirms any shader's.
+      bool shared = false;
+    };
+    std::vector<Entry> m_cameras;
   };
 
   Matrix4 shaderCaptureReferenceTransform(const ShaderCameraPose& captured, const ShaderCameraPose& target);

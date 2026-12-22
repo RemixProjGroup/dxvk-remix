@@ -205,6 +205,7 @@ namespace dxvk {
               RemixGui::InputText("Object-to-World Constant", &D3D9Rtx::WorldSpaceCapture::objectToWorldConstantObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Object-to-View Constants", &D3D9Rtx::WorldSpaceCapture::objectToViewConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Unproject Constants", &D3D9Rtx::WorldSpaceCapture::unprojectConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
+              RemixGui::Checkbox("Ray Trace Camera-Relative Geometry", &D3D9Rtx::WorldSpaceCapture::relativeClipMatricesObject());
               ImGui::Unindent();
             }
             if (RemixGui::CollapsingHeader("Draw Selection", ImGuiTreeNodeFlags_CollapsingHeader)) {

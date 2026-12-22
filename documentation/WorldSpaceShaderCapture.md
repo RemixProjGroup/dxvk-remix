@@ -72,6 +72,22 @@ When a draw uses the exact selected raw camera matrix, its replay receives exact
 
 Diagnostics count current versus previous committed references and report pending-camera draws prepared and submitted. These checks establish which path ran; in-game movement remains necessary to verify stability.
 
+### Camera-relative clip matrices
+
+Some engines place trees, bushes and fences relative to the camera. The engine or its vertex shader subtracts the camera position, and the clip matrix projects what is left. No constant of such a draw is the scene's camera, so the draw stays raster. With `rtx.worldSpaceCapture.relativeClipMatrices`, a draw that no other rule placed is tested by value (`resolveRelativeClip` in `d3d9_rtx.cpp`, with the maths in `d3d9_shader_matrix.cpp`). Every four-register float matrix that reaches the position output and has perspective goes through these tests, strictest first:
+
+1. **The draw's own camera.** The matrix gives the view direction and the projection, and a register that reaches the position holds the camera position. Any other register would also give a camera, only in the wrong place. So the position needs a second source: a draw with another vertex shader must have given the same camera in the same frame, up to float rounding (`ShaderFrameCameras`). How far the camera moved since the last frame plays no part. Such a draw does not wait for the frame's camera. It provides that camera when no earlier draw did.
+2. **The frame's camera times a translation.** The first three columns are the camera's, so the translation is the camera position. The register that holds this position is used when there is one, because the position read back from the matrix is rounded. When the shader had such a register before but no register fits now, the camera has moved since, and the draw waits for this frame's camera.
+3. **The frame's camera times an object transform.** The camera is divided out in double precision. What is left must be a rotation, a translation and one uniform scale. The camera times this transform must give the matrix back within 0.1 % of each row's largest entry, plus the rounding of a matrix built in single precision, which grows with the distance from the origin. A sky or a view model with its own depth range fails here. A matrix with another field of view fails too, since it would stretch the mesh toward the camera.
+
+The replay uses the transform in place of the matrix, so it writes world positions. The strictest test that passes wins, because a relative read `c[a0 + n]` makes every matrix above n look as if it reached the position. The draw stays raster when several matrices pass the same test, and when its viewport covers less than three quarters of the render target's width or height.
+
+While the camera moves, draws placed by the frame's camera wait until it is known, as under "Combined-register frame consistency". So that it is known early in a fast move, a combined matrix from a new source counts as this frame's camera when it lies within a centimetre or twice the camera's last step, whichever is more, and within 8 degrees or twice its last turn. Without the option the limits are one world unit and 8 degrees.
+
+A blend that multiplies the picture and writes no depth, such as a drop shadow, is left out when it is placed this way, because the path tracer casts its own shadows.
+
+The `[WorldSpaceCapture] vertex shader` log line names the matrix, the test it passed and the register with the camera position, or the reason why the draw stays raster. With `logChangingConstants`, a line every 300 frames counts the draws per outcome.
+
 ### Constants that reach the captured outputs
 
 A world-space capture whose inputs equal the previous frame's is skipped, and the scene keeps its geometry. The inputs are the vertex and index buffers, the draw range, the shader, its integer and bool constants, its float constants as the replay sees them (placement instead of patched registers, `ignoredConstants` left out) and the material. Many shaders also read float constants that feed only outputs the capture never keeps, such as fog, a shadow-map coordinate, view-dependent lighting or a time value for a pixel effect. Each change of such a constant re-captures geometry that did not change.
@@ -121,7 +137,8 @@ With `skipRepeatPasses` enabled, a normal-only opaque depth pass establishes lig
 ## Known limits
 
 - **Alpha cards.** Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster.
-- **Camera-relative engines.** When the engine subtracts the camera position before the vertex shader, the replay yields camera-relative positions. Orientation and placement work, but the absolute position, and with it stable world lighting while the camera moves, is not recovered.
+- **Camera-relative engines.** When the engine subtracts the camera position from everything it draws, no constant holds the camera's place in the world and the replay yields camera-relative positions. Orientation and placement work, but the absolute position, and with it stable world lighting while the camera moves, is not recovered. When only some draws are relative to the camera, `rtx.worldSpaceCapture.relativeClipMatrices` places them.
+- **Camera-relative skies.** With `rtx.worldSpaceCapture.relativeClipMatrices`, a sky that is drawn relative to the camera with the scene's own projection is captured as a shell around the camera unless its texture is in `rtx.skyBoxTextures`.
 - **Pixel shaders.** Translation is limited to the recognized products and sampler roles above. Arbitrary shading is not executed.
 - **Instanced draws** stay raster.
 - **Geometry reuse in motion.** A draw that waits for the frame camera gets a new geometry identity in each frame it waits, so it is rebuilt rather than reused. Draws placed through the frame camera hash their rounded placement instead of their replaced registers and keep their identity while the camera moves, but a shader whose other constants follow the camera, such as bones already moved into view space, changes identity every frame the camera moves.

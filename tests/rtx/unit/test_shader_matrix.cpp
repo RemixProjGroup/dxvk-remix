@@ -226,6 +226,135 @@ namespace {
     }
   }
 
+  dxvk::Matrix4 cameraView(const dxvk::Vector3& eye, float yaw) {
+    dxvk::Matrix4 rotation;
+    rotation[0] = dxvk::Vector4(std::cos(yaw), 0.f, std::sin(yaw), 0.f);
+    rotation[2] = dxvk::Vector4(-std::sin(yaw), 0.f, std::cos(yaw), 0.f);
+    return rotation * dxvk::Matrix4(-eye);
+  }
+
+  void testRelativeClip() {
+    using namespace dxvk;
+    const Vector3 eye(812.25f, 41.5f, -603.75f);
+    const Matrix4 view = cameraView(eye, 0.6f);
+    const Matrix4 cameraProjection = projection(60.f, 0.1f);
+
+    // The game subtracts the camera position from the world position, so its clip matrix is the camera times a translation.
+    const Matrix4 localToClip = cameraProjection * view * Matrix4(eye);
+    const ShaderRelativeClip exact = solveShaderRelativeClip(localToClip, view, cameraProjection);
+    require(exact.accepted && exact.exact, "A camera-relative clip matrix was not solved as a translation.");
+    const Vector3 local(-12.f, 0.5f, 30.f);
+    require(length((exact.objectToWorld * Vector4(local, 1.f)).xyz() - (local + eye)) < 2e-3f,
+            "The replay transform of a camera-relative draw does not give the world position.");
+    require(solveShaderRelativeClip(localToClip * 2.f, view, cameraProjection).accepted, "A clip matrix scaled as a whole was rejected.");
+
+    // An object transform inside the clip matrix is found by the general test.
+    Matrix4 object = cameraView(Vector3(0.f), 1.5707963f);
+    object[3] = Vector4(5.f, 2.f, -7.f, 1.f);
+    const ShaderRelativeClip general = solveShaderRelativeClip(localToClip * object, view, cameraProjection);
+    require(general.accepted && !general.exact, "A clip matrix with an object transform was not solved by the general test.");
+    requireMatrix(general.objectToWorld, Matrix4(eye) * object);
+
+    require(!solveShaderRelativeClip(projection(60.f, 5.f) * view * Matrix4(eye), view, cameraProjection).accepted,
+            "A draw with its own near plane was accepted.");
+    require(!solveShaderRelativeClip(projection(40.f, 0.1f) * view * Matrix4(eye), view, cameraProjection).accepted,
+            "A draw with another field of view was accepted, which stretches its mesh toward the camera.");
+    Matrix4 sheared = object;
+    sheared[1] = sheared[1] + object[0] * 0.2f;
+    require(!solveShaderRelativeClip(localToClip * sheared, view, cameraProjection).accepted, "A sheared placement was accepted.");
+    require(!solveShaderRelativeClip(Matrix4(), view, cameraProjection).accepted, "A matrix without perspective was accepted.");
+  }
+
+  // A clip matrix built in single precision differs from the camera times its transform by rounding that grows with the
+  // camera's distance from the origin.
+  void testRelativeClipFarFromOrigin() {
+    using namespace dxvk;
+    const Vector3 eye(61250.5f, 12.25f, -40500.75f);
+    const Matrix4 view = cameraView(eye, 0.6f);
+    const Matrix4 cameraProjection = projection(60.f, 0.1f);
+    Matrix4 object = cameraView(Vector3(0.f), 1.5707963f);
+    object[3] = Vector4(5.f, 2.f, -7.f, 1.f);
+    const ShaderRelativeClip fit = solveShaderRelativeClip(cameraProjection * view * Matrix4(eye) * object, view, cameraProjection);
+    require(fit.accepted, "Float rounding far from the origin failed a camera-relative fit.");
+    require(length(fit.objectToWorld[3].xyz() - (eye + Vector3(5.f, 2.f, -7.f))) < 1e-5f * length(eye),
+            "The far camera-relative transform is not the camera position plus the object's.");
+    require(!solveShaderRelativeClip(projection(60.f, 1.f) * view * Matrix4(eye) * object, view, cameraProjection).accepted,
+            "A draw with its own near plane passed far from the origin.");
+
+    // The register holds the camera position the game subtracted. The one read back from the matrix is rounded.
+    Vector4 registers[8];
+    const uint64_t everyRegister = 0xFF;
+    registers[5] = Vector4(eye, 1.f);
+    const Vector3 rounded = eye + Vector3(0.2f, 0.f, -0.3f);
+    require(findShaderEyeRegister(registers, 8, &everyRegister, rounded, false) == 5, "The camera position register was not found.");
+    // A register no shader of this frame reads can hold the camera position of an earlier frame.
+    registers[1] = Vector4(eye + Vector3(0.9f, 0.f, 0.f), 1.f);
+    require(findShaderEyeRegister(registers, 8, &everyRegister, rounded, false) == 5, "An earlier camera position was taken for this frame's.");
+    require(findShaderEyeRegister(registers, 8, &everyRegister, rounded, true) == -1, "Two different camera positions count as one.");
+    const uint64_t withoutEye = 0xFF & ~(uint64_t(1) << 5);
+    registers[1] = Vector4(eye + Vector3(2.f, 0.f, 0.f), 1.f);
+    require(findShaderEyeRegister(registers, 8, &withoutEye, rounded, false) == -1, "A register outside the mask or 2 units off was taken.");
+    require(findShaderEyeRegister(registers, 8, &withoutEye, Vector3(0.f), false) == -1, "An unused register counts as a camera at the origin.");
+
+    require(shaderCameraAtOrigin(cameraProjection * cameraView(Vector3(0.f), 0.6f), eye), "A camera-relative matrix passes for an object's.");
+    require(!shaderCameraAtOrigin(cameraProjection * view, eye), "The scene's camera passes for a camera-relative matrix.");
+  }
+
+  // A wrong camera position leaves the view direction and the projection right, so only a camera that another shader gave
+  // in the same frame confirms a draw's own.
+  void testFrameCameras() {
+    using namespace dxvk;
+    constexpr uint64_t kNamed = 1;
+    constexpr uint64_t kRelative = 2;
+    constexpr uint64_t kOther = 3;
+    const Matrix4 lens = projection(60.f, 0.1f);
+    const auto pose = [&](const Vector3& eye, float yaw) {
+      ShaderCameraPose camera;
+      camera.worldToView = cameraView(eye, yaw);
+      camera.viewToProjection = lens;
+      return camera;
+    };
+    const auto eyeOf = [](const ShaderCameraPose& camera) { return inverseAffine(camera.worldToView)[3].xyz(); };
+    Vector4 registers[8];
+    const uint64_t everyRegister = 0xFF;
+    ShaderCameraPose own;
+    ShaderFrameCameras cameras;
+    const auto confirm = [&](float yaw, int32_t learned) {
+      return cameras.confirmEye(lens * cameraView(Vector3(0.f), yaw), kRelative, registers, 8, &everyRegister, learned, own);
+    };
+
+    const Vector3 eye(812.f, 31.f, 1040.f);
+    registers[2] = Vector4(3.f, 0.5f, -2.f, 1.f);
+    require(confirm(0.7f, 2) == -1, "A register is trusted without a second source.");
+    cameras.record(pose(eye, 0.7f), kNamed);
+    require(confirm(0.7f, 2) == -1, "A register 1,000 units off is trusted.");
+    registers[5] = Vector4(eye, 0.f);
+    require(confirm(0.7f, 2) == 5 && length(eyeOf(own) - eye) < 0.01f, "The register that holds the confirmed position is not found.");
+    require(confirm(0.7f, 5) == 5, "The right learned register is refused.");
+    require(cameras.confirmEye(lens * cameraView(eye, 0.7f), kRelative, registers, 8, &everyRegister, 5, own) == -1,
+            "A draw with world positions is placed relative to the camera.");
+
+    // A move of 300 units in one frame counts as soon as this frame's camera is known, and not before.
+    const Vector3 moved(600.f, 180.f, 890.f);
+    registers[5] = Vector4(moved, 0.f);
+    require(confirm(0.8f, 5) == -1, "The last frame's camera confirms this frame's.");
+    cameras.reset();
+    cameras.record(pose(moved, 0.8f), kNamed);
+    require(confirm(0.8f, 5) == 5 && length(eyeOf(own) - moved) < 0.01f, "A fast move with a second source is refused.");
+    registers[5] = Vector4(moved + Vector3(2.f, 0.f, 0.f), 0.f);
+    require(confirm(0.8f, 5) == -1, "A position 2 units off the confirmed camera is trusted.");
+
+    registers[5] = Vector4(moved, 0.f);
+    cameras.reset();
+    cameras.record(pose(moved, 0.8f), kRelative);
+    require(confirm(0.8f, 5) == -1, "A shader confirms itself.");
+    cameras.record(pose(moved, 0.8f), kOther);
+    require(confirm(0.8f, 5) == 5, "Two shaders do not confirm a camera.");
+    cameras.reset();
+    cameras.record(pose(moved, 2.f), kNamed);
+    require(confirm(0.8f, 5) == -1, "Another view at the same place confirms the camera.");
+  }
+
 }
 
 int main() {
@@ -239,6 +368,9 @@ int main() {
     testSubGridReplayMotion();
     testWorldReplayResidual(false);
     testWorldReplayResidual(true);
+    testRelativeClip();
+    testRelativeClipFarFromOrigin();
+    testFrameCameras();
   } catch (const std::exception& error) {
     std::cerr << error.what() << std::endl;
     return 1;
