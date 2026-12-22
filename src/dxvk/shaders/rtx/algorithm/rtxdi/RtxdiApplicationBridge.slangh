@@ -411,8 +411,11 @@ RAB_Surface RAB_GetGBufferSurface(ivec2 pixel, bool previousFrame)
     surface.opaqueSurfaceMaterialInteraction.metalness = float(opaqueLayerTexelToMetalnessByte(layerTexel)) / 255.0f;
   }
 #endif
+  // Every material with OpenPBR inputs gets the flag, as at creation, not only one with coat, fuzz or metal tint words, so
+  // that in Opt-in the target sees the lobes final shading uses (thin-walled transmission's 1 - s on the diffuse
+  // reflection among them).
   if (subsurfaceMaterialIndex != SURFACE_INDEX_INVALID &&
-      (surface.opaqueSurfaceMaterialInteraction.flags & OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_LAYERS) != 0 &&
+      cb.opaqueMaterialArgs.energyConservingBsdfMode != ENERGY_CONSERVING_BSDF_MODE_LEGACY &&
       (surfaceMaterialExtensions[subsurfaceMaterialIndex].data[0].x & SURFACE_MATERIAL_EXTENSION_FLAG_BSDF_ENTRY) != 0 &&
       (surfaceMaterialExtensions[subsurfaceMaterialIndex + 1].data[0].x & SURFACE_MATERIAL_BSDF_ENTRY_FLAG_OPEN_PBR) != 0)
   {

@@ -30,6 +30,46 @@ Entry format:
 
 ## 2026-12-22
 
+### Spec/gloss metals: optional gloss band turns dirt painted only into the gloss channel into a non-metal
+Spec/gloss content often keeps a metal's full specular level under its dirt and wear and paints the dirt only into the gloss channel, so metal-from-specular texels (`remixapi_MaterialInfoOpaqueSpecGlossEXT` with a metal ramp) render that dirt as rough metal at the clean metal's reflectance: bright grey blotches that catch the sky where the source game shows dark grime. A new gloss band blends such texels from metal to a non-metal that keeps the texture's base colour and the standard 0.04 F0. Off by default, so no game changes until it sets the two options; it also turns uniformly rough metals into non-metals, so the band should stay below the gloss of a game's intended rough metals.
+- Options: added `rtx.opaqueMaterial.specularMetalGlossLow` and `rtx.opaqueMaterial.specularMetalGlossHigh` (default 0 and 0, off; menu: next to "Material Dielectric Specular").
+- Commits: this branch, ported from the Fallout 4 line (250a6989f70).
+
+### Fix: thick translucency with subsurface scattering turned off
+With both `rtx.subsurface.enableThinOpaque` and `rtx.subsurface.enableDiffusionProfile` off, the G-buffer reads cleared the slot that holds a translucent surface's source material, so a ray entering thick translucency (glass, water) at the first hit took material 0 as its medium: wrong colour and attenuation through it. The slot is now cleared for opaque surfaces only. Both options are on by default, so only games or settings that turn both off see a change.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (07a4ead9072).
+
+### Fix: less light noise on opted-in thin-walled materials
+With `rtx.opaqueMaterial.energyConservingBsdf.mode` at "Opt-in materials only", RTXDI's target function treated a material with OpenPBR inputs but no coat, fuzz or metal tint as a legacy material, so for thin-walled leaves it chose lights for a diffuse reflection the final shading does not have. It now reads the material's OpenPBR flag as material creation does. Only the choice of light samples changes (less noise, the same average). The default mode "All opaque materials" renders the same as before.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (4de7e6d0d87).
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md)
+
+### Fix: leaves no longer shadow their own indirect light from behind
+ReSTIR GI's final visibility test (`rtx.restirGI.useFinalVisibility`, on by default) started its ray on the viewer's side of a thin-opaque surface, so a light sample behind a leaf had to cross the leaf itself and came out shadowed, dropping the indirect light the leaf transmits. The ray now starts on the sample's side, as the direct light visibility rays already do. Changes the look of thin-opaque subsurface materials (leaves, grass, paper) in every game that has them while ReSTIR GI is on: back-lit foliage gets its transmitted indirect light. Other materials are unchanged.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (6c59f752923).
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md)
+
+### Fix: thin-walled leaves keep their diffuse reflection
+Under the energy-conserving BSDF, a thin-walled material (thin-opaque subsurface with a measurement distance of at most 0.05, such as leaves and paper) splits its diffuse energy into reflection and transmission by the share s = max(t) / max(albedo). The transmission colour t did not get the albedo's later factors, so dark texels and coated leaves lost most or all of their diffuse reflection, and black texels still let the constant through. Now t follows the material's final albedo when the albedo texture is its transmission texture, takes the albedo's darkening from the coat and detail layers otherwise, and without a transmission texture is capped at the constant's largest channel times the albedo. Changes the look of thin-walled materials in every game that has them (the default mode shades all opaque materials with this BSDF): dark and coated leaves reflect more and black texels no longer glow from behind. Other materials are unchanged.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (49fcca0e369 without its wetness parts, 22bdd532988).
+- Docs: [FoliageSystem.md](../documentation/FoliageSystem.md)
+
+### Fix: split coat PSR reflections lost part of their ReSTIR GI light
+With `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` and ReSTIR GI's MIS on (`rtx.restirGI.misMode` not 0), the mirror image of a split pixel got its ReSTIR GI specular light only on the frames that picked it, so its indirect reflection came out too dark by the share of frames that lit the kept surface. It is now added on every frame, and the NEE cache's first-bounce sample on those frames gets its MIS weight instead of being counted twice. Only pixels split by that option change; it is off by default, so other games see no difference. Derived from the code; not measured in a game yet.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (c2adbee7a61, c4e973c4289) without its A/B switch `splitCoatPsrReSTIRGISpecularSelectedOnly`.
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
+### Split coat PSR: less noise where the mirror lobe reflects the sky
+With `rtx.opaqueMaterial.energyConservingBsdf.enableSplitCoatPsr` on, a split pixel whose PSR ray misses (a wet street or a lacquered surface reflecting the sky) now lights its kept surface on every frame at full weight. Before, the frames that picked the PSR surface had nothing left to light, so the kept surface was lit on only part of the frames at a higher weight: the same average, with up to 4x the noise. Only pixels split by that option change; it is off by default, so other games see no difference.
+- Options: none.
+- Commits: this branch, ported from the Fallout 4 line (d309df7cd05, 1ea9c6a9df0).
+- Docs: [EnergyConservingBsdf.md](../documentation/EnergyConservingBsdf.md)
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

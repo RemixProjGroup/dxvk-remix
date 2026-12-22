@@ -4001,9 +4001,9 @@ void geometryResolverApplyUnorderedDecalsPass(ivec2 pixelCoordinate) {
 static const uint kSplitCoatPsrRngOffset = 0x5350u;
 
 // Writes the kept surface of a split coat PSR pixel, its first hit without the PSR ray's lobe, to the secondary
-// images (documentation/EnergyConservingBsdf.md, "Split coat PSR"). The coherent images are written always and the
-// stochastic ones only where the kept surface is integrated, as for a secondary surface written by the PSR passes.
-void geometryResolverStoreSplitPSRKeptSurface(ivec2 pixelCoordinate, OpaqueSplitPSRSample splitPSRSample, bool psrSelected)
+// images (documentation/EnergyConservingBsdf.md, "Split coat PSR"). The stochastic images are written on every frame,
+// since a PSR ray that misses hands the frame to the kept surface after the PSR pass has replaced the first hit.
+void geometryResolverStoreSplitPSRKeptSurface(ivec2 pixelCoordinate, OpaqueSplitPSRSample splitPSRSample)
 {
   const float perceptualRoughness = PrimaryPerceptualRoughness[pixelCoordinate];
   // The base mirror goes to the PSR ray, so the kept surface has a base F0 of 0, and its denoiser roughness is the
@@ -4032,15 +4032,12 @@ void geometryResolverStoreSplitPSRKeptSurface(ivec2 pixelCoordinate, OpaqueSplit
       virtualShadingNormal * 2.0f - 1.0f, denoiserPerceptualRoughness, MATERIAL_ID_DEFAULT);
   }
 
-  if (!psrSelected)
-  {
-    // The raw cone radius, whose sign marks a stored view direction.
-    SecondaryViewDirection[pixelCoordinate] = PrimaryViewDirection[pixelCoordinate];
-    SecondaryConeRadius[pixelCoordinate] = PrimaryConeRadius[pixelCoordinate];
-    SecondaryWorldPositionWorldTriangleNormal[pixelCoordinate] = aliasedData0.PrimaryWorldPositionWorldTriangleNormal[pixelCoordinate];
-    SecondaryPositionError[pixelCoordinate] = PrimaryPositionError[pixelCoordinate];
-    SecondaryLayerSurface[pixelCoordinate] = uint2(SharedMaterialData0[pixelCoordinate], SharedSurfaceIndex[pixelCoordinate]);
-  }
+  // The raw cone radius, whose sign marks a stored view direction.
+  SecondaryViewDirection[pixelCoordinate] = PrimaryViewDirection[pixelCoordinate];
+  SecondaryConeRadius[pixelCoordinate] = PrimaryConeRadius[pixelCoordinate];
+  SecondaryWorldPositionWorldTriangleNormal[pixelCoordinate] = aliasedData0.PrimaryWorldPositionWorldTriangleNormal[pixelCoordinate];
+  SecondaryPositionError[pixelCoordinate] = PrimaryPositionError[pixelCoordinate];
+  SecondaryLayerSurface[pixelCoordinate] = uint2(SharedMaterialData0[pixelCoordinate], SharedSurfaceIndex[pixelCoordinate]);
 }
 #endif
 
@@ -4117,7 +4114,11 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
   else
   {
     polymorphicSurfaceMaterialInteraction.fdata5 = 0.0f;
-    polymorphicSurfaceMaterialInteraction.idata0 = 0;
+    // A translucent surface's idata0 is its source material index and a portal's is its portal index, both from the G-buffer.
+    if (polymorphicSurfaceMaterialInteraction.type == surfaceMaterialTypeOpaque)
+    {
+      polymorphicSurfaceMaterialInteraction.idata0 = 0;
+    }
     polymorphicSurfaceMaterialInteraction.i32data0 = 0;
     polymorphicSurfaceMaterialInteraction.i32data1 = 0;
     polymorphicSurfaceMaterialInteraction.bdata1 = 0;
@@ -4251,7 +4252,7 @@ uint geometryPSRPreparePass(ivec2 pixelCoordinate) {
   // go to the layer surface image, since the PSR surface keeps the Shared images.
   if (splitPSR)
   {
-    geometryResolverStoreSplitPSRKeptSurface(pixelCoordinate, splitPSRSample, splitPSRSelected);
+    geometryResolverStoreSplitPSRKeptSurface(pixelCoordinate, splitPSRSample);
   }
 #endif
 
@@ -4446,11 +4447,11 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate) {
 #if OPAQUE_MATERIAL_BSDF_LAYERS
   // The resolver writes the PSR surface's shadow terminator offset as the primary surface's. A split coat PSR pixel
   // that integrates its kept surface keeps the first hit's, which the G-buffer pass wrote.
-  const bool keepSplitTerminatorFix =
-    cb.shadowTerminatorArgs.enableOffset && !push.isTransmissionPSR &&
-    cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR && !geometryFlags.primarySelectedIntegrationSurface;
+  const bool splitReflection =
+    !push.isTransmissionPSR && cb.opaqueMaterialArgs.enableSplitCoatPsr && geometryFlags.splitPSR;
+  const bool saveSplitTerminatorFix = cb.shadowTerminatorArgs.enableOffset && splitReflection;
   float splitTerminatorFix = 0.0f;
-  if (keepSplitTerminatorFix)
+  if (saveSplitTerminatorFix)
   {
     splitTerminatorFix = SharedTerminatorFix[pixelCoordinate];
   }
@@ -4461,9 +4462,27 @@ void geometryPSRResolverPass(ivec2 pixelCoordinate) {
   geometryPSRResolver(geometryPSRResolverState);
 
 #if OPAQUE_MATERIAL_BSDF_LAYERS
-  if (keepSplitTerminatorFix)
+  // A split coat PSR ray that misses leaves nothing to integrate on the PSR surface, since its sky is already in the
+  // radiance. The kept surface is integrated instead, at pdf 1, on every frame, whichever surface the frame selected
+  // (documentation/EnergyConservingBsdf.md, "Split coat PSR").
+  // A frame that selected the PSR surface also hands its flags back to the kept surface.
+  const bool splitPSRMissed = splitReflection && PrimaryConeRadius[pixelCoordinate] == 0.0f;
+  if (saveSplitTerminatorFix && (splitPSRMissed || !geometryFlags.primarySelectedIntegrationSurface))
   {
     SharedTerminatorFix[pixelCoordinate] = splitTerminatorFix;
+  }
+
+  if (splitPSRMissed)
+  {
+    SharedIntegrationSurfacePdf[pixelCoordinate] = 1.0f;
+  }
+
+  if (splitPSRMissed && geometryFlags.primarySelectedIntegrationSurface)
+  {
+    geometryFlags = geometryFlagsReadFromGBuffer(pixelCoordinate, SharedFlags);
+    geometryFlags.primarySelectedIntegrationSurface = false;
+    geometryFlagsWriteToGBuffer(geometryFlags, pixelCoordinate, SharedFlags);
+    return;
   }
 #endif
 
