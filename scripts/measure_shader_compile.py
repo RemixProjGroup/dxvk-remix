@@ -102,6 +102,16 @@ def spirvStats(path):
     return {'bytes': len(words) * 4, 'instructions': count}
 
 
+def neededExtensions(words):
+    """Returns the device extensions the shader's capabilities need, of those in EXTENSION_OF_CAPABILITY."""
+    needed = set()
+    i = 5
+    while i < len(words) and words[i] & 0xffff == 17:  # OpCapability, always first in a module
+        needed.add(EXTENSION_OF_CAPABILITY.get(words[i + 1]))
+        i += words[i] >> 16
+    return needed - {None}
+
+
 def reflect(words):
     """Returns (stage, descriptor bindings {set: {binding: (type, count)}}, uses push constants)."""
     decorations = {}
@@ -199,6 +209,12 @@ OPTIONAL_EXTENSIONS = [
     ('VK_KHR_fragment_shader_barycentric', 1000203000),
     ('VK_EXT_opacity_micromap', 1000396005),
 ]
+
+# SPIR-V capabilities that need a device extension, which a CPU driver may lack.
+EXTENSION_OF_CAPABILITY = {5383: 'VK_NV_ray_tracing_invocation_reorder', 5381: 'VK_EXT_opacity_micromap'}
+
+# The probe's exit code when the driver lacks an extension the shader needs.
+EXIT_UNSUPPORTED = 3
 
 Handle = ctypes.c_void_p
 U32 = ctypes.c_uint32
@@ -356,6 +372,10 @@ def probe(spvPath, timeoutPayload):
     extensionList = (ExtensionProperties * extensionCount.value)()
     vk.vkEnumerateDeviceExtensionProperties(physical, None, ctypes.byref(extensionCount), extensionList)
     available = {e.extensionName.decode() for e in extensionList}
+    missing = neededExtensions(words) - available
+    if missing:
+        print(json.dumps({'unsupported': sorted(missing), 'device': deviceName, 'driverVersion': driverVersion}), flush=True)
+        os._exit(EXIT_UNSUPPORTED)
 
     # Every feature the device has is enabled, as the runtime enables what its shaders use.
     enabled = []
@@ -455,14 +475,18 @@ def probe(spvPath, timeoutPayload):
                                            ctypes.addressof(pipeline), None)
         elapsed = time.perf_counter() - start
     check(result, 'pipeline creation')
-    print(json.dumps({'seconds': elapsed, 'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}))
+    print(json.dumps({'seconds': elapsed, 'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}), flush=True)
+    # The NVIDIA driver keeps threads busy after it returns a ray generation pipeline, and its cleanup at a normal
+    # exit crashes while they run.
+    os._exit(0)
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # Measuring a set of shaders
 # ---------------------------------------------------------------------------------------------------------------
 
-# A changed pipeline that the time limit leaves unmeasured may have this many more instructions than its base.
+# A changed pipeline that the time limit or a missing driver extension leaves unmeasured may have this many more
+# instructions than its base.
 MAX_UNMEASURED_GROWTH_PCT = 5.0
 
 
@@ -490,12 +514,12 @@ def listShaders(directory, patterns):
     return shaders
 
 
-def probeEnvironment(icd):
+def probeEnvironment(icd, cacheDir):
     env = dict(os.environ)
     # The NVIDIA, Mesa and AMD drivers' own disk caches. The cache path points at an empty directory as well,
     # in case a driver ignores the switch.
     env['__GL_SHADER_DISK_CACHE'] = '0'
-    env['__GL_SHADER_DISK_CACHE_PATH'] = tempfile.mkdtemp(prefix='measure_shader_compile_')
+    env['__GL_SHADER_DISK_CACHE_PATH'] = cacheDir
     env['MESA_SHADER_CACHE_DISABLE'] = 'true'
     env['MESA_DISK_CACHE_SINGLE_FILE'] = '0'
     env['AMD_VK_PIPELINE_CACHE_FILENAME'] = ''
@@ -510,14 +534,19 @@ def measureOne(path, runs, timeout, icd, payload):
     times = []
     info = {}
     error = None
+    unsupported = None
     for _ in range(runs):
-        env = probeEnvironment(icd)
         try:
-            out = subprocess.run([sys.executable, os.path.abspath(__file__), '--probe', path, '--payload', str(payload)],
-                                 env=env, capture_output=True, text=True, timeout=timeout)
+            with tempfile.TemporaryDirectory(prefix='measure_shader_compile_', ignore_cleanup_errors=True) as cacheDir:
+                out = subprocess.run([sys.executable, os.path.abspath(__file__), '--probe', path, '--payload', str(payload)],
+                                     env=probeEnvironment(icd, cacheDir), capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             times.append(float(timeout))
             error = 'timed out after %d s' % timeout
+            break
+        if out.returncode == EXIT_UNSUPPORTED:
+            info = json.loads(out.stdout.strip().splitlines()[-1])
+            unsupported = info['unsupported']
             break
         if out.returncode != 0:
             error = (out.stderr.strip().splitlines() or ['probe failed'])[-1]
@@ -528,6 +557,7 @@ def measureOne(path, runs, timeout, icd, payload):
         'runs': times,
         'median': statistics.median(times) if times else None,
         'error': error,
+        'unsupported': unsupported,
         'device': info.get('device'),
         'driverVersion': info.get('driverVersion'),
     }
@@ -604,12 +634,13 @@ def measureWithinLimit(baseShaders, newShaders, args):
         results[name] = row
         print('[%d/%d, %.0f min] %s: %s -> %s s%s' % (
             len(results), len(ranked), (time.monotonic() - start) / 60, name, formatTime(base and base['median']),
-            formatTime(new['median']), ' (%s)' % new['error'] if new['error'] else ''), file=sys.stderr, flush=True)
+            formatTime(new['median']), ' (%s)' % describeFailure(new) if describeFailure(new) else ''), file=sys.stderr, flush=True)
 
     with concurrent.futures.ThreadPoolExecutor(max(args.jobs, 1)) as pool:
         list(pool.map(run, ranked))
 
-    notes = ['%d changed pipeline(s) have new code, %d of them measured.' % (len(ranked), len(results))]
+    measured = sum(1 for r in results.values() if r['new']['median'] is not None)
+    notes = ['%d changed pipeline(s) have new code, %d of them measured.' % (len(ranked), measured)]
     if sameCode:
         notes.append('%d more changed only in constants, offsets or names, so they were not measured.' % sameCode)
     breaches = []
@@ -623,6 +654,28 @@ def measureWithinLimit(baseShaders, newShaders, args):
             if growth > MAX_UNMEASURED_GROWTH_PCT:
                 breaches.append('%s: %.1f %% more instructions, and the time limit left it unmeasured' % (name, growth))
     return results, notes, breaches
+
+
+def describeFailure(measured):
+    if measured['unsupported']:
+        return 'the driver has no ' + ', '.join(measured['unsupported'])
+    return measured['error']
+
+
+def compareUnsupported(results):
+    """Compares the instruction counts of the pipelines the driver has no extension for. Returns (notes, breaches)."""
+    rows = [r for r in results.values() if (r.get('new') or {}).get('unsupported')]
+    if not rows:
+        return [], []
+    growth = {r['pipeline']: 100.0 * (r['new']['spv']['instructions'] / r['base']['spv']['instructions'] - 1)
+              for r in rows if r.get('base')}
+    extensions = sorted({e for r in rows for e in r['new']['unsupported']})
+    note = '%d pipeline(s) need %s, which this driver does not have, so they were not measured.' % (
+        len(rows), ' or '.join(extensions))
+    if growth:
+        note += ' Their instruction counts grew by %.2f %% at most.' % max(max(growth.values()), 0)
+    return [note], ['%s: %.1f %% more instructions, and this driver cannot compile it' % (name, value)
+                    for name, value in sorted(growth.items()) if value > MAX_UNMEASURED_GROWTH_PCT]
 
 
 def describe(shaders, name, measured):
@@ -715,6 +768,9 @@ def main():
                 row['new'] = describe(newShaders, name, measureOne(newShaders[name]['path'], args.runs, args.timeout, args.icd, args.payload))
         results[name] = row
 
+    unsupportedNotes, unsupportedBreaches = compareUnsupported(results)
+    notes += unsupportedNotes
+    breaches += unsupportedBreaches
     for name, row in results.items():
         new = row.get('new')
         base = row.get('base')
@@ -730,8 +786,12 @@ def main():
     newTotal = sum(r['new']['median'] for r in results.values() if r.get('new') and r['new'].get('median') is not None)
     if args.time_limit_minutes > 0:
         # Only a part of the base is measured, so the time of added pipelines has nothing to be a percentage of.
-        newTotal = sum(r['new']['median'] for r in results.values() if r.get('base') and r['new'].get('median') is not None)
-        notes.append('The total leaves out added pipelines.')
+        # A pipeline whose base or new compile failed would count on one side only.
+        pairs = [(r['base']['median'], r['new']['median']) for r in results.values()
+                 if r.get('base') and r['base'].get('median') is not None and r['new'].get('median') is not None]
+        baseTotal = sum(p[0] for p in pairs)
+        newTotal = sum(p[1] for p in pairs)
+        notes.append('The total leaves out added pipelines and those with a failed compile.')
     # In seconds too: a few small shaders sum up to hundredths of a second, where 10 % is measuring noise.
     allowedTotal = max(baseTotal * args.max_total_pct / 100.0, args.max_regress_seconds)
     if baseShaders and baseTotal > 0 and newTotal - baseTotal > allowedTotal:
