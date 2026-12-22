@@ -109,11 +109,9 @@ namespace OmmCoverageRules {
     uint32_t best = count;
     uint32_t bestAge = 0;
     for (uint32_t i = 0; i < count; i++) {
-      if (!eligible(i)) {
-        continue;
-      }
+      // The age test comes first, because eligible() costs several lookups per entry of a long queue.
       const uint32_t age = currentFrame - queuedFrameAt(i);
-      if (best == count || age > bestAge) {
+      if ((best == count || age > bestAge) && eligible(i)) {
         best = i;
         bestAge = age;
       }
