@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Fix: GPU particle emitters with different particle materials on one draw no longer share a system
+Particle systems were keyed by the game draw's material and the particle description only, so USD replacement prims on one draw whose particle materials differ (for example a sky-lit and a plain emitter) shared one system and all rendered with the first emitter's material. The key now also includes the material the particles render with, mixed so that equal hashes cannot cancel, and the system stores the same key, so a spawn context whose emitter was destroyed finds its system again.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-usd-particle-system-key`.
+
 ### USD mods: second texture coordinate set and detail layers
 A USD mod can now use the detail normal and masked layer that only the Remix API could set: a mesh's `primvars:st1` is read as its second texture coordinate set, and an opaque shader's 15 `inputs:detail_*` / `inputs:layer_*` inputs fill the same layers as `remixapi_MaterialInfoOpaqueDetailLayersEXT` and its weights struct, under the names the toolkit already writes. The first set's lookup order is unchanged, so `st1` is the second set only next to `st`, `uv` or `st0`, and a mesh with `UVMap` and `st1` keeps reading `st1` first and logs a warning. Materials and meshes without them keep their hashes.
 - Options: none.
