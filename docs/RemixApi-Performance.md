@@ -268,6 +268,26 @@ is refit rather than rebuilt, and motion vectors stay correct. Keep the surface 
 refresh is ignored. A new hash per update gives the scene a new object each time, with no motion vectors and no
 denoiser history, which shows as ghosting.
 
+A refresh with other vertex or index counts is rebuilt as new geometry for that frame (a full BLAS build, no motion
+vectors for that frame). A host whose element count varies, such as a particle system, can round the count up to a
+few size steps and pad with zero-area triangles, so the counts change rarely.
+
+**Refresh every frame without allocating.** With `rtx.hostImport.refreshGeometryInPlace` (off by default), a refresh
+with the same vertex and index sizes as the surface's last refresh is written into that surface's own host-visible
+buffers. Each buffer keeps a few physical copies in rotation, and a copy is reused only once no GPU work reads it, as
+D3D9 does for a discarded dynamic buffer. Without it, every refresh allocates new buffers. The `[MeshRefresh]` line
+counts surfaces written in place and surfaces that allocated. Skinned surfaces, and indexed surfaces while
+`rtx.hostImport.deviceLocalStaticMeshes` is on, keep the usual path. One behaviour differs: the previous refresh's
+buffers are reused, so code that kept the previous geometry and reads its vertices on the CPU after the next refresh
+sees the new vertices. The runtime's own readers take the current geometry, but the option stays off by default
+because of this difference.
+
+**Particle BLASes.** With `rtx.rebuildParticleBlas` (off by default), the BLAS of geometry with the particle category
+is rebuilt on every frame its vertices change instead of refit. Particles respawn in new places all the time, so a
+refit keeps the tree of the frame the BLAS was built and rays through the cloud test large, overlapping boxes. The
+rebuild alternates between the geometry's BLAS and a spare one, so it allocates nothing per frame. The `[AccelMem]` line
+counts `particle rebuilds` and how many went into the spare.
+
 **Keep surfaces few.** Each surface of a mesh becomes its own instance in the scene. The legacy lane's preserve path
 applies only to single-surface draws. Merge surfaces that share a material before you send them.
 
@@ -470,6 +490,8 @@ work of p50 5.2 / p95 6.3 ms fit fully inside a 6-8 ms present wait and added no
 - `rtx.present.presentWaitPacing` = 1 waits for the previous present before submitting the frame's ray tracing work. A
   GPU-bound host with repeating 80-160 ms stalls in its flip queue had them fixed by these two together, at a cost of
   about 3 fps. Adding `rtx.present.presentWaitPreGateFlush` then took that frame from 21.4 ms to 20.6 ms with no judder.
+  Under Wine and Proton 1 does nothing, because the wait would lock the frame rate to whole fractions of the screen's
+  refresh rate; 2 turns it on there too.
 
 Use these only if you see uneven frame delivery. The `[Perf]` line prints present intervals, which is where it shows.
 

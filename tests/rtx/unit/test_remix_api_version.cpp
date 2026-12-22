@@ -22,7 +22,8 @@
 
 // Checks the Remix API version rules in src/util/util_remix_api_version.h:
 // - which client versions the runtime and the bridge client accept;
-// - how much of remixapi_Interface InitializeLibrary writes for each accepted version.
+// - how much of remixapi_Interface InitializeLibrary writes for each accepted version;
+// - which versions the bridge client keeps when several modules of one process initialise the API.
 
 #include <cstdio>
 #include <cstring>
@@ -103,6 +104,10 @@ namespace {
                  "1.12 appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 13, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
                  "1.13 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 16, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.14 to 1.16 append no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 17, 0), offsetof(remixapi_Interface, DrawParticleBatch) + sizeof(void*),
+                 "a 1.17 client gets the particle batch slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");
@@ -110,10 +115,50 @@ namespace {
     testRejected(REMIXAPI_VERSION_MAKE(0, 6, 12), "an NVIDIA 0.6.12 client");
     testRejected(REMIXAPI_VERSION_MAKE(0, 1003, 0), "a 0.1003.0 client from another fork");
   }
+
+  // Two API clients in one process, as the bridge client records them (ClientVersionSet).
+  void testClientVersionSet() {
+    constexpr uint64_t kNew = REMIXAPI_VERSION_MAKE(1, 13, 0);
+    constexpr uint64_t kOld = REMIXAPI_VERSION_MAKE(0, 1000, 1);
+    constexpr uint64_t kOldest = REMIXAPI_VERSION_MAKE(0, 1000, 0);
+
+    {
+      ClientVersionSet set;
+      check(!set.note(kNew), "a first caller is not older than anything");
+      check(set.forwardingVersion() == kNew && set.layoutVersion() == kNew, "one caller: both versions are its own");
+      check(!set.note(kNew), "the same caller again is not older");
+      check(set.calls == 2, "every call is counted");
+    }
+    {
+      // As seen with New Vegas RTX: a plugin built for an old header initialises after the wrapper.
+      ClientVersionSet set;
+      set.note(kNew);
+      check(set.note(kOld), "an older caller after a newer one is reported");
+      check(set.forwardingVersion() == kNew, "an older caller after a newer one keeps the newer forwarding version");
+      check(set.layoutVersion() == kOld, "an older caller after a newer one sets the layout version");
+    }
+    {
+      ClientVersionSet set;
+      set.note(kOld);
+      check(!set.note(kNew), "a newer caller after an older one is not reported");
+      check(set.forwardingVersion() == kNew, "the order of the callers does not matter for forwarding");
+      check(set.layoutVersion() == kOld, "the order of the callers does not matter for the layout");
+    }
+    {
+      // A 0.1000.0 caller anywhere keeps the 0.6.4 OpaqueEXT copy for every caller, so its struct is never over-read.
+      ClientVersionSet set;
+      set.note(kOldest);
+      set.note(kNew);
+      check(set.layoutVersion() < REMIXAPI_VERSION_MAKE(0, 1000, 1), "a 0.1000.0 caller keeps the short OpaqueEXT layout");
+      check(set.forwardingVersion() >= REMIXAPI_VERSION_MAKE(1, 6, 0), "a 0.1000.0 caller does not lower forwarding");
+    }
+    check(REMIXAPI_VERSION_MAKE(0, 1000, 9) < REMIXAPI_VERSION_MAKE(1, 0, 0), "0.1000.x orders before 1.0");
+  }
 }
 
 int main() {
   testVersions();
+  testClientVersionSet();
   if (g_failures != 0) {
     std::printf("%d failures\n", g_failures);
     return -1;

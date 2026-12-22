@@ -373,6 +373,14 @@ struct GeometryPSRResolverState : IBasePayloadState
     set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 11, newValue); }
   }
 
+  // The PSR ray left a view model surface (the camera ray's first hit). Unlike isViewModelSurface, it marks the
+  // resolved primary surface as a view model pixel only for the screen-space passes (PrimarySurfaceFlags).
+  property bool firstHitViewModel
+  {
+    get { return packedFlagGet(_encodedFlags, 1 << 12); }
+    set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 12, newValue); }
+  }
+
   property bool directionAltered
   {
       get { return false; }
@@ -420,8 +428,8 @@ struct GbufferPSRData
 
 // Encodes various PSR data into storage formats
 // Note: mediumMaterialIndex occupies 21 bits (SURFACE_INDEX_BIT_COUNT), leaving 11 bits for
-// geometry flag data.  Only portalSpace (2 bits) and objectMask dynamic bits (4 bits) are
-// needed on unpack, so we compress the full geometry flags into 6 bits above the index.
+// geometry flag data. Only portalSpace (2 bits), objectMask dynamic bits (4 bits) and isViewModel (1 bit)
+// are needed on unpack, so we compress the full geometry flags into 7 bits above the index.
 GbufferPSRData packPSRData(Ray sampledRay, uint mediumMaterialIndex, f16vec3 attenuation,
   vec4 accumulatedRotation, uint packedGeometryFlags)
 {
@@ -431,10 +439,12 @@ GbufferPSRData packPSRData(Ray sampledRay, uint mediumMaterialIndex, f16vec3 att
   // portalSpace is at bits 3-4, objectMask dynamic bits at bits 11-14 of packedGeometryFlags.
   const uint portalSpaceBits = (packedGeometryFlags >> 3) & 0x3;
   const uint objectMaskDynBits = (packedGeometryFlags >> 11) & 0xF;
+  const uint viewModelBit = (packedGeometryFlags >> 2) & 0x1;
   psrData.mediumMaterialIndexAndGeometryFlags =
     (mediumMaterialIndex & SURFACE_INDEX_MAX_VALUE) |
     (portalSpaceBits << SURFACE_INDEX_BIT_COUNT) |
-    (objectMaskDynBits << (SURFACE_INDEX_BIT_COUNT + 2));
+    (objectMaskDynBits << (SURFACE_INDEX_BIT_COUNT + 2)) |
+    (viewModelBit << (SURFACE_INDEX_BIT_COUNT + 6));
   psrData.attenuation = colorToR11G11B10(attenuation);
   psrData.encodedAccumulatedRotation = packFloat4x16(accumulatedRotation);
   return psrData;
@@ -455,6 +465,7 @@ void unpackPSRData(GbufferPSRData psrData, inout GeometryPSRResolverState geomet
   geometryPSRResolverState.portalSpace = PortalSpace2BitsType((packed >> SURFACE_INDEX_BIT_COUNT) & 0x3);
   const uint objectMaskDynBits = (packed >> (SURFACE_INDEX_BIT_COUNT + 2)) & 0xF;
   geometryPSRResolverState.rayMask = uint8_t(objectMaskDynBits << OBJECT_MASK_ALL_DYNAMIC_FIRST_ACTIVE_BIT_OFFSET) | OBJECT_MASK_ALL;
+  geometryPSRResolverState.firstHitViewModel = ((packed >> (SURFACE_INDEX_BIT_COUNT + 6)) & 0x1) != 0;
 }
 
 void storeReflectionPSRData(GbufferPSRData psrData, uint2 pixelCoordinate)

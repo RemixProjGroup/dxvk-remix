@@ -155,12 +155,44 @@ namespace RemixGui {
 
   // Build a full tooltip for an RtxOption, including layer info and blocking warnings.
   // Non-template implementation to avoid code bloat from template instantiations in the header.
+  namespace {
+    // The option tooltip with `description` in place of the option's own description.
+    std::string buildOptionTooltip(dxvk::RtxOptionImpl* impl, const char* description);
+  }
+
   std::string BuildRtxOptionTooltip(dxvk::RtxOptionImpl* impl) {
     if (!impl) {
       return "";
     }
+    return buildOptionTooltip(impl, impl->getDescription());
+  }
 
-    std::string result = impl->getDescription() ? impl->getDescription() : "";
+  LastOptionRow& GetLastOptionRow() {
+    static LastOptionRow row;
+    return row;
+  }
+
+  void SetTooltipToLastRow(const char* text) {
+    if (text == nullptr || text[0] == '\0') {
+      return;
+    }
+    const LastOptionRow& row = GetLastOptionRow();
+    // Only the row whose reset button is the last item: drawn this frame, in this window, just before this call.
+    if (row.option == nullptr || row.frame != ImGui::GetFrameCount() || row.window != ImGui::GetCurrentWindow() ||
+        row.resetButtonId != ImGui::GetItemID()) {
+      return;
+    }
+    // Same hover test as the wrapper's own tooltip, so this text replaces it.
+    if (!ImGui::IsMouseHoveringRect(row.rect.Min, row.rect.Max)) {
+      return;
+    }
+    const std::string tooltip = buildOptionTooltip(row.option, text);
+    SetTooltipUnformatted(tooltip.c_str());
+  }
+
+  namespace {
+  std::string buildOptionTooltip(dxvk::RtxOptionImpl* impl, const char* description) {
+    std::string result = description ? description : "";
 
     if (!result.empty()) {
       result += "\n\n";
@@ -219,6 +251,7 @@ namespace RemixGui {
 
     return result;
   }
+  } // namespace
 
   bool Checkbox(const char* label, dxvk::RtxOption<bool>* rtxOption) {
     IMGUI_RTXOPTION_WIDGET(Checkbox(label, &value, 0.9f))

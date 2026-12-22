@@ -202,6 +202,14 @@ namespace dxvk {
 
     bool                  m_windowOnRight = true;
     bool                  m_pendingUIOptionsScroll = false;
+    // Live TLAS / Trace Readout: whether it ran last frame, and the BLAS layout settings its averages last restarted for.
+    struct LiveTraceSettings {
+      bool on = false;
+      bool minimize = false;
+      bool fastTrace = false;
+      float cellSize = -1.f;
+    };
+    LiveTraceSettings     m_liveTraceLast;
 
 
     float                 m_windowWidth = m_regularWindowWidth;
@@ -218,6 +226,8 @@ namespace dxvk {
     bool m_wasMenuOpen = false;
     // Where the cursor was when the right mouse button started to turn the free camera.
     std::optional<POINT> m_lookCursor;
+    // ESC closes the open menu this frame, because nothing in the menu was using ESC when the frame began.
+    bool m_escClosesMenu = false;
     bool m_reflexRangesInitialized = false;
     float m_currentGameToRenderDurationMin;
     float m_currentGameToRenderDurationMax;

@@ -39,6 +39,11 @@ namespace dxvk {
            && !RtxOptions::Automation::disableBlockingDialogBoxes();
   }
 
+  void ImGuiFirstUseGuide::neverShowAgain() {
+    LocalData::app().set(kNeverShowFirstUseGuideKey, true);
+    LocalData::app().save();
+  }
+
   bool ImGuiFirstUseGuide::show(ImFont* boldFont) {
     bool wantClose = false;
 
@@ -124,8 +129,7 @@ namespace dxvk {
       ImGui::SameLine();
 
       if (ImGui::Button("Never Show This Again", ImVec2(buttonWidth, 0))) {
-        LocalData::app().set(kNeverShowFirstUseGuideKey, true);
-        LocalData::app().save();
+        neverShowAgain();
         wantClose = true;
       }
     }

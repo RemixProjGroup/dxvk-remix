@@ -46,6 +46,7 @@
 #include <pxr/usd/usdGeom/primvarsAPI.h> 
 #include <pxr/usd/usdSkel/bindingAPI.h>
 #include "usd_include_end.h"
+#include <iterator>
 #include <vector>
 
 using namespace pxr;
@@ -68,6 +69,7 @@ namespace lss {
   inline static const TfToken kColorAttribute("displayColor");
   inline static const TfToken kOpacityAttribute("displayOpacity");
   inline static const TfToken kPoints("points");
+  // The first texture coordinate set is the first of these with a value.
   inline static const TfToken kUvs[] = {
     TfToken("primvars:st"),
     TfToken("primvars:uv"),
@@ -76,6 +78,9 @@ namespace lss {
     TfToken("primvars:st2"),
     TfToken("primvars:UVMap"),
   };
+  // The second texture coordinate set, read by the detail layers (documentation/SecondaryTexcoordLayers.md), when it is
+  // not the first set. A mesh whose first set is st1 (st1 without st, uv or st0) has no second set.
+  inline static const TfToken kSecondUv("primvars:st1");
   inline static const TfToken kDoubleSided("doubleSided");
   inline static const TfToken kOrientation("orientation");
   inline static const TfToken kRightHanded("rightHanded");
@@ -216,6 +221,12 @@ namespace lss {
       const size_t size = sizeof(float) * 2;
       m_vertexDecl.emplace_back(VertexDeclaration { Attributes::Texcoords, offset, size });
       offset += size;
+      // The second set follows the first, so the runtime finds it at a fixed dword offset from the first
+      // (Surface::texcoord1DwordOffset). It needs a first set.
+      if (ppMeshSamplers[Attributes::Texcoords1]) {
+        m_vertexDecl.emplace_back(VertexDeclaration { Attributes::Texcoords1, offset, size });
+        offset += size;
+      }
     }
     if (ppMeshSamplers[Attributes::Colors] || ppMeshSamplers[Attributes::Opacity]) {
       const size_t size = sizeof(uint32_t);
@@ -275,9 +286,25 @@ namespace lss {
     if (!addPrimvarFromAttribute(m_meshPrim.GetDisplayOpacityAttr(), Attributes::Opacity, 0))
       addPrimvarFromAttributeName(kOpacityAttribute, Attributes::Opacity, 0);
 
+    const TfToken* firstUv = nullptr;
     for (const TfToken& uvName : kUvs) {
       if (addPrimvarFromAttributeName(uvName, Attributes::Texcoords, sizeof(float) * 2)) {
+        firstUv = &uvName;
         break;
+      }
+    }
+
+    if (firstUv != nullptr && *firstUv != kSecondUv) {
+      addPrimvarFromAttributeName(kSecondUv, Attributes::Texcoords1, sizeof(float) * 2);
+    } else if (firstUv != nullptr) {
+      // st1 is the first set. A later name with a value (st2, or Blender's UVMap) is then ignored, which usually means
+      // the author meant that one as the first set and st1 as the second: say so once per mesh.
+      for (const TfToken* uvName = firstUv + 1; uvName != std::end(kUvs); ++uvName) {
+        if (m_meshPrim.GetPrim().HasAttribute(*uvName) && m_meshPrim.GetPrim().GetAttribute(*uvName).HasValue()) {
+          Logger::warn(str::format("Prim: ", m_meshPrim.GetPath().GetString(), ", uses primvars:st1 as its first texture coordinate set and ignores ",
+                                   uvName->GetString(), ". To read st1 as the second set (detail layers), name the first set primvars:st."));
+          break;
+        }
       }
     }
 
@@ -517,7 +544,8 @@ namespace lss {
             assert(false); // This attribute should never be in the VertexDeclaration.  Presence in the USD leads to Attributes::Colors existing.
             break;
           }
-          case Attributes::Texcoords: {
+          case Attributes::Texcoords:
+          case Attributes::Texcoords1: {
             ppMeshSamplers[decl.attribute]->SampleBuffer(idx, &m_vertexData[vertexOffset + decl.offset / 4]);
             // Invert texcoord.y for Remix
             m_vertexData[vertexOffset + decl.offset / 4 + 1] = 1.f - m_vertexData[vertexOffset + decl.offset / 4 + 1];
