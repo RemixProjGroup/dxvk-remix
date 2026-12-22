@@ -1,5 +1,6 @@
 // Checks which subgroup size a ray query compute pipeline asks for (src/dxvk/rtx_render/rtx_wave_size_choice.h):
 // - 0, a size the GPU does not offer and a size that is no power of two leave the choice to the driver;
+// - a size smaller than the shaders allow is never required, also when the GPU offers it;
 // - a GPU with one size, or without size control, never gets a request;
 // - a workgroup that needs more waves than the GPU allows never gets a request.
 
@@ -36,6 +37,7 @@ int main() {
   check(WaveSizeChoice::select(32, nvidia, 128), 0, "one size only");
   check(WaveSizeChoice::select(32, intel, 128), 32, "32 on Intel");
   check(WaveSizeChoice::select(64, intel, 128), 0, "64 on Intel");
+  check(WaveSizeChoice::select(16, intel, 128), 0, "smaller than the shaders allow");
   check(WaveSizeChoice::select(32, noControl, 128), 0, "no size control");
   check(WaveSizeChoice::select(32, fewWaves, 64), 32, "just enough waves");
   check(WaveSizeChoice::select(32, fewWaves, 128), 0, "too many waves");
