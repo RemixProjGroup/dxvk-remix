@@ -1,5 +1,5 @@
 ---
-title: RTX Remix fork for path tracing classic games
+title: RTX Remix fork for path tracing in modern and classic games
 hide:
   - navigation
 ---
@@ -10,12 +10,12 @@ hide:
 
 # Remix Plus
 
-**Path tracing for classic games, with a physically based sky, faster scenes and a Remix API built for modern game
-integrations.**
+**A community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games.**
 
 Remix Plus is a community fork of NVIDIA RTX Remix's runtime,
 [`dxvk-remix`](https://github.com/NVIDIAGameWorks/dxvk-remix): the part of RTX Remix that runs inside a game and
-path-traces it. Like `dxvk-remix`, it is built on [DXVK](https://github.com/doitsujin/dxvk). It is created and led by
+path-traces it. Remix Plus adds a physically based sky, faster scenes and a Remix API built for modern game
+integrations. Like `dxvk-remix`, it is built on [DXVK](https://github.com/doitsujin/dxvk). It is created and led by
 [Kim2091](https://github.com/Kim2091) and developed in the
 [RemixPlus/remix-plus](https://github.com/RemixPlus/remix-plus) repository.
 

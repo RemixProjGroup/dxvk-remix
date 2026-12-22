@@ -14,10 +14,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-TITLE = "Remix Plus: RTX Remix fork for path tracing classic games"
+TITLE = "Remix Plus: RTX Remix fork for path tracing in modern and classic games"
 DESCRIPTION = (
-    "Remix Plus is a free, open source community fork of the NVIDIA RTX Remix runtime (dxvk-remix). It adds path "
-    "tracing to classic games, with a physically based sky, faster scenes and a larger Remix API."
+    "Remix Plus is a free, open source community fork of NVIDIA RTX Remix (dxvk-remix) that enables path tracing in "
+    "modern and classic games, with a physically based sky, faster scenes and a larger Remix API."
 )
 
 PAGE = """<!DOCTYPE html>
@@ -51,8 +51,8 @@ PAGE = """<!DOCTYPE html>
   <main>
     <h1>Remix Plus</h1>
     <p>Remix Plus is a community fork of the NVIDIA RTX Remix runtime,
-      <a href="https://github.com/NVIDIAGameWorks/dxvk-remix">dxvk-remix</a>. It runs inside a classic game and
-      path-traces it. It is free and open source.</p>
+      <a href="https://github.com/NVIDIAGameWorks/dxvk-remix">dxvk-remix</a>. It enables path tracing
+      in modern and classic games. It is free and open source.</p>
     <p><a href="{docs}">Read the docs</a> or <a href="{repo}/releases">download the latest release</a>.</p>
 
     <h2>What it adds to RTX Remix</h2>

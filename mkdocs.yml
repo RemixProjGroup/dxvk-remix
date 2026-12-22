@@ -2,7 +2,7 @@
 # Preview: pip install -r wiki/requirements.txt && mkdocs serve
 # How the site is put together: wiki/contributing-docs.md
 site_name: Remix Plus
-site_description: Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games
+site_description: Remix Plus, a community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games
 site_url: https://remixplus.github.io/remix-plus/
 repo_url: https://github.com/RemixPlus/remix-plus
 repo_name: RemixPlus/remix-plus
