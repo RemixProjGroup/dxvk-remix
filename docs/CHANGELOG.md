@@ -35,6 +35,12 @@ Particle systems were keyed by the game draw's material and the particle descrip
 - Options: none.
 - Commits: the commits of branch `fix/20261210-usd-particle-system-key`.
 
+### Fix: an old Remix API plugin no longer turns off a newer one's structs behind the bridge
+The 32-bit bridge client kept one client version, the one from the last `remixapi_InitializeLibrary` call. When a game loaded a plugin built against an old Remix API header after a newer one (seen with New Vegas RTX: third-party plugins built for New Vegas RTX 1.3 next to the 1.4 wrapper), the bridge dropped the newer plugin's material extensions and answered 0 to its `QueryStructSupport` questions, so every API surface lost its normal maps. The client now forwards structs and answers for the newest version any caller passed, reads the one struct whose layout changed (0.1000.0 `remixapi_MaterialInfoOpaqueEXT`) as the oldest caller's, and logs every init with the calling module and its version.
+- Options: none.
+- Commits: this change.
+- Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading
@@ -44,6 +50,33 @@ For every game, a buffer or surface lock that cannot get memory now returns an e
 - Commits: the commit that adds this entry.
 
 ## 2026-12-19
+
+### Raster particles: rain and snow drawn over the path-traced frame
+Rain and snow drawn as blended scene geometry cost every ray that crosses them and are smeared by the denoisers and the upscaler. Raster particles are GPU-simulated emitters drawn in linear HDR after the upscaler and DLSS-NR and before the post-processing stack: lit by the volumetric radiance cache and the sky, depth-tested against the scene at render resolution, kept out under cover by shelter rays that alpha-test cut-out roofs and stop at glass, inside the haze like the scene around them, and hidden at the view model. Rain and snow amounts come from the weather presets (`weather.rain`, `weather.snow`, blended like the sky) or the `__precip.*` game values. They are not seen in reflections, refractions or shadows. Ported from the Fallout 4 alpha line without its surface wetness, which is not on dev.
+- Options: added `rtx.rasterParticles.*` (`enable` default off; budget, spawn budget, rain and snow amounts and looks, shelter, light gain, background light, ambient, anisotropy, minimum width, view-model hiding, debug view). Graphics presets set the particle budget and spawn budget. With `enable` off nothing changes.
+- Measured: Fallout 4, rain at noon, 1920x1080 output, DLSS Performance, RTX 5080: the `RasterParticles` stage takes 0.06 ms (about 27,000 drops), where the game's own rain traced as blended sheets cost about 3.8 ms (two runs, not an in-run A/B).
+- Commits: this PR.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md), [RemixPrecipAPI.md](../documentation/RemixPrecipAPI.md)
+
+### Host particles drawn without ray tracing (Remix API 1.17)
+A host's own particles (smoke, dust, steam) could only be drawn as scene geometry, so every camera ray through them ran up to 128 any-hit steps with a material and lighting evaluation each, and their BLASes were rebuilt every frame. `remixapi_DrawParticleBatch` hands already simulated, textured quads to the raster particle pass instead: sorted back to front, lit like the traced particles (the volumetric radiance cache read per pixel, the sky provider's light scaled by the haze froxels' sky visibility), fogged by the haze, depth-tested against the scene with a soft fade, and drawn after the upscaler. A host can keep them in mirrors, glass and water by also drawing the same quads with `remixapi_InstanceInfoRayVisibilityEXT` (`REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY`): camera rays skip that copy, reflection, refraction and indirect rays see it, and it gets no opacity micromaps. Hosts that call neither see no change. Raster particles are also tested against mirrors and glass without a sky provider (the geometry resolver now writes the PSR surface distance in world units then; the composite without a sky provider does not read it). Batches sent while no frame is ray traced (ray tracing off, shaders still compiling) are dropped at the end of their frame.
+This changes the picture in every game with a first-person view model: what is seen reflected in or refracted through it (a scope lens, polished metal) now counts as part of the view model, so motion blur and depth of field leave it sharp like the rest of the weapon.
+- Options: added `rtx.unorderedResolve.psrMaxSteps` (default 128, the previous limit): the most particle and decal hits a PSR ray walks; 32 matches indirect rays.
+- API: 1.17. Dev goes from 1.13 to 1.17 so that the version and the new slot mean the same as on the Fallout 4 alpha line; 1.14 to 1.16 are that line's versions and append no slot ([RemixApi.md](RemixApi.md), "Version numbers shared with the Fallout 4 line").
+- Commits: this PR.
+- Docs: [RemixApi.md](RemixApi.md), [RasterParticles.md](../documentation/RasterParticles.md)
+
+### Cheaper ray tracing through particles
+Every place a primary or PSR ray crossed a particle ran the full material, the froxel lighting and the fog attenuation, even where the particle is fully see-through, such as the empty corners and soft edges of smoke sprites. With the option on, the hit's opacity (texture alpha, vertex alpha, soft-particle fade) is read first and a hit that adds nothing is skipped. At the default threshold of 0 the image is the same. Glowing materials whose emission does not follow their opacity, parallax and eye materials are always fully evaluated.
+- Options: added `rtx.unorderedResolve.skipTransparentHits` (default off) and `rtx.unorderedResolve.skipOpacityThreshold` (default 0; a small value such as 0.004 skips nearly see-through hits too, a quality trade-off).
+- Commits: this PR.
+
+### Cheaper per-frame mesh refreshes and particle BLASes
+Meshes refreshed every frame with `remixapi_MeshInfoRefreshGeometryEXT` (game particles, effect meshes) allocated new vertex and index buffers on every refresh, and particle BLASes were refit from a tree built for positions the particles had long left. A same-size refresh can now write into the surface's own buffers (a rotation of physical slices, as D3D9 discards a dynamic buffer), and particle BLASes can be rebuilt each frame into a spare BLAS, so neither allocates per frame. The image is the same.
+- Options: added `rtx.hostImport.refreshGeometryInPlace` (default off) and `rtx.rebuildParticleBlas` (default off).
+- Logs: `[MeshRefresh]` counts surfaces written in place and allocated; `[AccelMem]` counts particle rebuilds and spare reuses.
+- Commits: this PR.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
 
 ### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
 A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.
