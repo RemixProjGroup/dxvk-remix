@@ -182,12 +182,19 @@ namespace dxvk {
 
     // Edits rtx.frameRateLimit with a number box and a Set button, and states the limit in force beside them.
     // The box keeps the typed value until Set is pressed, so typing never changes the limit.
+    // When the limit changes elsewhere (developer menu, a preset, a config reload), the box shows the new
+    // value, unless it is being edited.
     // The box starts controlOffsetX from the start of the line.
     void showFrameRateLimitControl(float controlOffsetX) {
-      static int pendingLimit = -1;
+      static int pendingLimit = 0;
+      static uint32_t seededFromLimit = 0;
+      static bool seeded = false;
+      static bool editing = false;
       const uint32_t limit = RtxReflex::frameRateLimit();
-      if (pendingLimit < 0) {
+      if (!seeded || (limit != seededFromLimit && !editing)) {
         pendingLimit = static_cast<int>(limit);
+        seededFromLimit = limit;
+        seeded = true;
       }
 
       ImGui::AlignTextToFramePadding();
@@ -195,6 +202,7 @@ namespace dxvk {
       ImGui::SameLine(controlOffsetX);
       ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
       ImGui::InputInt("##frameRateLimit", &pendingLimit, 0, 0);
+      editing = ImGui::IsItemActive();
       pendingLimit = std::clamp(pendingLimit, 0, 1000);
       RemixGui::SetTooltipToLastWidgetOnHover("The highest frame rate, in frames per second. 0 turns the limit off.");
 
@@ -272,9 +280,11 @@ namespace dxvk {
       }
 
       // Indents the rows that refine the row above them, and keeps their controls in line with the others.
-      void beginSubItems() {
+      // depth is the nesting level of the new sub-items (2 inside another beginSubItems), so their controls
+      // stay lined up with the rows above.
+      void beginSubItems(int depth = 1) {
         ImGui::Indent(ImGui::GetFontSize());
-        RemixGui::PushLabelColumnFixedWidth(m_labelWidth - ImGui::GetFontSize());
+        RemixGui::PushLabelColumnFixedWidth(m_labelWidth - ImGui::GetFontSize() * float(depth));
       }
 
       void endSubItems() {
@@ -733,7 +743,7 @@ namespace dxvk {
     if (fork_hooks::anyFrameGenerationSupported(ctx, dlfgSupported)) {
       sectionHeader("Frame Generation Settings");
       // NV-DXVK start: frame-generation panel (DLSS-G / FSR-FG selector)
-      fork_hooks::showFrameGenerationOptions(ctx, dlfgSupported);
+      fork_hooks::showFrameGenerationOptions(ctx, dlfgSupported, false);
       // NV-DXVK end
     }
 
@@ -876,7 +886,11 @@ namespace dxvk {
         RemixGui::Checkbox("Enable Motion Blur", &postFx.enableMotionBlurObject());
         // NV-DXVK start: depth-of-field quick setting
         RemixGui::Checkbox("Enable Depth of Field", &postFx.dofEnableObject());
+        columns.beginSubItems(2);
+        ImGui::BeginDisabled(!postFx.dofEnable());
         RemixGui::Checkbox("DoF Auto Focus", &postFx.autoFocusEnableObject());
+        ImGui::EndDisabled();
+        columns.endSubItems();
         // NV-DXVK end
         RemixGui::Checkbox("Enable Chromatic Aberration", &postFx.enableChromaticAberrationObject());
         RemixGui::Checkbox("Enable Vignette", &postFx.enableVignetteObject());

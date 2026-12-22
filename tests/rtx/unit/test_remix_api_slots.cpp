@@ -87,6 +87,7 @@ namespace dxvk {
     constexpr size_t kDeformingInterfaceBytes = 51 * sizeof(void*);
     constexpr size_t kInstanceInterfaceBytes = 55 * sizeof(void*);
     constexpr size_t kD3D9ImportInterfaceBytes = 57 * sizeof(void*);
+    constexpr size_t kDistortionInterfaceBytes = 58 * sizeof(void*);
 
   }
 
@@ -101,7 +102,10 @@ namespace dxvk {
     // 1.6 to 1.8 append no slot, so they get the 1.5 interface; 1.9 appends SetDistortionVolumes.
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 5, 0), kD3D9ImportInterfaceBytes, "1.5.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 8, 0), kD3D9ImportInterfaceBytes, "1.8.0 client keeps its canary");
-    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 9, 0), kCurrentInterfaceBytes, "1.9.0 client gets the whole interface");
+    // 1.10 to 1.16 append no slot, so they get the 1.9 interface; 1.17 appends DrawParticleBatch.
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 9, 0), kDistortionInterfaceBytes, "1.9.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 16, 0), kDistortionInterfaceBytes, "1.16.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 17, 0), kCurrentInterfaceBytes, "1.17.0 client gets the whole interface");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),

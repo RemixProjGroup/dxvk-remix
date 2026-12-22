@@ -189,6 +189,7 @@ namespace dxvk {
 
     if (mRecreate) {
       mRecreate = false;
+      Logger::info(str::format("[HistoryReset] frame ", device()->getCurrentFrameId(), ": DLSS-RR created again"));
       // A new context has no history, so the input scale restarts at P.
       resetHistory = true;
       initializeRayReconstruction(ctx);

@@ -287,6 +287,12 @@ namespace dxvk {
       || m_args.updateBounces != bounceLimit;
 
     if (clear) {
+      Logger::info(str::format("[HistoryReset] frame ", frame, ": light cache cleared: requested=", m_resetRequested,
+        " exposureDrift=", frameLog2P - m_cacheLog2P, " flags=", m_compatibilityFlags, "->", compatibilityFlags,
+        " framesSinceUse=", frame - m_lastFrame, " gridScale=", m_args.gridScale, "->", scale,
+        " maxEmissive=", m_args.maxEmissiveLuminance, "->", emissiveLimit,
+        " roughnessClamp=", m_args.updateRoughnessClamp, "->", roughnessClamp,
+        " minSamples=", m_args.minSampleCount, "->", sampleFloor, " bounces=", m_args.updateBounces, "->", bounceLimit));
       ctx->clearBuffer(m_hash, 0, m_hash->info().size, 0);
       ctx->clearBuffer(m_accumulation, 0, m_accumulation->info().size, 0);
       ctx->clearBuffer(m_resolved, 0, m_resolved->info().size, 0);

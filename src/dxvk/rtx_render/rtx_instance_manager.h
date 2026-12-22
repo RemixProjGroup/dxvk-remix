@@ -147,6 +147,7 @@ public:
   void setCustomIndexBit(uint32_t oneBitMask, bool value);
   bool getCustomIndexBit(uint32_t oneBitMask) const;
   bool isHidden() const { return m_isHidden; }
+  bool isSecondaryRaysOnly() const { return m_secondaryRaysOnly; }
   void setHidden(bool value) { m_isHidden = value; }
   // Returns true when the instance is alpha tested or blended and rtx.enableAlphaTest or rtx.enableAlphaBlend is off.
   // The external show paths of the retained scene and retained v2 must not show such an instance.
@@ -286,6 +287,8 @@ private:
 
   bool m_isHidden = false;
   bool m_isPlayerModel = false;
+  // Camera rays skip the instance (SceneDraw::secondaryRaysOnly, applied in refreshBillboardsForCurrentFrame).
+  bool m_secondaryRaysOnly = false;
   bool m_isWorldSpaceUI = false;
   bool m_isUnordered = false;
   bool m_isObjectToWorldMirrored = false;
@@ -590,6 +593,11 @@ private:
   bool applyDeveloperOptions(RtInstance& currentInstance, const SceneDraw& drawCall);
 
   void createBillboards(RtInstance& instance, const Vector3& cameraViewDirection);
+  // The body of refreshBillboardsForCurrentFrame before the secondary-rays-only step.
+  void refreshBillboardsAndBeams(RtInstance& currentInstance, CameraType::Enum cameraType, const Vector3& cameraViewDirection);
+  // REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY: clears the camera-ray mask bits of a flagged instance after
+  // the billboard step, or hides it when the options cannot keep camera rays away from it (secondary_rays).
+  void applySecondaryRaysOnly(RtInstance& instance, CameraType::Enum cameraType);
 
   void createBeams(RtInstance& instance);
 

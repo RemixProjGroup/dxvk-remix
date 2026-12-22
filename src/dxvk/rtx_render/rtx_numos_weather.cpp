@@ -276,6 +276,14 @@ namespace dxvk {
             }
             continue;
           }
+          if (key == "weather.rain" || key == "weather.snow") {
+            try {
+              (key == "weather.rain" ? p.rain : p.snow) = std::clamp(std::stof(value), 0.0f, 1.0f);
+            } catch (...) {
+              Logger::warn("[NUMOS weather] " + path.string() + ": " + key + " is not a number");
+            }
+            continue;
+          }
           if (key == "weather.enabled") {
             p.enabled = parseBool(value);
             continue;
@@ -515,7 +523,7 @@ namespace dxvk {
       v3Values(std::make_unique<numos::Settings>()),
       v3Set(numos::settingInfos().size(), false) { }
   NumosWeather::Preset::Preset(const Preset& o)
-    : name(o.name), bindings(o.bindings), transitionSeconds(o.transitionSeconds), enabled(o.enabled),
+    : name(o.name), bindings(o.bindings), transitionSeconds(o.transitionSeconds), enabled(o.enabled), rain(o.rain), snow(o.snow),
       values(std::make_unique<numos::Settings>(*o.values)), set(o.set), relative(o.relative),
       v3Values(std::make_unique<numos::Settings>(*o.v3Values)), v3Set(o.v3Set), dirty(o.dirty),
       numosBuiltIn(o.numosBuiltIn) { }
@@ -525,6 +533,8 @@ namespace dxvk {
       bindings = o.bindings;
       transitionSeconds = o.transitionSeconds;
       enabled = o.enabled;
+      rain = o.rain;
+      snow = o.snow;
       values = std::make_unique<numos::Settings>(*o.values);
       set = o.set;
       relative = o.relative;
@@ -566,6 +576,9 @@ namespace dxvk {
     std::string lastGameSky;
     std::vector<GameSkyEntry> gameSky;                         // parsed from lastGameSky
     std::vector<std::string> gameSkyKeys;                      // the keys that applied this frame
+
+    // Precipitation amounts (rain, snow), blended with the same weights as the settings.
+    float fromRain = 0.0f, fromSnow = 0.0f, rain = 0.0f, snow = 0.0f;
   };
 
   namespace {
@@ -724,6 +737,12 @@ namespace dxvk {
     }
     if (!p.enabled) {
       text << "weather.enabled = false\n";
+    }
+    if (p.rain > 0.0f) {
+      text << "weather.rain = " << p.rain << "\n";
+    }
+    if (p.snow > 0.0f) {
+      text << "weather.snow = " << p.snow << "\n";
     }
     text << "\n";
     const auto& infos = numos::settingInfos();
@@ -1308,7 +1327,11 @@ namespace dxvk {
       applyPreset(boundPreset(gameWeatherOutgoing()), outgoing);
       numos::Settings incoming = base;
       applyPreset(gamePreset, incoming);
-      blend(outgoing, incoming, std::clamp(gameBlend, 0.0f, 1.0f), s.current);
+      const float t = std::clamp(gameBlend, 0.0f, 1.0f);
+      blend(outgoing, incoming, t, s.current);
+      const Preset* outgoingPreset = boundPreset(gameWeatherOutgoing());
+      s.rain = (outgoingPreset ? outgoingPreset->rain : 0.0f) * (1.0f - t) + gamePreset->rain * t;
+      s.snow = (outgoingPreset ? outgoingPreset->snow : 0.0f) * (1.0f - t) + gamePreset->snow * t;
       s.hasCurrent = true;
       s.elapsed = s.duration = 0.0f;
       s.snap = false;
@@ -1321,6 +1344,8 @@ namespace dxvk {
     applyPreset(target, goal);
     if (!s.hasCurrent || targetName != m_targetName) {
       s.from = s.hasCurrent ? s.current : goal;
+      s.fromRain = s.hasCurrent ? s.rain : (target ? target->rain : 0.0f);
+      s.fromSnow = s.hasCurrent ? s.snow : (target ? target->snow : 0.0f);
       s.duration = !s.hasCurrent || s.snap ? 0.0f
                  : (target && target->transitionSeconds >= 0.0f ? target->transitionSeconds : transitionSeconds());
       s.elapsed = 0.0f;
@@ -1330,13 +1355,26 @@ namespace dxvk {
     }
     s.elapsed += std::max(deltaSeconds, 0.0f);
     const float t = s.duration > 0.0f ? s.elapsed / s.duration : 1.0f;
+    const float goalRain = target ? target->rain : 0.0f;
+    const float goalSnow = target ? target->snow : 0.0f;
     if (t >= 1.0f) {
       s.current = goal;  // settled: live edits to the preset or the settings show at once
+      s.rain = goalRain;
+      s.snow = goalSnow;
     } else {
-      blend(s.from, goal, smoothstep01(t), s.current);
+      const float w = smoothstep01(t);
+      blend(s.from, goal, w, s.current);
+      s.rain = s.fromRain + (goalRain - s.fromRain) * w;
+      s.snow = s.fromSnow + (goalSnow - s.fromSnow) * w;
     }
     s.snapshot = numos::weatherFromSettings(s.current);
     return s.current;
+  }
+
+  bool NumosWeather::precipitation(float& rain, float& snow) const {
+    rain = m_state->rain;
+    snow = m_state->snow;
+    return m_state->hasCurrent;
   }
 
   const numos::WeatherSnapshot* NumosWeather::currentSnapshot() const {
