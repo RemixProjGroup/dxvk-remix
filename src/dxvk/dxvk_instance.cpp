@@ -39,6 +39,7 @@
 // NV-DXVK end
 
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <algorithm>
 #include <unordered_set>
@@ -60,6 +61,7 @@
 #include "../util/util_filesys.h"
 #include "../util/util_sentry.h"
 #include "../util/util_string.h"
+#include "../util/util_system_dxgi.h"
 // NV-DXVK end
 
 // NV-DXVK start: RTXIO
@@ -96,7 +98,23 @@ namespace dxvk {
       sentry::showCrashReportDialogIfNeeded();
       return true;
     }();
-    static Rc<DxvkInstance> instance = new DxvkInstance();
+    // A DXGI call made on this thread during creation re-enters this function and would wait forever on the static.
+    // The flag lets the DXGI exports hand such calls to the system DXGI instead.
+    static Rc<DxvkInstance> instance = [] {
+      // The system DXGI is loaded before any Vulkan call, so that serving a driver's DXGI call
+      // never loads it under the loader lock while another thread waits for this static.
+      getSystemDxgi();
+
+      s_buildingSharedInstance = true;
+      try {
+        Rc<DxvkInstance> created = new DxvkInstance();
+        s_buildingSharedInstance = false;
+        return created;
+      } catch (...) {
+        s_buildingSharedInstance = false;
+        throw;
+      }
+    }();
     return instance;
   }
   // NV-DXVK end
@@ -105,6 +123,8 @@ namespace dxvk {
   std::atomic<bool> DxvkInstance::s_aftermathEnabled{ false };
   bool DxvkInstance::s_aftermathInitFailed = false;
   // NV-DXVK end
+
+  thread_local bool DxvkInstance::s_buildingSharedInstance = false;
 
   // NV-DXVK start: debug callback context (stack trace + duplicate filtering)
   struct DxvkDebugUtilsContext {
@@ -908,8 +928,24 @@ namespace dxvk {
     info.enabledExtensionCount    = extensionNameList.count();
     info.ppEnabledExtensionNames  = extensionNameList.names();
     
+    // The loader loads implicit layers (overlays, capture and monitoring tools) and the GPU drivers inside vkCreateInstance.
+    // The offered layers are logged first, so a log that ends here still names what was being loaded when the call never returned.
+    {
+      // The name list points into the set, so the set has to stay alive while the names are read.
+      const DxvkNameSet offeredLayerSet = DxvkNameSet::enumInstanceLayers(m_vkl);
+      const DxvkNameList offeredLayers = offeredLayerSet.toNameList();
+      std::string offered;
+      for (uint32_t i = 0; i < offeredLayers.count(); i++) {
+        offered += str::format(i ? ", " : "", offeredLayers.name(i));
+      }
+      Logger::info(str::format("Creating the Vulkan instance. Layers the Vulkan loader offers: ", offered.empty() ? "(none)" : offered));
+    }
+
+    const auto createStart = std::chrono::steady_clock::now();
     VkInstance result = VK_NULL_HANDLE;
     VkResult status = m_vkl->vkCreateInstance(&info, nullptr, &result);
+    const auto createMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - createStart).count();
+    Logger::info(str::format("vkCreateInstance returned ", status, " after ", createMs, " ms."));
 
     if (status != VK_SUCCESS) {
       Logger::err(str::format("Unable to create a Vulkan instance, error code: ", status, "."));

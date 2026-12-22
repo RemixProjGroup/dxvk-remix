@@ -24,9 +24,11 @@
 #include "util_bridgecommand.h"
 #include "util_sharedheap.h"
 
+#include "client_memory_stats.h"
 #include "d3d9_util.h"
 
 #include <d3d9.h>
+#include <new>
 #include <queue>
 
 template <typename T>
@@ -48,12 +50,12 @@ class LockableBuffer: public Direct3DResource9_LSS<T> {
     uint32_t* checkPtr;
     SharedHeap::AllocId bufferId = SharedHeap::kInvalidId;
     SharedHeap::AllocId discardedBufferId = SharedHeap::kInvalidId;
+    std::unique_ptr<uint8_t[]> upload;
   };
   std::queue<LockInfo> m_lockInfos;
 
   const bool m_bUseSharedHeap = false;
   std::unique_ptr<uint8_t[]> m_shadow;
-  inline static size_t g_totalBufferShadow = 0;
 
 public:
   DescType getDesc() {
@@ -71,13 +73,18 @@ private:
     }
   }
 
-  void initShadowMem() {
-    m_shadow = std::make_unique<uint8_t[]>(m_desc.Size);
-    g_totalBufferShadow += m_desc.Size;
+  bool initShadowMem() {
+    m_shadow.reset(new (std::nothrow) uint8_t[m_desc.Size]());
+    if (!m_shadow) {
+      return false;
+    }
+    const uint64_t total = ClientMemoryStats::bufferShadowBytes.fetch_add(m_desc.Size) + m_desc.Size;
+    ClientMemoryStats::bufferShadows.fetch_add(1);
     Logger::trace(format_string("Allocated a shadow for dynamic %s buffer [%p] "
-                                "(size: %zd, total shadow size: %zd)",
+                                "(size: %zd, total shadow size: %llu)",
                                 bIsVertexBuffer ? "vertex" : "index",
-                                this, m_desc.Size, g_totalBufferShadow));
+                                this, m_desc.Size, total));
+    return true;
   }
 
 protected:
@@ -88,11 +95,11 @@ protected:
 
   LockableBuffer(T* const pD3dBuf, BaseDirect3DDevice9Ex_LSS* const pDevice, const DescType& desc)
     : Direct3DResource9_LSS<T>(pD3dBuf, pDevice)
+    , m_bUseSharedHeap(getSharedHeapPolicy(desc))
     , m_desc(desc)
-    , m_bUseSharedHeap(getSharedHeapPolicy(m_desc))
     , m_sendWhole((desc.Usage& D3DUSAGE_DYNAMIC) == 0 && GlobalOptions::getAlwaysCopyEntireStaticBuffer())
     , m_optimizedLock((desc.Usage& D3DUSAGE_DYNAMIC) != 0 && ClientOptions::getOptimizedDynamicLock()) {
-    if (!m_bUseSharedHeap) {
+    if (!m_bUseSharedHeap && !bridge_util::Config::useTransientUploads()) {
       initShadowMem();
     }
   }
@@ -103,18 +110,20 @@ protected:
         SharedHeap::deallocate(m_bufferId);
       }
     } else if (m_shadow) {
-      g_totalBufferShadow -= m_desc.Size;
+      const uint64_t total = ClientMemoryStats::bufferShadowBytes.fetch_sub(m_desc.Size) - m_desc.Size;
+      ClientMemoryStats::bufferShadows.fetch_sub(1);
       Logger::trace(format_string("Released shadow of dynamic %s buffer [%p] "
-                                  "(size: %zd, total shadow size: %zd)",
+                                  "(size: %zd, total shadow size: %llu)",
                                   bIsVertexBuffer ? "vertex" : "index",
-                                  this, m_desc.Size, g_totalBufferShadow));
+                                  this, m_desc.Size, total));
     }
   }
 
   HRESULT lock(const UINT offset, const UINT size, void** ppbData, const DWORD flags) {
-    if (ppbData == nullptr) {
+    if (ppbData == nullptr || offset > m_desc.Size) {
       return D3DERR_INVALIDCALL;
     }
+    *ppbData = nullptr;
 
     uint32_t* checkPtr = nullptr;
 
@@ -143,10 +152,9 @@ protected:
       *ppbData = SharedHeap::getBuf(m_bufferId) + offset;
       m_lockInfos.push({ offset, size, nullptr, flags, checkPtr, m_bufferId, discardedBufferId });
     } else {
-      *ppbData = m_shadow.get() + offset;
-
-      const size_t dataSize = (size == 0) ? m_desc.Size : size;
-      // A lock larger than one data queue item uses the shadow, which streams on unlock.
+      const size_t dataSize = size == 0 ? m_desc.Size - offset : std::min(size, m_desc.Size - offset);
+      std::unique_ptr<uint8_t[]> upload;
+      // Large locks stream on unlock when they cannot fit in a single queue item.
       if (m_optimizedLock && dataSize + sizeof(kLockCheckValue) + kSIMDAlign <= DeviceBridge::maxItemBytes()) {
         // Send the buffer lock parameters and handle
         ClientMessage c(LockCmd, getId(), 0);
@@ -163,8 +171,23 @@ protected:
         // Align data blob for SIMD ops
         blobAddr = align<uintptr_t>(blobAddr, kSIMDAlign);
         *ppbData = reinterpret_cast<void*>(blobAddr);
+      } else if (bridge_util::Config::useTransientUploads() && !m_sendWhole && !(flags & D3DLOCK_READONLY) &&
+                 (m_desc.Usage & D3DUSAGE_WRITEONLY)) {
+        // The server applies each range in order. Keep its storage alive until the matching unlock.
+        // Only a write-only buffer can do without a full copy: the game may read any other buffer back.
+        upload.reset(new (std::nothrow) uint8_t[dataSize]());
+        if (!upload) {
+          return E_OUTOFMEMORY;
+        }
+        *ppbData = upload.get();
+      } else {
+        if (!m_shadow && !initShadowMem()) {
+          return E_OUTOFMEMORY;
+        }
+        *ppbData = m_shadow.get() + offset;
       }
-      m_lockInfos.push({ offset, size, *ppbData, flags, checkPtr });
+      m_lockInfos.push({ offset, size, *ppbData, flags, checkPtr, SharedHeap::kInvalidId,
+                         SharedHeap::kInvalidId, std::move(upload) });
     }
     // Store locked buffer pointer locally so we can copy the data on unlock
     return S_OK;
@@ -175,7 +198,7 @@ protected:
     if (m_lockInfos.empty()) {
       return S_OK;
     }
-    const auto lockInfo = m_lockInfos.front();
+    const auto lockInfo = std::move(m_lockInfos.front());
     m_lockInfos.pop();
 
     // Earlier uploads keep their own snapshots, so the discarded buffer can be retired here.

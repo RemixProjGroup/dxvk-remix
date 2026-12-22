@@ -21,6 +21,8 @@
 */
 #pragma once
 
+#include <optional>
+
 #include "dxvk_format.h"
 #include "dxvk_include.h"
 #include "dxvk_context.h"
@@ -34,6 +36,18 @@
 namespace dxvk {
 
   class DxvkDevice;
+
+  // The lens of a camera that brings its own, such as the free camera. It replaces the lens options of rtx.dof.
+  struct DofLens {
+    // World units.
+    float focusDistance = 0.f;
+    // Millimeters, for a full-frame camera.
+    float focalLength = 0.f;
+    float fNumber = 0.f;
+    // The focus stays at the distance that the center of the picture had when this number last changed.
+    // Zero uses focusDistance.
+    uint32_t heldFocus = 0;
+  };
 
   class DxvkPostFx {
   public:
@@ -61,7 +75,8 @@ namespace dxvk {
       const float missLinearViewZ,
       const Resources::RaytracingOutput& rtOutput,
       const float frameTimeMilliseconds,
-      const bool cameraCutDetected);
+      const bool cameraCutDetected,
+      const std::optional<DofLens>& cameraLens);
 
     // Lens effects phase (chromatic aberration + vignette). Runs after tonemapping
     // so it operates on post-tonemap LDR data — these are display-space lens artifacts.
@@ -217,6 +232,8 @@ namespace dxvk {
     Resources::Resource m_dofTile;           // rg = (max |CoC| radius, max near radius)
     VkExtent3D m_dofHalfExtent = { 0, 0, 0 };
     bool m_dofFocusStateReset = true;
+    // The DofLens::heldFocus that m_dofFocusState was measured for.
+    uint32_t m_dofHeldFocus = 0;
 
     void releaseDofResources();
 

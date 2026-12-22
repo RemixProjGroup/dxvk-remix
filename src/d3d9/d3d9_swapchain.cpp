@@ -28,6 +28,7 @@
 
 #include "../dxvk/dxvk_device.h"
 #include "../dxvk/dxvk_objects.h"
+#include "../dxvk/rtx_render/rtx_allocation_trace.h"
 #include "../util/util_env.h"
 #include "../util/util_once.h"
 #include "../util/util_sentry.h"
@@ -162,13 +163,6 @@ namespace dxvk {
   }
   // NV-DXVK end
 
-  // Returns rtx.holdGameInputInNativeHosts as read at start, since the hooks and the overlay's raw input registration
-  // are set up once.
-  static bool holdsNativeGameInput() {
-    static const bool s_holds = !env::isRemixBridgeActive() && GameOverlay::holdGameInputInNativeHosts();
-    return s_holds;
-  }
-
 
   struct D3D9WindowData {
     bool unicode;
@@ -276,7 +270,7 @@ namespace dxvk {
     windowData.swapchain = this;
     g_windowProcMap[window] = std::move(windowData);
 
-    if (holdsNativeGameInput() && !installInputHooks()) {
+    if (GameOverlay::holdsNativeGameInput() && !installInputHooks()) {
       ONCE(Logger::warn("[Input] The cursor and key state functions could not be hooked. The game keeps its input while the Remix menu is open."));
     }
 
@@ -388,15 +382,14 @@ namespace dxvk {
       }
     }
 
-    // Without the bridge client, the game's keyboard and mouse messages are held here while the menu is open.
-    // The menu has read them above. Raw input still goes to DefWindowProc, which frees its data.
-    // Key and button releases reach the game, so a key held when the menu opened is not stuck down after it closes.
+    // Without the bridge client, the game's keyboard and mouse messages are held here while the menu or the free camera
+    // uses them. Both have read them above. Raw input still goes to DefWindowProc, which frees its data.
+    // Key and button releases reach the game, so a key held when the hold began is not stuck down after it ends.
     const bool releaseMessage = message == WM_KEYUP || message == WM_SYSKEYUP || message == WM_LBUTTONUP ||
                                 message == WM_RBUTTONUP || message == WM_MBUTTONUP || message == WM_XBUTTONUP;
     const bool inputMessage = (message >= WM_KEYFIRST && message <= WM_KEYLAST) ||
                               (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) || message == WM_INPUT;
-    if (windowData.proc && inputMessage && !releaseMessage && holdsNativeGameInput() && RtxOptions::blockInputToGameInUI() &&
-        RtxOptions::showUI() != UIType::None) {
+    if (windowData.proc && inputMessage && !releaseMessage && GameOverlay::holdsNativeGameInput() && gui.holdsGameInput()) {
       return message == WM_INPUT
         ? CallCharsetFunction(DefWindowProcW, DefWindowProcA, unicode, window, message, wParam, lParam)
         : 0;
@@ -511,7 +504,7 @@ namespace dxvk {
     RestoreDisplayMode(m_monitor);
 
     // A Remix API host may shut the runtime down with the menu open, after which no present releases the input.
-    if (holdsNativeGameInput()) {
+    if (GameOverlay::holdsNativeGameInput()) {
       holdGameInput(false);
     }
 
@@ -615,9 +608,9 @@ namespace dxvk {
           DWORD    dwFlags) {
     ScopedCpuProfileZone();
 
-    // A game that loads the runtime itself has no bridge client to hold its input while the menu is open.
-    if (holdsNativeGameInput()) {
-      holdGameInput(RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None);
+    // A game that loads the runtime itself has no bridge client to hold its input.
+    if (GameOverlay::holdsNativeGameInput()) {
+      holdGameInput(m_device->getCommon()->getImgui().holdsGameInput());
     }
 
     // NV-DXVK start: Restart RTX capture on the new frame
@@ -740,6 +733,14 @@ namespace dxvk {
       return D3D_OK;
     } catch (const DxvkError& e) {
       Logger::err(e.message());
+
+      // NV-DXVK start: Discard the interrupted present
+      // Pending barriers can reference resources that were released during unwinding, and the next frame's
+      // SyncFrameLatency waits for this frame's signal.
+      m_context->discardRecording();
+      SignalFrameLatency();
+      // NV-DXVK end
+
       return D3DERR_DEVICEREMOVED;
     }
   }
@@ -1401,27 +1402,34 @@ namespace dxvk {
 
       uint32_t imageIndex = 0;
 
-      // NV-DXVK start: DLFG integration
+      // NV-DXVK start: DLFG integration, and bounded acquire retries
       VkResult status = presenter->acquireNextImage(sync, imageIndex);
-      // NV-DXVK end
 
-      while (status != VK_SUCCESS) {
+      // A swap chain that keeps failing to hand out an image (for example out of memory) is recreated a few times,
+      // then the frame skips its present instead of retrying forever.
+      constexpr uint32_t kMaxSwapChainRecreations = 3;
+      for (uint32_t recreateCount = 0; status != VK_SUCCESS && recreateCount < kMaxSwapChainRecreations; recreateCount++) {
         RecreateSwapChain(m_vsync);
 
         // A window with a zero-sized client area, such as a minimized one, gets no swap chain until it is restored.
         if (!presenter->hasSwapChain())
           break;
 
-        // NV-DXVK start: DLFG integration
         info = presenter->info();
         status = presenter->acquireNextImage(sync, imageIndex);
-        // NV-DXVK end
 
         if (status == VK_SUBOPTIMAL_KHR)
           break;
       }
 
-      if (!presenter->hasSwapChain()) {
+      const bool acquired = presenter->hasSwapChain() && (status == VK_SUCCESS || status == VK_SUBOPTIMAL_KHR);
+      if (!acquired && presenter->hasSwapChain()) {
+        // Only a failed acquire warns: a minimized window has no swap chain, which is expected.
+        Logger::warn(str::format("D3D9SwapChainEx: Skipping present without a swap chain image: ", status));
+      }
+      // NV-DXVK end
+
+      if (!acquired) {
         // The frame is not presented, but its frame latency signal still fires, because the next frame's
         // SyncFrameLatency waits for it.
         m_context->beginRecording(
@@ -1873,6 +1881,9 @@ namespace dxvk {
     for (uint32_t i = 0; i < m_backBuffers.size(); i++)
       m_backBuffers[i] = new D3D9Surface(m_parent, &desc, this, nullptr);
 
+    // Always recorded, so a trace turned on later knows which render targets are screen-sized.
+    AllocationTrace::onBackBuffers(desc.Width, desc.Height, str::format(desc.Format), uint32_t(m_backBuffers.size()));
+
     auto swapImage = m_backBuffers[0]->GetCommonTexture()->GetImage();
 
     // Initialize the image so that we can use it. Clearing
@@ -1950,6 +1961,19 @@ namespace dxvk {
     }
     // NV-DXVK end
   }
+
+
+  // NV-DXVK start: Signal the frame latency fence for a skipped present
+  void D3D9SwapChainEx::SignalFrameLatency() {
+    // Signaling through the CS thread keeps the fence ordered after earlier frames' signals.
+    m_parent->EmitCs([
+      cSignal  = m_frameLatencySignal,
+      cFrameId = m_frameId
+    ] (DxvkContext* ctx) {
+      ctx->signal(cSignal, cFrameId);
+    });
+  }
+  // NV-DXVK end
 
 
   // NV-DXVK start

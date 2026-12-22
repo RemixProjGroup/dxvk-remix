@@ -49,7 +49,6 @@ class Direct3DSurface9_LSS: public Direct3DResource9_LSS<IDirect3DSurface9> {
   std::queue<LockInfo> m_lockInfoQueue;
 
   std::unique_ptr<uint8_t[]> m_shadow;
-  inline static size_t g_totalSurfaceShadow = 0;
 
 public:
   Direct3DSurface9_LSS(BaseDirect3DDevice9Ex_LSS* const pDevice,
@@ -90,9 +89,15 @@ public:
     return m_desc;
   }
 
+  // The game reads this surface back (GetRenderTargetData and similar), so its client copy is never released.
+  void keepClientCopy() {
+    m_keepClientCopy = true;
+  }
+
 private:
   /*** Lock/Unlock Functionality ***/
   bool m_isBackBuffer;
+  bool m_keepClientCopy = false;
   bool lock(D3DLOCKED_RECT& lockedRect, const RECT* pRect, const DWORD& flags);
   HRESULT unlock();
   static RECT resolveLockInfoRect(const RECT* const pRect, const D3DSURFACE_DESC& desc);

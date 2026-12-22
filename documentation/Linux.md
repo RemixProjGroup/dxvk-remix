@@ -62,8 +62,8 @@ CRT and SDK include paths (`/imsvc`) and library paths (`/libpath`) to every com
 ### Code, submodules and prebuilt dependencies
 
 ```bash
-git clone --recursive https://github.com/RemixProjGroup/dxvk-remix.git
-cd dxvk-remix
+git clone --recursive https://github.com/RemixPlus/remix-plus.git
+cd remix-plus
 git submodule update --init --recursive   # if you cloned without --recursive, and in every new git worktree
 ```
 

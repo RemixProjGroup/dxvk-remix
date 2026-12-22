@@ -166,6 +166,12 @@ public:
   RTX_OPTION("rtx.accel", float, tlasRefitMovedFraction, 0.25f,
              "With rtx.accel.tlasRefit: a TLAS is fully built again when more than this fraction (0 to 1) of its "
              "instances moved since its last full build.");
+  RTX_OPTION("rtx.accel", uint32_t, volatileGeometryFrames, 0,
+             "With rtx.splitBlasBucketsByVolatility, geometry whose vertex data changed within this many frames also "
+             "stays in the volatile merged BLAS buckets, not only geometry refit this frame. Geometry that changes "
+             "every few frames otherwise moves between the static and the volatile buckets and rebuilds both, with all "
+             "the static geometry they hold. The first upload of new geometry does not count. Volatile buckets fold back "
+             "into their static cluster only while rtx.accel.clusterYoungFrames is above 0. 0 = off.");
 
   AccelManager(AccelManager const&) = delete;
   AccelManager& operator=(AccelManager const&) = delete;
@@ -188,11 +194,24 @@ public:
 
   const Rc<DxvkBuffer> getBillboardsBuffer() const { return m_billboardsBuffer; }
 
-  // Clear all instances currently tracked by manager
-  void clear();
+  // Clear all instances currently tracked by manager, and release the instance, surface and TLAS buffers.
+  // With a context, its bindings to them are released too; without one, call releaseClearedBindings() later.
+  void clear(DxvkContext* ctx);
+
+  // Unbinds every context slot that still holds a resource released by clear().
+  void releaseClearedBindings(DxvkContext& ctx);
+
+  // Keeps the pooled BLASes alive until the context's command list completes.
+  // Frames in flight can trace TLASes that reference them without tracking them.
+  void trackBlases(const Rc<DxvkContext>& ctx);
 
   // Clean up instances which are deemed as no longer required
   void garbageCollection();
+
+  // Hands a BLAS entry's dynamic BLAS and its micromaps to the context's command list before the entry is destroyed.
+  // With rtx.trackDynamicBlasOnChange off, no command list after the entry's last frame tracks them, but the next
+  // frame may still trace that frame's TLAS, which references them.
+  void retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry);
 
   // Prepares instance buffers for rendering by the GPU
   void prepareSceneData(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers, InstanceManager& instanceManager);
@@ -487,6 +506,10 @@ private:
   // Set when newly built OMMs need to be bound to BLASes.  Forces all buckets
   // dirty on the next incremental rebuild so tryBindOpacityMicromap runs.
   bool m_ommBindPending = false;
+
+  // Resources released by clear() that are kept until releaseClearedBindings() unbinds them from the context.
+  std::vector<Rc<DxvkBuffer>> m_clearedBuffers;
+  std::vector<Rc<DxvkAccelStructure>> m_clearedAccelStructures;
   // The pending rebind was requested by an option change (or externally) and must
   // rebuild every bucket, not only those holding OMM users.
   bool m_ommRebindAll = false;
@@ -694,6 +717,9 @@ private:
   void createAndBuildIntersectionBlas(Rc<DxvkContext> ctx, class DxvkBarrierSet& execBarriers);
   
   Rc<DxvkBuffer> getScratchMemory(const size_t requiredScratchAllocSize);
+  // Ends this frame's BLAS, TLAS and opacity micromap builds: releases (or keeps, with rtx.keepAccelScratchBuffer)
+  // their scratch buffer, so the rest of the frame can reuse the memory.
+  void releaseScratchMemory(const Rc<DxvkContext>& ctx);
   Rc<PooledBlas> createPooledBlas(size_t bufferSize, const char* name) const;
 
   // The recorder currently lives here because it only captures acceleration

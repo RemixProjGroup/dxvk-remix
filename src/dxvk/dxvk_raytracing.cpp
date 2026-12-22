@@ -6,6 +6,7 @@
 
 #include "dxvk_device.h"
 #include "dxvk_pipemanager.h"
+#include "../util/util_worker_scaling.h"
 #include "rtx_render/rtx.h"
 #include "rtx_render/rtx_options.h"
 #include "rtx_render/rtx_opacity_micromap_manager.h"
@@ -160,8 +161,9 @@ namespace dxvk {
       std::lock_guard<sync::Spinlock> lock(m_mutex);
 
       if (m_threadPool == nullptr) {
-        uint32_t numCpuCores = dxvk::thread::hardware_concurrency();
-        m_threadPool = new ThreadPoolType(numCpuCores / 4, "dxvk-deferredop-finalizer");
+        const uint32_t numCpuCores = dxvk::thread::hardware_concurrency();
+        const uint8_t numWorkers = worker_scaling::resolveDeferredFinalizerWorkerCount(numCpuCores);
+        m_threadPool = new ThreadPoolType(numWorkers, "dxvk-deferredop-finalizer");
       }
 
       return m_threadPool->Schedule([vkd = vkd.ptr(), deferredOp]() -> VkResult {
