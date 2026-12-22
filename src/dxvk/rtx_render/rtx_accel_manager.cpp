@@ -80,7 +80,7 @@ namespace dxvk {
     }
   }
 
-  void AccelManager::clear() {
+  void AccelManager::clear(DxvkContext* ctx) {
     m_gpuCrashRecorder.clear();
     for (const Rc<PooledBlas>& blas : m_blasPool) {
       queueBoundOmmsForRetirement(*blas);
@@ -102,6 +102,71 @@ namespace dxvk {
     m_lastProcessedGeneration = UINT64_MAX;
     m_ommBindPending = false;
     m_ommRebindAll = false;
+
+    // The instance, surface and TLAS buffers are reallocated on demand, so a cleared scene does not keep them.
+    // The context may still bind them, so they are kept until releaseClearedBindings() unbinds the matching slots.
+    // Without a context, that happens when the render context calls it at the end of the frame.
+    if (m_vkInstanceBuffer != nullptr) {
+      m_clearedBuffers.push_back(std::move(m_vkInstanceBuffer));
+    }
+    if (m_surfaceBuffer != nullptr) {
+      m_clearedBuffers.push_back(std::move(m_surfaceBuffer));
+    }
+    m_vkInstanceBuffer = nullptr;
+    m_surfaceBuffer = nullptr;
+    for (uint32_t type = 0; type < Tlas::Count; ++type) {
+      Tlas& tlas = m_device->getCommon()->getResources().getTLAS(Tlas::Type(type));
+      for (Rc<DxvkAccelStructure>* pAccelStructure : { &tlas.accelStructure, &tlas.previousAccelStructure }) {
+        if (*pAccelStructure != nullptr) {
+          m_clearedAccelStructures.push_back(std::move(*pAccelStructure));
+        }
+        *pAccelStructure = nullptr;
+      }
+      // A new TLAS can be allocated at a freed one's address, so neither a refit nor a skipped build may rely on
+      // the state of the freed ones.
+      m_tlasRefit[type].valid = false;
+      m_tlasRefit[type].lastWritten = nullptr;
+      m_tlasIdenticalBuilds[type] = 0;
+    }
+
+    if (ctx != nullptr) {
+      releaseClearedBindings(*ctx);
+    }
+  }
+
+  void AccelManager::releaseClearedBindings(DxvkContext& ctx) {
+    if (m_clearedBuffers.empty() && m_clearedAccelStructures.empty()) {
+      return;
+    }
+
+    const auto isClearedBuffer = [this](const DxvkBuffer* pBuffer) {
+      return std::any_of(m_clearedBuffers.begin(), m_clearedBuffers.end(), [pBuffer](const Rc<DxvkBuffer>& cleared) { return cleared.ptr() == pBuffer; });
+    };
+    const auto isClearedAccelStructure = [this](const DxvkAccelStructure* pAccelStructure) {
+      return std::any_of(m_clearedAccelStructures.begin(), m_clearedAccelStructures.end(),
+                         [pAccelStructure](const Rc<DxvkAccelStructure>& cleared) { return cleared.ptr() == pAccelStructure; });
+    };
+
+    // Passes share slot numbers, so unbind only the slots that still hold a cleared object.
+    // Command lists track their own references, so work in flight is not affected.
+    for (uint32_t slot = 0; slot < MaxNumResourceSlots; ++slot) {
+      const DxvkShaderResourceSlot& binding = ctx.getShaderResourceSlot(slot);
+      if (binding.accelStructure != nullptr && isClearedAccelStructure(binding.accelStructure.ptr())) {
+        ctx.bindAccelerationStructure(slot, nullptr);
+      }
+      if (binding.bufferSlice.defined() && isClearedBuffer(binding.bufferSlice.buffer().ptr())) {
+        ctx.bindResourceBuffer(slot, DxvkBufferSlice());
+      }
+    }
+
+    m_clearedBuffers.clear();
+    m_clearedAccelStructures.clear();
+  }
+
+  void AccelManager::trackBlases(const Rc<DxvkContext>& ctx) {
+    for (auto&& blas : m_blasPool) {
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
+    }
   }
 
   void AccelManager::resetUniqueDynamicBlasGroups() {
@@ -264,6 +329,13 @@ namespace dxvk {
         continue;
       }
       ++i;
+    }
+  }
+
+  void AccelManager::retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry) {
+    if (blasEntry.dynamicBlas != nullptr) {
+      retireActiveDynamicBlas(ctx, blasEntry.dynamicBlas);
+      blasEntry.dynamicBlas = nullptr;
     }
   }
 
@@ -537,20 +609,23 @@ namespace dxvk {
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_SHADER_READ_BIT);
 
+    // No other build may have allocated the scratch buffer this frame, so allocate it before the barrier uses it.
+    const size_t requiredScratchAllocSize = sizeInfo.buildScratchSize + m_scratchAlignment;
+    const Rc<DxvkBuffer> scratchBuffer = getScratchMemory(requiredScratchAllocSize);
+
     execBarriers.accessBuffer(
-      m_scratchBuffer->getSliceHandle(),
+      scratchBuffer->getSliceHandle(),
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_NV,
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
       VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_NV);
 
     execBarriers.recordCommands(ctx->getCommandList());
-    ctx->getCommandList()->trackResource<DxvkAccess::Write>(m_scratchBuffer);
+    ctx->getCommandList()->trackResource<DxvkAccess::Write>(scratchBuffer);
 
     geometry.geometry.aabbs.data.deviceAddress = m_aabbBuffer->getDeviceAddress();
 
-    const size_t requiredScratchAllocSize = sizeInfo.buildScratchSize + m_scratchAlignment;
-    buildInfo.scratchData.deviceAddress = getScratchMemory(requiredScratchAllocSize)->getDeviceAddress();
+    buildInfo.scratchData.deviceAddress = scratchBuffer->getDeviceAddress();
     assert(buildInfo.scratchData.deviceAddress % m_scratchAlignment == 0); // Note: Required by the Vulkan specification.
 
     VkAccelerationStructureBuildRangeInfoKHR buildRange {};
@@ -939,6 +1014,7 @@ namespace dxvk {
     const uint32_t optOwnBlasToggledFrames = RtxOptions::ownBlasForToggledInstancesFrames();
     const bool optSplitByPreserveState = RtxOptions::splitBlasBucketsByPreserveState();
     const bool optSplitByVolatility = RtxOptions::splitBlasBucketsByVolatility();
+    const uint32_t optVolatileFrames = optSplitByVolatility ? AccelManager::volatileGeometryFrames() : 0;
     const uint32_t optMaxPrimsPerMergedBucket = RtxOptions::maxPrimsPerMergedBucket();
     const float optMergedBucketCellSize = RtxOptions::effectiveMergedBucketCellSize();
     const uint32_t optClusterYoungFrames = RtxOptions::clusterYoungFrames();
@@ -1132,6 +1208,10 @@ namespace dxvk {
                 noteGuardedBucketInstance(*inst);
                 return kIdentity;
               }
+              // See the matching check in the serial loop below.
+              if (inst->isHidden()) {
+                return kHide;
+              }
               const uint32_t customIndexFlags = inst->getVkInstance().instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK);
               const bool bucketKeyChanged =
                 inst->getVkInstance().mask != cachedBucket.tlasInstance.mask ||
@@ -1245,6 +1325,22 @@ namespace dxvk {
               break;
             }
 
+            // A hidden member has to leave the merged BLAS. The routing scan skips hidden instances,
+            // and not every hide changes the mask or marks the BLAS dirty (setHidden() does neither),
+            // so without this a clean bucket would keep tracing it.
+            if (inst->isHidden()) {
+              if (!bucketDirty[bi]) {
+                m_buildStats.dirtyByHide++;
+              }
+              bucketDirty[bi] = true;
+              anyBucketDirty = true;
+              if (!dirtyDiagnostics) {
+                break;
+              }
+              noteDirtyInstance(*inst, DirtyReason::Hide);
+              continue;
+            }
+
             const uint32_t customIndexFlags = inst->getVkInstance().instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK);
             const bool bucketKeyChanged =
               inst->getVkInstance().mask != cachedBucket.tlasInstance.mask ||
@@ -1336,7 +1432,10 @@ namespace dxvk {
           continue;
         }
         const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-        if (since > currentFrame || currentFrame - since < optClusterYoungFrames) {
+        // A volatile bucket folds no sooner than its members lose the volatile key
+        // (rtx.accel.volatileGeometryFrames), or the fold would only rebuild it as it is.
+        const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+        if (since > currentFrame || currentFrame - since < foldFrames) {
           continue;
         }
         BlasBucketKey base = cached.key;
@@ -1779,8 +1878,13 @@ namespace dxvk {
         // Keep geometry that changes by itself (skinned, or refit this frame) out of the
         // buckets holding static geometry, so a single small skinned mesh does not rebuild
         // a merged BLAS full of static clutter every frame.
+        // rtx.accel.volatileGeometryFrames: geometry that changed recently stays volatile, so geometry
+        // that changes every few frames does not move between the static and volatile buckets and rebuild both.
+        // The first upload (frameLastUpdated == frameCreated) does not count, since the young key keeps new geometry apart.
+        const bool changedRecently = optVolatileFrames != 0 && blasEntry->frameLastUpdated != blasEntry->frameCreated &&
+          withinFrames(blasEntry->frameLastUpdated, optVolatileFrames);
         bucketKey.isVolatile = optSplitByVolatility
-          && (blasEntry->input.getSkinningState().numBones != 0 || blasGeometryChanged);
+          && (blasEntry->input.getSkinningState().numBones != 0 || blasGeometryChanged || changedRecently);
         // rtx.mergedBucketCellSize: without it, buckets take instances in table order from the whole
         // world, so the merged BLASes overlap and the TLAS cannot cull them.
         bucketKey.spatialCell = mergedBucketCellOf(*instance, optMergedBucketCellSize, m_originShift);
@@ -2184,6 +2288,13 @@ namespace dxvk {
         build = true;
       }
 
+      // An opacity micromap bound before or after the update requires a full build: updating a BLAS that contains
+      // opacity micromaps leads to sporadic device lost errors.
+      if (update && !build && (selectedBlas->hasOmm || blasEntry->buildGeometries[0].geometry.triangles.pNext != nullptr)) {
+        update = false;
+        build = true;
+      }
+
       // rtx.compactStableBlas: a compacted BLAS has no room for a build and is not refit.
       // Any GPU work on it goes into a fresh full-size BLAS instead (build always allocates one).
       if (selectedBlas.ptr() && selectedBlas->isCompacted() && update) {
@@ -2513,7 +2624,10 @@ namespace dxvk {
         for (const CachedBucketState& cached : m_cachedBuckets) {
           if (cached.key.young || (cached.key.isVolatile && !cached.noFold)) {
             const uint32_t since = cached.key.young ? cached.youngestCreatedFrame : cached.builtFrame;
-            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + optClusterYoungFrames);
+            // Same wait as the fold check above, or a volatile bucket would end the full-skip fast path every frame
+            // from since + young until it may fold.
+            const uint32_t foldFrames = cached.key.young ? optClusterYoungFrames : std::max(optClusterYoungFrames, optVolatileFrames);
+            m_nextClusterFoldFrame = std::min(m_nextClusterFoldFrame, since + foldFrames);
           }
         }
       }
@@ -3265,7 +3379,8 @@ namespace dxvk {
       }
     }
 
-    if (!haveInstances && instanceManager.getBillboards().empty()) {
+    // GPU point-instancer batches need the instance buffer even without CPU instances.
+    if (!haveInstances && m_pointInstancerBatches.empty() && instanceManager.getBillboards().empty()) {
       return;
     }
 
@@ -3422,6 +3537,10 @@ namespace dxvk {
         typeBaseOffset[batch.tlasType]
         + m_mergedInstances[batch.tlasType].size() * sizeof(VkAccelerationStructureInstanceKHR)
         + batch.firstIndexInType * sizeof(VkAccelerationStructureInstanceKHR));
+
+      // The full-skip fast path in mergeInstancesIntoBlas keeps the batches of the last rebuild, but the surface's
+      // previous transform moves on every frame, so take it from the template surface the CPU uploads this frame.
+      batch.prevObjectToWorld = m_reorderedSurfaces[batch.baseSurfaceIndex]->surface.prevObjectToWorld;
     }
 
     // Dispatch the GPU culling compute shader via PointInstancerSystem
@@ -3978,7 +4097,8 @@ namespace dxvk {
     info.usage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
       VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
+    // The point instancer culling pass reads and writes surface records in a compute shader.
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     info.size = align(surfacesGPUSize, kBufferAlignment);
     if (m_surfaceBuffer == nullptr || info.size > m_surfaceBuffer->info().size) {
       m_surfaceBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Buffer");
@@ -4169,6 +4289,7 @@ namespace dxvk {
     }
 
     // Create and upload the primitive id prefix sum buffer
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
     auto updatePrefixSumBuffer = [&info, this, ctx](std::vector<uint32_t>& prefixSumList, Rc<DxvkBuffer>& prefixSumBuffer) {
       info.size = std::max(prefixSumList.size(), 1llu) * sizeof(prefixSumList[0]);
 
@@ -4357,9 +4478,11 @@ namespace dxvk {
   }
 
   void AccelManager::buildTlas(Rc<DxvkContext> ctx) {
+    // BLAS and opacity micromap builds can run on frames without TLAS instances.
     if (m_vkInstanceBuffer == nullptr) {
       m_sssTlasActive = false;
       m_unorderedTlasEmpty = false; // Which TLAS is bound is unknown, so it is not "empty".
+      releaseScratchMemory(ctx);
       return;
     }
 
@@ -4384,9 +4507,7 @@ namespace dxvk {
       VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
       VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_SHADER_READ_BIT);
 
-    for (auto&& blas : m_blasPool) {
-      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
-    }
+    trackBlases(ctx);
 
     size_t totalScratchSize = 0;
     internalBuildTlas<Tlas::Opaque>(ctx, totalScratchSize);
@@ -4427,6 +4548,10 @@ namespace dxvk {
     }
 
     m_scratchRequiredThisFrame = std::max(m_scratchRequiredThisFrame, VkDeviceSize(totalScratchSize));
+    releaseScratchMemory(ctx);
+  }
+
+  void AccelManager::releaseScratchMemory(const Rc<DxvkContext>& ctx) {
     m_scratchRequiredLastFrame = m_scratchRequiredThisFrame;
     m_scratchRequiredThisFrame = 0;
 

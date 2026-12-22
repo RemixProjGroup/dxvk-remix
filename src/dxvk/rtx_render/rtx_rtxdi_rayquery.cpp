@@ -358,12 +358,6 @@ namespace dxvk {
     return reducesDirectLight() ? std::min(initialSampleCount(), kReducedMaxInitialSampleCount) : initialSampleCount();
   }
 
-  // Without the initial visibility ray, the direct integration's shadow ray still clears occluded samples
-  // from the reservoir, so the next frame's temporal reuse does not keep them (rtx.di.enableDiscardInvisibleSamples).
-  bool DxvkRtxdiRayQuery::effectiveInitialVisibility() {
-    return enableInitialVisibility() && !reducesDirectLight();
-  }
-
   bool DxvkRtxdiRayQuery::effectiveRayTracedBiasCorrection() {
     return enableRayTracedBiasCorrection() && !reducesDirectLight();
   }
@@ -380,7 +374,7 @@ namespace dxvk {
     // ToDo should pass the rayTrace args directly like in the other cases...
     // ToDo add a struct for RTXDI within raytraceArgs and retain same names for options & refs in code. These diffs make it much more hard to look for ref in code...
     rtOutput.m_raytraceArgs.enableRtxdiCrossPortalLight = enableCrossPortalLight() && useRtxdiPortalShaderVariants();
-    rtOutput.m_raytraceArgs.enableRtxdiInitialVisibility = effectiveInitialVisibility();
+    rtOutput.m_raytraceArgs.enableRtxdiInitialVisibility = enableInitialVisibility();
     rtOutput.m_raytraceArgs.enableRtxdiPermutationSampling = permutationSamplingNthFrame() > 0 && (rtOutput.m_raytraceArgs.frameIdx % permutationSamplingNthFrame()) == 0;
     rtOutput.m_raytraceArgs.enableRtxdiRayTracedBiasCorrection = effectiveRayTracedBiasCorrection();
     rtOutput.m_raytraceArgs.enableRtxdiSampleStealing = enableSampleStealing();

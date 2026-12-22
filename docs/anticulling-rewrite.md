@@ -106,8 +106,6 @@ dev. So the option defaults to true; turning it off is the escape hatch.
   doing so against its own camera; Remix cannot keep what the host released.
 - **Games without a view matrix.** `antiCullingSupported` is false (now judged on the game matrix), nothing is kept,
   with or without the free camera.
-- **`rtx.camera.freeCameraViewRelative = false`.** The game world-to-view is identity in that mode, so anti-culling
-  reports unsupported, with or without the free camera (before, the free camera's matrix hid this).
 
 ## Performance
 

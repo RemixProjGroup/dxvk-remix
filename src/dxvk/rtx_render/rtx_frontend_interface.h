@@ -415,7 +415,7 @@ namespace dxvk {
       float fov = 0.f;  // vertical, in radians
     };
 
-    // Any thread. True while the free camera is on (rtx.camera.enableFreeCamera).
+    // Any thread. True while the Main camera renders with the free camera.
     bool freeCameraEnabled();
 
     // The render-thread half of the interface: commands and queries, applied in call order. Callers on other threads

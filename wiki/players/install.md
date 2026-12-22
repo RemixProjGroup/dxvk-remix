@@ -4,7 +4,7 @@ How to install Remix Plus for 32-bit and 64-bit D3D9 games, update it and remove
 
 ## Download
 
-Releases are on the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page. A release is one zip,
+Releases are on the [Releases](https://github.com/RemixPlus/remix-plus/releases) page. A release is one zip,
 `Remix_Plus_v<version>.zip`, for 32-bit and 64-bit games alike. Its `.sha256` file holds the zip's checksum. A game
 that ships with its own Remix Plus setup, such as a game plugin or an RTX mod, may include the files or name a
 version: follow its instructions first.

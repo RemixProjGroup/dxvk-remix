@@ -180,7 +180,7 @@ namespace dxvk {
    */
   class DxvkFSRFGPresenter : public vk::Presenter {
   public:
-    // NV-DXVK start: FSR FG support - Accept existing surface for runtime switching
+    // NV-DXVK start: FSR FG support - Take over the window of the presenter this one replaces
     DxvkFSRFGPresenter(
       Rc<DxvkDevice> device,
       Rc<DxvkContext> ctx,
@@ -189,10 +189,12 @@ namespace dxvk {
       const Rc<vk::DeviceFn>& vkd,
       vk::PresenterDevice presenterDevice,
       const vk::PresenterDesc& desc,
-      VkSurfaceKHR existingSurface = VK_NULL_HANDLE);
+      vk::PresenterHandoff handoff = { });
     // NV-DXVK end
 
     ~DxvkFSRFGPresenter();
+
+    vk::PresenterHandoff releaseWindow() override;
 
     VkResult acquireNextImage(vk::PresenterSync& sync, uint32_t& index, bool isDlfgPresenting) override;
     VkResult presentImage(

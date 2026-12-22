@@ -301,7 +301,7 @@ namespace dxvk {
       require(defaults.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY, "The shader default must be Legacy.");
       OpaqueMaterialArgs filled;
       OpaqueMaterialOptions::fillShaderParams(filled);
-      require(filled.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_LEGACY, "The option must default to Legacy.");
+      require(filled.energyConservingBsdfMode == ENERGY_CONSERVING_BSDF_MODE_ALL, "The option must default to All opaque materials.");
       require(filled.energyConservingBsdfDiffuseRoughnessScale == 0.0f, "The diffuse roughness must default to Lambert.");
     }
   }
@@ -309,6 +309,9 @@ namespace dxvk {
 
 int main() {
   try {
+    // The tests read the options at their code defaults, without config files.
+    dxvk::RtxOptionImpl::setInitialized(true);
+
     dxvk::testTable();
     dxvk::testFurnace();
     dxvk::testLowRoughnessEvalPdf();

@@ -42,13 +42,13 @@ namespace fork_hooks {
       GameOverlay&, HWND, UINT, WPARAM, LPARAM);
   public:
     RTX_OPTION("rtx", bool, holdGameInputInNativeHosts, false,
-               "Holds the game's mouse and keyboard input while the Remix menu is open, in games that load Remix in their own process "
+               "Holds the game's mouse and keyboard input while the Remix menu is open or the free camera is being moved, in games that load Remix in their own process "
                "(64-bit games and Remix API hosts). "
                "The game sees a still cursor and no pressed keys, and its window gets no key presses, mouse moves, clicks or raw input. "
                "Key and button releases still reach it, so no key stays stuck. "
                "Games that read input through DirectInput or buffered raw input are not held. "
-               "On, the game also gets its own keyboard messages while the menu is closed, which the menu's raw input otherwise suppresses. "
-               "Needs rtx.blockInputToGameInUI. Has no effect with the bridge. Read when the game starts.");
+               "On, the game also gets its own keyboard messages the rest of the time, which the menu's raw input otherwise suppresses. "
+               "Needs rtx.blockInputToGameInUI for the menu and rtx.freeCam.holdGameInput for the free camera. Has no effect with the bridge. Read when the game starts.");
 
     GameOverlay() = delete;
 
@@ -61,6 +61,18 @@ namespace fork_hooks {
 
     void gameWndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT overlayWndProc(HWND, UINT, WPARAM, LPARAM);
+
+    // Returns rtx.holdGameInputInNativeHosts as read at start, since the hooks and the overlay's raw input registration
+    // are set up once. Always false with the bridge.
+    static bool holdsNativeGameInput();
+
+    // Any thread. Adds a mouse movement that came as raw input, in this window or in the game's.
+    void addRawMouseMovement(const RAWMOUSE& mouse);
+    // Returns the movement since the last call.
+    // Returns false when the mouse has not moved as raw input for a while.
+    bool takeRawMouseMovement(double& right, double& down);
+
+    bool isOurForeground() const;
 
     // Whether raw input (Path B, WM_INPUT on the overlay window) arrived within kRawInputRecencyMs.
     // overlayInputForward skips keyboard and mouse on the game WndProc fallback (Path A) while it did, so
@@ -90,8 +102,6 @@ namespace fork_hooks {
     void show();
     void hide();
 
-    bool isOurForeground() const;
-
     HWND m_gameHwnd = nullptr;
 
     std::atomic<HWND> m_hwnd { 0 };
@@ -111,5 +121,10 @@ namespace fork_hooks {
     // Raw-input liveness gate (see isRawInputRecent() above).
     static constexpr uint64_t kRawInputRecencyMs = 100;
     std::atomic<uint64_t> m_lastRawInputTickMs { 0 };
+
+    static constexpr uint64_t kRawMouseRecencyMs = 1000;
+    std::atomic<uint64_t> m_lastRawMouseTickMs { 0 };
+    std::atomic<int32_t> m_rawMouseRight { 0 };
+    std::atomic<int32_t> m_rawMouseDown { 0 };
   };
 }

@@ -14,6 +14,7 @@
 
 #include "../util/util_fastops.h"
 #include "../util/util_math.h"
+#include "../util/util_worker_scaling.h"
 #include "d3d9_rtx_utils.h"
 #include "d3d9_texture.h"
 #include "d3d9_shader_light.h"
@@ -327,7 +328,8 @@ namespace dxvk {
 #endif
   }
 
-  XXH64_hash_t D3D9Rtx::hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed) const {
+  XXH64_hash_t D3D9Rtx::hashVertexShaderFloatConstants(uint32_t registerCount, XXH64_hash_t seed,
+                                                       const DxsoConstantMask* pKept) const {
     const D3D9ShaderConstantsVSSoftware& constants = d3d9State().vsConsts;
     if (!m_worldSpaceDraw.active) {
       return XXH3_64bits_withSeed(&constants.fConsts[0], registerCount * sizeof(Vector4), seed);
@@ -351,7 +353,50 @@ namespace dxvk {
         registers[reg] = Vector4(0.f);
       }
     }
+    if (pKept != nullptr) {
+      for (uint32_t reg = 0; reg < count; reg++) {
+        if (((*pKept)[reg / 64] & (uint64_t(1) << (reg % 64))) == 0) {
+          registers[reg] = Vector4(0.f);
+        }
+      }
+    }
     return XXH3_64bits_withSeed(registers.data(), count * sizeof(Vector4), seed);
+  }
+
+  bool D3D9Rtx::capturedConstantMask(DxsoConstantMask& mask) const {
+    // The outputs here mirror what prepareVertexCapture takes from the capture.
+    const D3D9CommonShader* pShader = d3d9State().vertexShader->GetCommonShader();
+    const DxsoOutputConstants& outputs = pShader->GetCaptureInfo().analysis.outputConstants;
+    if (!outputs.valid) {
+      return false;
+    }
+    mask = {};
+    outputs.addOutput(DxsoUsage::Position, 0, mask);
+    const uint32_t selector = captureTexcoordSelector();
+    outputs.addOutput(DxsoUsage::Texcoord, selector != 0 ? (selector & 0xff) - 1 : 0, mask);
+    DxsoUsage normalUsage = DxsoUsage::Normal;
+    uint32_t normalUsageIndex = 0;
+    if (capturesOutputNormal(pShader) && pShader->GetCapturedNormal(normalUsage, normalUsageIndex)) {
+      outputs.addOutput(normalUsage, normalUsageIndex, mask);
+    }
+    if (d3d9State().pixelShader == nullptr || WorldSpaceCapture::captureVertexColor() || WorldSpaceCapture::recoverLitMaterials()) {
+      outputs.addOutput(DxsoUsage::Color, 0, mask);
+    }
+    return true;
+  }
+
+  const DxsoConstantMask* D3D9Rtx::keptConstants(DxsoConstantMask& storage) const {
+    if (!m_worldSpaceDraw.active || !WorldSpaceCapture::hashCapturedConstantsOnly() || !capturedConstantMask(storage)) {
+      return nullptr;
+    }
+    return &storage;
+  }
+
+  XXH64_hash_t D3D9Rtx::hashVertexShaderConstants(XXH64_hash_t seed, const DxsoConstantMask* pKept) const {
+    const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
+    seed = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, seed, pKept);
+    seed = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, seed);
+    return XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, seed);
   }
 
   XXH64_hash_t D3D9Rtx::meshRangeKey(const VertexContext vertexContext[caps::MaxStreams], const DrawContext& drawContext) const {
@@ -502,18 +547,43 @@ namespace dxvk {
       ++m_worldSpaceComparedDraws;
       std::vector<bool> named(registerCount, false);
       bool anyChange = false;
+
+      // The registers the capture change test hashes as they are: kept, and neither patched nor ignored.
+      DxsoConstantMask keptStorage;
+      const DxsoConstantMask* pKept = keptConstants(keptStorage);
+      std::vector<bool> hashed(registerCount, true);
+      for (uint32_t reg = 0; reg < registerCount && pKept != nullptr; ++reg) {
+        hashed[reg] = ((*pKept)[reg / 64] & (uint64_t(1) << (reg % 64))) != 0;
+      }
+      for (const auto& [reg, value] : m_worldSpaceDraw.patches) {
+        if (reg < registerCount) {
+          hashed[reg] = false;
+        }
+      }
+      for (const uint32_t reg : m_worldSpaceDraw.unhashed) {
+        if (reg < registerCount) {
+          hashed[reg] = false;
+        }
+      }
+
       for (const DxsoCtab::Constant& constant : pShader->GetCtabConstants()) {
         bool changed = false;
+        bool hashedChanged = false;
         for (uint32_t row = 0; row < constant.registerCount; ++row) {
           const uint32_t reg = constant.registerIndex + row;
           if (reg < registerCount) {
             named[reg] = true;
-            changed |= std::memcmp(&previous[reg], &pCurrent[reg], sizeof(Vector4)) != 0;
+            const bool differs = std::memcmp(&previous[reg], &pCurrent[reg], sizeof(Vector4)) != 0;
+            changed |= differs;
+            hashedChanged |= differs && hashed[reg];
           }
         }
         if (changed) {
           ++m_worldSpaceChangedNames[constant.name];
           anyChange = true;
+        }
+        if (hashedChanged) {
+          ++m_worldSpaceRecapturingNames[str::format(std::hex, pShader->GetBytecodeHash(), std::dec, ":", constant.name)];
         }
       }
       for (uint32_t reg = 0; reg < registerCount; ++reg) {
@@ -598,6 +668,16 @@ namespace dxvk {
                              list.empty() ? std::string(" none") : list, " | unnamed registers=", m_worldSpaceChangedUnnamed));
     m_worldSpaceChangedNames.clear();
     m_worldSpaceChangedUnnamed = 0;
+
+    std::vector<std::pair<std::string, uint32_t>> recapturing(m_worldSpaceRecapturingNames.begin(), m_worldSpaceRecapturingNames.end());
+    std::sort(recapturing.begin(), recapturing.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    std::string recapturingList;
+    for (size_t i = 0; i < recapturing.size() && i < 16; ++i) {
+      recapturingList += str::format(" ", recapturing[i].first, "=", recapturing[i].second);
+    }
+    Logger::info(str::format("[WorldSpaceCapture] changed constants that the capture change test hashes, per vertex shader:",
+                             recapturingList.empty() ? std::string(" none") : recapturingList));
+    m_worldSpaceRecapturingNames.clear();
     m_worldSpaceComparedDraws = 0;
     m_worldSpaceChangedDraws = 0;
     m_worldSpaceLogFrames = 0;
@@ -1181,6 +1261,7 @@ namespace dxvk {
     // only when the missing rows are identity in the game, as for geometry stored in world space. A shared camera
     // constant target is left to the shared camera constants instead, which recover the whole matrix.
     const char* pSubstituteNote = nullptr;
+    std::optional<WorldSpaceFrameCamera> substituteCamera;
     for (const auto& [targetName, sourceName] : m_worldSpaceNames.substitutes) {
       const DxsoCtab::Constant* pTarget = findCtabConstant(ctab, targetName);
       if (pTarget == nullptr) {
@@ -1191,16 +1272,38 @@ namespace dxvk {
         pSubstituteNote = "substitute source missing";
         continue;
       }
+      const bool sharedTarget = std::find(m_worldSpaceNames.sharedCamera.begin(), m_worldSpaceNames.sharedCamera.end(), targetName) !=
+        m_worldSpaceNames.sharedCamera.end();
+
+      // A three-register object-to-world source read with dot products is a whole affine transform, with its translation
+      // in the fourth component of each row. Dividing it out of a shared camera target gives this draw's own camera,
+      // so the draw does not depend on the camera an earlier draw of the frame set.
+      if (sharedTarget && pSource->registerCount == 3 && pSource->transposed && pTarget->registerCount == 4 &&
+          sourceName == WorldSpaceCapture::objectToWorldConstant() && pMainCamera != nullptr &&
+          pTarget->registerIndex + pTarget->registerCount <= caps::MaxFloatConstantsVS) {
+        const Matrix4 objectToWorld = loadConstantMatrix(constants, *pSource);
+        Matrix4 view;
+        Matrix4 projection;
+        if (isAffineTransform(objectToWorld) && std::abs(determinant(objectToWorld)) > 1e-12 &&
+            splitShaderCamera(loadConstantMatrix(constants, *pTarget) * inverseAffine(objectToWorld), view, projection) &&
+            similarShaderProjection(projection, pMainCamera->viewToProjection) && isMainCameraInMotion(view)) {
+          substituteCamera = WorldSpaceFrameCamera { view, projection };
+          m_worldSpaceDraw.placement = isIdentityTransform(objectToWorld) ? Matrix4() : snapTransform(objectToWorld);
+          for (uint32_t row = 0; row < pTarget->registerCount; ++row) {
+            m_worldSpaceDraw.patches.emplace_back(pTarget->registerIndex + row, constantRegister(*pTarget, objectToWorld, row));
+          }
+          pSubstituteNote = "substitute source completed to an affine transform, camera divided out of the target";
+          continue;
+        }
+      }
       if (pSource->registerCount < pTarget->registerCount) {
-        if (std::find(m_worldSpaceNames.sharedCamera.begin(), m_worldSpaceNames.sharedCamera.end(), targetName) !=
-            m_worldSpaceNames.sharedCamera.end()) {
+        if (sharedTarget) {
           pSubstituteNote = "substitute source shorter, matrix taken from the shared camera constants";
           continue;
         }
         pSubstituteNote = "substitute source shorter, missing rows taken from identity";
       }
-      if (std::find(m_worldSpaceNames.sharedCamera.begin(), m_worldSpaceNames.sharedCamera.end(), targetName) !=
-          m_worldSpaceNames.sharedCamera.end()) {
+      if (sharedTarget) {
         m_worldSpaceDraw.placement = loadConstantMatrix(constants, *pSource);
       }
       for (uint32_t row = 0; row < pTarget->registerCount; ++row) {
@@ -1210,8 +1313,17 @@ namespace dxvk {
       }
     }
 
-    std::optional<WorldSpaceFrameCamera> sharedCamera = registerCamera;
+    std::optional<WorldSpaceFrameCamera> sharedCamera = substituteCamera.has_value() ? substituteCamera : registerCamera;
     std::optional<Matrix4> measuredPlacement;
+    bool dividedByFrameCamera = false;
+
+    // The draw's own camera is this frame's camera, so later draws that divide the frame camera out need not wait.
+    if (substituteCamera.has_value() && m_worldSpaceHasMainCamera && !m_worldSpaceFrameCamera.committed &&
+        !m_worldSpaceFrameCamera.current) {
+      m_worldSpaceFrameCamera.camera = *substituteCamera;
+      m_worldSpaceFrameCamera.resolved = true;
+      m_worldSpaceFrameCamera.current = true;
+    }
     // Geometry stored in world space is drawn with a combined matrix that holds only the camera, so most draws share
     // one value in a frame. An object with a world matrix of its own has the camera matrix multiplied into its own,
     // and dividing the camera out recovers its object-to-world matrix.
@@ -1256,6 +1368,7 @@ namespace dxvk {
         continue;
       }
       measuredPlacement = objectToWorld;
+      dividedByFrameCamera = true;
       const bool identityPlacement = isIdentityTransform(objectToWorld);
       m_worldSpaceSharedAccepted += identityPlacement;
       m_worldSpaceSharedObjects += !identityPlacement;
@@ -1330,6 +1443,8 @@ namespace dxvk {
         pCameraDescription = pViewToProjection != nullptr ? "view+projection" : "view+combined";
       } else if (viewSpaceCamera.has_value()) {
         pCameraDescription = "projection of view-space positions (replaced with the main camera's view-to-world)";
+      } else if (substituteCamera.has_value()) {
+        pCameraDescription = "the draw's own, divided out of the shared camera constant";
       } else if (sharedCamera.has_value()) {
         pCameraDescription = "shared";
       }
@@ -1453,11 +1568,12 @@ namespace dxvk {
       const uint64_t source[2] = { meshKey, pShader->GetBytecodeHash() };
       m_sceneMotion.observe(XXH3_64bits(source, sizeof(source)), *measuredPlacement);
     }
-    // A view-space draw placed with the previous frame's camera while the camera moves waits for this frame's camera,
-    // which corrects its positions. A still camera needs no correction, so those draws keep their identity across frames.
+    // A view-space draw, or a draw whose placement divided out the frame camera, waits for this frame's camera while the
+    // camera moves. Placed with the previous frame's camera, it would lag behind the rest of the scene and change its
+    // identity in every frame. A still camera needs no correction, so those draws keep their identity across frames.
     const bool cameraMoving = m_worldSpaceHasPreviousMainCamera &&
       !isNearMatrix(m_worldSpaceMainCamera.worldToView, m_worldSpacePreviousMainCamera.worldToView);
-    const bool needsCurrentCamera = registerCombined || (viewSpaceCamera.has_value() && cameraMoving);
+    const bool needsCurrentCamera = registerCombined || ((viewSpaceCamera.has_value() || dividedByFrameCamera) && cameraMoving);
     m_worldSpaceDraw.deferSubmission = needsCurrentCamera && !m_worldSpaceFrameCamera.current;
     m_worldSpaceDraw.reference.worldToView = transformData.worldToView;
     m_worldSpaceDraw.reference.viewToProjection = transformData.viewToProjection;
@@ -1732,12 +1848,23 @@ namespace dxvk {
     }
   }
 
+  namespace {
+    uint32_t resolveD3D9GeometryWorkerCount() {
+      const uint32_t hardwareThreads = thread::hardware_concurrency();
+      const uint32_t workers = worker_scaling::resolveGeometryWorkerCount(
+        D3D9Rtx::numGeometryProcessingThreads(),
+        hardwareThreads);
+      Logger::info(str::format("[D3D9Rtx] Geometry worker threads: ", workers, " (", hardwareThreads, " logical processors)"));
+      return workers;
+    }
+  }
+
   // Without the D3D9 frontend, no device converts its draws.
   D3D9Rtx::D3D9Rtx(D3D9DeviceEx* d3d9Device, bool enableDrawCallConversion)
     : m_rtStagingData(d3d9Device->GetDXVKDevice(), "RtxStagingDataAlloc: D3D9", (VkMemoryPropertyFlagBits) (VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
     , m_parent(d3d9Device)
     , m_enableDrawCallConversion(REMIX_D3D9_FRONTEND && enableDrawCallConversion)
-    , m_pGeometryWorkers(REMIX_D3D9_FRONTEND && enableDrawCallConversion ? std::make_unique<GeometryProcessor>(numGeometryProcessingThreads(), "geometry-processing") : nullptr) {
+    , m_pGeometryWorkers(REMIX_D3D9_FRONTEND && enableDrawCallConversion ? std::make_unique<GeometryProcessor>(static_cast<uint8_t>(resolveD3D9GeometryWorkerCount()), "geometry-processing") : nullptr) {
   }
 
   void D3D9Rtx::SkinningMatrixPool::clear() {
@@ -1838,8 +1965,8 @@ namespace dxvk {
     ScopedCpuProfileZone();
 
     const uint32_t indexStride = sizeof(T);
-    const size_t numIndexBytes = indexCount * indexStride;
-    const size_t indexOffset = indexStride * startIndex;
+    const size_t numIndexBytes = size_t(indexCount) * indexStride;
+    const size_t indexOffset = size_t(indexStride) * startIndex;
 
     auto processing = [this, &indexCtx, indexCount](const size_t offset, const size_t size) -> D3D9CommonBuffer::RemixIndexBufferMemoizationData {
       D3D9CommonBuffer::RemixIndexBufferMemoizationData result;
@@ -1963,7 +2090,7 @@ namespace dxvk {
 
     // Known stride for vertex capture buffers
     const uint32_t stride = sizeof(CapturedVertex);
-    const size_t vertexCaptureDataSize = align(geoData.vertexCount * stride, CACHE_LINE_SIZE);
+    const size_t vertexCaptureDataSize = align(size_t(geoData.vertexCount) * stride, CACHE_LINE_SIZE);
 
     DxvkBufferSlice slice = allocVertexCaptureBuffer(vertexCaptureDataSize);
 
@@ -2039,25 +2166,36 @@ namespace dxvk {
     });
   }
 
-  bool D3D9Rtx::verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, uint32_t vertexCount) const {
+  bool D3D9Rtx::verticesInRange(const VertexContext vertexContext[caps::MaxStreams], int64_t firstVertex, uint32_t vertexCount) const {
     if (vertexCount == 0) {
       return true;
     }
+    // The vertex offset is passed on as an int.
+    if (firstVertex < std::numeric_limits<int32_t>::min() || firstVertex > std::numeric_limits<int32_t>::max()) {
+      return false;
+    }
+    // A stream with a stride that holds the range limits the vertex count to its buffer's size. Without one, a corrupt
+    // index can make the count, and the allocations sized by it, up to 4 billion vertices.
+    bool bounded = false;
     for (const auto& element : d3d9State().vertexDecl->GetElements()) {
       const VertexContext& ctx = vertexContext[element.Stream];
-      if (ctx.mappedSlice.handle == VK_NULL_HANDLE || !takenForRayTracing(element, m_texcoordIndex)) {
+      if (ctx.mappedSlice.handle == VK_NULL_HANDLE) {
         continue;
       }
       // 64-bit, so a large index or a negative base vertex cannot wrap around. The last vertex has to hold the element,
-      // not a whole stride.
-      const int64_t first = int64_t(ctx.offset) + int64_t(ctx.stride) * vertexIndexOffset;
+      // not a whole stride. processVertices copies whole strides in 32-bit sizes, so those have to fit as well.
+      const int64_t first = int64_t(ctx.offset) + int64_t(ctx.stride) * firstVertex;
       const int64_t end = first + int64_t(ctx.stride) * (int64_t(vertexCount) - 1) + int64_t(element.Offset) +
                           int64_t(GetDecltypeSize(D3DDECLTYPE(element.Type)));
-      if (first < 0 || end > int64_t(ctx.mappedSlice.length) || end - first > int64_t(UINT32_MAX)) {
+      const bool inRange = first >= 0 && end <= int64_t(ctx.mappedSlice.length) && end - first <= int64_t(UINT32_MAX) &&
+                           int64_t(ctx.stride) * int64_t(vertexCount) <= int64_t(UINT32_MAX);
+      // An element ray tracing does not read may be shorter than the range, as a per-instance stream is.
+      if (!inRange && takenForRayTracing(element, m_texcoordIndex)) {
         return false;
       }
+      bounded |= inRange && ctx.stride > 0;
     }
-    return true;
+    return bounded;
   }
 
   void D3D9Rtx::processVertices(const VertexContext vertexContext[caps::MaxStreams], int vertexIndexOffset, RasterGeometry& geoData) {
@@ -2745,14 +2883,22 @@ namespace dxvk {
     geoData.frontFace = VK_FRONT_FACE_CLOCKWISE;
     geoData.topology = DecodeInputAssemblyState(drawContext.PrimitiveType).primitiveTopology;
 
-    // This can be negative!!
-    int vertexIndexOffset = drawContext.BaseVertexIndex;
+    // This can be negative!! 64-bit, so adding the minimum index cannot wrap around (verticesInRange checks the sum).
+    int64_t firstVertex = drawContext.BaseVertexIndex;
 
     // Process index buffer
     uint32_t minIndex = 0, maxIndex = 0;
     perf::ApiScope perfIndexScope { perf::Api::D3D9Index }; // [PerfApi] rtx.profile.detailedLogging
     if (indexContext.indexType != VK_INDEX_TYPE_NONE_KHR) {
       geoData.indexCount = GetVertexCount(drawContext.PrimitiveType, drawContext.PrimitiveCount);
+
+      // D3D9 does not check the index range against the index buffer, and the copy below would read past it.
+      const size_t indexStride = indexContext.indexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
+      if ((size_t(drawContext.StartIndex) + geoData.indexCount) * indexStride > indexContext.indexBuffer.length) {
+        ONCE(Logger::info("[RTX-Compatibility-Info] Rasterized a draw without ray tracing it: its index range reaches past its index buffer."));
+        frontend::reportInput(*m_parent->GetDXVKDevice(), SceneInput::IndexRange);
+        return PrepareDrawFlag::PreserveDrawCallAndItsState;
+      }
 
       if (indexContext.indexType == VK_INDEX_TYPE_UINT16)
         geoData.indexBuffer = RasterBuffer(processIndexBuffer<uint16_t>(geoData.indexCount, drawContext.StartIndex, indexContext, minIndex, maxIndex), 0, 2, indexContext.indexType);
@@ -2766,7 +2912,7 @@ namespace dxvk {
       }
 
       geoData.vertexCount = maxIndex - minIndex + 1;
-      vertexIndexOffset += minIndex;
+      firstVertex += minIndex;
     } else {
       geoData.vertexCount = GetVertexCount(drawContext.PrimitiveType, drawContext.PrimitiveCount);
     }
@@ -2971,11 +3117,12 @@ namespace dxvk {
 
     // A draw whose indices reach past its vertex buffers would read past them here and on the GPU, so it is not ray
     // traced. D3D9 draws it, so it stays a raster draw.
-    if (!verticesInRange(vertexContext, vertexIndexOffset, geoData.vertexCount)) {
+    if (!verticesInRange(vertexContext, firstVertex, geoData.vertexCount)) {
       ONCE(Logger::info("[RTX-Compatibility-Info] Rasterized a draw without ray tracing it: its indices reach past its vertex buffer."));
       frontend::reportInput(*m_parent->GetDXVKDevice(), SceneInput::VertexRange);
       return PrepareDrawFlag::PreserveDrawCallAndItsState;
     }
+    const int vertexIndexOffset = int(firstVertex);
 
     // Copy all the vertices into a staging buffer.  Assign fields of the geoData structure.
     {
@@ -4259,8 +4406,16 @@ namespace dxvk {
     }
     const ShaderProjection projection = vertexShaderProjection();
     // Depth-tested perspective geometry can use an identity view or a different projection during multipass rendering.
-    return projection == ShaderProjection::Orthographic ||
-      (projection == ShaderProjection::Perspective && rs[D3DRS_ZENABLE] == D3DZB_FALSE);
+    if (projection == ShaderProjection::Orthographic ||
+        (projection == ShaderProjection::Perspective && rs[D3DRS_ZENABLE] == D3DZB_FALSE)) {
+      return true;
+    }
+    // A shader whose constant table names no matrix places vertices with vectors, such as per-window transforms read
+    // with relative addressing. Without a depth test that is screen-space UI. A shader without a table says nothing.
+    const std::vector<DxsoCtab::Constant>& constants = d3d9State().vertexShader->GetCommonShader()->GetCtabConstants();
+    const bool namesNoMatrix = !constants.empty() &&
+      std::none_of(constants.begin(), constants.end(), [](const DxsoCtab::Constant& constant) { return constant.isMatrix(); });
+    return projection == ShaderProjection::None && namesNoMatrix && rs[D3DRS_ZENABLE] == D3DZB_FALSE;
   }
 
   bool D3D9Rtx::isShaderLightPass() {
@@ -5251,11 +5406,9 @@ namespace dxvk {
     mix(range);
     mix(reinterpret_cast<uintptr_t>(d3d9State().vertexDecl.ptr()));
 
-    const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
     mix(d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash());
-    key = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, key);
-    key = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, key);
-    key = XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, key);
+    DxsoConstantMask kept;
+    key = hashVertexShaderConstants(key, keptConstants(kept));
 
     mix(m_activeDrawCallState.materialData.getHash());
     mix(m_activeDrawCallState.getCategoryFlags().raw());
@@ -5307,15 +5460,17 @@ namespace dxvk {
     if (programmableVS && d3d9State().vertexShader != nullptr) {
       in.vsBytecode = d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash();
       const uint64_t constantsVersion = m_parent->GetRemixVsConstantsVersion();
-      if (constantsVersion != m_frontendVsConstantsVersion || in.vsBytecode != m_frontendVsConstantsShader) {
+      // The kept registers depend on the pixel shader's selectors as well, so they are part of the cache key.
+      DxsoConstantMask kept;
+      const DxsoConstantMask* pKept = keptConstants(kept);
+      const XXH64_hash_t mask = pKept != nullptr ? XXH3_64bits(pKept, sizeof(*pKept)) : 0;
+      if (constantsVersion != m_frontendVsConstantsVersion || in.vsBytecode != m_frontendVsConstantsShader ||
+          mask != m_frontendVsConstantsMask) {
         // The registers this shader can read, as the VertexShader geometry hash component takes them.
-        const D3D9ConstantSets& cb = m_parent->m_consts[DxsoProgramTypes::VertexShader];
-        XXH64_hash_t h = hashVertexShaderFloatConstants(cb.meta.maxConstIndexF, 0);
-        h = XXH3_64bits_withSeed(&d3d9State().vsConsts.iConsts[0], cb.meta.maxConstIndexI * sizeof(int) * 4, h);
-        h = XXH3_64bits_withSeed(&d3d9State().vsConsts.bConsts[0], cb.meta.maxConstIndexB * sizeof(uint32_t) / 32, h);
         m_frontendVsConstantsVersion = constantsVersion;
         m_frontendVsConstantsShader = in.vsBytecode;
-        m_frontendVsConstantsHash = h;
+        m_frontendVsConstantsMask = mask;
+        m_frontendVsConstantsHash = hashVertexShaderConstants(0, pKept);
       }
       in.vsConstants = m_frontendVsConstantsHash;
       if (m_parent->m_vsShaderMasks.samplerMask & m_parent->m_activeTextures) {

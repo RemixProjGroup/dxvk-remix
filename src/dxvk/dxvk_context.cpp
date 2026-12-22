@@ -134,6 +134,21 @@ namespace dxvk {
   }
 
 
+  // NV-DXVK start: Discard a partially recorded command list
+  void DxvkContext::discardRecording() {
+    ScopedCpuProfileZone();
+    m_sdmaAcquires.reset();
+    m_sdmaBarriers.reset();
+    m_initBarriers.reset();
+    m_execAcquires.reset();
+    m_execBarriers.reset();
+    m_gfxBarriers.reset();
+
+    m_cmd = nullptr;
+  }
+  // NV-DXVK end
+
+
   void DxvkContext::flushCommandList() {
     ScopedCpuProfileZone();
     m_device->submitCommandList(
@@ -254,6 +269,42 @@ namespace dxvk {
       DxvkContextFlag::CpDirtyResources,
       DxvkContextFlag::GpDirtyResources,
       DxvkContextFlag::RpDirtyResources);
+  }
+
+
+  void DxvkContext::unbindImageViews(const std::unordered_set<const DxvkImage*>& images) {
+    if (images.empty()) {
+      return;
+    }
+    for (uint32_t slot = 0; slot < m_rc.size(); slot++) {
+      const Rc<DxvkImageView>& view = m_rc[slot].imageView;
+      if (view != nullptr && images.count(view->image().ptr()) != 0) {
+        bindResourceView(slot, nullptr, nullptr);
+      }
+    }
+  }
+
+
+  void DxvkContext::countBoundImages(std::unordered_map<const DxvkImage*, uint32_t>& counts) const {
+    for (const DxvkShaderResourceSlot& slot : m_rc) {
+      if (slot.imageView != nullptr) {
+        counts[slot.imageView->image().ptr()]++;
+      }
+    }
+    const DxvkRenderTargets& renderTargets = m_state.om.renderTargets;
+    if (renderTargets.depth.view != nullptr) {
+      counts[renderTargets.depth.view->image().ptr()]++;
+    }
+    for (const DxvkAttachment& color : renderTargets.color) {
+      if (color.view != nullptr) {
+        counts[color.view->image().ptr()]++;
+      }
+    }
+    for (const DxvkDeferredClear& clear : m_deferredClears) {
+      if (clear.imageView != nullptr) {
+        counts[clear.imageView->image().ptr()]++;
+      }
+    }
   }
 
 
@@ -631,13 +682,36 @@ namespace dxvk {
 
     VkImageLayout layout = image->pickLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
+    // NV-DXVK start: Allocate the zero buffer before recording barriers on the image
+    // Allocation can throw, and the image is only tracked at the end of this function.
+    // The per-aspect createZeroBuffer calls below then reuse this buffer.
+    auto formatInfo = image->formatInfo();
+    VkDeviceSize zeroBufferSize = 0;
+
+    for (auto aspects = formatInfo->aspectMask; aspects; ) {
+      auto aspect = vk::getNextAspect(aspects);
+      auto extent = image->mipLevelExtent(subresources.baseMipLevel);
+      auto elementSize = formatInfo->elementSize;
+
+      if (formatInfo->flags.test(DxvkFormatFlag::MultiPlane)) {
+        auto plane = &formatInfo->planes[vk::getPlaneIndex(aspect)];
+        extent.width  /= plane->blockSize.width;
+        extent.height /= plane->blockSize.height;
+        elementSize = plane->elementSize;
+      }
+
+      VkExtent3D blockCount = util::computeBlockCount(extent, formatInfo->blockSize);
+      zeroBufferSize = std::max(zeroBufferSize, util::flattenImageExtent(blockCount) * elementSize);
+    }
+
+    createZeroBuffer(zeroBufferSize);
+
     this->initializeImage(image, subresources, layout,
       VK_PIPELINE_STAGE_TRANSFER_BIT,
       VK_ACCESS_TRANSFER_WRITE_BIT);
 
     m_execAcquires.recordCommands(m_cmd);
-
-    auto formatInfo = image->formatInfo();
+    // NV-DXVK end
 
     for (auto aspects = formatInfo->aspectMask; aspects; ) {
       auto aspect = vk::getNextAspect(aspects);

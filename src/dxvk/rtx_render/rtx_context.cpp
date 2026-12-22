@@ -94,6 +94,7 @@
 
 // Destructor requires the struct definitions
 #include "rtx_sky.h"
+#include "rtx_allocation_trace.h"
 
 namespace dxvk {
 
@@ -734,8 +735,11 @@ namespace dxvk {
       m_common->metaPomConeMaps().update(*this);
       recordGpuStageTiming("PomConeMaps");
 
-      // If we really don't have any RT to do, just bail early (could be UI/menus rendering)
-      if (getSceneManager().getSurfaceBuffer() != nullptr) {
+      // If we really don't have any RT to do, just bail early (could be UI/menus rendering).
+      // Surfaces with a zero instance mask can exist without any TLAS instances, which leaves the TLAS unbuilt
+      // (after a scene clear, unallocated).
+      if (getSceneManager().getSurfaceBuffer() != nullptr &&
+          getResourceManager().getTLAS(Tlas::Opaque).accelStructure != nullptr) {
 
         m_preGatePoint = (preGatePoint && !preGateHeavyFrame(preGateBuildBase)) ? preGatePoint : 0u;
         preGateFlush(1);
@@ -1004,6 +1008,10 @@ namespace dxvk {
 
     // apply changes to RtxOptions after the frame has ended
     RtxOptionManager::applyPendingValues(m_device.ptr(), /* forceOnChange */ false);
+    // Clears before the next frame, so that it does not render the old scene with the new options.
+    getSceneManager().clearIfRequested(this);
+    // The initializer's clear has no context, so release the bindings to its resources here.
+    getSceneManager().releaseClearedBindings(*this);
 
     // Update stats
     updateMetrics(gpuIdleTimeMilliseconds);
@@ -1064,6 +1072,8 @@ namespace dxvk {
 
     // This needs to happen at the end of frame, after ImGUI rendering
     GpuMemoryTracker::onFrameEnd();
+
+    AllocationTrace::onPresent(*this);
   }
 
   void RtxContext::updateMetrics(const float gpuIdleTimeMilliseconds) const {
@@ -1797,10 +1807,12 @@ namespace dxvk {
     constants.pomSccrReferenceUvToWorld = std::max(RtxOptions::Displacement::referenceWorldUnitsPerUv(), 0.0f);
     // The shell's world depth is the material depth times referenceWorldUnitsPerUv, so it needs a reference density.
     // While it runs, plain SCCR ignores the zero plane and always uses world-unit depth, so the two agree at the
-    // hand-off.
+    // hand-off. With rtx.displacement.shell.followWorldUnitDepth both follow enableWorldUnitDepth instead, and take
+    // their depth from sccrWorldDepth.
     const bool sccrShellActive = SccrShellManager::active() && constants.pomSccrReferenceUvToWorld > 0.0f;
+    const bool sccrShellForcesWorldUnitDepth = sccrShellActive && !SccrShellManager::followWorldUnitDepth();
     constants.pomSccrZeroPlane = sccrShellActive ? 1.0f : std::min(RtxOptions::Displacement::zeroPlane(), 1.0f);
-    constants.pomSccrMaxDepthScale = RtxOptions::Displacement::enableWorldUnitDepth() || sccrShellActive
+    constants.pomSccrMaxDepthScale = RtxOptions::Displacement::enableWorldUnitDepth() || sccrShellForcesWorldUnitDepth
       ? std::max(RtxOptions::Displacement::maxWorldUnitDepthScale(), 1.0f)
       : 1.0f;
     constants.pomSccrIndirectShadowSteps = RtxOptions::Displacement::indirectShadowSteps();
@@ -1810,6 +1822,29 @@ namespace dxvk {
     constants.pomSccrShellMaxPrisms = SccrShellManager::maxPrisms();
     constants.pomSccrShellMaxSteps = std::max(SccrShellManager::maxSteps(), 1u);
     constants.pomSccrShellFlags = SccrShellManager::marchFlags(m_common->metaPomConeMaps().conesConservative());
+    {
+      // Opt-in SCCR additions; each off value leaves the picture as it was.
+      constexpr float kDegreesToRadians = 0.01745329252f;
+      const float softness = std::clamp(RtxOptions::Displacement::shadowSoftness(), 0.0f, 45.0f);
+      constants.pomSccrShadowSoftTan = softness > 0.0f ? std::tan(softness * kDegreesToRadians) : 0.0f;
+      constants.pomSccrFadeStart = std::max(RtxOptions::Displacement::distanceFadeStartPixels(), 0.0f);
+      constants.pomSccrFadeEnd = std::max(RtxOptions::Displacement::distanceFadeEndPixels(), 0.0f);
+      // The shell march's grazing step budget (rtx.displacement.shell.grazingMaxSteps / grazingAngle).
+      constants.pomSccrShellGrazingMaxSteps = SccrShellManager::grazingMaxSteps();
+      const float grazingAngle = std::clamp(SccrShellManager::grazingAngle(), 0.0f, 89.0f);
+      constants.pomSccrShellGrazingSin = std::sin(grazingAngle * kDegreesToRadians);
+      constants.pomSccrShellMinDepthPixels = std::max(SccrShellManager::minDepthPixels(), 0.0f);
+      {
+        const float flatSkipError = SccrShellManager::flatSkipMaxErrorPixels();
+        constants.pomSccrShellFlatSkipErrorPixels = std::isfinite(flatSkipError) ? std::clamp(flatSkipError, 0.0f, 64.0f) : 0.0f;
+        const float distortion = SccrShellManager::distortionLimit();
+        constants.pomSccrShellDistortionLimit = std::isfinite(distortion) && distortion > 1.0f ? std::min(distortion, 100.0f) : 0.0f;
+        const float keep = std::clamp(SccrShellManager::distortionKeepAngle(), 0.0f, 89.0f);
+        constants.pomSccrShellDistortionKeepSin = std::sin(keep * kDegreesToRadians);
+      }
+      // 0 off, 3 triplanar (sccr_wall_projection.slangh).
+      constants.pomSccrWallProjection = RtxOptions::Displacement::wallProjection() > 0 ? 3u : 0u;
+    }
 
     constants.totalMipBias = getSceneManager().getTotalMipBias(); 
     constants.hairCardMipBias = RtxOptions::hairCardMipBias();
@@ -1830,6 +1865,7 @@ namespace dxvk {
     constants.sssTransmissionSingleScatteringSampleCount = RtxOptions::SubsurfaceScattering::transmissionSingleScatteringSampleCount();
     constants.enableTransmissionDiffusionProfileCorrection = RtxOptions::SubsurfaceScattering::enableTransmissionDiffusionProfileCorrection();
     constants.metersToWorldUnitScale = RtxOptions::getMeterToWorldUnitScale();
+    constants.viewModelDistanceScale = getSceneManager().getInstanceManager().getViewModelDistanceScale();
     constants.enableHeuristicSingleScatteringTransmission = RtxOptions::SubsurfaceScattering::enableHeuristicSingleScatteringTransmission();
     constants.sssArgs.diffusionProfileDebuggingPixel = u16vec2 {
       static_cast<uint16_t>(RtxOptions::SubsurfaceScattering::diffusionProfileDebugPixelPosition().x),
@@ -2135,6 +2171,7 @@ namespace dxvk {
     constants.eyeArgs.whitesAlbedoScale = RtxOptions::Eye::eyeWhitesAlbedoScale();
     constants.eyeArgs.irisRadius = RtxOptions::Eye::irisRadius();
     constants.eyeArgs.irisDepth = RtxOptions::Eye::irisDepth();
+    constants.eyeArgs.baseReflectivity = RtxOptions::Eye::baseReflectivity();
 
     constants.shadowTerminatorArgs.soften = RtxOptions::ShadowTerminator::soften();
 
@@ -2886,7 +2923,8 @@ namespace dxvk {
       primaryDirectNrdArgs.missLinearViewZ,
       rtOutput,
       GlobalTime::get().deltaTimeMs(),
-      mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId()));
+      mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId()),
+      getSceneManager().getCameraManager().getFreeCamera().getDofLens());
   }
 
   void RtxContext::dispatchPostFxLensEffects(Resources::RaytracingOutput& rtOutput) {
