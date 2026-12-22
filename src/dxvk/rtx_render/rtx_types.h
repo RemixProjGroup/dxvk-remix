@@ -382,6 +382,8 @@ struct RaytraceGeometry {
   uint32_t indexBufferIndex = kSurfaceInvalidBufferIndex;
 
   Rc<DxvkBuffer> historyBuffer[2] = {nullptr};
+  // Keeps RasterGeometry::sharedVertexCopy findable while this geometry uses it.
+  std::shared_ptr<const Rc<DxvkBuffer>> sharedVertexCopy;
   Rc<DxvkBuffer> indexCacheBuffer = nullptr;
 
   // Set to true after the smooth normals compute pass has been applied to this geometry.

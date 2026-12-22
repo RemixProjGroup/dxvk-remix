@@ -379,13 +379,27 @@ namespace dxvk {
     ScopedGpuProfileZone(ctx, "performSkinning");
     ++m_skinningCommands;
 
-    const auto normalVertexFormat = drawCallState.getGeometryData().normalBuffer.vertexFormat();
+    // A USD mesh is read from its video memory copy.
+    const RasterGeometry& input = drawCallState.getGeometryData();
+    auto sourceOf = [&](const RasterBuffer& buffer) {
+      if (geo.sharedVertexCopy == nullptr || !buffer.defined()) {
+        return buffer;
+      }
+      assert(buffer.matches(input.positionBuffer));
+      return RasterBuffer(DxvkBufferSlice(*geo.sharedVertexCopy), buffer.offsetFromSlice(), buffer.stride(), buffer.vertexFormat());
+    };
+    const RasterBuffer srcPositions = sourceOf(input.positionBuffer);
+    const RasterBuffer srcNormals = sourceOf(input.normalBuffer);
+    const RasterBuffer srcBlendWeights = sourceOf(input.blendWeightBuffer);
+    const RasterBuffer srcBlendIndexes = sourceOf(input.blendIndicesBuffer);
+
+    const auto normalVertexFormat = srcNormals.vertexFormat();
 
     SkinningArgs& params = *m_skinningArgs;
 
     // Note: VK_FORMAT_R32_UINT assumed to be 32 bit spherical octahedral normals.
     assert(normalVertexFormat == VK_FORMAT_R32G32B32_SFLOAT || normalVertexFormat == VK_FORMAT_R32G32B32A32_SFLOAT || normalVertexFormat == VK_FORMAT_R32_UINT);
-    if (!drawCallState.getGeometryData().blendWeightBuffer.defined()) {
+    if (!srcBlendWeights.defined()) {
       ONCE(Logger::err("RtxGeometryUtils::dispatchSkinning: draw call has bones but no blend weight buffer, cannot apply skinning"));
       return;
     }
@@ -400,33 +414,33 @@ namespace dxvk {
     params.dstNormalStride = geo.normalBuffer.stride();
     params.dstNormalOffset = geo.normalBuffer.offsetFromSlice();
     
-    params.srcPositionStride = drawCallState.getGeometryData().positionBuffer.stride();
-    params.srcPositionOffset = drawCallState.getGeometryData().positionBuffer.offsetFromSlice();
-    params.srcNormalStride = drawCallState.getGeometryData().normalBuffer.stride();
-    params.srcNormalOffset = drawCallState.getGeometryData().normalBuffer.offsetFromSlice();
+    params.srcPositionStride = srcPositions.stride();
+    params.srcPositionOffset = srcPositions.offsetFromSlice();
+    params.srcNormalStride = srcNormals.stride();
+    params.srcNormalOffset = srcNormals.offsetFromSlice();
 
-    params.blendWeightStride = drawCallState.getGeometryData().blendWeightBuffer.stride();
-    params.blendWeightOffset = drawCallState.getGeometryData().blendWeightBuffer.offsetFromSlice();
-    params.blendIndicesStride = drawCallState.getGeometryData().blendIndicesBuffer.stride();
-    params.blendIndicesOffset = drawCallState.getGeometryData().blendIndicesBuffer.offsetFromSlice();
+    params.blendWeightStride = srcBlendWeights.stride();
+    params.blendWeightOffset = srcBlendWeights.offsetFromSlice();
+    params.blendIndicesStride = srcBlendIndexes.stride();
+    params.blendIndicesOffset = srcBlendIndexes.offsetFromSlice();
 
     params.numVertices = geo.vertexCount;
-    params.useIndices = drawCallState.getGeometryData().blendIndicesBuffer.defined() ? 1 : 0;
-    params.numBones = drawCallState.getGeometryData().numBonesPerVertex;
+    params.useIndices = srcBlendIndexes.defined() ? 1 : 0;
+    params.numBones = input.numBonesPerVertex;
     params.useOctahedralNormals = normalVertexFormat == VK_FORMAT_R32_UINT ? 1 : 0;
 
     // If we don't have a mappable vertex buffer then we need to do this on the GPU
-    bool mustUseGPU = drawCallState.getGeometryData().positionBuffer.mapPtr() == nullptr;
+    bool mustUseGPU = srcPositions.mapPtr() == nullptr;
 
     // At some point, its more efficient to do these calculations on the GPU, this limit is somewhat arbitrary however, and might require better tuning...
     const uint32_t kNumVerticesToProcessOnCPU = 256;
 
     // The early return above guarantees blendWeightBuffer is defined.
     // blendIndicesBuffer is optional, so it still needs its own check.
-    const bool pendingGpuWrite = drawCallState.getGeometryData().positionBuffer.isPendingGpuWrite() ||
-                                 drawCallState.getGeometryData().normalBuffer.isPendingGpuWrite() ||
-                                 drawCallState.getGeometryData().blendWeightBuffer.isPendingGpuWrite() ||
-                                 (drawCallState.getGeometryData().blendIndicesBuffer.defined() && drawCallState.getGeometryData().blendIndicesBuffer.isPendingGpuWrite());
+    const bool pendingGpuWrite = srcPositions.isPendingGpuWrite() ||
+                                 srcNormals.isPendingGpuWrite() ||
+                                 srcBlendWeights.isPendingGpuWrite() ||
+                                 (srcBlendIndexes.defined() && srcBlendIndexes.isPendingGpuWrite());
 
     const bool useCPU = params.numVertices <= kNumVerticesToProcessOnCPU && !pendingGpuWrite && !mustUseGPU;
 
@@ -447,13 +461,13 @@ namespace dxvk {
 
       ctx->bindResourceBuffer(BINDING_SKINNING_CONSTANTS, cb);
       ctx->bindResourceBuffer(BINDING_POSITION_OUTPUT, geo.positionBuffer);
-      ctx->bindResourceBuffer(BINDING_POSITION_INPUT, drawCallState.getGeometryData().positionBuffer);
+      ctx->bindResourceBuffer(BINDING_POSITION_INPUT, srcPositions);
       ctx->bindResourceBuffer(BINDING_NORMAL_OUTPUT, geo.normalBuffer);
-      ctx->bindResourceBuffer(BINDING_NORMAL_INPUT, drawCallState.getGeometryData().normalBuffer);
-      ctx->bindResourceBuffer(BINDING_BLEND_WEIGHT_INPUT, drawCallState.getGeometryData().blendWeightBuffer);
+      ctx->bindResourceBuffer(BINDING_NORMAL_INPUT, srcNormals);
+      ctx->bindResourceBuffer(BINDING_BLEND_WEIGHT_INPUT, srcBlendWeights);
 
-      if (drawCallState.getGeometryData().blendIndicesBuffer.defined())
-        ctx->bindResourceBuffer(BINDING_BLEND_INDICES_INPUT, drawCallState.getGeometryData().blendIndicesBuffer);
+      if (srcBlendIndexes.defined())
+        ctx->bindResourceBuffer(BINDING_BLEND_INDICES_INPUT, srcBlendIndexes);
 
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, SkinningShader::getShader());
 
@@ -461,10 +475,10 @@ namespace dxvk {
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
       ctx->getCommandList()->trackResource<DxvkAccess::Read>(cb.buffer());
     } else {
-      const float* srcPosition = reinterpret_cast<float*>(drawCallState.getGeometryData().positionBuffer.mapPtr(0));
-      const float* srcNormal = reinterpret_cast<float*>(drawCallState.getGeometryData().normalBuffer.mapPtr(0));
-      const float* srcBlendWeight = reinterpret_cast<float*>(drawCallState.getGeometryData().blendWeightBuffer.mapPtr(0));
-      const uint8_t* srcBlendIndices = reinterpret_cast<uint8_t*>(drawCallState.getGeometryData().blendIndicesBuffer.mapPtr(0));
+      const float* srcPosition = reinterpret_cast<float*>(srcPositions.mapPtr(0));
+      const float* srcNormal = reinterpret_cast<float*>(srcNormals.mapPtr(0));
+      const float* srcBlendWeight = reinterpret_cast<float*>(srcBlendWeights.mapPtr(0));
+      const uint8_t* srcBlendIndices = reinterpret_cast<uint8_t*>(srcBlendIndexes.mapPtr(0));
 
       // For CPU we are going to update a single entry at a time...
       params.dstPositionStride = 0;
@@ -1218,13 +1232,37 @@ namespace dxvk {
     return stride;
   }
 
+  std::shared_ptr<const Rc<DxvkBuffer>> RtxGeometryUtils::acquireSharedVertexCopy(const Rc<DxvkContext>& ctx, const RasterGeometry& input) {
+    if (std::shared_ptr<const Rc<DxvkBuffer>> existing = input.sharedVertexCopy->lock()) {
+      return existing;
+    }
+    ScopedCpuProfileZone();
+    assert(input.positionBuffer.offset() == 0);
+
+    // DxvkContext::copyBuffer may move a copy to the start of the command list when its source is read-only.
+    // The write access keeps copies from this buffer behind the copy that fills it.
+    const Rc<DxvkBuffer>& source = input.positionBuffer.buffer();
+    DxvkBufferCreateInfo info = source->info();
+    info.usage |= kAliasableGeometryUsage;
+    info.stages |= VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+    info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
+    const Rc<DxvkBuffer> buffer = ctx->getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                                                 DxvkMemoryStats::Category::RTXSceneGeometry, "Shared Geometry Buffer");
+    ctx->copyBuffer(buffer, 0, source, 0, info.size);
+
+    const auto copy = std::make_shared<const Rc<DxvkBuffer>>(buffer);
+    *input.sharedVertexCopy = copy;
+    return copy;
+  }
+
   void RtxGeometryUtils::cacheVertexDataOnGPU(const Rc<DxvkContext>& ctx, const RasterGeometry& input, RaytraceGeometry& output, bool forceNormals) {
     ScopedCpuProfileZone();
     // When forceNormals is set, we can't use the fast interleaved copy path because
     // we need to change the vertex layout to include normal space.
     if (input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() && !forceNormals) {
       const size_t vertexBufferSize = input.vertexCount * input.positionBuffer.stride();
-      ctx->copyBuffer(output.historyBuffer[0], 0, input.positionBuffer.buffer(), input.positionBuffer.offset(), vertexBufferSize);
+      const Rc<DxvkBuffer>& source = output.sharedVertexCopy != nullptr ? *output.sharedVertexCopy : input.positionBuffer.buffer();
+      ctx->copyBuffer(output.historyBuffer[0], 0, source, input.positionBuffer.offset(), vertexBufferSize);
 
       processGeometryBuffers(input, output);
     } else {

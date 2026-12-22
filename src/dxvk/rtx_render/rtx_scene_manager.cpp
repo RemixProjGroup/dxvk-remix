@@ -649,6 +649,15 @@ namespace dxvk {
       }
     }
 
+    // Skinning reads the rest pose every frame, so a skinned USD mesh reads it from video memory.
+    // Other geometry that is built or updated below gets a buffer of its own, unless it can share the copy as it is.
+    if (result == ObjectCacheState::KBuildBVH || result == ObjectCacheState::kUpdateBVH) {
+      const bool skinned = input.numBonesPerVertex > 0 && drawCallState.getSkinningState().numBones > 0;
+      output.sharedVertexCopy = skinned && input.sharedVertexCopy != nullptr
+        ? RtxGeometryUtils::acquireSharedVertexCopy(ctx, input)
+        : nullptr;
+    }
+
     switch (result) {
       case ObjectCacheState::KBuildBVH: {
         // Set up the ideal vertex params, if input vertices are interleaved, it's safe to assume the positionBuffer stride is the vertex stride
@@ -708,6 +717,19 @@ namespace dxvk {
         output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(output.indexCacheBuffer), 0, indexStride, indexBufferType);
 
         info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
+
+        // The parts of a static mesh share one copy of its vertices. Smooth normals and skinning would write to it.
+        // Wind does not write on a build, and the update paths replace an aliasable buffer before they write.
+        if (!DEBUG_GEOMETRY_MEMORY && input.sharedVertexCopy != nullptr && !needsSmoothNormals &&
+            input.numBonesPerVertex == 0 && drawCallState.getSkinningState().numBones == 0 &&
+            input.isVertexDataInterleaved() && input.areFormatsGpuFriendly()) {
+          output.sharedVertexCopy = RtxGeometryUtils::acquireSharedVertexCopy(ctx, input);
+          output.historyBuffer[0] = *output.sharedVertexCopy;
+          assert(output.historyBuffer[0]->info().size == info.size);
+          RtxGeometryUtils::processGeometryBuffers(input, output);
+          break;
+        }
+
         output.historyBuffer[0] = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Geometry Buffer");
 
         RtxGeometryUtils::cacheVertexDataOnGPU(ctx, input, output, forceNormals);

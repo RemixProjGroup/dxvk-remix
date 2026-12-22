@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Replacement meshes use less video memory
+A static USD mesh with several materials is drawn as one part per material, and every part copied all vertices of the mesh to video memory. The parts now share one copy. Skinned USD meshes were kept in video memory for as long as the mod was loaded. They now stay in system memory, with a copy in video memory only while the mesh is drawn.
+- Options: none. The picture does not change, so it is always on.
+- Measured: not yet. A static mesh saves (parts − 1) × the size of its vertices. A skinned mesh saves its indices always, and its vertices while it is not in the scene.
+- Commits: the commit that adds this entry.
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

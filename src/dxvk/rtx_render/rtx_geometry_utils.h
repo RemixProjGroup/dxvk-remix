@@ -235,6 +235,10 @@ namespace dxvk {
     static void processGeometryBuffers(const InterleavedGeometryDescriptor& desc, RaytraceGeometry& output);
     static void processGeometryBuffers(const RasterGeometry& input, RaytraceGeometry& output);
     static size_t computeOptimalVertexStride(const RasterGeometry& input, bool forceNormals = false);
+    // Returns the video memory copy of a USD mesh's vertex buffer (RasterGeometry::sharedVertexCopy), and makes it when no
+    // geometry holds one. The copy is freed with the last geometry that holds it. Only the CS thread calls this.
+    static std::shared_ptr<const Rc<DxvkBuffer>> acquireSharedVertexCopy(const Rc<DxvkContext>& ctx, const RasterGeometry& input);
+
     static void cacheVertexDataOnGPU(const Rc<DxvkContext>& ctx, const RasterGeometry& input, RaytraceGeometry& output, bool forceNormals = false);
     // Fills the stride and attribute offsets that interleaveGeometry writes for the input.
     static void describeInterleavedLayout(const RasterGeometry& input, bool forceNormals, InterleavedGeometryDescriptor& output);
