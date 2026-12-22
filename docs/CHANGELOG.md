@@ -28,7 +28,7 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-19
+## 2026-12-22
 
 ### Start-up log times the GPU listing
 The start-up log now writes "Listing the GPUs (vkEnumeratePhysicalDevices)..." before the runtime lists the GPUs and "Listed N usable GPUs after X ms." after it. Implicit layers and dual-GPU drivers do much of their work in that call, so a log of a game that hangs at start-up and ends after the first line names it as the step that never returned. Log only.
@@ -50,6 +50,21 @@ After a restart of the temporal history the image darkens and blurs for about a 
 The D3D11 and DXGI front ends wrote two warning lines for every QueryInterface call with an interface they do not know. A game that queries the same unknown IID all the time fills the log: Fallout 4 queries two such IIDs on the DXGI device and on 1D textures, about 145,000 lines that reached the 20 MB log cap in 6.5 minutes, after which every later line was dropped. Each interface and IID pair is now logged once (`logUnknownInterfaceQuery`, `src/util/com/com_query_log.h`); the calls return what they returned before. The D3D9 front end is unchanged.
 - Options: none.
 - Commits: port of 4da499f85aa (Fallout 4 line).
+
+## 2026-12-20
+
+### Fix F.E.A.R. 2 running out of address space during level loading
+The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.
+For every game, a buffer or surface lock that cannot get memory now returns an error to the game, a buffer lock that starts past the end of the buffer is refused, and buffers follow the shared heap settings for their own usage.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+## 2026-12-19
+
+### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
+A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.
+- Options: none.
+- Commits: this branch (fix/20261219-api-replacement-lifetime).
 
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
