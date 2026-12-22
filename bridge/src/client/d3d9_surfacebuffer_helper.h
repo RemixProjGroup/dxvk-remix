@@ -78,6 +78,7 @@ static HRESULT copyServerSurfaceRawData(Direct3DSurface9_LSS* const pLssSurface,
     // Copying server side render target buffer to client surface
     const size_t rowSize = bridge_util::calcRowSize(width, format);
     D3DLOCKED_RECT lockedRect;
+    pLssSurface->keepClientCopy();
     res = pLssSurface->LockRect(&lockedRect, NULL, D3DLOCK_DISCARD);
     if (S_OK == res) {
       FOR_EACH_RECT_ROW(lockedRect, height, format,

@@ -41,6 +41,23 @@ static inline void copyDxvkMatrix4ToFloat4x4(const dxvk::Matrix4& src, float des
   memcpy(&dest[0][0], &src, sizeof(float)*16);
 };
 
+static_assert(sizeof(dxvk::Matrix4) == sizeof(float4x4));
+
+// Copies a matrix into MathLib's float4x4.
+// A pointer cast cannot replace it: float4x4 needs 16-byte alignment that Matrix4 does not have, and clang loads
+// float4x4 with aligned SSE moves, which fault on a Matrix4 at an 8-byte boundary.
+static inline float4x4 toFloat4x4(const dxvk::Matrix4& src) {
+  float4x4 result;
+  memcpy(&result, &src, sizeof(result));
+  return result;
+}
+
+static inline dxvk::Matrix4 toMatrix4(const float4x4& src) {
+  dxvk::Matrix4 result;
+  memcpy(&result, &src, sizeof(result));
+  return result;
+}
+
 static inline void decomposeProjection(const dxvk::Matrix4& matrix, float& aspectRatio, float& fov, float& nearPlane, float& farPlane, float& shearX, float& shearY, bool& isLHS, bool& isReverseZ, bool log = false) {
   float cameraParams[PROJ_NUM];
   float4x4 cameraMatrix;

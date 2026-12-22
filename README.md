@@ -1,14 +1,14 @@
 # Remix Plus
 
-[![Build Status](https://github.com/RemixProjGroup/dxvk-remix/actions/workflows/build.yml/badge.svg)](https://github.com/RemixProjGroup/dxvk-remix/actions/workflows/build.yml)
+[![Build Status](https://github.com/RemixPlus/remix-plus/actions/workflows/build.yml/badge.svg)](https://github.com/RemixPlus/remix-plus/actions/workflows/build.yml)
 
-**Path tracing for classic games, with a physically based sky, faster scenes and a Remix API built for modern game integrations.**
+**A community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games.**
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-72A4F2?style=for-the-badge&logo=kofi&logoColor=white)](https://ko-fi.com/J3J3BCC3L)
 [![Support me on Patreon](https://img.shields.io/badge/Patreon-Support%20me-F96854?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/c/sparkles1)
 
-Remix Plus is a community fork of NVIDIA RTX Remix
-([`dxvk-remix`](https://github.com/NVIDIAGameWorks/dxvk-remix)), the runtime that path-traces classic games.
+Remix Plus builds on NVIDIA's [`dxvk-remix`](https://github.com/NVIDIAGameWorks/dxvk-remix) runtime and adds a
+physically based sky, faster scenes and a Remix API built for modern game integrations.
 It is created and led by [Kim2091](https://github.com/Kim2091). Like `dxvk-remix`, it is built on
 [DXVK](https://github.com/doitsujin/dxvk).
 
@@ -151,7 +151,7 @@ features SHaRC needs) and without the NVIDIA-only features (DLSS, Ray Reconstruc
 
 ## Install (players)
 
-1. Download the latest Remix Plus zip from the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page.
+1. Download the latest Remix Plus zip from the [Releases](https://github.com/RemixPlus/remix-plus/releases) page.
    One zip serves 32-bit and 64-bit games; its `README.txt` has the same steps.
 2. Copy **every file** into the game's folder, next to the game's executable, and replace existing files.
    - 32-bit games: copy the contents of the zip's `game folder`: the bridge's `d3d9.dll` and the `.trex` folder with
@@ -213,6 +213,8 @@ keeps every setting as you set it.
   host path.
 - [Remix API performance guide](docs/RemixApi-Performance.md): getting the best CPU and GPU performance from an
   integration, and how to measure it.
+- [Precision in large worlds](docs/LargeWorldPrecision.md): why far coordinates shake, and how a host renders around a
+  moving origin and tells Remix about it.
 - [D3D9 performance guide](docs/D3D9-Performance.md): what to set and how to author content for D3D9 games and mods that
   do not use the Remix API, and how to read the performance logs.
 - [Remix API changelog](documentation/RemixApiChangelog.md) and the [Remix Plus changelog](docs/CHANGELOG.md).
@@ -247,8 +249,8 @@ keeps every setting as you set it.
 **Get the code** with its submodules:
 
 ```powershell
-git clone --recursive https://github.com/RemixProjGroup/dxvk-remix.git
-cd dxvk-remix
+git clone --recursive https://github.com/RemixPlus/remix-plus.git
+cd remix-plus
 git submodule update --init --recursive   # if you cloned without --recursive
 ```
 
@@ -341,5 +343,6 @@ DLSS) are used unmodified under their own licenses.
 - [CR](https://github.com/sambow23): maintainer
 - [TheGreatHMMMM](https://github.com/TheGreatHMMMM): contributor
 - [Gokuwashere](https://github.com/BrunchyChineapple): contributor
+- [TommyCreo](https://github.com/TommyCreo21): contributor
 
 Questions? Open an issue or ask on the [RTX Remix Discord](https://discord.gg/c7J6gUhXMk).

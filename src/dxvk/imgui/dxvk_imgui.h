@@ -24,8 +24,10 @@
 
 #include "imgui.h"
 
+#include <atomic>
 #include <chrono>
 #include <iterator>
+#include <optional>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -52,6 +54,7 @@ namespace dxvk {
   class DxvkContext;
   class DxvkObjects;
   class RtxGraphGUI;
+  class RtFreeCamera;
 
   /**
    * \brief DXVK ImGUI
@@ -109,6 +112,12 @@ namespace dxvk {
     static void SetFogStates(const fast_unordered_cache<FogState>& fogStates, XXH64_hash_t usedFogHash);
 
     void switchMenu(UIType type, bool force = false);
+
+    // Any thread. Returns whether the menu, the free camera or the shader wait screen keeps the keyboard and mouse
+    // from the game.
+    bool holdsGameInput() const { return m_holdsGameInput.load(std::memory_order_relaxed); }
+    // Any thread. Returns whether the free camera's user wants nothing of Remix over the picture.
+    bool hidesInterface() const { return m_hidesInterface.load(std::memory_order_relaxed); }
     
     enum Tabs {
       kTab_Rendering = 0,
@@ -210,6 +219,13 @@ namespace dxvk {
     std::chrono::time_point<std::chrono::steady_clock> m_hudMessageStartTime;
     // The shader prewarm wait screen (rtx.shader.blockUntilPrewarmed) is up, and the game's input is held back.
     bool m_prewarmScreenActive = false;
+    std::atomic<bool> m_holdsGameInput = false;
+    std::atomic<bool> m_hidesInterface = false;
+    // The menu that was open when the interface was hidden, and whether one was open in the last frame.
+    UIType m_menuBeforeHiding = UIType::None;
+    bool m_wasMenuOpen = false;
+    // Where the cursor was when the right mouse button started to turn the free camera.
+    std::optional<POINT> m_lookCursor;
     bool m_reflexRangesInitialized = false;
     float m_currentGameToRenderDurationMin;
     float m_currentGameToRenderDurationMax;
@@ -229,6 +245,13 @@ namespace dxvk {
     }
 
     void update(const Rc<DxvkContext>& ctx);
+
+    // Opens the camera window in place of the menu.
+    void openCameraWindow(RtFreeCamera& freeCamera);
+    void updateFreeCameraInput(RtFreeCamera& freeCamera);
+    // Keeps the cursor away from the window's edges, so that it cannot leave the game while it is hidden.
+    void keepCursorInWindow();
+    void updateGameInputHold(const RtFreeCamera& freeCamera);
 
     void updateQuickActions(const Rc<DxvkContext>& ctx);
 

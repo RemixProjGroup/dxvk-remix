@@ -86,23 +86,13 @@ namespace dxvk {
     std::shared_ptr<MaterialData> externalDrawMaterialReplacement(
       AssetReplacer& replacer, const MaterialData*& material);
 
-    // Resolves the albedo texture hash of an API material into textureHash,
+    // Resolves the primary texture hash of an API material into textureHash,
     // then applies every texture-based instance category whose set contains it.
     // Implementation in rtx_fork_submit.cpp.
     void externalDrawTextureCategories(
       const MaterialData* material,
       SceneDraw& drawCall,
       XXH64_hash_t& textureHash);
-
-    // Stores the draw's texture hash in SceneManager::m_drawCallMeta while object picking is active,
-    // as the D3D9 draw path does.
-    // Requires friend access to SceneManager (see rtx_scene_manager.h).
-    // Implementation in rtx_fork_submit.cpp.
-    void externalDrawObjectPicking(
-      DxvkDevice& device,
-      SceneDraw& drawCall,
-      XXH64_hash_t textureHash,
-      SceneManager& scene);
 
     // Forwards keyboard (WM_KEY*, WM_CHAR, WM_SYSCHAR) and mouse (WM_MOUSEMOVE, WM_*BUTTON*,
     // WM_MOUSEWHEEL, WM_MOUSEHWHEEL) messages from the game window to ImGui_ImplWin32_WndProcHandler.

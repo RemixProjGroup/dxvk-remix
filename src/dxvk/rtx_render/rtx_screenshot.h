@@ -44,6 +44,7 @@ namespace dxvk {
   // the GPU, converts the pixels and writes the files, so the frame waits for neither.
   // In SDR one 8-bit PNG is written. With HDR10 output active, an HDR PNG (16-bit BT.2020 PQ with a PQ ICC profile)
   // and an SDR PNG converted from it are written.
+  // The same image can be copied to the clipboard instead, always in SDR and without a file.
   // It also saves the bug report screenshots that rtx.diagnostics.screenshotRequest asks for, as one SDR PNG.
   class RtxScreenshot : public CommonDeviceObject {
   public:
@@ -55,6 +56,11 @@ namespace dxvk {
                     "Example override: 'rtx.screenshot.hotkey = CTRL, F12'. Key names are listed in "
                     "src/util/util_keybind.h.",
                     args.flags = RtxOptionFlags::UserSetting);
+    RTX_OPTION_ARGS("rtx.screenshot", VirtualKeys, copyHotkey, {},
+                    "Copies a screenshot to the clipboard, as the Copy Screenshot to Clipboard button does. No file is "
+                    "saved. The image is the same as that of rtx.screenshot.hotkey, and an SDR image with HDR output too.\n"
+                    "Empty = no key. Example override: 'rtx.screenshot.copyHotkey = CTRL, F12'.",
+                    args.flags = RtxOptionFlags::UserSetting);
     RTX_OPTION_ARGS("rtx.screenshot", std::string, folder, std::string(""),
                     "The folder screenshots are saved to. A relative path is relative to the game's executable. "
                     "Empty = a Screenshots folder next to the game's executable.",
@@ -65,6 +71,15 @@ namespace dxvk {
 
     // Asks for a screenshot of the next presented frame.
     void request();
+    // Asks for a copy of the next presented frame on the clipboard.
+    void requestCopy();
+
+    // Asks for what the pressed keys stand for.
+    void processHotkeys();
+    // Draws the buttons that take and copy a screenshot, side by side.
+    void showButtons();
+    // Draws the fields that change both keys.
+    static void showKeySettings();
 
     // Records the copy of the back buffer when a screenshot is asked for, and queues the files to be written.
     // Call it at present, after the frame's own rendering and before the Remix menu or the DXVK HUD is drawn
@@ -83,9 +98,11 @@ namespace dxvk {
 
     void runWorker();
     void write(Job& job);
+    void showResult(bool saves, bool saved, const std::string& files, bool copies, bool copied, const std::string& copyProblem);
     void setHudMessage(std::string text, std::string subText, double seconds);
 
     std::atomic<bool> m_requested { false };
+    std::atomic<bool> m_copyRequested { false };
     std::atomic<bool> m_stopping { false };
 
     // The worker thread starts with the first screenshot and writes the jobs in order.

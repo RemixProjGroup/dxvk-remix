@@ -204,11 +204,12 @@ A game that flashes its own sky can have the clouds' lightning flash with it, th
 
 A strike follows `rtx.atmosphere.lightningEnable` and the lightning settings like any other: the flash's brightness, colour and restrikes are NUMOS's.
 
-## Interiors: `__sky.interior`
+## Interiors: `__sky.interior`, `__sky.sealed`
 
 | Key | Value | Effect |
 | :-- | :-- | :-- |
-| `__sky.interior` | `"1"` or `"0"` | `"1"` while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The weather itself is untouched, so the exterior look is back the frame the value returns to `"0"`. No value reads as `"0"`. |
+| `__sky.interior` | `"1"` or `"0"` | `"1"` while the player is in an interior cell. A game that keeps its last exterior weather indoors (so that leaving does not flash another weather) sets it, and NUMOS turns off what has no place in a room: cloud layer 2, a ground-hugging deck that would otherwise fill it as a grey band. The v3 haze switches to the indoor medium: an even fog (`rtx.atmosphere.hazeInteriorFogVisibilityMeters`, or the game's fog with `rtx.numos.gameFogInHaze`) with no outdoor atmosphere, and its ground level stays where the camera entered. The sun and the sky still light the haze where they come in through windows and doors, as Sun Shafts (`rtx.atmosphere.aerialPerspectiveSceneShadow`) measures them; with Sun Shafts off, or no scene to trace, the haze indoors gets no sun or sky. The weather itself is untouched, so the exterior look is back the frame the value returns to `"0"`. No value reads as `"0"`. |
+| `__sky.sealed` | `"1"` or `"0"` | Optional, read only while `__sky.interior` is `"1"`. `"1"` tells NUMOS that the plugin has verified the space has no openings to the outside (no windows, doors or holes that let daylight in), and the haze then gets no sun or sky light at all. Leave it unset when unsure: a wrong `"1"` darkens a room that has windows, while a missing one only leaves the measured light, which can leak through gaps in walls or geometry the game does not draw. No value reads as `"0"`. |
 
 ## Other controls
 

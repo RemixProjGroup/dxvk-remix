@@ -29,6 +29,7 @@
 #include "rtx/pass/common_bindings.slangh"
 #include "rtx/utility/debug_view_indices.h"
 #include "rtx/concept/surface/surface_interaction_sccr.slangh"
+#include "rtx/concept/surface/surface_interaction_hex_tiling.slangh"
 
 // Surface Interaction Constants
 
@@ -441,6 +442,11 @@ SurfaceInteraction surfaceInteractionCreate<let GenerateTangents : bool>(
 
   SurfaceInteraction surfaceInteraction;
   sccrSurfaceInteractionClear(surfaceInteraction);
+#ifdef RAY_TRACING_PRIMARY_RAY
+  surfaceInteraction.hexTilingBaseCoordinates = vec2(0.0f);
+  surfaceInteraction.hexTilingCorner = 0;
+  surfaceInteraction.hexTilingWeights = vec3(0.0f);
+#endif
 
   // Calculate vertex position in world space
   // Note: World space positions needed to compute the texture gradients, a bit expensive but probably easier than transforming

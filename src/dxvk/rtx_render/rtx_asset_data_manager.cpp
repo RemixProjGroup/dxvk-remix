@@ -21,6 +21,7 @@
 */
 #include "rtx_asset_data_manager.h"
 #include "rtx_utils.h"
+#include <atomic>
 #include <unordered_set>
 #include "rtx_options.h"
 #include "rtx_asset_package.h"
@@ -287,7 +288,10 @@ namespace dxvk {
                                   GENERIC_READ, FILE_SHARE_READ, NULL,
                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
         if (hFile == INVALID_HANDLE_VALUE) {
-          ONCE(Logger::warn(str::format("CreateFile fail (error=", GetLastError(), "): ", m_filename)));
+          static std::atomic<uint32_t> s_warningCount { 0 };
+          if (s_warningCount.fetch_add(1) < 64) {
+            Logger::warn(str::format("CreateFile fail (error=", GetLastError(), "): ", m_filename));
+          }
           return nullptr;
         }
         assert(GetFileSize(hFile, NULL) == m_fileSize);
@@ -392,8 +396,11 @@ namespace dxvk {
       m_hash ^= XXH3_64bits(&m_assetIdx, sizeof(m_assetIdx));
     }
 
-    AssetType type() const {
-      switch (m_assetDesc->type) {
+    // Returns the runtime type of a package entry.
+    // Returns Unknown for entries that are not images or buffers, such as USD layers, and for types this runtime does
+    // not know, which a newer packager may write.
+    static AssetType toAssetType(AssetPackage::AssetDesc::Type type) {
+      switch (type) {
       case AssetPackage::AssetDesc::Type::BUFFER:
         return AssetType::Buffer;
       case AssetPackage::AssetDesc::Type::IMAGE_1D:
@@ -403,13 +410,18 @@ namespace dxvk {
         return AssetType::Image2D;
       case AssetPackage::AssetDesc::Type::IMAGE_3D:
         return AssetType::Image3D;
+      case AssetPackage::AssetDesc::Type::RAW_FILE:
       case AssetPackage::AssetDesc::Type::UNKNOWN:
-        break;
+      default:
+        return AssetType::Unknown;
       }
+    }
 
-      assert(0 && "Unknown asset type");
-
-      return AssetType::Unknown;
+    AssetType type() const {
+      const AssetType assetType = toAssetType(m_assetDesc->type);
+      // findAsset skips the entries that have no runtime type.
+      assert(assetType != AssetType::Unknown && "Unknown asset type");
+      return assetType;
     }
 
     AssetCompression compression() const {
@@ -666,6 +678,13 @@ namespace dxvk {
           for (auto it = packages.rbegin(); it != packages.rend(); ++it) {
             uint32_t assetIdx = it->second->findAsset(relativePath);
             if (AssetPackage::kNoAssetIdx != assetIdx) {
+              const AssetPackage::AssetDesc* desc = it->second->getAssetDesc(assetIdx);
+              if (desc != nullptr && PackagedAssetData::toAssetType(desc->type) == AssetType::Unknown) {
+                const LogLevel level = RtxOptions::Automation::suppressAssetLoadingErrors() ? LogLevel::Warn : LogLevel::Error;
+                Logger::log(level, str::format("Skipped ", relativePath, " in package ", it->second->getFilename(),
+                                               " because it is not stored as an image or buffer."));
+                continue;
+              }
               return new PackagedAssetData(it->second, assetIdx);
             }
           }

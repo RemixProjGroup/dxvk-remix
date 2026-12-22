@@ -200,16 +200,6 @@ struct ExternalDrawState {
   XXH64_hash_t computeExternalDrawIdentityHash() const;
 };
 
-// Declared here so SceneManager can befriend the hook, which uses m_drawCallMeta.
-class SceneManager;
-namespace fork_hooks {
-  void externalDrawObjectPicking(
-    DxvkDevice& device,
-    SceneDraw& drawCall,
-    XXH64_hash_t textureHash,
-    SceneManager& scene);
-}
-
 // Scene manager is a super manager, it's the interface between rendering and world state
 // along with managing the operation of other caches, scene manager also manages the cache
 // directly for "SceneObject"'s - which are "unique meshes/geometry", which map 1-to-1 with
@@ -221,12 +211,11 @@ class SceneManager : public CommonDeviceObject, public ResourceCache {
   friend class TransientLane;
   friend class CoreMaterialBuilder;
   friend class OpacityMicromapManager; // Software micromap stores in m_bufferCache
+  friend class AllocationTrace; // Reads the draw-call cache's material textures
   RTX_OPTION("rtx.geometry", bool, optimizeAnimatedTexcoords, false,
     "Updates UV-only animation of compatible fixed-function geometry without a BLAS refit, which saves GPU time. Shader "
     "capture, skinning, smooth normals and active opacity micromaps keep the refit. Turn it off to always refit "
     "animated geometry.");
-  friend void fork_hooks::externalDrawObjectPicking(
-    DxvkDevice&, SceneDraw&, XXH64_hash_t, SceneManager&);
 
 public:
   SceneManager(SceneManager const&) = delete;
@@ -414,11 +403,19 @@ public:
 
   // ISceneManager but not really
   void clear(Rc<DxvkContext> ctx, bool needWfi);
+  // Requests a clear from an option callback.
+  // The ending frame is not submitted yet and still uses the scene, so the clear has to flush it first.
+  void requestClear();
+  // Clears the scene after flushing the context and waiting for the GPU, if a clear was requested.
+  // The context may be null only before anything has been rendered, and then the clear does not wait.
+  void clearIfRequested(const Rc<DxvkContext>& ctx);
+  // Unbinds the resources released by a clear() that had no context, such as the one during initialization.
+  void releaseClearedBindings(DxvkContext& ctx) { m_accelManager.releaseClearedBindings(ctx); }
   // Clears only the ReplacementInstances whose buckets changed; unchanged RIs keep their
   // RtInstances, RtLights and graphs. Every consumer owns what it points at, so nothing
   // global needs clearing.
   void invalidateChangedReplacements(const AssetChanges& changes);
-  void garbageCollection();
+  void garbageCollection(const Rc<DxvkContext>& ctx);
   void prepareSceneData(Rc<RtxContext> ctx, class DxvkBarrierSet& execBarriers);
 
   // CPU time of prepareSceneData by phase, summed since the last call, for [Perf].
@@ -586,6 +583,11 @@ private:
   // Set when a live slot is written in place. The material tables are then uploaded even in a frame whose scene is
   // unchanged. They are device-local buffers written on the command stream, so one upload reaches every later frame.
   bool m_liveMaterialUploadPending = false;
+  // PomConeMapManager::heightGeneration as the live materials were last built with (prepareSceneData).
+  uint32_t m_coneHeightGeneration = 0;
+  // rtx.displacement.displacementFactor / InFactor / OutFactor as the material records last written them: the records
+  // bake them in (RtOpaqueSurfaceMaterial::writeGPUData), so a change re-uploads the tables in an unchanged scene too.
+  float m_uploadedDisplacementFactors[3] = { -1.0f, -1.0f, -1.0f };
   // Logged as [MaterialUpdate].
   struct MaterialUpdateStats {
     uint64_t inPlace = 0;
@@ -711,6 +713,17 @@ private:
       ReplacementInstance* replacementInstance);
 
   void trackObjectPickingMeta(const SceneDraw& drawCallState, ObjectPickingValue objectPickingValue);
+  void trackObjectPickingMeta(XXH64_hash_t textureHash, ObjectPickingValue objectPickingValue);
+  // Adds the texture hashes of one draw to the picking value's entry for this frame.
+  // Several draws can share a value, such as the parts of one API mesh, and every texture of them is kept.
+  void addObjectPickingMeta(ObjectPickingValue objectPickingValue, XXH64_hash_t textureHash, XXH64_hash_t textureHash2);
+  // Returns the picking value of an API draw instance.
+  // Returns the host's value when it gave one, for every part of the mesh.
+  // Returns a value made from the instance ID with the high bit set when the host gave 0, outside editor mode.
+  // See "Object picking values" in docs/RemixApi.md.
+  static ObjectPickingValue resolveApiObjectPickingValue(uint32_t hostPickingValue, const RtInstance& instance);
+  static XXH64_hash_t materialPrimaryTextureHash(const MaterialData* pMaterial);
+  static bool shouldConvertDrawToLight(const SceneDraw& drawCall);
 
   // Refreshes BlasEntry::input and per-instance draw state on the preserve path (matches drawReplacements'
   // SceneDraw wiring).
@@ -799,6 +812,8 @@ private:
   struct DrawCallMetaInfo {
     XXH64_hash_t legacyTextureHash { kEmptyHash };
     XXH64_hash_t legacyTextureHash2 { kEmptyHash };
+    // The texture hashes of further draws with the same picking value, without the two above or repeats.
+    std::vector<XXH64_hash_t> moreTextureHashes;
   };
   struct DrawCallMeta {
     constexpr static inline uint8_t MaxTicks = 2;
@@ -813,6 +828,7 @@ private:
 
   std::atomic_bool m_forceFreeTextureMemory = false;
   std::atomic_bool m_forceFreeUnusedDxvkAllocatorChunks = false;
+  std::atomic_bool m_clearRequested = false;
 
   uint32_t m_thinOpaqueCount = 0;
   uint32_t m_sssCount = 0;
