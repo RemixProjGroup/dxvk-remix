@@ -109,8 +109,8 @@ namespace dxvk {
       RemixGui::DragFloat("Min Scene Coverage",   &minCoverageObject(),  0.005f, 0.0f,   0.5f, "%.3f",    ImGuiSliderFlags_AlwaysClamp);
       ImGui::EndDisabled();
       RemixGui::DragFloat("Night Compensation",   &compensationNightStopsObject(), 0.05f, -8.0f, 8.0f, "%.2f stops", ImGuiSliderFlags_AlwaysClamp);
-      RemixGui::SetTooltipToLastWidgetOnHover("Exposure compensation curve: bias at night (scene EV100 at or below Night EV), "
-                                              "fading to 0 at Day EV. About -2 to -4 keeps a night darker than mid gray.");
+      RemixGui::SetTooltipToLastRow("Exposure compensation curve: bias at night (scene EV100 at or below Night EV), "
+                                    "fading to 0 at Day EV. About -2 to -4 keeps a night darker than mid gray.");
       RemixGui::DragFloat("Night EV",             &compensationNightEvObject(),    0.1f, -12.0f, 16.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::DragFloat("Day EV",               &compensationDayEvObject(),      0.1f, -12.0f, 20.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
       ImGui::TextDisabled("Global Exposure (tonemapper) stays an EV offset on top of the meter.");

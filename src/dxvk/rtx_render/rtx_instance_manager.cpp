@@ -39,6 +39,7 @@
 
 #include "../../util/util_global_time.h"
 #include "rtx_matrix_helpers.h"
+#include "rtx_host_particles.h"
 #include "dxvk_scoped_annotation.h"
 
 #include "rtx/pass/common_binding_indices.h"
@@ -252,6 +253,7 @@ namespace dxvk {
     m_previousSurfaceIndex = src.m_previousSurfaceIndex;
     m_isHidden = src.m_isHidden;
     m_isPlayerModel = src.m_isPlayerModel;
+    m_secondaryRaysOnly = src.m_secondaryRaysOnly;
     m_isWorldSpaceUI = src.m_isWorldSpaceUI;
     m_isUnordered = src.m_isUnordered;
     m_isObjectToWorldMirrored = src.m_isObjectToWorldMirrored;
@@ -993,6 +995,7 @@ namespace dxvk {
     currentInstance.m_isHidden = currentInstance.testCategoryFlags(InstanceCategories::Hidden);
     currentInstance.m_isPlayerModel = currentInstance.testCategoryFlags(InstanceCategories::ThirdPersonPlayerModel);
     currentInstance.m_isWorldSpaceUI = currentInstance.testCategoryFlags(InstanceCategories::WorldUI);
+    currentInstance.m_secondaryRaysOnly = drawCall.secondaryRaysOnly;
 
     // Hide the sky instance since it is not raytraced.
     // Sky mesh and material are only good for capture and replacement purposes.
@@ -2174,6 +2177,47 @@ namespace dxvk {
   void InstanceManager::refreshBillboardsForCurrentFrame(RtInstance& currentInstance,
                                                          CameraType::Enum cameraType,
                                                          const Vector3& cameraViewDirection) {
+    refreshBillboardsAndBeams(currentInstance, cameraType, cameraViewDirection);
+    // Every path that settles an instance's mask for the frame (update, preserve, retained) ends here, after the
+    // billboard step has picked between billboards and triangles.
+    if (currentInstance.m_secondaryRaysOnly) {
+      applySecondaryRaysOnly(currentInstance, cameraType);
+    }
+  }
+
+  void InstanceManager::applySecondaryRaysOnly(RtInstance& instance, CameraType::Enum cameraType) {
+    secondary_rays::Options options;
+    options.separateUnordered = RtxOptions::enableSeparateUnorderedApproximations();
+    options.billboardOrientationCorrection = RtxOptions::enableBillboardOrientationCorrection();
+    options.billboardsOnPrimaryRays = RtxOptions::useIntersectionBillboardsOnPrimaryRays();
+    secondary_rays::HiddenReason reason = secondary_rays::HiddenReason::None;
+    const secondary_rays::Mode mode = secondary_rays::chooseMode(
+      true, instance.m_isUnordered, instance.m_isPlayerModel || cameraType == CameraType::ViewModel, options, &reason);
+    instance.getVkInstance().mask = secondary_rays::applyMask(instance.getVkInstance().mask, mode);
+    if (mode != secondary_rays::Mode::Hidden) {
+      static std::atomic<bool> s_loggedFirst { false };
+      if (!s_loggedFirst.exchange(true, std::memory_order_relaxed)) {
+        Logger::info(str::format("[RTX] Secondary-rays-only instances in use: camera rays skip them, reflection, refraction "
+                                 "and indirect rays see them (rtx.unorderedResolve.psrMaxSteps = ",
+                                 secondary_rays::psrMaxSteps(RtxOptions::psrMaxSteps()), ")."));
+      }
+      return;
+    }
+    // Billboards would still be hit by the rays that use them, camera rays included in the bad option states.
+    for (uint32_t i = 0; i < instance.m_billboardCount && instance.m_firstBillboard + i < m_billboards.size(); ++i) {
+      m_billboards[instance.m_firstBillboard + i].allowAsIntersectionPrimitive = false;
+    }
+    static std::atomic<uint32_t> s_loggedReasons { 0 };
+    const uint32_t bit = 1u << uint32_t(reason);
+    if ((s_loggedReasons.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
+      Logger::info(str::format("[RTX] Secondary-rays-only instances are hidden (no reflections of them): ",
+                               secondary_rays::hiddenReasonName(reason), "."));
+    }
+  }
+
+  void InstanceManager::refreshBillboardsAndBeams(RtInstance& currentInstance,
+                                                  CameraType::Enum cameraType,
+                                                  const Vector3& cameraViewDirection) {
     // m_billboards is cleared every frame in onFrameEnd, so reset the per-instance
     // count and let createBeams / createBillboards re-populate m_billboards and
     // re-stamp m_firstBillboard / m_billboardCount for this frame.
@@ -2211,19 +2255,38 @@ namespace dxvk {
 
     constexpr uint32_t indicesPerQuad = 6;
 
+    // A secondary-rays-only instance (remixapi_CreateMesh makes 32-bit indices only) may read 32-bit indices that fit
+    // 16 bits; it logs once why it falls back to triangles, which PSR and indirect rays then hit instead.
+    const bool secondaryOnly = instance.m_secondaryRaysOnly;
+    const auto secondaryFallback = [secondaryOnly](uint32_t bit, const char* why) {
+      static std::atomic<uint32_t> s_logged { 0 };
+      if (secondaryOnly && (s_logged.fetch_or(bit, std::memory_order_relaxed) & bit) == 0) {
+        Logger::info(str::format("[RTX] A secondary-rays-only particle instance is traced as triangles, not billboards: ", why, "."));
+      }
+    };
+    const VkIndexType indexType = geometryData.indexBuffer.indexType();
+    const bool uint32Indices = indexType == VK_INDEX_TYPE_UINT32;
+
     // Check if this is a supported geometry first
     if (geometryData.indexCount < indicesPerQuad || 
         (geometryData.indexCount % indicesPerQuad) != 0 ||
-        geometryData.indexBuffer.indexType() != VK_INDEX_TYPE_UINT16 ||
-        geometryData.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)
+        !secondary_rays::billboardIndicesReadable(indexType == VK_INDEX_TYPE_UINT16, uint32Indices, geometryData.vertexCount, secondaryOnly) ||
+        geometryData.topology != VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) {
+      secondaryFallback(1u << 0, "not a list of quads with indices (or more than 65536 vertices)");
       return;
+    }
     
     const GeometryBufferData bufferData(geometryData);
 
     // Check if the necessary buffers exist
     // Warning: do not generate billboards for instances without indices as other code sections using billboards expect indices to be present
-    if (!bufferData.indexData || !bufferData.positionData || !bufferData.texcoordData)
+    if (!bufferData.indexData || !bufferData.positionData || !bufferData.texcoordData) {
+      secondaryFallback(1u << 1, "its buffers are not readable on the CPU (rtx.hostImport.deviceLocalStaticMeshes)");
       return;
+    }
+    // GeometryBufferData reads 16-bit elements: a 32-bit index buffer is read through its own stride.
+    const uint32_t* const indexData32 = uint32Indices ? reinterpret_cast<const uint32_t*>(bufferData.indexData) : nullptr;
+    const size_t indexStride32 = uint32Indices ? geometryData.indexBuffer.stride() / sizeof(uint32_t) : 0;
 
     const bool hasNonIdentityTextureTransform = instance.surface.textureTransform != Matrix4();
     const Vector2 textureScrollOffset = instance.surface.getTextureScrollOffset(GlobalTime::get().absoluteTimeUs());
@@ -2240,8 +2303,20 @@ namespace dxvk {
     for (int indexOffset = 0; indexOffset + indicesPerQuad <= geometryData.indexCount; indexOffset += indicesPerQuad) {
       // Load indices for a quad
       uint16_t indices[indicesPerQuad];
+      bool indicesInRange = true;
       for (size_t idx = 0; idx < indicesPerQuad; ++idx) {
-        indices[idx] = bufferData.getIndex(idx + indexOffset);
+        if (indexData32 != nullptr) {
+          const uint32_t index = indexData32[(idx + indexOffset) * indexStride32];
+          indicesInRange = indicesInRange && index < geometryData.vertexCount;
+          indices[idx] = uint16_t(index);
+        } else {
+          indices[idx] = bufferData.getIndex(idx + indexOffset);
+        }
+      }
+      if (!indicesInRange) {
+        secondaryFallback(1u << 2, "an index is out of range");
+        bSuccess = false;
+        break;
       }
 
 
@@ -2249,6 +2324,7 @@ namespace dxvk {
       // If they don't, we can't process this "quad" - so, cancel the whole instance.
       if (indices[0] != indices[3] || indices[2] != indices[4]) {
         ONCE(Logger::warn("[RTX] InstanceManager: detected unsupported quad index layout for billboard creation"));
+        secondaryFallback(1u << 3, "its quads are not triangles (0, 1, 2) and (0, 2, 3)");
         // This quad is incompatible altogether. Abort processing billboards for this instance and skip billboard processing for it
         bSuccess = false;
         break;
@@ -2313,6 +2389,17 @@ namespace dxvk {
       const bool isCameraFacing = instance.m_isPlayerModel;
       if (!isSquare || !hasPerpendicularSides || !isInViewPlane && !isCameraFacing) {
         areAllBillboardsValidIntersectionCandidates = false;
+        if (secondaryOnly) {
+          if (!(xLength > 0.0f && yLength > 0.0f)) {
+            secondaryFallback(1u << 4, "a quad has zero area");
+          } else if (!isSquare) {
+            secondaryFallback(1u << 5, "a quad is more than 1.5 times longer than wide");
+          } else if (!hasPerpendicularSides) {
+            secondaryFallback(1u << 6, "a quad is not a rectangle");
+          } else {
+            secondaryFallback(1u << 7, "a quad does not face the camera's view plane");
+          }
+        }
       }
 
       const Vector2 xVectorUV { texcoords[2] - texcoords[1] };

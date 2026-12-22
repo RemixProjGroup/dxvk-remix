@@ -1,6 +1,7 @@
 #include "dxgi_factory.h"
 #include "dxgi_swapchain.h"
 #include "dxgi_swapchain_dispatcher.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -88,8 +89,7 @@ namespace dxvk {
     }
     // NV-DXVK end
     
-    Logger::warn("DxgiFactory::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("DxgiFactory::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   

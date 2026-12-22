@@ -193,6 +193,8 @@ namespace dxvk {
       bool deforming = false;
       // The decal draw order of the instance's decal instances. Unset: the order the instances were made in.
       std::optional<uint8_t> sortOrder;
+      // Camera rays skip the instance, PSR and indirect rays see it (REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY).
+      bool secondaryRaysOnly = false;
     };
 
     // A description the backend has already converted into its own record. It is made on the calling thread, so the

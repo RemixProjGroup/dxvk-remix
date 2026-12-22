@@ -1,0 +1,73 @@
+#pragma once
+
+// The rays of the raster particles against the scene (documentation/RasterParticles.md, Shelter and Lighting). The
+// including pass binds the common ray tracing resources and the bindless tables.
+
+#include "rtx/pass/particles/raster_particles_bindings.slangh"
+#include "rtx/pass/particles/raster_particles_light.slangh"
+#include "rtx/algorithm/precipitation_cover.slangh"
+
+// The width in texture coordinates a drop reads an alpha-tested texture over. Fine enough to fall through real holes.
+static const float kShelterFootprint = 1.0f / 512.0f;
+
+// Returns the distance to the scene along a ray, or a negative value on a miss. With anyHit the distance is that of
+// any surface on the way, not the nearest.
+float traceShelterRay(vec3 origin, vec3 direction, float tMax, bool anyHit)
+{
+  const Ray ray = precipitationCoverRay(origin, direction, tMax);
+
+  RayQuery<RAY_FLAG_NONE> query;
+  query.TraceRayInline(topLevelAS, anyHit ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE, kPrecipitationCoverMask, rayToRayDesc(ray));
+  while (query.Proceed())
+  {
+    if (query.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+    {
+      RayHitInfo rayHitInfo;
+      RAY_HIT_INFO_CREATE_RAY_QUERY_CANDIDATE(rayHitInfo, query)
+      if (precipitationClassifyCandidate(ray, rayHitInfo, kShelterFootprint) != kPrecipitationHole)
+      {
+        query.CommitNonOpaqueTriangleHit();
+      }
+    }
+  }
+  return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : -1.0f;
+}
+
+// Returns whether an emitter's particles take the sky provider's sky light: water drops refract it, snow reflects it.
+bool takesSkyLight(RasterParticleEmitterGpu emitter)
+{
+  return particleArgs.media.x != 0.0f && (emitter.kind.z & RASTER_PARTICLES_FLAG_UNLIT) == 0
+    && (emitter.state.z > 0.0f || (emitter.kind.z & RASTER_PARTICLES_FLAG_DIFFUSE_LIGHT) != 0);
+}
+
+// The directions a particle looks for the sky in: refractedLight's three, or the five of snow's sky light.
+uint skyDirectionCount(RasterParticleEmitterGpu emitter)
+{
+  return (emitter.kind.z & RASTER_PARTICLES_FLAG_DIFFUSE_LIGHT) != 0 ? 5 : 3;
+}
+
+// Returns 1 where the sky is open in one of those directions, 0 where anything hides it. Without a scene to trace it
+// returns 0, so a particle never shows a sky that was not found open.
+float traceSkyShare(RasterParticleEmitterGpu emitter, vec3 position, uint directionIndex)
+{
+  if (particleArgs.cameraPosition.w == 0.0f)
+  {
+    return 0.0f;
+  }
+  const vec3 up = particleArgs.worldUp.xyz;
+  vec3 direction;
+  if ((emitter.kind.z & RASTER_PARTICLES_FLAG_DIFFUSE_LIGHT) != 0)
+  {
+    const vec3 side = normalize(cross(up, abs(up.x) < 0.9f ? vec3(1.0f, 0.0f, 0.0f) : vec3(0.0f, 1.0f, 0.0f)));
+    const vec3 other = cross(up, side);
+    const vec3 sides[5] = { vec3(0.0f), side, -side, other, -other };
+    direction = normalize(directionIndex == 0 ? up : sides[directionIndex] * 0.866f + up * 0.5f);
+  }
+  else
+  {
+    const vec3 view = normalize(position - particleArgs.cameraPosition.xyz);
+    const float elevation = dot(view, up);
+    direction = normalize(view - up * elevation + up * (max(elevation, 0.0f) + kRefractedSkyHeights[directionIndex]));
+  }
+  return traceShelterRay(position, direction, 1000.0f * particleArgs.worldUp.w, true) < 0.0f ? 1.0f : 0.0f;
+}

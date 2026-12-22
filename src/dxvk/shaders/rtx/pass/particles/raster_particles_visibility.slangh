@@ -1,0 +1,88 @@
+#pragma once
+
+// How much of a raster particle fragment the scene leaves visible (documentation/RasterParticles.md, Occlusion).
+// Needs the draw bindings (PrimaryLinearViewZ, SharedFlags, PrimarySurfaceFlags, AtmosphereForeground).
+
+#include "rtx/pass/particles/raster_particles_edge.h"
+
+// The shared flags' view model, transmission (PSTR) and reflection (PSRR) bits (GeometryFlags).
+static const uint kRasterParticleViewModelFlag = 1 << 2;
+static const uint kRasterParticleTransmissionFlag = 1 << 7;
+static const uint kRasterParticleReflectionFlag = 1 << 8;
+// The primary surface flags' view model bit (MotionBlurSurfaceFlags). It stays set where the camera ray's first hit is
+// the view model and a reflection or transmission (PSR) ray replaced its surface, as on a scope's lens or a polished
+// part, where the shared flags hold the reflected surface's bit.
+static const uint kRasterParticlePrimaryViewModelFlag = 1 << 0;
+
+float rasterParticleSoftTest(float gap, float softScale)
+{
+  return softScale > 0.0f ? saturate(gap * softScale) : (gap > 0.0f ? 1.0f : 0.0f);
+}
+
+// Returns the visibility of a particle at one render-resolution pixel.
+// Returns 0 at a view model pixel when view model pixels hide particles.
+// At a reflection or transmission surface (a mirror, glass, water, a portal) the depth holds the surface seen through
+// it, so the particle is tested against the PSR surface's own distance (AtmosphereForeground.w times
+// psrDistanceScale) first. In front of it, the particle fades in over the soft distance. Behind it, it is hidden by a
+// reflection-only surface, or by any PSR surface with hideBehindPsr, and else tested against the depth seen through.
+// Without a known surface distance the particle is tested against the depth, as at any other pixel.
+float rasterParticleTapVisibility(ivec2 tap, float viewDepth, float viewDistance, float softScale, float psrDistanceScale,
+                                  bool hideAtViewModel, bool hideBehindPsr)
+{
+  const uint flags = SharedFlags[tap];
+  if (hideAtViewModel &&
+      ((flags & kRasterParticleViewModelFlag) != 0 || (PrimarySurfaceFlags[tap] & kRasterParticlePrimaryViewModelFlag) != 0))
+  {
+    return 0.0f;
+  }
+  if ((flags & (kRasterParticleTransmissionFlag | kRasterParticleReflectionFlag)) != 0 && psrDistanceScale > 0.0f)
+  {
+    const float surfaceDistance = AtmosphereForeground[tap].w * psrDistanceScale;
+    if (surfaceDistance > 0.0f)
+    {
+      if (viewDistance < surfaceDistance)
+      {
+        return rasterParticleSoftTest(surfaceDistance - viewDistance, softScale);
+      }
+      if ((flags & kRasterParticleTransmissionFlag) == 0 || hideBehindPsr)
+      {
+        return 0.0f;
+      }
+    }
+  }
+  return rasterParticleSoftTest(abs(PrimaryLinearViewZ[tap]) - viewDepth, softScale);
+}
+
+// Returns the share of the particle fragment the scene leaves visible: the four render-resolution pixels around it,
+// weighted bilinearly, so edges of the scene in front of a particle are smooth at output resolution. The taps are found
+// at the jittered position the render targets saw the fragment's scene point at, and the visibility is steepened
+// across silhouettes (rasterParticleSharpenEdge).
+// resolution: output width and height, render width and height. jitter: the camera jitter in render pixels.
+float rasterParticleSceneVisibility(vec2 outputPixel, float viewDepth, float viewDistance, float softScale, uvec4 resolution,
+                                    vec2 jitter, float psrDistanceScale, bool hideAtViewModel, bool hideBehindPsr)
+{
+  const vec2 renderSize = vec2(resolution.zw);
+  const vec2 renderPixel = vec2(
+    rasterParticleRenderCoordinate(outputPixel.x, float(resolution.x), renderSize.x, jitter.x),
+    rasterParticleRenderCoordinate(outputPixel.y, float(resolution.y), renderSize.y, jitter.y));
+  const ivec2 base = ivec2(floor(renderPixel));
+  const vec2 f = renderPixel - floor(renderPixel);
+  float visible = 0.0f;
+  float lowest = 1.0f;
+  float highest = 0.0f;
+  for (uint i = 0; i < 4; ++i)
+  {
+    const ivec2 offset = ivec2(i & 1, i >> 1);
+    const ivec2 tap = clamp(base + offset, ivec2(0), ivec2(renderSize) - 1);
+    const float weight = (offset.x != 0 ? f.x : 1.0f - f.x) * (offset.y != 0 ? f.y : 1.0f - f.y);
+    if (weight > 0.0f)
+    {
+      const float tapVisible = rasterParticleTapVisibility(tap, viewDepth, viewDistance, softScale, psrDistanceScale,
+                                                           hideAtViewModel, hideBehindPsr);
+      visible += weight * tapVisible;
+      lowest = min(lowest, tapVisible);
+      highest = max(highest, tapVisible);
+    }
+  }
+  return rasterParticleSharpenEdge(visible, lowest, highest);
+}
