@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### ESC closes the Remix menu
+ESC closes the open Remix menu, like the menu hotkey, unless a text field, key binding field or popup in the menu is using it, in which case ESC cancels that first. ESC on the first-use guide closes it and, like its Never Show This Again button, keeps it from showing on later launches. The menu hotkey still closes the guide for this session only. Through the bridge, DirectInput keys that are still down when the menu closes stay hidden from the game until they are released, so the closing key does not also reach the game as a new press.
+- Options: none. The `rtx.remixMenuKeyBinds` description now mentions ESC.
+- Commits: this commit.
+- Docs: [BridgeInputNeutralization.md](../documentation/BridgeInputNeutralization.md)
+
 ### Tone curve toe
 Grade presets take a toe, `grade.toe` (0 to 0.9, default 0), that darkens the shadows below the curve's anchor and leaves the anchor and the shoulder unchanged, for games whose path-traced shadows look lifted against the original. A toe of 0 is the old curve bit for bit. The preset editor has a Curve Toe field, the tone curve chart a toe handle left of the contrast handle, and the chart's CPU mirror follows the toe. The Remix API's grade struct has no toe field yet, so `SetColorGrade` sets a toe of 0.
 - Options: none (a preset key, `grade.toe`).

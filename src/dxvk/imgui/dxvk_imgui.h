@@ -226,6 +226,8 @@ namespace dxvk {
     bool m_wasMenuOpen = false;
     // Where the cursor was when the right mouse button started to turn the free camera.
     std::optional<POINT> m_lookCursor;
+    // ESC closes the open menu this frame, because nothing in the menu was using ESC when the frame began.
+    bool m_escClosesMenu = false;
     bool m_reflexRangesInitialized = false;
     float m_currentGameToRenderDurationMin;
     float m_currentGameToRenderDurationMax;
