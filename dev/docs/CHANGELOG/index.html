@@ -4375,6 +4375,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#usd-mods-second-texture-coordinate-set-and-detail-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        USD mods: second texture coordinate set and detail layers
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-menu-tooltips-greyed-out-rows-and-labels-from-the-imgui-review" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11585,6 +11596,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#usd-mods-second-texture-coordinate-set-and-detail-layers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        USD mods: second texture coordinate set and detail layers
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-menu-tooltips-greyed-out-rows-and-labels-from-the-imgui-review" class="md-nav__link">
@@ -18801,6 +18823,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="usd-mods-second-texture-coordinate-set-and-detail-layers">USD mods: second texture coordinate set and detail layers<a class="headerlink" href="#usd-mods-second-texture-coordinate-set-and-detail-layers" title="Permanent link">&para;</a></h3>
+<p>A USD mod can now use the detail normal and masked layer that only the Remix API could set: a mesh's <code>primvars:st1</code> is read as its second texture coordinate set, and an opaque shader's 15 <code>inputs:detail_*</code> / <code>inputs:layer_*</code> inputs fill the same layers as <code>remixapi_MaterialInfoOpaqueDetailLayersEXT</code> and its weights struct, under the names the toolkit already writes. The first set's lookup order is unchanged, so <code>st1</code> is the second set only next to <code>st</code>, <code>uv</code> or <code>st0</code>, and a mesh with <code>UVMap</code> and <code>st1</code> keeps reading <code>st1</code> first and logs a warning. Materials and meshes without them keep their hashes.
+- Options: none.
+- Commits: the commits of branch <code>feat/20261210-usd-detail-layers</code>.
+- Docs: <a href="../../documentation/SecondaryTexcoordLayers/#from-usd">SecondaryTexcoordLayers.md</a></p>
 <h3 id="fix-menu-tooltips-greyed-out-rows-and-labels-from-the-imgui-review">Fix: menu tooltips, greyed-out rows and labels from the ImGui review<a class="headerlink" href="#fix-menu-tooltips-greyed-out-rows-and-labels-from-the-imgui-review" title="Permanent link">&para;</a></h3>
 <p>Bug fixes from a review of the menus before v2.1.
 - Tooltips that a menu row adds after an option control now show over the whole row (label and control), with the option name and layer details under them. Before, about 60 rows showed them only over the reset dot, where they also hid "Reset to default". NUMOS rows no longer cover the reset dot with their description.

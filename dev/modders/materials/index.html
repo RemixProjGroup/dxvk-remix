@@ -1411,10 +1411,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#detail-layers-remix-api-only" class="md-nav__link">
+  <a href="#detail-layers-on-a-second-uv-set" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Detail layers (Remix API only)
+        Detail layers on a second UV set
       
     </span>
   </a>
@@ -4684,10 +4684,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#detail-layers-remix-api-only" class="md-nav__link">
+  <a href="#detail-layers-on-a-second-uv-set" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Detail layers (Remix API only)
+        Detail layers on a second UV set
       
     </span>
   </a>
@@ -4918,9 +4918,14 @@ metals keep their brightness, and the diffuse gets only the light the specular d
 default); 0 keeps the legacy BSDF. Opted-in materials can also set a specular weight, colour and IOR, a diffuse roughness, the
 coat's colour, IOR, darkening and per-pixel weight, a fuzz (sheen) layer for cloth and dust, and a thin-film IOR. Every
 input, with types, ranges, defaults and costs: <a href="../../documentation/EnergyConservingBsdfGuide/">Using the energy-conserving BSDF</a>.</p>
-<h3 id="detail-layers-remix-api-only">Detail layers (Remix API only)<a class="headerlink" href="#detail-layers-remix-api-only" title="Permanent link">&para;</a></h3>
-<p>The <a href="../../documentation/SecondaryTexcoordLayers/">detail normal and masked layers on a second texture coordinate set</a>
-are a Remix API material struct. A USD mod cannot author them.</p>
+<h3 id="detail-layers-on-a-second-uv-set">Detail layers on a second UV set<a class="headerlink" href="#detail-layers-on-a-second-uv-set" title="Permanent link">&para;</a></h3>
+<p>An opaque material can add a <a href="../../documentation/SecondaryTexcoordLayers/#from-usd">detail normal map and a masked layer</a>
+read with the mesh's second UV set, <code>primvars:st1</code>: <code>detail_normal_texture</code>, <code>detail_normal_strength</code>,
+<code>detail_normal_texcoord_scale</code>, <code>layer_mask_texture</code>, <code>layer_mask_channel</code>, <code>layer_mask_strength</code>, <code>layer_albedo</code>,
+<code>layer_roughness</code>, <code>layer_metallic</code>, <code>layer_texcoord_scale</code>, and the vertex colour weights <code>detail_normal_vertex_weight</code>,
+<code>detail_normal_vertex_weight_channel</code>, <code>layer_mask_vertex_threshold</code>, <code>layer_mask_vertex_threshold_channel</code> and
+<code>layer_mask_edge_width</code>. Name the mesh's first UV set <code>st</code>: a mesh with Blender's <code>UVMap</code> and an <code>st1</code> reads <code>st1</code> as its
+first set.</p>
 <h3 id="sccr-displacement">SCCR displacement<a class="headerlink" href="#sccr-displacement" title="Permanent link">&para;</a></h3>
 <p>Height-mapped materials (<code>height_texture</code> with <code>displace_in</code> or <code>displace_out</code> above 0) use SCCR relief displacement,
 the default <code>rtx.displacement.mode</code> (3). It builds cone maps from the height maps at load time and gives deep, stable

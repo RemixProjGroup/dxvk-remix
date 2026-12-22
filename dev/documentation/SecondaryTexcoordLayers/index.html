@@ -1523,6 +1523,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#from-usd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From USD
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4579,6 +4590,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#from-usd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From USD
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4649,8 +4671,8 @@
 
 
 <h1 id="second-texture-coordinate-set-and-detail-layers">Second texture coordinate set and detail layers<a class="headerlink" href="#second-texture-coordinate-set-and-detail-layers" title="Permanent link">&para;</a></h1>
-<p>A Remix API mesh can carry a second texture coordinate set, and an opaque material can read two layers with it: a
-detail normal map and a masked layer. They add surface detail that is mapped apart from the base material: a tiled
+<p>A mesh can carry a second texture coordinate set, and an opaque material can read two layers with it: a detail normal
+map and a masked layer. Both come from the Remix API or from a USD mod (<a href="#from-usd">From USD</a>). They add surface detail that is mapped apart from the base material: a tiled
 detail normal over a uniquely mapped surface, or a masked second material such as wear on edges, grime in crevices or
 bare stone under worn plaster.</p>
 <h2 id="using-it">Using it<a class="headerlink" href="#using-it" title="Permanent link">&para;</a></h2>
@@ -4790,12 +4812,152 @@ and one at revision 1 renders the layers unweighted.</p>
 <span class="w">  </span><span class="n">opaque</span><span class="p">.</span><span class="n">pNext</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="o">&amp;</span><span class="n">weights</span><span class="p">;</span>
 <span class="p">}</span>
 </code></pre></div>
+<h3 id="from-usd">From USD<a class="headerlink" href="#from-usd" title="Permanent link">&para;</a></h3>
+<p>A USD mod sets the same values on the mesh and on an opaque material's shader (<code>AperturePBR_Opacity</code>). They fill the
+same layers as the API structs, with the same ranges, clamping and hashing.</p>
+<p><strong>The second set</strong> is <code>primvars:st1</code> (<code>texCoord2f[]</code>, any interpolation). The first set stays the first of
+<code>primvars:st</code>, <code>uv</code>, <code>st0</code>, <code>st1</code>, <code>st2</code> and <code>UVMap</code> that has a value, so <code>st1</code> is the second set only when the mesh also
+has <code>st</code>, <code>uv</code> or <code>st0</code>. A mesh whose only set is <code>st1</code> uses it as its first set and has no second set.</p>
+<p>Because <code>st1</code> comes before <code>UVMap</code> in that order, a mesh with Blender's default <code>UVMap</code> and an <code>st1</code> reads <code>st1</code> as its
+first set and ignores <code>UVMap</code>, and the runtime logs a warning for it. Name the first set <code>st</code> in that case. The order is
+kept as it is so that existing mods with such meshes do not change.</p>
+<p>A mesh without normals in the Smooth Normals category has no second set, because its vertices are rebuilt with
+generated normals and without it. Its layers then read the first set.</p>
+<p><strong>The material inputs</strong> are the API fields in USD spelling:</p>
+<table>
+<thead>
+<tr>
+<th>Input</th>
+<th>Type</th>
+<th>Default</th>
+<th>API field</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>inputs:detail_normal_texture</code></td>
+<td><code>asset</code></td>
+<td>none</td>
+<td><code>detailNormalTexture</code></td>
+</tr>
+<tr>
+<td><code>inputs:detail_normal_strength</code></td>
+<td><code>float</code></td>
+<td>0 (off)</td>
+<td><code>detailNormalStrength</code></td>
+</tr>
+<tr>
+<td><code>inputs:detail_normal_texcoord_scale</code></td>
+<td><code>float2</code></td>
+<td>(1, 1)</td>
+<td><code>detailNormalTexcoordScale</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_mask_texture</code></td>
+<td><code>asset</code></td>
+<td>none</td>
+<td><code>layerMaskTexture</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_mask_channel</code></td>
+<td><code>int</code></td>
+<td>0 (red)</td>
+<td><code>layerMaskChannel</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_mask_strength</code></td>
+<td><code>float</code></td>
+<td>0 (off)</td>
+<td><code>layerMaskStrength</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_albedo</code></td>
+<td><code>color3f</code></td>
+<td>(0, 0, 0)</td>
+<td><code>layerAlbedo</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_roughness</code></td>
+<td><code>float</code></td>
+<td>0.5</td>
+<td><code>layerRoughness</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_metallic</code></td>
+<td><code>float</code></td>
+<td>0</td>
+<td><code>layerMetallic</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_texcoord_scale</code></td>
+<td><code>float2</code></td>
+<td>(1, 1)</td>
+<td><code>layerTexcoordScale</code></td>
+</tr>
+<tr>
+<td><code>inputs:detail_normal_vertex_weight</code></td>
+<td><code>bool</code></td>
+<td>false</td>
+<td><code>REMIXAPI_DETAIL_LAYER_WEIGHT_FLAG_DETAIL_NORMAL</code></td>
+</tr>
+<tr>
+<td><code>inputs:detail_normal_vertex_weight_channel</code></td>
+<td><code>int</code></td>
+<td>0 (red)</td>
+<td><code>detailNormalWeightChannel</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_mask_vertex_threshold</code></td>
+<td><code>bool</code></td>
+<td>false</td>
+<td><code>REMIXAPI_DETAIL_LAYER_WEIGHT_FLAG_LAYER_MASK_THRESHOLD</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_mask_vertex_threshold_channel</code></td>
+<td><code>int</code></td>
+<td>0 (red)</td>
+<td><code>layerMaskWeightChannel</code></td>
+</tr>
+<tr>
+<td><code>inputs:layer_mask_edge_width</code></td>
+<td><code>float</code></td>
+<td>0</td>
+<td><code>layerMaskEdgeWidth</code></td>
+</tr>
+</tbody>
+</table>
+<p>An input the shader does not author keeps its default, so a material with none of them renders and hashes as before.
+Other numeric types are cast, such as a <code>double</code> strength or an <code>int</code> switch. As with the API, the detail normal needs
+its texture, and a (0, 0) scale reads as (1, 1). The textures load like the material's other textures. Translucent and
+portal materials ignore the inputs. <code>AperturePBR_Opacity.mdl</code> does not declare them, so other MDL renderers ignore them.</p>
+<div class="highlight"><pre><span></span><code>def Mesh "Panel"
+{
+    texCoord2f[] primvars:st = [...] (interpolation = "faceVarying")
+    texCoord2f[] primvars:st1 = [...] (interpolation = "faceVarying")
+}
+
+def Shader "Shader"
+{
+    uniform token info:implementationSource = "sourceAsset"
+    uniform asset info:mdl:sourceAsset = @AperturePBR_Opacity.mdl@
+    uniform token info:mdl:sourceAsset:subIdentifier = "AperturePBR_Opacity"
+    asset inputs:detail_normal_texture = @./textures/detail_normal.dds@
+    float inputs:detail_normal_strength = 0.7
+    float2 inputs:detail_normal_texcoord_scale = (4, 4)
+    asset inputs:layer_mask_texture = @./textures/wear_mask.dds@
+    float inputs:layer_mask_strength = 1
+    color3f inputs:layer_albedo = (0.62, 0.62, 0.64)
+    float inputs:layer_roughness = 0.35
+    float inputs:layer_metallic = 1
+}
+</code></pre></div>
 <h2 id="how-it-works">How it works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h2>
 <h3 id="geometry">Geometry<a class="headerlink" href="#geometry" title="Permanent link">&para;</a></h3>
 <p>The runtime keeps a mesh's vertices interleaved, 64 bytes per <code>remixapi_HardcodedVertex</code>. <code>CreateMesh</code> and
 <code>CreateMeshBatched</code> write the second set into the vertex's first two padding words (<code>_pad0</code>, <code>_pad1</code>) of the runtime's
 own copy, so the copy into the ray tracing geometry carries it with the rest of the vertex and no extra buffer is
-bound. <code>RasterGeometry::texcoord1Buffer</code> describes it, and <code>RaytraceGeometry::texcoord1Buffer</code> keeps it only when the
+bound. A USD mesh's importer places <code>primvars:st1</code> right after the first set in its interleaved vertex
+(<code>UsdMeshImporter::Texcoords1</code>), flipped in V as the first set is. <code>RasterGeometry::texcoord1Buffer</code> describes it, and <code>RaytraceGeometry::texcoord1Buffer</code> keeps it only when the
 vertices were copied whole. A layout that the interleaver rebuilds has no second set.</p>
 <p>The Surface stores the second set's offset after the first set, in dwords, in bits 2-7 of its buffer flags
 (<code>Surface::texcoord1DwordOffset</code>, 0 for none). It shares the first set's buffer index and stride.</p>
