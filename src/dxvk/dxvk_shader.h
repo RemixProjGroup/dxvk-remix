@@ -45,6 +45,7 @@ namespace dxvk {
     HasTransformFeedback,
     ExportsStencilRef,
     ExportsViewportIndexLayerFromVertexStage,
+    UsesRayQuery,
   };
 
   using DxvkShaderFlags = Flags<DxvkShaderFlag>;
@@ -303,6 +304,11 @@ namespace dxvk {
       return m_backgroundCompile;
     }
 
+    // The thread count of a compute shader's workgroup, or 0 when the shader does not state it as literals.
+    uint32_t workgroupInvocations() const {
+      return m_workgroupInvocations;
+    }
+
     /**
      * \brief Get lookup hash for a shader
      *
@@ -330,6 +336,7 @@ namespace dxvk {
     std::vector<size_t>           m_idOffsets;
     DxvkInterfaceSlots            m_interface;
     DxvkShaderFlags               m_flags;
+    uint32_t                      m_workgroupInvocations = 0;
     DxvkShaderOptions             m_options;
     DxvkShaderConstData           m_constData;
     DxvkShaderKey                 m_key;

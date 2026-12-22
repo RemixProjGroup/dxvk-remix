@@ -370,6 +370,8 @@ namespace dxvk {
 
     void initHeapAllocInfo();
     void queryExtensions();
+    // The feature and property structs are core in Vulkan 1.3, so a 1.3 device takes them without the extension.
+    bool supportsSubgroupSizeControl() const;
     void queryDeviceInfo();
     void queryDeviceFeatures();
     void queryDeviceQueues();

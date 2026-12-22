@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-22
 
+### Wave size for ray query compute shaders on AMD GPUs
+AMD drivers choose whether a compute shader runs in waves of 32 or 64 threads, and the runtime could not ask for one. A new option requires a size for the compute shaders that trace rays. A player with a Radeon RX 9070 XT reports indirect light at 5.4 ms instead of 7.0 ms with 32. This is not measured here yet, so the driver still chooses by default.
+- Options: added `rtx.rayQueryWaveSize` (default 0, the driver chooses; restart required). No graphics preset sets it, because the picture stays the same.
+- Commits: the commit that adds this entry.
+- Docs: [PtPerformance.md](../documentation/PtPerformance.md)
+- Tests: `tests/rtx/unit/test_wave_size_choice.cpp`.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.
