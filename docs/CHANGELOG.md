@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Decals: the decal pass no longer builds the materials of smoke and other particles
+With decal blending on, a pass after the primary rays walks everything see-through between the camera and the surface to find the decals. It built the full material of every particle it met on the way, all texture reads included, and then used none of it. It now skips anything that is not a decal before building it. The particle walks also test for decals first, instead of building a decal's surface and then dropping it. The image is the same. The GPU time saved depends on how much smoke, fire and dust is on screen and has not been measured yet.
+- Options: none.
+- Measured: shader code size changes by at most 0.2%.
+- Commits: ported from NVIDIA dxvk-remix 4a121594d35.
+
 ### Eyes: the eyeball's normal no longer points into the head
 With `rtx.eye.enable` the shader builds the normal of a sphere for the eye. Its depth part had the wrong sign, so the lit side and the shadowed side were swapped around the iris, and the iris moved the wrong way behind the cornea when the view changed. The normal now also keeps tilting past the edge of the sphere set by the two radius options instead of turning fully sideways, which made grazing reflections and dark whites towards the corners of the eye. Nothing changes with the option off, which is the default.
 - Options: none new. `rtx.eye.eyeballSphereOffset` and `rtx.eye.corneaSphereOffset` keep their meaning.
