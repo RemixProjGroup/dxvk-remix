@@ -40,6 +40,12 @@ void AssetReplacer::getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>&
   }
 }
 
+void AssetReplacer::getZones(std::vector<Zone>& out) {
+  for (const auto& mod : m_modManager.mods()) {
+    mod->replacements().appendZones(out);
+  }
+}
+
 std::shared_ptr<const ReplacementBucket> AssetReplacer::getReplacementsForMesh(XXH64_hash_t hash) {
   if (!RtxOptions::getEnableReplacementMeshes())
     return nullptr;

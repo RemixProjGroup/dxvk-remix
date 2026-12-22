@@ -36,12 +36,35 @@ API lights can scale the light they add after a bounce with `remixapi_LightInfoI
 - Commits: PR #131.
 - Docs: [RemixApi.md](RemixApi.md)
 
+### First-person glow can follow the exposure (`rtx.hostCalibration.exposureRelativeViewModelEmissive`)
+Glowing view model surfaces (a wrist computer's screen and lamps, a weapon's lights) emit at a fixed level, so when auto exposure lifts a dark scene by several stops they are lifted too and a lit screen becomes a flat, clipped colour (Fallout 4's Pip-Boy). With the option on, their emission is multiplied by `viewModelEmissiveReferenceExposure / exposure`, so they look on screen as at the reference exposure whatever the scene, as a game draws them. The light they cast on the hands follows. Off by default: the scale is then 0 and the resolve multiplies nothing, so other games are unchanged.
+- Options: added `rtx.hostCalibration.exposureRelativeViewModelEmissive` (default off), `rtx.hostCalibration.viewModelEmissiveReferenceExposure` (default 1).
+- Commits: ported from the Fallout 4 line, aa1f6098cfa.
+
+### Games can switch the night exposure off indoors (`__sky.nightCompensation`)
+The Halo Meter darkens dim scenes so that nights look like night. It did the same to dim interiors, which a game may show at normal brightness. The game can now report how much of it applies (`SetGameValue`, 0 to 1). Read only while `rtx.weather.gameSky` is on; without the value the factor is exactly 1, so games that do not send it are unchanged.
+- Options: none new (gated by `rtx.weather.gameSky`).
+- Commits: ported from the Fallout 4 line, 423847d060a.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+
+### The Halo Meter can weigh saturated light (`rtx.autoExposure.halo.saturatedLightWeight`)
+The meter takes the plain channel average, so a scene lit by one strong hue (red lamp light in a game's night town) meters like a neutral one, and that hue is driven about 2x over the target and clips. The new weight meters part of the way towards the strongest channel; neutral scenes do not change. At the default 0 the shader takes the plain average through a branch, so metering is exactly as before for every game.
+- Options: added `rtx.autoExposure.halo.saturatedLightWeight` (default 0, the old behaviour; 0.5 is a good value for games with strongly coloured lamps). It changes the metering, not quality.
+- Commits: ported from the Fallout 4 line, 522bab59313.
+
 ### Trees and grass sway in the wind (Remix API 1.15, opt-in)
 Ported from the Fallout 4 alpha runtime. Trees and grass in the path-traced scene stood still while the game's raster moved them with its vertex-shader wind. A host can now chain `remixapi_InstanceInfoWindEXT` on `DrawInstance`. Trees (`REMIXAPI_WIND_MODEL_FO4_TREE`): a compute pass moves the instance's vertices with Fallout 4's tree wind and the instance's own BLAS is refit, so shadows, reflections and motion vectors follow. Grass (`REMIXAPI_WIND_MODEL_FO4_GRASS`, revision 2): the instancing pass leans each GPU-instanced placement's ray-tracing transform toward the wind, with no geometry copies or refits. Both options are off by default; off, or without the struct, the runtime renders and costs exactly as before. The API version stays 1.17; 1.15 is the version this struct has on both lines, and 1.14 and 1.16 still have no struct on dev.
 - Known limit: a wind tree's own BLAS is built without an opacity micromap, so its leaf cutouts are alpha tested while tracing. Dev never refits a BLAS that holds a micromap (the device-loss guard of PR #93, kept), so with one every swaying tree would be fully rebuilt every frame. The Fallout 4 alpha line refits wind BLASes with their micromaps. Refitting them on dev behind an option that is off by default is left for a decision after a device-loss test. Wind BLASes are also not rebuilt by `rtx.rebuildParticleBlas`.
 - Options: added `rtx.windDeform.enable` (default off, "Trees Sway in the Wind") and `rtx.windDeform.instanceShear` (default off, "Grass Sways in the Wind"), under Host Integration (API).
 - Commits: the commit that adds this entry (Fallout 4 line 81f74907699, c68d7bc5a02).
 - Docs: [RemixApi.md](RemixApi.md), "Instance wind (1.15)" and "Version numbers shared with the Fallout 4 line"
+
+### Zones: fog places from a mod's USD
+A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones` that add fog, keep fog out or replace the fog there, through NUMOS's v3 haze fog volumes. Zones are in world coordinates (the render origin is subtracted every frame), reload when the USD file is saved, can be tied to one world with the new `__world.id` game value, and the developer menu lists them and draws their outlines. NUMOS now keeps the fog volumes within its budget: it culls them to the view, keeps at most 8 per 8 x 8 froxel block (the highest priority first) and fades them out toward the end of the near range.
+- Measured (NUMOS viewer, 1920x1080, froxel size 4, RTX 5080 Laptop; haze lit pass plus the new mask pass): no volume in view 2.97 ms before and after; an outdoor scene with 24 volumes 4.38 to 2.98 ms; 64 volumes spread through the view 7.44 to 3.04 ms; 16 stacked volumes that each fill the view 5.81 to 3.90 ms (the cap). Each stacked view-filling volume costs 0.118 ms, so the cap of 8 keeps fog volumes within 1 ms.
+- Options: added `rtx.zones.enable` (default off) and `rtx.zones.showOutlines` (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
+- Commits: the commits of branch `feat/20261215-zones-1a`.
+- Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
 
 ### CI: the shader compile time check finishes when a change touches every shader
 A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.

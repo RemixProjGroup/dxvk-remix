@@ -1225,6 +1225,7 @@ namespace dxvk {
     updateGameInputHold(freeCamera);
 
     showHudMessages(ctx);
+    showZoneOutlines(ctx);
 
     // The notice draws in the user menu's font, at the size the menu would pick for this output.
     const float noticeScale = std::max(1.0f, ImGui::GetMainViewport()->Size.y / 1080.0f);
@@ -3363,6 +3364,13 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Remix Logic", ImGuiTreeNodeFlags_DefaultOpen)) {
       ImGui::Indent();
       m_graphGUI->showGraphVisualization(ctx);
+      ImGui::Unindent();
+    }
+
+    RemixGui::Separator();
+    if (RemixGui::CollapsingHeader("Zones", collapsingHeaderFlags)) {
+      ImGui::Indent();
+      showZonesSection(ctx);
       ImGui::Unindent();
     }
   }
