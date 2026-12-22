@@ -4375,6 +4375,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#esc-closes-the-remix-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ESC closes the Remix menu
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tone-curve-toe" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11618,6 +11629,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#esc-closes-the-remix-menu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ESC closes the Remix menu
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#tone-curve-toe" class="md-nav__link">
@@ -18867,6 +18889,11 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="esc-closes-the-remix-menu">ESC closes the Remix menu<a class="headerlink" href="#esc-closes-the-remix-menu" title="Permanent link">&para;</a></h3>
+<p>ESC closes the open Remix menu, like the menu hotkey, unless a text field, key binding field or popup in the menu is using it, in which case ESC cancels that first. ESC on the first-use guide closes it and, like its Never Show This Again button, keeps it from showing on later launches. The menu hotkey still closes the guide for this session only. Through the bridge, DirectInput keys that are still down when the menu closes stay hidden from the game until they are released, so the closing key does not also reach the game as a new press.
+- Options: none. The <code>rtx.remixMenuKeyBinds</code> description now mentions ESC.
+- Commits: this commit.
+- Docs: <a href="../../documentation/BridgeInputNeutralization/">BridgeInputNeutralization.md</a></p>
 <h3 id="tone-curve-toe">Tone curve toe<a class="headerlink" href="#tone-curve-toe" title="Permanent link">&para;</a></h3>
 <p>Grade presets take a toe, <code>grade.toe</code> (0 to 0.9, default 0), that darkens the shadows below the curve's anchor and leaves the anchor and the shoulder unchanged, for games whose path-traced shadows look lifted against the original. A toe of 0 is the old curve bit for bit. The preset editor has a Curve Toe field, the tone curve chart a toe handle left of the contrast handle, and the chart's CPU mirror follows the toe. The Remix API's grade struct has no toe field yet, so <code>SetColorGrade</code> sets a toe of 0.
 - Options: none (a preset key, <code>grade.toe</code>).
