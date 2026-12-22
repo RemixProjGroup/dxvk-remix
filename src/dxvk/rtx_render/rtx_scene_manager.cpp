@@ -34,6 +34,7 @@
 #include "rtx_fork_material_census.h"
 #include "rtx_fork_core_material.h"
 #include "rtx_scene_manager.h"
+#include "rtx_fork_camera_origin.h"
 #include "rtx_game_lights.h"
 #include "rtx_retained_scene.h"
 #include "rtx_scene_transient.h"
@@ -3880,6 +3881,13 @@ namespace dxvk {
 
     m_terrainBaker->prepareSceneData(ctx);
 
+    {
+      const Vector3 origin = m_cameraManager.getWorldOrigin();
+      const Vector3d originD(origin.x, origin.y, origin.z);
+      const bool hasOrigin = WorldOrigin::enable() && m_cameraManager.hasWorldOrigin();
+      m_zoneManager.update(*m_pReplacer, hasOrigin ? &originD : nullptr, getCamera().getPosition(/*freecam=*/true));
+    }
+
     // Binds every instance's mesh to its cached SCCR shell buffer and builds the missing ones. This runs after garbage
     // collection and the anti-cull pass, so the instance table is final, and before the bindless buffer table is
     // uploaded, so a buffer built now is in this frame's table and the surface upload writes its slot this frame.
@@ -5762,6 +5770,7 @@ namespace dxvk {
       " | merged BLAS: rebuilt ", bs.bucketsBuilt, ", refit ", bs.bucketsRefit, ", unchanged-skip ", bs.bucketsBuildSkipped,
       " (", bs.bucketPrimsBuilt / f, " prims/frame), cap splits ", bs.bucketsSplitByCap, ", cluster pulls ", bs.clusterPulls, ", young folds ", bs.clusterFolds, ", OMM-BLAS refits avoided ", bs.ommBlasRefitsAvoided,
       " | per-geometry BLAS: built ", bs.dynamicBuilt, ", refit ", bs.dynamicRefit, ", refit-limit rebuilds ", bs.refitLimitRebuilds,
+      ", particle rebuilds ", bs.particleRebuilds, " (", bs.particleSpareReuses, " into the spare)",
       "; promoted to own BLAS: moved ", bs.promotedMoved, ", hidden/shown ", bs.promotedToggled, ", chronically dirty ", bs.promotedChronic,
       ", mover backoffs ", bs.moverBackoffs,
       " | TLAS: built ", bs.tlasBuilt, " (refit ", bs.tlasRefit, "), skipped ", bs.tlasSkipped,

@@ -270,9 +270,11 @@ namespace dxvk {
 
     void beginGpuStageTiming();
     void endGpuStageTiming();
+    // The most GPU stage timestamps one frame records. The readback arrays use the same size.
+    static constexpr size_t kMaxGpuStageStamps = 80;
     struct GpuStageFrame {
-      std::array<Rc<DxvkGpuQuery>, 80> queries;
-      std::array<const char*, 80> labels = {};
+      std::array<Rc<DxvkGpuQuery>, kMaxGpuStageStamps> queries;
+      std::array<const char*, kMaxGpuStageStamps> labels = {};
       uint32_t count = 0;
       uint32_t frameId = 0;
       bool pending = false;
@@ -411,6 +413,8 @@ namespace dxvk {
     uint32_t m_terminateAppFrameNum = -1;
     IntegrateIndirectMode m_prevIntegrateIndirectMode = IntegrateIndirectMode::Count;
     float m_prevSparseRenderingSamplingRate = 1.0f;
+    // The last frame that restarted the temporal history, so a run of reset frames logs one [HistoryReset] line.
+    uint32_t m_lastHistoryResetFrame = 0;
 
 
     struct {

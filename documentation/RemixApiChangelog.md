@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-21: the 32-bit bridge client no longer lowers its version when a
+  second module initialises the API with an older version. It forwards
+  extension structs and answers `QueryStructSupport` / `QueryFormatSupport`
+  for the newest version any caller passed, and reads the 0.1000.0
+  `remixapi_MaterialInfoOpaqueEXT` layout when any caller is 0.1000.0. Before,
+  the last `remixapi_InitializeLibrary` call won, so an old plugin that
+  initialised after a newer one made the bridge drop the newer one's structs.
+  Every call is logged with the caller's module and version. No interface or
+  header change. See `docs/RemixApi-Migration.md`, "Two plugins in one process".
 - 2026-12-19: `GetUIState` returns `REMIXAPI_UI_STATE_BASIC` instead of
   `REMIXAPI_UI_STATE_NONE` while the first-use welcome screen is shown. No
   interface or header change.
@@ -34,6 +43,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-19: version 1.17.0, instance ray visibility.
+  `remixapi_InstanceInfoRayVisibilityEXT`
+  (`REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT` = 0x4E56100D, a
+  flat struct, body 16 bytes, revision 1) chained on `DrawInstance`, with
+  `REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY`: camera rays skip the
+  instance, PSR and indirect rays see it, for particles a host also draws with
+  `remixapi_DrawParticleBatch`. `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  ...)` reports revision 1. All zero is no change. Not tested through the
+  bridge. See `docs/RemixApi.md`, "Instance ray visibility (1.17)".
+- 2026-12-19: version 1.17.0, host particle batches. New function
+  `remixapi_DrawParticleBatch`, appended to `remixapi_Interface` as
+  `DrawParticleBatch` after `SetDistortionVolumes` (written only for callers
+  that pass 1.17 or later) and also exported by name, with
+  `remixapi_ParticleBatchInfo` (`REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO` =
+  0x4E560020), `remixapi_ParticleVertex`, `REMIXAPI_PARTICLE_BLEND_ALPHA` /
+  `_ADDITIVE` and `REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER`, `_UNLIT`,
+  `_CLAMP_U`, `_CLAMP_V` and `_HIDE_BEHIND_PSR`: a host's already simulated
+  particles, as textured quads, drawn by the raster particle pass over the
+  frame instead of being traced. Per frame, like `DrawInstance`. Not through
+  the bridge (the bridge client leaves the slot null). Not recorded by the API
+  recorder. See `docs/RemixApi.md`, "Host particle batches".
+- 2026-12-19: version numbers 1.14 to 1.16 skipped on dev. They are the
+  Fallout 4 alpha line's versions (OpenPBR revision 5, instance wind
+  `0x4E56100B`, translucent animated normals `0x4E56100C`), none of which
+  appends a slot. Dev goes from 1.13 to 1.17 so that 1.17 and its slot mean the
+  same on both lines and one plugin binary runs on both. A 1.14 to 1.16 caller
+  gets the 1.9 interface. `0x4E56100B` and `0x4E56100C` are reserved. See
+  `docs/RemixApi.md`, "Version numbers shared with the Fallout 4 line".
+- 2026-12-19: precipitation game values and weather preset keys, no struct or
+  slot changes. `SetGameValue` keys `__precip.scale`, `__precip.wind` (metres
+  per second), `__precip.timeScale` and `__precip.amount` drive the raster
+  particles' rain and snow while `rtx.rasterParticles.enable` is on. Weather
+  preset files take `weather.rain` and `weather.snow` (0..1). See
+  `documentation/RemixPrecipAPI.md`.
+- 2026-12-15: `__world.id` game value. Names the world or cell the game shows;
+  zones with "Only in world" set (`remix:zone:world`) count only while it
+  matches. Optional. No interface change. See `documentation/RemixWorldAPI.md`.
 - 2026-12-13: version 1.13.0, hex tiling. New category bit
   `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
   repetition of the instance's tiled textures, like the texture list

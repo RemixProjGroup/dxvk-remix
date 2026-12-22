@@ -41,6 +41,7 @@
 #include "rtx_texture_manager.h"
 #include "rtx_lights_data.h"
 #include "rtx_file_watch.h"
+#include "rtx_zone_usd.h"
 
 #include "../../lssusd/usd_include_begin.h"
 #include <pxr/base/gf/matrix4f.h>
@@ -148,7 +149,8 @@ private:
                   const std::unordered_set<XXH64_hash_t>* pDirtyMeshHashes = nullptr,
                   const std::unordered_set<XXH64_hash_t>* pDirtyMatHashes  = nullptr,
                   const std::unordered_set<XXH64_hash_t>* pDirtyLightHashes = nullptr,
-                  bool walkLogic = true);
+                  bool walkLogic = true,
+                  bool walkZones = true);
   // Parses the global graphs under /RootNode/logic into target (AssetReplacements::GlobalGraph).
   void processGlobalGraphs(const pxr::UsdStageRefPtr& stage, AssetReplacements& target);
 
@@ -287,6 +289,8 @@ private:
   bool m_rebuildAllLights = false;
   // Set when anything under /RootNode/logic changed: the global graphs are walked again.
   bool m_rebuildLogic = false;
+  // Set when anything under /RootNode/zones changed: the zones are read again.
+  bool m_rebuildZones = false;
 
   // Open the long-lived stage for the first time. Subsequent rebuilds use
   // m_stage->Reload() instead. Returns false on parse failure.
@@ -303,7 +307,8 @@ private:
                                bool& outRebuildAllMeshes,
                                bool& outRebuildAllMats,
                                bool& outRebuildAllLights,
-                               bool& outRebuildLogic);
+                               bool& outRebuildLogic,
+                               bool& outRebuildZones);
 };
 
 // context and member variable arguments to pass down to anonymous functions (to avoid having USD in the header)
@@ -581,6 +586,21 @@ bool classifyLogicPath(const pxr::SdfPath& path, bool isResync) {
   return primPath.HasPrefix(kLogicSection);
 }
 
+// Returns true when a changed path touches the zones under /RootNode/zones: the section itself, anything under it,
+// or (for a resync) the whole tree. classifyChangedPath ignores the zones section.
+bool classifyZonePath(const pxr::SdfPath& path, bool isResync) {
+  static const pxr::SdfPath kRootNode("/RootNode");
+  static const pxr::SdfPath kZonesSection(zones::kZonesSectionPath);
+  const pxr::SdfPath primPath = path.GetPrimPath();
+
+  // The absolute root's prim path is empty, so "/" is tested on the path itself. A resync of /RootNode can also
+  // change the transform the zones sit under.
+  if (path.IsAbsoluteRootPath() || primPath == kRootNode) {
+    return isResync || primPath == kRootNode;
+  }
+  return primPath.HasPrefix(kZonesSection);
+}
+
 // Impl via shared_ptr. Subscribed once at stage open; unsubscribed at
 // unload(). Notice handler buffers changed paths under the Impl mutex.
 class UsdMod::Impl::StageChangeListener : public pxr::TfWeakBase {
@@ -602,6 +622,7 @@ public:
                           m_impl.m_dirtyMeshHashes, m_impl.m_dirtyMatHashes, m_impl.m_dirtyLightHashes,
                           m_impl.m_rebuildAllMeshes, m_impl.m_rebuildAllMats, m_impl.m_rebuildAllLights);
       m_impl.m_rebuildLogic = m_impl.m_rebuildLogic || classifyLogicPath(path, /*isResync=*/true);
+      m_impl.m_rebuildZones = m_impl.m_rebuildZones || classifyZonePath(path, /*isResync=*/true);
     }
     // Attribute-only edits. A shallow path means an attribute on that specific
     // prim changed; section-level paths here must not trigger full rebuilds.
@@ -610,6 +631,7 @@ public:
                           m_impl.m_dirtyMeshHashes, m_impl.m_dirtyMatHashes, m_impl.m_dirtyLightHashes,
                           m_impl.m_rebuildAllMeshes, m_impl.m_rebuildAllMats, m_impl.m_rebuildAllLights);
       m_impl.m_rebuildLogic = m_impl.m_rebuildLogic || classifyLogicPath(path, /*isResync=*/false);
+      m_impl.m_rebuildZones = m_impl.m_rebuildZones || classifyZonePath(path, /*isResync=*/false);
     }
   }
 
@@ -1491,7 +1513,7 @@ void UsdMod::Impl::unload() {
       m_dirtyMeshHashes.clear();
       m_dirtyMatHashes.clear();
       m_dirtyLightHashes.clear();
-      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = false;
+      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = m_rebuildZones = false;
     }
 
     m_owner.m_replacements->clear();
@@ -1552,7 +1574,8 @@ void UsdMod::Impl::takeAndResetDirtyHashes(std::unordered_set<XXH64_hash_t>& out
                                             bool& outRebuildAllMeshes,
                                             bool& outRebuildAllMats,
                                             bool& outRebuildAllLights,
-                                            bool& outRebuildLogic) {
+                                            bool& outRebuildLogic,
+                                            bool& outRebuildZones) {
   std::lock_guard<std::mutex> lock(m_changedPathsMutex);
   outMesh            = std::move(m_dirtyMeshHashes);
   outMat             = std::move(m_dirtyMatHashes);
@@ -1561,10 +1584,11 @@ void UsdMod::Impl::takeAndResetDirtyHashes(std::unordered_set<XXH64_hash_t>& out
   outRebuildAllMats   = m_rebuildAllMats;
   outRebuildAllLights = m_rebuildAllLights;
   outRebuildLogic     = m_rebuildLogic;
+  outRebuildZones     = m_rebuildZones;
   m_dirtyMeshHashes.clear();
   m_dirtyMatHashes.clear();
   m_dirtyLightHashes.clear();
-  m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = false;
+  m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = m_rebuildZones = false;
 }
 
 bool UsdMod::Impl::checkForChanges(const Rc<DxvkContext>& context) {
@@ -1691,16 +1715,18 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
 
       std::unordered_set<XXH64_hash_t> dirtyMeshHashes, dirtyMatHashes, dirtyLightHashes;
       bool rebuildAllMeshes = false, rebuildAllMats = false, rebuildAllLights = false, rebuildLogic = false;
+      bool rebuildZones = false;
       takeAndResetDirtyHashes(dirtyMeshHashes, dirtyMatHashes, dirtyLightHashes,
-                              rebuildAllMeshes, rebuildAllMats, rebuildAllLights, rebuildLogic);
+                              rebuildAllMeshes, rebuildAllMats, rebuildAllLights, rebuildLogic, rebuildZones);
 
       // A manually requested reload that found nothing dirty (e.g. clicked without
       // saving, or the change was in a dependency FileWatch wasn't watching) would
       // otherwise walk zero prims; force a full rebuild so the button still does something.
       const bool nothingDirty = dirtyMeshHashes.empty() && dirtyMatHashes.empty() && dirtyLightHashes.empty()
-                              && !rebuildAllMeshes && !rebuildAllMats && !rebuildAllLights && !rebuildLogic;
+                              && !rebuildAllMeshes && !rebuildAllMats && !rebuildAllLights && !rebuildLogic
+                              && !rebuildZones;
       if (isManualReload && nothingDirty) {
-        rebuildAllMeshes = rebuildAllMats = rebuildAllLights = rebuildLogic = true;
+        rebuildAllMeshes = rebuildAllMats = rebuildAllLights = rebuildLogic = rebuildZones = true;
       }
 
       // Captured before the material sweep below adds mesh hashes that are dirty only by
@@ -1733,7 +1759,7 @@ void UsdMod::Impl::rebuildWorkerEntry(Rc<DxvkDevice> device, bool isInitialLoad,
       const std::unordered_set<XXH64_hash_t>* pLightFilter = rebuildAllLights     ? nullptr : &dirtyLightHashes;
 
       if (!processUSD(ctx, *scratch, pendingStatus,
-                      pMeshFilter, pMatFilter, pLightFilter, rebuildLogic)) {
+                      pMeshFilter, pMatFilter, pLightFilter, rebuildLogic, rebuildZones)) {
         m_pending.clear();
         m_rebuildAborted.store(true, std::memory_order_release);
         return;
@@ -1872,7 +1898,7 @@ bool UsdMod::Impl::applyPendingRebuild(const Rc<DxvkContext>& context, AssetChan
       m_dirtyMeshHashes.clear();
       m_dirtyMatHashes.clear();
       m_dirtyLightHashes.clear();
-      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = false;
+      m_rebuildAllMeshes = m_rebuildAllMats = m_rebuildAllLights = m_rebuildLogic = m_rebuildZones = false;
     }
 
     m_owner.setProgress(ProgressState::Loaded);
@@ -1929,7 +1955,8 @@ bool UsdMod::Impl::processUSD(const Rc<DxvkContext>& context, AssetReplacements&
                               const std::unordered_set<XXH64_hash_t>* pDirtyMeshHashes,
                               const std::unordered_set<XXH64_hash_t>* pDirtyMatHashes,
                               const std::unordered_set<XXH64_hash_t>* pDirtyLightHashes,
-                              bool walkLogic) {
+                              bool walkLogic,
+                              bool walkZones) {
   ScopedCpuProfileZone();
   std::string replacementsUsdPath(m_owner.m_filePath.string());
 
@@ -2154,6 +2181,15 @@ bool UsdMod::Impl::processUSD(const Rc<DxvkContext>& context, AssetReplacements&
       return false;
     }
     processGlobalGraphs(stage, target);
+  }
+
+  // Zones are read on the initial load and whenever anything under /RootNode/zones changed. The result replaces all
+  // of the mod's zones.
+  if (walkZones) {
+    if (isShuttingDown()) {
+      return false;
+    }
+    target.setZones(zones::readZones(stage, m_owner.m_filePath.filename().string()));
   }
 
   // flush entire cache, kinda a sledgehammer
@@ -2463,6 +2499,11 @@ bool UsdMod::Impl::processMesh(const pxr::UsdPrim& prim, Args& args) {
     case lss::UsdMeshImporter::Texcoords:
       geometryData.texcoordBuffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32G32_SFLOAT);
       geometryData.hashes[HashComponents::VertexTexcoord] = getNextGeomHash();
+      break;
+    case lss::UsdMeshImporter::Texcoords1:
+      // The second set (primvars:st1) for the detail layers, interleaved right after the first set as the Remix API's
+      // second set is (documentation/SecondaryTexcoordLayers.md).
+      geometryData.texcoord1Buffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_R32G32_SFLOAT);
       break;
     case lss::UsdMeshImporter::Colors:
       geometryData.color0Buffer = RasterBuffer(vertexSlice, element.offset, processedMesh->GetVertexStride(), VK_FORMAT_B8G8R8A8_UNORM);

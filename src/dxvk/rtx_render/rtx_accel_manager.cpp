@@ -35,6 +35,7 @@
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_scene_manager.h"
 #include "rtx_accel_manager.h"
+#include "rtx_mesh_refresh.h"
 #include "rtx_point_instancer_system.h"
 #include "rtx_scene_interface.h"
 
@@ -336,6 +337,11 @@ namespace dxvk {
     if (blasEntry.dynamicBlas != nullptr) {
       retireActiveDynamicBlas(ctx, blasEntry.dynamicBlas);
       blasEntry.dynamicBlas = nullptr;
+    }
+    // rtx.rebuildParticleBlas: the spare was the geometry's BLAS a frame ago, so the previous TLAS may still use it.
+    if (blasEntry.spareDynamicBlas != nullptr) {
+      retireActiveDynamicBlas(ctx, blasEntry.spareDynamicBlas);
+      blasEntry.spareDynamicBlas = nullptr;
     }
   }
 
@@ -1021,6 +1027,8 @@ namespace dxvk {
     const uint32_t optClusterFoldsPerFrame = std::max(RtxOptions::clusterFoldsPerFrame(), 1u);
     const bool optPreferFastTraceForStaticBlas = RtxOptions::preferFastTraceForStaticBlas();
     const uint32_t optMaxBlasRefitsBeforeRebuild = RtxOptions::maxBlasRefitsBeforeRebuild();
+    const bool optRebuildParticleBlas = RtxOptions::rebuildParticleBlas();
+    const uint32_t previousTlasFrames = RtxOptions::enablePreviousTLAS() ? 1u : 0u;
     const bool optSeparateUnordered = RtxOptions::enableSeparateUnorderedApproximations();
     const uint32_t optChronicDirtyFrames = RtxOptions::ownBlasForChronicallyDirtyFrames();
     const uint32_t optChronicHoldFrames = RtxOptions::ownBlasChronicallyDirtyHoldFrames();
@@ -1855,6 +1863,10 @@ namespace dxvk {
           m_blasPool.push_back(std::move(blasEntry->dynamicBlas));
           blasEntry->dynamicBlas = nullptr;
         }
+        if (blasEntry->spareDynamicBlas != nullptr) {
+          m_blasPool.push_back(std::move(blasEntry->spareDynamicBlas));
+          blasEntry->spareDynamicBlas = nullptr;
+        }
 
         // Calculate the device address for the current instance's transform and write the transform data
         // TODO: only do this for non-identity transforms
@@ -2312,14 +2324,52 @@ namespace dxvk {
         m_buildStats.refitLimitRebuilds++;
       }
 
+      // rtx.rebuildParticleBlas: particles respawn in new places all the time, so a refit keeps boxes sized for where
+      // they were when the tree was built. Rebuild instead, into the geometry's spare BLAS when it is free.
+      bool particleRebuild = false;
+      if (optRebuildParticleBlas && update && !build) {
+        bool particle = false;
+        for (const RtInstance* instance : uniqueBlasEntry.instances) {
+          if (instance->testCategoryFlags(InstanceCategories::Particle)) {
+            particle = true;
+            break;
+          }
+        }
+        if (mesh_refresh::rebuildInsteadOfRefit(true, particle, update, build)) {
+          update = false;
+          build = true;
+          particleRebuild = true;
+          m_buildStats.particleRebuilds++;
+        }
+      }
+
       // There is no such BLAS - create one
       if (build) {
-        if (selectedBlas.ptr()) {
-          // Move the BLAS used by this geometry to the common pool.
-          // This also ensures the dynamic blas resource that's still being used by previous TLAS is properly tracked for the next frame
-          m_blasPool.push_back(std::move(selectedBlas));
+        Rc<PooledBlas>& spare = blasEntry->spareDynamicBlas;
+        const bool spareFree = particleRebuild && spare.ptr() != nullptr &&
+          mesh_refresh::spareCanTakeBuild(true, spare->frameLastTouched, currentFrame, previousTlasFrames,
+                                          spare->accelStructure->info().size, sizeInfo.accelerationStructureSize,
+                                          spare->isCompacted());
+        if (spareFree) {
+          // The current BLAS is still in the previous frame's TLAS: it becomes the spare.
+          std::swap(selectedBlas, spare);
+          m_buildStats.particleSpareReuses++;
+        } else {
+          if (spare.ptr() != nullptr) {
+            m_blasPool.push_back(std::move(spare));
+            spare = nullptr;
+          }
+          if (selectedBlas.ptr()) {
+            // A particle rebuild keeps the current BLAS as the spare for the next one. Otherwise it moves to the
+            // common pool, which also keeps it tracked for the previous TLAS that still uses it.
+            if (particleRebuild && !selectedBlas->isCompacted()) {
+              spare = std::move(selectedBlas);
+            } else {
+              m_blasPool.push_back(std::move(selectedBlas));
+            }
+          }
+          selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
         }
-        selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
       }
 
       assert(selectedBlas.ptr());

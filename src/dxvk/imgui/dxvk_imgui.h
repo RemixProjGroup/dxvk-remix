@@ -202,6 +202,14 @@ namespace dxvk {
 
     bool                  m_windowOnRight = true;
     bool                  m_pendingUIOptionsScroll = false;
+    // Live TLAS / Trace Readout: whether it ran last frame, and the BLAS layout settings its averages last restarted for.
+    struct LiveTraceSettings {
+      bool on = false;
+      bool minimize = false;
+      bool fastTrace = false;
+      float cellSize = -1.f;
+    };
+    LiveTraceSettings     m_liveTraceLast;
 
 
     float                 m_windowWidth = m_regularWindowWidth;
@@ -218,6 +226,8 @@ namespace dxvk {
     bool m_wasMenuOpen = false;
     // Where the cursor was when the right mouse button started to turn the free camera.
     std::optional<POINT> m_lookCursor;
+    // ESC closes the open menu this frame, because nothing in the menu was using ESC when the frame began.
+    bool m_escClosesMenu = false;
     bool m_reflexRangesInitialized = false;
     float m_currentGameToRenderDurationMin;
     float m_currentGameToRenderDurationMax;
@@ -268,6 +278,8 @@ namespace dxvk {
 
     // Draws the full-screen wait screen while the startup shader prewarm compiles (rtx.shader.blockUntilPrewarmed).
     void showShaderPrewarmScreen(const Rc<DxvkContext>& ctx);
+    // Draws the zone outlines over the picture while rtx.zones.showOutlines is on (dxvk_imgui_zones.cpp).
+    void showZoneOutlines(const Rc<DxvkContext>& ctx);
     void setPrewarmScreenActive(bool active);
 
     void showRenderingSettings(const Rc<DxvkContext>& ctx);
@@ -284,6 +296,8 @@ namespace dxvk {
 
     void showEnhancementsWindow(const Rc<DxvkContext>& ctx);
     void showEnhancementsTab(const Rc<DxvkContext>& ctx);
+    // The Zones section of the Enhancements tab (dxvk_imgui_zones.cpp).
+    void showZonesSection(const Rc<DxvkContext>& ctx);
     void showDevelopmentSettings(const Rc<DxvkContext>& ctx);
 
     // helper to display a configurable grid of all textures currently hooked to ImGUI

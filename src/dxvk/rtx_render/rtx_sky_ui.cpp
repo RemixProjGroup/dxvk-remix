@@ -34,6 +34,9 @@ namespace dxvk {
         RemixGui::InputInt("First N Untextured Draw Calls", &RtxOptions::skyDrawcallIdThresholdObject(), 1, 1, 0);
         RemixGui::SliderFloat("Sky Min Z Threshold", &RtxOptions::skyMinZThresholdObject(), 0.0f, 1.0f);
         skyAutoDetectCombo.getKey(&RtxOptions::skyAutoDetectObject());
+        ImGui::BeginDisabled(RtxOptions::skyAutoDetect() == SkyAutoDetectMode::None);
+        RemixGui::DragFloat("Sky Auto-Detect Unique Camera Search Distance", &RtxOptions::skyAutoDetectUniqueCameraDistanceObject(), 1.0f, 0.1f, 1000.0f);
+        ImGui::EndDisabled();
         ImGui::TreePop();
       }
 
@@ -42,10 +45,11 @@ namespace dxvk {
         {
           ImGui::BeginDisabled(!RtxOptions::skyReprojectToMainCameraSpace());
           RemixGui::DragFloat("Reprojected Sky Scale", &RtxOptions::skyReprojectScaleObject(), 1.0f, 0.1f, 1000.0f);
+          ImGui::BeginDisabled(RtxOptions::skyAutoDetect() == SkyAutoDetectMode::None);
           RemixGui::Checkbox("Force Auto-Detected Sky to Reproject", &RtxOptions::skyForceAutoDetectedToReprojectObject());
           ImGui::EndDisabled();
+          ImGui::EndDisabled();
         }
-        RemixGui::DragFloat("Sky Auto-Detect Unique Camera Search Distance", &RtxOptions::skyAutoDetectUniqueCameraDistanceObject(), 1.0f, 0.1f, 1000.0f);
 
         RemixGui::Checkbox("Force HDR sky", &RtxOptions::skyForceHDRObject());
 
@@ -69,7 +73,7 @@ namespace dxvk {
 
     ImGui::PushID("SkySettings");
     skyModeCombo.getKey(&RtxOptions::skyModeObject());
-    RemixGui::SetTooltipToLastWidgetOnHover("Original game sky uses the game's skybox. Numos creates a sky with atmosphere, clouds, and weather.");
+    RemixGui::SetTooltipToLastRow("Original game sky uses the game's skybox. Numos creates a sky with atmosphere, clouds, and weather.");
 
     if (skyProvider) {
       showNumosNotes(ctx);
@@ -86,7 +90,7 @@ namespace dxvk {
           ImGui::TextWrapped("Set the game's orientation and scale once. Cloud height and size are under Clouds > Placement & scale.");
         }
         RemixGui::Checkbox("Z is up", &RtxOptions::zUpObject());
-        RemixGui::SetTooltipToLastWidgetOnHover("Global game orientation. Enable for Z-up games; disable for Y-up games. This also affects other Remix systems.");
+        RemixGui::SetTooltipToLastRow("Global game orientation. Enable for Z-up games; disable for Y-up games. This also affects other Remix systems.");
         if (skyProvider) {
           showNumosSetup(ctx);
         }

@@ -45,6 +45,7 @@
 #include "rtx_fork_sccr_shell.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_numos_settings.h"
+#include "rtx_raster_particles.h"
 #include "rtx_vram_budget.h"
 #include "rtx_xess.h"
 
@@ -642,6 +643,7 @@ namespace dxvk {
       volumetrics.setConsumerCacheQualityLevel(RtxGlobalVolumetrics::Ultra);
       setIndirectPreset(RtxSharc::QualityPreset::Ultra, NeuralRadianceCache::QualityPreset::Ultra);
       SccrShellManager::setQualityLevel(SccrShellManager::Quality::High);
+      RtxRasterParticles::setQualityLevel(3);
       setNumosQualityLevel(0);
       SparseRendering::Options::enableSparseRendering.setDeferred(false);
 
@@ -668,6 +670,7 @@ namespace dxvk {
       volumetrics.setConsumerCacheQualityLevel(RtxGlobalVolumetrics::Ultra);
       setIndirectPreset(RtxSharc::QualityPreset::High, NeuralRadianceCache::QualityPreset::Ultra);
       SccrShellManager::setQualityLevel(SccrShellManager::Quality::High);
+      RtxRasterParticles::setQualityLevel(2);
       setNumosQualityLevel(1);
       // Sparse rendering needs Ray Reconstruction to fill in the pixels it skips.
       SparseRendering::Options::enableSparseRendering.setDeferred(isRayReconstruction);
@@ -685,6 +688,7 @@ namespace dxvk {
       volumetrics.setConsumerCacheQualityLevel(RtxGlobalVolumetrics::Medium);
       setIndirectPreset(RtxSharc::QualityPreset::Medium, NeuralRadianceCache::QualityPreset::Medium);
       SccrShellManager::setQualityLevel(SccrShellManager::Quality::Medium);
+      RtxRasterParticles::setQualityLevel(1);
       setNumosQualityLevel(2);
       // Sparse rendering needs Ray Reconstruction to fill in the pixels it skips.
       SparseRendering::Options::enableSparseRendering.setDeferred(isRayReconstruction);
@@ -704,6 +708,7 @@ namespace dxvk {
       volumetrics.setConsumerCacheQualityLevel(RtxGlobalVolumetrics::Low);
       setIndirectPreset(RtxSharc::QualityPreset::Medium, NeuralRadianceCache::QualityPreset::Medium);
       SccrShellManager::setQualityLevel(SccrShellManager::Quality::Low);
+      RtxRasterParticles::setQualityLevel(0);
       setNumosQualityLevel(2);
       SparseRendering::Options::enableSparseRendering.setDeferred(isRayReconstruction);
       applySparseRenderingPreset(0.125f, 0.83f, false);
