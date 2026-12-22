@@ -192,6 +192,7 @@ nav:
       - Terrain: documentation/TerrainSystem.md
       - Hiding texture repetition: documentation/HexTiling.md
       - Foliage: documentation/FoliageSystem.md
+      - Raster particles: documentation/RasterParticles.md
       - Light gobos (how they work): documentation/LightGobos.md
       - Frame rate limit: documentation/FrameRateLimit.md
       - RemixFX effects: docs/RemixFx.md
@@ -211,6 +212,7 @@ nav:
       - Precision in large worlds: docs/LargeWorldPrecision.md
       - Sky API: docs/RemixSkyAPI.md
       - Grade API: documentation/RemixGradeAPI.md
+      - Precipitation API: documentation/RemixPrecipAPI.md
       - API changelog: documentation/RemixApiChangelog.md
       - SDK setup: documentation/RemixSDK.md
   - Developers:

@@ -698,3 +698,10 @@ otherwise refuses to compile for 32 bits.
 **Two plugins in one process.** Each one calls `remixapi_InitializeLibrary` and gets its own copy of the table. They
 share one runtime: only one of them may call `Startup` or register a device, and the runtime keeps the version of
 the last `remixapi_InitializeLibrary` call for its version-gated struct fields. Build both against the same header.
+The 32-bit bridge client cannot tell its callers apart per call either. Since 2026-12-21 it forwards extension
+structs, and answers `QueryStructSupport` and `QueryFormatSupport`, for the newest version any caller passed, and
+reads a struct whose layout changed (the 0.1000.0 `remixapi_MaterialInfoOpaqueEXT`) as the oldest caller's. Before,
+the last call won: a plugin built against an old header that initialised after a newer one made the bridge drop the
+newer one's structs, and its `QueryStructSupport` answers went to 0. The bridge log names every caller and its
+version (`[remixapi_InitializeLibrary] <module> initialised the Remix API with version ...`) and warns when an older
+caller follows a newer one.

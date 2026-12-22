@@ -34,7 +34,7 @@ A shader change is not done until its compile time is measured and as low as it 
 | `--json FILE` | `shader_compile_times.json` | Where the results go. |
 | `--budget-seconds S` | 30 | Largest cold compile time of one pipeline. 0 turns the check off (use it, or a scaled value, on lavapipe). |
 | `--max-regress-pct P` / `--max-regress-seconds S` | 20 / 2 | Allowed increase per pipeline over base, whichever is larger. |
-| `--max-total-pct P` | 10 | Allowed increase of the sum over all pipelines (the prewarm proxy). |
+| `--max-total-pct P` | 10 | Allowed increase of the sum over all pipelines (the prewarm proxy), or `--max-regress-seconds`, whichever is larger. |
 
 `MEASURE_SHADER_COMPILE_DEVICE=<index>` picks another Vulkan device than the first. Ray tracing shaders are compiled one module at a time (ray generation as a pipeline, other stages as pipeline libraries), so their numbers are per module, not per linked pipeline. Vertex and fragment shaders are skipped.
 
@@ -44,7 +44,7 @@ Run it with no game or other GPU-heavy job running, so the times are not skewed.
 
 - No pipeline over **30 s** cold on the reference machine (RTX 5080 Linux, or state the GPU).
 - No pipeline more than **+20 % or +2 s** slower to compile than base, whichever is larger, unless the PR explains why.
-- Total prewarm time does not grow more than **+10 %**.
+- Total prewarm time does not grow more than **+10 % or +2 s**, whichever is larger.
 - GPU cost: no measurable regression (> 0.05 ms at 1080p), unless the change is a deliberate quality feature that says so.
 
 ## If a pipeline is slow: what to try

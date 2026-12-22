@@ -489,7 +489,7 @@ namespace dxvk {
     Preset* edited = findLocked(s, selected);
 
     RemixGui::Checkbox("Apply the Game's Grade", &gameGradeObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "Applies the grade a game sets through the __grade.* game values on top of the preset (rtx.tonemap.gameGrade).");
     if (gameGrade()) {
       const color_grade::GameGrade g = gameGradeValues();

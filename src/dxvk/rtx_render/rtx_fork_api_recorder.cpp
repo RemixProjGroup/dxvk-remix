@@ -771,7 +771,7 @@ namespace dxvk {
 
   void ApiRecorder::showImguiSettings() {
     RemixGui::Checkbox("Record Remix API Calls (restart required)##apirecord", &enableObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "rtx.apiRecord.enable. Recording starts when the host registers its device (after the next launch) and records\n"
       "every Remix API call until Shutdown or Stop Recording, for tools/remix_replay. Mesh and texture payloads are\n"
       "written on the calling thread and D3D11 imports are read back to DDS, so expect hitches while recording.\n"
@@ -779,7 +779,7 @@ namespace dxvk {
     RemixGui::InputText("Recording Directory (empty = rtx-remix/recordings)##apirecord", &directoryObject());
     RemixGui::InputText("Automatic Scene Marker Frames (e.g. 300,900)##apirecord", &autoMarkerFramesObject());
     RemixGui::InputKeyBind("Scene Marker Hotkey##apirecord", &markerHotkeyObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "rtx.apiRecord.markerHotkey. Key names separated by commas, e.g. CTRL, SHIFT, M, or hex virtual-key codes such as 0x79.\n"
       "Press Enter to apply. Names that do not parse leave the hotkey unchanged. Takes effect at once while recording.");
 

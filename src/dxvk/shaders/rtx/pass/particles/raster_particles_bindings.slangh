@@ -1,0 +1,243 @@
+#pragma once
+
+// Bindings and helpers of the raster particle passes (documentation/RasterParticles.md).
+// The draw stages define RASTER_PARTICLES_DRAW and only read the pool, so vertex shaders need no store support.
+
+#include "rtx/pass/common_bindings.slangh"
+#include "rtx/pass/particles/raster_particles_common.h"
+#include "rtx/pass/composite/composite_binding_indices.h"
+#include "numos/lib/aerial_perspective_light.h"
+
+layout(binding = RASTER_PARTICLES_BINDING_ARGS)
+ConstantBuffer<RasterParticleArgs> particleArgs;
+
+#ifdef RASTER_PARTICLES_DRAW
+
+layout(binding = RASTER_PARTICLES_BINDING_TARGET)
+StructuredBuffer<RasterParticle> Particles;
+
+layout(binding = RASTER_PARTICLES_BINDING_TARGET_COUNTS)
+StructuredBuffer<uint> ParticleCounts;
+
+layout(binding = RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z)
+Texture2D<float> PrimaryLinearViewZ;
+
+layout(binding = RASTER_PARTICLES_BINDING_SHARED_FLAGS)
+Texture2D<uint> SharedFlags;
+
+layout(binding = RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS)
+Texture2D<uint> PrimarySurfaceFlags;
+
+// w: the distance to a reflection or transmission (PSR) surface in km, written by the geometry resolver while the sky
+// provider runs.
+layout(binding = RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND)
+Texture2D<float4> AtmosphereForeground;
+
+#else
+
+layout(binding = RASTER_PARTICLES_BINDING_SOURCE)
+StructuredBuffer<RasterParticle> SourceParticles;
+
+layout(binding = RASTER_PARTICLES_BINDING_SOURCE_COUNTS)
+StructuredBuffer<uint> SourceCounts;
+
+layout(binding = RASTER_PARTICLES_BINDING_TARGET)
+RWStructuredBuffer<RasterParticle> TargetParticles;
+
+layout(binding = RASTER_PARTICLES_BINDING_TARGET_COUNTS)
+RWStructuredBuffer<uint> TargetCounts;
+
+// The frame before the particles are drawn, at output resolution.
+layout(binding = RASTER_PARTICLES_BINDING_BACKGROUND)
+Sampler2D<float4> Background;
+
+#endif
+
+#if !defined(RASTER_PARTICLES_DRAW) || defined(RASTER_PARTICLES_HOST_PIXEL_LIGHT)
+
+// The froxel radiance cache and the air, which the host fragment shader also reads at every pixel.
+layout(binding = RASTER_PARTICLES_BINDING_RADIANCE_Y)
+Sampler3D<float4> FilteredAccumulatedRadianceY;
+
+layout(binding = RASTER_PARTICLES_BINDING_RADIANCE_CO_CG)
+Sampler3D<float2> FilteredAccumulatedRadianceCoCg;
+
+// The sky provider's far aerial perspective, at the composite's binding numbers (RtxNumos::bindCompositeResources).
+// Its arguments and lookup tables are common bindings (skyArgs).
+layout(binding = COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
+Texture3D<float4> SkyApFarScatter;
+
+layout(binding = COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
+Texture3D<float4> SkyApFarTransmittance;
+
+layout(binding = COMPOSITE_SKY_AP_SAMPLER)
+SamplerState SkyApSampler;
+
+// The rest of the composite's air inputs, so a particle takes the same air and haze in front of it as a surface at its
+// distance (rasterParticleAir): the near field, its tile depth and aux volume, the haze v3 inputs and the lamp lists.
+layout(binding = COMPOSITE_SKY_AP_NEAR_SCATTER_INPUT)
+Texture3D<float4> SkyApNearScatter;
+
+layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
+Texture3D<float4> SkyApFroxelAux;
+
+layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
+Texture2D<float> SkyApTileDepth;
+
+layout(binding = COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
+Texture2D<float4> SkyHazeReference;
+
+layout(binding = COMPOSITE_SKY_HAZE_SHAPING_ATLAS_INPUT)
+Texture2DArray<float4> SkyHazeShapingAtlas;
+
+layout(binding = COMPOSITE_SKY_HAZE_SHAPING_SAMPLER)
+SamplerState SkyHazeShapingSampler;
+
+layout(binding = COMPOSITE_SKY_HAZE_FAR_SUN_INPUT)
+Texture3D<float4> SkyHazeFarSun;
+
+layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
+StructuredBuffer<AerialPerspectiveLight> SkyApLights;
+
+layout(binding = COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT)
+StructuredBuffer<uint> SkyApLightClusters;
+
+#endif
+
+#ifdef RASTER_PARTICLES_HOST
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_ARGS)
+ConstantBuffer<RasterHostParticleArgs> hostArgs;
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_VERTICES)
+StructuredBuffer<RasterHostParticleVertex> HostVertices;
+
+#ifdef RASTER_PARTICLES_DRAW
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_LIGHT)
+StructuredBuffer<uvec4> HostLight;
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_TEXTURE)
+Sampler2D<float4> HostTexture;
+
+layout(push_constant)
+ConstantBuffer<RasterHostParticleDrawArgs> hostDraw;
+
+#else
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_BATCHES)
+StructuredBuffer<RasterHostParticleBatch> HostBatches;
+
+layout(binding = RASTER_PARTICLES_BINDING_HOST_LIGHT)
+RWStructuredBuffer<uvec4> HostLight;
+
+#endif
+
+#endif
+
+// Packs an RGB transmittance (0..1) into 11, 11 and 10 bit floats: the top bits of each half, so the relative error is
+// below 2% and 4% at any magnitude. Negative values and NaN become 0.
+uint packHostTransmittance(vec3 t)
+{
+  t = vec3(isnan(t.x) ? 0.0f : t.x, isnan(t.y) ? 0.0f : t.y, isnan(t.z) ? 0.0f : t.z);
+  t = clamp(t, vec3(0.0f), vec3(1.0f));
+  return (f32tof16(t.x) >> 4) | ((f32tof16(t.y) >> 4) << 11) | ((f32tof16(t.z) >> 5) << 22);
+}
+
+vec3 unpackHostTransmittance(uint packed)
+{
+  return vec3(f16tof32((packed & 0x7ffu) << 4), f16tof32(((packed >> 11) & 0x7ffu) << 4), f16tof32((packed >> 22) << 5));
+}
+
+uint rasterParticleHash(uint x)
+{
+  x ^= x >> 16;
+  x *= 0x7feb352du;
+  x ^= x >> 15;
+  x *= 0x846ca68bu;
+  return x ^ (x >> 16);
+}
+
+float rasterParticleRandom(inout uint state)
+{
+  state = rasterParticleHash(state);
+  return float(state >> 8) * (1.0f / 16777216.0f);
+}
+
+// Returns the emitter whose pool slice holds a pool index.
+// Slices are in ascending order of offset, and an index past the last slice returns the last emitter.
+uint findEmitterByOffset(uint index)
+{
+  uint low = 0;
+  uint high = particleArgs.counts.x;
+  while (high - low > 1)
+  {
+    const uint middle = (low + high) / 2;
+    if (particleArgs.emitters[middle].slice.x <= index)
+    {
+      low = middle;
+    }
+    else
+    {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+// Returns the emitter whose range of this frame's spawn indices holds a spawn index.
+uint findEmitterBySpawn(uint index)
+{
+  uint low = 0;
+  uint high = particleArgs.counts.x;
+  while (high - low > 1)
+  {
+    const uint middle = (low + high) / 2;
+    if (particleArgs.emitters[middle].slice.z <= index)
+    {
+      low = middle;
+    }
+    else
+    {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+vec3 cameraVolumeCentre(RasterParticleEmitterGpu emitter)
+{
+  return particleArgs.cameraPosition.xyz + particleArgs.worldUp.xyz * (emitter.extent.z * 0.25f);
+}
+
+// Emitter space is the rows of transform: x along row 0's xyz and so on.
+vec3 emitterLocalToWorldDirection(RasterParticleEmitterGpu emitter, vec3 local)
+{
+  return vec3(dot(emitter.transform[0].xyz, local), dot(emitter.transform[1].xyz, local), dot(emitter.transform[2].xyz, local));
+}
+
+bool insideCameraVolume(RasterParticleEmitterGpu emitter, vec3 position)
+{
+  const vec3 d = position - cameraVolumeCentre(emitter);
+  const vec3 local = vec3(
+    dot(vec3(emitter.transform[0].x, emitter.transform[1].x, emitter.transform[2].x), d),
+    dot(vec3(emitter.transform[0].y, emitter.transform[1].y, emitter.transform[2].y), d),
+    dot(vec3(emitter.transform[0].z, emitter.transform[1].z, emitter.transform[2].z), d));
+  return all(abs(local) <= emitter.extent.xyz);
+}
+
+uvec4 packParticleLight(vec3 radiance, float skyShare)
+{
+  radiance = clamp(radiance, vec3(0.0f), vec3(65000.0f));
+  return uvec4(f32tof16(radiance.r) | (f32tof16(radiance.g) << 16), f32tof16(radiance.b), asuint(skyShare), 0);
+}
+
+float unpackParticleSkyShare(uvec4 packed)
+{
+  return saturate(asfloat(packed.z));
+}
+
+vec3 unpackParticleLight(uvec4 packed)
+{
+  return vec3(f16tof32(packed.x & 0xffff), f16tof32(packed.x >> 16), f16tof32(packed.y & 0xffff));
+}

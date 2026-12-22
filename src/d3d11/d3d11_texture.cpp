@@ -3,6 +3,7 @@
 #include "d3d11_texture.h"
 
 #include "../dxvk/rtx_render/rtx_vram_budget.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -1061,8 +1062,7 @@ namespace dxvk {
       return S_OK;
     }
     
-    Logger::warn("D3D11Texture1D::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11Texture1D::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   
@@ -1181,8 +1181,7 @@ namespace dxvk {
       return S_OK;
     }
     // NV-DXVK end
-    Logger::warn("D3D11Texture2D::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11Texture2D::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   
@@ -1288,8 +1287,7 @@ namespace dxvk {
       return S_OK;
     }
     
-    Logger::warn("D3D11Texture3D::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11Texture3D::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   
