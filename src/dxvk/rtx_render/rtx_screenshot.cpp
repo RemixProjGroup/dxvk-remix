@@ -33,6 +33,8 @@
 #include <objbase.h>
 #include <wincodec.h>
 
+#include "rtx_image_clipboard.h"
+#include "rtx_imgui.h"
 #include "rtx_screenshot_pq_icc.h"
 #include "rtx_session_log.h"
 #include "rtx_tone_mapping.h"
@@ -40,6 +42,7 @@
 #include "../dxvk_buffer.h"
 #include "../dxvk_context.h"
 #include "../dxvk_device.h"
+#include "../imgui/dxvk_imgui.h"
 #include "../../util/com/com_pointer.h"
 #include "../../util/log/log.h"
 #include "../../util/sync/sync_signal.h"
@@ -282,10 +285,11 @@ namespace dxvk {
     }
 
     // Encodes the pixels as a PNG with the Windows Imaging Component, which compresses it with zlib.
+    // Returns an empty vector on failure.
     // 8-bit pixels are BGR, and 16-bit pixels are RGB in native byte order.
     // pHdrLight marks the image as BT.2020 PQ (addHdrChunks).
-    bool writePng(const std::string& path, uint32_t width, uint32_t height, const void* pPixels, bool sixteenBit,
-                  const HdrLight* pHdrLight) {
+    std::vector<uint8_t> encodePng(uint32_t width, uint32_t height, const void* pPixels, bool sixteenBit,
+                                   const HdrLight* pHdrLight) {
       // RPC_E_CHANGED_MODE means the thread already runs COM in another mode, which WIC works with as well.
       const HRESULT coInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 
@@ -331,18 +335,15 @@ namespace dxvk {
         CoUninitialize();
       }
 
-      if (png.empty()) {
+      return pHdrLight != nullptr && !png.empty() ? addHdrChunks(png, *pHdrLight) : png;
+    }
+
+    bool writeFile(const std::string& path, const std::vector<uint8_t>& data) {
+      if (data.empty()) {
         return false;
       }
-      if (pHdrLight != nullptr) {
-        png = addHdrChunks(png, *pHdrLight);
-        if (png.empty()) {
-          return false;
-        }
-      }
-
       std::ofstream file(std::filesystem::path(str::tows(path.c_str())), std::ios::binary | std::ios::trunc);
-      file.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+      file.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
       return file.good();
     }
 
@@ -366,8 +367,10 @@ namespace dxvk {
     bool hdr = false;
     float uiNits = 0.0f;
     SdrConversion conversion;
-    // Set for a screenshot from the hotkey or the menu. Without it, only the bug report screenshot is written.
+    // Set for a screenshot from the hotkey or the menu, which is saved as files.
     bool user = false;
+    // Set for a screenshot that goes to the clipboard.
+    bool copy = false;
     // The local time of the capture, for the file names.
     std::tm time {};
     // The bug report screenshot's path, or empty.
@@ -397,6 +400,48 @@ namespace dxvk {
     m_requested = true;
   }
 
+  void RtxScreenshot::requestCopy() {
+    m_copyRequested = true;
+  }
+
+  void RtxScreenshot::processHotkeys() {
+    bool saves = ImGUI::checkHotkeyState(hotkey());
+    bool copies = ImGUI::checkHotkeyState(copyHotkey());
+    // Pressing Ctrl + Print Screen also presses Print Screen, so the longer combination is the one that is meant.
+    if (saves && copies) {
+      saves = hotkey().size() >= copyHotkey().size();
+      copies = copyHotkey().size() >= hotkey().size();
+    }
+    if (saves) {
+      request();
+    }
+    if (copies) {
+      requestCopy();
+    }
+  }
+
+  void RtxScreenshot::showButtons() {
+    if (ImGui::Button("Take Screenshot")) {
+      request();
+    }
+    RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG, with the game's interface and without Remix menus. "
+                                            "With HDR output active, an HDR PNG and an SDR PNG are saved.");
+    ImGui::SameLine();
+    if (ImGui::Button("Copy Screenshot to Clipboard")) {
+      requestCopy();
+    }
+    RemixGui::SetTooltipToLastWidgetOnHover("Copies the next frame, so you can paste it into another program. No file is saved. "
+                                            "With HDR output active, the copy is converted to SDR.");
+  }
+
+  void RtxScreenshot::showKeySettings() {
+    RemixGui::InputKeyBind("Screenshot Key", &hotkeyObject());
+    RemixGui::InputKeyBind("Copy Screenshot Key", &copyHotkeyObject());
+    if (copyHotkey().empty()) {
+      ImGui::TextWrapped("No key copies a screenshot yet. Type one above, for example F9 or CTRL,F9.");
+    }
+  }
+
   std::string RtxScreenshot::resolveFolder() {
     // The bridge looks up the game's executable through a process snapshot, so the folder is looked up once.
     static const std::filesystem::path s_exeFolder = std::filesystem::path(str::tows(env::getExePath().c_str())).parent_path();
@@ -410,8 +455,9 @@ namespace dxvk {
 
   void RtxScreenshot::capture(DxvkContext* ctx, const Rc<DxvkImage>& backBuffer, bool hdrOutput) {
     const bool user = m_requested.exchange(false);
+    const bool copy = m_copyRequested.exchange(false);
     const std::string markPath = RtxSessionLog::takeScreenshotRequest();
-    if (!user && markPath.empty()) {
+    if (!user && !copy && markPath.empty()) {
       return;
     }
 
@@ -422,9 +468,9 @@ namespace dxvk {
         ? std::string("there is no back buffer")
         : str::format("the back buffer cannot be read back (Vulkan format ", uint32_t(backBuffer->info().format), ", ",
                       uint32_t(backBuffer->info().sampleCount), " samples)");
-      if (user) {
-        Logger::warn(str::format("[Screenshot] not saved: ", reason));
-        setHudMessage("Screenshot not saved", "The frame cannot be read back. The log has the details.", kSavedMessageSeconds);
+      if (user || copy) {
+        Logger::warn(str::format("[Screenshot] not taken: ", reason));
+        setHudMessage("Screenshot not taken", "The frame cannot be read back. The log has the details.", kSavedMessageSeconds);
       }
       if (!markPath.empty()) {
         Logger::warn(str::format("[Mark] screenshot not saved: ", reason, " (", markPath, ")"));
@@ -438,6 +484,7 @@ namespace dxvk {
     job->height = backBuffer->info().extent.height;
     job->hdr = hdrOutput && layout == PixelLayout::Rgba16Float;
     job->user = user;
+    job->copy = copy;
     job->markPath = markPath;
     const std::time_t now = std::time(nullptr);
     localtime_s(&job->time, &now);
@@ -466,6 +513,8 @@ namespace dxvk {
 
     if (user) {
       setHudMessage("Saving screenshot", resolveFolder(), 60.0);
+    } else if (copy) {
+      setHudMessage("Copying screenshot", "", 60.0);
     }
 
     {
@@ -501,9 +550,9 @@ namespace dxvk {
     while (job.fence->value() < 1) {
       if (m_stopping || std::chrono::steady_clock::now() > deadline) {
         const char* reason = m_stopping ? "the renderer shut down first" : "the GPU did not finish the copy in time";
-        if (job.user) {
-          Logger::warn(str::format("[Screenshot] not saved: ", reason));
-          setHudMessage("Screenshot not saved", "The log has the details.", kSavedMessageSeconds);
+        if (job.user || job.copy) {
+          Logger::warn(str::format("[Screenshot] not taken: ", reason));
+          setHudMessage("Screenshot not taken", "The log has the details.", kSavedMessageSeconds);
         }
         if (!job.markPath.empty()) {
           Logger::warn(str::format("[Mark] screenshot not saved: ", reason, " (", job.markPath, ")"));
@@ -521,7 +570,7 @@ namespace dxvk {
 
     if (job.hdr) {
       double sumMax = 0.0;
-      // The bug report screenshot needs only the SDR image.
+      // The clipboard and the bug report need only the SDR image.
       if (job.user) {
         hdr.resize(pixelCount * 3);
       }
@@ -595,6 +644,23 @@ namespace dxvk {
     }
     job.buffer = nullptr;
 
+    const std::vector<uint8_t> sdrPng = encodePng(job.width, job.height, sdr.data(), false, nullptr);
+
+    // The clipboard comes first, since writing the files takes longer.
+    image_clipboard::Result copyResult = image_clipboard::Result::Failed;
+    if (job.copy) {
+      copyResult = image_clipboard::copy(image_clipboard::makeDib(job.width, job.height, sdr.data()), sdrPng, m_stopping);
+      if (copyResult == image_clipboard::Result::Copied) {
+        Logger::info(str::format("[Screenshot] copied to the clipboard: ", job.width, " x ", job.height));
+      } else if (copyResult == image_clipboard::Result::Busy) {
+        Logger::warn("[Screenshot] not copied: another program kept the clipboard open");
+      } else {
+        Logger::warn("[Screenshot] not copied: the clipboard did not take the image");
+      }
+    }
+
+    bool saved = false;
+    std::string files;
     if (job.user) {
       std::error_code ec;
       const std::string folderPath = resolveFolder();
@@ -616,31 +682,50 @@ namespace dxvk {
         }
       }
 
-      bool success = writePng(sdrPath, job.width, job.height, sdr.data(), false, nullptr);
-      if (success && job.hdr) {
-        success = writePng(hdrPath, job.width, job.height, hdr.data(), true, &light);
+      saved = writeFile(sdrPath, sdrPng);
+      if (saved && job.hdr) {
+        saved = writeFile(hdrPath, encodePng(job.width, job.height, hdr.data(), true, &light));
       }
-      if (success) {
-        if (job.hdr) {
-          Logger::info(str::format("[Screenshot] saved: ", hdrPath, " and ", sdrPath));
-          setHudMessage("Screenshot saved", str::format(fileName(hdrPath), " and ", fileName(sdrPath)), kSavedMessageSeconds);
-        } else {
-          Logger::info(str::format("[Screenshot] saved: ", sdrPath));
-          setHudMessage("Screenshot saved", fileName(sdrPath), kSavedMessageSeconds);
-        }
+      files = job.hdr ? str::format(fileName(hdrPath), " and ", fileName(sdrPath)) : fileName(sdrPath);
+      if (saved) {
+        Logger::info(str::format("[Screenshot] saved: ", job.hdr ? hdrPath + " and " + sdrPath : sdrPath));
       } else {
         Logger::warn(str::format("[Screenshot] not saved: writing ", job.hdr ? hdrPath + " or " + sdrPath : sdrPath, " failed"));
-        setHudMessage("Screenshot not saved", "The log has the details.", kSavedMessageSeconds);
       }
     }
 
+    if (job.user || job.copy) {
+      showResult(job.user, saved, files, job.copy, copyResult == image_clipboard::Result::Copied,
+                 copyResult == image_clipboard::Result::Busy ? "Another program is using the clipboard. Try again."
+                                                             : "The log has the details.");
+    }
+
     if (!job.markPath.empty()) {
-      if (writePng(job.markPath, job.width, job.height, sdr.data(), false, false)) {
+      if (writeFile(job.markPath, sdrPng)) {
         Logger::status(str::format("[Mark] screenshot saved: ", job.markPath));
       } else {
         Logger::warn(str::format("[Mark] screenshot not saved: writing ", job.markPath, " failed"));
       }
     }
+  }
+
+  void RtxScreenshot::showResult(bool saves, bool saved, const std::string& files, bool copies, bool copied, const std::string& copyProblem) {
+    std::string text;
+    std::string subText;
+    if (saves && copies) {
+      text = saved && copied ? "Screenshot saved and copied"
+           : saved ? "Screenshot saved, but not copied"
+           : copied ? "Screenshot copied, but not saved"
+           : "Screenshot not saved and not copied";
+      subText = !copied ? copyProblem : saved ? files : "The log has the details.";
+    } else if (saves) {
+      text = saved ? "Screenshot saved" : "Screenshot not saved";
+      subText = saved ? files : "The log has the details.";
+    } else {
+      text = copied ? "Screenshot copied to the clipboard" : "Screenshot not copied";
+      subText = copied ? "" : copyProblem;
+    }
+    setHudMessage(std::move(text), std::move(subText), kSavedMessageSeconds);
   }
 
   void RtxScreenshot::setHudMessage(std::string text, std::string subText, double seconds) {

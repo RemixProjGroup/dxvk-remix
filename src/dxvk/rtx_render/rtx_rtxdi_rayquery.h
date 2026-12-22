@@ -51,7 +51,6 @@ namespace dxvk {
     // The sampling settings in effect. Performance mode's reduced direct light (rtx.ptPerformance.reducedDirectLight) lowers the
     // options' values while it applies.
     static uint32_t effectiveInitialSampleCount();
-    static bool effectiveInitialVisibility();
     static bool effectiveRayTracedBiasCorrection();
     static uint32_t effectiveSpatialSamples();
     static uint32_t effectiveDisocclusionSamples();

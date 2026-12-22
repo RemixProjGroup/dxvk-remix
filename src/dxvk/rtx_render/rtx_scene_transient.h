@@ -75,6 +75,7 @@ namespace dxvk {
     struct Submesh {
       RtInstance* instance = nullptr;
       void* geometry = nullptr;   // RetainedScene::Geometry
+      XXH64_hash_t pickingTextureHash = kEmptyHash;
     };
 
     struct Entry {
@@ -110,7 +111,7 @@ namespace dxvk {
     Entry* match(XXH64_hash_t key, const Matrix4& objectToWorld, uint32_t frame);
     bool build(const Rc<DxvkContext>& ctx, Entry& entry, ExternalDrawState& state,
                const std::shared_ptr<const std::vector<RasterGeometry>>& submeshesRef);
-    void keep(Entry& entry);
+    void keep(Entry& entry, bool frontendResolved);
     void release(Entry& entry);
     void erase(uint64_t id);
     bool assetsCurrent(const Entry& entry, const ExternalDrawState& state,

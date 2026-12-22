@@ -257,6 +257,28 @@ void GameOverlay::update(HWND gameHwnd) {
   }
 }
 
+bool GameOverlay::holdsNativeGameInput() {
+  static const bool s_holds = !env::isRemixBridgeActive() && holdGameInputInNativeHosts();
+  return s_holds;
+}
+
+void GameOverlay::addRawMouseMovement(const RAWMOUSE& mouse) {
+  // Tablets and remote desktops report positions. The cursor is used for them.
+  if ((mouse.usFlags & MOUSE_MOVE_ABSOLUTE) || (mouse.lLastX == 0 && mouse.lLastY == 0)) {
+    return;
+  }
+  m_rawMouseRight.fetch_add(mouse.lLastX, std::memory_order_relaxed);
+  m_rawMouseDown.fetch_add(mouse.lLastY, std::memory_order_relaxed);
+  m_lastRawMouseTickMs.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+bool GameOverlay::takeRawMouseMovement(double& right, double& down) {
+  right = m_rawMouseRight.exchange(0, std::memory_order_relaxed);
+  down = m_rawMouseDown.exchange(0, std::memory_order_relaxed);
+  const uint64_t last = m_lastRawMouseTickMs.load(std::memory_order_relaxed);
+  return last != 0 && GetTickCount64() - last < kRawMouseRecencyMs;
+}
+
 bool GameOverlay::isOurForeground() const {
   if (!m_gameHwnd) {
     return false;
@@ -372,6 +394,7 @@ LRESULT GameOverlay::overlayWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
     RAWINPUT* ri = reinterpret_cast<RAWINPUT*>(buf);
     if (ri->header.dwType == RIM_TYPEMOUSE) {
       const RAWMOUSE& m = ri->data.mouse;
+      addRawMouseMovement(m);
 
       POINT p; 
       GetCursorPos(&p);
@@ -509,7 +532,7 @@ void GameOverlay::windowThreadMain() {
   // NOLEGACY suppresses keyboard messages for the whole process, including a native game's window. With
   // rtx.holdGameInputInNativeHosts such a game keeps its legacy messages, and the window procedure holds them while
   // the menu is open. The bridge server has its own process, so its overlay always suppresses them there.
-  const bool keepLegacyKeyboard = !env::isRemixBridgeActive() && GameOverlay::holdGameInputInNativeHosts();
+  const bool keepLegacyKeyboard = holdsNativeGameInput();
   if (keepLegacyKeyboard) {
     rid[1].dwFlags &= ~DWORD(RIDEV_NOLEGACY);
   }

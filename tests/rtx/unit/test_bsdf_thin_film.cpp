@@ -29,6 +29,8 @@
 
 // The OpenPBR thin film of the energy-conserving BSDF (bsdf_thin_film.h, shared with the shaders).
 namespace dxvk {
+  Logger Logger::s_instance("test_bsdf_thin_film.log");
+
   namespace {
     void require(bool condition, const char* message) {
       if (!condition) {

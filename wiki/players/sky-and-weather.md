@@ -42,7 +42,12 @@ presets do not change them. A game's `rtx.conf` values apply until you change th
 | **Haze World Scale** | How far away the haze treats the world as being. 1 is real size. |
 | **Ground Fog Visibility** | How far you can see through low fog, in meters. 0 turns ground fog off. |
 | **Sun Shafts** | Lets buildings and trees shadow the haze. Costs some GPU time. |
-| **Light Glow in Haze** | Lets lamps, fires and other lights glow in nearby haze. Costs more GPU time where many lights are close together. |
+| **Light Glow in Haze** | Lets lamps, fires and other lights glow in nearby haze. Walls and furniture block that glow, so a lamp does not light the haze on the other side of a wall. Costs more GPU time where many lights are close together. |
+
+With the newer haze renderer, Sun Shafts also measures how much of the sky each bit of air sees. Haze in a room,
+a cave or a narrow street then gets only the daylight that actually comes in through windows, doors and gaps,
+instead of glowing as if it stood under the open sky. Walls do not let that light through to the other side.
+Indoors, the haze is a light, even fog lit by the room's lamps and by the daylight through its windows.
 
 ### Cloud Settings
 

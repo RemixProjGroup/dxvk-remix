@@ -99,6 +99,7 @@
 #include "rtx_render/rtx_frontend_ui.h"
 #include "rtx_render/rtx_host_settings.h"
 #include "rtx_render/rtx_vram_budget.h"
+#include "rtx_render/rtx_allocation_trace.h"
 #include "rtx_render/rtx_session_log.h"
 #include "rtx_render/rtx_numos_ui.h"
 #include "rtx_render/rtx_sky_ui.h"
@@ -193,6 +194,9 @@ namespace dxvk {
     uint32_t textureFeatureFlags = 0;
   };
   std::unordered_map<XXH64_hash_t, ImGuiTexture> g_imguiTextureMap;
+  // Textures are added and released on the game's thread (and on the thread of a Remix API texture import), while the
+  // menu reads the list on the render thread. Recursive, because a menu loop may release a texture while it reads.
+  std::recursive_mutex g_imguiTextureMapMutex;
   fast_unordered_cache<FogState> g_imguiFogMap;
   XXH64_hash_t g_usedFogStateHash;
   std::mutex g_imguiFogMapMutex; // protects g_imguiFogMap
@@ -216,6 +220,7 @@ namespace dxvk {
     {"ignorelights", "Ignore Lights (optional)", &RtxOptions::ignoreLightsObject()},
     {"particletextures", "Particle Texture (optional)", &RtxOptions::particleTexturesObject()},
     {"haircardtextures", "Hair Cards Texture (optional)", &RtxOptions::hairCardTexturesObject()},
+    {"hextilingtextures", "Hide Texture Repetition (optional)", &RtxOptions::hexTilingTexturesObject()},
     {"beamtextures", "Beam Texture (optional)", &RtxOptions::beamTexturesObject()},
     {"lightconvertertextures", "Add Light to Textures (optional)", &RtxOptions::lightConverterObject()},
     {"decaltextures", "Decal Texture (optional)", &RtxOptions::decalTexturesObject()},
@@ -722,7 +727,10 @@ namespace dxvk {
   }
 
   ImGUI::~ImGUI() {
-    g_imguiTextureMap.clear();
+    {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+      g_imguiTextureMap.clear();
+    }
 
     ImGui::SetCurrentContext(m_context);
     ImPlot::SetCurrentContext(m_plotContext);
@@ -752,6 +760,7 @@ namespace dxvk {
   }
   
   void ImGUI::AddTexture(const XXH64_hash_t hash, const Rc<DxvkImageView>& imageView, uint32_t textureFeatureFlags) {
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
     if (g_imguiTextureMap.find(hash) == g_imguiTextureMap.end()) {
       ImGuiTexture texture;
       texture.imageView = imageView; // Hold a refcount
@@ -767,6 +776,7 @@ namespace dxvk {
     }
     
     // Note: Erase will do nothing if the hash does not exist in the map, and erase it if it is.
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
     g_imguiTextureMap.erase(hash);
   }
 
@@ -918,12 +928,6 @@ namespace dxvk {
       RtxOptionLayerTarget layerTarget(RtxOptionEditTarget::User);
       RtxOptions::showUI.setDeferred(type);
     }
-
-    // The shader prewarm wait screen keeps holding the game's input after the menu closes.
-    if (RtxOptions::blockInputToGameInUI()) {
-      BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG",
-                                       type != UIType::None || m_prewarmScreenActive ? 1 : 0, 0);
-    }
   }
   
   void ImGUI::showMaterialOptions() {
@@ -946,6 +950,7 @@ namespace dxvk {
         // NV-DXVK start: Fresnel defaults apply only to legacy materials.
         RemixGui::SliderFloat("Specular Level", &LegacyMaterialDefaults::specularLevelObject(), 0.0f, 1.f, "%.3f", sliderFlags);
         RemixGui::SliderFloat("Fresnel Grazing (f90)", &LegacyMaterialDefaults::fresnelGrazingObject(), 0.0f, 1.f, "%.3f", sliderFlags);
+        RemixGui::Checkbox("Apply to API and Replacement Materials", &LegacyMaterialDefaults::applyToApiMaterialsObject());
         // NV-DXVK end
 
         ImGui::Unindent();
@@ -974,6 +979,20 @@ namespace dxvk {
             RemixGui::SliderFloat2("Layered Motion Direction", &OpaqueMaterialOptions::layeredWaterNormalMotionObject(), -1.0f, 1.0f, "%.3f", sliderFlags);
             RemixGui::SliderFloat("Layered Motion Scale", &OpaqueMaterialOptions::layeredWaterNormalMotionScaleObject(), -10.0f, 10.0f, "%.3f", sliderFlags);
             RemixGui::SliderFloat("LOD bias", &OpaqueMaterialOptions::layeredWaterNormalLodBiasObject(), 0.0f, 16.0f, "%.3f", sliderFlags);
+          }
+
+          RemixGui::Checkbox("Hide Texture Repetition", &HexTilingOptions::enableObject());
+
+          if (HexTilingOptions::enable()) {
+            ImGui::Indent();
+            ImGui::TextWrapped("Applies to the textures tagged \"Hide Texture Repetition\" in Step 1: Categorize Textures of the Game Setup tab. "
+                               "Good for ground, rock and dirt. Bricks, planks and tiles would look broken.");
+            RemixGui::DragFloat("Patch Size (texture repeats)", &HexTilingOptions::cellSizeObject(), 0.01f, 0.1f, 10.0f, "%.2f", sliderFlags);
+            RemixGui::DragFloat("Patch Border Sharpness", &HexTilingOptions::blendSharpnessObject(), 0.1f, 1.0f, 64.0f, "%.1f", sliderFlags);
+            RemixGui::DragFloat("Height Map Decides Borders", &HexTilingOptions::heightInfluenceObject(), 0.1f, 0.0f, 63.0f, "%.1f", sliderFlags);
+            RemixGui::Checkbox("Turn Patches Randomly", &HexTilingOptions::enableRotationObject());
+            RemixGui::Checkbox("Smooth Patch Borders (less noise)", &HexTilingOptions::blendPrimarySurfacesObject());
+            ImGui::Unindent();
           }
 
           ImGui::Unindent();
@@ -1047,10 +1066,7 @@ namespace dxvk {
       RtxOptions::showDxvkHud.setDeferred(!RtxOptions::showDxvkHud());
     }
 
-    if (checkHotkeyState(RtxScreenshot::hotkey())) {
-      m_device->getCommon()->metaScreenshot().request();
-    }
-
+    m_device->getCommon()->metaScreenshot().processHotkeys();
 
     // Toggle ImGUI mouse cursor. Alt-Del
     if (io.KeyAlt && ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Delete))) {
@@ -1108,6 +1124,8 @@ namespace dxvk {
 
   void ImGUI::update(const Rc<DxvkContext>& ctx) {
     processHotkeys();
+    RtFreeCamera& freeCamera = ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera();
+    updateFreeCameraInput(freeCamera);
     updateQuickActions(ctx);
 
     m_splash->update(m_largeFont);
@@ -1129,7 +1147,11 @@ namespace dxvk {
       }
     }
 
-    const auto showUI = RtxOptions::showUI();
+    if (!hidesInterface()) {
+      freeCamera.showGuides();
+    }
+
+    const auto showUI = hidesInterface() ? UIType::None : RtxOptions::showUI();
     if (showUI == UIType::Advanced) {
       showMainMenu(ctx);
 
@@ -1143,6 +1165,16 @@ namespace dxvk {
       }
     }
     
+    // The graphics settings menu and the first use guide cover the game, so the camera window waits behind them.
+    const bool showsCameraWindow = freeCamera.isWindowOpen() && (showUI == UIType::None || showUI == UIType::Advanced);
+    if (showsCameraWindow) {
+      switch (freeCamera.showWindow(showUI == UIType::Advanced, m_device->getCommon()->metaScreenshot())) {
+      case RtFreeCamera::MenuRequest::Show: switchMenu(UIType::Advanced); break;
+      case RtFreeCamera::MenuRequest::Hide: switchMenu(UIType::None); break;
+      case RtFreeCamera::MenuRequest::None: break;
+      }
+    }
+
     // Render any blocked edit popup warnings
     RemixGui::RenderRtxOptionBlockedEditPopup();
 
@@ -1157,7 +1189,10 @@ namespace dxvk {
       showWeatherPresetWindow(ctx.ptr());
     }
 
-    if (showUI == UIType::None) {
+    if (freeCamera.holdsMouse()) {
+      ImGui::GetIO().MouseDrawCursor = false;
+      hideSystemCursor();
+    } else if (showUI == UIType::None && !showsCameraWindow) {
       ImGui::CloseCurrentPopup();
       ImGui::GetIO().MouseDrawCursor = false;
       restoreSystemCursor();
@@ -1180,12 +1215,15 @@ namespace dxvk {
     }
 
     showShaderPrewarmScreen(ctx);
+    updateGameInputHold(freeCamera);
 
     showHudMessages(ctx);
 
     // The notice draws in the user menu's font, at the size the menu would pick for this output.
     const float noticeScale = std::max(1.0f, ImGui::GetMainViewport()->Size.y / 1080.0f);
-    FaultNotice::showToast(getUserMenuFont((largeUiMode() ? 24.0f : 18.0f) * noticeScale), showUI != UIType::None);
+    if (!hidesInterface()) {
+      FaultNotice::showToast(getUserMenuFont((largeUiMode() ? 24.0f : 18.0f) * noticeScale), showUI != UIType::None);
+    }
 
 #ifdef REMIX_DEVELOPMENT
     // Show visual indicator when crash hotkeys are armed (one option arms both CPU and GPU crash hotkeys)
@@ -1201,6 +1239,89 @@ namespace dxvk {
 #endif
 
     ImGui::Render();
+  }
+
+  void ImGUI::openCameraWindow(RtFreeCamera& freeCamera) {
+    freeCamera.openWindow();
+    switchMenu(UIType::None);
+  }
+
+  void ImGUI::updateFreeCameraInput(RtFreeCamera& freeCamera) {
+    if (RtFreeCamera::isKeyPressed(RtFreeCamera::keyToggleWindow())) {
+      if (freeCamera.isWindowOpen()) {
+        freeCamera.closeWindow();
+      } else {
+        openCameraWindow(freeCamera);
+      }
+    }
+
+    RtFreeCamera::WindowInput window;
+    window.menuOpen = RtxOptions::showUI() != UIType::None;
+    // Opening a menu shows everything again.
+    if (freeCamera.isInterfaceHidden() && window.menuOpen && !m_wasMenuOpen) {
+      freeCamera.showInterface();
+    }
+    m_wasMenuOpen = window.menuOpen;
+    window.paused = m_prewarmScreenActive;
+    if (m_overlayWin.ptr() != nullptr) {
+      window.gameInForeground = m_overlayWin->isOurForeground();
+      window.hasRawMouse = m_overlayWin->takeRawMouseMovement(window.rawMouseRight, window.rawMouseDown);
+    } else {
+      window.gameInForeground = GetForegroundWindow() == m_gameHwnd;
+    }
+    freeCamera.readInput(window);
+
+    if (m_hidesInterface.exchange(freeCamera.isInterfaceHidden(), std::memory_order_relaxed) != freeCamera.isInterfaceHidden()) {
+      if (freeCamera.isInterfaceHidden()) {
+        m_menuBeforeHiding = RtxOptions::showUI();
+        switchMenu(UIType::None);
+      } else if (!window.menuOpen) {
+        switchMenu(m_menuBeforeHiding);
+      }
+    }
+
+    // The cursor itself turns the camera when there is no raw input, so it is left alone then.
+    if (freeCamera.holdsMouse() && !freeCamera.isLooking() && window.hasRawMouse) {
+      keepCursorInWindow();
+    }
+
+    // The cursor comes back where the right mouse button was pressed.
+    if (freeCamera.isLooking() && !m_lookCursor.has_value()) {
+      POINT cursor {};
+      if (GetCursorPos(&cursor)) {
+        m_lookCursor = cursor;
+      }
+    } else if (m_lookCursor.has_value() && (!freeCamera.isLooking() || window.hasRawMouse)) {
+      if (window.gameInForeground) {
+        SetCursorPos(m_lookCursor->x, m_lookCursor->y);
+      }
+      if (!freeCamera.isLooking()) {
+        m_lookCursor.reset();
+      }
+    }
+  }
+
+  void ImGUI::keepCursorInWindow() {
+    RECT client {};
+    POINT cursor {};
+    if (!GetClientRect(m_gameHwnd, &client) || !GetCursorPos(&cursor)) {
+      return;
+    }
+    POINT center { client.right / 2, client.bottom / 2 };
+    ClientToScreen(m_gameHwnd, &center);
+    if (std::abs(cursor.x - center.x) > client.right / 4 || std::abs(cursor.y - center.y) > client.bottom / 4) {
+      SetCursorPos(center.x, center.y);
+    }
+  }
+
+  void ImGUI::updateGameInputHold(const RtFreeCamera& freeCamera) {
+    const bool menuHolds = RtxOptions::blockInputToGameInUI() &&
+                           (RtxOptions::showUI() != UIType::None || freeCamera.isWindowOpen());
+    const bool holds = m_prewarmScreenActive || menuHolds || freeCamera.holdsGameInput();
+    if (m_holdsGameInput.exchange(holds, std::memory_order_relaxed) != holds) {
+      // The bridge client holds back the game's keyboard and mouse input while the UI is active.
+      BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", holds ? 1 : 0, 0);
+    }
   }
 
   void ImGUI::updateQuickActions(const Rc<DxvkContext>& ctx) {
@@ -1628,11 +1749,6 @@ namespace dxvk {
     }
     m_prewarmScreenActive = active;
 
-    // The bridge client holds back the game's keyboard and mouse input while the UI is active. When the screen closes,
-    // the open menu decides again.
-    const bool menuBlocksInput = RtxOptions::blockInputToGameInUI() && RtxOptions::showUI() != UIType::None;
-    BridgeMessageChannel::get().send("UWM_REMIX_UIACTIVE_MSG", active || menuBlocksInput ? 1 : 0, 0);
-
     Logger::info(active ? "[ShaderPrewarm] wait screen shown, game input held until the shaders are ready"
                         : "[ShaderPrewarm] wait screen closed");
   }
@@ -1702,10 +1818,13 @@ namespace dxvk {
   }
 
   struct HudMessage {
-    HudMessage(const std::string& text, const std::optional<std::string>& subText) : text{ text }, subText{ subText } {}
+    HudMessage(const std::string& text, const std::optional<std::string>& subText, bool isProgress = true)
+      : text{ text }, subText{ subText }, isProgress{ isProgress } {}
 
     std::string text;
     std::optional<std::string> subText;
+    // Adds animated dots to the text.
+    bool isProgress;
   };
 
   void ImGUI::showHudMessages(const Rc<DxvkContext>& ctx) {
@@ -1795,6 +1914,17 @@ namespace dxvk {
       hudMessages.emplace_back(screenshotText, screenshotSubText);
     }
 
+    // Only the note that says how to bring the interface back is left.
+    if (hidesInterface()) {
+      hudMessages.clear();
+    }
+
+    std::string freeCameraText;
+    std::string freeCameraSubText;
+    if (common->getSceneManager().getCameraManager().getFreeCamera().getHudMessage(freeCameraText, freeCameraSubText)) {
+      hudMessages.emplace_back(freeCameraText, freeCameraSubText, false);
+    }
+
     // Draw Hud Messages
 
     if (!hudMessages.empty()) {
@@ -1840,7 +1970,9 @@ namespace dxvk {
           constexpr auto dotSequence{ "..." };
           std::string animatedMessageText{ message.text };
 
-          animatedMessageText.append(dotSequence, dotSequenceLength);
+          if (message.isProgress) {
+            animatedMessageText.append(dotSequence, dotSequenceLength);
+          }
 
           // Add a large main text and smaller sub text for each message
 
@@ -1848,7 +1980,7 @@ namespace dxvk {
           ImGui::Text(animatedMessageText.c_str());
           ImGui::PopFont();
 
-          if (message.subText) {
+          if (message.subText && !message.subText->empty()) {
             ImGui::Text(message.subText->c_str());
           }
 
@@ -1882,12 +2014,8 @@ namespace dxvk {
     }
     RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG in the screenshots folder of the log folder, for a bug report. The image is the game's frame with its own interface, without this menu.");
 
-    if (ImGui::Button("Take Screenshot")) {
-      ctx->getCommonObjects()->metaScreenshot().request();
-    }
-    RemixGui::SetTooltipToLastWidgetOnHover("Saves the next frame as a PNG, with the game's interface and without this menu. "
-                                            "With HDR output active, an HDR PNG and an SDR PNG are saved.");
-    RemixGui::InputKeyBind("Screenshot Key", &RtxScreenshot::hotkeyObject());
+    ctx->getCommonObjects()->metaScreenshot().showButtons();
+    RtxScreenshot::showKeySettings();
     RemixGui::InputText("Screenshot Folder", &RtxScreenshot::folderObject());
 
     {
@@ -2114,7 +2242,10 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Camera", collapsingHeaderFlags)) {
       ImGui::Indent();
 
-      RtCamera::showImguiSettings();
+      RtFreeCamera& freeCamera = ctx->getCommonObjects()->getSceneManager().getCameraManager().getFreeCamera();
+      if (freeCamera.showMenuSection()) {
+        openCameraWindow(freeCamera);
+      }
       WorldOrigin::showImguiSettings();  // rtx.worldOrigin.enable
 
       {
@@ -2586,6 +2717,7 @@ namespace dxvk {
     }
 
     std::string makeTextureInfo(XXH64_hash_t texHash, bool isMaterialReplacement, bool includeLayerInfo = true) {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
       auto iter = g_imguiTextureMap.find(texHash);
       if (iter == g_imguiTextureMap.end()) {
         return {};
@@ -2808,6 +2940,7 @@ namespace dxvk {
         float texturePopupLabelColumnW = 0.0f;
         if (texHashForSizing != kEmptyHash) {
           uint32_t textureFeatureFlagsForSizing = 0;
+          const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
           const auto pairForSizing = g_imguiTextureMap.find(texHashForSizing);
           if (pairForSizing != g_imguiTextureMap.end()) {
             textureFeatureFlagsForSizing = pairForSizing->second.textureFeatureFlags;
@@ -2829,9 +2962,12 @@ namespace dxvk {
               ImGui::SetClipboardText(hashToString(texHash).c_str());
             }
             uint32_t textureFeatureFlags = 0;
-            const auto& pair = g_imguiTextureMap.find(texHash);
-            if (pair != g_imguiTextureMap.end()) {
-              textureFeatureFlags = pair->second.textureFeatureFlags;
+            {
+              const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+              const auto& pair = g_imguiTextureMap.find(texHash);
+              if (pair != g_imguiTextureMap.end()) {
+                textureFeatureFlags = pair->second.textureFeatureFlags;
+              }
             }
             RemixGui::PushLabelColumnFixedWidth(texturePopupLabelColumnW);
             for (auto& rtxOption : rtxTextureOptions) {
@@ -2955,6 +3091,7 @@ namespace dxvk {
     auto foundTextureHash = std::optional<XXH64_hash_t> {};
     auto highlightColor = HighlightColor::World;
 
+    const std::lock_guard<std::recursive_mutex> textureMapLock(g_imguiTextureMapMutex);
     for (auto& [texHash, texImgui] : g_imguiTextureMap) {
       bool textureHasSelection = false;
 
@@ -3301,6 +3438,7 @@ namespace dxvk {
 
       float height = -1;
       uint32_t textureCount = 0;
+      const std::lock_guard<std::recursive_mutex> textureMapLock(g_imguiTextureMapMutex);
       for (const auto& [texHash, texImgui] : g_imguiTextureMap) {
         if (selected) {
           if (!selected->containsHash(texHash)) {
@@ -3554,6 +3692,7 @@ namespace dxvk {
         ImGui::BeginDisabled(!RtxOptions::Eye::enable());
         RemixGui::Checkbox("Detect texture-generation draw call as Eye", &RtxOptions::Eye::assumeViewTexgenModeAsEyeObject());
         RemixGui::DragFloat("Eye Whites Albedo Scale", &RtxOptions::Eye::eyeWhitesAlbedoScaleObject(), 0.01F);
+        RemixGui::DragFloat("Base Reflectivity", &RtxOptions::Eye::baseReflectivityObject(), 0.001F, 0.F, 1.F);
         RemixGui::DragFloat("Normals: Eyeball Offset", &RtxOptions::Eye::eyeballSphereOffsetObject(), 0.001F);
         RemixGui::DragFloat("Normals: Cornea Offset", &RtxOptions::Eye::corneaSphereOffsetObject(), 0.001F);
         RemixGui::DragFloat("Iris Radius", &RtxOptions::Eye::irisRadiusObject(), 0.001F);
@@ -4438,24 +4577,36 @@ namespace dxvk {
     ImGui::Separator();
     ImGui::TextWrapped("SCCR: cone-stepped relief from the height maps. Shell tracing keeps deep relief on the mesh instead of sliding.");
 
-    // The quality levels write the march budgets under Advanced. Editing one there shows Custom.
-    static const char* const kSccrQualityNames[] = { "High", "Medium", "Low" };
+    // The quality levels write the march budgets under Advanced. Picked here, a level also writes the opt-in options of
+    // the sections below: Max turns them all on (and shell tracing with them), the other levels put their
+    // defaults back. Editing one shows Custom.
+    static const char* const kSccrQualityNames[] = { "High", "Medium", "Low", "Max" };
     const SccrShellManager::Quality currentQuality = SccrShellManager::qualityLevel();
     const int currentLevel = static_cast<int>(currentQuality);
     if (ImGui::BeginCombo("SCCR Quality", currentQuality == SccrShellManager::Quality::Custom ? "Custom" : kSccrQualityNames[currentLevel])) {
       for (int level = 0; level < int(std::size(kSccrQualityNames)); ++level) {
         if (ImGui::Selectable(kSccrQualityNames[level], level == currentLevel)) {
-          SccrShellManager::setQualityLevel(static_cast<SccrShellManager::Quality>(level));
+          // From the menu: also over values set in stronger layers (a host's API values), and with the opt-in options.
+          SccrShellManager::setQualityLevel(static_cast<SccrShellManager::Quality>(level), true);
         }
       }
       ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) {
       ImGui::SetTooltip("High is the default. Medium and Low take fewer march steps and hand off to plain SCCR sooner,\n"
-                        "for slower GPUs. The graphics presets set this too. Changing a march setting under Advanced shows Custom.");
+                        "for slower GPUs. These three leave the opt-in options at their defaults.\n"
+                        "Max: every opt-in SCCR option in one switch. Shell tracing on at 32 steps with Medium's\n"
+                        "march budgets, every opt-in shell and cone map option on, soft self-shadows, wall projection,\n"
+                        "soften steep edges, smooth wall faces and the stable frame on, world-unit depth off.\n"
+                        "Picking High, Medium or Low switches all of that off again, shell tracing included\n"
+                        "(tick SCCR Shell Tracing by hand for shell tracing without the Max options).\n"
+                        "The graphics presets set the budgets of High, Medium or Low, except while Max is\n"
+                        "active: it holds until another level is picked here.\n"
+                        "Changing a march setting or an opt-in option shows Custom.");
     }
-
-    RemixGui::Checkbox("SCCR Shell Tracing", &SccrShellManager::enableObject());
+    ImGui::TextWrapped("Max applies every opt-in SCCR option: shell tracing on, its step budgets, every option marked "
+                       "(opt-in) below, and the cone map edits and Relief Look additions. High, Medium and Low switch all "
+                       "of that off again, shell tracing included, which is SCCR as it was.");
 
     const PomConeMapManager::Progress coneProgress = common->metaPomConeMaps().progress();
     ImGui::Text("Cone maps ready: %u of %u", coneProgress.fullMaps, coneProgress.liveMaps);
@@ -4463,8 +4614,127 @@ namespace dxvk {
       const SccrShellManager::Stats shellStats = common->metaSccrShell().stats();
       ImGui::Text("Shell tracing on %u of %u displaced surfaces", shellStats.boundSurfaces, shellStats.eligibleSurfaces);
       if (RtxOptions::Displacement::referenceWorldUnitsPerUv() <= 0.0f) {
-        ImGui::TextWrapped("Shell tracing needs Reference World Units per UV above 0 (Advanced, Depth).");
+        ImGui::TextWrapped("Shell tracing needs Reference World Units per UV above 0 (SCCR Depth).");
       }
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Shell Tracing", collapsingHeaderFlags)) {
+      ImGui::Indent();
+      RemixGui::Checkbox("SCCR Shell Tracing", &SccrShellManager::enableObject());
+      ImGui::BeginDisabled(!sccrShellOn);
+      RemixGui::DragInt("Shell Max Steps", &SccrShellManager::maxStepsObject(), 1.f, 1, 1024, "%d", sliderFlags);
+      RemixGui::DragInt("Shell Grazing Steps (opt-in, 0 = off)", &SccrShellManager::grazingMaxStepsObject(), 1.f, 0, 1024, "%d", sliderFlags);
+      ImGui::BeginDisabled(SccrShellManager::grazingMaxSteps() <= SccrShellManager::maxSteps());
+      RemixGui::DragFloat("Shell Grazing Below (degrees)", &SccrShellManager::grazingAngleObject(), 0.5f, 0.0f, 89.0f, "%.1f", sliderFlags);
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Carve Outlines: Continue at Shell Exits (opt-in)", &SccrShellManager::continueAtExitsObject());
+      RemixGui::DragFloat("Shell Hand-off Below Depth (pixels, opt-in above 1)", &SccrShellManager::minDepthPixelsObject(), 0.1f, 0.0f, 64.0f, "%.1f", sliderFlags);
+      RemixGui::Checkbox("Shell Depth Follows World-Unit Depth (opt-in)", &SccrShellManager::followWorldUnitDepthObject());
+      ImGui::EndDisabled();
+      ImGui::Unindent();
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Shell Flat Skip and Distortion", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      ImGui::BeginDisabled(!sccrShellOn);
+      RemixGui::DragFloat("Flat Skip Max Error (pixels, opt-in, 0 = off)", &SccrShellManager::flatSkipMaxErrorPixelsObject(), 0.05f, 0.0f, 64.0f, "%.2f", sliderFlags);
+      ImGui::BeginDisabled(!(SccrShellManager::flatSkipMaxErrorPixels() > 0.0f));
+      RemixGui::Checkbox("Flat Skip Follows Shell Direction", &SccrShellManager::flatSkipShellFrameObject());
+      RemixGui::Checkbox("Flat Skip Keeps Shell Self-Shadows", &SccrShellManager::flatSkipShadowsObject());
+      ImGui::EndDisabled();
+      RemixGui::DragFloat("Distortion Limit (opt-in, 0 = off)", &SccrShellManager::distortionLimitObject(), 0.05f, 0.0f, 100.0f, "%.2f", sliderFlags);
+      ImGui::BeginDisabled(!(SccrShellManager::distortionLimit() > 1.0f));
+      RemixGui::DragFloat("Distortion Limit Off Below (degrees)", &SccrShellManager::distortionKeepAngleObject(), 0.5f, 0.0f, 89.0f, "%.1f", sliderFlags);
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+      ImGui::Unindent();
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Cone Maps", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      ImGui::TextWrapped("Until a map's cones are ready, SCCR marches in linear steps of 1/N like Raymarched POM (N set by Max Iterations).");
+      RemixGui::Combo("Cone Quality", &PomConeMapManager::qualityObject(), "Full (generated cones)\0Coarse only (comparison)\0");
+      const bool coarseOnlyCones = PomConeMapManager::quality() == PomConeMapManager::ConeQuality::CoarseOnly;
+      ImGui::Text("Cone maps: %u full, %u coarse, %u linear (of %u)", coneProgress.fullMaps, coneProgress.coarseMaps,
+                  coneProgress.liveMaps - coneProgress.fullMaps - coneProgress.coarseMaps, coneProgress.liveMaps);
+      ImGui::Text("Queue: %u maps, %llu tiles to generate, %zu MB", coneProgress.pendingMaps,
+                  static_cast<unsigned long long>(coneProgress.tilesRemaining),
+                  (coneProgress.derivedBytes + (size_t(1) << 19)) >> 20);
+      // Cone maps for replacement (streamed) height textures; the two edits below reach those only with it.
+      RemixGui::Checkbox("Cone Maps for Replacement Textures (opt-in)", &PomConeMapManager::replacementTexturesObject());
+      // Soften the big steep edges of the height maps once, when their cone maps are made.
+      RemixGui::Checkbox("Soften Steep Edges (remakes cone maps)", &PomConeMapManager::softenSteepEdgesObject());
+      ImGui::BeginDisabled(!PomConeMapManager::softenSteepEdges());
+      RemixGui::DragFloat("Soften Max Edge Angle (degrees)", &PomConeMapManager::softenMaxAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
+      RemixGui::DragFloat("Soften Keep Detail Below (share of depth)", &PomConeMapManager::softenMinHeightObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
+      RemixGui::DragFloat("Soften Ramp Curve (1 = straight)", &PomConeMapManager::softenCurveObject(), 0.01f, 0.25f, 4.0f, "%.2f", sliderFlags);
+      RemixGui::DragFloat("Soften Cut Into Top (0 = fill foot, 1 = inward)", &PomConeMapManager::softenCutObject(), 0.01f, 0.0f, 1.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Smooth Wall Faces (remakes cone maps)", &PomConeMapManager::smoothWallFacesObject());
+      ImGui::BeginDisabled(!PomConeMapManager::smoothWallFaces());
+      RemixGui::DragFloat("Smooth Wall From (degrees)", &PomConeMapManager::smoothWallAngleObject(), 0.5f, 1.0f, 89.0f, "%.1f", sliderFlags);
+      RemixGui::DragInt("Smooth Wall Reach (texels)", &PomConeMapManager::smoothWallRadiusObject(), 0.1f, 1, 32, "%d", sliderFlags);
+      ImGui::EndDisabled();
+      // A request to the manager, not an option write (see PomConeMapManager::bakeNow). Nothing generates in coarse-only
+      // quality.
+      ImGui::BeginDisabled(coarseOnlyCones);
+      if (ImGui::Button("Bake now")) {
+        common->metaPomConeMaps().requestBake();
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::TextUnformatted(coarseOnlyCones ? "Generation paused: coarse-only cone quality." :
+                             common->metaPomConeMaps().baking() ? "Baking: generation budget lifted until the queue is empty." :
+                             "Generates every queued cone map at a higher budget.");
+      ImGui::Unindent();
+    }
+
+    // Additions to the look, each off by default.
+    if (RemixGui::CollapsingHeader("SCCR Relief Look", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      RemixGui::DragFloat("Soft Self-Shadows (extra degrees, 0 = hard)", &RtxOptions::Displacement::shadowSoftnessObject(), 0.05f, 0.0f, 45.0f, "%.2f", sliderFlags);
+      {
+        // The normal map on steep relief walls (triplanar side projections).
+        bool wallProjection = RtxOptions::Displacement::wallProjection() > 0;
+        if (ImGui::Checkbox("Wall Projection, triplanar normal map (steep relief walls)", &wallProjection)) {
+          RtxOptions::Displacement::wallProjectionObject().setDeferred(wallProjection ? 3 : 0);
+        }
+        if (ImGui::IsItemHovered()) {
+          ImGui::SetTooltip("Steep walls in the relief stretch the top-down normal map, so they are lit like flat ground.\n"
+                            "Triplanar blends in the normal map's two side views there (two extra reads). Camera hits only.\n"
+                            "Off by default.\n\nrtx.displacement.wallProjection (0 = off, 3 = on)");
+        }
+      }
+      RemixGui::DragFloat("Distance Fade Start (relief pixels, 0 = off)", &RtxOptions::Displacement::distanceFadeStartPixelsObject(), 0.01f, 0.0f, 16.0f, "%.2f", sliderFlags);
+      ImGui::BeginDisabled(!(RtxOptions::Displacement::distanceFadeStartPixels() > 0.0f));
+      RemixGui::DragFloat("Distance Fade End (relief pixels)", &RtxOptions::Displacement::distanceFadeEndPixelsObject(), 0.01f, 0.0f, 16.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Stable Triangle Frame", &RtxOptions::Displacement::enableStableFrameObject());
+      ImGui::Unindent();
+    }
+
+    if (RemixGui::CollapsingHeader("SCCR Depth", collapsingHeaderClosedFlags)) {
+      ImGui::Indent();
+      // Shell tracing forces world-unit depth on, unless its depth follows the option (rtx_context.cpp).
+      const bool shellForcesWorldUnitDepth = sccrShellOn && !SccrShellManager::followWorldUnitDepth();
+      ImGui::BeginDisabled(shellForcesWorldUnitDepth);
+      RemixGui::Checkbox("World-Unit Depth", &RtxOptions::Displacement::enableWorldUnitDepthObject());
+      ImGui::EndDisabled();
+      // Only world-unit depth and shell tracing read these two.
+      ImGui::BeginDisabled(!RtxOptions::Displacement::enableWorldUnitDepth() && !sccrShellOn);
+      RemixGui::DragFloat("Reference World Units per UV", &RtxOptions::Displacement::referenceWorldUnitsPerUvObject(), 1.0f, 1.0f, 100000.0f, "%.1f", sliderFlags);
+      RemixGui::DragFloat("Max World Depth Scale", &RtxOptions::Displacement::maxWorldUnitDepthScaleObject(), 0.05f, 1.0f, 16.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      // Shell tracing turns the zero plane off (rtx_context.cpp).
+      ImGui::BeginDisabled(sccrShellOn);
+      RemixGui::DragFloat("Zero Plane (-1 = as authored)", &RtxOptions::Displacement::zeroPlaneObject(), 0.01f, -1.0f, 1.0f, "%.2f", sliderFlags);
+      ImGui::EndDisabled();
+      if (shellForcesWorldUnitDepth) {
+        ImGui::TextWrapped("Shell tracing is on: world-unit depth is always on and the zero plane is ignored (the mesh is the top of the relief, which only goes inwards).");
+      } else if (sccrShellOn) {
+        ImGui::TextWrapped("Shell tracing is on: the zero plane is ignored (the mesh is the top of the relief, which only goes inwards).");
+      }
+      ImGui::Unindent();
     }
 
     if (!RemixGui::CollapsingHeader("SCCR Advanced", collapsingHeaderClosedFlags)) {
@@ -4483,55 +4753,13 @@ namespace dxvk {
     RemixGui::DragFloat("Step LOD Scale", &RtxOptions::Displacement::stepLodScaleObject(), 0.05f, 0.25f, 8.0f, "%.2f", sliderFlags);
     RemixGui::Checkbox("Curvature Correction", &RtxOptions::Displacement::enableCurvatureCorrectionObject());
     RemixGui::DragFloat("Curvature Scale", &RtxOptions::Displacement::curvatureScaleObject(), 0.01f, 0.0f, 2.0f, "%.2f", sliderFlags);
-    RemixGui::Checkbox("Stable Triangle Frame", &RtxOptions::Displacement::enableStableFrameObject());
     RemixGui::Checkbox("Depth Offset (depth and motion at the relief)", &RtxOptions::Displacement::enableDepthOffsetObject());
-
-    ImGui::Separator();
-    ImGui::TextUnformatted("Depth");
-    // Shell tracing forces world-unit depth on and the zero plane off (rtx_context.cpp).
-    ImGui::BeginDisabled(sccrShellOn);
-    RemixGui::Checkbox("World-Unit Depth", &RtxOptions::Displacement::enableWorldUnitDepthObject());
-    ImGui::EndDisabled();
-    // Only world-unit depth and shell tracing read these two.
-    ImGui::BeginDisabled(!RtxOptions::Displacement::enableWorldUnitDepth() && !sccrShellOn);
-    RemixGui::DragFloat("Reference World Units per UV", &RtxOptions::Displacement::referenceWorldUnitsPerUvObject(), 1.0f, 1.0f, 100000.0f, "%.1f", sliderFlags);
-    RemixGui::DragFloat("Max World Depth Scale", &RtxOptions::Displacement::maxWorldUnitDepthScaleObject(), 0.05f, 1.0f, 16.0f, "%.2f", sliderFlags);
-    ImGui::EndDisabled();
-    ImGui::BeginDisabled(sccrShellOn);
-    RemixGui::DragFloat("Zero Plane (-1 = as authored)", &RtxOptions::Displacement::zeroPlaneObject(), 0.01f, -1.0f, 1.0f, "%.2f", sliderFlags);
-    ImGui::EndDisabled();
-    if (sccrShellOn) {
-      ImGui::TextWrapped("Shell tracing is on: world-unit depth is always on and the zero plane is ignored (the mesh is the top of the relief, which only goes inwards).");
-    }
-
-    ImGui::Separator();
-    ImGui::TextUnformatted("Cone maps");
-    ImGui::TextWrapped("Until a map's cones are ready, SCCR marches in linear steps of 1/N like Raymarched POM (N set by Max Iterations).");
-    RemixGui::Combo("Cone Quality", &PomConeMapManager::qualityObject(), "Full (generated cones)\0Coarse only (comparison)\0");
-    const bool coarseOnlyCones = PomConeMapManager::quality() == PomConeMapManager::ConeQuality::CoarseOnly;
-    ImGui::Text("Cone maps: %u full, %u coarse, %u linear (of %u)", coneProgress.fullMaps, coneProgress.coarseMaps,
-                coneProgress.liveMaps - coneProgress.fullMaps - coneProgress.coarseMaps, coneProgress.liveMaps);
-    ImGui::Text("Queue: %u maps, %llu tiles to generate, %zu MB", coneProgress.pendingMaps,
-                static_cast<unsigned long long>(coneProgress.tilesRemaining),
-                (coneProgress.derivedBytes + (size_t(1) << 19)) >> 20);
-    // A request to the manager, not an option write (see PomConeMapManager::bakeNow). Nothing generates in coarse-only
-    // quality.
-    ImGui::BeginDisabled(coarseOnlyCones);
-    if (ImGui::Button("Bake now")) {
-      common->metaPomConeMaps().requestBake();
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextUnformatted(coarseOnlyCones ? "Generation paused: coarse-only cone quality." :
-                           common->metaPomConeMaps().baking() ? "Baking: generation budget lifted until the queue is empty." :
-                           "Generates every queued cone map at a higher budget.");
 
     ImGui::Separator();
     ImGui::TextUnformatted("Shell tracing");
     ImGui::BeginDisabled(!sccrShellOn);
     RemixGui::DragFloat("Shell Hand-off Distance", &SccrShellManager::maxDistanceObject(), 10.0f, 0.0f, 100000.0f, "%.0f", sliderFlags);
     RemixGui::DragInt("Shell Max Prisms Crossed", &SccrShellManager::maxPrismsObject(), 1.f, 0, 64, "%d", sliderFlags);
-    RemixGui::DragInt("Shell Max Steps", &SccrShellManager::maxStepsObject(), 1.f, 1, 1024, "%d", sliderFlags);
     RemixGui::Checkbox("Shell Fold Guard", &SccrShellManager::foldGuardObject());
     RemixGui::Checkbox("Shell Self-Shadows (march through the prisms)", &SccrShellManager::shadowsObject());
     ImGui::BeginDisabled(!SccrShellManager::shadows());
@@ -5211,6 +5439,7 @@ namespace dxvk {
         RemixGui::DragInt("Own BLAS for Hidden/Shown Geometry, Frames (0 = off)", &RtxOptions::ownBlasForToggledInstancesFramesObject(), 1.f, 0, 100000);
         RemixGui::DragInt("Own BLAS for Chronically Dirty Geometry After N Frames (0 = off)", &RtxOptions::ownBlasForChronicallyDirtyFramesObject(), 1.f, 0, 1000);
         RemixGui::DragInt("Chronically Dirty Geometry: Keep Own BLAS for N Frames", &RtxOptions::ownBlasChronicallyDirtyHoldFramesObject(), 1.f, 1, 100000);
+        RemixGui::DragInt("Keep Recently Changed Geometry Apart for N Frames (0 = off)", &AccelManager::volatileGeometryFramesObject(), 1.f, 0, 100000);
         RemixGui::DragInt("Max Prims per Merged BLAS Bucket (0 = unlimited)", &RtxOptions::maxPrimsPerMergedBucketObject(), 1024.f, 0, 16777216);
         RemixGui::DragFloat("Merged BLAS World Cell Size (0 = auto)", &RtxOptions::mergedBucketCellSizeObject(), 64.f, 0.f, 1000000.f, "%.0f");
         RemixGui::Checkbox("Auto Cell Size from Scene Scale (when size is 0)", &RtxOptions::autoCellSizeObject());
@@ -5344,6 +5573,11 @@ namespace dxvk {
         RemixGui::DragInt("Host Release From Level", &VramBudget::hostSignalLevelObject(), 0.05f, 1, 3);
         ImGui::EndDisabled();
         RemixGui::Checkbox("Release Empty Chunks Even Without Pressure (measure slack)", &VramBudget::releaseEmptyChunksAlwaysObject());
+        ImGui::TreePop();
+      }
+      if (ImGui::TreeNode("Allocation Trace##vrambudget")) {
+        RemixGui::Checkbox("Log Application Texture Allocations", &AllocationTrace::allocationTraceObject());
+        RemixGui::DragInt("Summary Interval (s, 0 = only when turned off)", &AllocationTrace::allocationTraceSummarySecondsObject(), 1.f, 0, 3600);
         ImGui::TreePop();
       }
       ImGui::Unindent();
@@ -5579,7 +5813,7 @@ namespace dxvk {
       ImGui::Indent();
 
       RemixGui::Checkbox("Keep Anti-Culling With Free Camera", &RtxOptions::AntiCulling::enableWithFreeCameraObject());
-      if (RtCamera::enableFreeCamera() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
+      if (RtCamera::isFreeCameraEnabled() && !RtxOptions::AntiCulling::enableWithFreeCamera()) {
         ImGui::TextUnformatted("Off while the free camera is on.");
       } else if (ctx->getCommonObjects()->getSceneManager().isAntiCullingSupported()) {
         RemixGui::Checkbox("Anti-Culling Objects", &RtxOptions::AntiCulling::Object::enableObject());
@@ -5786,6 +6020,20 @@ namespace dxvk {
     io.Fonts->SetTexID(ImGui_ImplDxvk::AddTexture(sampler, m_fontTextureView));
   }
 
+  namespace {
+    // Returns ImGuiMouseButton_COUNT for a key of the keyboard.
+    ImGuiMouseButton toImGuiMouseButton(int virtualKey) {
+      switch (virtualKey) {
+      case VK_LBUTTON: return ImGuiMouseButton_Left;
+      case VK_RBUTTON: return ImGuiMouseButton_Right;
+      case VK_MBUTTON: return ImGuiMouseButton_Middle;
+      case VK_XBUTTON1: return 3;
+      case VK_XBUTTON2: return 4;
+      default: return ImGuiMouseButton_COUNT;
+      }
+    }
+  }
+
   bool ImGUI::checkHotkeyState(const VirtualKeys& virtKeys, const bool allowContinuousPress) {
     bool result = false;
     if(virtKeys.size() > 0) {
@@ -5798,6 +6046,8 @@ namespace dxvk {
           result = result && io.KeyCtrl;
         } else if(vk.val == VK_MENU) {
           result = result && io.KeyAlt;
+        } else if (const ImGuiMouseButton button = toImGuiMouseButton(vk.val); button != ImGuiMouseButton_COUNT) {
+          result = result && (allowContinuousPress ? ImGui::IsMouseDown(button) : ImGui::IsMouseClicked(button));
         } else {
           ImGuiKey key = ImGui::GetKeyIndex(ImGui_ImplWin32_VirtualKeyToImGuiKey(vk.val));
           if (allowContinuousPress) {

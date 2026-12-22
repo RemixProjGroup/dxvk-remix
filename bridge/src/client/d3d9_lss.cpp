@@ -29,6 +29,7 @@
 #include "d3d9_cubetexture.h"
 #include "d3d9_swapchain.h"
 #include "swapchain_map.h"
+#include "client_memory_stats.h"
 #include "client_options.h"
 #include "config/config.h"
 #include "config/global_options.h"
@@ -468,6 +469,29 @@ extern "C" {
   DLLEXPORT HRESULT __stdcall BridgeClient_SetOuterDevice(IDirect3DDevice9* pInner, IDirect3DDevice9* pOuterDevice,
                                                           IDirect3D9* pOuterDirect3D) {
     return BaseDirect3DDevice9Ex_LSS::setOuterObjects(pInner, pOuterDevice, pOuterDirect3D) ? S_OK : E_INVALIDARG;
+  }
+
+  // What BridgeClient_GetMemoryStats fills. The caller sets size to the size of the struct it knows.
+  struct BridgeClientMemoryStats {
+    uint32_t size;
+    uint32_t reserved;
+    uint64_t surfaceShadowBytes;
+    uint64_t surfaceShadows;
+    uint64_t bufferShadowBytes;
+    uint64_t bufferShadows;
+  };
+
+  // Reports the client's CPU copies of surface and buffer contents, for a host that watches the game's address space.
+  // Allocates nothing, so a crash handler may call it.
+  DLLEXPORT BOOL __stdcall BridgeClient_GetMemoryStats(BridgeClientMemoryStats* pStats) {
+    if (pStats == nullptr || pStats->size < sizeof(BridgeClientMemoryStats)) {
+      return FALSE;
+    }
+    pStats->surfaceShadowBytes = ClientMemoryStats::surfaceShadowBytes.load(std::memory_order_relaxed);
+    pStats->surfaceShadows = ClientMemoryStats::surfaceShadows.load(std::memory_order_relaxed);
+    pStats->bufferShadowBytes = ClientMemoryStats::bufferShadowBytes.load(std::memory_order_relaxed);
+    pStats->bufferShadows = ClientMemoryStats::bufferShadows.load(std::memory_order_relaxed);
+    return TRUE;
   }
 }
 

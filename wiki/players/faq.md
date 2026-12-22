@@ -6,7 +6,7 @@ Short answers to the questions players ask most.
 
 No. Remix Plus is a community fork of NVIDIA RTX Remix (`dxvk-remix`), created and led by Kim2091. It is not
 affiliated with, endorsed by or supported by NVIDIA. Report its bugs in the
-[Remix Plus issue tracker](https://github.com/RemixProjGroup/dxvk-remix/issues), not to NVIDIA or DXVK.
+[Remix Plus issue tracker](https://github.com/RemixPlus/remix-plus/issues), not to NVIDIA or DXVK.
 
 ## What does it add over RTX Remix?
 

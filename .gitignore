@@ -69,12 +69,13 @@ tests/rtx/unit/*
 !tests/rtx/unit/test_shader_modulation.cpp
 !tests/rtx/unit/test_shader_material.cpp
 !tests/rtx/unit/test_auto_camera.cpp
+!tests/rtx/unit/test_output_constants.cpp
 
 # Per-contributor auto-deploy targets, dot-sourced by scripts/build.ps1
 /scripts/auto-deploy.local.ps1
 
 # Pinned DLSS / NGX DLL override, populated by scripts/update-dlss-dlls.ps1.
-# Pulled from RemixProjGroup/dxvk-remix-dlss-bundle releases per scripts/dlss-pins.json.
+# Pulled from RemixPlus/dxvk-remix-dlss-bundle releases per scripts/dlss-pins.json.
 /dlss_override/
 
 # MkDocs site output (mkdocs build)
