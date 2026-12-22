@@ -85,7 +85,9 @@ A key written `v3.rtx.atmosphere.<name> = <value>` applies over the preset's own
 off and rolling fog on) and keep its legacy look. These take absolute values only. Under v3 a `key=base` entry
 from `__sky.settings` leaves such a key alone, and tuning under v3 stores such a key back into the v3 lines. The
 editor lists them under Haze v3 overrides.
-`weather.enabled = false` keeps the preset from answering to its bindings. NUMOS's own presets (Clear, Fair,
+`weather.enabled = false` keeps the preset from answering to its bindings. `weather.rain = 0..1` and
+`weather.snow = 0..1` set how much rain and snow the raster particles show while the preset shows (default 0,
+blended like the sky; [`RemixPrecipAPI.md`](../documentation/RemixPrecipAPI.md)). NUMOS's own presets (Clear, Fair,
 PartlyCloudy, Cloudy, Overcast, Haze, Fog, Storm, Drizzle, Altostratus, Cirrus) are written to the folder once (a
 deleted one stays deleted), and are then ordinary files.
 
