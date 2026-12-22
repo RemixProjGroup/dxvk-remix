@@ -209,6 +209,31 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
 
+### World-space capture of geometry placed relative to the camera
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
+
+### World-space capture: alpha tests follow the pixel shader
+D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+
+### World-space capture: leaves no longer stretch
+The capture takes texture coordinates from the vertex shader when the mesh's own have a format ray tracing cannot read, as packed foliage has. It then used TEXCOORD0 unless the color was a plain product of one texture, so trees whose shader keeps a light direction there showed stretched leaves. It now uses the coordinate the pixel shader reads the color texture with, also in shader model 2.
+- Behavior change: needs `rtx.worldSpaceCapture.autoDetect`. The affected draws get new geometry hashes, also those with `rtx.useVertexCapturedTexcoords` on whose coordinate was not recognized before, so replacement assets keyed on them need new hashes. Meshes with readable texture coordinates keep them while that option is off.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#unlit-material-products-and-linked-texture-coordinates)
+
+### World-space capture: objects no longer get another object's motion
+Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading

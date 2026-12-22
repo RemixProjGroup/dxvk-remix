@@ -15,6 +15,7 @@ frontend_translator_src = files([
   'translator/frame_batch.h',
   'translator/instance_matcher.cpp',
   'translator/instance_matcher.h',
+  'translator/place_history.h',
   'translator/lifetime.h',
   'translator/material_translator.cpp',
   'translator/material_translator.h',

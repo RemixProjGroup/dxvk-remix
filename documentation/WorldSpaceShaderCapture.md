@@ -72,6 +72,44 @@ When a draw uses the exact selected raw camera matrix, its replay receives exact
 
 Diagnostics count current versus previous committed references and report pending-camera draws prepared and submitted. These checks establish which path ran; in-game movement remains necessary to verify stability.
 
+### Camera-relative clip matrices
+
+Some engines place trees, bushes and fences relative to the camera. The engine or its vertex shader subtracts the camera position, and the clip matrix projects what is left. No constant of such a draw is the scene's camera, so the draw stays raster. With `rtx.worldSpaceCapture.relativeClipMatrices`, a draw that no other rule placed is tested by value (`resolveRelativeClip` in `d3d9_rtx.cpp`, with the maths in `d3d9_shader_matrix.cpp`). Every four-register float matrix that reaches the position output and has perspective goes through these tests, strictest first:
+
+1. **The draw's own camera.** The matrix gives the view direction and the projection, and a register that reaches the position holds the camera position. Any other register would also give a camera, only in the wrong place. So the position needs a second source: a draw with another vertex shader must have given the same camera in the same frame, up to float rounding (`ShaderFrameCameras`). How far the camera moved since the last frame plays no part. Such a draw does not wait for the frame's camera. It provides that camera when no earlier draw did.
+2. **The frame's camera times a translation.** The first three columns are the camera's, so the translation is the camera position. The register that holds this position is used when there is one, because the position read back from the matrix is rounded. When the shader had such a register before but no register fits now, the camera has moved since, and the draw waits for this frame's camera.
+3. **The frame's camera times an object transform.** The camera is divided out in double precision. What is left must be a rotation, a translation and one uniform scale. The camera times this transform must give the matrix back within 0.1 % of each row's largest entry, plus the rounding of a matrix built in single precision, which grows with the distance from the origin. A sky or a view model with its own depth range fails here. A matrix with another field of view fails too, since it would stretch the mesh toward the camera.
+
+The replay uses the transform in place of the matrix, so it writes world positions. The strictest test that passes wins, because a relative read `c[a0 + n]` makes every matrix above n look as if it reached the position. The draw stays raster when several matrices pass the same test, and when its viewport covers less than three quarters of the render target's width or height.
+
+While the camera moves, draws placed by the frame's camera wait until it is known, as under "Combined-register frame consistency". So that it is known early in a fast move, a combined matrix from a new source counts as this frame's camera when it lies within a centimetre or twice the camera's last step, whichever is more, and within 8 degrees or twice its last turn. Without the option the limits are one world unit and 8 degrees.
+
+A blend that multiplies the picture and writes no depth, such as a drop shadow, is left out when it is placed this way, because the path tracer casts its own shadows.
+
+The `[WorldSpaceCapture] vertex shader` log line names the matrix, the test it passed and the register with the camera position, or the reason why the draw stays raster. With `logChangingConstants`, a line every 300 frames counts the draws per outcome.
+
+### Main camera of scenes with camera-relative draws
+
+The main camera of a frame is chosen from the draws that hold the whole camera in one constant. Camera-relative draws stand at their right place in the world but are seen through this camera, so they show every error in the choice. With `rtx.worldSpaceCapture.relativeClipMatrices` and `rtx.worldSpaceCapture.autoDetect` on, `ShaderCameraHandover` (`d3d9_shader_matrix.h`) therefore also uses the opaque draws that write depth and whose own constants give a camera exactly, such as a combined matrix beside its object transform:
+
+- **No draw holds the whole camera.** This happens when only ground, objects and trees are in view. The main camera would stand still while the game's camera moves on, and the trees would stick to the screen. The frame's votes are then the cameras that two or more vertex shaders agree on and that have the main camera's projection.
+- **A fast first step.** The camera of a draw normally counts only when the main camera can have moved there since the last frame, so that a second view is not taken for it. When the last frame had only one view and this frame has shown only one so far, the camera counts however far it moved.
+- **A moved near plane.** A game can move the near plane of the whole scene, for example when the view zooms out, so that no draw has the main camera's projection any more. When the first four draws of a frame, from two or more vertex shaders, agree on the main camera's lens with other planes, the main camera takes these planes at once. A projection that the last frame drew beside the main camera's, as a weapon's is, does not count.
+- **Another projection for the whole scene.** Any other camera takes over at the end of a frame when two or more vertex shaders and more than half of the draws agree on it. This happens at once when no draw has the main camera's projection, and after 3 frames when some still have it. A camera with less than a quarter of the main camera's draws needs 30 frames, so a small preview shown for a moment does not replace the scene.
+
+The first 20 cameras that take over this way are logged as `the main camera follows another projection`. With `logChangingConstants`, the line that counts the camera-relative draws also counts the frames whose main camera came from the objects and those in which nothing gave one.
+
+### Identity of camera-relative draws
+
+The constants of a camera-relative draw change whenever the camera moves. They hold the place of a tree minus the camera position, or the camera position itself. Hashed as they are, they would give the draw a new identity in every frame, and its geometry would be captured and rebuilt each time. `ShaderEyeRegisters` (`d3d9_shader_matrix.h`) finds these registers and gives the world value each stands for. The capture change test, the geometry hash and the frontend's draw identity take these values instead (`stableRegisters` in `d3d9_rtx.h`):
+
+- A register follows the camera when it changes by the camera's move, or by the opposite of it, from one frame to the next. This is learned per vertex shader, so a draw changes its identity once, when the camera first moves.
+- Only registers that count in the hashes are followed. Others can hold values that another draw left there.
+- `(place - camera) + camera` differs in its last bits from frame to frame, so a world value is kept as long as new ones differ from it only by rounding.
+- Copies of a mesh are told apart by their world values and not by their draw order, because many games sort their draws by distance.
+
+The hashes leave out the camera position only when one of these registers reaches the position output, as the shader analysis below finds it. An object without such a register moves with the camera, as a held weapon does, and is captured again. The same goes for a shader the analysis cannot read. Constants that change by themselves, such as wind, still change the identity.
+
 ### Constants that reach the captured outputs
 
 A world-space capture whose inputs equal the previous frame's is skipped, and the scene keeps its geometry. The inputs are the vertex and index buffers, the draw range, the shader, its integer and bool constants, its float constants as the replay sees them (placement instead of patched registers, `ignoredConstants` left out) and the material. Many shaders also read float constants that feed only outputs the capture never keeps, such as fog, a shadow-map coordinate, view-dependent lighting or a time value for a pixel effect. Each change of such a constant re-captures geometry that did not change.
@@ -104,11 +142,25 @@ Shader-model 2/3 material analysis recognizes RGB products of one texture, one c
 
 With auto-detection enabled, a proven untextured base survives `skipAlbedoLessDraws` and suppresses fallback texture selection. The current draw supplies its constant tint; a manual `materialColorConstants` binding retains priority. `captureVertexColor` preserves the linked COLOR0 term, and the legacy material operation supplies the recognized RGB gain. Thus a normal map or environment texture cannot replace an explicitly untextured material.
 
-For a recognized textured product, the pixel shader's sampler coordinates identify a TEXCOORD semantic and channel pair. With `rtx.useVertexCapturedTexcoords` enabled, a per-draw selector captures that matching vertex-shader output, including transformed atlas coordinates and ZW swizzles. It does not assume TEXCOORD0 is UV data. Captured geometry hashes include the selector so two pixel shaders using different outputs cannot share stale UV buffers. Unrecognized coordinate calculations keep the vertex shader's TEXCOORD0 capture. Camera removal and world-position replay are unchanged.
+The pixel shader's own reads of the color texture identify a TEXCOORD semantic and channel pair, in shader model 2 (`tN` registers) and 3, also when the shader is not a recognized product. When the capture takes its texture coordinates from the vertex shader, a per-draw selector (`D3D9Rtx::findTexcoordSelector`) captures that matching output, including transformed atlas coordinates and ZW swizzles. It does so with `rtx.useVertexCapturedTexcoords` enabled, and with the option off for meshes whose own TEXCOORD0 is missing or has a format ray tracing cannot read, such as the 16-bit integers of packed foliage. It does not assume TEXCOORD0 is UV data: a leaf shader can keep a light direction there and read its leaves with TEXCOORD1. Captured geometry hashes include the selector so two pixel shaders using different outputs cannot share stale UV buffers. Unrecognized coordinate calculations, and a texture read with two different coordinates, keep the vertex shader's TEXCOORD0 capture. Camera removal and world-position replay are unchanged.
 
 ### Lit material recovery
 
 `rtx.worldSpaceCapture.recoverLitMaterials` defaults to false. It extends the strict product analysis to separate texture × constant tint × COLOR0 from recognized normal/dot/normalization lighting, uniform lighting interpolation, and additive pure lighting terms. Proven normal inputs do not become albedo. Known vertex material colors are captured automatically for recovered products. If the linked vertex shader also contains supported point lights, its input material RGB replaces lit RGB only after that draw's light-coordinate validation succeeds. Unsupported expressions retain the existing material heuristic. This is bounded material separation, not arbitrary pixel-shader execution. With the option off, only the strict product analysis above runs.
+
+### Alpha tests
+
+D3D9's alpha test compares the alpha the pixel shader writes, `oC0.a`. Ray tracing tests the color texture's own alpha, which is the same value only in some shaders. A tree card can write `1 - 2 * alpha` and keep the pixels below 1/255. Tested on the texture's alpha, that keeps the transparent texels and drops the leaves.
+
+With `rtx.worldSpaceCapture.alphaTestFromShader`, the shader's instructions are read once (`analyzeAlphaOutput` in `src/dxso/dxso_alpha_output.cpp`) and the draw's test is changed to match (`translateAlphaTest`):
+
+- **One texture channel, scaled and offset.** The test becomes the one on the texture that keeps the same 8-bit values, when the channel is the alpha of the draw's color texture.
+- **The same plus a vertex shader output**, such as a limit per tree or a fade. The output's value is not known here, so the test keeps the side the game keeps and cuts at half.
+- **A constant.** The test passes for the whole draw or for none of it. In the second case the game draws nothing, and the draw is left out.
+- **Vertex shader outputs and constants alone.** No texel is cut, so the test is turned off.
+- **Anything else**, such as a texture times a vertex color, a shader with flow control or a test on another texture, keeps the test on the color texture's alpha.
+
+A `lrp` or `cmp` counts when its weight or condition is constant, or when both operands are the same texture channel, as on a card that fades between two views in one texture. Constants the shader does not define come from the draw. With `logChangingConstants`, the first draw of each pixel shader whose test was read logs the test before and after.
 
 ### Normal samplers and repeated lighting passes
 
@@ -118,13 +170,25 @@ Detected normal inputs are excluded from automatic albedo selection and the firs
 
 With `skipRepeatPasses` enabled, a normal-only opaque depth pass establishes lighting data for that frame’s index range and placement. It supplies its normal texture without becoming an untextured ray-traced surface. A later diffuse multiply pass on that surface supplies the opaque ray-traced material, inherits the normal texture, and loses automatically assigned particle/decal flags. Additive normal-lighting duplicates are suppressed. Original depth-writing lighting passes remain available to the game’s raster depth path. The shader-light log reports both suppressed lighting passes and recovered diffuse materials. This does not import lights or execute arbitrary pixel programs; explicit sampler bindings retain priority.
 
+### Motion of captured objects
+
+The captured vertices are in world space, so a captured object's world matrix is always the identity. Its motion comes from the vertices of its last draw, and its identity from where the shader places it:
+
+- **One object.** The placement is the matrix the replay writes. Copies of one mesh are told apart by it, also when one of them leaves the view or comes into it. An object that stood still is not matched to a draw farther away than 2 % of its distance from the camera. An object that was already moving is matched to the nearest place.
+- **A batch.** Some shaders draw several objects at once and read their places from an array of constants, such as the trees of a plot. When one tree leaves the array, the ones after it move up, and the vertices at one index belong to another tree. The last places are compared with the new ones, register by register. When one of them went farther than its object can have moved, the draw's last vertices give no motion: the previous positions are the new ones, so only the camera moves the picture, and the object keeps its identity and its denoised history. A batch whose places are unchanged keeps the motion its shader gives it, such as wind. The places are known for draws that `rtx.worldSpaceCapture.relativeClipMatrices` places (see "Identity of camera-relative draws").
+- **Another shader or texture.** An object drawn by the same mesh range at the same place is the same object, so it keeps its history when the game changes its vertex shader or its texture. A batch has to hold the same places.
+
+`rtx.d3d9v2.log` counts the changed batches: `otherPlaces` on the side of the draws, `otherVertices` on the side of the scene. Draws that are not captured in world space are matched by their world matrix as before.
+
 ## Known limits
 
-- **Alpha cards.** Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster.
-- **Camera-relative engines.** When the engine subtracts the camera position before the vertex shader, the replay yields camera-relative positions. Orientation and placement work, but the absolute position, and with it stable world lighting while the camera moves, is not recovered.
+- **Alpha cards.** Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster. A cut by a second texture, a `texkill` and a limit that differs per vertex are not followed (see "Alpha tests").
+- **Camera-relative engines.** When the engine subtracts the camera position from everything it draws, no constant holds the camera's place in the world and the replay yields camera-relative positions. Orientation and placement work, but the absolute position, and with it stable world lighting while the camera moves, is not recovered. When only some draws are relative to the camera, `rtx.worldSpaceCapture.relativeClipMatrices` places them.
+- **Camera-relative skies.** With `rtx.worldSpaceCapture.relativeClipMatrices`, a sky that is drawn relative to the camera with the scene's own projection is captured as a shell around the camera unless its texture is in `rtx.skyBoxTextures`.
 - **Pixel shaders.** Translation is limited to the recognized products and sampler roles above. Arbitrary shading is not executed.
 - **Instanced draws** stay raster.
-- **Geometry reuse in motion.** A draw that waits for the frame camera gets a new geometry identity in each frame it waits, so it is rebuilt rather than reused. Draws placed through the frame camera hash their rounded placement instead of their replaced registers and keep their identity while the camera moves, but a shader whose other constants follow the camera, such as bones already moved into view space, changes identity every frame the camera moves.
+- **Geometry reuse in motion.** A draw that waits for the frame camera gets a new geometry identity in each frame it waits, so it is rebuilt rather than reused. Draws placed through the frame camera hash their rounded placement instead of their replaced registers and keep their identity while the camera moves, but a shader whose other constants follow the camera, such as bones already moved into view space, changes identity every frame the camera moves. Draws placed by `rtx.worldSpaceCapture.relativeClipMatrices` keep theirs (see "Identity of camera-relative draws").
+- **Shapes that depend on the camera's position.** A camera-relative draw keeps its identity while the camera moves, so a mesh that its vertex shader bends, turns or shrinks by the distance or direction to the camera can keep the shape of an earlier frame until another constant changes.
 - **Dropped skips.** When a skipped capture cannot keep its object, the next frame captures every draw again, not only that one.
 - **Software and mixed vertex processing** devices are not captured (see above).
 - **Validation.** Unit tests cover the shader analysis and camera math. Nothing tests the capture path in a running game automatically, so every new game needs a check while the camera moves.

@@ -170,6 +170,15 @@ namespace dxvk {
     // worldSpaceCaptureSkipped: the D3D9 side found the draw's capture inputs equal to the last frame's and skipped the
     // capture and its replay, so the draw has no captured vertices and only an unchanged update can use it.
     bool worldSpaceCaptureSkipped = false;
+    // Where the vertex shader draws a world-space captured draw. Its vertices are in world space, so its world matrix
+    // and its input positions do not show the place. vertexPlacement: the mesh's world matrix, or the identity when the
+    // place is not one matrix. placedMesh: the key of the mesh range, or 0 when the place is not known. placedList: a hash of
+    // the places of a batch, or 0 for one place.
+    Matrix4 vertexPlacement;
+    uint64_t placedMesh = 0;
+    uint64_t placedList = 0;
+    // The vertices are those of other objects than at the same indices in the object's last draw (Decision::otherPlaces).
+    bool otherPlaces = false;
 
     // pCachedTextureListCategories: computeTextureListCategories() of the color texture hash, when the
     // caller has it cached (rtx.textureCategoryCache); nullptr = look the lists up now.

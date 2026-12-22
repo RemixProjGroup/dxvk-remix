@@ -47,7 +47,8 @@ All controls are in the developer menu, **Game Setup → Step 2: Parameter Tunin
   ```
 
   For an engine with one combined camera constant, set `worldToProjectionConstant` and list it in `cameraConstants`; a combined object-to-projection constant that each object sets for itself goes in `sharedCameraConstants`. For an engine that sends a world-to-view matrix and a projection to some shaders and only object-to-view or view-space bones plus the projection to others, naming the view and the projection is enough: shaders with the projection but without the view are placed through the main camera's view-to-world matrix.
-- **Materials.** The **Shader Materials** section picks the samplers for albedo, normal, gloss and emissive maps when the automatic sampler roles are wrong. `rtx.useVertexCapturedTexcoords` and `rtx.worldSpaceCapture.captureVertexColor` keep the vertex shader's UVs and color; check both in a playable scene, since vertex color can hold baked lighting.
+- **Geometry placed relative to the camera.** When trees, bushes or fences are missing from the path traced scene, or slide along with the camera while the rest stays in place, set `rtx.worldSpaceCapture.relativeClipMatrices = True` in `rtx.conf` (**Ray Trace Camera-Relative Geometry** in the menu) and restart the game, so that camera detection runs with it. If the sky then appears as a shell around the camera, add its texture to `rtx.skyBoxTextures`. Drop shadows that the game blends over the ground this way disappear, since Remix casts its own.
+- **Materials.** The **Shader Materials** section picks the samplers for albedo, normal, gloss and emissive maps when the automatic sampler roles are wrong. `rtx.useVertexCapturedTexcoords` and `rtx.worldSpaceCapture.captureVertexColor` keep the vertex shader's UVs and color; check both in a playable scene, since vertex color can hold baked lighting. Turn on `rtx.worldSpaceCapture.alphaTestFromShader` when trees or fences are missing, or show only the parts that should be cut out.
 - **Effects and passes.** **Draw Selection** decides which draws are ray traced: repeated lighting passes, draws without a plan or an albedo texture, and blended effects.
 - **Lights and emission.** See [ShaderLightingTools.md](ShaderLightingTools.md).
 - **Diagnostics.** `rtx.worldSpaceCapture.logChangingConstants` logs per-constant statistics and candidate matrices. It costs memory and CPU time; leave it off for play.
@@ -55,7 +56,7 @@ All controls are in the developer menu, **Game Setup → Step 2: Parameter Tunin
 ## Known limits
 
 - Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster.
-- Engines that subtract the camera position before the vertex shader give camera-relative positions. Orientation and placement work, but world lighting is not stable while the camera moves.
+- Engines that subtract the camera position from everything they draw give camera-relative positions. Orientation and placement work, but world lighting is not stable while the camera moves.
 - Pixel shader translation covers recognized products and sampler roles only.
 - Instanced draws (stream frequency instancing) stay raster. The log names each such shader once.
 - Geometry placed in view space by the game, such as bones already moved into view space, gets a new identity in every frame the camera moves, so it is rebuilt each frame instead of reused.
