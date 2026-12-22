@@ -109,6 +109,15 @@ The following NVIDIA components are licensed under the NVIDIA RTX SDKs licence:
   Generation section.
 This software contains source code provided by NVIDIA Corporation.
 
+Attribution and NVIDIA Marks, as the Marketing section of the RTX SDKs supplement in each of the
+licences above asks (6.1 in the April 12, 2021 text, 7.1 in the 2024 texts):
+  This software uses NVIDIA RTX™ technology: the NVIDIA Real-Time Denoisers (NRD), RTX Direct
+  Illumination (RTXDI), Spatially Hashed Radiance Cache (SHaRC), Neural Radiance Cache (NRC) and
+  RTX Character Rendering (RTXCR) SDKs, and NVIDIA DLSS.
+  NVIDIA, NVIDIA RTX and DLSS are trademarks and/or registered trademarks of NVIDIA Corporation
+  in the U.S. and other countries. They are used here only to attribute these SDKs.
+The same statement is in CREDITS.md, the end user documentation that ships with the binaries.
+
 NVIDIA RTX SDKs LICENSE
 
 This license is a legal agreement between you and NVIDIA Corporation ("NVIDIA")

@@ -70,6 +70,13 @@ test('test_shader_math', exe, env: test_env, args: [join_paths(global_src_root_n
   join_paths(global_src_root_norm, 'tools', 'shader_lab', 'shaders', 'scene_vs.hlsl')])
 tests += exe
 
+exe = executable('test_output_constants', files('test_output_constants.cpp',
+  '../../../src/dxso/dxso_output_constants.cpp', '../../../src/dxso/dxso_tables.cpp', '../../../src/dxso/dxso_decoder.cpp',
+  '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_output_constants', exe, env: test_env)
+tests += exe
+
 exe = executable('test_dxso_ctab', files('test_dxso_ctab.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
   include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_dxso_ctab', exe, env: test_env)
@@ -135,6 +142,10 @@ exe = executable('test_decal_rank',  files('test_decal_rank.cpp'), win_subsystem
 test('test_decal_rank', exe, env: test_env)
 tests += exe
 
+exe = executable('test_numos_game_fog',  files('test_numos_game_fog.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_numos_game_fog', exe, env: test_env)
+tests += exe
+
 exe = executable('test_upscaler_fallback',  files('test_upscaler_fallback.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_upscaler_fallback', exe, env: test_env)
 tests += exe
@@ -196,6 +207,11 @@ tests += exe
 exe = executable('test_graph_usd_parser',  files('graph/test_component.h', 'graph/test_flexible_component.h', 'graph/test_flexible_component.cpp', 'test_graph_usd_parser.cpp'),
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_usd_parser', exe, env: test_env)
+tests += exe
+
+exe = executable('test_replacement_graph_lifetime', files('test_replacement_graph_lifetime.cpp'),
+  include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
+test('test_replacement_graph_lifetime', exe, env: test_env)
 tests += exe
 
 exe = executable('test_hot_reload', files('test_hot_reload.cpp'),
@@ -303,6 +319,11 @@ exe = executable('test_bsdf_f82', files('test_bsdf_f82.cpp'),
 test('test_bsdf_f82', exe, env: test_env)
 tests += exe
 
+exe = executable('test_hex_tiling', files('test_hex_tiling.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_hex_tiling', exe, env: test_env)
+tests += exe
+
 exe = executable('test_light_data_merge', files('test_light_data_merge.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_light_data_merge', exe, env: test_env)
@@ -313,10 +334,31 @@ exe = executable('test_light_gobo', files('test_light_gobo.cpp'),
 test('test_light_gobo', exe, env: test_env)
 tests += exe
 
+# The free camera's maths: level horizon, directions, frame rate independence and start offset.
+exe = executable('test_free_camera_math',  files('test_free_camera_math.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_free_camera_math', exe, env: test_env)
+tests += exe
+
+# The free camera's saved positions and camera paths, and their files.
+exe = executable('test_camera_path',  files('test_camera_path.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_camera_path', exe, env: test_env)
+tests += exe
+
+# The clipboard copy of screenshots. Without an argument it leaves the clipboard alone.
+exe = executable('test_image_clipboard',  files('test_image_clipboard.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_image_clipboard', exe, env: test_env)
+tests += exe
+
 # Anti-culling with the free camera: the gate, the kept-cut rule and the lifetime policy against the game frustum.
 exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_frustum.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_anticulling_game_frustum', exe, env: test_env)
+tests += exe
+
+# A replacement instance's lifetime: marked seen in the frame of its draw, anti-culling exemptions.
+exe = executable('test_replacement_instance_lifetime', files('test_replacement_instance_lifetime.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_replacement_instance_lifetime', exe, env: test_env)
 tests += exe
 
 # The RayQuery G-buffer slim variant coverage over every feature combination (self-contained, no runtime link).
@@ -334,6 +376,11 @@ tests += exe
 
 exe = executable('test_remix_api_asset_name', files('test_remix_api_asset_name.cpp'), dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_remix_api_asset_name', exe, env: test_env)
+tests += exe
+
+# Multicore worker-pool and parallel stripe scaling rules (self-contained, no runtime link).
+exe = executable('test_worker_scaling', files('test_worker_scaling.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_worker_scaling', exe, env: test_env)
 tests += exe
 
 # The Remix API slots that InitializeLibrary hands to each client version, called without a device.

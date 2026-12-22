@@ -7,6 +7,7 @@ util_src = files([
   'util_flush.cpp',
   'util_gdi.cpp',
   'util_luid.cpp',
+  'util_system_dxgi.cpp',
   'util_matrix.cpp',
   'util_monitor.cpp',
   'util_window.cpp',
@@ -57,6 +58,7 @@ util_src = files([
   'util_frame_pacer.h',
 
   'util_threadpool.h',
+  'util_worker_scaling.h',
   'util_stress.cpp',
   'util_stress.h',
   'util_atomic_queue.h',

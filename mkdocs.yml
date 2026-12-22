@@ -2,10 +2,10 @@
 # Preview: pip install -r wiki/requirements.txt && mkdocs serve
 # How the site is put together: wiki/contributing-docs.md
 site_name: Remix Plus
-site_description: Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games
-site_url: https://remixprojgroup.github.io/dxvk-remix/
-repo_url: https://github.com/RemixProjGroup/dxvk-remix
-repo_name: RemixProjGroup/dxvk-remix
+site_description: Remix Plus, a community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games
+site_url: https://remixplus.github.io/remix-plus/
+repo_url: https://github.com/RemixPlus/remix-plus
+repo_name: RemixPlus/remix-plus
 # Pull requests go to dev. wiki/gen/hooks.py gives every page its repository
 # path, so edit links work for wiki pages and for documents mounted from
 # documentation/, docs/ and the repository root.
@@ -42,7 +42,8 @@ validation:
 
 theme:
   name: material
-  # main.html adds the dev docs banner (extra.dev_docs).
+  # main.html adds the dev docs banner and keeps the dev docs out of search
+  # engines (extra.dev_docs).
   custom_dir: wiki/overrides
   features:
     - navigation.tabs
@@ -77,6 +78,10 @@ theme:
 
 plugins:
   - search
+  # Search engines are pointed at one address per page, whatever the release
+  # number: the release docs name "latest", the dev docs themselves.
+  - mike:
+      canonical_version: !ENV [DOCS_CANONICAL, latest]
 
 extra:
   # Versioned site, deployed with mike (.github/workflows/pages.yml): "dev"
@@ -92,10 +97,10 @@ extra:
   dev_docs: !ENV [DOCS_DEV, false]
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/RemixProjGroup/dxvk-remix
+      link: https://github.com/RemixPlus/remix-plus
       name: GitHub
     - icon: material/download
-      link: https://github.com/RemixProjGroup/dxvk-remix/releases
+      link: https://github.com/RemixPlus/remix-plus/releases
       name: Releases
     - icon: fontawesome/brands/discord
       link: https://discord.gg/c7J6gUhXMk
@@ -153,6 +158,7 @@ nav:
           - Clear coat: documentation/ClearCoatMaterial.md
           - Energy-conserving BSDF (setup): documentation/EnergyConservingBsdfGuide.md
           - Energy-conserving BSDF (how it works): documentation/EnergyConservingBsdf.md
+          - OpenPBR implementation notes: documentation/OpenPbrImplementationNotes.md
           - Texture transforms: documentation/TextureTransforms.md
           - Secondary texture coordinates: documentation/SecondaryTexcoordLayers.md
           - Material data layout (API): documentation/SurfaceMaterialExtension.md
@@ -181,8 +187,10 @@ nav:
       - SCCR displacement: documentation/SccrDisplacement.md
       - Opacity micromaps: documentation/OpacityMicromap.md
       - Subsurface shadow rays: documentation/SubsurfaceShadowRays.md
+      - Free camera: documentation/FreeCamera.md
       - Anti-culling: documentation/AntiCullingSystem.md
       - Terrain: documentation/TerrainSystem.md
+      - Hiding texture repetition: documentation/HexTiling.md
       - Foliage: documentation/FoliageSystem.md
       - Light gobos (how they work): documentation/LightGobos.md
       - Frame rate limit: documentation/FrameRateLimit.md
@@ -200,6 +208,7 @@ nav:
       - Migrating to the Remix Plus API: docs/RemixApi-Migration.md
       - Host path performance: docs/api-host-path-migration.md
       - API performance: docs/RemixApi-Performance.md
+      - Precision in large worlds: docs/LargeWorldPrecision.md
       - Sky API: docs/RemixSkyAPI.md
       - Grade API: documentation/RemixGradeAPI.md
       - API changelog: documentation/RemixApiChangelog.md
@@ -217,6 +226,7 @@ nav:
           - Getting started: docs/CONTRIBUTING.md
           - Repository rules: AGENTS.md
           - Branch names: docs/BRANCHING.md
+          - GPU CI runner: docs/ci-gpu-runner.md
           - Code style: documentation/CONTRIBUTING-style-guide.md
           - Writing the docs: contributing-docs.md
       - Internals:

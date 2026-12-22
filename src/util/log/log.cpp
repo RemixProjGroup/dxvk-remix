@@ -435,6 +435,11 @@ namespace dxvk {
   
   std::string Logger::getFilePath(const std::string& fileName) {
     // NV-DXVK start: Use std::filesystem::path helpers + RtxFileSys
+    // A logger made before RtxFileSys::init, such as a unit test's, writes to the current directory.
+    if (!util::RtxFileSys::isInitialized()) {
+      return fileName;
+    }
+
     auto path = util::RtxFileSys::path(util::RtxFileSys::Logs);
 
     // Note: If no path is specified to store log files in, simply use the current directory by returning

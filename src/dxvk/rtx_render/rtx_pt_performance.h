@@ -194,10 +194,10 @@ namespace dxvk {
                "while volumetric fog is off. Off by default, so performance mode uses the preset's volumetric settings.");
     RTX_OPTION("rtx.ptPerformance", bool, reducedDirectLight, true,
                "Samples direct light in performance mode with fewer RTXDI candidates and rays than the preset: at most "
-               "2 initial light samples per pixel with no visibility ray for them, at most 1 spatial reuse sample (2 in "
-               "disocclusions) and basic instead of ray-traced bias correction. Temporal reuse, the shadow ray for "
+               "2 initial light samples per pixel, at most 1 spatial reuse sample (2 in disocclusions) and basic "
+               "instead of ray-traced bias correction. Temporal reuse, the initial visibility ray, the shadow ray for "
                "the chosen light and the dedicated sun ray stay. Shadows and many-light scenes get noisier, and lights "
-               "can flicker or boil where temporal reuse has little history. Light BVH sampling ignores it. Turn it "
+               "can flicker where temporal reuse has little history. Light BVH sampling ignores it. Turn it "
                "off to use the preset's RTXDI settings in performance mode.");
     RTX_OPTION("rtx.ptPerformance", bool, combinedDenoiser, true,
                "Denoises direct and indirect light together with one NRD instance in performance mode, instead of one "

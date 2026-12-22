@@ -157,6 +157,7 @@ namespace dxvk {
 
     setIf(InstanceCategories::ParticleEmitter, lookupHash(RtxOptions::particleEmitterTextures(), textureHash));
     setIf(InstanceCategories::HairCards, lookupHash(RtxOptions::hairCardTextures(), textureHash));
+    setIf(InstanceCategories::HexTiling, lookupHash(RtxOptions::hexTilingTextures(), textureHash));
     return result;
   }
 

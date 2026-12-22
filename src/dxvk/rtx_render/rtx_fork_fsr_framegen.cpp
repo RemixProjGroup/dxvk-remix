@@ -519,10 +519,10 @@ namespace dxvk {
     // The ML version reads this reset. The interpolation dispatch gets it through the callback as well.
     prepareDesc.reset = reset;
 
-    const Vector3 cameraPos = frame.camera.getPosition(false);
-    const Vector3 cameraUp = frame.camera.getUp(false);
-    const Vector3 cameraRight = frame.camera.getRight(false);
-    const Vector3 cameraForward = frame.camera.getDirection(false);
+    const Vector3 cameraPos = frame.camera.getPosition();
+    const Vector3 cameraUp = frame.camera.getUp();
+    const Vector3 cameraRight = frame.camera.getRight();
+    const Vector3 cameraForward = frame.camera.getDirection();
     for (uint32_t i = 0; i < 3; ++i) {
       prepareDesc.cameraPosition[i] = cameraPos[i];
       prepareDesc.cameraUp[i] = cameraUp[i];
@@ -748,13 +748,14 @@ namespace dxvk {
     const Rc<vk::DeviceFn>& vkd,
     vk::PresenterDevice presenterDevice,
     const vk::PresenterDesc& desc,
-    VkSurfaceKHR existingSurface)
-    // NV-DXVK start: FSR FG support - Use protected constructor with existing surface
-    : vk::Presenter(window, vki, vkd, presenterDevice, existingSurface)
+    vk::PresenterHandoff handoff)
+    // NV-DXVK start: FSR FG support - Use protected constructor with the window of the presenter this one replaces
+    : vk::Presenter(window, vki, vkd, presenterDevice, handoff)
     // NV-DXVK end
     , m_device(device.ptr())
   {
-    if (m_surface == VK_NULL_HANDLE && createSurface() != VK_SUCCESS) {
+    // The base constructor holds the handoff already, so the base destructor releases it if this throws.
+    if (adoptWindow({ }) != VK_SUCCESS) {
       throw DxvkError("FSR FG: Failed to create surface");
     }
 
@@ -768,6 +769,14 @@ namespace dxvk {
 
   DxvkFSRFGPresenter::~DxvkFSRFGPresenter() {
     releaseProxy();
+  }
+
+  vk::PresenterHandoff DxvkFSRFGPresenter::releaseWindow() {
+    // The FFX proxy destroys the real swap chain behind it with its context, so only the surface is handed over.
+    // The next swap chain may then find the window still in use for a moment; recreateSwapChain retries that.
+    // The caller has idled the presenter, as for the destructor.
+    releaseProxy();
+    return vk::Presenter::releaseWindow();
   }
 
   void DxvkFSRFGPresenter::createProxy() {

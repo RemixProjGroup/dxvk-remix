@@ -503,11 +503,11 @@ namespace dxvk {
       query.valid = cameras.isCameraValid(type);
       query.lastSetupFrame = rtCamera.getLastUpdateFrame();
       query.worldToView = rtCamera.getWorldToViewf(false);
-      query.viewToProjection = rtCamera.getViewToProjectionf();
+      query.viewToProjection = rtCamera.getViewToProjectionf(false);
       query.preciseWorldToView = rtCamera.getWorldToView(false);
       query.preciseViewToWorld = rtCamera.getViewToWorld(false);
-      query.preciseViewToProjection = rtCamera.getViewToProjection();
-      query.preciseProjectionToView = rtCamera.getProjectionToView();
+      query.preciseViewToProjection = rtCamera.getViewToProjection(false);
+      query.preciseProjectionToView = rtCamera.getProjectionToView(false);
       query.renderWorldToView = rtCamera.getWorldToView();
       const auto [nearPlane, farPlane] = rtCamera.calculateNearFarPlanes();
       query.nearPlane = nearPlane;
@@ -516,7 +516,7 @@ namespace dxvk {
         const SceneManager& sceneManager = m_ctx.getSceneManager();
         query.antiCullingSupported = sceneManager.isAntiCullingSupported();
         query.keptCutFrame = sceneManager.m_lastKeptCutFrame;
-        if (RtCamera::enableFreeCamera()) {
+        if (RtCamera::isFreeCameraEnabled()) {
           query.freeCameraViewTransform = rtCamera.getViewToWorldToFreeCamViewToWorld();
         }
       }
@@ -527,12 +527,12 @@ namespace dxvk {
       const RtCamera& rtCamera = m_ctx.getSceneManager().getCameraManager().getCamera(toCameraType(view));
       CameraFov fov;
       fov.lastSetupFrame = rtCamera.getLastUpdateFrame();
-      fov.fov = rtCamera.getFov();
+      fov.fov = rtCamera.getFov(false);
       return fov;
     }
 
     bool freeCameraEnabled() {
-      return RtCamera::enableFreeCamera();
+      return RtCamera::isFreeCameraEnabled();
     }
 
     void SceneInterface::applyDrawCamera(CameraView view, const Matrix4& worldToView, const Matrix4& viewToProjection) {
