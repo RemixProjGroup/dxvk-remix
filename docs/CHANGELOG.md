@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Fog can hide the sun's reflection more than it dims the sunlight
+A glossy surface mirrors the sun so brightly that the share of it thin ground fog lets through still clips to white, so wet or polished surfaces sparkled in fog as if nothing were in front of the sun. Haze v3's fog transmittance can now be applied to the sun's and moon's reflection as a power, without changing their diffuse light. At the default of 1 the picture is unchanged.
+- Options: added `rtx.skyProvider.sunReflectionFogPower` (default 1 = off), in the sky menu under Ground fog ("Fog Hides Sun Reflections").
+- Commits: this commit (from the Fallout 4 line, c4f3d2660ed).
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

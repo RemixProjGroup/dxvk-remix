@@ -694,6 +694,10 @@ namespace dxvk {
         setting("fogMultipleScattering", "Fog Multiple Scattering");
         setting("fogAnisotropy", "Fog Anisotropy", 0.01f, -0.95f, 0.95f, "%.2f");
         setting("fogNearFadeMeters", "Fog Near Clear Zone", 1.0f, 0.0f, 1000.0f, "%.0f m");
+        RemixGui::DragFloat("Fog Hides Sun Reflections###rtx.skyProvider.sunReflectionFogPower",
+                            &RtxNumos::sunReflectionFogPowerObject(), 0.05f, 1.0f, 16.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        RemixGui::SetTooltipToLastWidgetOnHover("How strongly the fog hides the sun's reflection on glossy surfaces. "
+                                                "1 dims it as much as the rest of the sunlight. Haze v3 only.");
         ImGui::TreePop();
       }
 

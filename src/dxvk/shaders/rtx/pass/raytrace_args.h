@@ -647,6 +647,9 @@ struct RaytraceArgs {
   // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
   float viewModelEmissiveExposureScale;
 
+  // rtx.skyProvider.sunReflectionFogPower, see skyProviderCloudShadowAndReflectionShare (sky_provider.slangh). 1 = off.
+  float sunReflectionFogPower;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };
