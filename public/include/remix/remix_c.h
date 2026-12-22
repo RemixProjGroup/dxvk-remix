@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 13
+#define REMIXAPI_VERSION_MINOR 17
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -193,6 +193,13 @@ extern "C" {
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_SPECULAR_OCCLUSION_EXT = 0x4E561009,
     // Added in 1.12.
     REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT           = 0x4E56100A,
+    // 0x4E56100B (instance wind, 1.15) and 0x4E56100C (translucent animated normals, 1.16) are taken on the Fallout 4
+    // alpha line, which shares this numbering; never give them to another struct here. See docs/RemixApi.md,
+    // "Version numbers shared with the Fallout 4 line".
+    // Added in 1.17. It holds a pointer and does not cross the bridge.
+    REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO                  = 0x4E560020,
+    // Added in 1.17. A flat struct.
+    REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT     = 0x4E56100D,
     // NOTE: if adding a new struct, register it in 'rtx_remix_specialization.inl'
     //       and only extend this enum by appending, never adjust the order of these 
     //       as that will break backwards compatibility.
@@ -2298,6 +2305,33 @@ extern "C" {
     float               tint[4];
   } remixapi_InstanceTintEXT;
 
+  // remixapi_InstanceInfoRayVisibilityEXT::flags. Other bits are reserved and must be 0.
+  // Camera rays pass through the instance; reflection and refraction (PSR) rays and indirect rays still see it. For
+  // particles the host also draws on screen another way (remixapi_DrawParticleBatch with
+  // REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR), so they show in mirrors, glass and water without being traced for
+  // every camera ray. Only for alpha-blended particles (instances in the unordered resolve, e.g. with
+  // REMIXAPI_INSTANCE_CATEGORY_BIT_PARTICLE). Other instances are hidden instead, and so is every flagged instance
+  // while these options remove the split between camera and secondary rays: rtx.enableBillboardOrientationCorrection
+  // off, rtx.useIntersectionBillboardsOnPrimaryRays on, rtx.enableSeparateUnorderedApproximations off. The host's
+  // on-screen copy is then the only one, never drawn twice.
+  #define REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY 0x1u
+
+  // Chained on remixapi_InstanceInfo (DrawInstance): which rays see the instance. All zero, or no struct, = every ray
+  // (no change). Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE, ...) reports revision 1
+  // or later; other runtimes ignore it, so a host that relies on it checks first. With
+  // REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY a particle mesh made of quads (triangles (0, 1, 2) and
+  // (0, 2, 3) of each four vertices, at most 65536 vertices, no zero-area quads) whose quads face the camera becomes
+  // intersection billboards and builds no triangle BLAS (documentation/RasterParticles.md, "Particles in
+  // reflections"). A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.17.
+  typedef struct remixapi_InstanceInfoRayVisibilityEXT {
+    remixapi_StructType sType;         // REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT
+    void*               pNext;
+    uint32_t            bodySize;      // 16 for revision 1
+    uint32_t            revision;      // 1
+    uint32_t            flags;         // REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_*
+    uint32_t            reserved;      // 0
+  } remixapi_InstanceInfoRayVisibilityEXT;
+
   // Instance description flags. Other bits are reserved and must be 0.
   // The instance is hidden, as REMIXAPI_INSTANCE_UPDATE_VISIBILITY with visible 0 hides it.
   #define REMIXAPI_INSTANCE_DESC_FLAG_HIDDEN 0x1u
@@ -2610,6 +2644,66 @@ extern "C" {
     const remixapi_DistortionVolume* volumes,
     uint32_t                         count);
 
+  // One corner of a particle quad. 24 bytes.
+  typedef struct remixapi_ParticleVertex {
+    float    position[3];  // in the batch's space (remixapi_ParticleBatchInfo::transform), in world units
+    float    texcoord[2];
+    uint32_t color;        // 0xAARRGGBB, as remixapi_HardcodedVertex::color; multiplies the texture
+  } remixapi_ParticleVertex;
+
+  // remixapi_ParticleBatchInfo::blendMode.
+  // Alpha: the particle covers what is behind it by its alpha (texture alpha x vertex alpha).
+  #define REMIXAPI_PARTICLE_BLEND_ALPHA    0u
+  // Additive: the particle adds its light, scaled by its alpha, and hides nothing behind it.
+  #define REMIXAPI_PARTICLE_BLEND_ADDITIVE 1u
+
+  // remixapi_ParticleBatchInfo::flags. Other bits are reserved and must be 0.
+  // The quads are drawn in the order given. Without it the runtime sorts them back to front.
+  #define REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER       0x1u
+  // The particles take no light from the scene: only emission.
+  #define REMIXAPI_PARTICLE_BATCH_FLAG_UNLIT            0x2u
+  // The texture coordinates clamp at the texture's edges in u or v instead of repeating.
+  #define REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_U          0x4u
+  #define REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_V          0x8u
+  // Nothing of the batch is drawn behind a mirror, glass, water or a portal (a PSR surface), for particles that the
+  // host also has traced, so they are seen there once.
+  #define REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR  0x10u
+
+  // Particles a host has already simulated, drawn as textured quads over the rendered frame by the raster particle
+  // pass (documentation/RasterParticles.md, "Host particle batches"). They are lit like Remix's traced particles (the
+  // volumetric radiance cache, and the sky provider's light for skyLight), fogged by the sky provider, depth-tested
+  // against the scene with a soft fade, and drawn after the upscaler and before tone mapping. They are not part of the
+  // ray-traced scene: they cast no light or shadow and are not seen in reflections, refractions or indirect light.
+  // A batch is drawn in the frame of the next Present, like a DrawInstance, and must be submitted again every frame.
+  // Batches are drawn back to front by their mean depth, before the raster pass's own rain and snow.
+  typedef struct remixapi_ParticleBatchInfo {
+    remixapi_StructType            sType;          // REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO
+    void*                          pNext;
+    const remixapi_ParticleVertex* vertices;       // 4 per quad, around it in order: triangles (0, 1, 2) and (0, 2, 3)
+    uint32_t                       quadCount;
+    uint32_t                       blendMode;      // REMIXAPI_PARTICLE_BLEND_*
+    uint32_t                       flags;          // REMIXAPI_PARTICLE_BATCH_FLAG_*
+    uint32_t                       reserved0;      // 0
+    uint64_t                       texture;        // a texture's hash (as the material texture slots take it); 0 = white
+    float                          transform[3][4]; // batch space to world, rows; all zero = identity
+    float                          emission[3];    // radiance added to the scene's light, in the scene's units;
+                                                   // it is multiplied by the texture and the vertex color
+    float                          softDistance;   // world units over which a particle fades out in front of the
+                                                   // scene; 0 = a hard depth test
+    float                          skyLight;       // 0..1, the share of the sky provider's light the particles take,
+                                                   // as remixapi_MaterialInfoOpaqueSkyLitParticleEXT gives it,
+                                                   // scaled by rtx.particles.skyAmbientScale
+    uint32_t                       reserved1;      // 0
+  } remixapi_ParticleBatchInfo;
+
+  // Queues one batch of host particles for the frame (see remixapi_ParticleBatchInfo). The vertices are copied: the
+  // caller may free them on return. Returns REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS for a null info or vertices with a
+  // nonzero quadCount, an unknown blend mode or flag, or nonzero reserved fields. A batch whose texture is not loaded
+  // (or unknown) is not drawn that frame. Call from the thread that calls DrawInstance. Not through the bridge.
+  // Added in 1.17. Also exported by name, for hosts whose header predates the slot.
+  typedef remixapi_ErrorCode(REMIXAPI_PTR* PFN_remixapi_DrawParticleBatch)(const remixapi_ParticleBatchInfo* info);
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawParticleBatch(const remixapi_ParticleBatchInfo* info);
+
   // NOTE: If adding a new function, append it at the END of the struct and bump REMIXAPI_VERSION_MINOR.
   //       Never insert, reorder, remove or reuse a slot: a client only knows the prefix of the struct
   //       that existed at its own version, and the runtime writes only that prefix.
@@ -2704,6 +2798,9 @@ extern "C" {
 
     // Added in 1.9. The runtime writes it only for callers that pass 1.9 or later.
     PFN_remixapi_SetDistortionVolumes       SetDistortionVolumes;
+
+    // Added in 1.17. The runtime writes it only for callers that pass 1.17 or later.
+    PFN_remixapi_DrawParticleBatch          DrawParticleBatch;
   } remixapi_Interface;
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(

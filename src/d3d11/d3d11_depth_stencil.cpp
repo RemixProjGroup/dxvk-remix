@@ -1,5 +1,6 @@
 #include "d3d11_depth_stencil.h"
 #include "d3d11_device.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -41,8 +42,7 @@ namespace dxvk {
       return S_OK;
     }
     
-    Logger::warn("D3D11DepthStencilState::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11DepthStencilState::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   

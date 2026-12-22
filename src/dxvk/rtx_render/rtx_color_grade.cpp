@@ -183,6 +183,11 @@ namespace dxvk {
           if (ok) {
             p.params.shoulder = v[0];
           }
+        } else if (key == "grade.toe") {
+          ok = parseFloats(value, v, 1);
+          if (ok) {
+            p.params.toe = v[0];
+          }
         } else if (!key.empty()) {
           Logger::warn(str::format("[ColorGrade] ", path.string(), ": unknown key ", key, "; ignored"));
         }
@@ -225,14 +230,16 @@ namespace dxvk {
         << "# grade.matrix: a row-major 3x3 color matrix (identity = 1, 0, 0, 0, 1, 0, 0, 0, 1).\n"
         << "# grade.balance: a gain per channel (1, 1, 1). grade.saturation: 1 = unchanged, 0 = gray.\n"
         << "# grade.contrast: a power around mid gray (0.18), 1 = unchanged.\n"
-        << "# grade.anchor: where the tone curve's shoulder starts (0.18). Values below pass through. Range 0.01 to 0.5.\n"
+        << "# grade.anchor: where the tone curve's shoulder starts (0.18). Values below pass through unless the toe darkens them. Range 0.01 to 0.5.\n"
         << "# grade.shoulder: how late and hard the shoulder bends (0.01). Range 0.001 to 1.\n"
+        << "# grade.toe: how much the tone curve darkens the shadows below the anchor (0 = unchanged). Range 0 to 0.9.\n"
         << "grade.matrix = " << formatFloats(m, 9) << "\n"
         << "grade.balance = " << formatFloats(p.balance.data(), 3) << "\n"
         << "grade.saturation = " << formatFloats(&p.saturation, 1) << "\n"
         << "grade.contrast = " << formatFloats(&p.contrast, 1) << "\n"
         << "grade.anchor = " << formatFloats(&p.anchor, 1) << "\n"
-        << "grade.shoulder = " << formatFloats(&p.shoulder, 1) << "\n";
+        << "grade.shoulder = " << formatFloats(&p.shoulder, 1) << "\n"
+        << "grade.toe = " << formatFloats(&p.toe, 1) << "\n";
       return static_cast<bool>(f);
     }
 
@@ -489,7 +496,7 @@ namespace dxvk {
     Preset* edited = findLocked(s, selected);
 
     RemixGui::Checkbox("Apply the Game's Grade", &gameGradeObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "Applies the grade a game sets through the __grade.* game values on top of the preset (rtx.tonemap.gameGrade).");
     if (gameGrade()) {
       const color_grade::GameGrade g = gameGradeValues();
@@ -538,11 +545,15 @@ namespace dxvk {
       changed |= ImGui::DragFloat("Contrast", &p.contrast, 0.005f, color_grade::kContrastMin, color_grade::kContrastMax, "%.3f");
       RemixGui::SetTooltipToLastWidgetOnHover("A power around mid gray (0.18), before the tone curve. 1 is unchanged.");
       changed |= ImGui::DragFloat("Curve Anchor", &p.anchor, 0.001f, color_grade::kAnchorMin, color_grade::kAnchorMax, "%.3f");
-      RemixGui::SetTooltipToLastWidgetOnHover("Where the tone curve's shoulder starts. Values below it pass through unchanged. "
+      RemixGui::SetTooltipToLastWidgetOnHover("Where the tone curve's shoulder starts. Values below it pass through unless the toe darkens them. "
                                               "0.18 (mid gray) is the default. Lower rolls off more of the image.");
       changed |= ImGui::DragFloat("Curve Shoulder", &p.shoulder, 0.0005f, color_grade::kShoulderMin, color_grade::kShoulderMax, "%.4f");
       RemixGui::SetTooltipToLastWidgetOnHover("How the shoulder bends above the anchor. Higher keeps the curve straight longer and "
                                               "bends it later and harder. Lower is a softer roll-off. 0.01 is the default.");
+      changed |= ImGui::DragFloat("Curve Toe", &p.toe, 0.002f, 0.0f, color_grade::kToeMax, "%.3f");
+      RemixGui::SetTooltipToLastWidgetOnHover("Darkens the shadows below the anchor and leaves the anchor and the shoulder as they "
+                                              "are. 0 is the default and leaves the shadows unchanged. Higher gives deeper shadows "
+                                              "and more contrast in dark areas.");
       if (ImGui::Button("Reset Fields to Neutral")) {
         p = Params {};
         changed = true;

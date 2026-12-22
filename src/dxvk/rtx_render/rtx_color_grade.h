@@ -10,6 +10,7 @@
 //   grade.contrast = c                                            (default 1)
 //   grade.anchor = a                                              (default 0.18)
 //   grade.shoulder = s                                            (default 0.01)
+//   grade.toe = t                                                 (default 0)
 // A key that is missing takes its neutral value. The built-in presets ("None", "Warm Amber", "Olive Green") are not
 // files and cannot be overwritten. rtx_color_grade_math.h holds the fields and the order they apply in.
 //

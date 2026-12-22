@@ -5,6 +5,7 @@ A tour of the player menu, the **Graphics Settings** window: every section and s
 ## Opening and closing
 
 - **Alt+X** opens and closes the Remix menus. A game's `rtx.conf` can change the key (`rtx.remixMenuKeyBinds`).
+- **Esc** also closes the menu. While you are typing in a field or a popup is open, Esc cancels that first.
 - The menu opens centered at about half the screen's width. You can move and resize it, and its text scales with the
   output resolution.
 - **Alt+Delete** shows or hides the mouse cursor if it is missing.
@@ -14,7 +15,7 @@ A tour of the player menu, the **Graphics Settings** window: every section and s
 ### The welcome window
 
 The first time Remix Plus runs in a game, a welcome window names the key that opens the menus and links the license.
-**Close** hides it until the next launch, and **Never Show This Again** hides it for that game.
+**Close** (or Alt+X) hides it until the next launch, and **Never Show This Again** (or Esc) hides it for that game.
 
 ## The top of the window
 
@@ -50,7 +51,7 @@ FSR shows whether it runs its ML or non-ML version and why. See
 **Frame Generation**: Off, DLSS or FSR. This dropdown is the only switch: picking DLSS or FSR turns frame generation
 on. A status line says whether it is active and why not. With DLSS you also get **DLSS Frame Generation Preset**
 (A standard, C lightweight) and, on GPUs that support it, **DLSS Frame Generation Mode** (2x and more). With FSR you
-get **Interpolate HUD** and a debug overlay. V-Sync is turned off while frame generation runs.
+get **Interpolate HUD** (the debug overlay and counters are in the developer menu). V-Sync is turned off while frame generation runs.
 
 ### Latency Reduction Settings
 
