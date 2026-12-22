@@ -42,6 +42,10 @@ StructuredBuffer<PointInstancerCullingBatch> batches;
 layout(binding = POINT_INSTANCER_CULLING_BINDING_THREAD_BATCH)
 StructuredBuffer<uint> threadBatch;
 
+// Input: the wind of each batch, at the batch's index (read only for batches with windFlags set)
+layout(binding = POINT_INSTANCER_CULLING_BINDING_WIND)
+StructuredBuffer<PointInstancerWind> windTable;
+
 // Output: direct write into the TLAS VkAccelerationStructureInstanceKHR buffer
 layout(binding = POINT_INSTANCER_CULLING_BINDING_INSTANCE_BUFFER)
 RWByteAddressBuffer instanceBuffer;

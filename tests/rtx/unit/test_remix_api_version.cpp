@@ -104,8 +104,12 @@ namespace {
                  "1.12 appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 13, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
                  "1.13 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 14, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.14 (skipped) appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 15, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.15 appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 16, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
-                 "1.14 to 1.16 append no slot");
+                 "1.16 (reserved) appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 17, 0), offsetof(remixapi_Interface, DrawParticleBatch) + sizeof(void*),
                  "a 1.17 client gets the particle batch slot");
 
