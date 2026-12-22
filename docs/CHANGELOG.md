@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Fewer ways for bad input or low video memory to break a session
+A light with a NaN value from a mod file or the Remix API is no longer rendered with it, which could turn the picture black. A mod's NaN takes the default of its attribute, and the API refuses the light. A buffer or image whose video memory cannot be allocated no longer leaves its Vulkan object behind, and a host that presents through an external swapchain can present before the first rendered frame.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### API lights: no crash with light replacements, no lost lights
 A light that a mod's light replacement hid, or that the host did not draw for a while, kept its old place in the light buffer. When it came back in a scene with fewer lights, the runtime wrote past the end of the light mapping and could crash. A light that the host destroyed and created again in one frame disappeared. It is now replaced and keeps its history.
 - Options: none.

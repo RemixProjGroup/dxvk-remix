@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-22: light creates and updates return `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a
+  NaN in the radiance, size, shaping or volumetric scale, and for a position that is not
+  finite. Before, such a light was accepted. No interface or header change.
 - 2026-12-22: `DestroyLight` followed by `CreateLight` or `CreateLightBatched` with the same
   hash in one frame replaces the light. Before, the light disappeared. A light that was
   created and destroyed in one frame stayed when the game presents through its own D3D9
