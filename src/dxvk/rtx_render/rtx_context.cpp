@@ -2389,7 +2389,7 @@ namespace dxvk {
       if (m_device->getCurrentFrameId() - frame.frameId < kGpuStageReadDelayFrames) {
         continue;
       }
-      std::array<DxvkQueryData, 64> data;
+      std::array<DxvkQueryData, kMaxGpuStageStamps> data;
       bool ready = true;
       for (uint32_t i = 0; i < frame.count; ++i) {
         const auto status = frame.queries[i]->getData(data[i]);
@@ -2430,7 +2430,7 @@ namespace dxvk {
         }
       }
       if ((perfLogOn || liveTraceOn || sweepOn) && frame.count > 1) {
-        std::array<double, 80> stageMs;
+        std::array<double, kMaxGpuStageStamps> stageMs;
         for (uint32_t i = 1; i < frame.count; ++i) {
           stageMs[i] = double(data[i].timestamp.time - data[i - 1].timestamp.time) * scale;
         }

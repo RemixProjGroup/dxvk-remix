@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Fix: GPU stage timing could write past an array
+A frame records up to 80 GPU stage timestamps, but they were read back into an array of 64. With GPU stage timing on, a frame with more than 64 wrote past its end. Both sides now use one constant.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Start-up log times the GPU listing
 The start-up log now writes "Listing the GPUs (vkEnumeratePhysicalDevices)..." before the runtime lists the GPUs and "Listed N usable GPUs after X ms." after it. Implicit layers and dual-GPU drivers do much of their work in that call, so a log of a game that hangs at start-up and ends after the first line names it as the step that never returned. Log only.
 - Options: none.

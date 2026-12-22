@@ -270,9 +270,11 @@ namespace dxvk {
 
     void beginGpuStageTiming();
     void endGpuStageTiming();
+    // The most GPU stage timestamps one frame records. The readback arrays use the same size.
+    static constexpr size_t kMaxGpuStageStamps = 80;
     struct GpuStageFrame {
-      std::array<Rc<DxvkGpuQuery>, 80> queries;
-      std::array<const char*, 80> labels = {};
+      std::array<Rc<DxvkGpuQuery>, kMaxGpuStageStamps> queries;
+      std::array<const char*, kMaxGpuStageStamps> labels = {};
       uint32_t count = 0;
       uint32_t frameId = 0;
       bool pending = false;
