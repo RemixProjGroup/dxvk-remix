@@ -1034,6 +1034,7 @@ namespace dxvk {
       }
       light.isDynamic = source.isDynamic;
       light.ignoreViewModel = source.ignoreViewModel;
+      light.indirectRadianceScale = source.indirectRadianceScale;
       light.setInitialHash(matchedKey);
       light.setFrameLastTouched(source.getFrameLastTouched());
       if (slot < entry.lights.size()) {

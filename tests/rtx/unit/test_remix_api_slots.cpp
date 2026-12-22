@@ -87,6 +87,7 @@ namespace dxvk {
     constexpr size_t kDeformingInterfaceBytes = 51 * sizeof(void*);
     constexpr size_t kInstanceInterfaceBytes = 55 * sizeof(void*);
     constexpr size_t kD3D9ImportInterfaceBytes = 57 * sizeof(void*);
+    constexpr size_t kDistortionInterfaceBytes = 58 * sizeof(void*);
 
   }
 
@@ -101,7 +102,10 @@ namespace dxvk {
     // 1.6 to 1.8 append no slot, so they get the 1.5 interface; 1.9 appends SetDistortionVolumes.
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 5, 0), kD3D9ImportInterfaceBytes, "1.5.0 client keeps its canary");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 8, 0), kD3D9ImportInterfaceBytes, "1.8.0 client keeps its canary");
-    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 9, 0), kCurrentInterfaceBytes, "1.9.0 client gets the whole interface");
+    // 1.10 to 1.16 append no slot, so they get the 1.9 interface; 1.17 appends DrawParticleBatch.
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 9, 0), kDistortionInterfaceBytes, "1.9.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 16, 0), kDistortionInterfaceBytes, "1.16.0 client keeps its canary");
+    testClientInterfaceSize(REMIXAPI_VERSION_MAKE(1, 17, 0), kCurrentInterfaceBytes, "1.17.0 client gets the whole interface");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH),
                             kCurrentInterfaceBytes, "client at the runtime's version");
     testClientInterfaceSize(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH + 1),
@@ -349,6 +353,12 @@ namespace dxvk {
             "an unknown encoding is rejected");
     require(interf.ImportD3D9TextureVNext(&object, 0, 0, REMIXAPI_D3D9_TEXTURE_IMPORT_RUNTIME_HASH, &hash, &handle) ==
             REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "a texture import needs a device");
+    const uint32_t viewFlags = REMIXAPI_D3D9_TEXTURE_IMPORT_IN_PLACE | REMIXAPI_D3D9_TEXTURE_IMPORT_SRGB |
+                               REMIXAPI_D3D9_TEXTURE_IMPORT_OPAQUE_ALPHA;
+    require(interf.ImportD3D9TextureVNext(&object, 1, 0, viewFlags, &hash, &handle) ==
+            REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED, "the in-place, sRGB and opaque alpha flags are known");
+    require(interf.ImportD3D9TextureVNext(&object, 1, 0, 0x10, &hash, &handle) == REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS,
+            "reserved texture import flags are rejected");
 
     // The tint flag stays reserved for 1.5 callers.
     remixapi_InstanceUpdate update = {};

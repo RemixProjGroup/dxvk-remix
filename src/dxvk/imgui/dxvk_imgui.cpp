@@ -99,6 +99,7 @@
 #include "rtx_render/rtx_frontend_ui.h"
 #include "rtx_render/rtx_host_settings.h"
 #include "rtx_render/rtx_vram_budget.h"
+#include "rtx_render/rtx_allocation_trace.h"
 #include "rtx_render/rtx_session_log.h"
 #include "rtx_render/rtx_numos_ui.h"
 #include "rtx_render/rtx_sky_ui.h"
@@ -193,6 +194,9 @@ namespace dxvk {
     uint32_t textureFeatureFlags = 0;
   };
   std::unordered_map<XXH64_hash_t, ImGuiTexture> g_imguiTextureMap;
+  // Textures are added and released on the game's thread (and on the thread of a Remix API texture import), while the
+  // menu reads the list on the render thread. Recursive, because a menu loop may release a texture while it reads.
+  std::recursive_mutex g_imguiTextureMapMutex;
   fast_unordered_cache<FogState> g_imguiFogMap;
   XXH64_hash_t g_usedFogStateHash;
   std::mutex g_imguiFogMapMutex; // protects g_imguiFogMap
@@ -516,6 +520,7 @@ namespace dxvk {
       { RtxFramePassStage::FSR, "FSR" },
       { RtxFramePassStage::TAA, "TAA" },
       { RtxFramePassStage::DustParticles, "DustParticles" },
+      { RtxFramePassStage::RasterParticles, "RasterParticles" },
       { RtxFramePassStage::Bloom, "Bloom" },
       { RtxFramePassStage::PostFX, "PostFX" },
       { RtxFramePassStage::AutoExposure_Histogram, "AutoExposure_Histogram" },
@@ -723,7 +728,10 @@ namespace dxvk {
   }
 
   ImGUI::~ImGUI() {
-    g_imguiTextureMap.clear();
+    {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+      g_imguiTextureMap.clear();
+    }
 
     ImGui::SetCurrentContext(m_context);
     ImPlot::SetCurrentContext(m_plotContext);
@@ -753,6 +761,7 @@ namespace dxvk {
   }
   
   void ImGUI::AddTexture(const XXH64_hash_t hash, const Rc<DxvkImageView>& imageView, uint32_t textureFeatureFlags) {
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
     if (g_imguiTextureMap.find(hash) == g_imguiTextureMap.end()) {
       ImGuiTexture texture;
       texture.imageView = imageView; // Hold a refcount
@@ -768,6 +777,7 @@ namespace dxvk {
     }
     
     // Note: Erase will do nothing if the hash does not exist in the map, and erase it if it is.
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
     g_imguiTextureMap.erase(hash);
   }
 
@@ -941,6 +951,7 @@ namespace dxvk {
         // NV-DXVK start: Fresnel defaults apply only to legacy materials.
         RemixGui::SliderFloat("Specular Level", &LegacyMaterialDefaults::specularLevelObject(), 0.0f, 1.f, "%.3f", sliderFlags);
         RemixGui::SliderFloat("Fresnel Grazing (f90)", &LegacyMaterialDefaults::fresnelGrazingObject(), 0.0f, 1.f, "%.3f", sliderFlags);
+        RemixGui::Checkbox("Apply to API and Replacement Materials", &LegacyMaterialDefaults::applyToApiMaterialsObject());
         // NV-DXVK end
 
         ImGui::Unindent();
@@ -2707,6 +2718,7 @@ namespace dxvk {
     }
 
     std::string makeTextureInfo(XXH64_hash_t texHash, bool isMaterialReplacement, bool includeLayerInfo = true) {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
       auto iter = g_imguiTextureMap.find(texHash);
       if (iter == g_imguiTextureMap.end()) {
         return {};
@@ -2929,6 +2941,7 @@ namespace dxvk {
         float texturePopupLabelColumnW = 0.0f;
         if (texHashForSizing != kEmptyHash) {
           uint32_t textureFeatureFlagsForSizing = 0;
+          const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
           const auto pairForSizing = g_imguiTextureMap.find(texHashForSizing);
           if (pairForSizing != g_imguiTextureMap.end()) {
             textureFeatureFlagsForSizing = pairForSizing->second.textureFeatureFlags;
@@ -2950,9 +2963,12 @@ namespace dxvk {
               ImGui::SetClipboardText(hashToString(texHash).c_str());
             }
             uint32_t textureFeatureFlags = 0;
-            const auto& pair = g_imguiTextureMap.find(texHash);
-            if (pair != g_imguiTextureMap.end()) {
-              textureFeatureFlags = pair->second.textureFeatureFlags;
+            {
+              const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+              const auto& pair = g_imguiTextureMap.find(texHash);
+              if (pair != g_imguiTextureMap.end()) {
+                textureFeatureFlags = pair->second.textureFeatureFlags;
+              }
             }
             RemixGui::PushLabelColumnFixedWidth(texturePopupLabelColumnW);
             for (auto& rtxOption : rtxTextureOptions) {
@@ -3076,6 +3092,7 @@ namespace dxvk {
     auto foundTextureHash = std::optional<XXH64_hash_t> {};
     auto highlightColor = HighlightColor::World;
 
+    const std::lock_guard<std::recursive_mutex> textureMapLock(g_imguiTextureMapMutex);
     for (auto& [texHash, texImgui] : g_imguiTextureMap) {
       bool textureHasSelection = false;
 
@@ -3422,6 +3439,7 @@ namespace dxvk {
 
       float height = -1;
       uint32_t textureCount = 0;
+      const std::lock_guard<std::recursive_mutex> textureMapLock(g_imguiTextureMapMutex);
       for (const auto& [texHash, texImgui] : g_imguiTextureMap) {
         if (selected) {
           if (!selected->containsHash(texHash)) {
@@ -5247,6 +5265,8 @@ namespace dxvk {
 
       common->metaDustParticles().showImguiSettings();
 
+      common->metaRasterParticles().showImguiSettings();
+
       ImGui::Unindent();
     }
 
@@ -5291,6 +5311,14 @@ namespace dxvk {
 
       RemixGui::Separator();
       RemixGui::SliderFloat("Particle Softness", &RtxOptions::particleSoftnessFactorObject(), 0.f, 0.5f);
+      RemixGui::Checkbox("Skip See-Through Particle Spots", &RtxOptions::skipTransparentHitsObject());
+      RemixGui::SetTooltipToLastWidgetOnHover("Skips the lighting work where a ray crosses a fully see-through part of a particle (smoke sprite corners and edges). "
+                                              "Faster in thick smoke, with no change to the image at a threshold of 0.");
+      ImGui::BeginDisabled(!RtxOptions::skipTransparentHits());
+      RemixGui::SliderFloat("Skip Below Opacity", &RtxOptions::skipOpacityThresholdObject(), 0.f, 0.05f, "%.4f");
+      RemixGui::SetTooltipToLastWidgetOnHover("Also skips particle spots at or below this opacity. 0 changes nothing in the image; "
+                                              "0.004 (1/255) skips more in thick smoke but can thin out many very faint layers slightly.");
+      ImGui::EndDisabled();
       RemixGui::Separator();
       if (RemixGui::CollapsingHeader("Weighted Blended OIT", collapsingHeaderClosedFlags)) {
         RemixGui::Checkbox("Enable", &RtxOptions::wboitEnabledObject());
@@ -5432,6 +5460,7 @@ namespace dxvk {
         RemixGui::Checkbox("Compact Stable BLAS", &RtxOptions::compactStableBlasObject());
         RemixGui::DragInt("Compact BLAS Unchanged for N Frames", &RtxOptions::compactStableBlasFramesObject(), 1.f, 1, 100000);
         RemixGui::DragInt("Rebuild BLAS After N Refits (0 = never)", &RtxOptions::maxBlasRefitsBeforeRebuildObject(), 1.f, 0, 100000);
+        RemixGui::Checkbox("Rebuild Particle BLASes Instead of Refitting", &RtxOptions::rebuildParticleBlasObject());
         RemixGui::Checkbox("Temporal Passes Trace the Previous Frame's TLAS", &AccelManager::usePreviousTlasObject());
         RemixGui::Checkbox("Refit TLAS While Instances Are Unchanged", &AccelManager::tlasRefitObject());
         RemixGui::DragInt("TLAS: Full Build After N Refits", &AccelManager::tlasRefitRebuildFramesObject(), 1.f, 1, 1000);
@@ -5471,6 +5500,9 @@ namespace dxvk {
       RemixGui::DragInt("Max Imported Texture Dimension (0 = host cap only)", &RtxOptions::HostImport::maxCopiedTextureDimensionObject(), 16.f, 0, 16384);
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
+      RemixGui::Checkbox("Refresh Meshes in Their Own Buffers", &RtxOptions::HostImport::refreshGeometryInPlaceObject());
+      RemixGui::Checkbox("Trees Sway in the Wind (when the game sends wind)", &RtxOptions::WindDeform::enableObject());
+      RemixGui::Checkbox("Grass Sways in the Wind (when the game sends wind)", &RtxOptions::WindDeform::instanceShearObject());
       if (SpecularOcclusionOptions::enable()) {
         // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.
         bool forcedOn = true;
@@ -5556,6 +5588,11 @@ namespace dxvk {
         RemixGui::DragInt("Host Release From Level", &VramBudget::hostSignalLevelObject(), 0.05f, 1, 3);
         ImGui::EndDisabled();
         RemixGui::Checkbox("Release Empty Chunks Even Without Pressure (measure slack)", &VramBudget::releaseEmptyChunksAlwaysObject());
+        ImGui::TreePop();
+      }
+      if (ImGui::TreeNode("Allocation Trace##vrambudget")) {
+        RemixGui::Checkbox("Log Application Texture Allocations", &AllocationTrace::allocationTraceObject());
+        RemixGui::DragInt("Summary Interval (s, 0 = only when turned off)", &AllocationTrace::allocationTraceSummarySecondsObject(), 1.f, 0, 3600);
         ImGui::TreePop();
       }
       ImGui::Unindent();

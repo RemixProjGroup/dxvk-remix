@@ -205,6 +205,8 @@ namespace remix {
     Result< void >                    SetGameValue(const char* key, const char* value);
     // Added in 1.9. Not available through the bridge.
     Result< void >                    SetDistortionVolumes(const remixapi_DistortionVolume* volumes, uint32_t count);
+    // Added in 1.17. Not available through the bridge.
+    Result< void >                    DrawParticleBatch(const remixapi_ParticleBatchInfo& info);
     remixapi_ErrorCode                GetGameValue(const char* key, char* out_buffer, uint32_t in_buffer_size, uint32_t* out_actual_size);
     // Added in 1.1. Both return REMIXAPI_ERROR_CODE_NOT_INITIALIZED on a runtime that does not have them.
     Result< uint32_t >                QueryStructSupport(uint32_t function, remixapi_StructType sType);
@@ -275,7 +277,7 @@ namespace remix {
         return status;
       }
 
-      static_assert(sizeof(remixapi_Interface) == 464,
+      static_assert(sizeof(remixapi_Interface) == 472,
                     "Change version, update C++ wrapper when adding new functions");
 
       remix::Interface interfaceInCpp = {};
@@ -324,6 +326,13 @@ namespace remix {
       return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
     }
     return m_CInterface.SetDistortionVolumes(volumes, count);
+  }
+
+  inline Result< void > Interface::DrawParticleBatch(const remixapi_ParticleBatchInfo& info) {
+    if (!m_CInterface.DrawParticleBatch) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+    return m_CInterface.DrawParticleBatch(&info);
   }
 
   inline Result< void > Interface::SetGameValue(const char* key, const char* value) {
@@ -1228,6 +1237,19 @@ namespace remix {
       angularDiameterDegrees = 0.5f;
       volumetricRadianceScale = 1.0f;
       STATIC_ASSERT_SIZEOF(remixapi_LightInfoDistantEXT, 40);
+    }
+  };
+
+  // Chain on a LightInfo to scale the light's bounce light, see remixapi_LightInfoIndirectEXT.
+  struct LightInfoIndirectEXT : remixapi_LightInfoIndirectEXT {
+    LightInfoIndirectEXT() {
+      sType = REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT;
+      pNext = nullptr;
+      bodySize = 16;
+      revision = 1;
+      indirectRadianceScale = 1.0f;
+      reserved = 0;
+      STATIC_ASSERT_SIZEOF(remixapi_LightInfoIndirectEXT, 32);
     }
   };
 

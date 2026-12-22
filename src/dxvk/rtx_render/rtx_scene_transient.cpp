@@ -84,6 +84,7 @@ namespace dxvk {
       uint16_t doubleSided;
       uint16_t sortOrder;  // 0x100 when unset
       XXH64_hash_t instancing;
+      XXH64_hash_t instanceWind;
     } data {};
     data.legacyMaterial = state.drawCall.getMaterialData().getHash();
     data.drawCallId = state.drawCall.drawCallID;
@@ -91,6 +92,11 @@ namespace dxvk {
     data.sortOrder = state.sortOrder.has_value() ? uint16_t(*state.sortOrder) : uint16_t(0x100);
     if (!state.gpuInstancingTransforms.empty()) {
       data.instancing = XXH3_64bits(state.gpuInstancingTransforms.data(), state.gpuInstancingTransforms.size() * sizeof(Matrix4));
+    }
+    // rtx.windDeform.instanceShear: the wind changes every frame, and only a full update carries it to the instance.
+    const std::optional<PointInstancerWind>& instanceWind = state.drawCall.getTransformData().instanceWind;
+    if (instanceWind.has_value()) {
+      data.instanceWind = XXH3_64bits(&*instanceWind, sizeof(PointInstancerWind));
     }
     const Matrix4& textureTransform = state.drawCall.getTransformData().textureTransform;
     return XXH3_64bits_withSeed(&data, sizeof(data), XXH3_64bits(&textureTransform, sizeof(textureTransform)));
@@ -112,7 +118,10 @@ namespace dxvk {
       const std::shared_ptr<MaterialData> keepAlive = fork_hooks::externalDrawMaterialReplacement(replacer, material);
       // A frontend-resolved draw is tagged for light conversion by its legacy material, as on the external-draw path.
       const XXH64_hash_t lightHash = state.frontendResolved ? state.drawCall.getMaterialData().getHash() : material->getHash();
-      if (material->getParticleSystemDesc() != nullptr || RtxOptions::shouldConvertToLight(lightHash)) {
+      const XXH64_hash_t texHash = state.frontendResolved ? kEmptyHash : SceneManager::materialPrimaryTextureHash(material);
+      if (material->getParticleSystemDesc() != nullptr ||
+          RtxOptions::shouldConvertToLight(lightHash) ||
+          (texHash != kEmptyHash && RtxOptions::shouldConvertToLight(texHash))) {
         return false;
       }
     }
@@ -214,6 +223,7 @@ namespace dxvk {
       const MaterialData& material = m_scene.prepareExternalSubmeshDrawCall(state, submeshesRef, i, keepAlive);
       const SceneDraw& drawCall = state.drawCall;
       Submesh& sub = entry.subs[i];
+      sub.pickingTextureHash = drawCall.pickingTextureHash;
       if (material.getIgnored()) {
         continue;
       }
@@ -250,7 +260,12 @@ namespace dxvk {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
       }
       instance->setSceneOwnedHandle(entry.id);
-      m_scene.trackObjectPickingMeta(drawCall, instance->surface.objectPickingValue);
+      if (state.frontendResolved) {
+        m_scene.trackObjectPickingMeta(drawCall, instance->surface.objectPickingValue);
+      } else {
+        instance->surface.objectPickingValue = SceneManager::resolveApiObjectPickingValue(state.drawCall.drawCallID, *instance);
+        m_scene.trackObjectPickingMeta(sub.pickingTextureHash, instance->surface.objectPickingValue);
+      }
       entry.plainMain = entry.plainMain && isPlainMainInstance(*instance);
     }
     for (Submesh& old : previous) {
@@ -265,7 +280,7 @@ namespace dxvk {
     return true;
   }
 
-  void TransientLane::keep(Entry& entry) {
+  void TransientLane::keep(Entry& entry, bool frontendResolved) {
     // What the preserve path did per frame for an unchanged draw: frame / camera stamps, view- and player-model
     // registration, billboards, instance events (OMM).
     for (const Submesh& sub : entry.subs) {
@@ -275,7 +290,11 @@ namespace dxvk {
       const SceneDraw& input = sub.instance->getBlas()->input;
       m_scene.preserveInstance(*sub.instance, &input);
       m_scene.m_instanceManager.preserveInstance(*sub.instance, input, nullptr);
-      m_scene.trackObjectPickingMeta(input, sub.instance->surface.objectPickingValue);
+      if (frontendResolved) {
+        m_scene.trackObjectPickingMeta(input, sub.instance->surface.objectPickingValue);
+      } else {
+        m_scene.trackObjectPickingMeta(sub.pickingTextureHash, sub.instance->surface.objectPickingValue);
+      }
     }
   }
 
@@ -355,7 +374,7 @@ namespace dxvk {
       bool done = false;
       if (sameDescription && samePose) {
         if (!moved) {
-          keep(*entry);
+          keep(*entry, state.frontendResolved);
           ++m_stats.kept;
           done = true;
         } else if (entry->plainMain) {
@@ -389,6 +408,16 @@ namespace dxvk {
           }
           if (!refused) {
             (void) anyMoved;
+            for (const Submesh& sub : entry->subs) {
+              if (sub.instance == nullptr || sub.instance->getBlas() == nullptr) {
+                continue;
+              }
+              if (state.frontendResolved) {
+                m_scene.trackObjectPickingMeta(sub.instance->getBlas()->input, sub.instance->surface.objectPickingValue);
+              } else {
+                m_scene.trackObjectPickingMeta(sub.pickingTextureHash, sub.instance->surface.objectPickingValue);
+              }
+            }
             entry->objectToWorld = objectToWorld;
             ++m_stats.moved;
             done = true;

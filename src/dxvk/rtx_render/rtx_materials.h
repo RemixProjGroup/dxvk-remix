@@ -37,6 +37,7 @@
 #include "rtx/concept/surface/surface_shared.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/instance_definitions.h"
+#include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
 #include "rtx/concept/surface_material/core_surface_material_shared.h"
 #include "rtx_material_data.h"
 #include "../../lssusd/mdl_helpers.h"
@@ -637,6 +638,9 @@ struct RtSurface {
   std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
   // instancesToObject came from the host (Remix API instancing), not a USD PointInstancer.
   bool instancesFromHost = false;
+  // rtx.windDeform.instanceShear: the wind that leans each host placement. Null: none. A pointer, since most
+  // instances have none.
+  std::shared_ptr<const PointInstancerWind> instanceWind;
   // on the GPU, multiple copies of this surface with different transforms will exist.  They will be in a continuous block, starting at surfaceIndexOfFirstInstance.
   size_t surfaceIndexOfFirstInstance = SIZE_MAX;
 };
@@ -653,6 +657,11 @@ struct LegacyMaterialDefaults {
              "The grazing-angle Fresnel reflectivity (F90) of non-replaced legacy materials, from 0 to 1. 1 keeps "
              "standard Schlick Fresnel, and lower values reduce the white sheen at glancing angles. Replacement "
              "materials keep their standard Fresnel response.");
+  RTX_OPTION("rtx.legacyMaterial", bool, applyToApiMaterials, false,
+             "Shades materials created through the Remix API, and replacement materials, with rtx.legacyMaterial.specularLevel "
+             "and rtx.legacyMaterial.fresnelGrazing, as non-replaced legacy materials are. Turn it on for a game integration "
+             "that converts its own materials to API materials, so they look like the same materials drawn through D3D9. "
+             "Read when a material is built.");
   RTX_OPTION("rtx.legacyMaterial", float, anisotropy, 0.f,
                   "The default roughness anisotropy to use for non-replaced \"legacy\" materials. "
                   "Should be in the range -1 to 1, where 0 is isotropic.");

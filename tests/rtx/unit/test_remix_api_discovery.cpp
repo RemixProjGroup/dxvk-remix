@@ -93,7 +93,7 @@ namespace {
     if constexpr (function == 0) {
       return true;
     } else {
-      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) == 1;
+      return remixapi_discovery::runtimeStructRevision(function, pnext::detail::ToEnum<T>) >= 1;
     }
   }
 
@@ -205,8 +205,27 @@ namespace {
               bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, sType),
             "the bridge forwards the same light structs on UpdateLightDefinition as on CreateLight");
     }
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO) == 0,
-          "the bridge does not forward SetupCamera");
+    for (const bool vnextClient : { false, true }) {
+      check(bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_SETUP_CAMERA, REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT, vnextClient) == 1,
+            "the bridge forwards SetupCamera with its parameters and frame events");
+    }
+    for (const bool vnextClient : { false, true }) {
+      for (uint32_t s = 0; s <= 64; ++s) {
+        const auto sType = static_cast<remixapi_StructType>(s);
+        check(bridgeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, sType, vnextClient) ==
+                bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, sType, vnextClient),
+              "the bridge forwards the same structs on retained instances as on DrawInstance");
+      }
+    }
+    for (const bool vnextClient : { false, true }) {
+      check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_MESH_INFO_REFRESH_GEOMETRY_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_ASSET_KEY_EXT, vnextClient) == 1 &&
+            bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT, vnextClient) == 1,
+            "the bridge forwards albedo tints, geometry refreshes, mesh asset keys and GPU instancing");
+    }
     // Clients before 1.5 keep the forwarding they had.
     check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH_FROM_BUFFERS, REMIXAPI_STRUCT_TYPE_MESH_DESC_INFO, false) == 0,
           "the bridge does not forward CreateMeshFromBuffers for old clients");
@@ -236,8 +255,10 @@ namespace {
     check(bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_BONE_PALETTE_EXT) == 1 &&
           bridgeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_MATERIAL_OVERRIDE_EXT) == 1,
           "the bridge forwards bone palettes and material overrides on DrawInstance");
-    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT) == 0,
-          "the bridge drops GPU instancing");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_GPU_INSTANCING_EXT) == 1,
+          "the bridge forwards GPU instancing on instance descriptions");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_MESH, REMIXAPI_STRUCT_TYPE_MESH_INFO_SECONDARY_TEXCOORD_EXT) == 0,
+          "the bridge drops second texture coordinate sets");
     check(bridgeForwardsStruct(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) &&
           bridgeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, static_cast<remixapi_StructType>(0x4E561FFF)) == 0,
           "an unknown flat struct is forwarded, and reported as the runtime reports it");
@@ -317,6 +338,32 @@ namespace {
           bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPEN_PBR_EXT,
                                          REMIXAPI_VERSION_MAKE(1, 12, 0)) == 1,
           "the bridge forwards the OpenPBR inputs as a flat struct");
+    // Instance wind (1.15): revision 2 on DrawInstance only, a flat struct the bridge forwards from 1.6 on.
+    check(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT == 0x4E56100B && isFlatStruct(REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT),
+          "the instance wind is the flat sType 0x4E56100B, as on the Fallout 4 line");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 2 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_RETAINED_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 0 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 0 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT) == 0,
+          "only DrawInstance reads the per-frame instance wind, at revision 2");
+    check(bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT,
+                                         REMIXAPI_VERSION_MAKE(1, 15, 0)) == 2 &&
+          bridgeStructRevisionForVersion(REMIXAPI_FUNCTION_DRAW_INSTANCE, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT, k15) == 0,
+          "the bridge forwards the instance wind as a flat struct to 1.6 and later callers");
+    for (uint32_t function : kFunctions) {
+      check(runtimeStructRevision(function, static_cast<remixapi_StructType>(0x4E56100Cu)) == 0,
+            "0x4E56100C, reserved for the Fallout 4 line's 1.16, is read by no function");
+    }
+    // The bounce light factor of lights (1.19).
+    check(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT == 0x4E56100F && isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT),
+          "the light's bounce light factor is the flat sType 0x4E56100F");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 1 &&
+          runtimeStructRevision(REMIXAPI_FUNCTION_UPDATE_LIGHT_DEFINITION, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 1,
+          "both light functions read the bounce light factor");
+    check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_MATERIAL, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 0,
+          "only lights read the bounce light factor");
+    check(bridgeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT) == 0,
+          "the bridge does not forward the bounce light factor");
     // Light gobos (1.8).
     check(isFlatStruct(REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT), "the light gobo is a flat struct");
     check(runtimeStructRevision(REMIXAPI_FUNCTION_CREATE_LIGHT, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_GOBO_EXT) == 1 &&

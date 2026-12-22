@@ -34,6 +34,7 @@
 #include "rtx_session_log.h"
 #include "rtx_asset_exporter.h"
 #include "rtx_options.h"
+#include "rtx_host_particles.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_host_calibration.h"
 #include "rtx_bindless_resource_manager.h"
@@ -94,6 +95,7 @@
 
 // Destructor requires the struct definitions
 #include "rtx_sky.h"
+#include "rtx_allocation_trace.h"
 
 namespace dxvk {
 
@@ -912,6 +914,11 @@ namespace dxvk {
         recordGpuStageTiming("DlssNR");
         m_perfCpu.dlssNr = dlssNrEnabled;
 
+        // Raster particles are drawn after DLSS-NR, which would denoise their streaks, and before the
+        // post-processing stack, so every post effect applies to them.
+        m_common->metaRasterParticles().dispatch(*this, m_state, rtOutput);
+        recordGpuStageTiming("RasterParticles");
+
         // Final output pass converts the linear post-tonemap LDR image to sRGB and applies
         // dithering as the very last step. SRGB conversion is suppressed for screenshot
         // captures (WAR for TREX-553: NVTT implicitly applies sRGB during dds->png conversion
@@ -1028,6 +1035,7 @@ namespace dxvk {
       // Fallback inject (is a no-op if already injected this frame, or no valid RT scene)
       injectRTX(cachedReflexFrameId, targetImage);
     }
+    m_common->metaRasterParticles().onFrameEnd();
 
 #ifdef REMIX_DEVELOPMENT
     queryAvailableResourceAliasing();
@@ -1071,6 +1079,8 @@ namespace dxvk {
 
     // This needs to happen at the end of frame, after ImGUI rendering
     GpuMemoryTracker::onFrameEnd();
+
+    AllocationTrace::onPresent(*this);
   }
 
   void RtxContext::updateMetrics(const float gpuIdleTimeMilliseconds) const {
@@ -2161,6 +2171,10 @@ namespace dxvk {
     constants.wboitEnergyLossCompensation = RtxOptions::wboitEnergyLossCompensation();
     constants.wboitDepthWeightTuning = RtxOptions::wboitDepthWeightTuning();
     constants.wboitEnabled = RtxOptions::wboitEnabled();
+    constants.unorderedSkipHitOpacity = RtxOptions::skipTransparentHits()
+      ? std::max(RtxOptions::skipOpacityThreshold(), 0.0f)
+      : -1.0f;
+    constants.psrUnorderedResolveMaxSteps = secondary_rays::psrMaxSteps(RtxOptions::psrMaxSteps());
 
     constants.eyeArgs.enableEyes = RtxOptions::Eye::enable();
     constants.eyeArgs.normalBendingEyeball = RtxOptions::Eye::eyeballSphereOffset();

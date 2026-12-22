@@ -20,6 +20,8 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <cstring>
+
 #include "rtx_pre_exposure.h"
 #include "rtx_lights.h"
 #include "rtx_light_manager.h"
@@ -1221,6 +1223,7 @@ void RtLight::copyFrom(const RtLight& light) {
   isDynamic = light.isDynamic;
   ignoreViewModel = light.ignoreViewModel;
   atmosphereCloudShadowed = light.atmosphereCloudShadowed;
+  indirectRadianceScale = light.indirectRadianceScale;
   isSkyProviderLight = light.isSkyProviderLight;
   m_type = light.m_type;
   
@@ -1538,6 +1541,15 @@ void RtLight::writeGPUData(unsigned char* data, std::size_t& offset, const bool 
     m_distantLight.writeGPUData(data, offset, this->ignoreViewModel, this->atmosphereCloudShadowed);
     break;
   }
+
+  // Note: The bounce light factor is common to every light type, so it is added to the flag word that each typed light
+  // writes last, see lightIndirectRadianceScaleShift in light_types.h.
+  assert(indirectRadianceScale >= 0.0f && indirectRadianceScale <= kMaxIndirectRadianceScale);
+  uint32_t flags;
+  std::memcpy(&flags, data + offset - sizeof(flags), sizeof(flags));
+  assert(((flags >> lightIndirectRadianceScaleShift) & lightIndirectRadianceScaleMask) == 0);
+  flags |= static_cast<uint32_t>(glm::packHalf1x16(indirectRadianceScale)) << lightIndirectRadianceScaleShift;
+  std::memcpy(data + offset - sizeof(flags), &flags, sizeof(flags));
 }
 
 Vector4 RtLight::getColorAndIntensity() const {

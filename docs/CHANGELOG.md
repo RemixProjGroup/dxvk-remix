@@ -28,13 +28,107 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-15
+## 2026-12-21
 
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).
-- Commits: this commit.
+- Commits: PR #115.
 - Docs: [RemixApi.md](RemixApi.md)
+
+### Remix API 1.19: a light's bounce light
+API lights can scale the light they add after a bounce with `remixapi_LightInfoIndirectEXT`, so a host can keep a light's direct light on the surfaces the camera sees while dropping or weakening its bounce light, for games whose lights never lit their surroundings indirectly. The factor (default 1) is packed as a half float into spare bits of the light's flag word, so the light stays 64 bytes, and the indirect integrator multiplies the light sample by it before the light is evaluated; ReSTIR GI, SHaRC, NRC and the NEE cache take their light from those vertices and see the scaled value.
+- Options: none. The factor is per light API data, so there is no menu control.
+- Commits: PR #131.
+- Docs: [RemixApi.md](RemixApi.md)
+
+## 2026-12-19
+
+### Trees and grass sway in the wind (Remix API 1.15, opt-in)
+Ported from the Fallout 4 alpha runtime. Trees and grass in the path-traced scene stood still while the game's raster moved them with its vertex-shader wind. A host can now chain `remixapi_InstanceInfoWindEXT` on `DrawInstance`. Trees (`REMIXAPI_WIND_MODEL_FO4_TREE`): a compute pass moves the instance's vertices with Fallout 4's tree wind and the instance's own BLAS is refit, so shadows, reflections and motion vectors follow. Grass (`REMIXAPI_WIND_MODEL_FO4_GRASS`, revision 2): the instancing pass leans each GPU-instanced placement's ray-tracing transform toward the wind, with no geometry copies or refits. Both options are off by default; off, or without the struct, the runtime renders and costs exactly as before. The API version stays 1.17; 1.15 is the version this struct has on both lines, and 1.14 and 1.16 still have no struct on dev.
+- Known limit: a wind tree's own BLAS is built without an opacity micromap, so its leaf cutouts are alpha tested while tracing. Dev never refits a BLAS that holds a micromap (the device-loss guard of PR #93, kept), so with one every swaying tree would be fully rebuilt every frame. The Fallout 4 alpha line refits wind BLASes with their micromaps. Refitting them on dev behind an option that is off by default is left for a decision after a device-loss test. Wind BLASes are also not rebuilt by `rtx.rebuildParticleBlas`.
+- Options: added `rtx.windDeform.enable` (default off, "Trees Sway in the Wind") and `rtx.windDeform.instanceShear` (default off, "Grass Sways in the Wind"), under Host Integration (API).
+- Commits: the commit that adds this entry (Fallout 4 line 81f74907699, c68d7bc5a02).
+- Docs: [RemixApi.md](RemixApi.md), "Instance wind (1.15)" and "Version numbers shared with the Fallout 4 line"
+
+### Raster particles: rain and snow drawn over the path-traced frame
+Rain and snow drawn as blended scene geometry cost every ray that crosses them and are smeared by the denoisers and the upscaler. Raster particles are GPU-simulated emitters drawn in linear HDR after the upscaler and DLSS-NR and before the post-processing stack: lit by the volumetric radiance cache and the sky, depth-tested against the scene at render resolution, kept out under cover by shelter rays that alpha-test cut-out roofs and stop at glass, inside the haze like the scene around them, and hidden at the view model. Rain and snow amounts come from the weather presets (`weather.rain`, `weather.snow`, blended like the sky) or the `__precip.*` game values. They are not seen in reflections, refractions or shadows. Ported from the Fallout 4 alpha line without its surface wetness, which is not on dev.
+- Options: added `rtx.rasterParticles.*` (`enable` default off; budget, spawn budget, rain and snow amounts and looks, shelter, light gain, background light, ambient, anisotropy, minimum width, view-model hiding, debug view). Graphics presets set the particle budget and spawn budget. With `enable` off nothing changes.
+- Measured: Fallout 4, rain at noon, 1920x1080 output, DLSS Performance, RTX 5080: the `RasterParticles` stage takes 0.06 ms (about 27,000 drops), where the game's own rain traced as blended sheets cost about 3.8 ms (two runs, not an in-run A/B).
+- Commits: this PR.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md), [RemixPrecipAPI.md](../documentation/RemixPrecipAPI.md)
+
+### Host particles drawn without ray tracing (Remix API 1.17)
+A host's own particles (smoke, dust, steam) could only be drawn as scene geometry, so every camera ray through them ran up to 128 any-hit steps with a material and lighting evaluation each, and their BLASes were rebuilt every frame. `remixapi_DrawParticleBatch` hands already simulated, textured quads to the raster particle pass instead: sorted back to front, lit like the traced particles (the volumetric radiance cache read per pixel, the sky provider's light scaled by the haze froxels' sky visibility), fogged by the haze, depth-tested against the scene with a soft fade, and drawn after the upscaler. A host can keep them in mirrors, glass and water by also drawing the same quads with `remixapi_InstanceInfoRayVisibilityEXT` (`REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY`): camera rays skip that copy, reflection, refraction and indirect rays see it, and it gets no opacity micromaps. Hosts that call neither see no change. Raster particles are also tested against mirrors and glass without a sky provider (the geometry resolver now writes the PSR surface distance in world units then; the composite without a sky provider does not read it). Batches sent while no frame is ray traced (ray tracing off, shaders still compiling) are dropped at the end of their frame.
+This changes the picture in every game with a first-person view model: what is seen reflected in or refracted through it (a scope lens, polished metal) now counts as part of the view model, so motion blur and depth of field leave it sharp like the rest of the weapon.
+- Options: added `rtx.unorderedResolve.psrMaxSteps` (default 128, the previous limit): the most particle and decal hits a PSR ray walks; 32 matches indirect rays.
+- API: 1.17. Dev goes from 1.13 to 1.17 so that the version and the new slot mean the same as on the Fallout 4 alpha line; 1.14 to 1.16 are that line's versions and append no slot ([RemixApi.md](RemixApi.md), "Version numbers shared with the Fallout 4 line").
+- Commits: this PR.
+- Docs: [RemixApi.md](RemixApi.md), [RasterParticles.md](../documentation/RasterParticles.md)
+
+### Cheaper ray tracing through particles
+Every place a primary or PSR ray crossed a particle ran the full material, the froxel lighting and the fog attenuation, even where the particle is fully see-through, such as the empty corners and soft edges of smoke sprites. With the option on, the hit's opacity (texture alpha, vertex alpha, soft-particle fade) is read first and a hit that adds nothing is skipped. At the default threshold of 0 the image is the same. Glowing materials whose emission does not follow their opacity, parallax and eye materials are always fully evaluated.
+- Options: added `rtx.unorderedResolve.skipTransparentHits` (default off) and `rtx.unorderedResolve.skipOpacityThreshold` (default 0; a small value such as 0.004 skips nearly see-through hits too, a quality trade-off).
+- Commits: this PR.
+
+### Cheaper per-frame mesh refreshes and particle BLASes
+Meshes refreshed every frame with `remixapi_MeshInfoRefreshGeometryEXT` (game particles, effect meshes) allocated new vertex and index buffers on every refresh, and particle BLASes were refit from a tree built for positions the particles had long left. A same-size refresh can now write into the surface's own buffers (a rotation of physical slices, as D3D9 discards a dynamic buffer), and particle BLASes can be rebuilt each frame into a spare BLAS, so neither allocates per frame. The image is the same.
+- Options: added `rtx.hostImport.refreshGeometryInPlace` (default off) and `rtx.rebuildParticleBlas` (default off).
+- Logs: `[MeshRefresh]` counts surfaces written in place and allocated; `[AccelMem]` counts particle rebuilds and spare reuses.
+- Commits: this PR.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
+
+### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
+A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.
+- Options: none.
+- Commits: this branch (fix/20261219-api-replacement-lifetime).
+
+### Fix: more DXGI start-up hangs go to the system DXGI
+Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
+- Options: none.
+- Commits: PR #118.
+
+### Fix: picking parts of API meshes and API meshes without a picking value
+Object picking (the Remix menu and `pick_RequestObjectPicking`) now works on retained (`CreateRetainedInstances`, `DescribeInstances`), transient (`DrawInstance`) and multi-part API instances. Every part of a mesh keeps the host's `objectPickingValue`, so picking any part returns it and `pick_HighlightObjects` with it highlights the whole mesh. API instances the host gave no value get one made by the runtime, with the high bit set, outside editor mode. Instances that share a value no longer log a warning, and the Remix menu finds the textures of all of them.
+- Options: none.
+- Commits: PR #118.
+- Docs: [RemixApi.md](RemixApi.md), "Object picking values"
+
+### Texture lists now apply to API draws (check your rtx.conf)
+API draws now take every texture category the D3D9 path takes, such as `rtx.ignoreBakedLightingTextures`, `rtx.ignoreAlphaOnTextures`, `rtx.opacityMicromapIgnoreTextures`, the decal, hair card, player model, particle emitter and smooth normals lists, from the albedo texture of opaque materials and now also the transmittance texture of translucent ones. `rtx.lightConverter` now also matches an API draw's texture hash, not only its material hash, and retained draws follow a change of it while the game runs. This changes what existing API games look like: texture hashes already in their `rtx.conf` that did nothing for API draws before now take effect, so game authors should check their texture lists and `rtx.lightConverter` entries. Light conversion of meshes whose vertices stay on the GPU places the light at the centre of the bounding box.
+- Options: none (existing texture lists now also apply to API draws).
+- Commits: PR #118.
+
+### Fix: 32-bit indices read as 16-bit in CPU geometry reads
+`GeometryBufferData::getIndex32` read only the low 16 bits of each 32-bit index. Meshes with more than 65,535 vertices got wrong vertices in the paths that read indices on the CPU: the light conversion centre, opacity micromaps and ray portals.
+- Options: none.
+- Commits: PR #118.
+
+### Fix: API games report the Remix UI as open during the first-use welcome screen
+`remixapi_GetUIState` returns `REMIXAPI_UI_STATE_BASIC` while the first-use welcome screen is shown, instead of `REMIXAPI_UI_STATE_NONE`. Hosts that release the mouse or stop game input while the Remix UI is open now do so for the welcome screen too, so it can be clicked.
+- Options: none.
+- Commits: PR #118.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Fix: start-up hang when a Vulkan layer or driver asks for DXGI
+On some Windows PCs D3D11 games that use the game-folder dxgi.dll forwarder hung with a black window at start, often with no log. (D3D9 games have no such forwarder and were not affected.) While the shared Vulkan instance is created, a Vulkan layer or driver can create a DXGI factory on the same thread: the NVIDIA present layer does it from vkEnumeratePhysicalDevices, and Intel's Vulkan driver loads IntelControlLib.dll during vkCreateInstance, which does it when an Intel integrated GPU is enabled. The game folder's dxgi.dll forwards that call to this module, whose DXGI factory then waited forever for the instance it was part of. Such a call now goes to the system dxgi.dll, and the log says so once.
+- Options: none.
+- Commits: the commit of branch `fix/20261219-dxgi-reentry`.
+
+### Multicore scaling for CPU worker pools and particle emitter spawn prep (opt-in)
+The processor count the runtime sizes its worker pools from now counts the logical processors of all Windows processor groups (`GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`), instead of only the group the process started in, and the worker pools clamp it to 255 so 256 or more threads cannot wrap to 0. `rtx.numGeometryProcessingThreads = 0` picks the D3D9 geometry worker count from the processor count (one worker per three logical processors, at least 2, at most 4, since each worker busy-waits, where 0 used to mean 1 worker), and `rtx.particles.parallelSpawnContextPrep` prepares emitter spawn data on several threads in frames with 256 or more spawning emitters. The ray-tracing pipeline finalizer keeps `cores / 4` workers (now capped at 16) until a larger pool is measured, and `fast::parallel_memcpy` copies one contiguous stripe of chunks per task (at most one per logical processor, up to 32) instead of leaving the split to PPL's default partitioner.
+- Options: added `rtx.particles.parallelSpawnContextPrep` (default off); `rtx.numGeometryProcessingThreads` gains the value 0 for an automatic count (default stays 2). Both are preset-independent: the best thread count depends on the CPU, not on the quality preset.
+- Measured: not measured yet. By default the geometry pool keeps 2 workers and spawn prep stays on one thread until a before/after measurement shows a gain.
+- Commits: the commits of PR #119 (branch `pr/119-murray`).
+
+## 2026-12-14
+
+### Fix: lamp-lit surfaces boil in performance mode
+Performance mode's reduced direct light no longer turns off RTXDI's initial visibility ray. With only 2 initial candidates and 1 spatial sample, a lamp hidden behind a wall or inside its shade won the pick on its unshadowed weight, the shadow ray then left the pixel dark, and walls and tables lit by lamps boiled on the Medium and Low presets. It still lowers the sample counts and the bias correction.
+- Options: none (`rtx.ptPerformance.reducedDirectLight` keeps its default; its description changed).
+- Measured: New Vegas Prospector Saloon, standing still, 1080p at render scale 0.75, Ray Reconstruction, RTX 5080: mean frame-to-frame change of the shown image 0.95 → 0.64 (0.60 with performance mode off); frame rate 131.7 fps both ways (3 alternating 8 s windows each).
+- Commits: the commit of branch `fix/20261214-reduced-direct-light-visibility`.
+- Docs: [PtPerformance.md](../documentation/PtPerformance.md)
 
 ## 2026-12-11
 
@@ -42,6 +136,10 @@ Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `
 A presenter that recreates its own swap chain (a resize, a lost swap chain, or the DLSS frame generation presenter matching its image count to the frame multiplier) now passes the current swap chain as `oldSwapchain` instead of destroying it first. On a tester's RTX 5070 Ti, a window whose swap chain had been destroyed after showing frames stayed in use for the rest of the session: every later create failed with `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR` and the game showed no picture. The presenter switch from the 2026-12-10 fix already retired the old swap chain this way, and that create succeeded on the same machine.
 - Options: none.
 - Commits: the commits of branch `fix/20261211-recreate-retires-swapchain`.
+
+### Crash fix: the texture list of the Remix menu is locked
+The list of game textures that the Remix menu shows had no lock, so a texture added on one thread while another thread released one or the menu read the list could crash the runtime. It happened in New Vegas while a save loaded, when the plugin imported textures through the Remix API. Every read and change of the list now takes one lock.
+- Commits: the commit that adds this entry.
 
 ## 2026-12-13
 
@@ -67,6 +165,44 @@ A glass or water pixel picks at random between the surface it reflects and the s
 - Options: none. Visible mostly with the first bounce lobe dithering off (`rtx.enableFirstBounceLobeProbabilityDithering`), which the DLSS Ray Reconstruction preset and sparse rendering do.
 - Commits: this commit.
 
+### Bridge: GetUIState answers, and the client reports its CPU copies
+`GetUIState` through the 32-bit bridge says whether a Remix menu is open instead of always saying none. The client exports `BridgeClient_GetMemoryStats`, the size and number of its CPU copies of surfaces and buffers, for hosts that watch the address space of a 32-bit game.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: GPU instancing, albedo tints, geometry refreshes and mesh asset keys
+The 32-bit bridge forwards `remixapi_InstanceInfoGpuInstancingEXT`, `remixapi_MaterialInfoOpaqueAlbedoTintEXT`, `remixapi_MeshInfoRefreshGeometryEXT` and the `remixapi_AssetKeyEXT` of a mesh. They were dropped before, so a 32-bit host could not instance on the GPU, tint a shared texture, morph a mesh in place or name its meshes for replacements.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Remix API 1.13: D3D9 textures sampled in place; batched meshes and VRAM stats through the bridge
+- `ImportD3D9TextureVNext` takes three more flags: sample the game's own image instead of a copy, read it as sRGB, and read alpha as 1. A host that will not rewrite a texture saves its second copy in VRAM.
+- The 32-bit bridge forwards `CreateMeshBatched` and `GetVramStats`.
+- The bridge client gives a mesh hash that is still live its existing handle, so refreshing a mesh no longer adds a handle on the server each time. It refuses skinning arrays that are too short instead of reading past them.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can show their own settings in the developer menu
+The host-settings calls now reach the runtime through the 32-bit bridge, so a 32-bit plugin's options get live controls in the developer menu. Checking for changes costs no wait in a frame where nothing changed. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can keep instances on the runtime side
+The retained-instance calls now reach the runtime through the 32-bit bridge. A 32-bit plugin registers an instance once and sends one draw call per frame for all of them, instead of one message per object per frame. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
+### Bridge: 32-bit games can set the camera through the Remix API
+`SetupCamera` and `SetCameraMediumMaterial` now reach the runtime through the 32-bit bridge, where both were missing. A 32-bit plugin can send its own camera, with camera cuts and origin shifts, and say what the camera is inside, such as water. From New Vegas RTX.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApiChangelog.md](../documentation/RemixApiChangelog.md)
+
 ### Hide texture repetition on ground, rock and walls (hex tiling)
 Textures tagged "Hide Texture Repetition" are shown as random patches that fade into each other, so a texture that repeats many times no longer shows a grid. Light bounces read one patch picked at random; directly visible surfaces and mirrors mix the patches, so the denoiser guides stay free of noise. Not for bricks, planks or tiles. Works on opaque surfaces only and leaves opacity alone. Baked terrain is excluded.
 - Options: added `rtx.hexTilingTextures` (empty, so nothing changes), `rtx.hexTiling.enable` (default on: the tag is the opt-in, and this is the switch to compare with), `rtx.hexTiling.cellSize` (0.5), `rtx.hexTiling.blendSharpness` (16), `rtx.hexTiling.heightInfluence` (32: the height map, where there is one, decides which patch shows at a border, so stones mostly stay whole), `rtx.hexTiling.enableRotation` (off), `rtx.hexTiling.blendPrimarySurfaces` (on). Not set by the graphics presets: the extra texture reads happen only near the patch borders of tagged surfaces, and the low presets need the noise-free guides most.
@@ -74,6 +210,27 @@ Textures tagged "Hide Texture Repetition" are shown as random patches that fade 
 - Measured: offline only. SPIR-V of 16 variants: G-buffer +1.9 to 2.3% (19 to 20 KB), indirect integration +0.4 to 0.5% (6 KB), NEE integration +1.6%, NEE cache update +3.0% (5 KB), direct integration, ray generation and raster first hit unchanged. No GPU record or payload grows. Frame time and pipeline compile time are not measured yet.
 - Commits: this commit.
 - Docs: [HexTiling.md](../documentation/HexTiling.md), [RtxOptions.md](../RtxOptions.md), [RemixApi.md](RemixApi.md)
+### Fix: a failed texture read no longer shows uninitialized memory
+When a mip could not be read from disk, the texture manager still swapped in a new image with nothing copied into it. The texture now keeps the mips it has and asks again later, and the log names up to 64 such files instead of one. From New Vegas RTX 1.2.0.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: turning replacements off no longer leaves replacement instances on API draws
+When a mesh replacement went away, an external draw kept the replacement's prim slots. With a different number of submeshes, instances had no slot and were never collected, so the game slowed down over time. External draws now start over when the replacement is gone or the submesh count changed. From New Vegas RTX 1.2.0; the other direction was already handled.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### VRAM: game textures leave the texture cache when the game releases them, and an allocation trace
+The texture cache let go of a game texture only at a scene clear, and dev keeps the scene through camera cuts, so every render target or texture a ray traced D3D9 draw had sampled stayed in VRAM for the whole session (in New Vegas about 16 MiB per pause-menu opening at 2560x1600, and about 9 GB over an hour in one tester's log). When the game releases a D3D9 texture, its cache entry is now freed a few frames later, once no instance's material uses it, and resource slots that still hold its views let go of them. Host imports are left to `remixapi_DestroyTexture`. From New Vegas RTX.
+
+`rtx.debug.allocationTrace` logs `[AllocTrace]` lines: the creation, release and freeing of the game's render targets, depth stencils and textures of at least 8 MiB, changes of the back buffers and of the screen-sized render targets, and at intervals a summary of the live game images grouped by shape. For each image still alive after the game released it, the summary lists what in Remix references it (texture cache, draw-call cache, retained scene, context bindings, bindless tables, pending releases, host imports), and one `held by` line sums them per holder. A `[MeshMem]` line next to `[AccelMem]` lists the Remix API meshes and their buffers, the BLAS entries of the draw-call cache and the retained scene, and the allocator's used bytes per category.
+- Options: added `rtx.debug.allocationTrace` (default off) and `rtx.debug.allocationTraceSummarySeconds` (10), under Rendering, VRAM Budget, Allocation Trace. Preset-independent: diagnostics. The cache release has no option: it is a memory lifetime fix.
+- Commits: the commit that adds this entry.
+
+### Legacy specular level and Fresnel for API materials
+With `rtx.legacyMaterial.applyToApiMaterials`, materials a host creates through the Remix API (and replacement materials) use `rtx.legacyMaterial.specularLevel` and `rtx.legacyMaterial.fresnelGrazing` too, so a game that sends some draws through D3D9 and converts others to API materials gets one look for both. From New Vegas RTX. Off by default, so other games are unchanged.
+- Options: added `rtx.legacyMaterial.applyToApiMaterials` (default off). Preset-independent: a look setting, not a quality trade.
+- Commits: the commit that adds this entry.
 
 ### Fix: haze and clouds no longer jump when the ground height is measured late
 With Ground Level: Auto the first measurement can take seconds, for example when a level starts in a cave. Until then the v3 haze ignored a configured Ground Level, and everything else stood at height 0 when none was set, so the haze popped in when the measurement came. A configured level now counts for the v3 haze too, the ground under the camera stands in when none is set, and a late first measurement fades in over 2 seconds.

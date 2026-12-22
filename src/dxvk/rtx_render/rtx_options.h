@@ -1244,6 +1244,20 @@ namespace dxvk {
     RTX_OPTION("rtx", float, wboitEnergyLossCompensation, 4.f, "Multiplier for the coverage term in the weighted blended OIT imlementation - allows for some configuration to recover energy loss from the technique.  This is non physical, be careful overtuning ");
     RTX_OPTION("rtx", float, wboitDepthWeightTuning, 2.f, "Allows for tuning the weighted blended OIT depth weight - which can be used to fine tune blending for various circumstances.  This control has a side effect, larger numbers here can adversely affect brightness of emissive blended materials.");
     RTX_OPTION("rtx", bool, wboitEnabled, true, "Enables the new rendering mode for handling alpha blended objects.  Changing this will trigger a shader recompile.  The new mode improves rendering accuracy, especially in cases where there are many layers of transparent things being rendered.");
+    RTX_OPTION("rtx.unorderedResolve", bool, skipTransparentHits, false,
+               "Makes particles and other alpha-blended effects cheaper to ray trace. Each place a ray crosses a particle first checks how see-through the particle is there, "
+               "and skips the lighting and fog work for spots that add nothing to the image, such as the empty corners and soft edges of smoke sprites.\n"
+               "With the threshold at 0 only fully see-through spots are skipped and the image does not change. Particles that glow regardless of their opacity are always fully evaluated.");
+    RTX_OPTION_ARGS("rtx.unorderedResolve", float, skipOpacityThreshold, 0.0f,
+               "With rtx.unorderedResolve.skipTransparentHits on, particle spots whose opacity (texture alpha times vertex alpha times the soft-particle fade) is at or below this value are skipped as well. "
+               "0 skips only fully see-through spots (no image change). Small values such as 0.004 (1/255) skip more work in thick smoke, but many very faint overlapping layers can then lose a little density.",
+               args.minValue = 0.0f, args.maxValue = 0.05f);
+    RTX_OPTION_ARGS("rtx.unorderedResolve", int, psrMaxSteps, 128,
+               "The most particle and decal hits a reflection or refraction ray off a mirror, glass or water (PSR) walks. "
+               "128 is the camera rays' own limit, which PSR rays shared before this option. A ray through thick smoke can cross well over a hundred smoke cards, "
+               "and each costs a material and lighting evaluation, so a lower limit such as 32 (what indirect rays use) keeps reflected smoke cheap; "
+               "beyond about 32 overlapping cards the smoke is nearly opaque anyway, and the cards past the limit are left out. Takes effect immediately.",
+               args.minValue = 1, args.maxValue = 128);
 
     // Ray Portal Options
     // Note: Not a set as the ordering of the hashes is important. Keep this list small to avoid expensive O(n) searching (should only have 2 or 4 elements usually).
@@ -1710,6 +1724,12 @@ namespace dxvk {
                "moving, slowly loses trace performance, because a refit keeps the tree built for the first pose. With "
                "this set, the BLAS is rebuilt after this many consecutive refits. Costs one full build per this many "
                "frames per such BLAS. 0 = never.");
+    RTX_OPTION("rtx", bool, rebuildParticleBlas, false,
+               "Rebuilds the BLAS of particle geometry (instances with the particle category) on every frame its "
+               "vertices change, instead of refitting it. Particles keep respawning in new places, so a refit keeps a "
+               "tree made for positions the particles left long ago, and rays through a particle cloud then test many "
+               "large, overlapping boxes. The rebuild goes into a spare BLAS the geometry keeps for this, so it "
+               "allocates nothing per frame. The image is the same. Takes effect immediately.");
 
     RTX_OPTION("rtx", bool, preferFastTraceForStaticBlas, false,
                "Builds the per-geometry BLASes of geometry that is not being refit with the fast-trace build flag and "
@@ -1799,6 +1819,22 @@ namespace dxvk {
                  "Amount of time to wait between filesystem OS events, for texture hot-reloading. In milliseconds.");
     };
 
+    // Host-driven vertex wind (remixapi_InstanceInfoWindEXT).
+    struct WindDeform {
+      RTX_OPTION("rtx.windDeform", bool, enable, false,
+                 "Moves the vertices of instances that carry a wind (remixapi_InstanceInfoWindEXT, e.g. Fallout 4's "
+                 "trees) on the GPU each frame with the game's wind formula, and refits their BLASes, so leaves and "
+                 "branches sway in the path-traced scene, its shadows and reflections. Each such instance gets geometry "
+                 "and a BLAS of its own, which costs VRAM and refit time; the host chooses which instances (a radius or "
+                 "a budget). Off: the wind is ignored and the image is unchanged.");
+      RTX_OPTION("rtx.windDeform", bool, instanceShear, false,
+                 "Leans each placement of a GPU-instanced draw that carries a grass wind (remixapi_InstanceInfoWindEXT "
+                 "revision 2, e.g. Fallout 4's grass) toward the wind each frame, as a shear of its ray-tracing "
+                 "transform: the tips move, the base stays. No geometry is copied or refit, so the cost is a few "
+                 "instructions per placement. Each placement leans as a whole, so blades of one clump move together. "
+                 "Off: the wind is ignored and the image is unchanged.");
+    };
+
     // Textures a native D3D11 host imports with remixapi_PrepareD3D11Texture / ImportD3D11TextureEx.
     struct HostImport {
       RTX_OPTION("rtx.hostImport", bool, shareImmutableTextures, true,
@@ -1825,6 +1861,13 @@ namespace dxvk {
       RTX_OPTION("rtx.hostImport", bool, lockFreeIdleMeshFlush, true,
                  "Reduces CPU cost: remixapi_DrawInstance checks for queued batched mesh creates without taking the API "
                  "lock when none are queued. The result is the same.");
+      RTX_OPTION("rtx.hostImport", bool, refreshGeometryInPlace, false,
+                 "Reduces CPU work and memory churn for meshes refreshed every frame with "
+                 "remixapi_MeshInfoRefreshGeometryEXT (particles, CPU-deformed meshes): a refresh with the same vertex "
+                 "and index sizes as the mesh's last one writes into that mesh's own buffers instead of allocating new "
+                 "ones. Each buffer keeps a few copies in rotation, so the GPU never reads a copy that is being written. "
+                 "Skinned surfaces, refreshes while rtx.hostImport.deviceLocalStaticMeshes is on, and refreshes with "
+                 "other sizes take the usual path. The image is the same. Takes effect immediately.");
       RTX_OPTION("rtx.hostImport", bool, deviceLocalStaticMeshes, false,
                  "Uploads static (non-skinned, indexed) Remix API meshes to GPU memory when they are created, and uses "
                  "those buffers directly, instead of keeping a CPU-visible copy and a second GPU copy. Saves system "

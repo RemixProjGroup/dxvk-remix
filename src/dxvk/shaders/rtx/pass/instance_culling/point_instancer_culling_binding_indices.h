@@ -51,6 +51,26 @@ struct PointInstancerCullingBatch {
   uint firstTransform;        // Index of this batch's instance 0 in the transform buffer
   uint writeSurfaceData;      // 0 for the SSS twin of a batch: the primary writes the shared surface/material slots
   uint cullable;              // 0: never distance-culled (host instancing with rtx.pointInstancer.cullHostInstancers off)
+  uint windFlags;             // 1: the batch's entry in the wind table shears its placements (rtx.windDeform.instanceShear)
+  uint pad0;
+  uint pad1;
+  uint pad2;
+};
+
+// rtx.windDeform.instanceShear: the wind of one batch (remixapi_InstanceInfoWindEXT, REMIXAPI_WIND_MODEL_FO4_GRASS).
+// The wind table has one entry per batch, at the batch's index. See docs/RemixApi.md, "Instance wind (1.15)".
+struct PointInstancerWind {
+  vec4 weight;                // c, gx, gy, gz: a vertex at p in mesh space moves by direction * amp * (c + g.p)
+  vec3 direction;             // Unit wind direction in world space
+  float time;                 // Wind timer of this frame, radians
+  float timePrev;             // Wind timer of the previous frame
+  float speed;
+  float ampMin;               // World units
+  float ampHalf;              // World units
+  float phaseBias;            // (render origin x + y) * phaseScale - the host's phaseOffset
+  float phaseScale;           // Game units per render unit / 128
+  uint windPad0;
+  uint windPad1;
 };
 
 #define POINT_INSTANCER_CULLING_BINDING_CONSTANTS         50
@@ -60,6 +80,7 @@ struct PointInstancerCullingBatch {
 #define POINT_INSTANCER_CULLING_BINDING_MATERIAL_BUFFER   54
 #define POINT_INSTANCER_CULLING_BINDING_BATCHES           55
 #define POINT_INSTANCER_CULLING_BINDING_THREAD_BATCH      56
+#define POINT_INSTANCER_CULLING_BINDING_WIND              57
 
 #define POINT_INSTANCER_CULLING_MIN_BINDING  POINT_INSTANCER_CULLING_BINDING_CONSTANTS
 
