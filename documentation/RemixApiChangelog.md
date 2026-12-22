@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface or header change. See `docs/RemixApi.md`, "Object picking values".
 
 ### Changed
+- 2026-12-22: through the bridge, `SetGameValue` returns without waiting for the 64-bit
+  runtime. It checks its arguments as the runtime does, and a later `GetGameValue` reads the
+  new value. A failure in the 64-bit process is in the server's log. No interface or header
+  change.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent

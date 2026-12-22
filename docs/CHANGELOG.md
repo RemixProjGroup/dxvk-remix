@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### 32-bit games: no wait for the server on display mode questions and game values
+A game that asks for the display mode every frame, as New Vegas does through its engine, waited each time until the 64-bit process had worked through everything queued before. The bridge client now asks Windows itself and keeps the answer for a quarter of a second, or until the screen size changes. `GetAdapterDisplayMode` no longer returns the mode from the game's start after a mode change. `GetRasterStatus`, which always failed through the bridge, now works. `GetDisplayModeEx` and `GetAdapterDisplayModeEx` accept a null rotation. A plugin's `SetGameValue` returns without waiting as well, and a failure on the server is in the server's log.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
 ### Fix: a DLSS or Ray Reconstruction that cannot start no longer leaves the picture unwritten
 A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. Port of part of upstream `f664a3e9fc8`.
 - Options: none.

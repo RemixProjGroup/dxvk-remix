@@ -1652,6 +1652,8 @@ extern "C" {
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
+  // Makes the checks the runtime makes, and returns without waiting for the server.
+  // Commands arrive in order, so a later GetGameValue reads the new value.
   DLLEXPORT remixapi_ErrorCode __stdcall remixapi_SetGameValue(
     const char* key,
     const char* value) {
@@ -1663,19 +1665,10 @@ extern "C" {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
-    DeviceBridge::ResponseTransaction responseTransaction;
-
-    UID currentUID = 0;
-    {
-      ClientMessage c(Commands::RemixApi_SetGameValue);
-      currentUID = c.get_uid();
-      send(c, key);
-      send(c, value);
-    }
-    WAIT_FOR_SERVER_RESPONSE("remixapi_SetGameValue", REMIXAPI_ERROR_CODE_GENERAL_FAILURE, currentUID);
-    const remixapi_ErrorCode result = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
-    DeviceBridge::pop_front();
-    return result;
+    ClientMessage c(Commands::RemixApi_SetGameValue);
+    send(c, key);
+    send(c, value);
+    return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
   DLLEXPORT remixapi_ErrorCode __stdcall remixapi_GetGameValue(

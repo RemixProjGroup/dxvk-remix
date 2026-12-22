@@ -133,8 +133,8 @@ client forwards:
 
 | Table slot | Through the bridge |
 | :-- | :-- |
-| `CreateMaterial`, `DestroyMaterial`, `CreateTexture`, `DestroyTexture`, `CreateMesh`, `CreateMeshBatched`, `DestroyMesh`, `SetupCamera`, `SetCameraMediumMaterial`, `DrawInstance`, `CreateLight`, `DestroyLight`, `DrawLightInstance`, `UpdateLightDefinition`, `AutoInstancePersistentLights`, `SetConfigVariable` | Forwarded. The client checks a few arguments and returns without waiting for the server, so a failure on the server shows only in the server's log. `UpdateLightDefinition` forwards every light shape, as `CreateLight` does. |
-| `SetGameValue`, `GetGameValue`, `GetVramStats` | Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as `GENERAL_FAILURE`. |
+| `CreateMaterial`, `DestroyMaterial`, `CreateTexture`, `DestroyTexture`, `CreateMesh`, `CreateMeshBatched`, `DestroyMesh`, `SetupCamera`, `SetCameraMediumMaterial`, `DrawInstance`, `CreateLight`, `DestroyLight`, `DrawLightInstance`, `UpdateLightDefinition`, `AutoInstancePersistentLights`, `SetConfigVariable`, `SetGameValue` | Forwarded. The client checks a few arguments and returns without waiting for the server, so a failure on the server shows only in the server's log. `UpdateLightDefinition` forwards every light shape, as `CreateLight` does. |
+| `GetGameValue`, `GetVramStats` | Forwarded, and they wait for the server's answer. A value longer than 4096 bytes reads as `GENERAL_FAILURE`. |
 | `GetUIState` | Answered by the client without a wait: `REMIXAPI_UI_STATE_ADVANCED` while any Remix menu is open, and `REMIXAPI_UI_STATE_NONE` otherwise. |
 | `SetUIState` | A stub that logs a warning once and returns `GENERAL_FAILURE`. |
 | `dxvk_CreateD3D9`, `dxvk_RegisterD3D9Device` | Return `GENERAL_FAILURE`: the server registers the game's device itself. The other `dxvk_` slots are null. `dxvk_GetExternalSwapchain`, `dxvk_GetVkImage` and `dxvk_GetSharedD3D11TextureHandle` could not work through the bridge, because the handles they return belong to the server's process. |

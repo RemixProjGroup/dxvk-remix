@@ -157,20 +157,7 @@ void processModuleCommandQueue(std::atomic<bool>* const pbSignalEnd) {
         break;
       }
       case IDirect3D9Ex_GetAdapterDisplayMode:
-      {
-        PULL_U(Adapter);
-        D3DDISPLAYMODE pMode;
-        const auto hresult = gpD3D->GetAdapterDisplayMode(IN Adapter, OUT & pMode);
-        BRIDGE_ASSERT_LOG(SUCCEEDED(hresult), "Issue retrieving Adapter display mode");
-        {
-          ModuleServerCommand c(Commands::Bridge_Response, currentUID);
-          c.send_data(hresult);
-          if (SUCCEEDED(hresult)) {
-            c.send_data(sizeof(D3DDISPLAYMODE), &pMode);
-          }
-        }
         break;
-      }
       case IDirect3D9Ex_CheckDeviceType:
       {
         PULL_U(Adapter);
@@ -317,23 +304,7 @@ void processModuleCommandQueue(std::atomic<bool>* const pbSignalEnd) {
         break;
       }
       case IDirect3D9Ex_GetAdapterDisplayModeEx:
-      {
-        PULL_U(Adapter);
-        D3DDISPLAYMODEEX* pMode = nullptr;
-        PULL_DATA(sizeof(D3DDISPLAYMODEEX), pMode);
-        D3DDISPLAYROTATION* pRotation = nullptr;
-        PULL_DATA(sizeof(D3DDISPLAYROTATION), pRotation);
-        HRESULT hresult = ((IDirect3D9Ex*) gpD3D)->GetAdapterDisplayModeEx(Adapter, pMode, pRotation);
-        {
-          ModuleServerCommand c(Commands::Bridge_Response, currentUID);
-          c.send_data(hresult);
-          if (SUCCEEDED(hresult)) {
-            c.send_data(sizeof(D3DDISPLAYMODEEX), pMode);
-            c.send_data(sizeof(D3DDISPLAYROTATION), pRotation);
-          }
-        }
         break;
-      }
     }
   }
   // Check if we exited the command processing loop unexpectedly while the bridge is still enabled

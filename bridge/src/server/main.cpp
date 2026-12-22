@@ -847,22 +847,7 @@ void ProcessDeviceCommandQueue() {
         break;
       }
       case IDirect3DDevice9Ex_GetDisplayModeEx:
-      {
-        GET_RES(pD3DDevice, gpD3DDevices);
-        PULL_U(iSwapChain);
-        D3DDISPLAYMODEEX pMode;
-        D3DDISPLAYROTATION pRotation;
-        HRESULT hresult = ((IDirect3DDevice9Ex*) pD3DDevice)->GetDisplayModeEx(iSwapChain, &pMode, &pRotation);
-        {
-          ServerMessage c(Commands::Bridge_Response, currentUID);
-          c.send_data(hresult);
-          if (SUCCEEDED(hresult)) {
-            c.send_data(sizeof(D3DDISPLAYMODEEX), &pMode);
-            c.send_data(sizeof(D3DDISPLAYROTATION), &pRotation);
-          }
-        }
         break;
-      }
       case IDirect3DDevice9Ex_CreateRenderTargetEx:
       {
         GET_RES(pD3DDevice, gpD3DDevices);
@@ -1026,21 +1011,7 @@ void ProcessDeviceCommandQueue() {
         break;
       }
       case IDirect3DDevice9Ex_GetDisplayMode:
-      {
-        GET_RES(pD3DDevice, gpD3DDevices);
-        PULL_U(iSwapChain);
-        D3DDISPLAYMODE pMode;
-        const auto hresult = pD3DDevice->GetDisplayMode(IN iSwapChain, OUT & pMode);
-        BRIDGE_ASSERT_LOG(SUCCEEDED(hresult), "Issue retrieving information about D3D9 display mode of the adapter");
-        {
-          ServerMessage c(Commands::Bridge_Response, currentUID);
-          c.send_data(hresult);
-          if (SUCCEEDED(hresult)) {
-            c.send_data(sizeof(D3DDISPLAYMODE), &pMode);
-          }
-        }
         break;
-      }
       case IDirect3DDevice9Ex_GetCreationParameters:
         break;
       case IDirect3DDevice9Ex_SetCursorProperties:
@@ -4464,15 +4435,14 @@ void ProcessDeviceCommandQueue() {
         const uint32_t value_size = DeviceBridge::get_data(&value_ptr);
         std::string value_str((const char*) value_ptr, value_size);
 
-        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-        if (remixapi::g_remix.SetGameValue) {
-          result = remixapi::g_remix.SetGameValue(key_str.c_str(), value_str.c_str());
+        if (!remixapi::g_remix.SetGameValue) {
+          ONCE(Logger::err("[RemixApi_SetGameValue] The runtime has no SetGameValue."));
         } else {
-          Logger::err("[RemixApi_SetGameValue] SetGameValue function pointer is null in g_remix.");
+          const remixapi_ErrorCode result = remixapi::g_remix.SetGameValue(key_str.c_str(), value_str.c_str());
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_SetGameValue] Remix API call failed with %d.", result));
+          }
         }
-
-        ServerMessage c(Commands::Bridge_Response, currentUID);
-        c.send_data(static_cast<uint32_t>(result));
         break;
       }
 
