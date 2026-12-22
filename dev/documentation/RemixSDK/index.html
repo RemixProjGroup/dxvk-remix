@@ -4605,7 +4605,7 @@ Each needs to be registered to be used in the rendering of a frame.</p>
     * <code>remixapi_LightInfoDistantEXT</code> -- distant (sun)
     * <code>remixapi_LightInfoDomeEXT</code> - dome (sky)
 * <code>.hash</code> should be a unique ID, it is used to identify the light source between the current and previous frame for a more stable denoising / light sampling
-* A created light stays in the scene every frame until <code>remixapi_Interface::DestroyLight</code>. To change its parameters, call <code>remixapi_Interface::UpdateLightDefinition</code> with the same handle. Do not destroy and re-create the same <code>.hash</code> in one frame: the destroy is applied at the end of the frame, after the create.</p>
+* A created light stays in the scene every frame until <code>remixapi_Interface::DestroyLight</code>. To change its parameters, call <code>remixapi_Interface::UpdateLightDefinition</code> with the same handle. Creating a light again with the same <code>.hash</code> in the frame that destroyed it also works: it replaces the light.</p>
 <hr />
 <h3 id="in-each-frame">In Each Frame<a class="headerlink" href="#in-each-frame" title="Permanent link">&para;</a></h3>
 <p>Push a camera, mesh instances and lights to define a scene for the <em>current</em> frame.</p>

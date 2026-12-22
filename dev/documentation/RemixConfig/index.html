@@ -5079,6 +5079,7 @@
 <li><strong>user.conf</strong>: End-user settings, managed by the Remix UI</li>
 <li><strong>dxvk.conf</strong>: General DXVK settings (rarely needed)</li>
 </ul>
+<p>Saving from the Remix menu only changes the lines of the settings that changed. Comments, DXVK settings, settings that this version of Remix does not know and sections for other executables stay in the file.</p>
 <h3 id="value-types">Value Types<a class="headerlink" href="#value-types" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="c1"># Numbers</span>
 <span class="na">rtx.exposure</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">1.5</span>
@@ -5195,7 +5196,7 @@
 <tbody>
 <tr>
 <td><code>NoSave</code></td>
-<td>For runtime-only options that should never be written to config files. Examples: debug toggles, temporary state, values computed from other settings. These options are routed to the Derived layer.</td>
+<td>For runtime-only options that should never be written to config files. Examples: debug toggles, temporary state, values computed from other settings. These options are routed to the Derived layer. A value typed into a config file by hand is still loaded, and saving that file keeps it.</td>
 </tr>
 <tr>
 <td><code>NoReset</code></td>

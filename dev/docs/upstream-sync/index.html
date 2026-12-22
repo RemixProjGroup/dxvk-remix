@@ -4328,6 +4328,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#pass-5-2026-12-22-ac8b95871a437ee8c7-34-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pass 5: 2026-12-22, ac8b95871..a437ee8c7 (34 commits)
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -4688,6 +4699,17 @@
     <span class="md-ellipsis">
       
         Pass 4: 2026-12-10, 3ec3592eb..ac8b95871 (78 commits)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pass-5-2026-12-22-ac8b95871a437ee8c7-34-commits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pass 5: 2026-12-22, ac8b95871..a437ee8c7 (34 commits)
       
     </span>
   </a>
@@ -6182,7 +6204,722 @@
 - CPU cost: <code>da24666752a</code>, <code>a3d5ced12ba</code>, <code>f99c7ddf3d6</code>. 2 days.
 - Hitches and crashes: <code>0fd0dec77ef</code>, <code>5367af62e4c</code>, <code>7ee7768344d</code>. 1.5 days.
 - Tools and docs: <code>effdcd19ef8</code>, <code>702890be460</code>, <code>3cecc1c672c</code>. 1 day.</p>
-<p>Last reviewed: <code>ac8b95871</code>.</p>
+<h2 id="pass-5-2026-12-22-ac8b95871a437ee8c7-34-commits">Pass 5: 2026-12-22, <code>ac8b95871..a437ee8c7</code> (34 commits)<a class="headerlink" href="#pass-5-2026-12-22-ac8b95871a437ee8c7-34-commits" title="Permanent link">&para;</a></h2>
+<p>The branches named here are pull requests of their own. "In parts" means that the rest does not apply here or waits for the reason given.</p>
+<table>
+<thead>
+<tr>
+<th>Upstream</th>
+<th>Date</th>
+<th>Subject</th>
+<th>Decision</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ac50e03b2ee</code></td>
+<td>12-17</td>
+<td>PSR miss counts shared radiance twice</td>
+<td>taken → PR #153</td>
+<td>Our resolver had the same bug. No other in-place accumulation of this kind in <code>algorithm/</code> or <code>pass/</code>.</td>
+</tr>
+<tr>
+<td><code>17d81d12533</code></td>
+<td>12-15</td>
+<td>RR guides: no refraction guide on rough refraction</td>
+<td>take, on <code>fix/20261222-upstream-picture</code></td>
+<td>Our Ray Reconstruction guides behind refraction did not test how much the surface normals vary.</td>
+</tr>
+<tr>
+<td><code>1689afa9c95</code></td>
+<td>12-12</td>
+<td>Unbiased blue noise tests</td>
+<td>taken in parts, on <code>fix/20261222-upstream-picture</code></td>
+<td>With <code>65c7ce3ed14</code>. The activity test made the High, Medium and Low presets 0.7, 1.3 and 2.7 % too bright. The general sampler change is a separate, smaller gain.</td>
+</tr>
+<tr>
+<td><code>63e281adc06</code></td>
+<td>12-18</td>
+<td>Water simulation and POM silhouette fixes, indirect sky through a medium</td>
+<td>taken in parts → PR #147</td>
+<td>Only the <code>integrator_indirect.slangh</code> hunk. The rest fixes <code>878b12bc5</code>, which we do not have.</td>
+</tr>
+<tr>
+<td><code>4a121594d35</code></td>
+<td>12-16</td>
+<td>Simpler particle surface lookup</td>
+<td>take in parts, on <code>fix/20261222-upstream-picture</code></td>
+<td>Shader half only. We have no <code>src/usd-plugins/usdg</code>, so the Tracy fix does not apply.</td>
+</tr>
+<tr>
+<td><code>46e4ceb8a1e</code></td>
+<td>12-14</td>
+<td>RTXDI history for API lights recreated under one handle</td>
+<td>own fix, on <code>fix/20261222-upstream-stability</code></td>
+<td>We already kept the history on an update, but lost a light that was destroyed and created again in one frame, because our destroys are queued.</td>
+</tr>
+<tr>
+<td><code>0ae9e35afe8</code></td>
+<td>12-11</td>
+<td>Importance-driven sparse rendering</td>
+<td>maybe</td>
+<td>58 files, about 9,600 lines, off by default upstream. Good idea, wrong shape for us. Prototype first; decided by an equal-rate side-by-side.</td>
+</tr>
+<tr>
+<td><code>b978eeddaf1</code></td>
+<td>12-17</td>
+<td>Colour before transparency guide for RR</td>
+<td>maybe</td>
+<td>We feed nothing like it. Helps path-traced particles only, not raster particles. Own project, 4-6 days, decided by a prototype on heavy smoke.</td>
+</tr>
+<tr>
+<td><code>0e4591d7bc8</code></td>
+<td>12-14</td>
+<td>Eye texture motion in motion vectors</td>
+<td>maybe</td>
+<td>Same ghosting here, but only with <code>rtx.eye.enable</code> (off by default). Port with the eye group (<code>eada2cb93</code>, <code>b1f1618b0</code>) when a Source engine game is tested. 1-1.5 days.</td>
+</tr>
+<tr>
+<td><code>a9c00ab88d9</code></td>
+<td>12-18</td>
+<td>A light can exclude player or view model from its shadows</td>
+<td>maybe</td>
+<td>We lack it. <code>ignoreViewModel</code> is something else (the light skips the view model). Needs our own API struct. Decided by a host wanting it, such as a headlamp or a wrist light. 1-1.5 days.</td>
+</tr>
+<tr>
+<td><code>d589532fc39</code></td>
+<td>12-10</td>
+<td>Render-target camera motion precision, screen-space render targets</td>
+<td>maybe</td>
+<td>Motion half fixes <code>8b31054d4</code>, which we skipped. Screen-space half adds a D3D9 feature we lack. Decided by a game with projected render-target textures.</td>
+</tr>
+<tr>
+<td><code>a6ef4a65ec0</code></td>
+<td>12-16</td>
+<td>View distance mode 3 fix</td>
+<td>skip</td>
+<td>We have modes 0-2 only (<code>shaders/rtx/pass/view_distance_args.h:26-28</code>). Goes with <code>92f79132c</code>.</td>
+</tr>
+<tr>
+<td><code>9e2af3dacf7</code></td>
+<td>12-15</td>
+<td>POM silhouettes behind translucency, depth scale</td>
+<td>skip</td>
+<td>We use SCCR and have none of these options. Goes with <code>878b12bc5</code>.</td>
+</tr>
+<tr>
+<td><code>a5894ee531d</code></td>
+<td>12-18</td>
+<td>Water disturbance API</td>
+<td>skip</td>
+<td>We have no water simulation. Goes with <code>878b12bc5</code>.</td>
+</tr>
+<tr>
+<td><code>30ba63b461f</code></td>
+<td>12-10</td>
+<td>Replacement mesh BLAS instancing, one BLAS per set of geometry flags</td>
+<td>take in parts</td>
+<td>New to us: own BLAS for every replacement mesh, per-flag BLASes, static at once. We share the BLASes of repeated meshes from 1000 triangles up. Measure our own options first. Reading it exposed wrong solid and cutout flags in our shared BLASes, fixed on <code>fix/20261222-upstream-picture</code>.</td>
+</tr>
+<tr>
+<td><code>363152230d0</code></td>
+<td>12-11</td>
+<td>AGENTS.md wording, CLAUDE.md removed</td>
+<td>skip</td>
+<td>Upstream's own instructions.</td>
+</tr>
+<tr>
+<td><code>1971a97e4df</code></td>
+<td>12-11</td>
+<td>Deferred initialization of replacement data</td>
+<td>take in parts</td>
+<td>The shorter load covers only baked USDG meshes, which we cannot read. Take the shared video memory copy and the safe RTX IO release. The rest waits for USDG (<code>62c1a5452</code>).</td>
+</tr>
+<tr>
+<td><code>f664a3e9fc8</code></td>
+<td>12-11</td>
+<td>Video memory stability on resolution and DLSS changes</td>
+<td>first half taken, on <code>fix/20261222-upstream-stability</code></td>
+<td>We switch the upscaler instead of lowering the DLSS quality mode. The second half, freeing the old render targets before a resize, follows PR #140.</td>
+</tr>
+<tr>
+<td><code>9db40d7d136</code></td>
+<td>12-15</td>
+<td>Capture disabled when its folder is not writable</td>
+<td>taken, on <code>fix/20261222-upstream-stability</code></td>
+<td>As a warning in the log and the menu. Capture stays available, so a wrong answer from a virtual file system cannot take it away.</td>
+</tr>
+<tr>
+<td><code>7027894bea3</code></td>
+<td>12-15</td>
+<td>First BLAS builds of replacements spread over frames</td>
+<td>take in parts</td>
+<td>The planner and the admission step, without the GeometryInitializer it is built on. After <code>30ba63b461f</code>. Off by default under our rules.</td>
+</tr>
+<tr>
+<td><code>d4181f42f38</code></td>
+<td>12-15</td>
+<td>Stable device unit tests</td>
+<td>take in parts</td>
+<td>Take <code>RtxTextureManager::onDestroy</code>, which breaks a reference cycle we have. Our unit tests create no device, so the test guard has no user yet.</td>
+</tr>
+<tr>
+<td><code>0a20353fc41</code></td>
+<td>12-16</td>
+<td>Test releases its GPU buffers before shutdown</td>
+<td>skip</td>
+<td>Fixes a budget test we do not have.</td>
+</tr>
+<tr>
+<td><code>5c4ce634377</code></td>
+<td>12-16</td>
+<td>Use-after-free of player and view model instances</td>
+<td>have equivalent</td>
+<td>We remove a dying instance from both lists in the function every destroy path uses (<code>rtx_instance_manager.cpp:738-744</code>). We cannot hit it.</td>
+</tr>
+<tr>
+<td><code>9eb53033f29</code></td>
+<td>12-16</td>
+<td>Render buffer release cleanup</td>
+<td>skip</td>
+<td>Without the renames, what is left is one null check in a development-only path.</td>
+</tr>
+<tr>
+<td><code>b5376509ad9</code></td>
+<td>12-16</td>
+<td>Clean exit</td>
+<td>take</td>
+<td>We leak the whole device at every shutdown.</td>
+</tr>
+<tr>
+<td><code>938fb1e524a</code></td>
+<td>12-17</td>
+<td>No shader prewarming in unit tests</td>
+<td>skip</td>
+<td>Only matters for tests that create a device. Take it with the first such test.</td>
+</tr>
+<tr>
+<td><code>4fb16690ed1</code></td>
+<td>12-17</td>
+<td>Packaged shaders</td>
+<td>maybe</td>
+<td>Would shrink the DLL a lot, but costs start-up time and RAM. Decided by measuring both.</td>
+</tr>
+<tr>
+<td><code>c578b9ac062</code></td>
+<td>12-17</td>
+<td>RTX IO 0.6.39757578, works on Windows 10 again</td>
+<td>skip</td>
+<td>We still pin package version 7 (<code>packman-external.xml:21</code>) and never took <code>6c7d7948e20</code>. If our pin moves, go straight to this version.</td>
+</tr>
+<tr>
+<td><code>f044dbafcd4</code></td>
+<td>12-21</td>
+<td>Texture loader thread stops after one failure</td>
+<td>taken, on <code>fix/20261222-upstream-stability</code></td>
+<td>We had the bug in one more thread, the RTX IO one.</td>
+</tr>
+<tr>
+<td><code>c9ec19027e9</code></td>
+<td>12-10</td>
+<td>Remix API 0.7.1: config layer functions</td>
+<td>take in parts</td>
+<td>We have a richer version (<code>CreateConfigLayer</code>, <code>SetConfigLayerBlends</code>, <code>DestroyConfigLayer</code>), and its side fixes. Missing: the bridge does not forward them.</td>
+</tr>
+<tr>
+<td><code>0b6956b5d3e</code></td>
+<td>12-14</td>
+<td>Create API textures from pixels in memory</td>
+<td>skip</td>
+<td>We have <code>CreateTexture</code> with host import, and the bridge forwards it. Mip generation at run time would be the only new part.</td>
+</tr>
+<tr>
+<td><code>6eb94f8c4ef</code></td>
+<td>12-15</td>
+<td>Update memory texture regions in batches</td>
+<td>skip</td>
+<td>Our <code>UpdateTexture</code> (<code>public/include/remix/remix_c.h:1684</code>, <code>rtx_remix_api.cpp:5298</code>) also handles partial mips and re-bakes opacity micromaps. Only the bridge gap remains, see <code>c9ec19027e9</code>.</td>
+</tr>
+<tr>
+<td><code>728699bcba5</code></td>
+<td>12-17</td>
+<td>Read resolved options; keep start-up and NoSave writes</td>
+<td>taken in parts, on <code>fix/20261222-upstream-stability</code></td>
+<td>We have <code>GetConfigValue</code>. Taken: the fixes around option writes.</td>
+</tr>
+<tr>
+<td><code>376a41285bb</code></td>
+<td>12-10</td>
+<td>An integration sets its own Sentry tags</td>
+<td>skip</td>
+<td>We never upload crash reports (<code>src/util/util_sentry.cpp:136-140</code>, <code>docs/CHANGELOG.md:2595</code>).</td>
+</tr>
+</tbody>
+</table>
+<p>The <strong>maybe</strong> rows of the earlier passes, decided again:</p>
+<table>
+<thead>
+<tr>
+<th>Upstream</th>
+<th>Date</th>
+<th>Subject</th>
+<th>Decision</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>e26315c91</code></td>
+<td>11-09</td>
+<td>Hand-written NoSave keys kept when saving a layer</td>
+<td>taken, on <code>fix/20261222-upstream-stability</code></td>
+<td>Every save from the menu deleted them, and comments and unknown lines too.</td>
+</tr>
+<tr>
+<td><code>bb049623461</code></td>
+<td>12-09</td>
+<td>Opaque geometry flags kept on dissolving instances</td>
+<td>own fix, on <code>fix/20261222-upstream-picture</code></td>
+<td>We had the bug of the first hunk. The second hunk needs dissolve.</td>
+</tr>
+<tr>
+<td><code>57bba448d</code></td>
+<td>10-13</td>
+<td>Bridge: server's Remix API init status</td>
+<td>taken, on <code>fix/20261222-upstream-stability</code></td>
+<td>We had the call through an empty function pointer. Before the first <code>Direct3DCreate9</code> our client still reports success, as hosts rely on that order.</td>
+</tr>
+<tr>
+<td><code>54b144a0b</code></td>
+<td>10-12</td>
+<td>HL2RTX startup responsiveness</td>
+<td>take in parts</td>
+<td>Present through an external swapchain before the first frame: taken, on <code>fix/20261222-upstream-stability</code>. DLSS still starts in the constructor here.</td>
+</tr>
+<tr>
+<td><code>ff593712569</code></td>
+<td>11-26</td>
+<td>Skinned mesh templates in host memory</td>
+<td>take</td>
+<td>Video memory for mods with many replaced characters. Its fix for a leak when memory runs out is taken, on <code>fix/20261222-upstream-stability</code>.</td>
+</tr>
+<tr>
+<td><code>22f4acb08</code></td>
+<td>11-17</td>
+<td>VRAM robustness phase 0</td>
+<td>take in parts</td>
+<td>Failure injection as a test tool. Its NaN light checks are taken, on <code>fix/20261222-upstream-stability</code>. Not the Sentry and dialog parts.</td>
+</tr>
+<tr>
+<td><code>2b67b9fed38</code></td>
+<td>12-03</td>
+<td>Texture streaming heuristics by pixel count</td>
+<td>take</td>
+<td>Better than our drop to the smallest mips. A project of its own.</td>
+</tr>
+<tr>
+<td><code>6a14cd21bb1</code></td>
+<td>12-08</td>
+<td>Per-emitter subframe particle spawning</td>
+<td>taken in parts, on <code>fix/20261222-upstream-picture</code></td>
+<td>The random numbers only.</td>
+</tr>
+<tr>
+<td><code>65c7ce3ed14</code></td>
+<td>12-01</td>
+<td>Sparse rendering blue-noise activity test</td>
+<td>taken, on <code>fix/20261222-upstream-picture</code></td>
+<td>High, Medium and Low turn sparse rendering on with Ray Reconstruction. With <code>1689afa9c95</code>.</td>
+</tr>
+<tr>
+<td><code>9a4ee406b58</code></td>
+<td>12-02</td>
+<td>Sparse rendering: feedback</td>
+<td>taken, on <code>fix/20261222-upstream-picture</code></td>
+<td>Second half of <code>65c7ce3ed14</code>.</td>
+</tr>
+<tr>
+<td><code>b1f1618b0</code></td>
+<td>11-06</td>
+<td>Eye reflections, eye whites, parallax</td>
+<td>taken in parts, on <code>fix/20261222-upstream-picture</code></td>
+<td>The sign of the eye normal and the height floor. The new parallax model stays with <code>eada2cb93</code>.</td>
+</tr>
+<tr>
+<td><code>cc6360063b9</code></td>
+<td>12-04</td>
+<td>Point instancer transforms stay on the GPU</td>
+<td>take in parts</td>
+<td>We have the uploads solved. Left over: culled instances still point at a real BLAS.</td>
+</tr>
+<tr>
+<td><code>3f75d648b</code></td>
+<td>10-23</td>
+<td>Bridge: D3D9 synchronization and bounded upload memory</td>
+<td>skip for good</td>
+<td>Already ported by hand on 2026-10-29.</td>
+</tr>
+<tr>
+<td><code>59e78479d</code></td>
+<td>10-30</td>
+<td>Skinned frozen poses and crowd motion vectors</td>
+<td>skip for good</td>
+<td>Fixes the old D3D9 path, which we removed (<code>docs/CHANGELOG.md:2717-2725</code>).</td>
+</tr>
+<tr>
+<td><code>d3327ae0c</code></td>
+<td>11-06</td>
+<td>Point instancer upload savings</td>
+<td>skip for good</td>
+<td>Have equivalent, on by default. Both uploads leave the GPU-written copies out (<code>rtx_accel_manager.cpp:4283</code>, <code>rtx_scene_manager.cpp:3779-3781</code>).</td>
+</tr>
+<tr>
+<td><code>0a997bfa317</code></td>
+<td>12-04</td>
+<td>Point instancers culled in one dispatch</td>
+<td>skip for good</td>
+<td>Have equivalent, on by default: <code>rtx.pointInstancer.singleDispatch</code> (<code>rtx_point_instancer_system.h:155</code>).</td>
+</tr>
+<tr>
+<td><code>27d1fdedd</code></td>
+<td>11-10</td>
+<td>Queued particle emitters across instance compaction</td>
+<td>skip for good</td>
+<td>Have equivalent: we resolve the emitter again when it spawns (<code>rtx_particle_system.cpp:895</code>).</td>
+</tr>
+<tr>
+<td><code>2fcd29fbc</code></td>
+<td>11-13</td>
+<td>SHaRC High preset update record target 65536</td>
+<td>skip for good</td>
+<td>Fixes a typo that we do not have.</td>
+</tr>
+<tr>
+<td><code>f7ab4643922</code></td>
+<td>11-19</td>
+<td>Lock-free RtxOption reads on the draw path</td>
+<td>skip for good</td>
+<td>Have equivalent, on by default: <code>rtx.lockFreeScalarOptionReads</code> (<code>rtx_options.h</code>, <code>rtx_option.h:674-690</code>).</td>
+</tr>
+<tr>
+<td><code>03a40407efc</code></td>
+<td>12-03</td>
+<td>Own compacted BLAS for large static meshes</td>
+<td>skip for good</td>
+<td>We have the mechanism (<code>rtx.compactStableBlas</code>, off by default). Whether to turn it on is part of <code>30ba63b461f</code>.</td>
+</tr>
+<tr>
+<td><code>cd89701e25a</code></td>
+<td>12-04</td>
+<td>Render-target camera ray cone through screens</td>
+<td>skip for good</td>
+<td>Needs the render-target camera we skipped.</td>
+</tr>
+<tr>
+<td><code>6c7d7948e20</code></td>
+<td>12-02</td>
+<td>RTXIO 39557084</td>
+<td>skip for good</td>
+<td>Superseded by <code>c578b9ac062</code>.</td>
+</tr>
+<tr>
+<td><code>b78718f9c26</code></td>
+<td>12-09</td>
+<td>Crash reporting consent without the handler</td>
+<td>skip for good</td>
+<td>We never upload crash reports.</td>
+</tr>
+<tr>
+<td><code>583c6e246c5</code></td>
+<td>12-09</td>
+<td>Declined crash report keeps session data</td>
+<td>skip for good</td>
+<td>Same.</td>
+</tr>
+<tr>
+<td><code>07bdf667b7d</code></td>
+<td>12-07</td>
+<td>Crash reports on next launch without Crashpad</td>
+<td>skip for good</td>
+<td>Same.</td>
+</tr>
+<tr>
+<td><code>b7982913c3c</code></td>
+<td>12-02</td>
+<td>WHITE_NOISE_OVERRIDE removed</td>
+<td>skip for good</td>
+<td>Cleanup around <code>65c7ce3ed14</code>. No change in behaviour.</td>
+</tr>
+<tr>
+<td><code>e286d5a0374</code></td>
+<td>12-02</td>
+<td>Sparse rendering comments</td>
+<td>skip for good</td>
+<td>Comments only.</td>
+</tr>
+<tr>
+<td><code>ebd9968b05b</code></td>
+<td>12-01</td>
+<td>Sparse rendering comment</td>
+<td>skip for good</td>
+<td>Comment only.</td>
+</tr>
+<tr>
+<td><code>e7cff6e2e24</code></td>
+<td>12-02</td>
+<td>(duplicate of <code>9a4ee406b58</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>f62f3f93319</code></td>
+<td>12-02</td>
+<td>(duplicate of <code>b7982913c3c</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>3ac1059c84f</code></td>
+<td>12-02</td>
+<td>(duplicate of <code>e286d5a0374</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>90f959f632d</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>ebd9968b05b</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>bbb852a462a</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>ebd9968b05b</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>1a36acc7cef</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>65c7ce3ed14</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>45913fcab19</code></td>
+<td>12-01</td>
+<td>(duplicate of <code>65c7ce3ed14</code>)</td>
+<td>skip for good</td>
+<td>Same patch content (compared).</td>
+</tr>
+<tr>
+<td><code>4af259dfa</code></td>
+<td>11-09</td>
+<td>Pending USD capture requests</td>
+<td>still maybe</td>
+<td>Useful part: a log line that says why a capture is waiting.</td>
+</tr>
+<tr>
+<td><code>483d1d65a78</code></td>
+<td>12-01</td>
+<td>Single-bone skinning baked into static instances</td>
+<td>still maybe</td>
+<td>CPU and GPU time for skinned replacements. 16 files that collide with our instance tracking. Measure on a mod that uses them.</td>
+</tr>
+<tr>
+<td><code>cd297ca79e7</code></td>
+<td>12-03</td>
+<td>SHaRC/NRC query at thin-opaque primary hits</td>
+<td>still maybe</td>
+<td>Foliage shimmer. 44 files, about 2,100 lines, and our SHaRC is its own. A game with visible shimmer decides.</td>
+</tr>
+<tr>
+<td><code>90ede8a5c47</code></td>
+<td>12-02</td>
+<td>Sky dimmed behind particles, not additive ones</td>
+<td>still maybe</td>
+<td>We already dim the sky at the primary hit (<code>src/dxvk/shaders/rtx/algorithm/geometry_resolver.slangh:2325</code>). Only the dome light sky added in the composite pass ignores particles. 19 files; write our own if a game shows it.</td>
+</tr>
+<tr>
+<td><code>c7f4035f5ea</code></td>
+<td>12-09</td>
+<td>Volumetric environment light over the upper hemisphere</td>
+<td>still maybe</td>
+<td>Our volumetrics take no sky light. Not compared with haze v3, which has to come first.</td>
+</tr>
+<tr>
+<td><code>ca63f889d4f</code></td>
+<td>12-04</td>
+<td>Exclude depth-enabled quads from sky rasterization</td>
+<td>still maybe</td>
+<td>We have no such code. Tiny. Write it new when a D3D9 game shows the bug.</td>
+</tr>
+<tr>
+<td><code>6c552c53a</code></td>
+<td>11-09</td>
+<td>Per-emitter particle screen size</td>
+<td>still maybe</td>
+<td>We have only the global setting (<code>rtx_particle_system.h:207</code>). A mod author asking for it decides.</td>
+</tr>
+<tr>
+<td><code>bb2ea8b7c</code></td>
+<td>11-06</td>
+<td>Surface-area particle spawn distribution</td>
+<td>still maybe</td>
+<td>We lack it. Needs an API struct id in our range. Best next particle feature after <code>6a14cd21bb1</code>.</td>
+</tr>
+<tr>
+<td><code>3476e758c7a</code></td>
+<td>11-13</td>
+<td>Particle birth masks</td>
+<td>still maybe</td>
+<td>We lack it. 33 files. After <code>bb2ea8b7c</code>.</td>
+</tr>
+<tr>
+<td><code>eada2cb93</code></td>
+<td>10-26</td>
+<td>Eye material on view models</td>
+<td>still maybe</td>
+<td>Source engine games only. With <code>0e4591d7bc8</code> when such a game is tested.</td>
+</tr>
+<tr>
+<td><code>a7ae74674</code></td>
+<td>11-12</td>
+<td>Alpha-blend dissolve</td>
+<td>still maybe</td>
+<td>We have nothing like it. Needs a preset decision. 23 files, about 1,600 lines.</td>
+</tr>
+<tr>
+<td><code>d84321535</code></td>
+<td>11-16</td>
+<td>Dissolve noise</td>
+<td>still maybe</td>
+<td>With <code>a7ae74674</code>.</td>
+</tr>
+<tr>
+<td><code>953eaf13608</code></td>
+<td>11-23</td>
+<td>Dissolve cutout for alpha-blended surfaces</td>
+<td>still maybe</td>
+<td>With <code>a7ae74674</code>.</td>
+</tr>
+<tr>
+<td><code>6fe1548b3</code></td>
+<td>10-09</td>
+<td>Runtime RtxOption namespaces</td>
+<td>still maybe</td>
+<td>Only useful for <code>5ff24bc34</code>.</td>
+</tr>
+<tr>
+<td><code>5ff24bc34</code></td>
+<td>10-09</td>
+<td>Per-GPU graphics preset overrides</td>
+<td>still maybe</td>
+<td>2.8k lines. A small version of our own may be cheaper.</td>
+</tr>
+<tr>
+<td><code>92f79132c</code></td>
+<td>10-16</td>
+<td>View distance mode for noise-free primary blend</td>
+<td>still maybe</td>
+<td>A game asking for it.</td>
+</tr>
+<tr>
+<td><code>a0be2f7c3</code></td>
+<td>11-09</td>
+<td>Particle emitter picking</td>
+<td>still maybe</td>
+<td>Editor feature. OpenToolkit wanting it decides.</td>
+</tr>
+<tr>
+<td><code>6e161d22b2a</code></td>
+<td>11-23</td>
+<td>Particle picking: push constant bank, clear buffer</td>
+<td>still maybe</td>
+<td>With <code>a0be2f7c3</code>.</td>
+</tr>
+<tr>
+<td><code>34e5d79c7b8</code></td>
+<td>11-23</td>
+<td>Particle id buffer initial population</td>
+<td>still maybe</td>
+<td>With <code>a0be2f7c3</code>.</td>
+</tr>
+<tr>
+<td><code>01327cae7df</code></td>
+<td>11-20</td>
+<td>Particle picking IDs snapshotted with geometry</td>
+<td>still maybe</td>
+<td>With <code>a0be2f7c3</code>.</td>
+</tr>
+<tr>
+<td><code>878b12bc5</code></td>
+<td>11-09</td>
+<td>Water simulation and water POM silhouettes</td>
+<td>still maybe</td>
+<td>58 files, about 3,000 lines. A project of its own, or not at all.</td>
+</tr>
+<tr>
+<td><code>62c1a5452</code></td>
+<td>11-11</td>
+<td>USDG mesh packages</td>
+<td>still maybe</td>
+<td>Load time gain only once mods ship <code>.usdg</code>.</td>
+</tr>
+<tr>
+<td><code>bca249fcf</code></td>
+<td>11-13</td>
+<td>USDG converter finalization</td>
+<td>still maybe</td>
+<td>With <code>62c1a5452</code>.</td>
+</tr>
+<tr>
+<td><code>c1afa7110</code></td>
+<td>11-14</td>
+<td>USDG descriptor transfer</td>
+<td>still maybe</td>
+<td>With <code>62c1a5452</code>.</td>
+</tr>
+<tr>
+<td><code>59b29bd4763</code></td>
+<td>12-09</td>
+<td>USDG: copy graph input dependencies</td>
+<td>still maybe</td>
+<td>With <code>62c1a5452</code>.</td>
+</tr>
+<tr>
+<td><code>96fccda79f1</code></td>
+<td>12-08</td>
+<td>USDG converter drops empty packages</td>
+<td>still maybe</td>
+<td>With <code>62c1a5452</code>.</td>
+</tr>
+<tr>
+<td><code>02a4bde765b</code></td>
+<td>12-05</td>
+<td>Rigid mesh splitting in USDG</td>
+<td>still maybe</td>
+<td>With <code>62c1a5452</code>.</td>
+</tr>
+<tr>
+<td><code>b92ba2404</code></td>
+<td>11-13</td>
+<td>Compact RTXDI reservoirs, sparse-aware reuse</td>
+<td>still maybe</td>
+<td>Its own project, after <code>ca4d79cac</code> is looked at again.</td>
+</tr>
+<tr>
+<td><code>ef58374dc</code></td>
+<td>11-13</td>
+<td>Visible-set dump for out-of-process tools</td>
+<td>still maybe</td>
+<td>A tool that needs it.</td>
+</tr>
+</tbody>
+</table>
+<p>Last reviewed: <code>a437ee8c7</code>.</p>
 
 
 

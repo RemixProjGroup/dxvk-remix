@@ -5381,7 +5381,7 @@
 <li>Add new options in the relevant feature class (e.g. <code>RtCamera</code>, <code>RtxGlobalVolumetrics</code>), not in <code>rtx_options.h</code>, and access them as <code>FeatureClass::option()</code>. Options self-register by their category string, so the C++ home does not affect config, UI or serialization.</li>
 <li>Prefer <code>RTX_OPTION</code> / <code>RTX_OPTION_ENV</code> in the owning feature class or option struct.</li>
 <li>Use categorized string names: <code>RTX_OPTION("rtx.category", type, name, default, "Description.")</code>.</li>
-<li>Use <code>RTX_ENV_VAR</code> (not <code>DXVK_ENV_VAR</code>) for RTX-related environment variables.</li>
+<li>Give an option that needs an environment variable one with <code>RTX_OPTION_ENV</code>, named <code>RTX_*</code> or <code>DXVK_*</code> like its neighbours.</li>
 <li>Enumerate enum values in descriptions: <code>0: First, 1: Second, ...</code>.</li>
 <li>Every new option defaults off and gets a control in the Remix ImGui menu.</li>
 <li>Bind ImGui controls directly to the backing option via its <code>optionObject()</code> accessor (e.g. <code>RemixGui::DragFloat("…", &amp;RtxAtmosphere::sunElevationObject(), …)</code>), rather than mutable <code>static</code> local UI state synced back on an "Apply" button.</li>

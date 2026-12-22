@@ -6462,6 +6462,11 @@ and optionally <code>&lt;windows.h&gt;</code>), and ABI-stable within a major ve
 table (<code>remixapi_Interface</code>) used for every subsequent call. Pass
 <code>REMIXAPI_VERSION_MAKE(major, minor, patch)</code> in <code>info-&gt;version</code>; an
 incompatible runtime returns <code>REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION</code>.</p>
+<p>Through the bridge, a call after the game's first <code>Direct3DCreate9</code> returns the
+error of the 64-bit runtime when that did not initialize its API, for example because
+the bridge and the runtime come from different releases. Before that first
+<code>Direct3DCreate9</code> the 64-bit process does not run yet, so the call returns
+<code>SUCCESS</code>, and later calls return errors or do nothing when the runtime has no API.</p>
 <p>Convenience helpers <code>remixapi_lib_loadRemixDllAndInitialize</code> and
 <code>remixapi_lib_shutdownAndUnloadRemixDll</code> exist in the header for
 projects that want one-shot DLL load + initialize.</p>
@@ -8216,8 +8221,10 @@ handle the bridge returned.</p>
 <p><code>CreateLight</code> registers a persistent light: it stays in every frame until
 <code>DestroyLight</code>. <code>CreateLightBatched</code> queues the create until the end of the frame
 (<code>Present</code>, <code>remixapi_RenderD3D11</code> or the D3D9 device's own <code>Present</code>).
-<code>DestroyLight</code> is queued the same way, and destroys apply before creates, so do not
-destroy and re-create a hash within one frame: use <code>UpdateLightDefinition</code>.
+<code>DestroyLight</code> is queued the same way. The calls for one hash count in the order you make
+them: a create after a destroy replaces the light and keeps its identity for temporal
+reuse, and a destroy after a create or an update removes the light. An update after a
+destroy does nothing.
 <code>remixapi_LightInfo</code> is the base; attach one of:</p>
 <table>
 <thead>
@@ -8365,7 +8372,7 @@ every frame, so this call is optional.</p>
 </code></pre></div>
 <p>Queues a definition update for an existing handle, applied at the end of the
 frame on the render thread, in place. It keeps the light's identity for temporal
-reuse, which destroy + recreate loses. Through the bridge it is forwarded and
+reuse, which a destroy in one frame and a create in a later one loses. Through the bridge it is forwarded and
 returns without waiting for the server.</p>
 <h3 id="light-replacements">Light replacements<a class="headerlink" href="#light-replacements" title="Permanent link">&para;</a></h3>
 <p>A mod replaces or tunes an API light the way it does a D3D9 game light: with a
@@ -8539,8 +8546,11 @@ the runtime exposes — is reachable through this single function.
 Values are stringified the same way they appear in <code>rtx.conf</code>
 (numbers, booleans as <code>true</code>/<code>false</code>, vectors as <code>x, y, z</code>). The value goes into
 the user layer, which wins over <code>rtx.conf</code> and loses to a selected graphics preset,
-and the render thread applies it at a frame boundary. A key that is not an option
-returns <code>GENERAL_FAILURE</code> (through the bridge the call returns <code>SUCCESS</code> regardless).
+and the render thread applies it at a frame boundary. A value set before <code>Startup</code> is kept
+and applied over the config files when the runtime loads them. A key that is not an option
+returns <code>GENERAL_FAILURE</code>, and a value that the option cannot read returns <code>INVALID_ARGUMENTS</code>
+and changes nothing (through the bridge the call returns <code>SUCCESS</code> regardless). An empty value
+returns <code>SUCCESS</code> and leaves the option as it is.
 Options documented as taking effect after a restart do not change at runtime.</p>
 <div class="highlight"><pre><span></span><code><span class="n">iface</span><span class="p">.</span><span class="n">SetConfigVariable</span><span class="p">(</span><span class="s">"rtx.bloom.enable"</span><span class="p">,</span><span class="w">            </span><span class="s">"true"</span><span class="p">);</span>
 <span class="n">iface</span><span class="p">.</span><span class="n">SetConfigVariable</span><span class="p">(</span><span class="s">"rtx.bloom.luminanceThreshold"</span><span class="p">,</span><span class="w"> </span><span class="s">"0.4"</span><span class="p">);</span>
