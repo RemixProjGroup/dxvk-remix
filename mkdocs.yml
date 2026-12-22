@@ -139,6 +139,7 @@ nav:
       - Installing Remix mods: documentation/RemixModsForPlayers.md
       - The Alt+X menu: players/alt-x-menu.md
       - Presets and performance: players/presets-and-performance.md
+      - Performance overlay and ray views: documentation/PerformanceTools.md
       - HDR, color and screenshots: players/hdr-color-screenshots.md
       - Sky and weather: players/sky-and-weather.md
       - Linux and Proton: players/linux-proton.md

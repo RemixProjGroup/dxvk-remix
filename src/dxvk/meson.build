@@ -574,6 +574,7 @@ dxvk_src = files([
   'imgui/dxvk_imgui_first_use_guide.h',
   'imgui/dxvk_imgui_splash.cpp',
   'imgui/dxvk_imgui_splash.h',
+  'imgui/dxvk_imgui_performance.cpp',
   'imgui/dxvk_imgui_zones.cpp',
   'imgui/imgui_remix_exports.cpp',
   'imgui/imgui_remix_exports.h',

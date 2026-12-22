@@ -4798,6 +4798,8 @@ namespace dxvk {
 
     RemixGui::Separator();
 
+    showPerformanceTools(ctx);
+
     if (RemixGui::CollapsingHeader("General", collapsingHeaderFlags)) {
       auto& dlss = common->metaDLSS();
       auto& rayReconstruction = common->metaRayReconstruction();
