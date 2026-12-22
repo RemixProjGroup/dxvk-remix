@@ -202,6 +202,14 @@ namespace dxvk {
 
     bool                  m_windowOnRight = true;
     bool                  m_pendingUIOptionsScroll = false;
+    // Live TLAS / Trace Readout: whether it ran last frame, and the BLAS layout settings its averages last restarted for.
+    struct LiveTraceSettings {
+      bool on = false;
+      bool minimize = false;
+      bool fastTrace = false;
+      float cellSize = -1.f;
+    };
+    LiveTraceSettings     m_liveTraceLast;
 
 
     float                 m_windowWidth = m_regularWindowWidth;

@@ -36,6 +36,26 @@ A USD mod can now use the detail normal and masked layer that only the Remix API
 - Commits: the commits of branch `feat/20261210-usd-detail-layers`.
 - Docs: [SecondaryTexcoordLayers.md](../documentation/SecondaryTexcoordLayers.md#from-usd)
 
+### Fix: menu tooltips, greyed-out rows and labels from the ImGui review
+Bug fixes from a review of the menus before v2.1.
+- Tooltips that a menu row adds after an option control now show over the whole row (label and control), with the option name and layer details under them. Before, about 60 rows showed them only over the reset dot, where they also hid "Reset to default". NUMOS rows no longer cover the reset dot with their description.
+- Sky > Clouds: the deprecated "Layer 2 Color" row is gone (it was not saved and snapped back; "Layer 2 Albedo" is the setting). "Cloud Detail LOD" offers Off / On instead of Off / Always.
+- Sky > Haze: "Reference Lights" is a choice of All / Sun Only / Sky Only instead of a number from 0 to 2.
+- Sky: rows that do nothing in the current state are greyed out: "Day Length" while the time cycle is off, "Layer 2 Altitude" or "Layer 2 Camera Offset" (whichever "Layer 2 Follows Camera" does not use), "Test Medium" and "Test Emission" in Legacy haze, and "Shadow Beyond Froxel Range" without "Scene Shadows".
+- Sky detection: "Force Auto-Detected Sky to Reproject" and "Sky Auto-Detect Unique Camera Search Distance" are greyed out while Sky Auto-Detect is Off, and the search distance moved from "Sky capture & reflections" to "Sky detection".
+- FSR: the preset list has a "Custom" entry, as XeSS does, so the FSR "Resolution Scale" slider can be reached from the menu.
+- Dev Settings: "Problem Notice Report Channel" and "Problem Notice Help Link" stay editable with "Problem Notice" off, since the player menu's Help section uses them either way.
+- Player menu: "DoF Auto Focus" is a sub-row of "Enable Depth of Field" and greyed out while depth of field is off, as in the developer menu.
+- Player menu: the "Frame Rate Limit" box follows changes made elsewhere (developer menu, a preset, a config reload, "Delete All User Settings") instead of keeping the first value it showed, which "Set" then wrote back.
+- Player menu: "Haze World Scale" is no longer on the Graphics tab. It is a calibration value that the mod author sets, and a player edit was saved to user.conf over it. It stays in the developer menu (Sky > Haze and Setup).
+- Player menu: with FSR frame generation, the counters ("Presents: ...", jitter, back buffer format) and the "Frame Generation Debug Overlay" checkbox are shown only in the developer menu.
+- Commits: the commits of branch `fix/20261211-imgui-bugs`.
+
+### Sky menu: Sun Size stays editable while Shadow Softness is set
+Sun Size was greyed out whenever Shadow Softness was above 0, although it still sets the visible sun disc then. Both rows can now always be edited, with a line saying what each one does. No default changes.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Fix: GPU stage timing could write past an array
 A frame records up to 80 GPU stage timestamps, but they were read back into an array of 64. With GPU stage timing on, a frame with more than 64 wrote past its end. Both sides now use one constant.
 - Options: none.

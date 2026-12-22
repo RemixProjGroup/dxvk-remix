@@ -50,7 +50,7 @@ FSR shows whether it runs its ML or non-ML version and why. See
 **Frame Generation**: Off, DLSS or FSR. This dropdown is the only switch: picking DLSS or FSR turns frame generation
 on. A status line says whether it is active and why not. With DLSS you also get **DLSS Frame Generation Preset**
 (A standard, C lightweight) and, on GPUs that support it, **DLSS Frame Generation Mode** (2x and more). With FSR you
-get **Interpolate HUD** and a debug overlay. V-Sync is turned off while frame generation runs.
+get **Interpolate HUD** (the debug overlay and counters are in the developer menu). V-Sync is turned off while frame generation runs.
 
 ### Latency Reduction Settings
 
