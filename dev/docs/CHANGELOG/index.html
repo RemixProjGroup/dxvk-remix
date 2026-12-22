@@ -957,6 +957,8 @@
       
         
       
+        
+      
     
     
     
@@ -2134,6 +2136,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixZones/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zones
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2794,6 +2824,8 @@
       
         
       
+        
+      
     
     
     
@@ -3143,6 +3175,34 @@
     
   
     Precipitation API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../documentation/RemixWorldAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World API
   
 
     
@@ -4373,6 +4433,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zones-fog-places-from-a-mods-usd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zones: fog places from a mod's USD
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" class="md-nav__link">
@@ -11640,6 +11711,17 @@
   
     <nav class="md-nav" aria-label="2026-12-22">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#zones-fog-places-from-a-mods-usd" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Zones: fog places from a mod's USD
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" class="md-nav__link">
@@ -18911,6 +18993,12 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-22">2026-12-22<a class="headerlink" href="#2026-12-22" title="Permanent link">&para;</a></h2>
+<h3 id="zones-fog-places-from-a-mods-usd">Zones: fog places from a mod's USD<a class="headerlink" href="#zones-fog-places-from-a-mods-usd" title="Permanent link">&para;</a></h3>
+<p>A mod can mark out boxes and ellipsoids with a soft edge under <code>/RootNode/zones</code> that add fog, keep fog out or replace the fog there, through NUMOS's v3 haze fog volumes. Zones are in world coordinates (the render origin is subtracted every frame), reload when the USD file is saved, can be tied to one world with the new <code>__world.id</code> game value, and the developer menu lists them and draws their outlines. NUMOS now keeps the fog volumes within its budget: it culls them to the view, keeps at most 8 per 8 x 8 froxel block (the highest priority first) and fades them out toward the end of the near range.
+- Measured (NUMOS viewer, 1920x1080, froxel size 4, RTX 5080 Laptop; haze lit pass plus the new mask pass): no volume in view 2.97 ms before and after; an outdoor scene with 24 volumes 4.38 to 2.98 ms; 64 volumes spread through the view 7.44 to 3.04 ms; 16 stacked volumes that each fill the view 5.81 to 3.90 ms (the cap). Each stacked view-filling volume costs 0.118 ms, so the cap of 8 keeps fog volumes within 1 ms.
+- Options: added <code>rtx.zones.enable</code> (default off) and <code>rtx.zones.showOutlines</code> (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
+- Commits: the commits of branch <code>feat/20261215-zones-1a</code>.
+- Docs: <a href="../../documentation/RemixZones/">RemixZones.md</a>, <a href="../../documentation/RemixWorldAPI/">RemixWorldAPI.md</a></p>
 <h3 id="ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader">CI: the shader compile time check finishes when a change touches every shader<a class="headerlink" href="#ci-the-shader-compile-time-check-finishes-when-a-change-touches-every-shader" title="Permanent link">&para;</a></h3>
 <p>A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
 - Options: none. <code>scripts/measure_shader_compile.py</code> takes <code>--time-limit-minutes</code> and <code>--jobs</code>.

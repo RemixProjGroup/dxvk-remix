@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://remixplus.github.io/remix-plus/dev/documentation/RemixApiChangelog/">
       
       
-        <link rel="prev" href="../RemixPrecipAPI/">
+        <link rel="prev" href="../RemixWorldAPI/">
       
       
         <link rel="next" href="../RemixSDK/">
@@ -933,6 +933,8 @@
       
         
           
+        
+      
         
       
         
@@ -2136,6 +2138,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixZones/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zones
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2798,6 +2828,8 @@
       
         
       
+        
+      
     
     
     
@@ -3150,6 +3182,34 @@
     
   
     Precipitation API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../RemixWorldAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World API
   
 
     
@@ -5279,6 +5339,9 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
   particles' rain and snow while <code>rtx.rasterParticles.enable</code> is on. Weather
   preset files take <code>weather.rain</code> and <code>weather.snow</code> (0..1). See
   <code>documentation/RemixPrecipAPI.md</code>.</li>
+<li>2026-12-15: <code>__world.id</code> game value. Names the world or cell the game shows;
+  zones with "Only in world" set (<code>remix:zone:world</code>) count only while it
+  matches. Optional. No interface change. See <code>documentation/RemixWorldAPI.md</code>.</li>
 <li>2026-12-13: version 1.13.0, hex tiling. New category bit
   <code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code> (<code>1 &lt;&lt; 30</code>): hides the visible
   repetition of the instance's tiled textures, like the texture list
@@ -5926,7 +5989,7 @@ between them. Rebuild plugins/hosts against this header.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../RemixPrecipAPI/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Precipitation API">
+          <a href="../RemixWorldAPI/" class="md-footer__link md-footer__link--prev" aria-label="Previous: World API">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -5936,7 +5999,7 @@ between them. Rebuild plugins/hosts against this header.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Precipitation API
+                World API
               </div>
             </div>
           </a>

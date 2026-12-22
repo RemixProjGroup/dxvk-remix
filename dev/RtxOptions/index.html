@@ -959,6 +959,8 @@
       
         
       
+        
+      
     
     
     
@@ -2136,6 +2138,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/RemixZones/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Zones
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2796,6 +2826,8 @@
       
         
       
+        
+      
     
     
     
@@ -3145,6 +3177,34 @@
     
   
     Precipitation API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../documentation/RemixWorldAPI/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    World API
   
 
     
@@ -18504,6 +18564,22 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Indicates that the Z axis is the "upward" axis in the world when true, otherwise the Y axis when false.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.zones.enable</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Turns on zones: places a mod marks out in its USD (/RootNode/zones), a box or an ellipsoid with a soft edge, that change what Remix does there. A zone can add fog, keep fog out or replace the fog in its place, which needs the NUMOS sky (rtx.skyMode 1) with the v3 haze. Zones cost GPU time only where they are in view.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.zones.showOutlines</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Draws the outline of every zone over the picture, with a second outline where its soft edge ends. Blue: adds fog. Orange: keeps fog out. Green: replaces the fog. White: no fog. Grey: the zone does not count now. For placing and checking zones. Not saved.</td>
 </tr>
 </tbody>
 </table>
