@@ -1,0 +1,160 @@
+#pragma once
+
+// The light a host particle takes at every pixel (documentation/RasterParticles.md, Host particle batches): the froxel
+// radiance cache, the sky's visibility and the haze v3 near field in front of it. A host quad can be hundreds of units
+// wide, and its corners miss the narrow light cones, shadows and near haze inside it. The corners carry the rest of
+// the air. The fragment shader keeps to a few direct 3D taps, as smoke is drawn with heavy overdraw. Needs the froxel
+// radiance and air bindings (RASTER_PARTICLES_HOST_PIXEL_LIGHT in a draw stage).
+
+#include "rtx/utility/common.slangh"
+#include "rtx/utility/noise.slangh"
+#include "rtx/utility/brdf.slangh"
+#include "rtx/utility/froxel.slangh"
+#include "rtx/utility/packing.slangh"
+#include "rtx/concept/camera/camera.slangh"
+
+#ifndef VOLUME_LIGHTING_NO_JITTER
+#define VOLUME_LIGHTING_NO_JITTER
+#endif
+#include "rtx/algorithm/volume_lighting_consumer.slangh"
+
+#include "numos/lib/atmosphere_args.h"
+#include "numos/lib/haze_v3.slangh"
+#ifndef RASTER_PARTICLES_DRAW
+#include "numos/host/numos_host.slangh"
+#endif
+
+// True when the fragment shader lays the haze v3 near field per pixel, and the corners the air past the froxel range.
+// Otherwise the corners carry all of the air (the legacy air, or the far field alone without the near field).
+bool rasterHostAirPerPixel()
+{
+  return hostArgs.media.x != 0.0f && skyArgs.apHazeMode != kHazeModeLegacy && skyArgs.apFroxelSizeX != 0u;
+}
+
+// The froxel radiance cache as the surface consumers read it at a position, facing the camera, as a traced particle
+// takes it at its hit point (resolve.slangh). Pre-exposed. It is evalVolumetricConsumerNEE without the jitter, with
+// one projection per volume: the consumer projects twice, once for the edge fade and once for the lookup.
+vec3 rasterHostFroxelLight(vec3 position)
+{
+  for (uint i = 0; i < cb.volumeArgs.numActiveFroxelVolumes; ++i)
+  {
+    const uint froxelVolume = (i + froxelVolumeMain) % cb.volumeArgs.numActiveFroxelVolumes;
+    const VolumeDefinitionCamera camera = cb.volumeArgs.cameras[froxelVolume];
+    const vec3 virtualFroxelUVW = translatedWorldPositionToFroxelUVW(
+      camera.translatedWorldToView, camera.translatedWorldToProjectionJittered, packedFlagGet(camera.flags, rightHandedFlag),
+      cb.volumeArgs.froxelDepthSlices, cb.volumeArgs.froxelDepthSliceDistributionExponent, cb.volumeArgs.froxelMaxDistance,
+      camera.nearPlane, worldToTranslatedWorld(camera, position));
+    if (all(virtualFroxelUVW > 0.0f) && all(virtualFroxelUVW < 1.0f))
+    {
+      const vec3 physicalFroxelUVW = virtualFroxelUVWToPhysicalFroxelUVW(
+        virtualFroxelUVW, froxelVolume, cb.volumeArgs.minFilteredRadianceU, cb.volumeArgs.maxFilteredRadianceU,
+        cb.volumeArgs.inverseNumFroxelVolumes);
+      SphericalHarmonic sh = HarmonicsHelpers::loadFiltered3D<SphericalHarmonic>(FilteredAccumulatedRadianceY,
+                                                                                 FilteredAccumulatedRadianceCoCg, physicalFroxelUVW);
+      sh.hanningFilter(0.7f);
+      return max(vec3(0.0f), sh.getIrradiance() * cb.volumeArgs.volumetricConsumerGain * volumetricCacheEdgeFade(virtualFroxelUVW));
+    }
+  }
+  return vec3(0.0f);
+}
+
+// The share of the open sky a particle at a position sees: the sky visibility the haze froxels traced (froxel aux R),
+// so smoke under a bridge, an overhang or in a doorway does not take the open sky's light.
+// Returns 0 in a sealed interior and 1 elsewhere while the haze traces no sky visibility, and the same outside the
+// froxel grid.
+float rasterHostSkyVisibility(vec3 position)
+{
+  const float fallback = skyArgs.hazeSealed != 0u ? 0.0f : 1.0f;
+  vec3 uvw;
+  if (skyArgs.hazeSkyShadow == 0u || skyArgs.apFroxelSizeX == 0u || !apWorldToCurrentFroxelUvw(position, cb.camera, skyArgs, uvw))
+  {
+    return fallback;
+  }
+  return saturate(SkyApFroxelAux.SampleLevel(SkyApSampler, uvw, 0).r);
+}
+
+// The haze v3 near field (NUMOS radiance scale) between the camera and a particle, with its RGB transmittance:
+// one trilinear tap of the integrated near field at the particle's slice (in-scatter in RGB, the residual optical
+// depth in A) and the mean medium's optical depth. The composite's partial-slice extrapolation is left out: it reads
+// two more slices and its cost multiplies with the smoke's overdraw. screenUv: the particle's unjittered screen
+// position. Returns no air while the near field is off (rasterHostAirPerPixel is false).
+vec3 rasterHostNearAir(vec3 position, vec2 screenUv, out vec3 transmittance)
+{
+  transmittance = vec3(1.0f);
+  const vec3 toParticle = position - hostArgs.cameraPosition.xyz;
+  const float distance = length(toParticle);
+  if (!(distance > 0.0f))
+  {
+    return vec3(0.0f);
+  }
+  const float forwardPerDistance = max(abs(mul(cb.camera.worldToView, vec4(position, 1.0f)).z) / distance, 1e-6f);
+  const float forward = min(distance * forwardPerDistance, skyArgs.apFroxelRange);
+  const vec3 dirYUp = normalize(worldToAtmosphereYUp(toParticle / distance, skyArgs.isZUp != 0u, skyArgs.flipUpAxis != 0u));
+
+  // Slice k's texel holds the near field at the slice's far edge (slice coordinate k + 1), as hazeGlow reads it.
+  const float n = float(max(skyArgs.apFroxelSlices, 1u));
+  const float slice = apFroxelDepthToSlice(forward, skyArgs) * n;
+  const vec4 near = SkyApNearScatter.SampleLevel(SkyApSampler, vec3(screenUv, (clamp(slice, 1.0f, n) - 0.5f) / n), 0)
+                  * min(slice, 1.0f);
+  const float lengthKm = numosWorldToAirKm(forward / forwardPerDistance, skyArgs);
+  transmittance = exp(-max(hazeTauMean(dirYUp, lengthKm, skyArgs) + near.a, vec3(0.0f)));
+  return max(near.rgb, vec3(0.0f));
+}
+
+#ifndef RASTER_PARTICLES_DRAW
+
+// The corners' part (raster_particles_host_light.comp.slang), which needs the whole haze composite.
+
+// The haze v3 lamp glow (NUMOS radiance scale) between the camera and a corner, as the composite gives a surface at
+// that distance. The glow loops over the lamps of a screen tile with several taps each, too costly per pixel, so the
+// corners take it and the fragment shader interpolates it. A corner behind the camera has no screen tile and takes
+// none; one off screen takes the nearest tile on the screen's edge.
+vec3 rasterHostHazeGlow(vec3 position)
+{
+  const vec3 toParticle = position - hostArgs.cameraPosition.xyz;
+  const float distance = length(toParticle);
+  const vec4 view = mul(cb.camera.worldToView, vec4(position, 1.0f));
+  const vec4 clip = mul(cb.camera.viewToProjection, view);
+  if (!(distance > 0.0f) || clip.w <= 0.0f)
+  {
+    return vec3(0.0f);
+  }
+  const vec2 screenUv = saturate(vec2(clip.x, -clip.y) / clip.w * 0.5f + 0.5f);
+  const vec3 dirWorld = toParticle / distance;
+  const vec3 dirYUp = normalize(worldToAtmosphereYUp(dirWorld, skyArgs.isZUp != 0u, skyArgs.flipUpAxis != 0u));
+  const float forwardPerDistance = max(abs(view.z) / distance, 1e-6f);
+  const float rangeDistance = skyArgs.apFroxelRange / forwardPerDistance;
+  return hazeGlow(SkyApLights, SkyApLightClusters, SkyHazeShapingAtlas, SkyHazeShapingSampler, SkyApNearScatter,
+                  SkyApFroxelAux, skyArgs.hazeLocalShadow != 0u, SkyApSampler, skyArgs, screenUv, dirWorld, dirYUp,
+                  forwardPerDistance, min(distance, rangeDistance));
+}
+
+// The haze v3 air past the froxel range in front of a corner (NUMOS radiance scale): the fog beyond the range and the
+// far field, as the composite lays them behind the near field (numosApplyAir), with their RGB transmittance. The
+// fragment shader lays the near field in front of it. Returns no air for a corner inside the range, in an interior
+// cell, or behind the camera. A corner off screen takes the ray of the nearest pixel on the screen's edge.
+vec3 rasterHostFarAir(vec3 position, out vec3 transmittance)
+{
+  transmittance = vec3(1.0f);
+  const float distance = length(position - hostArgs.cameraPosition.xyz);
+  const vec4 clip = mul(cb.camera.viewToProjection, mul(cb.camera.worldToView, vec4(position, 1.0f)));
+  if (!(distance > 0.0f) || clip.w <= 0.0f)
+  {
+    return vec3(0.0f);
+  }
+  const vec2 uv = vec2(clip.x, -clip.y) / clip.w * 0.5f + 0.5f;
+  const vec2 resolution = vec2(cb.camera.resolution);
+  const uint2 pixel = uint2(clamp(uv * resolution, vec2(0.0f), resolution - 1.0f));
+  vec3 nearInScatter;
+  const NumosAirComposite c = numosEvaluateHaze(cb.camera, skyArgs, SkyApNearScatter, SkyHazeReference, false,
+                                                SkyApFarScatter, SkyApFarTransmittance, SkyApSampler, SkyHazeFarSun,
+                                                true, pixel, false, distance, vec3(0.0f), 0.0f, nearInScatter);
+  if (c.mode != kNumosAirBeyond)
+  {
+    return vec3(0.0f);
+  }
+  transmittance = c.fogT * c.airT;
+  return c.fogS + c.fogT * c.airS;
+}
+
+#endif

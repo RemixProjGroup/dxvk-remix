@@ -634,6 +634,15 @@ struct RaytraceArgs {
   // authored at the original size, such as subsurface radii.
   float viewModelDistanceScale;
 
+  // rtx.unorderedResolve.skipTransparentHits: an unordered (particle) hit whose opacity times soft-particle fade is at or
+  // below this value is skipped before its material is fully evaluated (resolve.slangh, unorderedHitIsTransparent).
+  // Negative = off.
+  float unorderedSkipHitOpacity;
+
+  // rtx.unorderedResolve.psrMaxSteps: the most unordered (particle and decal) hits a PSR reflection or transmission ray
+  // walks, 1 to 128 (resolveVertexUnordered). 128, the camera rays' limit, keeps the old behaviour.
+  uint psrUnorderedResolveMaxSteps;
+
   // rtx.skyProvider.sunReflectionFogPower, see skyProviderCloudShadowAndReflectionShare (sky_provider.slangh). 1 = off.
   float sunReflectionFogPower;
 

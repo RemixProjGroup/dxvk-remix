@@ -60,6 +60,7 @@
 #include "rtx_render/rtx_reflex.h"
 #include "rtx_render/rtx_game_capturer.h"
 #include "rtx_render/rtx_dust_particles.h"
+#include "rtx_render/rtx_raster_particles.h"
 #include "rtx_render/rtx_particle_system.h"
 #include "rtx_render/rtx_point_instancer_system.h"
 #include "rtx_render/rtx_raster_first_hit.h"
@@ -376,6 +377,10 @@ namespace dxvk {
       return m_dustParticles.get(m_device);
     }
 
+    RtxRasterParticles& metaRasterParticles() {
+      return m_rasterParticles.get(m_device);
+    }
+
     RtxParticleSystemManager& metaParticleSystem() {
       return m_particleSystem.get(m_device);
     }
@@ -485,6 +490,7 @@ namespace dxvk {
     Lazy<RtxScreenshot>                     m_screenshot;
     Lazy<RtxFrameExport>                    m_frameExport;
     Lazy<RtxDustParticles>                  m_dustParticles;
+    Lazy<RtxRasterParticles>                m_rasterParticles;
     Lazy<RtxParticleSystemManager>          m_particleSystem;
     Lazy<RtxPointInstancerSystem>            m_pointInstancerSystem;
     Lazy<RtxRasterFirstHit>                  m_rasterFirstHit;

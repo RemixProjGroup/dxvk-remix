@@ -2445,11 +2445,11 @@ namespace dxvk {
   void RtxExternalEffects::showGlobalSettings(DxvkDevice* device) {
     RemixGui::Checkbox("External Effects Enabled", &enabledObject());
     RemixGui::Checkbox("Run Game-Driven Effects With Post FX Off", &runGameDrivenWithPostFxOffObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "Runs enabled effects that follow a game value the game currently sets (param.<id>.gameValue) even while "
       "Post FX Enabled is off, as the Medium and Low graphics presets set it. The other optional effects stay off.");
     RemixGui::Checkbox("Recompile On Save", &hotReloadObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "Watches the search path and rebuilds an effect when its source, or a file it includes, "
       "changes. Compilation runs on a worker thread, so a save does not stall the frame.");
     RemixGui::InputText("Effect Search Path", &effectSearchPathObject());

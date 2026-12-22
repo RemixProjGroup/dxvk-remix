@@ -35,6 +35,22 @@ namespace RemixGui {
   std::string BuildRtxOptionTooltip(dxvk::RtxOptionImpl* impl);
   void SetTooltipUnformatted(const char* text);
 
+  // The row an RtxOptionUxWrapper drew last. The wrapper's reset button is the last ImGui item of the row,
+  // so a tooltip added after the control with IsItemHovered() would only show over that button.
+  struct LastOptionRow {
+    ImGuiWindow* window = nullptr;
+    ImGuiID resetButtonId = 0;
+    int frame = -1;
+    ImRect rect {};
+    dxvk::RtxOptionImpl* option = nullptr;
+  };
+  LastOptionRow& GetLastOptionRow();
+
+  // Shows `text` as the tooltip of the RtxOption row drawn just before this call (any RemixGui widget
+  // that takes an RtxOption), over its label and control. The text replaces the option description; the
+  // option name and layer details stay below it. The reset button keeps its own tooltip.
+  void SetTooltipToLastRow(const char* text);
+
   // RAII wrapper for per-row UX around an RtxOption<T>.
   // Reserves a right-side button lane so wrapped widgets never overlap it.
   template <typename T>
@@ -186,6 +202,13 @@ namespace RemixGui {
         const float x1 = prevWorkRectMaxX - reservedRightW;
         const float y0 = startCursorPos.y;
         const float y1 = startCursorPos.y + lineHeight;
+
+        LastOptionRow& lastRow = GetLastOptionRow();
+        lastRow.window = window;
+        lastRow.resetButtonId = id;
+        lastRow.frame = g.FrameCount;
+        lastRow.rect = ImRect(ImVec2(x0, y0), ImVec2(x1, y1));
+        lastRow.option = option;
         
         if (!resetButtonHovered && ImGui::IsMouseHoveringRect(ImVec2(x0, y0), ImVec2(x1, y1))) {
           // Check if any tooltip window was created (by code between the construction and destruction of this wrapper)

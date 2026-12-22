@@ -80,6 +80,10 @@ namespace dxvk {
       k = std::clamp(k, lo, hi);
     }
     const float previous = s.p;
+    if (k != s.log2P) {
+      Logger::info(str::format("[HistoryReset] frame ", device->getCurrentFrameId(), ": pre-exposure step 2^", s.log2P,
+                               " -> 2^", k, " (tracked exposure ", s.tracked, "); histories are rescaled"));
+    }
     s.log2P = k;
     s.p = std::ldexp(1.0f, k);
     s.ratio = s.p / previous;  // a power of two: exact
@@ -151,8 +155,8 @@ namespace dxvk {
     ImGui::TextUnformatted("Pre-Exposure");
     ImGui::Indent();
     RemixGui::Checkbox("Pre-Exposure", &enableObject());
-    RemixGui::SetTooltipToLastWidgetOnHover("Store radiance multiplied by a power of two that follows the exposure, "
-                                            "so dark and bright scenes keep their precision. The image is the same.");
+    RemixGui::SetTooltipToLastRow("Store radiance multiplied by a power of two that follows the exposure, "
+                                  "so dark and bright scenes keep their precision. The image is the same.");
     RemixGui::Checkbox("Force P = 1 (debug)", &forceUnityObject());
     RemixGui::DragFloat("Hysteresis (stops)", &hysteresisStopsObject(), 0.05f, 0.0f, 8.0f, "%.2f",
                         ImGuiSliderFlags_AlwaysClamp);

@@ -35,6 +35,87 @@ A glossy surface mirrors the sun so brightly that the share of it thin ground fo
 - Options: added `rtx.skyProvider.sunReflectionFogPower` (default 1 = off), in the sky menu under Ground fog ("Fog Hides Sun Reflections").
 - Commits: this commit (from the Fallout 4 line, c4f3d2660ed).
 
+### CI: the shader compile time check finishes when a change touches every shader
+A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
+- Options: none. `scripts/measure_shader_compile.py` takes `--time-limit-minutes` and `--jobs`.
+- Commits: this commit.
+- Docs: [CONTRIBUTING.md](CONTRIBUTING.md#shader-compile-time)
+
+### ESC closes the Remix menu
+ESC closes the open Remix menu, like the menu hotkey, unless a text field, key binding field or popup in the menu is using it, in which case ESC cancels that first. ESC on the first-use guide closes it and, like its Never Show This Again button, keeps it from showing on later launches. The menu hotkey still closes the guide for this session only. Through the bridge, DirectInput keys that are still down when the menu closes stay hidden from the game until they are released, so the closing key does not also reach the game as a new press.
+- Options: none. The `rtx.remixMenuKeyBinds` description now mentions ESC.
+- Commits: this commit.
+- Docs: [BridgeInputNeutralization.md](../documentation/BridgeInputNeutralization.md)
+
+### Tone curve toe
+Grade presets take a toe, `grade.toe` (0 to 0.9, default 0), that darkens the shadows below the curve's anchor and leaves the anchor and the shoulder unchanged, for games whose path-traced shadows look lifted against the original. A toe of 0 is the old curve bit for bit. The preset editor has a Curve Toe field, the tone curve chart a toe handle left of the contrast handle, and the chart's CPU mirror follows the toe. The Remix API's grade struct has no toe field yet, so `SetColorGrade` sets a toe of 0.
+- Options: none (a preset key, `grade.toe`).
+- Commits: the commits of branch `feat/20261210-tonemap-toe`.
+- Docs: [RemixApi.md, Color grading](RemixApi.md)
+
+### Fix: GPU particle emitters with different particle materials on one draw no longer share a system
+Particle systems were keyed by the game draw's material and the particle description only, so USD replacement prims on one draw whose particle materials differ (for example a sky-lit and a plain emitter) shared one system and all rendered with the first emitter's material. The key now also includes the material the particles render with, mixed so that equal hashes cannot cancel, and the system stores the same key, so a spawn context whose emitter was destroyed finds its system again.
+- Options: none.
+- Commits: the commits of branch `fix/20261210-usd-particle-system-key`.
+
+### USD mods: second texture coordinate set and detail layers
+A USD mod can now use the detail normal and masked layer that only the Remix API could set: a mesh's `primvars:st1` is read as its second texture coordinate set, and an opaque shader's 15 `inputs:detail_*` / `inputs:layer_*` inputs fill the same layers as `remixapi_MaterialInfoOpaqueDetailLayersEXT` and its weights struct, under the names the toolkit already writes. The first set's lookup order is unchanged, so `st1` is the second set only next to `st`, `uv` or `st0`, and a mesh with `UVMap` and `st1` keeps reading `st1` first and logs a warning. Materials and meshes without them keep their hashes.
+- Options: none.
+- Commits: the commits of branch `feat/20261210-usd-detail-layers`.
+- Docs: [SecondaryTexcoordLayers.md](../documentation/SecondaryTexcoordLayers.md#from-usd)
+
+### Fix: menu tooltips, greyed-out rows and labels from the ImGui review
+Bug fixes from a review of the menus before v2.1.
+- Tooltips that a menu row adds after an option control now show over the whole row (label and control), with the option name and layer details under them. Before, about 60 rows showed them only over the reset dot, where they also hid "Reset to default". NUMOS rows no longer cover the reset dot with their description.
+- Sky > Clouds: the deprecated "Layer 2 Color" row is gone (it was not saved and snapped back; "Layer 2 Albedo" is the setting). "Cloud Detail LOD" offers Off / On instead of Off / Always.
+- Sky > Haze: "Reference Lights" is a choice of All / Sun Only / Sky Only instead of a number from 0 to 2.
+- Sky: rows that do nothing in the current state are greyed out: "Day Length" while the time cycle is off, "Layer 2 Altitude" or "Layer 2 Camera Offset" (whichever "Layer 2 Follows Camera" does not use), "Test Medium" and "Test Emission" in Legacy haze, and "Shadow Beyond Froxel Range" without "Scene Shadows".
+- Sky detection: "Force Auto-Detected Sky to Reproject" and "Sky Auto-Detect Unique Camera Search Distance" are greyed out while Sky Auto-Detect is Off, and the search distance moved from "Sky capture & reflections" to "Sky detection".
+- FSR: the preset list has a "Custom" entry, as XeSS does, so the FSR "Resolution Scale" slider can be reached from the menu.
+- Dev Settings: "Problem Notice Report Channel" and "Problem Notice Help Link" stay editable with "Problem Notice" off, since the player menu's Help section uses them either way.
+- Player menu: "DoF Auto Focus" is a sub-row of "Enable Depth of Field" and greyed out while depth of field is off, as in the developer menu.
+- Player menu: the "Frame Rate Limit" box follows changes made elsewhere (developer menu, a preset, a config reload, "Delete All User Settings") instead of keeping the first value it showed, which "Set" then wrote back.
+- Player menu: "Haze World Scale" is no longer on the Graphics tab. It is a calibration value that the mod author sets, and a player edit was saved to user.conf over it. It stays in the developer menu (Sky > Haze and Setup).
+- Player menu: with FSR frame generation, the counters ("Presents: ...", jitter, back buffer format) and the "Frame Generation Debug Overlay" checkbox are shown only in the developer menu.
+- Commits: the commits of branch `fix/20261211-imgui-bugs`.
+
+### Sky menu: Sun Size stays editable while Shadow Softness is set
+Sun Size was greyed out whenever Shadow Softness was above 0, although it still sets the visible sun disc then. Both rows can now always be edited, with a line saying what each one does. No default changes.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: GPU stage timing could write past an array
+A frame records up to 80 GPU stage timestamps, but they were read back into an array of 64. With GPU stage timing on, a frame with more than 64 wrote past its end. Both sides now use one constant.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Start-up log times the GPU listing
+The start-up log now writes "Listing the GPUs (vkEnumeratePhysicalDevices)..." before the runtime lists the GPUs and "Listed N usable GPUs after X ms." after it. Implicit layers and dual-GPU drivers do much of their work in that call, so a log of a game that hangs at start-up and ends after the first line names it as the step that never returned. Log only.
+- Options: none.
+- Commits: port of the GPU listing part of 539db8fb2fc (Fallout 4 line); its layer-name fix is already on dev.
+
+### `[HistoryReset]` log line names why temporal history restarted
+After a restart of the temporal history the image darkens and blurs for about a second, and the log did not say why. The runtime now writes one `[HistoryReset]` line per restart (a run of reset frames counts once) with the reasons: start, resolution or mode change, a camera jump and its distance, an invalidated view history, an indirect mode change, a sparse rendering rate change or a neural radiance cache reset. A pre-exposure step, DLSS-RR being created again and a light cache (SHaRC) clear each log their own `[HistoryReset]` line with their values. Log only; rendering is unchanged.
+- Options: none.
+- Commits: port of a7c6be4a137 (Fallout 4 line).
+
+### Fix: present-wait pacing no longer locks the frame rate under Wine and Proton
+`rtx.present.presentWaitPacing = 1` waits for the previous present before a frame's ray tracing work. Under Wine a compositor can complete a present only when a screen refresh shows it, so every frame took a whole number of refreshes (on a 165 Hz screen: 82, 55 or 33 fps). 1 now does nothing under Wine and Proton, and says so once in the log; Windows is unchanged. The default stays 0 (off).
+- Options: `rtx.present.presentWaitPacing` gained the value 2, which also waits under Wine. A game that sets 1 no longer waits under Wine.
+- Commits: port of 25603b349c1 (Fallout 4 line).
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
+
+### Fix: the log no longer fills with "Unknown interface query"
+The D3D11 and DXGI front ends wrote two warning lines for every QueryInterface call with an interface they do not know. A game that queries the same unknown IID all the time fills the log: Fallout 4 queries two such IIDs on the DXGI device and on 1D textures, about 145,000 lines that reached the 20 MB log cap in 6.5 minutes, after which every later line was dropped. Each interface and IID pair is now logged once (`logUnknownInterfaceQuery`, `src/util/com/com_query_log.h`); the calls return what they returned before. The D3D9 front end is unchanged.
+- Options: none.
+- Commits: port of 4da499f85aa (Fallout 4 line).
+
+### Fix: an old Remix API plugin no longer turns off a newer one's structs behind the bridge
+The 32-bit bridge client kept one client version, the one from the last `remixapi_InitializeLibrary` call. When a game loaded a plugin built against an old Remix API header after a newer one (seen with New Vegas RTX: third-party plugins built for New Vegas RTX 1.3 next to the 1.4 wrapper), the bridge dropped the newer plugin's material extensions and answered 0 to its `QueryStructSupport` questions, so every API surface lost its normal maps. The client now forwards structs and answers for the newest version any caller passed, reads the one struct whose layout changed (0.1000.0 `remixapi_MaterialInfoOpaqueEXT`) as the oldest caller's, and logs every init with the calling module and its version.
+- Options: none.
+- Commits: this change.
+- Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading
@@ -44,6 +125,33 @@ For every game, a buffer or surface lock that cannot get memory now returns an e
 - Commits: the commit that adds this entry.
 
 ## 2026-12-19
+
+### Raster particles: rain and snow drawn over the path-traced frame
+Rain and snow drawn as blended scene geometry cost every ray that crosses them and are smeared by the denoisers and the upscaler. Raster particles are GPU-simulated emitters drawn in linear HDR after the upscaler and DLSS-NR and before the post-processing stack: lit by the volumetric radiance cache and the sky, depth-tested against the scene at render resolution, kept out under cover by shelter rays that alpha-test cut-out roofs and stop at glass, inside the haze like the scene around them, and hidden at the view model. Rain and snow amounts come from the weather presets (`weather.rain`, `weather.snow`, blended like the sky) or the `__precip.*` game values. They are not seen in reflections, refractions or shadows. Ported from the Fallout 4 alpha line without its surface wetness, which is not on dev.
+- Options: added `rtx.rasterParticles.*` (`enable` default off; budget, spawn budget, rain and snow amounts and looks, shelter, light gain, background light, ambient, anisotropy, minimum width, view-model hiding, debug view). Graphics presets set the particle budget and spawn budget. With `enable` off nothing changes.
+- Measured: Fallout 4, rain at noon, 1920x1080 output, DLSS Performance, RTX 5080: the `RasterParticles` stage takes 0.06 ms (about 27,000 drops), where the game's own rain traced as blended sheets cost about 3.8 ms (two runs, not an in-run A/B).
+- Commits: this PR.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md), [RemixPrecipAPI.md](../documentation/RemixPrecipAPI.md)
+
+### Host particles drawn without ray tracing (Remix API 1.17)
+A host's own particles (smoke, dust, steam) could only be drawn as scene geometry, so every camera ray through them ran up to 128 any-hit steps with a material and lighting evaluation each, and their BLASes were rebuilt every frame. `remixapi_DrawParticleBatch` hands already simulated, textured quads to the raster particle pass instead: sorted back to front, lit like the traced particles (the volumetric radiance cache read per pixel, the sky provider's light scaled by the haze froxels' sky visibility), fogged by the haze, depth-tested against the scene with a soft fade, and drawn after the upscaler. A host can keep them in mirrors, glass and water by also drawing the same quads with `remixapi_InstanceInfoRayVisibilityEXT` (`REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY`): camera rays skip that copy, reflection, refraction and indirect rays see it, and it gets no opacity micromaps. Hosts that call neither see no change. Raster particles are also tested against mirrors and glass without a sky provider (the geometry resolver now writes the PSR surface distance in world units then; the composite without a sky provider does not read it). Batches sent while no frame is ray traced (ray tracing off, shaders still compiling) are dropped at the end of their frame.
+This changes the picture in every game with a first-person view model: what is seen reflected in or refracted through it (a scope lens, polished metal) now counts as part of the view model, so motion blur and depth of field leave it sharp like the rest of the weapon.
+- Options: added `rtx.unorderedResolve.psrMaxSteps` (default 128, the previous limit): the most particle and decal hits a PSR ray walks; 32 matches indirect rays.
+- API: 1.17. Dev goes from 1.13 to 1.17 so that the version and the new slot mean the same as on the Fallout 4 alpha line; 1.14 to 1.16 are that line's versions and append no slot ([RemixApi.md](RemixApi.md), "Version numbers shared with the Fallout 4 line").
+- Commits: this PR.
+- Docs: [RemixApi.md](RemixApi.md), [RasterParticles.md](../documentation/RasterParticles.md)
+
+### Cheaper ray tracing through particles
+Every place a primary or PSR ray crossed a particle ran the full material, the froxel lighting and the fog attenuation, even where the particle is fully see-through, such as the empty corners and soft edges of smoke sprites. With the option on, the hit's opacity (texture alpha, vertex alpha, soft-particle fade) is read first and a hit that adds nothing is skipped. At the default threshold of 0 the image is the same. Glowing materials whose emission does not follow their opacity, parallax and eye materials are always fully evaluated.
+- Options: added `rtx.unorderedResolve.skipTransparentHits` (default off) and `rtx.unorderedResolve.skipOpacityThreshold` (default 0; a small value such as 0.004 skips nearly see-through hits too, a quality trade-off).
+- Commits: this PR.
+
+### Cheaper per-frame mesh refreshes and particle BLASes
+Meshes refreshed every frame with `remixapi_MeshInfoRefreshGeometryEXT` (game particles, effect meshes) allocated new vertex and index buffers on every refresh, and particle BLASes were refit from a tree built for positions the particles had long left. A same-size refresh can now write into the surface's own buffers (a rotation of physical slices, as D3D9 discards a dynamic buffer), and particle BLASes can be rebuilt each frame into a spare BLAS, so neither allocates per frame. The image is the same.
+- Options: added `rtx.hostImport.refreshGeometryInPlace` (default off) and `rtx.rebuildParticleBlas` (default off).
+- Logs: `[MeshRefresh]` counts surfaces written in place and allocated; `[AccelMem]` counts particle rebuilds and spare reuses.
+- Commits: this PR.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
 
 ### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
 A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.

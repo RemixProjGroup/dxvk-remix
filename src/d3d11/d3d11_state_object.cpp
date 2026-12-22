@@ -1,4 +1,5 @@
 #include "d3d11_state_object.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -29,8 +30,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("D3D11DeviceContextState::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11DeviceContextState::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 
