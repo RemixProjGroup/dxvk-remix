@@ -34,10 +34,12 @@
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_restir_gi_rayquery.h"
 #include "rtx_debug_view.h"
+#include "rtx_imgui.h"
 #include "rtx_sharc.h"
 
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/integrate/integrate_indirect_binding_indices.h"
+#include "rtx/pass/integrate/integrate_indirect_split.h"
 #include "rtx/pass/sharc/sharc_binding_indices.h"
 #include "rtx/pass/integrate/integrate_nee_binding_indices.h"
 #include "rtx/concept/surface_material/surface_material_hitgroup.h"
@@ -240,6 +242,7 @@
 #include <rtx_shaders/integrate_indirect_sharc_update4_rayquery_wboit_leanls_df.h>
 #include <rtx_shaders/integrate_indirect_sharc_update8_rayquery_wboit_leanls_df.h>
 #include <rtx_shaders/integrate_indirect_sharc_query_rayquery_wboit_leanls.h>
+#include <rtx_shaders/integrate_indirect_sharc_query_cache_pass_rayquery.h>
 #include <rtx_shaders/integrate_indirect_rayquery_wboit_lean.h>
 #include <rtx_shaders/integrate_indirect_raygen_neeCache_wboit_nopom.h>
 #include <rtx_shaders/integrate_indirect_raygen_ser_neeCache_wboit_nopom.h>
@@ -537,6 +540,31 @@ namespace dxvk {
         return slots;
       }
     };
+
+    // The query as a compute shader, which can launch over the pixel list of the cache pass.
+    class IntegrateIndirectSharcQueryComputeShader : public IntegrateIndirectSharcQueryShader {
+    public:
+      PUSH_CONSTANTS(IndirectSplitArgs)
+
+      static std::vector<dxvk::DxvkResourceSlot> getResourceSlots() {
+        auto slots = IntegrateIndirectSharcQueryShader::getResourceSlots();
+        slots.push_back({ INTEGRATE_INDIRECT_BINDING_SPLIT_LIST, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT });
+        return slots;
+      }
+    };
+
+    // The cache pass of the split query. It fills the pixel list.
+    class IntegrateIndirectSharcCachePassShader : public IntegrateIndirectSharcQueryShader {
+    public:
+      static std::vector<dxvk::DxvkResourceSlot> getResourceSlots() {
+        auto slots = IntegrateIndirectSharcQueryShader::getResourceSlots();
+        slots.push_back({ INTEGRATE_INDIRECT_BINDING_SPLIT_LIST, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT });
+        return slots;
+      }
+    };
+
+    // How many frames the split query's pixel list outlives its last use.
+    constexpr uint32_t kSplitListIdleFrames = 120;
 
     class IntegrateIndirectSharcUpdateShader : public IntegrateIndirectSharcBaseShader {
     public:
@@ -996,11 +1024,15 @@ namespace dxvk {
 
   Rc<DxvkShader> DxvkPathtracerIntegrateIndirect::getSharcQueryComputeShader(const bool wboitEnabled, const SlimLevel slimLevel) {
     if (slimLevel == SlimLevel::LeanLightSampler) {
-      return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcQueryShader, integrate_indirect_sharc_query_rayquery_wboit_leanls);
+      return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcQueryComputeShader, integrate_indirect_sharc_query_rayquery_wboit_leanls);
     }
     return wboitEnabled
-      ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcQueryShader, integrate_indirect_sharc_query_rayquery_wboit)
-      : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcQueryShader, integrate_indirect_sharc_query_rayquery);
+      ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcQueryComputeShader, integrate_indirect_sharc_query_rayquery_wboit)
+      : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcQueryComputeShader, integrate_indirect_sharc_query_rayquery);
+  }
+
+  Rc<DxvkShader> DxvkPathtracerIntegrateIndirect::getSharcCachePassShader() {
+    return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcCachePassShader, integrate_indirect_sharc_query_cache_pass_rayquery);
   }
 
   DxvkRaytracingPipelineShaders DxvkPathtracerIntegrateIndirect::getSharcUpdateSerPipelineShaders(
@@ -1076,6 +1108,9 @@ namespace dxvk {
       getSharcQueryComputeShader(wboitEnabled);
       if (wboitEnabled) {
         getSharcQueryComputeShader(wboitEnabled, SlimLevel::LeanLightSampler);
+      }
+      if (splitSharcQuery()) {
+        getSharcCachePassShader();
       }
       return;
     }
@@ -1267,7 +1302,8 @@ namespace dxvk {
     // Log the slim level each pass bound when it changes, at most once per 60 frames so a level that
     // flips every frame does not flood the log (the settled state is still logged within 60 frames).
     // Each pass also carries its variant table entry text (empty where no table picks the level).
-    if (m_frameSlimLevels == m_loggedSlimLevels && m_frameVariantInfo == m_loggedVariantInfo) {
+    if (m_frameSlimLevels == m_loggedSlimLevels && m_frameVariantInfo == m_loggedVariantInfo &&
+        m_splitQueryResult == m_loggedSplitQueryResult) {
       return;
     }
     if (m_lastSlimLogFrame != UINT32_MAX && frameId - m_lastSlimLogFrame < 60) {
@@ -1280,16 +1316,24 @@ namespace dxvk {
       const std::string& info = m_frameVariantInfo[(uint32_t) pass];
       return info.empty() ? std::string() : str::format(" [", info.substr(1), "]");
     };
+    // rtx.integrateIndirect.splitSharcQuery, with the reason when the option is on and the frame cannot split.
+    std::string splitInfo;
+    if (m_splitQueryResult == SplitSharcQueryChoice::Result::Split) {
+      splitInfo = " query=split";
+    } else if (m_splitQueryResult != SplitSharcQueryChoice::Result::Off) {
+      splitInfo = str::format(" query=not split (", SplitSharcQueryChoice::describe(m_splitQueryResult), ")");
+    }
     Logger::info(str::format("[IntegrateIndirect] mode ", modeIndex < 4 ? kModeNames[modeIndex] : "?",
                              " slim levels: sharcUpdate=", levelName(m_frameSlimLevels[(uint32_t) SlimPass::SharcUpdate]),
                              variantInfo(SlimPass::SharcUpdate),
                              " integration=", levelName(m_frameSlimLevels[(uint32_t) SlimPass::Integration]),
-                             variantInfo(SlimPass::Integration),
+                             variantInfo(SlimPass::Integration), splitInfo,
                              " assembly=", levelName(m_frameSlimLevels[(uint32_t) SlimPass::Assembly]),
                              variantInfo(SlimPass::Assembly),
                              " (frame ", frameId, ")"));
     m_loggedSlimLevels = m_frameSlimLevels;
     m_loggedVariantInfo = m_frameVariantInfo;
+    m_loggedSplitQueryResult = m_splitQueryResult;
     m_lastSlimLogFrame = frameId;
   }
 
@@ -1619,11 +1663,10 @@ namespace dxvk {
         SlimLevel querySlimLevel = selectSharcSlimLevel(ctx, rtOutput, ommEnabled, includePortals, wboitEnabled, true);
         querySlimLevel = selectSharcVariantLevel(ctx, SlimPass::Integration, true, querySlimLevel);
         noteSlimLevel(SlimPass::Integration, querySlimLevel);
-        const VkExtent3D workgroups = util::computeBlockCount(rayDims, VkExtent3D { 16, 8, 1 });
-        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getSharcQueryComputeShader(wboitEnabled, querySlimLevel));
-        ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+        dispatchSharcQueryCompute(ctx, rtOutput, rayDims, getSharcQueryComputeShader(wboitEnabled, querySlimLevel));
         return;
       }
+      m_splitQueryResult = splitSharcQuery() ? SplitSharcQueryChoice::Result::RayPipeline : SplitSharcQueryChoice::Result::Off;
 
       SlimLevel querySlimLevel = selectSharcSlimLevel(ctx, rtOutput, ommEnabled, includePortals, wboitEnabled, false);
       // The variant table picks the level; the rule above still runs as the check.
@@ -1631,6 +1674,161 @@ namespace dxvk {
       noteSlimLevel(SlimPass::Integration, querySlimLevel);
       ctx->bindRaytracingPipelineShaders(getSharcQueryPipelineShaders(serEnabled, ommEnabled, includePortals, pomEnabled, wboitEnabled, querySlimLevel));
       ctx->traceRays(rayDims.width, rayDims.height, rayDims.depth);
+    }
+  }
+
+  void DxvkPathtracerIntegrateIndirect::dispatchSharcQueryCompute(
+    RtxContext* ctx,
+    const Resources::RaytracingOutput& rtOutput,
+    const VkExtent3D& rayDims,
+    const Rc<DxvkShader>& queryShader) {
+    const VkExtent3D workgroups = util::computeBlockCount(rayDims, VkExtent3D { INDIRECT_SPLIT_GROUP_SIZE_X, INDIRECT_SPLIT_GROUP_SIZE_Y, 1 });
+    IndirectSplitArgs pushArgs = {};
+    ctx->setPushConstantBank(DxvkPushConstantBank::RTX);
+    ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
+
+    m_splitQueryResult = prepareSplitQuery(ctx, rtOutput, rayDims);
+    if (m_splitQueryResult != SplitSharcQueryChoice::Result::Split) {
+      m_splitListReadbackFrames = 0;
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, queryShader);
+      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+      return;
+    }
+
+    // An empty list, with one group along y and z.
+    const uint32_t emptyList[INDIRECT_SPLIT_LIST_HEADER_SIZE] = { 0u, 1u, 1u, 0u };
+    ctx->updateBuffer(m_splitList, 0, sizeof(emptyList), emptyList);
+    ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SPLIT_LIST, DxvkBufferSlice(m_splitList));
+    {
+      ScopedGpuProfileZone(ctx, "SHARC: Query Cache Pass");
+      ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getSharcCachePassShader());
+      ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+    }
+    // The query over the list then is "IndirectIntegration", so the two stages add up to what it is without the split.
+    ctx->recordGpuStageTiming("IndirectCachePass");
+
+    // The indirect dispatch waits for the list, and the declared access of the output image orders the two passes.
+    pushArgs.launchOverList = 1;
+    ctx->pushConstants(0, sizeof(pushArgs), &pushArgs);
+    ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, queryShader);
+    ctx->bindDrawBuffers(DxvkBufferSlice(m_splitList, 0, sizeof(VkDispatchIndirectCommand)), DxvkBufferSlice());
+    ctx->dispatchIndirect(INDIRECT_SPLIT_LIST_GROUPS_X * sizeof(uint32_t));
+    ctx->bindDrawBuffers(DxvkBufferSlice(), DxvkBufferSlice());
+    ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_SPLIT_LIST, DxvkBufferSlice());
+
+    readBackSplitListCount(ctx, rayDims.width * rayDims.height);
+  }
+
+  SplitSharcQueryChoice::Result DxvkPathtracerIntegrateIndirect::prepareSplitQuery(
+    RtxContext* ctx,
+    const Resources::RaytracingOutput& rtOutput,
+    const VkExtent3D& rayDims) {
+    using Result = SplitSharcQueryChoice::Result;
+
+    SplitSharcQueryChoice::Frame frame = {};
+    frame.enabled = splitSharcQuery();
+    frame.compute = true;
+    frame.debugView = rtOutput.m_raytraceArgs.debugView != DEBUG_VIEW_DISABLED;
+    frame.softwareOmmCounters = RtxOptions::softwareOmmCounters();
+    frame.width = rayDims.width;
+    frame.height = rayDims.height;
+    frame.maxGroupsX = m_device->adapter()->deviceProperties().limits.maxComputeWorkGroupCount[0];
+    frame.groupSize = INDIRECT_SPLIT_GROUP_SIZE;
+    const Result result = SplitSharcQueryChoice::select(frame);
+    if (result != Result::Split) {
+      return result;
+    }
+
+    if (variantFallbackActive(*ctx) && !isVariantComputeShaderReady(*ctx, getSharcCachePassShader())) {
+      return Result::Compiling;
+    }
+    return prepareSplitList(rayDims.width * rayDims.height, ctx->getDevice()->getCurrentFrameId()) ? Result::Split : Result::NoMemory;
+  }
+
+  bool DxvkPathtracerIntegrateIndirect::prepareSplitList(const uint32_t pixelCount, const uint32_t frameId) {
+    const VkDeviceSize size = VkDeviceSize(indirectSplitListSize(pixelCount)) * sizeof(uint32_t);
+    if (m_splitList != nullptr && m_splitList->info().size >= size) {
+      m_splitListLastUseFrame = frameId;
+      return true;
+    }
+    if (m_splitListFailedSize == size) {
+      return false;
+    }
+    try {
+      DxvkBufferCreateInfo info = {};
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+      info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT |
+                    VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      info.size = size;
+      m_splitList = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
+                                           "SHARC split query pixel list");
+
+      if (m_splitListReadback == nullptr) {
+        DxvkBufferCreateInfo readbackInfo = {};
+        readbackInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        readbackInfo.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_HOST_BIT;
+        readbackInfo.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
+        readbackInfo.size = kSplitListReadbackSlots * sizeof(uint32_t);
+        m_splitListReadback = m_device->createBuffer(readbackInfo, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                                     DxvkMemoryStats::Category::RTXBuffer, "SHARC split query readback");
+      }
+    } catch (const DxvkError& e) {
+      Logger::err(str::format("[IntegrateIndirect] The pixel list of the split SHARC query could not be allocated: ", e.message()));
+      m_splitList = nullptr;
+      m_splitListFailedSize = size;
+      return false;
+    }
+    m_splitListFailedSize = 0;
+    m_splitListLastUseFrame = frameId;
+    return true;
+  }
+
+  void DxvkPathtracerIntegrateIndirect::releaseIdleSplitList(const uint32_t frameId) {
+    if (m_splitList != nullptr && frameId - m_splitListLastUseFrame > kSplitListIdleFrames) {
+      m_splitList = nullptr;
+    }
+  }
+
+  void DxvkPathtracerIntegrateIndirect::readBackSplitListCount(RtxContext* ctx, const uint32_t pixelCount) {
+    // Each frame writes its own slot and reads the slot written kSplitListReadbackSlots - 1 frames earlier.
+    // The GPU has finished that copy, because fewer frames than that are in flight.
+    const uint32_t frameId = ctx->getDevice()->getCurrentFrameId();
+    const uint32_t writeSlot = frameId % kSplitListReadbackSlots;
+    const uint32_t readSlot = (frameId + 1u) % kSplitListReadbackSlots;
+
+    if (m_splitListReadbackFrames >= kSplitListReadbackSlots) {
+      m_splitListedPixels = *reinterpret_cast<const uint32_t*>(m_splitListReadback->mapPtr(readSlot * sizeof(uint32_t)));
+      m_splitListedOfPixels = pixelCount;
+    } else {
+      m_splitListReadbackFrames++;
+      m_splitListedOfPixels = 0;
+    }
+
+    ctx->copyBuffer(m_splitListReadback, writeSlot * sizeof(uint32_t),
+                    m_splitList, INDIRECT_SPLIT_LIST_COUNT * sizeof(uint32_t), sizeof(uint32_t));
+  }
+
+  float DxvkPathtracerIntegrateIndirect::getSplitQueryListedShare() const {
+    if (m_splitQueryResult != SplitSharcQueryChoice::Result::Split || m_splitListedOfPixels == 0) {
+      return -1.0f;
+    }
+    return float(double(m_splitListedPixels) / double(m_splitListedOfPixels));
+  }
+
+  void DxvkPathtracerIntegrateIndirect::showSplitQueryImguiSettings() {
+    RemixGui::Checkbox("Look Up The Cache In A Separate Pass", &splitSharcQueryObject());
+    if (!splitSharcQuery()) {
+      return;
+    }
+    const float listedShare = getSplitQueryListedShare();
+    if (m_splitQueryResult != SplitSharcQueryChoice::Result::Split) {
+      ImGui::TextDisabled("Not in use: %s", SplitSharcQueryChoice::describe(m_splitQueryResult));
+    } else if (listedShare >= 0.0f) {
+      ImGui::Text("The first pass finished %.1f%% of the pixels.", 100.0f * (1.0f - listedShare));
+    } else {
+      ImGui::TextDisabled("In use. The first counts arrive in a moment.");
     }
   }
 
@@ -1857,6 +2055,8 @@ namespace dxvk {
       ScopedGpuProfileZone(ctx, "Integrate Indirect Raytracing");
       ctx->setFramePassStage(RtxFramePassStage::IndirectIntegration);
 
+      m_splitQueryResult = SplitSharcQueryChoice::Result::Off;
+      releaseIdleSplitList(ctx->getDevice()->getCurrentFrameId());
       m_frameSlimLevels.fill(-1);
       for (std::string& info : m_frameVariantInfo) {
         info.clear();

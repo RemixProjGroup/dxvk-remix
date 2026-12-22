@@ -473,6 +473,7 @@ dxvk_src = files([
   'rtx_render/rtx_sharc.cpp',
   'rtx_render/rtx_sharc.h',
   'rtx_render/rtx_sparse_unique_cache.h',
+  'rtx_render/rtx_split_sharc_query_choice.h',
   'rtx_render/rtx_staging.h',
   'rtx_render/rtx_staging.cpp',
   'rtx_render/rtx_taa.cpp',

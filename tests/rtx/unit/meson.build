@@ -357,6 +357,11 @@ exe = executable('test_hex_tiling', files('test_hex_tiling.cpp'),
 test('test_hex_tiling', exe, env: test_env)
 tests += exe
 
+exe = executable('test_indirect_split', files('test_indirect_split.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_indirect_split', exe, env: test_env)
+tests += exe
+
 exe = executable('test_light_data_merge', files('test_light_data_merge.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_light_data_merge', exe, env: test_env)

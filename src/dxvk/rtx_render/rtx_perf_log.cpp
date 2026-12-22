@@ -669,6 +669,9 @@ namespace dxvk {
     const bool nvidiaGpu = ctx.getDevice()->adapter()->deviceProperties().vendorID == static_cast<uint32_t>(DxvkGpuVendor::Nvidia);
     const float alphaOpaqueDistance = PtPerformance::active() ? PtPerformance::resolvedIndirectAlphaOpaqueDistance(nvidiaGpu) : -1.0f;
 
+    // The share of the pixels that the split SHARC query left to the full query shader, negative while the query is not split.
+    const float splitQueryListed = ctx.getCommonObjects()->metaPathtracerIntegrateIndirect().getSplitQueryListedShare();
+
     const auto pctOrDash = [](uint64_t a, uint64_t b) { return b ? f2(100.0 * double(a) / double(b)) : std::string("-"); };
     // The first queries the adaptive cache update interval counts (RtxSharc::onPtPerformanceCounters).
     const uint64_t unresolvableQueries = rc[PT_PERFORMANCE_COUNTER_MISS_REJECTED] + rc[PT_PERFORMANCE_COUNTER_MISS_TOO_CLOSE] +
@@ -721,6 +724,7 @@ namespace dxvk {
       " cacheUpdate=", ctx.getCommonObjects()->metaSharc().getUpdateTileSize(), "/",
       ctx.getCommonObjects()->metaSharc().getUpdateInterval(),
       " countedFrames=", ptPerformanceCounters.frames,
+      " splitQueryLeft=", splitQueryListed < 0.0f ? std::string("-") : f2(100.0 * splitQueryListed),
       " | render=", last.cpu.renderW, "x", last.cpu.renderH, " output=", last.cpu.outputW, "x", last.cpu.outputH,
       " upscaler=", int(RtxOptions::upscalerType()), " rayReconstruction=", RtxOptions::isRayReconstructionEnabled() ? 1 : 0,
       " dlssProfile=", int(RtxOptions::qualityDLSS()), " dlssNR=", last.cpu.dlssNr ? 1 : 0,
@@ -789,7 +793,8 @@ namespace dxvk {
     // BLAS layouts, so their sum moves with traversal cost.
     bool isTraceStage(const char* label) {
       return startsWith(label, "GBuffer") || startsWith(label, "DirectIntegration") ||
-             std::strcmp(label, "IndirectIntegration") == 0 || std::strcmp(label, "ReSTIRGI") == 0 ||
+             std::strcmp(label, "IndirectIntegration") == 0 || std::strcmp(label, "IndirectCachePass") == 0 ||
+             std::strcmp(label, "ReSTIRGI") == 0 ||
              std::strcmp(label, "RTXDI") == 0 || std::strcmp(label, "NEECache") == 0;
     }
   }
