@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Fix: glass, water and mirrors in front of the sky were too bright
+A reflection or refraction ray (PSR) that left the scene added the light the pixel already held to it a second time. The surface's own glow and its diffuse layer counted twice, four times where both rays of a glass pixel left the scene, and the reflected sky then counted twice as well. The miss now replaces the stored light, as a hit does. Such glass, water and mirrors get darker; surfaces without a glow or a diffuse layer change only where both rays miss.
+- Options: none.
+- Commits: this commit. Port of upstream `ac50e03b2ee` (REMIX-6708).
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).
