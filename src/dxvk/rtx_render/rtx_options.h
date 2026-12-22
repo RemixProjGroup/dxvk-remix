@@ -2150,8 +2150,11 @@ namespace dxvk {
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
 
     // Replaces DLSS (or DLSS-RR) after it failed at runtime, with FSR, then XeSS, then TAA-U, as for an unsupported DLSS.
-    // failedName names the upscaler in the log line.
-    static void replaceFailedDlss(DxvkDevice* device, const char* failedName);
+    // The replacement runs from the next frame, and the menu and the log say why.
+    // failedName must be a string literal. It is the name the user reads.
+    // hadStarted is false when the feature could not start, and true when it stopped working later.
+    // outOfVideoMemory is true when NGX itself reported that as the cause.
+    static void replaceFailedDlss(DxvkDevice* device, const char* failedName, bool hadStarted, bool outOfVideoMemory);
 
     // The layer that runtime fallbacks write to: the Quality layer, which no menu saves. It outranks the user's
     // settings, and an edit in the user menu clears it there, so the user can select the failed feature again.

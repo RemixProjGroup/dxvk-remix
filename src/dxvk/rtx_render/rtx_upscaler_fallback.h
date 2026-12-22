@@ -1,7 +1,9 @@
 #pragma once
 
-// The decision behind RtxOptions::replaceUnsupportedUpscaler: which upscaler replaces an unsupported DLSS,
-// and when a fallback FSR that cannot start is replaced in turn.
+#include <string>
+
+// The decision behind RtxOptions::replaceUnsupportedUpscaler and RtxOptions::replaceFailedDlss:
+// which upscaler replaces an unsupported or failed DLSS, and when a fallback FSR that cannot start is replaced in turn.
 // It has no runtime dependencies, so the unit test (tests/rtx/unit/test_upscaler_fallback.cpp) includes it as is.
 
 namespace dxvk {
@@ -9,7 +11,7 @@ namespace dxvk {
   class UpscalerFallback {
   public:
     // The selected upscaler, reduced to what the decision needs.
-    enum class Selected { DLSS, FSR, Other };
+    enum class Selected { DLSS, FSR, XeSS, TAAU, Other };
 
     enum class Action {
       Keep,
@@ -28,8 +30,19 @@ namespace dxvk {
       bool xessSupported;
     };
 
+    // Why DLSS was replaced on a device that supports it.
+    struct Failure {
+      // The name the user knows it by, such as "DLSS Ray Reconstruction".
+      const char* featureName;
+      // False when the feature could not start. True when it started and stopped working later.
+      bool hadStarted;
+      bool videoMemoryLow;
+    };
+
     // Called once or more per frame with the selected upscaler, which changes only in a later frame after a replacement.
     Action update(Selected selected, const Device& device) {
+      trackFailure(selected);
+
       if (selected == Selected::FSR) {
         if (m_state == State::FsrReplaced) {
           return Action::Keep;
@@ -41,6 +54,7 @@ namespace dxvk {
 
         if (m_state == State::FsrFallback) {
           m_state = State::FsrReplaced;
+          m_failureReplacement = device.xessSupported ? Selected::XeSS : Selected::TAAU;
           return device.xessSupported ? Action::UseXeSS : Action::UseTAAU;
         }
 
@@ -62,7 +76,39 @@ namespace dxvk {
       return device.xessSupported ? Action::UseXeSS : Action::UseTAAU;
     }
 
+    // Called whenever the selected DLSS fails, and returns what replaces it.
+    // The replacement is only selected from the next frame.
+    Action updateFailed(const Failure& failure, Device device) {
+      device.dlssSupported = false;
+      const Action action = update(Selected::DLSS, device);
+
+      // The first failure is the cause, and the ones after it follow from it.
+      if (m_failureState == FailureState::None) {
+        m_failure = failure;
+        m_failureState = FailureState::Replacing;
+      }
+
+      if (action == Action::UseFSR) {
+        m_failureReplacement = Selected::FSR;
+      } else if (action == Action::UseXeSS) {
+        m_failureReplacement = Selected::XeSS;
+      } else {
+        m_failureReplacement = Selected::TAAU;
+      }
+
+      return action;
+    }
+
     bool fsrChosenAsFallback() const { return m_state == State::FsrFallback; }
+
+    // Returns true from a failure until its replacement is selected.
+    bool replacingFailure() const { return m_failureState == FailureState::Replacing; }
+
+    // Returns the failure that the selected upscaler is the replacement for.
+    // Returns nullptr when the selected upscaler was not picked because of a failure.
+    const Failure* replacedFailure() const {
+      return m_failureState == FailureState::Replaced ? &m_failure : nullptr;
+    }
 
   private:
     enum class State {
@@ -73,7 +119,50 @@ namespace dxvk {
       FsrReplaced
     };
 
+    enum class FailureState {
+      None,
+      // The replacement is set but not yet selected.
+      Replacing,
+      // The replacement is selected.
+      Replaced
+    };
+
+    // Ends a failure when the user selects another upscaler than its replacement.
+    // DLSS is such a choice too, because it makes DLSS start again.
+    void trackFailure(Selected selected) {
+      if (m_failureState == FailureState::None) {
+        return;
+      }
+
+      if (selected == m_failureReplacement) {
+        m_failureState = FailureState::Replaced;
+        return;
+      }
+
+      const bool replacementPending =
+        (selected == Selected::DLSS && m_failureState == FailureState::Replacing) ||
+        (selected == Selected::FSR && m_state == State::FsrReplaced);
+      if (!replacementPending) {
+        m_failureState = FailureState::None;
+      }
+    }
+
     State m_state = State::None;
+    FailureState m_failureState = FailureState::None;
+    Selected m_failureReplacement = Selected::Other;
+    Failure m_failure {};
   };
+
+  // Returns one sentence for the log and the menu that says what failed and what runs instead.
+  inline std::string describeUpscalerFailure(const UpscalerFallback::Failure& failure, const char* replacementName) {
+    return std::string(failure.featureName) + (failure.hadStarted ? " stopped working" : " could not start")
+      + ", so Remix uses " + replacementName + " instead.";
+  }
+
+  // Returns the likely cause as a sentence.
+  // Returns an empty string when it is not known.
+  inline std::string describeUpscalerFailureCause(const UpscalerFallback::Failure& failure) {
+    return failure.videoMemoryLow ? "The likely cause is that video memory was full or nearly full." : "";
+  }
 
 }

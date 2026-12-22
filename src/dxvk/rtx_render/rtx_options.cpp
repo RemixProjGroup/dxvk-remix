@@ -772,6 +772,10 @@ namespace dxvk {
       selected = UpscalerFallback::Selected::DLSS;
     } else if (upscalerType() == UpscalerType::FSR) {
       selected = UpscalerFallback::Selected::FSR;
+    } else if (upscalerType() == UpscalerType::XeSS) {
+      selected = UpscalerFallback::Selected::XeSS;
+    } else if (upscalerType() == UpscalerType::TAAU) {
+      selected = UpscalerFallback::Selected::TAAU;
     }
 
     // Only the selected upscaler's support is queried, so a supported DLSS never loads the FSR DLLs.
@@ -783,7 +787,14 @@ namespace dxvk {
     }
 
     const bool fsrWasFallback = fsr.upscalerFallback().fsrChosenAsFallback();
+    const bool wasReplacingFailure = fsr.upscalerFallback().replacingFailure();
     const UpscalerFallback::Action action = fsr.upscalerFallback().update(selected, support);
+    const UpscalerFallback::Failure* failure = fsr.upscalerFallback().replacedFailure();
+
+    // The replacement may denoise with NRD instead of Ray Reconstruction, which needs other sampling settings.
+    if (wasReplacingFailure && failure != nullptr) {
+      updateLightingSetting();
+    }
 
     UpscalerType replacement = UpscalerType::TAAU;
     const char* replacementName = "TAA-U";
@@ -806,7 +817,8 @@ namespace dxvk {
     }
 
     if (fsrWasFallback) {
-      Logger::info(str::format("[RTX] FSR, picked because DLSS is not supported, could not start on this device, so the upscaler is ", replacementName, "."));
+      Logger::info(str::format("[RTX] FSR, picked because ", failure != nullptr ? failure->featureName : "DLSS",
+        failure != nullptr ? " failed" : " is not supported", ", could not start on this device, so the upscaler is ", replacementName, "."));
     } else {
       ONCE(Logger::info(str::format("[RTX] DLSS is not supported on this device, so the upscaler is ", replacementName, ".")));
     }
@@ -814,17 +826,40 @@ namespace dxvk {
     setFallback(upscalerType, replacement);
   }
 
-  void RtxOptions::replaceFailedDlss(DxvkDevice* device, const char* failedName) {
+  namespace {
+    // Returns the free part of the driver's budget for the largest device-local heap, in MiB.
+    uint64_t freeVideoMemoryMib(const DxvkDevice* device) {
+      const DxvkAdapterMemoryInfo memoryInfo = device->adapter()->getMemoryHeapInfo();
+      VkDeviceSize largestBudget = 0;
+      VkDeviceSize free = 0;
+      for (uint32_t i = 0; i < memoryInfo.heapCount; i++) {
+        const DxvkAdapterMemoryHeapInfo& heap = memoryInfo.heaps[i];
+        if ((heap.heapFlags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && heap.memoryBudget > largestBudget) {
+          largestBudget = heap.memoryBudget;
+          free = heap.memoryBudget - std::min(heap.memoryAllocated, heap.memoryBudget);
+        }
+      }
+      return free >> 20;
+    }
+  }
+
+  void RtxOptions::replaceFailedDlss(DxvkDevice* device, const char* failedName, bool hadStarted, bool outOfVideoMemory) {
+    // An upscaler at a high output resolution needs several hundred MiB.
+    constexpr uint64_t kLowVideoMemoryMib = 512;
+
     DxvkObjects* common = device->getCommon();
     DxvkFSR& fsr = common->metaFSR();
 
     // The same order as for an unsupported DLSS. Going through the fallback state also lets
     // replaceUnsupportedUpscaler replace a fallback FSR that cannot start.
     UpscalerFallback::Device support {};
-    support.dlssSupported = false;
     support.fsrCanUpscale = fork_hooks::fsrUpscalerAvailable() && fsr.canUpscale();
     support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
-    const UpscalerFallback::Action action = fsr.upscalerFallback().update(UpscalerFallback::Selected::DLSS, support);
+
+    const uint64_t freeMib = freeVideoMemoryMib(device);
+    const UpscalerFallback::Failure failure { failedName, hadStarted, outOfVideoMemory || freeMib < kLowVideoMemoryMib };
+    const bool alreadyLogged = fsr.upscalerFallback().replacingFailure();
+    const UpscalerFallback::Action action = fsr.upscalerFallback().updateFailed(failure, support);
 
     UpscalerType replacement = UpscalerType::TAAU;
     const char* replacementName = "TAA-U";
@@ -836,7 +871,11 @@ namespace dxvk {
       replacementName = "XeSS";
     }
 
-    Logger::err(str::format("[RTX] ", failedName, " could not start, so the upscaler is ", replacementName, "."));
+    if (!alreadyLogged) {
+      const std::string cause = describeUpscalerFailureCause(failure);
+      Logger::err(str::format("[RTX] ", describeUpscalerFailure(failure, replacementName), cause.empty() ? "" : " ", cause,
+        " Free video memory now: ", freeMib, " MiB."));
+    }
     setFallback(upscalerType, replacement);
   }
 

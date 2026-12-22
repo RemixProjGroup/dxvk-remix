@@ -114,6 +114,9 @@ namespace dxvk {
 
     bool useDlssAutoExposure() const;
 
+    // Stretches the composite into the final output, for a frame whose DLSS or Ray Reconstruction pass did not write it.
+    static void writeFallbackOutput(Rc<RtxContext>& ctx, const Resources::RaytracingOutput& rtOutput);
+
   public:
     // Anti-Ghost (the dev menu's toggle): the geometry resolver's unordered-emissive bias mask.
     bool biasCurrentColorEnabled() const { return mBiasCurrentColorEnabled; }
@@ -135,6 +138,7 @@ namespace dxvk {
     uint32_t                    mDLSSOutputSize[2] = {};       ///< DLSS output size in pixels.
 
     bool                        mBiasCurrentColorEnabled = false;
+    bool                        m_startRanOutOfVideoMemory = false;
     std::unique_ptr < NGXDLSSContext > m_dlssContext;
   };
 }  // namespace dxvk

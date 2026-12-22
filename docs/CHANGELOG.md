@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Fix: a DLSS or Ray Reconstruction that cannot start no longer leaves the picture unwritten
+A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. Port of part of upstream `f664a3e9fc8`.
+- Options: none.
+- Commits: branch `fix/20261222-dlss-start-failure`.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
 ### Capture says when it cannot write to its folder
 When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
 - Options: none.

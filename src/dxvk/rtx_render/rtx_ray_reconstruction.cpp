@@ -148,9 +148,12 @@ namespace dxvk {
       initializeRayReconstruction(ctx);
     }
 
-    // This frame's output stays unwritten, and the switch takes effect on the next frame.
     if (!m_rayReconstructionContext) {
-      RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction");
+      // A pending recreation tries again with other settings on the next frame.
+      if (!mRecreate) {
+        RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction", /* hadStarted */ false, m_startRanOutOfVideoMemory);
+      }
+      writeFallbackOutput(ctx, rtOutput);
       return;
     }
 
@@ -338,7 +341,7 @@ namespace dxvk {
       settings.autoExposure = mAutoExposure;
       settings.frameTimeMilliseconds = frameTimeMilliseconds;
 
-      m_rayReconstructionContext->evaluateRayReconstruction(ctx, buffers, settings);
+      const bool evaluated = m_rayReconstructionContext->evaluateRayReconstruction(ctx, buffers, settings);
 
       for (auto output : pOutputs) {
         barriers.accessImage(
@@ -355,6 +358,11 @@ namespace dxvk {
         ctx->getCommandList()->trackResource<DxvkAccess::Write>(output->image());
       }
       barriers.recordCommands(ctx->getCommandList());
+
+      if (!evaluated) {
+        RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction", /* hadStarted */ true, m_rayReconstructionContext->ranOutOfVideoMemory());
+        writeFallbackOutput(ctx, rtOutput);
+      }
     }
   }
 
@@ -443,6 +451,8 @@ namespace dxvk {
   }
 
   void DxvkRayReconstruction::initializeRayReconstruction(Rc<DxvkContext> renderContext) {
+    m_startRanOutOfVideoMemory = false;
+
     if (!m_rayReconstructionContext) {
       m_rayReconstructionContext = m_device->getCommon()->metaNGXContext().createRayReconstructionContext();
     }
@@ -486,7 +496,11 @@ namespace dxvk {
       NGXRayReconstructionContext::QuerySettings optimalSettings;
       m_rayReconstructionContext->queryOptimalSettings(mInputSize, perfQuality, optimalSettings);
 
-      m_rayReconstructionContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssdModel, perfQuality);
+      // A context without a feature would leave the output unwritten on every frame, so it is dropped and dispatch() falls back.
+      if (!m_rayReconstructionContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssdModel, perfQuality)) {
+        m_startRanOutOfVideoMemory = m_rayReconstructionContext->ranOutOfVideoMemory();
+        m_rayReconstructionContext = nullptr;
+      }
 
       // NGX may load a different copy than the one the search path pointed at before creation.
       // A CNN preset is then created again with what the loaded copy supports.

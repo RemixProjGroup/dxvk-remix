@@ -228,6 +228,11 @@ namespace dxvk {
     return true;
   }
 
+  void DxvkDLSS::writeFallbackOutput(Rc<RtxContext>& ctx, const Resources::RaytracingOutput& rtOutput) {
+    RtxContext::blitImageHelper(ctx.ptr(), rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+                                rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image, VK_FILTER_LINEAR);
+  }
+
   void DxvkDLSS::dispatch(
     Rc<RtxContext> ctx,
     DxvkBarrierSet& barriers,
@@ -255,9 +260,9 @@ namespace dxvk {
       rtOutput.m_rayReconstructionHitDistance.view(Resources::AccessType::Write);
     }
 
-    // This frame's output stays unwritten, and the switch takes effect on the next frame.
     if (!m_dlssContext) {
-      RtxOptions::replaceFailedDlss(device(), "DLSS");
+      RtxOptions::replaceFailedDlss(device(), "DLSS", /* hadStarted */ false, m_startRanOutOfVideoMemory);
+      writeFallbackOutput(ctx, rtOutput);
       return;
     }
 
@@ -346,7 +351,7 @@ namespace dxvk {
       settings.motionVectorScale[0] = motionVectorScale[0];
       settings.motionVectorScale[1] = motionVectorScale[1];
 
-      m_dlssContext->evaluateDLSS(ctx, buffers, settings);
+      const bool evaluated = m_dlssContext->evaluateDLSS(ctx, buffers, settings);
 
       for (auto output : pOutputs) {
         barriers.accessImage(
@@ -363,6 +368,11 @@ namespace dxvk {
         ctx->getCommandList()->trackResource<DxvkAccess::Write>(output->image());
       }
       barriers.recordCommands(ctx->getCommandList());
+
+      if (!evaluated) {
+        RtxOptions::replaceFailedDlss(device(), "DLSS", /* hadStarted */ true, m_dlssContext->ranOutOfVideoMemory());
+        writeFallbackOutput(ctx, rtOutput);
+      }
     }
   }
 
@@ -374,6 +384,8 @@ namespace dxvk {
     // Toggling eye adaptation may cause DLSS get reinitialized while last frame is still executing.
     // Use waitForIdle() to prevent racing conditions.
     m_device->waitForIdle();
+
+    m_startRanOutOfVideoMemory = false;
 
     if (!m_dlssContext) {
       m_dlssContext = m_device->getCommon()->metaNGXContext().createDLSSContext();
@@ -404,6 +416,10 @@ namespace dxvk {
       break;
     }
 
-    m_dlssContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssPreset, perfQuality);
+    // A context without a feature would leave the output unwritten on every frame, so it is dropped and dispatch() falls back.
+    if (!m_dlssContext->initialize(renderContext, mInputSize, mDLSSOutputSize, mIsHDR, mInverseDepth, mAutoExposure, false, dlssPreset, perfQuality)) {
+      m_startRanOutOfVideoMemory = m_dlssContext->ranOutOfVideoMemory();
+      m_dlssContext = nullptr;
+    }
   }
 }
