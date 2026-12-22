@@ -707,6 +707,30 @@ struct NEECell
     return lightSampleTriangle;
   }
 
+  // Returns the area PDF with which getCachedLightSample() covers a point on an emissive surface.
+  // The cached samples can be older than this frame's primitive indices, so the point is matched by its position and takes
+  // the PDF of the nearest sample.
+  // Returns 0 when no sample is near enough to belong to the same emitter. The inverse of the PDF is about the area of the
+  // emitter, and the limit is a disc of twice that area around the point.
+  float searchCachedSamplePdf(vec3 position)
+  {
+    float nearestDistanceSquared = floatMax;
+    float nearestPdf = 0.0f;
+    for (int i = 0; i < NEE_CACHE_SAMPLES; ++i)
+    {
+      const NeeCache_PackedSample packed = NeeCacheSample[getSampleAddress(i)];
+      const vec3 offset = asfloat(packed.hitGeometry.xyz) - position;
+      const float distanceSquared = dot(offset, offset);
+      const float pdf = asfloat(packed.lightInfo.z);
+      if (pdf > 0.0f && distanceSquared < nearestDistanceSquared)
+      {
+        nearestDistanceSquared = distanceSquared;
+        nearestPdf = pdf;
+      }
+    }
+    return pi * nearestDistanceSquared * nearestPdf < 2.0f ? nearestPdf : 0.0f;
+  }
+
   // This function is mainly for debug purposes. The function "getCachedLightSample()" is an optimized version for this function.
   // Samples from "getCachedLightSample()" should converge to the same result as this function.
   LightSample getLightSample(StructuredBuffer<uint> PrimitiveIDPrefixSumBuffer, vec4 randomNumber, vec3 position, float coneRadius, float coneSpreadAngle, out uint triangleID)

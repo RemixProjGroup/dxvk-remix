@@ -30,6 +30,52 @@ Entry format:
 
 ## 2026-12-22
 
+### Option to keep the color of bright indirect reflections
+The limit on bright spots in indirect reflections, `rtx.restirGI.fireflyThreshold`, cuts red, green and blue one by one, so bright colored reflections turn paler. It also applies in every indirect lighting mode, not only with ReSTIR GI. A new option limits the brightness instead and keeps the color. The default keeps the image as it was.
+- Strong blue and red reflections can get brighter with the new settings. The third setting leaves the limit out without ReSTIR GI, which can add noise and flicker.
+- The graphics presets do not set the option, because it does not change performance.
+- Options: `rtx.integrateIndirect.specularFireflyFilterMode` (0: Per Channel, 1: Keep Color, 2: Keep Color, ReSTIR GI Only; default 0), in the menu under Integrator.
+- Commits: this commit.
+
+### Fix: the sky no longer shines through water and glass that has no far side
+A bounce ray that leaves the scene while it is inside water or thick glass saw the sky at full brightness, although the material absorbs light over distance. This happens where a water surface or pane has no bottom or back, for example at the edge of a lake. The sky is now absorbed there, as it already was for what the camera sees directly or in reflections. Materials that absorb nothing are unchanged.
+- Windows built from a single sheet of thick tinted glass let no sky light through in bounces any more. Give such glass the thin-walled setting.
+- Options: none.
+- Commits: this commit.
+
+### Fix: sharp reflections and emissive light with Russian roulette on the first bounce
+With `rtx.pathMinBounces` at 0, the chance that Russian roulette gives a first bounce was mixed into its solid angle PDF. Mirror reflections then read blurry textures, because the ray no longer counted as a mirror ray, and up to 13 % of the light from emissive surfaces was missing. The chance is now kept apart from the PDF, and only ReSTIR GI, which needs the product, combines them.
+- Options: none. The Medium and Low graphics presets set `rtx.pathMinBounces` to 0. Nothing changes with the default of 1, which the High and Ultra presets use.
+- Commits: this commit.
+
+### Fix: no flash of light after an emissive mesh is rebuilt
+When an emissive mesh is rebuilt, the NEE cache lights surfaces from the samples it saved before, for up to `rtx.neeCache.reshuffleMaxAge` frames. Bounce rays that hit the same mesh did not know about those samples and added all of its light as well, so it counted up to twice until the cache had caught up. Such hits now find the saved sample nearest to them and share the light with it.
+- A new emissive surface that appears right beside a known one can light its surroundings too little for those frames.
+- Options: none. Only with `rtx.neeCache.enableReshuffleResilience` (on by default).
+- Commits: this commit.
+
+### Fix: highlights of the first bounce have the right strength with lobe dithering
+The dithering that spreads diffuse and specular bounces over neighbouring pixels rounded the chance of each kind to steps of 1/16, but the light was balanced for the exact chance. Specular light of the first bounce came out up to 25 % too bright and diffuse light up to 8 % too dark, depending on the material, and the diffuse light of some materials with very strong reflections was missing. A small random part now fills the steps, so both are right on average.
+- Indirect highlights and reflections on some materials are a little darker, and diffuse bounce light is a little brighter.
+- Options: none. Only with `rtx.enableFirstBounceLobeProbabilityDithering` (on by default). The DLSS Ray Reconstruction preset and sparse rendering turn it off.
+- Commits: this commit.
+
+### Fix: Russian roulette no longer keeps very dark paths too often
+Russian roulette ends most bounce paths that carry little light and makes the survivors brighter to balance that. Its random number had steps of 1/256, so paths with a smaller chance than that survived far more often than the balance assumed. They added a little too much light, mostly as rare bright dots on dark materials. The number now has full precision.
+- Options: none. Dark scenes can be very slightly darker and have fewer stray bright dots.
+- Commits: this commit.
+
+### Fix: every light can be picked in scenes with more than 255 lights
+Bounces pick lights from the whole light list with a random number that had only 255 values. With 400 lights about a third was never picked, and the ones that were counted too much. Lights were then missing from bounce light until the NEE cache had found them some other way. The triangles of emissive objects with more than 255 triangles had the same fault. These picks now use random numbers with full precision.
+- Options: none. Scenes with few lights look the same.
+- Commits: this commit.
+
+### Fix: hit distances of bounce rays include the pieces before cutouts, portals and glass
+A bounce ray that passes a cutout, a clipped triangle or a portal goes on as a new piece, and only the length of the last piece was used. Reflections seen past foliage or fences told the denoiser a distance that was too short. The sharing of emissive light between bounce ray and NEE cache used the same length, so emissive surfaces behind foliage, fences or glass lit other surfaces up to twice as much as they should. Both now use the whole distance from the surface the ray left.
+- Surfaces lit by emissive surfaces behind foliage, fences or glass can be darker.
+- Options: none. The ray payload does not grow.
+- Commits: this commit.
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

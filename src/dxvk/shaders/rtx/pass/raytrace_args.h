@@ -152,6 +152,13 @@ struct ShadowTerminatorArgs
 // (resolveSimplifySecondaryHit).
 #define SECONDARY_RAY_FLAG_SIMPLE_SHADING (1u << 1)
 
+// RaytraceArgs::indirectSpecularFireflyFilter, how reSTIRGIFireflyThreshold limits the first bounce's specular radiance.
+#define INDIRECT_SPECULAR_FIREFLY_FILTER_OFF 0u
+// Each color channel on its own, which desaturates bright colors.
+#define INDIRECT_SPECULAR_FIREFLY_FILTER_PER_CHANNEL 1u
+// The luminance, with the channels scaled together.
+#define INDIRECT_SPECULAR_FIREFLY_FILTER_LUMINANCE 2u
+
 // Constant buffer
 struct RaytraceArgs {
   // NOTE: this class should be kept as all structs, then all non-structs.  This is because the padding rules are different between C++ and shaders.
@@ -627,7 +634,7 @@ struct RaytraceArgs {
   uint emissiveFollowsAlphaBlend;
 
   // rtx.shadowRays.firstHitSubsurface: 1 = the diffusion-profile subsurface shadow rays end at the first confirmed
-  // opaque hit (visibility.slangh). Last in the struct, so the offsets of the other members do not move.
+  // opaque hit (visibility.slangh).
   uint shadowRayFirstHitSubsurface;
 
   // Mean linear scale of the view-model correction applied this frame (1 without view models), for distances
@@ -646,6 +653,9 @@ struct RaytraceArgs {
   // rtx.hostCalibration.exposureRelativeViewModelEmissive: the emission of view model surfaces is multiplied by this
   // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
   float viewModelEmissiveExposureScale;
+
+  // INDIRECT_SPECULAR_FIREFLY_FILTER_* from rtx.integrateIndirect.specularFireflyFilterMode.
+  uint indirectSpecularFireflyFilter;
 
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.

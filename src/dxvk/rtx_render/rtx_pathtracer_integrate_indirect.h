@@ -55,6 +55,13 @@ namespace dxvk {
       LeanPom,  // Lean with POM kept
       LeanLightSampler, // INDIRECT_SLIM_NO_POM + INDIRECT_SLIM_LEAN_VISIBILITY: secondary NEE keeps RIS and the light BVH
     };
+    // How rtx.restirGI.fireflyThreshold limits the indirect specular radiance of the first bounce.
+    enum class SpecularFireflyFilterMode : uint32_t {
+      PerChannel = 0,
+      KeepColor,
+      KeepColorReSTIRGIOnly,
+    };
+
     static const char* slimLevelToString(SlimLevel level);
     static bool slimLevelIsLean(SlimLevel level) { return level == SlimLevel::Lean || level == SlimLevel::LeanPom; }
     static bool slimLevelKeepsPom(SlimLevel level) { return level == SlimLevel::Full || level == SlimLevel::SlimPom || level == SlimLevel::LeanPom; }
@@ -79,6 +86,30 @@ namespace dxvk {
                "same code does not, and SHARC runs through its ray tracing pipelines. Other GPUs always run the compute "
                "kernels in Ray Query mode, and run SHARC as compute kernels in every indirect mode, which keeps SHARC "
                "off ray tracing pipelines on them.");
+
+    RTX_OPTION("rtx.integrateIndirect", SpecularFireflyFilterMode, specularFireflyFilterMode, SpecularFireflyFilterMode::PerChannel,
+               "How very bright spots in indirect reflections are limited to rtx.restirGI.fireflyThreshold.\n"
+               "0: Per Channel. Limits red, green and blue on their own in every indirect lighting mode. Bright colored "
+               "reflections turn paler.\n"
+               "1: Keep Color. Limits the brightness and keeps the color in every indirect lighting mode. Strong blue "
+               "and red reflections can get brighter than with 0.\n"
+               "2: Keep Color, ReSTIR GI Only. As 1 with ReSTIR GI. The other modes are limited by "
+               "rtx.fireflyFilteringLuminanceThreshold alone, which keeps more light in reflections of bright surfaces "
+               "and can add noise and flicker.");
+
+    // The INDIRECT_SPECULAR_FIREFLY_FILTER_* constant for the frame.
+    static uint32_t getIndirectSpecularFireflyFilter(const bool reSTIRGIActive) {
+      switch (specularFireflyFilterMode()) {
+      case SpecularFireflyFilterMode::KeepColor:
+        return INDIRECT_SPECULAR_FIREFLY_FILTER_LUMINANCE;
+      case SpecularFireflyFilterMode::KeepColorReSTIRGIOnly:
+        return reSTIRGIActive ? INDIRECT_SPECULAR_FIREFLY_FILTER_LUMINANCE : INDIRECT_SPECULAR_FIREFLY_FILTER_OFF;
+      case SpecularFireflyFilterMode::PerChannel:
+      default:
+        return INDIRECT_SPECULAR_FIREFLY_FILTER_PER_CHANNEL;
+      }
+    }
+
     explicit DxvkPathtracerIntegrateIndirect(DxvkDevice* device);
     ~DxvkPathtracerIntegrateIndirect() = default;
 

@@ -491,7 +491,8 @@ void updateTriangleSample(NEECell cell, uint2 localIndex, uint3 threadIndex)
       {
         float16_t spreadAngle = float16_t(cb.screenSpacePixelSpreadHalfAngle);
         float16_t coneRadius = 0.0;
-        vec3 uvw = vec3(getNextSampleBlueNoise(rng), getNextSampleBlueNoise(rng), getNextSampleBlueNoise(rng));
+        // The third number picks one of the surface's triangles.
+        vec3 uvw = vec3(getNextSampleBlueNoise(rng), getNextSampleBlueNoise(rng), getNextSampleFineBlueNoise(rng));
         float area;
         int primitiveID = candidate.getPrimitiveID();
         LightSample lightSample = NEECacheUtils.calculateLightSampleFromCandidate(

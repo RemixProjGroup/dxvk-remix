@@ -98,11 +98,6 @@ struct PathState : IBasePayloadState
                  // indirectLightPortalID(uint:2b), 
                  // bounceIteration(uint:4b)
   uint8_t _roughness;
-#if ENABLE_SHARC
-  // 1 when the segment in flight was launched by a diffuse lobe. Declared only for SHARC
-  // stages, so every other variant keeps its exact payload layout.
-  uint8_t _sharcDiffuseArrival;
-#endif
 #if SHARC_QUERY
   // Length of the secondary segment in flight, summed over every resolve leg. Cutouts,
   // clipped geometry, portal quads and teleports re-trace from the interaction and restart
@@ -112,9 +107,11 @@ struct PathState : IBasePayloadState
   // query footprint gate.
   float16_t _sharcLaunchPerceptualRoughness;
 #endif
-  uint8_t _segmentFlags; // Describes the ray in flight. _flags has no free bit, so these take their own byte.
-                         // skyGatherEligible(bool:1b)
-                         // neeCacheSampled(bool:1b)
+  uint16_t _segmentFlags; // Describes the ray in flight. _flags has no free bit, so these take their own field.
+                          // skyGatherEligible(bool:1b)
+                          // neeCacheSampled(bool:1b)
+                          // sharcDiffuseArrival(bool:1b)
+                          // distanceBeforeLeg(float:13b - a 16 bit float without its sign and lowest 2 bits)
 
   // Need to track pixel coordinate for sparse rendering where threads can remap to different pixels
   u16vec2 _pixelCoordinate;
@@ -425,8 +422,8 @@ struct PathState : IBasePayloadState
   // get, so the cache serves it without testing the lobe footprint.
   property bool sharcDiffuseArrival
   {
-      get { return _sharcDiffuseArrival != uint8_t(0u); }
-      set { _sharcDiffuseArrival = newValue ? uint8_t(1u) : uint8_t(0u); }
+      get { return packedFlagGet(_segmentFlags, 1 << 2); }
+      set { _segmentFlags = packedFlagAssign(_segmentFlags, 1 << 2, newValue); }
   }
 #endif
 
@@ -445,6 +442,19 @@ struct PathState : IBasePayloadState
   {
       get { return packedFlagGet(_segmentFlags, 1 << 1); }
       set { _segmentFlags = packedFlagAssign(_segmentFlags, 1 << 1, newValue); }
+  }
+
+  // The distance from the vertex that solidAnglePdf belongs to, up to the start of the leg in flight.
+  // segmentHitDistance is only the length of that leg, because each cutout, clipped triangle, portal or straight
+  // transmission in between starts a new one. The stored value is within 0.25 % and ends at about 65000.
+  property float distanceBeforeLeg
+  {
+      get { return uint16BitsToF32(uint16_t((uint(_segmentFlags) & 0xFFF8u) >> 1)); }
+      set
+      {
+        const uint halfBits = uint(float16BitsToUint16(float16_t(clamp(newValue, 0.0f, 65000.0f))));
+        _segmentFlags = uint16_t((uint(_segmentFlags) & 0x7u) | (((halfBits + 2u) << 1) & 0xFFF8u));
+      }
   }
 
 #if SHARC_QUERY
