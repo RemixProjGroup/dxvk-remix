@@ -33,6 +33,8 @@
 #include "rtx_context.h"
 #include "rtx_pre_exposure.h"
 #include "rtx_photometer.h"
+#include "rtx_fork_game_state.h"
+#include "rtx_numos_weather.h"
 #include "rtx_numos.h"
 #include "numos/renderer.h"
 
@@ -82,6 +84,20 @@ namespace dxvk {
     };
 
     PREWARM_SHADER_PIPELINE(AutoExposureHaloResolveShader);
+
+    // How much of the night compensation the game wants (__sky.nightCompensation, docs/RemixSkyAPI.md): 1 without
+    // one. A game whose dim interiors are not meant to look like night sends 0 there.
+    float gameNightCompensation() {
+      std::string text;
+      if (NumosWeather::gameSky() && fork_game_state::GameStateStore::get().tryGet("__sky.nightCompensation", text)) {
+        char* end = nullptr;
+        const float game = std::strtof(text.c_str(), &end);
+        if (end != text.c_str() && std::isfinite(game)) {
+          return std::clamp(game, 0.0f, 1.0f);
+        }
+      }
+      return 1.0f;
+    }
   }
 
   DxvkAutoExposure::DxvkAutoExposure(DxvkDevice* device)
@@ -106,6 +122,7 @@ namespace dxvk {
       RemixGui::DragFloat("Exposure Ceiling", &maxEvObject(),        0.1f,   0.0f,  24.0f, "%.1f EV", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::Checkbox("Meter Lighting (divide albedo out)", &demodulateAlbedoObject());
       RemixGui::Checkbox("Exclude View Model", &excludeViewModelObject());
+      RemixGui::DragFloat("Saturated Light Weight", &saturatedLightWeightObject(), 0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       RemixGui::Checkbox("Addon-Faithful Sky (no floor / hold)", &addonFaithfulObject());
       ImGui::BeginDisabled(addonFaithful());
       RemixGui::DragFloat("Sky Weight Max",       &skyWeightMaxObject(), 0.01f,  0.0f,   1.0f, "%.2f",    ImGuiSliderFlags_AlwaysClamp);
@@ -259,12 +276,13 @@ namespace dxvk {
       const numos::FrameOutputs* numosOutputs = device()->getCommon()->metaNumos().outputs();
       const float candelaPerUnit = numosOutputs && numosOutputs->luxPerUnit > 0.0f ? numosOutputs->luxPerUnit : 1.0f;
       args.evOffset = std::log2(candelaPerUnit * 100.0f / 12.5f);
-      args.compensationNightStops = compensationNightStops();
+      args.compensationNightStops = compensationNightStops() * gameNightCompensation();
       args.compensationNightEv = compensationNightEv();
       args.compensationDayEv = compensationDayEv();
     }
     args.demodulateAlbedo = demodulateAlbedo() ? 1u : 0u;
     args.excludeViewModel = excludeViewModel() ? 1u : 0u;
+    args.saturatedLightWeight = std::clamp(saturatedLightWeight(), 0.0f, 1.0f);
     if (addonFaithful()) {
       // The addon: sky at full weight whatever its brightness, no mean floor, no hold.
       args.skyWeightMax = 1.0f;

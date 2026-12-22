@@ -34,6 +34,7 @@
 #include "rtx_mod_manager.h"
 #include "rtx_utils.h"
 #include "rtx_lights_data.h"
+#include "rtx_zone.h"
 
 namespace dxvk {
   class DxvkContext;
@@ -206,6 +207,28 @@ namespace dxvk {
       out.insert(out.end(), m_globalGraphs.begin(), m_globalGraphs.end());
     }
 
+    // Changes whenever any table's zones change, so the zone manager can skip the sync on other frames.
+    static uint64_t zoneGeneration() {
+      return zoneGenerationCounter().load(std::memory_order_acquire);
+    }
+
+    // Replaces the zones of this table (/RootNode/zones), and marks the zones section as walked so mergeFrom
+    // installs them.
+    void setZones(std::vector<Zone>&& zoneList) {
+      {
+        std::lock_guard<sync::Spinlock> lock(m_spinlock);
+        m_zones = std::move(zoneList);
+        m_zonesWalked = true;
+      }
+      bumpZoneGeneration();
+    }
+
+    // Appends this table's zones to out.
+    void appendZones(std::vector<Zone>& out) const {
+      std::lock_guard<sync::Spinlock> lock(m_spinlock);
+      out.insert(out.end(), m_zones.begin(), m_zones.end());
+    }
+
     // Returns the bucket of replacements of type T for a given hash value, or a nullptr
     // if no replacements were found. The strong ref is copied under the lock, so the
     // caller's bucket stays alive even if another thread replaces the map entry.
@@ -362,6 +385,7 @@ namespace dxvk {
       // other threads are busy-spinning on it.
       std::vector<std::shared_ptr<void>> doomed;
       bool globalGraphsChanged = false;
+      bool zonesChanged = false;
       {
         std::scoped_lock lock(m_spinlock, src.m_spinlock);
 
@@ -461,6 +485,14 @@ namespace dxvk {
           globalGraphsChanged = true;
         }
 
+        // A walk of /RootNode/zones replaces every zone of the mod; other walks keep the live ones.
+        if (src.m_zonesWalked) {
+          m_zones = std::move(src.m_zones);
+          src.m_zones.clear();
+          src.m_zonesWalked = false;
+          zonesChanged = true;
+        }
+
         // Only unfiltered mesh walks produce secret metadata.
         // Filtered hot reloads skip the secret pass, so they keep the live list.
         if (changes.fullMeshRebuild || !src.m_secretReplacements.empty()) {
@@ -505,6 +537,9 @@ namespace dxvk {
       if (globalGraphsChanged) {
         bumpGlobalGraphGeneration();
       }
+      if (zonesChanged) {
+        bumpZoneGeneration();
+      }
     }
 
     // Destroys all replacements and stored objects.
@@ -523,12 +558,21 @@ namespace dxvk {
       if (hadGlobalGraphs) {
         bumpGlobalGraphGeneration();
       }
+      const bool hadZones = !m_zones.empty();
+      m_zones.clear();
+      m_zonesWalked = false;
+      if (hadZones) {
+        bumpZoneGeneration();
+      }
     }
 
     ~AssetReplacements() {
       // A mod removed without clear() must not leave its global graphs running.
       if (!m_globalGraphs.empty()) {
         bumpGlobalGraphGeneration();
+      }
+      if (!m_zones.empty()) {
+        bumpZoneGeneration();
       }
     }
 
@@ -543,6 +587,13 @@ namespace dxvk {
     }
     static void bumpGlobalGraphGeneration() {
       globalGraphGenerationCounter().fetch_add(1, std::memory_order_acq_rel);
+    }
+    static std::atomic<uint64_t>& zoneGenerationCounter() {
+      static std::atomic<uint64_t> s_generation { 0 };
+      return s_generation;
+    }
+    static void bumpZoneGeneration() {
+      zoneGenerationCounter().fetch_add(1, std::memory_order_acq_rel);
     }
 
     template<typename Cache, typename Ptr>
@@ -588,6 +639,10 @@ namespace dxvk {
     std::vector<GlobalGraph> m_globalGraphs;
     bool m_globalGraphsWalked = false;
 
+    // The zones under /RootNode/zones, in walk order, with m_zonesWalked as m_globalGraphsWalked.
+    std::vector<Zone> m_zones;
+    bool m_zonesWalked = false;
+
     // Secret replacements if any
     SecretReplacements m_secretReplacements;
   };
@@ -603,6 +658,9 @@ namespace dxvk {
 
     // The global graphs of every loaded mod, in mod order (see AssetReplacements::GlobalGraph).
     void getGlobalGraphs(std::vector<AssetReplacements::GlobalGraph>& out);
+
+    // The zones of every loaded mod, in mod order (see AssetReplacements::setZones).
+    void getZones(std::vector<Zone>& out);
 
     // process the replacement USD and create all the m_replacements entries.
     void initialize(const Rc<DxvkContext>& context);

@@ -46,11 +46,11 @@ Entry B holds inputs that do not fit in entry A. Word 0 is its own flags word (`
 | 12-15 | reserved for the energy-conserving BSDF's inputs | |
 | 16-25 | reserved for the layer list of the deferred layered materials (sType `0x4E561005`) | bit 8 reserved |
 | 26-28 | dielectric F0, f16 linear RGB (`remixapi_MaterialInfoDielectricSpecularEXT`) | `DIELECTRIC_SPECULAR` (9), `DIELECTRIC_SPECULAR_DIRECT_ONLY` (10) |
-| 29 | reserved for a specular occlusion texture | |
+| 29 | the specular occlusion texture's index | `SPECULAR_OCCLUSION_TEXTURE` (13) |
 | 30 | specular occlusion: constant (low byte) and strength (high byte), unorm8 (`remixapi_MaterialInfoSpecularOcclusionEXT`) | `SPECULAR_OCCLUSION` (11) |
 | 31 | OpenPBR base diffuse roughness, unorm8 in the low byte; the high byte is reserved ([EnergyConservingBsdf.md](EnergyConservingBsdf.md)) | `OPEN_PBR` (12) |
 
-Bits 13-15 are free. `OPEN_PBR` and `COAT` are written only while `rtx.opaqueMaterial.energyConservingBsdf.mode` lets
+Bits 14-15 are free. `OPEN_PBR` and `COAT` are written only while `rtx.opaqueMaterial.energyConservingBsdf.mode` lets
 the energy-conserving BSDF shade the material, and are read only by the `layers` kernels (`docs/ShaderVariants.md`).
 `COAT` is written only for a coat whose colour, IOR or darkening differs from the default. `COAT_WEIGHT_TEXTURE` and
 `COAT_ROUGHNESS_RAMP` follow the same modes and are written only when they do something (a texture; a lower bound below

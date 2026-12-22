@@ -98,6 +98,9 @@ namespace dxvk {
     // Returns nullptr when there is none or its body is too small for revision 1.
     const remixapi_MaterialInfoSpecularOcclusionEXT* findSpecularOcclusion(const void* pNext);
 
+    // Returns the revision 2 occlusionTexture hash of a specular occlusion struct, or 0 for revision 1 or null.
+    uint64_t getSpecularOcclusionTextureHash(const remixapi_MaterialInfoSpecularOcclusionEXT* ext);
+
     // Returns the chain's remixapi_MaterialInfoOpenPbrEXT, or nullptr when it has none or its body is too small.
     const remixapi_MaterialInfoOpenPbrEXT* findOpenPbr(const void* pNext);
 

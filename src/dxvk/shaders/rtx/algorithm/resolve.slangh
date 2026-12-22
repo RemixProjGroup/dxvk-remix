@@ -517,6 +517,12 @@ void resolveVertex<T: IBasePayloadState>(
     OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction =
       opaqueSurfaceMaterialInteractionCreate(opaqueSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
 
+    // rtx.hostCalibration.exposureRelativeViewModelEmissive: view model emitters glow relative to the exposure.
+    if (cb.viewModelEmissiveExposureScale > 0.0f && rayInteraction.isViewModel)
+    {
+      opaqueSurfaceMaterialInteraction.emissiveRadiance *= cb.viewModelEmissiveExposureScale;
+    }
+
 #ifndef RAY_TRACING_PRIMARY_RAY
     // Alpha-tested surfaces are solid with SECONDARY_RAY_FLAG_ALPHA_AS_OPAQUE where the leg that reaches them is at
     // least cb.secondaryAlphaOpaqueDistance long. The resolve then stops at that cutout, and the path samples no
@@ -650,6 +656,12 @@ void resolveVertex<T: IBasePayloadState>(
 
     TranslucentSurfaceMaterialInteraction translucentSurfaceMaterialInteraction =
       translucentSurfaceMaterialInteractionCreate(translucentSurfaceMaterial, surface, surfaceInteraction, rayInteraction);
+
+    // rtx.hostCalibration.exposureRelativeViewModelEmissive, as for opaque surfaces above.
+    if (cb.viewModelEmissiveExposureScale > 0.0f && rayInteraction.isViewModel)
+    {
+      translucentSurfaceMaterialInteraction.emissiveRadiance *= cb.viewModelEmissiveExposureScale;
+    }
 
     // Blend any decal(s) that happened before this interaction
     if (decalMaterialBlending && resolveVertexState.decalEncountered)

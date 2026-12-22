@@ -35,9 +35,29 @@
 // in the surface buffer, and duplicates the material entry (a plain copy).
 
 #include "rtx/pass/instance_culling/point_instancer_culling_bindings.slangh"
+#include "rtx/utility/math.slangh"
 
 // Size of VkAccelerationStructureInstanceKHR in bytes
 static const uint kVkAccelInstanceSize = 64;
+
+// rtx.windDeform.instanceShear: the grass wind's amplitude at one placement, Fallout 4's grass formula
+// (docs/RemixApi.md, "Instance wind (1.15)"). placementSum is x + y of the placement's render position.
+float grassWindAmplitude(PointInstancerWind wind, float time, float placementSum) {
+  const float ph = (time - wind.phaseBias - placementSum * wind.phaseScale) * wind.speed;
+  const float s = sin(ph);
+  const float c = cos(ph);
+  const float f = (sin(s * pi) + sin(s * twoPi)) * 0.3 + cos(c * pi) * 0.2 + 1.0;
+  return f * wind.ampHalf + wind.ampMin;
+}
+
+// Shears a placement's object-to-world transform so that a vertex at p moves by direction * amp * (c + g.p).
+float4x4 shearByWind(float4x4 transform, PointInstancerWind wind, float amp) {
+  const float4 shear = float4(wind.weight.yzw, wind.weight.x) * amp;
+  transform[0] += wind.direction.x * shear;
+  transform[1] += wind.direction.y * shear;
+  transform[2] += wind.direction.z * shear;
+  return transform;
+}
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -48,7 +68,8 @@ void main(uint3 threadId : SV_DispatchThreadID) {
 
   // All batches of the frame share one thread list. Look up this thread's batch, then its index in the batch.
   const uint globalThread = cb.firstThread + threadId.x;
-  const PointInstancerCullingBatch batch = batches[threadBatch[globalThread]];
+  const uint batchIndex = threadBatch[globalThread];
+  const PointInstancerCullingBatch batch = batches[batchIndex];
   const uint instanceIdx = globalThread - batch.firstThread;
 
   // Read the instance-to-object transform (column-major float4x4)
@@ -60,6 +81,15 @@ void main(uint3 threadId : SV_DispatchThreadID) {
   // Translation lives in column 3, accessed as (row0.w, row1.w, row2.w).
   float4x4 fullTransform = mul(batch.objectToWorld, instanceToObject);
   float3 worldPos = float3(fullTransform[0].w, fullTransform[1].w, fullTransform[2].w);
+  float4x4 prevFull = mul(batch.prevObjectToWorld, instanceToObject);
+
+  // The wind leans the placement after the cull test, so it never changes which placements are culled.
+  if (batch.windFlags) {
+    const PointInstancerWind wind = windTable[batchIndex];
+    const float placementSum = worldPos.x + worldPos.y;
+    fullTransform = shearByWind(fullTransform, wind, grassWindAmplitude(wind, wind.time, placementSum));
+    prevFull = shearByWind(prevFull, wind, grassWindAmplitude(wind, wind.timePrev, placementSum));
+  }
 
   // Squared-distance cull (avoid sqrt in the common rejection case)
   float3 delta    = worldPos - cb.cameraPosition;
@@ -98,7 +128,6 @@ void main(uint3 threadId : SV_DispatchThreadID) {
   if (batch.writeSurfaceData != 0) {
     Surface surface = surfaceBuffer[batch.baseSurfaceIndex];
 
-    float4x4 prevFull = mul(batch.prevObjectToWorld, instanceToObject);
     float3x3 normalMat = transpose(inverse((float3x3)fullTransform));
 
     surface.objectToWorld       = (mat4x3)fullTransform;

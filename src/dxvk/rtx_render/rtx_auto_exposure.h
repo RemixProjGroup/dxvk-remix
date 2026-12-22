@@ -153,6 +153,11 @@ namespace dxvk {
                "Halo Meter compensation curve: the scene EV100 at and above which no compensation applies. An interior "
                "is about 5 to 7, an overcast day 12 and sunlight 15. With the night at EV 0 and the day at 12, a dim "
                "interior gets about half the night bias, so it stays darker than mid grey.");
+    RTX_OPTION("rtx.autoExposure.halo", float, saturatedLightWeight, 0.0f,
+               "Halo Meter: how much the strongest colour channel counts against the channel average when metering. "
+               "0 meters the plain average, so a scene lit by one strong hue meters like a neutral one and that hue "
+               "can be driven about 2x over the target and clip. 0.5 meters halfway towards the strongest channel, "
+               "which keeps saturated lamp light out of clipping and leaves neutral scenes unchanged. Range 0 to 1.");
     RTX_OPTION("rtx.autoExposure.halo", bool, addonFaithful, false,
                "Halo Meter: uses the addon's exact sky handling: the sky metered at albedo 1 with full weight at any "
                "brightness, no mean floor and no hold. Overrides rtx.autoExposure.halo.skyWeightMax, skyLumLow, "
