@@ -7,6 +7,7 @@
 #include "d3d11_video.h"
 
 #include "../dxbc/dxbc_util.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -65,8 +66,7 @@ namespace dxvk {
       return S_OK;
     }
   
-    Logger::warn("D3D11DeviceContext::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11DeviceContext::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   

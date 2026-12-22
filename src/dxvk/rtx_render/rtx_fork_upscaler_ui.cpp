@@ -52,6 +52,7 @@ namespace dxvk {
           { FSRPreset::Balanced,         "Balanced" },
           { FSRPreset::Quality,          "Quality" },
           { FSRPreset::NativeAA,         "Native Anti-Aliasing" },
+          { FSRPreset::Custom,           "Custom" },
       } }
     };
 
@@ -125,7 +126,8 @@ namespace dxvk {
           ". HDR: ", s.hdr ? "on" : "off", ". Format: ", static_cast<int>(s.backBufferFormat), ".").c_str());
       }
 
-      void showFrameGenerationStatus(const Rc<DxvkContext>& ctx) {
+      // developer adds the FSR frame generation counters.
+      void showFrameGenerationStatus(const Rc<DxvkContext>& ctx, bool developer) {
         const FrameGenerationStatus::Info status = ctx->getCommonObjects()->metaFrameGenerationStatus().update();
 
         ImVec4 color = kStatusFault;
@@ -153,13 +155,15 @@ namespace dxvk {
           if (ffxVersionMajor(stats.versionName) < kFfxFirstMlMajorVersion) {
             ImGui::TextWrapped("The ML version needs an AMD Radeon RX 9000 Series GPU or later.");
           }
-          showFsrFrameGenerationReadout(ctx);
+          if (developer) {
+            showFsrFrameGenerationReadout(ctx);
+          }
         }
       }
 
     } // namespace
 
-    void showFrameGenerationOptions(const Rc<DxvkContext>& ctx, bool isDlfgSupported) {
+    void showFrameGenerationOptions(const Rc<DxvkContext>& ctx, bool isDlfgSupported, bool developer) {
       if (isDlfgSupported) {
         g_frameGenTypeCombo.getKey(&RtxOptions::frameGenerationTypeObject());
       } else {
@@ -169,11 +173,11 @@ namespace dxvk {
         }
         g_frameGenTypeComboNoDlss.getKey(&RtxOptions::frameGenerationTypeObject());
       }
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "Selecting a technology enables frame generation; selecting Off disables it. "
         "V-Sync is turned off automatically while frame generation is active.");
 
-      showFrameGenerationStatus(ctx);
+      showFrameGenerationStatus(ctx, developer);
 
       // Per-backend extras draw no enable toggle because the dropdown above is the enable control.
       if (RtxOptions::frameGenerationType() == FrameGenerationType::DLSS && isDlfgSupported) {
@@ -191,12 +195,14 @@ namespace dxvk {
 
       if (RtxOptions::frameGenerationType() == FrameGenerationType::FSR) {
         RemixGui::Checkbox("Interpolate HUD", &DxvkFSRFrameGen::interpolateHudObject());
-        RemixGui::SetTooltipToLastWidgetOnHover(
+        RemixGui::SetTooltipToLastRow(
           "Interpolates the HUD with the scene instead of drawing the current HUD over the generated frame. "
           "Turn this on when generated frames look like repeats of the real frame.");
-        RemixGui::Checkbox("Frame Generation Debug Overlay", &DxvkFSRFrameGen::debugOverlayObject());
-        RemixGui::SetTooltipToLastWidgetOnHover(
-          "Draws tear lines, pacing lines and a red bar on frames generated after a reset.");
+        if (developer) {
+          RemixGui::Checkbox("Frame Generation Debug Overlay", &DxvkFSRFrameGen::debugOverlayObject());
+          RemixGui::SetTooltipToLastRow(
+            "Draws tear lines, pacing lines and a red bar on frames generated after a reset.");
+        }
       }
     }
 
@@ -239,7 +245,7 @@ namespace dxvk {
 
       if (fsr.hasMlVersion()) {
         RemixGui::Checkbox("Use Non-ML AMD FSR Upscaling", &DxvkFSR::FSROptions::forceNonMlObject());
-        RemixGui::SetTooltipToLastWidgetOnHover(
+        RemixGui::SetTooltipToLastRow(
           "Uses the non-ML version on this GPU even though it supports the ML version.");
       }
 
@@ -263,7 +269,7 @@ namespace dxvk {
       }
 
       RemixGui::SliderFloat("Sharpness", &DxvkRCAS::Options::sharpnessObject(), 0.0f, 1.0f, "%.2f");
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "Post-upscale RCAS sharpening. 0.0 disables the pass entirely. FSR applies this through its own "
         "built-in sharpener; the other upscalers get a standalone RCAS pass.");
     }

@@ -132,7 +132,9 @@ and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
   not forward, and for functions it does not forward at all (before 1.5 every
-  v-next function).
+  v-next function). When several modules of a process initialise the API, the
+  bridge answers and forwards for the newest version any of them passed (see
+  `RemixApi-Migration.md`, "Two plugins in one process").
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -1087,6 +1089,7 @@ for additional behavior:
 | `remixapi_InstanceInfoObjectPickingEXT` | Tags the instance with a 32-bit ID readable via the picking API. |
 | `remixapi_InstanceInfoParticleSystemEXT` | Spawns a GPU particle system bound to this instance. |
 | `remixapi_InstanceInfoGpuInstancingEXT` | Submits N GPU-instanced copies in one call. |
+| `remixapi_InstanceInfoRayVisibilityEXT` (1.17) | Camera rays skip the instance, reflection, refraction and indirect rays see it, for particles the host also draws with `DrawParticleBatch` ("Instance ray visibility (1.17)"). |
 | `remixapi_InstanceInfoDecalOrderEXT` | Sets the draw order of a decal instance (see below). |
 
 The full list of category bits is `remixapi_InstanceCategoryBit` in the
@@ -1319,6 +1322,53 @@ material serves every tint.
 - `QueryStructSupport(REMIXAPI_FUNCTION_DESCRIBE_INSTANCES,
   REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT)` answers 1 on a runtime that reads
   it, which also takes `REMIXAPI_INSTANCE_UPDATE_TINT` from a 1.6 caller.
+
+### Instance ray visibility (1.17)
+
+```c
+#define REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_SECONDARY_ONLY 0x1u
+
+typedef struct remixapi_InstanceInfoRayVisibilityEXT {  // flat, REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT (0x4E56100D)
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;  // 16 for revision 1
+  uint32_t            revision;  // 1
+  uint32_t            flags;     // REMIXAPI_INSTANCE_RAY_VISIBILITY_FLAG_*
+  uint32_t            reserved;  // 0
+} remixapi_InstanceInfoRayVisibilityEXT;
+```
+
+Chained on `DrawInstance`: which rays see the instance. All zero, or no
+struct, is every ray. With `SECONDARY_ONLY`, camera rays pass through the
+instance and reflection and refraction (PSR) rays and indirect rays still see
+it. It is meant for particles that the host also draws on screen with
+`DrawParticleBatch` and `REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR`
+("Host particle batches"): the batch draws them on screen, the traced copy in
+mirrors, glass and water, and neither is seen twice.
+
+- **What qualifies.** Alpha-blended particles that the runtime resolves
+  unordered (for example with `REMIXAPI_INSTANCE_CATEGORY_BIT_PARTICLE`). A
+  mesh of camera-facing quads (triangles (0, 1, 2) and (0, 2, 3) of each four
+  vertices, roughly square, no zero-area padding, at most 65536 vertices)
+  becomes intersection billboards and builds no triangle BLAS. Other meshes
+  stay triangles, which secondary rays then hit; the log says once why.
+- **When it cannot work.** With `rtx.enableBillboardOrientationCorrection`
+  off, `rtx.useIntersectionBillboardsOnPrimaryRays` on or
+  `rtx.enableSeparateUnorderedApproximations` off, camera rays and PSR rays
+  use the same mask bits. A flagged instance is then hidden (one log line), as
+  are flagged instances that are not unordered particles and the player
+  model's or view model's, so the host's own copy is still the only one on
+  screen. Behind a ray portal a camera ray sees the traced copy.
+- **Cost.** PSR rays walk up to `rtx.unorderedResolve.psrMaxSteps` particle
+  hits (default 128, as before); 32 keeps reflected smoke cheap. Indirect rays
+  cannot be told apart from PSR rays by mask, so they see the instance too.
+- A struct with a revision below 1, a short body, an unknown flag or a nonzero
+  `reserved` rejects the instance. `QueryStructSupport(REMIXAPI_FUNCTION_DRAW_INSTANCE,
+  REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_RAY_VISIBILITY_EXT)` answers 1 on a
+  runtime that reads it; a host checks it before relying on it, since other
+  runtimes ignore the struct and would show the instance to camera rays. Not
+  tested through the bridge. How it works:
+  [RasterParticles.md](../documentation/RasterParticles.md#particles-in-reflections).
 
 ---
 
@@ -1927,6 +1977,92 @@ pass 1.9 or later.
 
 ---
 
+## Host particle batches — `DrawParticleBatch` (1.17)
+
+```c
+typedef struct remixapi_ParticleVertex {
+  float    position[3];  // batch space (transform below), world units
+  float    texcoord[2];
+  uint32_t color;        // 0xAARRGGBB, multiplies the texture
+} remixapi_ParticleVertex;
+
+#define REMIXAPI_PARTICLE_BLEND_ALPHA    0u
+#define REMIXAPI_PARTICLE_BLEND_ADDITIVE 1u
+
+#define REMIXAPI_PARTICLE_BATCH_FLAG_KEEP_ORDER      0x1u   // drawn in the given order, not sorted
+#define REMIXAPI_PARTICLE_BATCH_FLAG_UNLIT           0x2u   // no scene light, emission only
+#define REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_U         0x4u
+#define REMIXAPI_PARTICLE_BATCH_FLAG_CLAMP_V         0x8u
+#define REMIXAPI_PARTICLE_BATCH_FLAG_HIDE_BEHIND_PSR 0x10u  // nothing drawn behind mirrors, glass, water, portals
+
+typedef struct remixapi_ParticleBatchInfo {
+  remixapi_StructType            sType;     // REMIXAPI_STRUCT_TYPE_PARTICLE_BATCH_INFO (0x4E560020)
+  void*                          pNext;
+  const remixapi_ParticleVertex* vertices;  // 4 per quad, around it: triangles (0, 1, 2), (0, 2, 3)
+  uint32_t                       quadCount;
+  uint32_t                       blendMode;
+  uint32_t                       flags;
+  uint32_t                       reserved0;
+  uint64_t                       texture;   // texture hash, 0 = white
+  float                          transform[3][4];  // batch space to world, rows; all zero = identity
+  float                          emission[3];      // added to the light; times texture and colour
+  float                          softDistance;     // world units, 0 = hard depth test
+  float                          skyLight;         // 0..1 share of the sky provider's light
+  uint32_t                       reserved1;
+} remixapi_ParticleBatchInfo;
+
+remixapi_ErrorCode DrawParticleBatch(const remixapi_ParticleBatchInfo* info);
+```
+
+Particles the host has already simulated, drawn as textured quads by the
+raster particle pass over the rendered frame, after the upscaler and before
+tone mapping, instead of being submitted as geometry that every ray has to
+test. Use it for non-emissive effects (smoke, dust, steam, mist): the
+particles are not part of the ray-traced scene, so they are not seen in
+reflections, refractions or indirect light, cast no shadow and light nothing.
+Effects that must light the scene stay geometry.
+
+- **Per frame.** A batch is drawn in the frame of the next `Present`, like a
+  `DrawInstance`, and must be submitted again every frame. Call it from the
+  thread that calls `DrawInstance`. The vertices are copied on the call.
+- **Space.** Positions are in the space of `DrawInstance` transforms; the
+  optional `transform` maps the batch's own space to it (a zero matrix is the
+  identity). Quads whose four corners have an alpha of 0 are skipped, so a
+  host need not compact its padding, but sending live quads only is cheaper.
+- **Look.** The colour is the texture times the vertex colour, linearized
+  afterwards unless the texture has an sRGB format, as the path tracer
+  combines them for its albedo; the alpha is their product. The light is the
+  volumetric radiance cache as a traced particle takes it, plus `skyLight`
+  times the sky provider's sky light (scaled by
+  `rtx.particles.skyAmbientScale`, as
+  `remixapi_MaterialInfoOpaqueSkyLitParticleEXT` gives it), plus `emission`.
+  With the sky provider the air and fog in front of the particle apply.
+  `ALPHA` covers what is behind by the alpha; `ADDITIVE` adds the light
+  times the alpha and hides nothing.
+- **Order.** Quads are sorted back to front within the batch (unless
+  `KEEP_ORDER`), and batches are drawn farthest first by their mean depth,
+  before the pass's own rain and snow.
+- **Depth.** Each fragment is tested against the scene's depth with a fade over
+  `softDistance`, and against mirrors, glass and water by the PSR surface's own
+  distance. `HIDE_BEHIND_PSR` hides the batch behind every PSR surface, for
+  particles the host also has traced, for example as a secondary-rays-only
+  instance ("Instance ray visibility (1.17)").
+- **Textures.** `texture` is a texture's hash, as the material texture slots
+  take it (`CreateTexture`, the D3D11 and D3D9 imports). A batch whose texture
+  is not loaded or not known is not drawn that frame.
+
+Returns `INVALID_ARGUMENTS` for a null `info`, null `vertices` with a nonzero
+`quadCount`, an unknown blend mode or flag, nonzero reserved fields, or a
+negative emission or soft distance. Appended to `remixapi_Interface` in 1.17
+(the runtime writes the slot only for callers that pass 1.17 or later) and
+exported as `remixapi_DrawParticleBatch`, so a host with an older header can
+find it with `GetProcAddress`; a runtime without it is a runtime to submit the
+particles as geometry for. Not through the bridge (the slot stays null there),
+and not recorded by the API recorder. How it works:
+[RasterParticles.md](../documentation/RasterParticles.md#host-particle-batches).
+
+---
+
 ## Game-state — `SetGameValue` / `GetGameValue`
 
 ```c
@@ -2219,6 +2355,7 @@ independently of the typed C API.
 | `__sky.lightningStrike`, `__sky.lightningFromGame` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#lightning-from-the-game-__sky) |
 | `__sky.settings`, `__sky.exposureBias` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#live-sky-settings-from-the-game-__skysettings) |
 | `__sky.interior`, `__sky.sealed` | `SetGameValue` | [`RemixSkyAPI.md`](RemixSkyAPI.md#interiors-__skyinterior-__skysealed) |
+| `__precip.scale`, `__precip.wind`, `__precip.timeScale`, `__precip.amount` | `SetGameValue` (read while `rtx.rasterParticles.enable` is on) | [`RemixPrecipAPI.md`](../documentation/RemixPrecipAPI.md) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |
 | `__grade.saturation`, `__grade.contrast`, `__grade.brightness`, `__grade.tint` | `SetGameValue` (read while `rtx.tonemap.gameGrade` is on) | [`RemixGradeAPI.md`](../documentation/RemixGradeAPI.md) |
 | `logic.*` | `SetGameValue`, and the Game Value Write components of Remix Logic graphs | [`RemixLogic.md`](../documentation/RemixLogic.md#game-values) |
@@ -2240,9 +2377,11 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.11.0. 1.6, 1.7, 1.8, 1.10 and 1.11 append no slot to `remixapi_Interface`; 1.9 appends `SetDistortionVolumes`. The sType `0x4E561005` is
+The API version is 1.17.0. 1.6, 1.7, 1.8 and 1.10 to 1.16 append no slot to `remixapi_Interface`; 1.9
+appends `SetDistortionVolumes` and 1.17 appends `DrawParticleBatch`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
-reports revision 0 for it. The runtime accepts a caller with the same major
+reports revision 0 for it. See "Version numbers shared with the Fallout 4 line" below for 1.14 to 1.16
+and the sTypes `0x4E56100B` and `0x4E56100C`. The runtime accepts a caller with the same major
 and a minor no higher than its own, and writes only the part of
 `remixapi_Interface` that the caller's version knows. It also accepts a 0.1000.x caller (the
 header of `rebased-9-19` and rc1), whose interface table and structs are the
@@ -2256,6 +2395,27 @@ writes past an older caller's table. See
 `remixapi_StructType` values are append-only — never reorder. Adding
 new EXT structs is a minor-version event; changing the layout of an
 existing struct is a major-version event.
+
+### Version numbers shared with the Fallout 4 line
+
+The Fallout 4 alpha runtime is built from its own branch of this runtime, and
+one Fallout 4 plugin binary runs on both. Its version numbers and slots must
+mean the same thing here, so dev took the next number after both lines:
+
+- 1.14 to 1.16 are the Fallout 4 line's versions: OpenPBR revision 5
+  (`thinFilmIor`, 1.14), instance wind (`remixapi_InstanceInfoWindEXT`,
+  `0x4E56100B`, 1.15) and translucent animated normals
+  (`remixapi_MaterialInfoTranslucentAnimatedNormalEXT`, `0x4E56100C`, 1.16).
+  None of them appends an interface slot, and dev does not have the structs,
+  so a 1.14 to 1.16 caller gets the 1.9 table and `QueryStructSupport`
+  reports revision 0 for those sTypes. `0x4E56100B` and `0x4E56100C` are
+  reserved: never give them to another struct.
+- 1.17 is the same on both lines: `DrawParticleBatch` in the slot after
+  `SetDistortionVolumes`, `remixapi_ParticleBatchInfo` (`0x4E560020`) and
+  `remixapi_InstanceInfoRayVisibilityEXT` (`0x4E56100D`), with the same
+  layouts and revisions.
+- The hex tiling bit and the D3D9 texture import flags that dev added as 1.13
+  are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.
 
 For the dated change log, see
 [`RemixApiChangelog.md`](../documentation/RemixApiChangelog.md).
