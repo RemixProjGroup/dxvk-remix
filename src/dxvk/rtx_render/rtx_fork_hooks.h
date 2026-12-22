@@ -390,8 +390,9 @@ namespace dxvk {
     // Draws the frame-generation panel: the Off / DLSS / FSR combo, the status with its reason,
     // and the selected backend's extra controls.
     // The combo, rtx.frameGenerationType, is the only control that enables frame generation.
+    // developer adds the FSR frame generation counters and its debug overlay, which the player menu leaves out.
     // Implementation in rtx_fork_upscaler_ui.cpp.
-    void showFrameGenerationOptions(const Rc<DxvkContext>& ctx, bool isDlfgSupported);
+    void showFrameGenerationOptions(const Rc<DxvkContext>& ctx, bool isDlfgSupported, bool developer);
 
     // Draws the FSR upscaler settings: the status, the preset combo and the render resolution.
     // Implementation in rtx_fork_upscaler_ui.cpp.

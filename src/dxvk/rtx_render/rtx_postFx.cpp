@@ -291,9 +291,7 @@ namespace dxvk {
     RemixGui::DragFloat("Focal Length (mm)", &focalLengthObject(), 1.0f, 10.0f, 300.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
     RemixGui::DragFloat("Aperture (f-number)", &fNumberObject(), 0.1f, 1.0f, 22.0f, "f/%.1f", ImGuiSliderFlags_AlwaysClamp);
     RemixGui::Checkbox("Keep View Model Sharp", &excludeViewModelObject());
-    if (ImGui::IsItemHovered()) {
-      ImGui::SetTooltip("The weapon and hands sit centimetres from the lens, so a real lens buries them. Uncheck to frame a shot with the weapon defocused in the foreground.");
-    }
+    RemixGui::SetTooltipToLastRow("The weapon and hands sit centimetres from the lens, so a real lens buries them. Uncheck to frame a shot with the weapon defocused in the foreground.");
 
     // The gather clamps the blur radius to POST_FX_DOF_MAX_GATHER_RADIUS_HALF * 2
     // full resolution pixels, which is what keeps its tile dilation sound, so the

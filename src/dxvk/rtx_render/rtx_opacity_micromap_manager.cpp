@@ -724,7 +724,7 @@ namespace dxvk {
       // Note: 2 is minimum to ensure # micro triangle size is a multiple of 1 byte to ensure cross triangle alignment requirement
       RemixGui::DragInt("Subdivision Level", &OpacityMicromapOptions::Building::subdivisionLevelObject(), 1.f, 2, 11, "%d", sliderFlags);
       RemixGui::Checkbox("Subdivision Level from Texel Density", &OpacityMicromapOptions::Building::adaptiveSubdivisionObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.opacityMicromap.building.adaptiveSubdivision. Each mesh gets the lowest level at which micro-triangles are at most\n"
         "one texel across, capped by the Subdivision Level option. Coarse meshes then need a fraction of the memory, so more\n"
         "of them fit the budget. Switching it rebuilds every micromap.");

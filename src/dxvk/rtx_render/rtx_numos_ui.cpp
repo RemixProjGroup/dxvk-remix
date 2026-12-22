@@ -77,6 +77,8 @@ namespace dxvk {
       return *reinterpret_cast<const T*>(reinterpret_cast<const char*>(g_shownSettings) + e.info->offset);
     }
 
+    // For rows a weather preset holds, which draw plain ImGui widgets. Other rows go through RtxOptionUxWrapper,
+    // whose row tooltip already shows this description; here it would only cover the reset button's tooltip.
     void descriptionTooltip(const NumosSettings::Entry& e) {
       if (e.info->description && e.info->description[0]) {
         RemixGui::SetTooltipToLastWidgetOnHover(e.info->description);
@@ -187,9 +189,7 @@ namespace dxvk {
 
       if (weather) {
         ImGui::EndDisabled();
-      }
-      descriptionTooltip(e);
-      if (weather) {
+        descriptionTooltip(e);
         weatherTag();
       }
     }
@@ -238,8 +238,8 @@ namespace dxvk {
         }
       }
       ImGui::EndDisabled();
-      descriptionTooltip(*e);
       if (weather) {
+        descriptionTooltip(*e);
         weatherTag();
       }
     }
@@ -320,18 +320,24 @@ namespace dxvk {
         ImGui::TextDisabled("The day / night cycle below drives the sun.");
       }
 
+      // Sun Size is the visible disc; Shadow Softness is the sun light's radius, which sets the
+      // shadows and highlights on its own unless it is 0. Both always apply.
       if (ImGui::TreeNode("Sun size & shadows")) {
-        ImGui::BeginDisabled(floatValue("sunShadowSoftnessDeg") > 0.0f);
         setting("sunSize", "Sun Size", 0.01f, 0.0f, 10.0f, "%.3f deg");
-        ImGui::EndDisabled();
         setting("sunShadowSoftnessDeg", "Shadow Softness", 0.01f, 0.0f, 10.0f, "%.3f deg");
+        ImGui::TextDisabled(floatValue("sunShadowSoftnessDeg") > 0.0f
+                              ? "Sun Size sets the visible disc. Shadow Softness sets how sharp shadows are."
+                              : "Shadow Softness 0: shadows follow the Sun Size.");
         ImGui::TreePop();
       }
 
       if (ImGui::TreeNode("Day / night cycle")) {
         setting("timeCycleEnable", "Enable Time Cycle");
         setting("timeOfDayHours", "Time Of Day", 0.01f, 0.0f, 24.0f, "%.2f h");
+        // Day Length only paces the running clock.
+        ImGui::BeginDisabled(!boolValue("timeCycleEnable"));
         setting("dayLengthMinutes", "Day Length", 0.1f, 0.01f, 600.0f, "%.2f min");
+        ImGui::EndDisabled();
         setting("northOffsetDegrees", "North Offset", 0.1f, -360.0f, 360.0f, "%.1f deg");
         if (ImGui::TreeNode("Season & location")) {
           setting("latitudeDegrees", "Latitude", 0.1f, -90.0f, 90.0f, "%.1f deg");
@@ -418,7 +424,7 @@ namespace dxvk {
       }
       {
         static const int values[] = { 0, 2 };
-        static const char* names[] = { "Off", "Always" };
+        static const char* names[] = { "Off", "On" };
         choice("cloudDetailLodMode", "Cloud Detail LOD", values, names, 2);
       }
       setting("cloudDetailLodBias", "Detail LOD Bias", 0.05f, -3.0f, 3.0f, "%.2f");
@@ -494,8 +500,8 @@ namespace dxvk {
         setting("cloudSkyAmbientCloudOcclusionStrength", "Sky Ambient Occlusion", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("cloudDiskAureole", "Sun / Moon Aureole");
         setting("cloudDropletDiameter", "Droplet Diameter", 0.1f, 5.0f, 50.0f, "%.1f um");
-        RemixGui::SetTooltipToLastWidgetOnHover("The glow around the sun and moons behind thin cloud (droplet diffraction): "
-                                                "smaller droplets give a wider corona.");
+        RemixGui::SetTooltipToLastRow("The glow around the sun and moons behind thin cloud (droplet diffraction): "
+                                      "smaller droplets give a wider corona.");
         if (ImGui::TreeNode("Sun shadow octaves")) {
           setting("cloudSunOctaveCount", "Octave Count", 0.1f, 1.0f, 8.0f);
           setting("cloudSunOctaveA", "Octave A", 0.01f, 0.0f, 1.0f, "%.2f");
@@ -528,14 +534,14 @@ namespace dxvk {
 
       if (ImGui::TreeNode("Motion vectors")) {
         RemixGui::Checkbox("Cloud Motion Vectors###rtx.numos.cloudMotionVectors", &RtxNumos::cloudMotionVectorsObject());
-        RemixGui::SetTooltipToLastWidgetOnHover("Pixels the clouds hide get the clouds' depth and motion vectors, so upscaling, "
-                                                "ray reconstruction and frame generation move the clouds with the clouds rather "
-                                                "than with the ground under them.");
+        RemixGui::SetTooltipToLastRow("Pixels the clouds hide get the clouds' depth and motion vectors, so upscaling, "
+                                      "ray reconstruction and frame generation move the clouds with the clouds rather "
+                                      "than with the ground under them.");
         ImGui::BeginDisabled(!RtxNumos::cloudMotionVectors());
         RemixGui::DragFloat("Coverage Threshold###rtx.numos.cloudMotionVectorCoverage", &RtxNumos::cloudMotionVectorCoverageObject(),
                             0.01f, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-        RemixGui::SetTooltipToLastWidgetOnHover("The cloud opacity from which a pixel takes the clouds' motion vectors and depth. "
-                                                "The debug view \"Cloud Motion Vector Mask\" shows where they apply.");
+        RemixGui::SetTooltipToLastRow("The cloud opacity from which a pixel takes the clouds' motion vectors and depth. "
+                                      "The debug view \"Cloud Motion Vector Mask\" shows where they apply.");
         ImGui::EndDisabled();
         ImGui::TreePop();
       }
@@ -543,16 +549,21 @@ namespace dxvk {
       if (ImGui::TreeNode("Second cloud layer")) {
         setting("cloudLayer2Enable", "Enable Layer 2");
         ImGui::BeginDisabled(!boolValue("cloudLayer2Enable"));
+        // Altitude and Camera Offset place the base; Layer 2 Follows Camera picks which one applies.
+        const bool layer2FollowsCamera = boolValue("cloudLayer2FollowCamera");
+        ImGui::BeginDisabled(layer2FollowsCamera);
         setting("cloudLayer2BaseHeightMeters", "Layer 2 Altitude", 50.0f, 0.0f, 20000.0f, "%.0f m");
+        ImGui::EndDisabled();
         setting("cloudLayer2DepthMeters", "Layer 2 Depth", 10.0f, 10.0f, 6000.0f, "%.0f m");
         setting("cloudLayer2CoverageMean", "Layer 2 Coverage", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("cloudLayer2TypeMean", "Layer 2 Cloud Type", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("cloudLayer2TypeSpread", "Layer 2 Type Spread", 0.01f, 0.0f, 1.0f, "%.2f");
         setting("cloudLayer2DensityScale", "Layer 2 Density", 0.01f, 0.0f, 2.0f, "%.2f");
-        colour("cloudLayer2Color", "Layer 2 Color");
         colour("cloudLayer2Albedo", "Layer 2 Albedo");
         setting("cloudLayer2FollowCamera", "Layer 2 Follows Camera");
+        ImGui::BeginDisabled(!layer2FollowsCamera);
         setting("cloudLayer2CameraOffsetMeters", "Layer 2 Camera Offset", 1.0f, -10000.0f, 10000.0f, "%.0f m");
+        ImGui::EndDisabled();
         setting("cloudLayer2NoiseSeed", "Layer 2 Noise Seed", 1.0f, 0.0f, 100000.0f, "%.0f");
         ImGui::EndDisabled();
         ImGui::TreePop();
@@ -654,8 +665,14 @@ namespace dxvk {
         setting("hazeReferenceShadows", "Reference Shadow Rays");
         setting("hazeReferenceMaxBounces", "Reference Max Bounces", 1.0f, 1.0f, 64.0f);
         setting("hazeReferenceSteps", "Reference March Steps", 1.0f, 4.0f, 256.0f);
-        setting("hazeReferenceLights", "Reference Lights", 1.0f, 0.0f, 2.0f);
+        {
+          static const int values[] = { 0, 1, 2 };
+          static const char* names[] = { "All", "Sun Only", "Sky Only" };
+          choice("hazeReferenceLights", "Reference Lights", values, names, 3);
+        }
         ImGui::EndDisabled();
+        // The test medium applies to the v3 and Reference haze only.
+        ImGui::BeginDisabled(intValue("hazeMode") == 0);
         {
           static const int values[] = { 0, 1, 2, 3 };
           static const char* names[] = { "Off", "Slab", "Dense Slab", "Emission Only" };
@@ -663,6 +680,7 @@ namespace dxvk {
         }
         ImGui::BeginDisabled(intValue("hazeTestMedium") != 3);
         setting("hazeTestEmission", "Test Emission", 0.001f, 0.0f, 100.0f, "%.4f");
+        ImGui::EndDisabled();
         ImGui::EndDisabled();
         ImGui::TreePop();
       }
@@ -681,7 +699,9 @@ namespace dxvk {
 
       if (ImGui::TreeNode("Sun shadows")) {
         setting("aerialPerspectiveSceneShadow", "Scene Shadows");
+        ImGui::BeginDisabled(!boolValue("aerialPerspectiveSceneShadow"));
         setting("aerialPerspectiveFarCarryVisibility", "Shadow Beyond Froxel Range");
+        ImGui::EndDisabled();
         ImGui::TreePop();
       }
 
@@ -914,8 +934,8 @@ namespace dxvk {
         Photometer::showImguiSettings(g_numosOutputs ? g_numosOutputs->luxPerUnit : 0.0f);
         RemixGui::Separator();
         RemixGui::Checkbox("Args Probe###rtx.skyProvider.argsProbe", &RtxNumos::argsProbeObject());
-        RemixGui::SetTooltipToLastWidgetOnHover("Diagnostic (not saved): every sky miss turns green when the ray tracing passes read "
-                                                "this frame's NUMOS arguments from their constant buffer, red when they read anything else.");
+        RemixGui::SetTooltipToLastRow("Diagnostic (not saved): every sky miss turns green when the ray tracing passes read "
+                                      "this frame's NUMOS arguments from their constant buffer, red when they read anything else.");
         if (ImGui::Button("Signal World Change")) {
           RtxNumos::worldChangeCountObject().setDeferred(RtxNumos::worldChangeCount() + 1u);
         }
@@ -997,10 +1017,6 @@ namespace dxvk {
                 "How much dust and haze is in the air. 1 is typical. Higher values give a hazier, whiter sky, thicker "
                 "haze over distant land and a larger glow around the sun.",
                 0.01f, 0.0f, 10.0f, "%.2f");
-    userSetting("hazeWorldScale", "Haze World Scale",
-                "How far away the haze treats the world as being. 1 is real size. Lower values thin the haze, as if "
-                "the land were closer, and higher values thicken it, as if the land were farther away.",
-                0.005f, 0.01f, 10.0f, "%.3f");
     userSetting("fogVisibilityMeters", "Ground Fog Visibility",
                 "How far you can see through low-lying fog, in meters. Lower values give thicker fog: 50 is thick fog, "
                 "1000 mist and 10000 light haze. 0 turns the ground fog off.",
@@ -2254,10 +2270,10 @@ namespace dxvk {
       if (RemixGui::InputText("Preset folder", &NumosWeather::presetDirectoryObject())) {
         window.status = "Folder changed: press Reload to load it.";
       }
-      RemixGui::SetTooltipToLastWidgetOnHover("Folder of the preset files, relative to the game's folder unless absolute.");
+      RemixGui::SetTooltipToLastRow("Folder of the preset files, relative to the game's folder unless absolute.");
       RemixGui::InputText("Older preset file", &NumosWeather::legacyPresetFileObject());
-      RemixGui::SetTooltipToLastWidgetOnHover("A preset file in the older single-file format, usually named by the game integration. "
-                                              "Each of its presets is converted into the folder once.");
+      RemixGui::SetTooltipToLastRow("A preset file in the older single-file format, usually named by the game integration. "
+                                    "Each of its presets is converted into the folder once.");
       ImGui::BeginDisabled(NumosWeather::legacyPresetFile().empty() || weather.tuning());
       if (!window.confirmImport) {
         if (ImGui::Button("Import again")) {

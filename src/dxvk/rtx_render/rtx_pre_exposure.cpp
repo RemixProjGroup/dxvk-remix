@@ -155,8 +155,8 @@ namespace dxvk {
     ImGui::TextUnformatted("Pre-Exposure");
     ImGui::Indent();
     RemixGui::Checkbox("Pre-Exposure", &enableObject());
-    RemixGui::SetTooltipToLastWidgetOnHover("Store radiance multiplied by a power of two that follows the exposure, "
-                                            "so dark and bright scenes keep their precision. The image is the same.");
+    RemixGui::SetTooltipToLastRow("Store radiance multiplied by a power of two that follows the exposure, "
+                                  "so dark and bright scenes keep their precision. The image is the same.");
     RemixGui::Checkbox("Force P = 1 (debug)", &forceUnityObject());
     RemixGui::DragFloat("Hysteresis (stops)", &hysteresisStopsObject(), 0.05f, 0.0f, 8.0f, "%.2f",
                         ImGuiSliderFlags_AlwaysClamp);
