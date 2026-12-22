@@ -6,6 +6,7 @@
 
 #include <d3d11_video_blit_frag.h>
 #include <d3d11_video_blit_vert.h>
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -33,8 +34,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("D3D11VideoProcessorEnumerator::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11VideoProcessorEnumerator::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 
@@ -113,8 +113,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("D3D11VideoProcessor::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11VideoProcessor::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 
@@ -225,8 +224,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("D3D11VideoProcessorInputView::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11VideoProcessorInputView::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 
@@ -304,8 +302,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("D3D11VideoProcessorOutputView::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11VideoProcessorOutputView::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 

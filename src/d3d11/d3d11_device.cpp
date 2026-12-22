@@ -22,6 +22,7 @@
 #include "d3d11_swapchain.h"
 #include "d3d11_texture.h"
 #include "d3d11_video.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -3175,8 +3176,7 @@ namespace dxvk {
     if (riid == GUID{0xd56e2a4c,0x5127,0x8437,{0x65,0x8a,0x98,0xc5,0xbb,0x78,0x94,0x98}})
       return E_NOINTERFACE;
     
-    Logger::warn("D3D11DXGIDevice::QueryInterface: Unknown interface query");
-    Logger::warn(str::format(riid));
+    logUnknownInterfaceQuery("D3D11DXGIDevice::QueryInterface", riid);
     return E_NOINTERFACE;
   }
   

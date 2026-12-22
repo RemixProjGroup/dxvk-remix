@@ -114,7 +114,9 @@ namespace dxvk {
                "another queue. Costs GPU overlap, because the GPU idles during the wait.\n"
                "Each wait is limited by rtx.present.presentWaitTimeoutMs, and 16 timeouts in a row turn it off until "
                "the swapchain is recreated or the option is toggled. Does nothing, and logs so, when the driver lacks "
-               "the extensions.");
+               "the extensions.\n"
+               "1 does nothing under Wine and Proton: a present there completes when a screen refresh shows it, so the "
+               "wait would lock the frame rate to whole fractions of the refresh rate. 2 = also wait there.");
     RTX_OPTION("rtx.present", uint32_t, presentWaitLag, 0,
                "rtx.present.presentWaitPacing: how many presents may still be pending when the next frame's ray tracing work is\n"
                "submitted. 0 = wait for the immediately previous present, 1 = allow one more in flight (wait for the one before). Max 8.");
@@ -209,6 +211,8 @@ namespace dxvk {
 
     // Mirrors the options into the process globals the dxvk/d3d layers read. Called by RtxContext::endFrame.
     static void syncGlobals();
+    // rtx.present.presentWaitPacing after the Wine rule: true when this frame's ray tracing work waits for a present.
+    static bool presentWaitPacingActive();
 
     bool active() const { return detailedLogging(); }
 
