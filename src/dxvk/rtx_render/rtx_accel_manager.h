@@ -340,6 +340,8 @@ public:
     uint32_t dynamicBuilt = 0;
     uint32_t dynamicRefit = 0;
     uint32_t refitLimitRebuilds = 0;    // rtx.maxBlasRefitsBeforeRebuild
+    uint32_t particleRebuilds = 0;      // rtx.rebuildParticleBlas
+    uint32_t particleSpareReuses = 0;   // ... of which went into the geometry's spare BLAS
     uint32_t ommBlasRefitsAvoided = 0;  // rtx.mergedBlasNoRefitOfOmmBlas
     uint32_t promotedMoved = 0;         // instances given their own BLAS because they moved
     uint32_t promotedToggled = 0;       // ... because they were hidden/shown

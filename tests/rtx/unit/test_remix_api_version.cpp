@@ -104,6 +104,10 @@ namespace {
                  "1.12 appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 13, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
                  "1.13 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 16, 0), offsetof(remixapi_Interface, SetDistortionVolumes) + sizeof(void*),
+                 "1.14 to 1.16 append no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 17, 0), offsetof(remixapi_Interface, DrawParticleBatch) + sizeof(void*),
+                 "a 1.17 client gets the particle batch slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");
