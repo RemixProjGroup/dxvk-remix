@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Eyes: the eyeball's normal no longer points into the head
+With `rtx.eye.enable` the shader builds the normal of a sphere for the eye. Its depth part had the wrong sign, so the lit side and the shadowed side were swapped around the iris, and the iris moved the wrong way behind the cornea when the view changed. The normal now also keeps tilting past the edge of the sphere set by the two radius options instead of turning fully sideways, which made grazing reflections and dark whites towards the corners of the eye. Nothing changes with the option off, which is the default.
+- Options: none new. `rtx.eye.eyeballSphereOffset` and `rtx.eye.corneaSphereOffset` keep their meaning.
+- Commits: ported from NVIDIA dxvk-remix b1f1618b0.
+
 ### Particles: every random property is random on its own
 One random number per particle set its lifetime, rotation, rotation speed, colour, size, sprite frame, texture flip and spawn time, so all of them moved together: big particles always lived long and had the same colour. Each now has its own number, derived from the seed the particle already stores. A continuous emitter's particles also start as far along their path as their spawn time within the frame says, so fast streams no longer come out in one clump per frame at low frame rates. Bursts still spawn at one moment. Existing effects keep their ranges and rates but look slightly different.
 - Options: none.

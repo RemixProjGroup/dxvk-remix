@@ -93,10 +93,14 @@ void eyeCalcNormalFrame(
   float3 lateralOffset = offsetFromOrigin - eyedir * dot(offsetFromOrigin, eyedir);
 
   float radius = mix(cb.eyeArgs.normalBendingEyeball, cb.eyeArgs.normalBendingCornea, eyeIsIris(uvWhites, corneaRadius));
-  float domeHeight = sqrt(max(radius * radius - dot(lateralOffset, lateralOffset), 0.0f));
+  // Past the dome's edge the normal keeps tilting slowly instead of turning fully sideways.
+  float domeHeight = sqrt(max(radius * radius - dot(lateralOffset, lateralOffset), 0.2f * radius * radius));
+  // The dome bulges to the side of the iris plane that the hit triangle faces. For a turned eye that can be the back,
+  // and taking it from the triangle makes the result independent of the direction of cross(U, V).
+  domeHeight *= dot(hitTriangleNormal, eyedir) < 0.f ? -1.f : 1.f;
 
   // just a sphere normal
-  outNormal = normalize(lateralOffset - eyedir * domeHeight);
+  outNormal = normalize(lateralOffset + eyedir * domeHeight);
   // but there's a case when sphere normal can be facing away from view direction
   // so fix it up so it always produces a normal so that reflection vector would be correct
   outNormal = getBentNormal(hitTriangleNormal, outNormal, -viewDirection);
