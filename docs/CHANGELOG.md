@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Particles: every random property is random on its own
+One random number per particle set its lifetime, rotation, rotation speed, colour, size, sprite frame, texture flip and spawn time, so all of them moved together: big particles always lived long and had the same colour. Each now has its own number, derived from the seed the particle already stores. A continuous emitter's particles also start as far along their path as their spawn time within the frame says, so fast streams no longer come out in one clump per frame at low frame rates. Bursts still spawn at one moment. Existing effects keep their ranges and rates but look slightly different.
+- Options: none.
+- Commits: ported from NVIDIA dxvk-remix 6a14cd21bb1.
+
 ### A mesh drawn both solid and alpha tested no longer mixes the two up
 When a game draws the same mesh and texture once with and once without alpha testing, the draws share their ray tracing geometry, and it was built as solid or as cutout depending on which draw came first. The cutouts could then turn solid, or the solid ones paid for alpha tests they do not need. Every instance now has its own setting: in merged geometry through its own copy of the flags, and on a mesh's own acceleration structure through the instance flags of the scene structure, without rebuilding or duplicating it.
 - Options: none.

@@ -146,7 +146,7 @@ SpawnSample sampleSpawnPoint(const GpuSpawnContext spawnCtx, const GpuParticleSy
     }
   }
   
-  // Sample random point on triangle
+  // The seed that every other random property of the particle is derived from
   const float randSeed = randomFloat(uint2(randomSeed++, particleCb.frameIdx));
 
   float3 prevWorldPosition = mul(spawnCtx.spawnPrevObjectToWorld, float4(interpolateHitAttribute(prevPositions, randomBary), 1.f)).xyz;
@@ -163,7 +163,16 @@ SpawnSample sampleSpawnPoint(const GpuSpawnContext spawnCtx, const GpuParticleSy
   
   SpawnSample result;
   result.initialVelocity = worldSpawnVelocity * particleSystem.desc.initialVelocityFromMotion + dir * particleSystem.desc.initialVelocityFromNormal * particleCb.sceneScale;
-  result.spawnPosition = lerp(worldPosition, prevWorldPosition, randSeed);
+
+  // Particles spawn at random times within the frame, so each starts where the emitter was at its time.
+  const float spawnTimeFraction = sampleParticleRandom(randSeed, ParticleRandomSample::SpawnTime);
+  result.spawnPosition = lerp(worldPosition, prevWorldPosition, spawnTimeFraction);
+  if (particleSystem.desc.spawnBurstDuration <= 0.f)
+  {
+    // It has also travelled since then, which keeps a fast stream even at low frame rates. A burst spawns all at once.
+    result.spawnPosition += result.initialVelocity * (spawnTimeFraction * particleCb.deltaTimeSecs);
+  }
+
   result.uvMinMax = uvMinMax;
   result.color = color;
   result.randSeed = randSeed;
