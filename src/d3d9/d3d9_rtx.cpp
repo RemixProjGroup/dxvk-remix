@@ -6295,10 +6295,30 @@ namespace dxvk {
     }
     in.objectToWorld = camera.objectToWorld;
     in.anchor = camera.objectToWorld[3].xyz();
+    // A world-space captured draw's world matrix is the identity, so its place comes from the matrix the replay writes or,
+    // for a batch, whose mesh holds no place, from the world places among its constants.
+    translator::PlaceList places;
+    bool placeKnown = false;
     if (m_worldSpaceDraw.active) {
-      // The captured positions are written on the GPU after this, so the buffer still holds another draw's. The matrix
-      // the replay writes places the object instead.
+      // The captured positions are written on the GPU after this, so the buffer still holds another draw's.
       in.anchor = m_worldSpaceDraw.placement[3].xyz();
+      placeKnown = !isIdentityExact(m_worldSpaceDraw.placement);
+      const Vector3 eye = translator::viewEye(camera.worldToView);
+      if (!placeKnown && !m_worldSpaceDraw.stableRegisters.empty()) {
+        places.pPlaces = m_worldSpaceDraw.stableRegisters.data();
+        places.count = m_worldSpaceDraw.stableRegisters.size();
+        places.eye = eye;
+        for (size_t i = 0; i < places.count && !placeKnown; ++i) {
+          const Vector3 place = places.pPlaces[i].second.xyz();
+          placeKnown = lengthSqr(place) > 0.f;
+          in.anchor = placeKnown ? place : in.anchor;
+        }
+      }
+      // A coarse key is shared by look-alike objects and says nothing about the place, and a draw that waits for its
+      // camera has a key of its own.
+      if (placeKnown && !in.usesCoarseKey() && !m_worldSpaceDraw.deferSubmission) {
+        in.reach = translator::startReach(in.anchor, eye);
+      }
     } else if (in.usesCoarseKey()) {
       // The prepared geometry starts at the draw's lowest vertex (prepareDrawBody), which is the same vertex of the
       // mesh wherever the draw sits in its buffer.
@@ -6340,7 +6360,12 @@ namespace dxvk {
     if (m_frontendApp.statsActive()) {
       prepared.materialParts = materialIdentityParts(m_activeDrawCallState.getMaterialData());
     }
-    m_frontendDecision = m_frontendApp.decide(in, camera, &prepared);
+    m_frontendDecision = m_frontendApp.decide(in, camera, &prepared, places);
+    const bool placed = m_worldSpaceDraw.active && !m_frontendDecision.skip;
+    m_activeDrawCallState.vertexPlacement = placed ? m_worldSpaceDraw.placement : Matrix4();
+    m_activeDrawCallState.placedMesh = placed && placeKnown ? meshRangeKey(vertexContext, drawContext) : 0;
+    m_activeDrawCallState.placedList = placed ? places.key() : 0;
+    m_activeDrawCallState.otherPlaces = placed && m_frontendDecision.otherPlaces;
     noteSceneMesh(vertexContext, drawContext, m_activeDrawCallState.worldSpaceCaptureSkipped);
     // The first draw of a camera type in this frame sends the camera, ahead of the
     // draw's own commit. The queued state carries the frontend's camera type for the CS thread's parity check

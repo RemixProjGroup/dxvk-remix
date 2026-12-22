@@ -576,6 +576,11 @@ struct SceneDraw {
 
   bool isUsingRaytracedRenderTarget = false;
 
+  // Where the vertex shader places the mesh, and whether the vertices belong to other objects than the last
+  // description's (frontend::SceneInstanceDesc).
+  Matrix4 vertexPlacement;
+  bool otherVertices = false;
+
   // The draw's geometry is new every frame, as the particle system's output is. Its instance is collected the first
   // frame it is not drawn, whatever rtx.numFramesToKeepInstances is.
   bool newGeometryEveryFrame = false;

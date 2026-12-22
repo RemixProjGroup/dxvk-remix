@@ -77,6 +77,11 @@ exe = executable('test_alpha_output', files('test_alpha_output.cpp',
 test('test_alpha_output', exe, env: test_env)
 tests += exe
 
+exe = executable('test_place_history', files('test_place_history.cpp', '../../../src/frontends/translator/instance_matcher.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_place_history', exe, env: test_env)
+tests += exe
+
 exe = executable('test_output_constants', files('test_output_constants.cpp',
   '../../../src/dxso/dxso_output_constants.cpp', '../../../src/dxso/dxso_tables.cpp', '../../../src/dxso/dxso_decoder.cpp',
   '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),

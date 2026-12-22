@@ -103,6 +103,8 @@ namespace dxvk {
       drawCall.categories = CategoryFlags(desc.categories);
       drawCall.usesVertexShader = desc.vertexShader;
       drawCall.isUsingRaytracedRenderTarget = desc.raytracedRenderTarget;
+      drawCall.vertexPlacement = desc.vertexPlacement;
+      drawCall.otherVertices = desc.otherVertices;
 
       if (desc.objectPickingValue.has_value()) {
         drawCall.drawCallID = *desc.objectPickingValue;
@@ -405,6 +407,7 @@ namespace dxvk {
       stats.jumps = taken.jumps;
       stats.maxMotion = taken.maxMotion;
       stats.topologyRebuilds = taken.topologyRebuilds;
+      stats.otherVertices = taken.otherVertices;
       return stats;
     }
 

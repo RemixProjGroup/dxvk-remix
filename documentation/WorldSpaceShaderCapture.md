@@ -170,6 +170,16 @@ Detected normal inputs are excluded from automatic albedo selection and the firs
 
 With `skipRepeatPasses` enabled, a normal-only opaque depth pass establishes lighting data for that frame’s index range and placement. It supplies its normal texture without becoming an untextured ray-traced surface. A later diffuse multiply pass on that surface supplies the opaque ray-traced material, inherits the normal texture, and loses automatically assigned particle/decal flags. Additive normal-lighting duplicates are suppressed. Original depth-writing lighting passes remain available to the game’s raster depth path. The shader-light log reports both suppressed lighting passes and recovered diffuse materials. This does not import lights or execute arbitrary pixel programs; explicit sampler bindings retain priority.
 
+### Motion of captured objects
+
+The captured vertices are in world space, so a captured object's world matrix is always the identity. Its motion comes from the vertices of its last draw, and its identity from where the shader places it:
+
+- **One object.** The placement is the matrix the replay writes. Copies of one mesh are told apart by it, also when one of them leaves the view or comes into it. An object that stood still is not matched to a draw farther away than 2 % of its distance from the camera. An object that was already moving is matched to the nearest place.
+- **A batch.** Some shaders draw several objects at once and read their places from an array of constants, such as the trees of a plot. When one tree leaves the array, the ones after it move up, and the vertices at one index belong to another tree. The last places are compared with the new ones, register by register. When one of them went farther than its object can have moved, the draw's last vertices give no motion: the previous positions are the new ones, so only the camera moves the picture, and the object keeps its identity and its denoised history. A batch whose places are unchanged keeps the motion its shader gives it, such as wind. The places are known for draws that `rtx.worldSpaceCapture.relativeClipMatrices` places (see "Identity of camera-relative draws").
+- **Another shader or texture.** An object drawn by the same mesh range at the same place is the same object, so it keeps its history when the game changes its vertex shader or its texture. A batch has to hold the same places.
+
+`rtx.d3d9v2.log` counts the changed batches: `otherPlaces` on the side of the draws, `otherVertices` on the side of the scene. Draws that are not captured in world space are matched by their world matrix as before.
+
 ## Known limits
 
 - **Alpha cards.** Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster. A cut by a second texture, a `texkill` and a limit that differs per vertex are not followed (see "Alpha tests").

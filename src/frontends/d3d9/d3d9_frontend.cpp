@@ -337,6 +337,8 @@ namespace dxvk {
           desc.categories = state.getCategoryFlags().raw();
           desc.vertexShader = state.usesVertexShader;
           desc.raytracedRenderTarget = state.isUsingRaytracedRenderTarget;
+          desc.vertexPlacement = state.vertexPlacement;
+          desc.otherVertices = state.otherPlaces;
           desc.objectPickingValue = state.drawCallID;
           desc.legacyMaterial = std::make_shared<const LegacyMaterialData>(state.getMaterialData());
           // A draw whose vertices use one bone has it in its transforms and no bones left.
@@ -453,6 +455,7 @@ namespace dxvk {
           // motion history: the vertex layout, the counts and the colour texture.
           XXH64_hash_t pairKey = 0;
           bool agedOut = false;         // released because the game stopped drawing it
+          translator::PlacedDraw placed; // where a world-space captured object is drawn (retireStale)
           bool hiddenUnseen = false;    // hidden in the frames it is not drawn, until the app thread's destroy arrives
         };
         std::unordered_map<uint64_t, Object> objects;
@@ -549,6 +552,7 @@ namespace dxvk {
           uint64_t historyJumps = 0;     // the resets for a draw that did not continue its geometry's last draw
           float refitMotionMax = 0.f;    // the largest move between two draws of deforming geometry that continue it
           uint64_t topologyRebuilds = 0; // rebuilds of geometry whose draw changed its topology in place, history kept
+          uint64_t otherVertices = 0;    // updates whose vertices belong to other objects than the last ones, history kept
           uint64_t mergedPasses = 0;     // Merged passes described to the scene
           uint64_t rasterMisses = 0;     // RasterOnly draws that were not rasterized sky draws (expected 0)
           uint64_t skyboxMoves = 0;      // 3D-skybox reprojections applied
@@ -792,7 +796,9 @@ namespace dxvk {
 
         // A stale object leaves the frame's scene at once, as the game does not draw it in this frame. The app thread's
         // destroy follows a frame or two later. A new object of this frame that draws the same mesh next to it is taken
-        // to be the same object under a new key, so it takes over the stale object's motion history.
+        // to be the same object under a new key, so it takes over the stale object's motion history. World-space captured
+        // objects are compared by where their shader places them (translator::continuedDistanceSqr), and a change of the
+        // vertex shader or a texture leaves the mesh and the place the same.
         void retireStale(frontend::SceneInterface& scene, uint64_t handle, Object& object, uint32_t frame) {
           object.agedOut = true;
           hideUnseen(scene, handle, object);
@@ -805,12 +811,23 @@ namespace dxvk {
           float bestDistanceSqr = std::numeric_limits<float>::infinity();
           for (const uint64_t created : createdThisFrame) {
             const auto found = objects.find(created);
-            if (found == objects.end() || found->second.pairKey != object.pairKey || found->second.releasing) {
+            if (found == objects.end() || found->second.releasing) {
               continue;
             }
             const Object& candidate = found->second;
-            const Vector3 other = (candidate.objectToWorld * Vector4(candidate.bounds.getCentroid(), 1.f)).xyz();
-            const float distanceSqr = lengthSqr(other - centre);
+            const bool look = candidate.pairKey == object.pairKey;
+            float distanceSqr;
+            if (object.placed.mesh != 0 && candidate.placed.mesh != 0) {
+              distanceSqr = translator::continuedDistanceSqr(object.placed, candidate.placed, look);
+              if (distanceSqr < 0.f) {
+                continue;
+              }
+            } else if (look) {
+              const Vector3 other = (candidate.objectToWorld * Vector4(candidate.bounds.getCentroid(), 1.f)).xyz();
+              distanceSqr = lengthSqr(other - centre);
+            } else {
+              continue;
+            }
             if (distanceSqr <= maxDistanceSqr && distanceSqr < bestDistanceSqr) {
               best = created;
               bestDistanceSqr = distanceSqr;
@@ -1155,6 +1172,14 @@ namespace dxvk {
           const uint64_t pairParts[3] = { layoutHash, (uint64_t(geometry.indexCount) << 32) | geometry.vertexCount,
                                           kept.getMaterialData().getColorTexture().getImageHash() };
           object.pairKey = XXH3_64bits(pairParts, sizeof(pairParts));
+          object.placed.mesh = kept.placedMesh;
+          object.placed.places = kept.placedList;
+          if (kept.placedMesh != 0 && originalBounds.isValid()) {
+            object.placed.centre = (kept.vertexPlacement * Vector4(originalBounds.getCentroid(), 1.f)).xyz();
+            object.placed.extent = length((kept.vertexPlacement * Vector4(originalBounds.maxPos - originalBounds.minPos, 0.f)).xyz());
+          } else {
+            object.placed.centre = kept.vertexPlacement[3].xyz();
+          }
           object.categories = kept.getCategoryFlags().raw();
           object.frameCreated = frame;
           object.frameLastSeen = frame;
@@ -1569,6 +1594,7 @@ namespace dxvk {
           totals.historyJumps += history.jumps;
           totals.refitMotionMax = std::max(totals.refitMotionMax, history.maxMotion);
           totals.topologyRebuilds += history.topologyRebuilds;
+          totals.otherVertices += history.otherVertices;
           if (RtxOptions::CoreMaterial::selfCheck()) {
             logParity(frame);
           }
@@ -1606,7 +1632,7 @@ namespace dxvk {
               totals.skippedDropped[uint32_t(SkipMismatch::Description)], " world ",
               totals.skippedDropped[uint32_t(SkipMismatch::World)], ")",
               " hiddenUnseen=", totals.hiddenUnseen, " historyResets=", totals.historyResets, " (jumps ", totals.historyJumps, ") refitMotionMax=", totals.refitMotionMax,
-              " topologyRebuilds=", totals.topologyRebuilds,
+              " topologyRebuilds=", totals.topologyRebuilds, " otherVertices=", totals.otherVertices,
               " mergedPasses=", totals.mergedPasses,
               " rasterMisses=", totals.rasterMisses, " skyboxMoves=", totals.skyboxMoves, " skyboxRetries=", totals.skyboxRetries,
               " terrain: bakes=", totals.terrainBakes, " misses=", totals.terrainMisses, " rejectedBakes=", totals.rejectedBakes,
@@ -1734,6 +1760,7 @@ namespace dxvk {
           // The scene's objects
           uint64_t skipped = 0;           // direct, unchanged: nothing queued
           uint64_t moved = 0;             // direct, moved: setTransform
+          uint64_t otherPlaces = 0;       // a batch whose list of places holds other objects than in its last draw
           uint64_t changed = 0;           // direct, changed: handed back
           uint64_t handovers = 0;
           uint64_t cameraFeeds = 0;       // Cameras sent (first draw of a camera type in a frame)
@@ -1832,6 +1859,7 @@ namespace dxvk {
           XXH64_hash_t skinMaterial = 0;
           translator::MaterialIdentityParts skinMaterialParts;
           XXH64_hash_t skinObjectKey = 0;
+          translator::PlaceHistory places;  // the world places its last draw read from its constants
           XXH64_hash_t resetSignature = 0;  // translator::DrawInputs::resetSignature of the last draw (0 = coarse-keyed)
           // The last full preparation's record and derived state.
           translator::DrawInputs last;
@@ -1959,7 +1987,7 @@ namespace dxvk {
             " skinned=", perFrame(totals.skinned), " newObject=", perFrame(totals.newObject),
             " repeat=", perFrame(totals.repeat), " repeatNoVsConst=", perFrame(totals.repeatNoVsConst),
             " | direct: live=", byHandle.size(),
-            " skipped=", perFrame(totals.skipped), " moved=", perFrame(totals.moved),
+            " skipped=", perFrame(totals.skipped), " moved=", perFrame(totals.moved), " otherPlaces=", perFrame(totals.otherPlaces),
             " changed=", perFrame(totals.changed), " handovers=", perFrame(totals.handovers),
             " cameraFeeds=", perFrame(totals.cameraFeeds),
             " | early: hits=", perFrame(totals.preKeyHits), " moves=", perFrame(totals.preKeyMoves),
@@ -2031,6 +2059,8 @@ namespace dxvk {
         static SlotQuery slotQuery(const translator::DrawInputs& in) {
           SlotQuery query;
           query.material = in.material;
+          query.uniqueDistanceSqr = RtxOptions::getUniqueObjectDistanceSqr();
+          query.reach = in.reach;
           const float tight = skinPairBound(in.skinRadius, 0.f);
           query.otherMaterialDistanceSqr = tight * tight;
           query.staleDistanceSqr = (in.flags & translator::DrawInputs::kSkinned) ? tight * tight : RtxOptions::getUniqueObjectDistanceSqr();
@@ -2441,7 +2471,8 @@ namespace dxvk {
           pending.valid = true;
           pending.objectKey = identity.objectKey();
           SlotQuery query;
-          query.staleDistanceSqr = RtxOptions::getUniqueObjectDistanceSqr();
+          query.uniqueDistanceSqr = RtxOptions::getUniqueObjectDistanceSqr();
+          query.staleDistanceSqr = query.uniqueDistanceSqr;
           pending.key = lookupNearest(pending.objectKey, key.objectToWorld[3].xyz(), key.signature, query);
           pending.early = key;
           const auto found = objects.find(pending.key);
@@ -2560,7 +2591,8 @@ namespace dxvk {
           return rebased;
         }
 
-        Decision decide(const translator::DrawInputs& drawn, const translator::CameraInputs& camera, const PreparedState* prepared) {
+        Decision decide(const translator::DrawInputs& drawn, const translator::CameraInputs& camera, const PreparedState* prepared,
+                        const translator::PlaceList& places) {
           Decision decision;
           // The frontend's camera, sent at the first draw of each camera type in the frame.
           const translator::CameraClass cameraClass = classifyCamera(camera, decision);
@@ -2586,7 +2618,7 @@ namespace dxvk {
           XXH64_hash_t inputs = in.inputsKey(true, true);
           XXH64_hash_t inputsNoWorld = in.inputsKey(true, false);
           XXH64_hash_t passInputs = prepared != nullptr ? passInputsOf(in, *prepared) : 0;
-          Vector3 position = in.usesCoarseKey() ? in.anchor : in.objectToWorld[3].xyz();
+          Vector3 position = in.anchor;
           // A pre-combined draw's world matrix holds world-view, which the CS thread turns into a world matrix with the
           // reference camera. A view-locked object keeps its world-view while the camera moves, so the reference camera
           // is part of its inputs, and its position is looked up in world space. Before any camera there is no
@@ -2709,6 +2741,11 @@ namespace dxvk {
           }
           const bool repeat = verdict.repeat;
           const bool moved = verdict.moved;
+          // A repeated draw has the same constants, so the same places.
+          if (!repeat && (places.count != 0 || !object.places.empty())) {
+            decision.otherPlaces = !object.places.follow(places) && !fresh;
+            totals.otherPlaces += decision.otherPlaces ? 1 : 0;
+          }
           object.lastFrame = frame;
           if (early && prepared != nullptr) {
             if (pending.wouldHit) {
@@ -3000,12 +3037,13 @@ namespace dxvk {
         m_impl->channel = cs.m_impl->channel;
       }
 
-      Decision D3D9FrontendApp::decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared) {
+      Decision D3D9FrontendApp::decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared,
+                                       const translator::PlaceList& places) {
         if (D3D9V2Options::log()) {
           m_impl->wasActive = true;
           m_impl->observe(inputs);
         }
-        return m_impl->decide(inputs, camera, prepared);
+        return m_impl->decide(inputs, camera, prepared, places);
       }
 
       bool D3D9FrontendApp::statsActive() const {

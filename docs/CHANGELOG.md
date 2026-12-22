@@ -42,6 +42,12 @@ D3D9's alpha test compares the alpha the pixel shader writes, but captured draws
 - Commits: the commit that adds this entry.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
 
+### World-space capture: objects no longer get another object's motion
+Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading

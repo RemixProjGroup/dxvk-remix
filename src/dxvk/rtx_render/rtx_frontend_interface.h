@@ -142,6 +142,8 @@ namespace dxvk {
       // Rebuilds of geometry whose draw changed its topology in place, without moving: the instance keeps its
       // history, and its geometry's previous positions are its new positions.
       uint32_t topologyRebuilds = 0;
+      // Updates whose vertices belong to other objects than the last ones (SceneInstanceDesc::otherVertices).
+      uint32_t otherVertices = 0;
     };
 
     // What a frontend states about one instance of a mesh.
@@ -193,6 +195,13 @@ namespace dxvk {
       bool deforming = false;
       // The decal draw order of the instance's decal instances. Unset: the order the instances were made in.
       std::optional<uint8_t> sortOrder;
+      // Where the vertex shader places the mesh, for vertices already in world space: objectToWorld does not hold that
+      // place and the mesh's bounds are those before it.
+      Matrix4 vertexPlacement;
+      // A description of the same instance whose vertices belong to other objects than those of the last one, such as a
+      // batch that another tree joined. The last vertices then give no motion: the instance keeps its identity, and its
+      // previous positions are its new ones.
+      bool otherVertices = false;
     };
 
     // A description the backend has already converted into its own record. It is made on the calling thread, so the
