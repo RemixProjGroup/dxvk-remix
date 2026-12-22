@@ -1,6 +1,6 @@
 # Remix Plus
 
-[![Build Status](https://github.com/RemixProjGroup/dxvk-remix/actions/workflows/build.yml/badge.svg)](https://github.com/RemixProjGroup/dxvk-remix/actions/workflows/build.yml)
+[![Build Status](https://github.com/RemixPlus/remix-plus/actions/workflows/build.yml/badge.svg)](https://github.com/RemixPlus/remix-plus/actions/workflows/build.yml)
 
 **Path tracing for classic games, with a physically based sky, faster scenes and a Remix API built for modern game integrations.**
 
@@ -151,7 +151,7 @@ features SHaRC needs) and without the NVIDIA-only features (DLSS, Ray Reconstruc
 
 ## Install (players)
 
-1. Download the latest Remix Plus zip from the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page.
+1. Download the latest Remix Plus zip from the [Releases](https://github.com/RemixPlus/remix-plus/releases) page.
    One zip serves 32-bit and 64-bit games; its `README.txt` has the same steps.
 2. Copy **every file** into the game's folder, next to the game's executable, and replace existing files.
    - 32-bit games: copy the contents of the zip's `game folder`: the bridge's `d3d9.dll` and the `.trex` folder with
@@ -249,8 +249,8 @@ keeps every setting as you set it.
 **Get the code** with its submodules:
 
 ```powershell
-git clone --recursive https://github.com/RemixProjGroup/dxvk-remix.git
-cd dxvk-remix
+git clone --recursive https://github.com/RemixPlus/remix-plus.git
+cd remix-plus
 git submodule update --init --recursive   # if you cloned without --recursive
 ```
 

@@ -56,12 +56,12 @@ These steps register a repository-level runner, which only this repository can u
    tar xzf actions-runner-linux-x64-<version>.tar.gz
    ```
 
-2. Get a registration token: Settings, Actions, Runners, New self-hosted runner shows it in the `config.sh` command. With the GitHub CLI, an admin can also run `gh api -X POST repos/RemixProjGroup/dxvk-remix/actions/runners/registration-token --jq .token`.
+2. Get a registration token: Settings, Actions, Runners, New self-hosted runner shows it in the `config.sh` command. With the GitHub CLI, an admin can also run `gh api -X POST repos/RemixPlus/remix-plus/actions/runners/registration-token --jq .token`.
 
 3. Configure the runner with the `nvidia` label. GitHub adds `self-hosted`, `Linux` and `X64` on its own.
 
    ```
-   ./config.sh --unattended --url https://github.com/RemixProjGroup/dxvk-remix --token <token> \
+   ./config.sh --unattended --url https://github.com/RemixPlus/remix-plus --token <token> \
      --name "$(hostname)-nvidia" --labels nvidia --work _work
    ```
 
@@ -69,7 +69,7 @@ These steps register a repository-level runner, which only this repository can u
 
    ```
    [Unit]
-   Description=GitHub Actions runner for RemixProjGroup/dxvk-remix
+   Description=GitHub Actions runner for RemixPlus/remix-plus
    After=network-online.target
 
    [Service]
@@ -95,7 +95,7 @@ These steps register a repository-level runner, which only this repository can u
 
 5. Check that Settings, Actions, Runners lists the runner as Idle with the labels `self-hosted`, `Linux`, `X64` and `nvidia`.
 
-6. Create the `run-gpu-checks` label once, under Issues, Labels, or with `gh label create run-gpu-checks --repo RemixProjGroup/dxvk-remix --description "Maintainer: run the GPU shader checks on this pull request"`.
+6. Create the `run-gpu-checks` label once, under Issues, Labels, or with `gh label create run-gpu-checks --repo RemixPlus/remix-plus --description "Maintainer: run the GPU shader checks on this pull request"`.
 
 The runner's logs are in `journalctl --user -u github-runner` and in `~/actions-runner/_diag/`. Each job's checkout lives in `~/actions-runner/_work/` and is reused by the next job.
 
