@@ -786,6 +786,15 @@ namespace dxvk {
       support.xessSupported = !support.fsrCanUpscale && common->metaXeSS().supportsXeSS();
     }
 
+    // DLSS-SR only runs while the Ray Reconstruction option is off, so without this nothing would upscale the image.
+    if (support.dlssSupported && enableRayReconstruction() && !common->metaRayReconstruction().supportsRayReconstruction()) {
+      ONCE(Logger::warn("[RTX] DLSS Ray Reconstruction is not supported on this device or its DLL is missing, so DLSS runs without it."));
+      setFallback(enableRayReconstruction, false);
+      // The upscaler and the lighting settings below read the option in this frame.
+      enableRayReconstruction.setImmediately(false, fallbackLayer());
+      updateLightingSetting();
+    }
+
     const bool fsrWasFallback = fsr.upscalerFallback().fsrChosenAsFallback();
     const bool wasReplacingFailedDlss = fsr.upscalerFallback().replacingFailedDlss();
     const UpscalerFallback::Action action = fsr.upscalerFallback().update(selected, support);
