@@ -45,10 +45,10 @@ Bug fixes from a review of the menus before v2.1.
 - Player menu: with FSR frame generation, the counters ("Presents: ...", jitter, back buffer format) and the "Frame Generation Debug Overlay" checkbox are shown only in the developer menu.
 - Commits: the commits of branch `fix/20261211-imgui-bugs`.
 
-### Sky: a 3 degree sun disc by default, with shadows as sharp as before
-The real sun's 0.545 degree disc looked tiny in every game. The visible disc now defaults to 3 degrees, and the sun light's own radius (Shadow Softness) defaults to the real sun's 0.2725 degrees, so shadows and glossy highlights stay exactly as sharp as before and the sunlight on the scene does not change; only the disc is larger and dimmer per pixel. Sun Size is no longer greyed out while Shadow Softness is above 0: the two always apply, Sun Size to the visible disc and Shadow Softness to the shadows (0 makes the shadows follow Sun Size).
-- Options: default changed `rtx.atmosphere.sunSize` 0.545 → 3, `rtx.atmosphere.sunShadowSoftnessDeg` 0 → 0.2725. A config that sets Shadow Softness to 0 keeps shadows tied to Sun Size.
-- Commits: the commits of branch `fix/20261210-sun-size-default` and the NUMOS pin that carries `fix/20261210-numos-sun-size`.
+### Sky menu: Sun Size stays editable while Shadow Softness is set
+Sun Size was greyed out whenever Shadow Softness was above 0, although it still sets the visible sun disc then. Both rows can now always be edited, with a line saying what each one does. No default changes.
+- Options: none.
+- Commits: the commit that adds this entry.
 
 ## 2026-12-20
 
