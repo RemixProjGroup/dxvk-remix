@@ -56,6 +56,10 @@ The `Pages` workflow (`.github/workflows/pages.yml`) runs the strict build on ev
 deploys the release version and moves `latest` to it. On `main` the version number comes from the newest release tag
 on `main`.
 
+Every deploy also writes the site's front page and `sitemap.xml` (`wiki/gen/site_root.py`), because the one mike makes is
+only a redirect. Search engines are asked to skip the `dev` docs, and the release docs name their `latest` address as the
+one to list, so a new release does not start from zero. To change the front page, edit the text in the script.
+
 !!! note "Maintainers: turning on publishing"
     Nothing is published until a maintainer does this once:
 
