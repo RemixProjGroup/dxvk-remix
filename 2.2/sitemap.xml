@@ -1,715 +1,715 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/contributing-docs/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/contributing-docs/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/api/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/api/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/api/extensions/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/api/extensions/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/architecture/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/architecture/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/building-linux/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/building-linux/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/building-windows/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/building-windows/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/debugging/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/debugging/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/plugins-and-frontends/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/plugins-and-frontends/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/testing/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/testing/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/developers/upstream-differences/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/developers/upstream-differences/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/features/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/features/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/captures-and-replacements/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/captures-and-replacements/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/lights/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/lights/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/materials/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/materials/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/post-processing/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/post-processing/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/remix-logic/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/remix-logic/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/texture-categories/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/texture-categories/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/toolkits/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/toolkits/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/modders/weather-presets/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/modders/weather-presets/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/alt-x-menu/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/alt-x-menu/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/faq/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/faq/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/hdr-color-screenshots/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/hdr-color-screenshots/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/install/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/install/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/linux-proton/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/linux-proton/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/logs-and-crash-reports/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/logs-and-crash-reports/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/presets-and-performance/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/presets-and-performance/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/sky-and-weather/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/sky-and-weather/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/supported-setups/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/supported-setups/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/players/troubleshooting/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/players/troubleshooting/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/reference/glossary/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/reference/glossary/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/AntiCullingSystem/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/AntiCullingSystem/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/BridgeInputNeutralization/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/BridgeInputNeutralization/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/CONTRIBUTING-style-guide/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/CONTRIBUTING-style-guide/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/ClearCoatMaterial/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/ClearCoatMaterial/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/EnergyConservingBsdf/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/EnergyConservingBsdf/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/EnergyConservingBsdfGuide/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/EnergyConservingBsdfGuide/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/FoliageSystem/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/FoliageSystem/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/FrameRateLimit/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/FrameRateLimit/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/FreeCamera/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/FreeCamera/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/GpuPrint/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/GpuPrint/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/HexTiling/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/HexTiling/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/LightGobos/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/LightGobos/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/Linux/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/Linux/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/MeshReplacementDecals/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/MeshReplacementDecals/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/OpacityMicromap/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/OpacityMicromap/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/PtPerformance/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/PtPerformance/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixApi-Plugin-Guide/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixApi-Plugin-Guide/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixApiChangelog/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixApiChangelog/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixConfig/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixConfig/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixFx-Shader-Guide/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixFx-Shader-Guide/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixGradeAPI/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixGradeAPI/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixLogic/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixLogic/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixModOrder/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixModOrder/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixModPackaging/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixModPackaging/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixModsForPlayers/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixModsForPlayers/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/RemixSDK/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/RemixSDK/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/SccrDisplacement/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/SccrDisplacement/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/SecondaryTexcoordLayers/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/SecondaryTexcoordLayers/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/SentryCrashReporting/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/SentryCrashReporting/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/ShaderLab/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/ShaderLab/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/ShaderLightingCapture/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/ShaderLightingCapture/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/ShaderLightingTools/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/ShaderLightingTools/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/SharcRadianceCache/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/SharcRadianceCache/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/SubsurfaceShadowRays/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/SubsurfaceShadowRays/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/SurfaceMaterialExtension/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/SurfaceMaterialExtension/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/TerrainSystem/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/TerrainSystem/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/TextureTransforms/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/TextureTransforms/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/UnitTest/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/UnitTest/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/WorldSpaceShaderCapture/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/WorldSpaceShaderCapture/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/WorldSpaceShaderCaptureGuide/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/WorldSpaceShaderCaptureGuide/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Add/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Add/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/AngleToMesh/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/AngleToMesh/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Between/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Between/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/BoolAnd/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/BoolAnd/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/BoolNot/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/BoolNot/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/BoolOr/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/BoolOr/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Camera/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Camera/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Ceil/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Ceil/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Clamp/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Clamp/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ComposeVector2/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ComposeVector2/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ComposeVector3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ComposeVector3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ComposeVector4/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ComposeVector4/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConditionallyStore/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConditionallyStore/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstAssetPath/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstAssetPath/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstBool/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstBool/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstColor3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstColor3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstColor4/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstColor4/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstFloat/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstFloat/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstFloat2/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstFloat2/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstFloat3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstFloat3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstFloat4/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstFloat4/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstHash/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstHash/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstPrim/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstPrim/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ConstString/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ConstString/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/CountToggles/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/CountToggles/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Counter/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Counter/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/DecomposeVector2/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/DecomposeVector2/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/DecomposeVector3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/DecomposeVector3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/DecomposeVector4/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/DecomposeVector4/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Divide/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Divide/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/EqualTo/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/EqualTo/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Floor/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Floor/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/FogHashChecker/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/FogHashChecker/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GameValueReadBool/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GameValueReadBool/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GameValueReadNumber/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GameValueReadNumber/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GameValueReadString/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GameValueReadString/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GameValueWriteBool/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GameValueWriteBool/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GameValueWriteNumber/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GameValueWriteNumber/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GameValueWriteString/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GameValueWriteString/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/GreaterThan/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/GreaterThan/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Invert/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Invert/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/KeyboardInput/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/KeyboardInput/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/LessThan/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/LessThan/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/LightHashChecker/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/LightHashChecker/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Loop/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Loop/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Max/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Max/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/MeshHashChecker/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/MeshHashChecker/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/MeshProximity/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/MeshProximity/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Min/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Min/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Multiply/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Multiply/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Normalize/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Normalize/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/PreviousFrameValue/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/PreviousFrameValue/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RayMeshIntersection/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RayMeshIntersection/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ReadBoneTransform/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ReadBoneTransform/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/ReadTransform/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/ReadTransform/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Remap/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Remap/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Round/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Round/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionLayerAction/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionLayerAction/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionLayerSensor/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionLayerSensor/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionReadBool/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionReadBool/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionReadColor3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionReadColor3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionReadColor4/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionReadColor4/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionReadNumber/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionReadNumber/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionReadVector2/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionReadVector2/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionReadVector3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionReadVector3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionWriteBool/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionWriteBool/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionWriteColor3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionWriteColor3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionWriteColor4/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionWriteColor4/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionWriteNumber/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionWriteNumber/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionWriteVector2/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionWriteVector2/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/RtxOptionWriteVector3/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/RtxOptionWriteVector3/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Select/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Select/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Smooth/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Smooth/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/SphereLightOverride/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/SphereLightOverride/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Subtract/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Subtract/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/TextureHashChecker/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/TextureHashChecker/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Time/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Time/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Toggle/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Toggle/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/VectorLength/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/VectorLength/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/Velocity/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/Velocity/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/documentation/components/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/documentation/components/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/LightGobos/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/LightGobos/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/D3D9-Performance/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/D3D9-Performance/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/RemixFx/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/RemixFx/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/PostProcessingStack/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/PostProcessingStack/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/NTSC/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/NTSC/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/RemixApi/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/RemixApi/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/RemixApiSurface/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/RemixApiSurface/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/RemixApi-Migration/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/RemixApi-Migration/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/api-host-path-migration/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/api-host-path-migration/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/RemixApi-Performance/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/RemixApi-Performance/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/LargeWorldPrecision/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/LargeWorldPrecision/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/RemixSkyAPI/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/RemixSkyAPI/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/CONTRIBUTING/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/CONTRIBUTING/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/AGENTS/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/AGENTS/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/BRANCHING/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/BRANCHING/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/ci-gpu-runner/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/ci-gpu-runner/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/ShaderVariants/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/ShaderVariants/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/frontend-conformance/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/frontend-conformance/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/upstream-sync/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/upstream-sync/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/dxvk-upstream-d3d9-triage/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/dxvk-upstream-d3d9-triage/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/RtxOptions/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/RtxOptions/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/CREDITS/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/CREDITS/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
     <url>
-         <loc>https://remixprojgroup.github.io/dxvk-remix/2.2/docs/CHANGELOG/</loc>
-         <lastmod>2026-12-15</lastmod>
+         <loc>https://remixplus.github.io/remix-plus/latest/docs/CHANGELOG/</loc>
+         <lastmod>2026-12-22</lastmod>
     </url>
 </urlset>

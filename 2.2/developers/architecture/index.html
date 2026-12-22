@@ -6,11 +6,11 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Remix Plus, a community fork of the NVIDIA RTX Remix runtime that path-traces classic games">
+        <meta name="description" content="Remix Plus, a community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games">
       
       
       
-        <link rel="canonical" href="https://remixprojgroup.github.io/dxvk-remix/2.2/developers/architecture/">
+        <link rel="canonical" href="https://remixplus.github.io/remix-plus/latest/developers/architecture/">
       
       
         <link rel="prev" href="../">
@@ -59,6 +59,7 @@
 
     
     
+
   </head>
   
   
@@ -208,13 +209,13 @@
     
     
       <div class="md-header__source">
-        <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+        <a href="https://github.com/RemixPlus/remix-plus" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
-    RemixProjGroup/dxvk-remix
+    RemixPlus/remix-plus
   </div>
 </a>
       </div>
@@ -437,13 +438,13 @@
   </label>
   
     <div class="md-nav__source">
-      <a href="https://github.com/RemixProjGroup/dxvk-remix" title="Go to repository" class="md-source" data-md-component="source">
+      <a href="https://github.com/RemixPlus/remix-plus" title="Go to repository" class="md-source" data-md-component="source">
   <div class="md-source__icon md-icon">
     
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
   </div>
   <div class="md-source__repository">
-    RemixProjGroup/dxvk-remix
+    RemixPlus/remix-plus
   </div>
 </a>
     </div>
@@ -4548,7 +4549,7 @@
 
 
   
-    <a href="https://github.com/RemixProjGroup/dxvk-remix/edit/dev/wiki/developers/architecture.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+    <a href="https://github.com/RemixPlus/remix-plus/edit/dev/wiki/developers/architecture.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
       
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M10 20H6V4h7v5h5v3.1l2-2V8l-6-6H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h4zm10.2-7c.1 0 .3.1.4.2l1.3 1.3c.2.2.2.6 0 .8l-1 1-2.1-2.1 1-1c.1-.1.2-.2.4-.2m0 3.9L14.1 23H12v-2.1l6.1-6.1z"/></svg>
     </a>
@@ -4581,12 +4582,12 @@ reaches the renderer goes through one API-neutral scene interface.</p>
 calls into scene content.</p>
 <ul>
 <li><strong>The backend</strong> is <code>src/dxvk</code> (with <code>src/util</code>, <code>src/vulkan</code>, <code>src/spirv</code> and <code>src/lssusd</code>). The renderer lives in
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/dxvk/rtx_render"><code>src/dxvk/rtx_render/</code></a>.</li>
+  <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/dxvk/rtx_render"><code>src/dxvk/rtx_render/</code></a>.</li>
 <li><strong>The scene interface</strong> is the one door between them:
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_frontend_interface.h"><code>rtx_frontend_interface.h</code></a> holds the types a frontend hands
+  <a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_frontend_interface.h"><code>rtx_frontend_interface.h</code></a> holds the types a frontend hands
   over (instances, cameras, frame events), and nothing in it names a graphics API.
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_scene_interface.h"><code>rtx_scene_interface.h</code></a> holds the scene commands of the API path.</li>
-<li><strong>The frontends</strong> live in <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/frontends"><code>src/frontends/</code></a>:<ul>
+  <a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_scene_interface.h"><code>rtx_scene_interface.h</code></a> holds the scene commands of the API path.</li>
+<li><strong>The frontends</strong> live in <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/frontends"><code>src/frontends/</code></a>:<ul>
 <li><code>d3d9/</code>: the D3D9 frontend's camera, its draw record and the raster replay of draws it does not trace;</li>
 <li><code>translator/</code>: a shared toolkit for frontends that translate draw calls (camera classification, instance
   matching, change tests, decal ranking, the material translator, sky rules);</li>
@@ -4594,7 +4595,7 @@ calls into scene content.</p>
 </ul>
 </li>
 <li><strong>A build check keeps the boundary.</strong> At configure time,
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/scripts-common/check_frontend_deps.py"><code>check_frontend_deps.py</code></a> fails the build if a backend file includes
+  <a href="https://github.com/RemixPlus/remix-plus/blob/main/scripts-common/check_frontend_deps.py"><code>check_frontend_deps.py</code></a> fails the build if a backend file includes
   frontend code or an API module's headers, or names a D3D9, D3D10, D3D11 or DXGI type. There is no allowlist.</li>
 </ul>
 <p>Each frontend checks the data it reads from the application before it hands anything over, and the scene interface
@@ -4603,8 +4604,8 @@ checks what crosses it: a bad value is rejected or fixed, and counted in the <co
 <h2 id="the-d3d9-frontend">The D3D9 frontend<a class="headerlink" href="#the-d3d9-frontend" title="Permanent link">&para;</a></h2>
 <p>The original <code>dxvk-remix</code> path. A D3D9 game loads the runtime as its <code>d3d9.dll</code>, DXVK runs its calls, and the D3D9
 frontend reads each draw, decides whether to ray trace it, and hands it to the scene. The draw capture is in
-<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/d3d9/d3d9_rtx.cpp"><code>src/d3d9/d3d9_rtx.cpp</code></a> and the <code>d3d9_rtx_*</code> files next to it, and the frontend itself
-in <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/frontends/d3d9"><code>src/frontends/d3d9/</code></a>.</p>
+<a href="https://github.com/RemixPlus/remix-plus/blob/main/src/d3d9/d3d9_rtx.cpp"><code>src/d3d9/d3d9_rtx.cpp</code></a> and the <code>d3d9_rtx_*</code> files next to it, and the frontend itself
+in <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/frontends/d3d9"><code>src/frontends/d3d9/</code></a>.</p>
 <p>D3D9 draws go into the same retained scene as API instances: an unchanged object costs almost nothing per frame, and a
 moving one is updated in place. A draw the frontend cannot read safely, such as one whose indices reach past a vertex
 buffer, is still drawn with plain rasterization instead of being dropped.</p>
@@ -4612,27 +4613,27 @@ buffer, is still drawn with plain rasterization instead of being dropped.</p>
 draws are then only rasterized, and the Remix API is the only way into the path tracer.</p>
 <h2 id="api-hosts">API hosts<a class="headerlink" href="#api-hosts" title="Permanent link">&para;</a></h2>
 <p>Games, emulators and plugins can call the <a href="../../api/">Remix API</a> instead of relying on D3D9 draws. The
-implementation is in <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_remix_api.cpp"><code>rtx_remix_api.cpp</code></a> and
-<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_fork_api_entry.cpp"><code>rtx_fork_api_entry.cpp</code></a>. A host renders through one of two
+implementation is in <a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_remix_api.cpp"><code>rtx_remix_api.cpp</code></a> and
+<a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_fork_api_entry.cpp"><code>rtx_fork_api_entry.cpp</code></a>. A host renders through one of two
 devices: the API's own D3D9 device (made by <code>Startup</code>, or a D3D9 device registered with <code>dxvk_RegisterD3D9Device</code>), or
 a D3D11 game's own device (<code>remixapi_RegisterD3D11Device</code>), which needs the D3D11 and DXGI modules
 (<code>-Denable_d3d11=true -Denable_dxgi=true</code>). Only one device is registered at a time.</p>
 <p>API calls are recorded into DXVK's command stream and run on the render thread in the order they were made, so calls
 from several threads are ordered. Retained-instance commands go to a lock-free queue instead, and apply where they were
 made relative to the host's other calls. The API recorder
-(<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_fork_api_recorder.cpp"><code>rtx_fork_api_recorder.cpp</code></a>) can write every call to disk for
+(<a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_fork_api_recorder.cpp"><code>rtx_fork_api_recorder.cpp</code></a>) can write every call to disk for
 replay (see <a href="../testing/#api-recording-and-replay">Testing</a>).</p>
 <h2 id="the-retained-scene">The retained scene<a class="headerlink" href="#the-retained-scene" title="Permanent link">&para;</a></h2>
 <p>Remix keeps the scene from frame to frame and only updates what changed. Retained API instances are created once and
 updated only when they move or change. Per-frame draws (<code>DrawInstance</code> and D3D9 draws) are matched to the same object
 in the previous frame, so a skinned character keeps its geometry and is refit rather than rebuilt. Static geometry is
 grouped by area into clusters that share acceleration structures. The code is in
-<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_retained_scene.cpp"><code>rtx_retained_scene.cpp</code></a>,
-<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_scene_manager.cpp"><code>rtx_scene_manager.cpp</code></a> and
-<a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_scene_transient.cpp"><code>rtx_scene_transient.cpp</code></a>. The
+<a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_retained_scene.cpp"><code>rtx_retained_scene.cpp</code></a>,
+<a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_scene_manager.cpp"><code>rtx_scene_manager.cpp</code></a> and
+<a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_scene_transient.cpp"><code>rtx_scene_transient.cpp</code></a>. The
 <a href="../../docs/RemixApi-Performance/">API performance guide</a> explains what keeps an instance on the fast paths.</p>
 <h2 id="the-bridge">The bridge<a class="headerlink" href="#the-bridge" title="Permanent link">&para;</a></h2>
-<p>The renderer is 64-bit only, so a 32-bit game reaches it through the bridge in <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/bridge"><code>bridge/</code></a>:</p>
+<p>The renderer is 64-bit only, so a 32-bit game reaches it through the bridge in <a href="https://github.com/RemixPlus/remix-plus/tree/main/bridge"><code>bridge/</code></a>:</p>
 <ul>
 <li>The <strong>bridge client</strong> is a 32-bit <code>d3d9.dll</code> in the game folder. It intercepts the game's D3D9 calls and sends them
   over shared memory. <code>NvRemixLauncher32.exe</code> can inject it into games that do not load it on their own.</li>
@@ -4649,13 +4650,13 @@ Visual Studio 2019, or 2022 with the "MSVC v142 - VS 2019 C++ x64/x86 build tool
 <h2 id="shaders">Shaders<a class="headerlink" href="#shaders" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Source.</strong> The ray tracing and compute shaders are <a href="https://github.com/shader-slang/slang">Slang</a> files in
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/dxvk/shaders/rtx"><code>src/dxvk/shaders/rtx/</code></a>. Headers ending in <code>.h</code> there are often shared with C++.
-  The <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/shaders/rtx/README.md">shader guide</a> covers the layout and conventions.</li>
+  <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/dxvk/shaders/rtx"><code>src/dxvk/shaders/rtx/</code></a>. Headers ending in <code>.h</code> there are often shared with C++.
+  The <a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/shaders/rtx/README.md">shader guide</a> covers the layout and conventions.</li>
 <li><strong>Variants.</strong> An entry file declares its variants in a <code>//!variant</code> or <code>//!variant-matrix</code> block, and the build
   compiles one SPIR-V blob for each. Optional features are compile-time variants, not unconditional defines, so the
   common shaders stay small; see <a href="../../docs/ShaderVariants/">shader variants</a>. Each frame runs slim variants that
   leave out features the scene does not use, and falls back to the full ones when needed.</li>
-<li><strong>Build.</strong> <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/scripts-common/compile_shaders.py"><code>compile_shaders.py</code></a> compiles them with slangc and the SPIR-V
+<li><strong>Build.</strong> <a href="https://github.com/RemixPlus/remix-plus/blob/main/scripts-common/compile_shaders.py"><code>compile_shaders.py</code></a> compiles them with slangc and the SPIR-V
   tools, keeps the results in a shader cache shared by every build dir, and the build links the SPIR-V into
   <code>d3d9.dll</code> from one generated object file. Release builds add a spirv-opt pass.</li>
 <li><strong>At run time.</strong> A shader prewarm with a progress screen compiles the pipelines a game needs before play, and a
@@ -4671,7 +4672,7 @@ Visual Studio 2019, or 2022 with the "MSVC v142 - VS 2019 C++ x64/x86 build tool
   the user's <code>user.conf</code>, and the selected quality preset on top. Higher layers win. <a href="../../documentation/RemixConfig/">Remix Config</a> describes the stack and
   the code that runs it (<code>rtx_option*.cpp</code> in <code>src/dxvk/rtx_render/</code>).</li>
 <li><strong>Presets.</strong> <code>RtxOptions::updateGraphicsPresets</code> in
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/blob/main/src/dxvk/rtx_render/rtx_options.cpp"><code>rtx_options.cpp</code></a> sets each preset's values (Ultra, High, Medium, Low, Very Low).
+  <a href="https://github.com/RemixPlus/remix-plus/blob/main/src/dxvk/rtx_render/rtx_options.cpp"><code>rtx_options.cpp</code></a> sets each preset's values (Ultra, High, Medium, Low, Very Low).
   Auto picks one from the GPU and its memory, and Custom leaves the user's values alone. A new option that trades
   quality for performance is set by the presets in the same change (<code>AGENTS.md</code>, "Graphics Presets").</li>
 </ul>
@@ -4679,15 +4680,15 @@ Visual Studio 2019, or 2022 with the "MSVC v142 - VS 2019 C++ x64/x86 build tool
 <p>The sky, atmosphere, clouds, haze and weather renderer is <a href="https://github.com/Kim2091/numos-sky">NUMOS</a>, a separate
 project under the Apache License 2.0, used as the <code>submodules/numos</code> submodule and never edited here. The runtime side
 (settings, weather presets, the GPU passes and the menus) is in the <code>rtx_numos*.cpp</code> files of
-<a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/dxvk/rtx_render"><code>src/dxvk/rtx_render/</code></a>. It is on with <code>rtx.skyMode = 1</code>. Games drive it through the
+<a href="https://github.com/RemixPlus/remix-plus/tree/main/src/dxvk/rtx_render"><code>src/dxvk/rtx_render/</code></a>. It is on with <code>rtx.skyMode = 1</code>. Games drive it through the
 conventions in the <a href="../../docs/RemixSkyAPI/">Sky API</a>.</p>
 <h2 id="other-parts">Other parts<a class="headerlink" href="#other-parts" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Mods and USD.</strong> Replacement assets are USD layers in <code>rtx-remix/mods/</code>. The USD loading is in
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/lssusd"><code>src/lssusd/</code></a>, and the schema plugins in <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/usd-plugins"><code>src/usd-plugins/</code></a>.</li>
+  <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/lssusd"><code>src/lssusd/</code></a>, and the schema plugins in <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/usd-plugins"><code>src/usd-plugins/</code></a>.</li>
 <li><strong>Remix Logic.</strong> Graphs and their components are in
-  <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/dxvk/rtx_render/graph"><code>src/dxvk/rtx_render/graph/</code></a>; see <a href="../../documentation/RemixLogic/">Remix Logic</a>.</li>
-<li><strong>Menus.</strong> The Alt+X menu and the developer menu are Dear ImGui code in <a href="https://github.com/RemixProjGroup/dxvk-remix/tree/main/src/dxvk/imgui"><code>src/dxvk/imgui/</code></a>.</li>
+  <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/dxvk/rtx_render/graph"><code>src/dxvk/rtx_render/graph/</code></a>; see <a href="../../documentation/RemixLogic/">Remix Logic</a>.</li>
+<li><strong>Menus.</strong> The Alt+X menu and the developer menu are Dear ImGui code in <a href="https://github.com/RemixPlus/remix-plus/tree/main/src/dxvk/imgui"><code>src/dxvk/imgui/</code></a>.</li>
 <li><strong>Third-party SDKs.</strong> RTXDI, SHaRC, NRC, NRD, RTXCR, DLSS, XeSS and the AMD FidelityFX SDK are submodules under
   <code>submodules/</code>, used unmodified. Prebuilt dependencies (USD, Slang, the SPIR-V tools and others) are downloaded into
   <code>external/</code> on the first configure.</li>
@@ -4785,7 +4786,7 @@ conventions in the <a href="../../docs/RemixSkyAPI/">Sky API</a>.</p>
     
     
     
-    <a href="https://github.com/RemixProjGroup/dxvk-remix" target="_blank" rel="noopener" title="GitHub" class="md-social__link">
+    <a href="https://github.com/RemixPlus/remix-plus" target="_blank" rel="noopener" title="GitHub" class="md-social__link">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
     </a>
   
@@ -4793,7 +4794,7 @@ conventions in the <a href="../../docs/RemixSkyAPI/">Sky API</a>.</p>
     
     
     
-    <a href="https://github.com/RemixProjGroup/dxvk-remix/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
+    <a href="https://github.com/RemixPlus/remix-plus/releases" target="_blank" rel="noopener" title="Releases" class="md-social__link">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7z"/></svg>
     </a>
   
