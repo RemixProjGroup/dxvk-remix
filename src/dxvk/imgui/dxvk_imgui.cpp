@@ -520,6 +520,7 @@ namespace dxvk {
       { RtxFramePassStage::FSR, "FSR" },
       { RtxFramePassStage::TAA, "TAA" },
       { RtxFramePassStage::DustParticles, "DustParticles" },
+      { RtxFramePassStage::RasterParticles, "RasterParticles" },
       { RtxFramePassStage::Bloom, "Bloom" },
       { RtxFramePassStage::PostFX, "PostFX" },
       { RtxFramePassStage::AutoExposure_Histogram, "AutoExposure_Histogram" },
@@ -5256,6 +5257,8 @@ namespace dxvk {
 
       common->metaDustParticles().showImguiSettings();
 
+      common->metaRasterParticles().showImguiSettings();
+
       ImGui::Unindent();
     }
 
@@ -5300,6 +5303,14 @@ namespace dxvk {
 
       RemixGui::Separator();
       RemixGui::SliderFloat("Particle Softness", &RtxOptions::particleSoftnessFactorObject(), 0.f, 0.5f);
+      RemixGui::Checkbox("Skip See-Through Particle Spots", &RtxOptions::skipTransparentHitsObject());
+      RemixGui::SetTooltipToLastWidgetOnHover("Skips the lighting work where a ray crosses a fully see-through part of a particle (smoke sprite corners and edges). "
+                                              "Faster in thick smoke, with no change to the image at a threshold of 0.");
+      ImGui::BeginDisabled(!RtxOptions::skipTransparentHits());
+      RemixGui::SliderFloat("Skip Below Opacity", &RtxOptions::skipOpacityThresholdObject(), 0.f, 0.05f, "%.4f");
+      RemixGui::SetTooltipToLastWidgetOnHover("Also skips particle spots at or below this opacity. 0 changes nothing in the image; "
+                                              "0.004 (1/255) skips more in thick smoke but can thin out many very faint layers slightly.");
+      ImGui::EndDisabled();
       RemixGui::Separator();
       if (RemixGui::CollapsingHeader("Weighted Blended OIT", collapsingHeaderClosedFlags)) {
         RemixGui::Checkbox("Enable", &RtxOptions::wboitEnabledObject());
@@ -5441,6 +5452,7 @@ namespace dxvk {
         RemixGui::Checkbox("Compact Stable BLAS", &RtxOptions::compactStableBlasObject());
         RemixGui::DragInt("Compact BLAS Unchanged for N Frames", &RtxOptions::compactStableBlasFramesObject(), 1.f, 1, 100000);
         RemixGui::DragInt("Rebuild BLAS After N Refits (0 = never)", &RtxOptions::maxBlasRefitsBeforeRebuildObject(), 1.f, 0, 100000);
+        RemixGui::Checkbox("Rebuild Particle BLASes Instead of Refitting", &RtxOptions::rebuildParticleBlasObject());
         RemixGui::Checkbox("Temporal Passes Trace the Previous Frame's TLAS", &AccelManager::usePreviousTlasObject());
         RemixGui::Checkbox("Refit TLAS While Instances Are Unchanged", &AccelManager::tlasRefitObject());
         RemixGui::DragInt("TLAS: Full Build After N Refits", &AccelManager::tlasRefitRebuildFramesObject(), 1.f, 1, 1000);
@@ -5480,6 +5492,7 @@ namespace dxvk {
       RemixGui::DragInt("Max Imported Texture Dimension (0 = host cap only)", &RtxOptions::HostImport::maxCopiedTextureDimensionObject(), 16.f, 0, 16384);
       ImGui::TextWrapped("This applies to textures imported after the change.");
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
+      RemixGui::Checkbox("Refresh Meshes in Their Own Buffers", &RtxOptions::HostImport::refreshGeometryInPlaceObject());
       if (SpecularOcclusionOptions::enable()) {
         // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.
         bool forcedOn = true;

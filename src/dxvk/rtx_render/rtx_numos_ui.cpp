@@ -2040,6 +2040,24 @@ namespace dxvk {
         } else {
           ImGui::TextColored(hintTextColor(), "Ease time, %.1f s", NumosWeather::transitionSeconds());
         }
+
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Precipitation");
+        ImGui::TableSetColumnIndex(1);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        if (ImGui::DragFloat("Rain##PresetRain", &p.rain, 0.01f, 0.0f, 1.0f, "%.2f", kClamp)) {
+          p.dirty = true;
+        }
+        RemixGui::SetTooltipToLastWidgetOnHover("How much rain the raster particles show while this preset shows (0..1). "
+                                                "Needs Raster Particles enabled.");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        if (ImGui::DragFloat("Snow##PresetSnow", &p.snow, 0.01f, 0.0f, 1.0f, "%.2f", kClamp)) {
+          p.dirty = true;
+        }
+        RemixGui::SetTooltipToLastWidgetOnHover("How much snow the raster particles show while this preset shows (0..1).");
         ImGui::EndTable();
       }
 

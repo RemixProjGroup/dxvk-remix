@@ -103,6 +103,7 @@ namespace dxvk {
       drawCall.categories = CategoryFlags(desc.categories);
       drawCall.usesVertexShader = desc.vertexShader;
       drawCall.isUsingRaytracedRenderTarget = desc.raytracedRenderTarget;
+      drawCall.secondaryRaysOnly = desc.secondaryRaysOnly;
 
       if (desc.objectPickingValue.has_value()) {
         drawCall.drawCallID = *desc.objectPickingValue;
