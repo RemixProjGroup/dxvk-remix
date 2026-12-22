@@ -37,6 +37,8 @@ namespace dxvk {
     // Returns true if the first-use guide should be shown on startup.
     // Call once during init, before the first frame.
     static bool shouldShow();
+    // Records that the guide is not shown again on later launches.
+    static void neverShowAgain();
 
     // Renders the first-use guide popup. Returns true if the user closed it.
     bool show(ImFont* boldFont);

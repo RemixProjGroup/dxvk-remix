@@ -144,6 +144,7 @@ namespace dxvk {
 
     if (mRecreate) {
       mRecreate = false;
+      Logger::info(str::format("[HistoryReset] frame ", device()->getCurrentFrameId(), ": DLSS-RR created again"));
       initializeRayReconstruction(ctx);
     }
 
