@@ -114,9 +114,6 @@ namespace dxvk {
 
     bool useDlssAutoExposure() const;
 
-    // Stretches the composite into the final output, for a frame whose DLSS or Ray Reconstruction pass did not write it.
-    static void writeFallbackOutput(Rc<RtxContext>& ctx, const Resources::RaytracingOutput& rtOutput);
-
   public:
     // Anti-Ghost (the dev menu's toggle): the geometry resolver's unordered-emissive bias mask.
     bool biasCurrentColorEnabled() const { return mBiasCurrentColorEnabled; }

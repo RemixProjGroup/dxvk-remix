@@ -155,6 +155,9 @@ namespace dxvk {
 
     static void blitImageHelper(Rc<DxvkContext> ctx, const Rc<DxvkImage>& srcImage, const Rc<DxvkImage>& dstImage, VkFilter filter);
 
+    // Stretches the composite into the final output, for a frame whose upscaler did not write it.
+    static void stretchCompositeToOutput(Rc<DxvkContext> ctx, const Resources::RaytracingOutput& rtOutput);
+
     virtual void flushCommandList() override;
 
     SceneManager& getSceneManager();

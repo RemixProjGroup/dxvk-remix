@@ -151,9 +151,9 @@ namespace dxvk {
     if (!m_rayReconstructionContext) {
       // A pending recreation tries again with other settings on the next frame.
       if (!mRecreate) {
-        RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction", /* hadStarted */ false, m_startRanOutOfVideoMemory);
+        RtxOptions::replaceFailedUpscaler(device(), UpscalerType::DLSS, "DLSS Ray Reconstruction", /* hadStarted */ false, m_startRanOutOfVideoMemory);
       }
-      writeFallbackOutput(ctx, rtOutput);
+      RtxContext::stretchCompositeToOutput(ctx.ptr(), rtOutput);
       return;
     }
 
@@ -360,8 +360,8 @@ namespace dxvk {
       barriers.recordCommands(ctx->getCommandList());
 
       if (!evaluated) {
-        RtxOptions::replaceFailedDlss(device(), "DLSS Ray Reconstruction", /* hadStarted */ true, m_rayReconstructionContext->ranOutOfVideoMemory());
-        writeFallbackOutput(ctx, rtOutput);
+        RtxOptions::replaceFailedUpscaler(device(), UpscalerType::DLSS, "DLSS Ray Reconstruction", /* hadStarted */ true, m_rayReconstructionContext->ranOutOfVideoMemory());
+        RtxContext::stretchCompositeToOutput(ctx.ptr(), rtOutput);
       }
     }
   }

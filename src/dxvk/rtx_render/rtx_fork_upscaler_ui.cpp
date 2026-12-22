@@ -224,8 +224,7 @@ namespace dxvk {
       ImGui::PopStyleColor();
 
       const std::string cause = describeUpscalerFailureCause(*failure);
-      ImGui::TextWrapped("%s To try DLSS again, change the DLSS Preset in the Graphics Settings Menu or restart the game.",
-        cause.empty() ? "The log has the reason." : cause.c_str());
+      ImGui::TextWrapped("%s %s", cause.empty() ? "The log has the reason." : cause.c_str(), describeUpscalerRetry(*failure).c_str());
     }
 
     void showFsrUpscalerSettings(const Rc<DxvkContext>& ctx) {

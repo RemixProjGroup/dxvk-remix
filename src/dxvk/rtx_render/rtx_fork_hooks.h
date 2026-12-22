@@ -394,7 +394,7 @@ namespace dxvk {
     // Implementation in rtx_fork_upscaler_ui.cpp.
     void showFrameGenerationOptions(const Rc<DxvkContext>& ctx, bool isDlfgSupported, bool developer);
 
-    // Says which DLSS feature failed and what runs instead.
+    // Says which DLSS feature failed, or that XeSS did, and what runs instead.
     // Draws nothing when the selected upscaler is not the replacement for a failed one.
     // Implementation in rtx_fork_upscaler_ui.cpp.
     void showUpscalerFailure(const Rc<DxvkContext>& ctx);

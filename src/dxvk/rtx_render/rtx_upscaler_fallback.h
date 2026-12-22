@@ -2,8 +2,9 @@
 
 #include <string>
 
-// The decision behind RtxOptions::replaceUnsupportedUpscaler and RtxOptions::replaceFailedDlss:
-// which upscaler replaces an unsupported or failed DLSS, and when a fallback FSR that cannot start is replaced in turn.
+// The decision behind RtxOptions::replaceUnsupportedUpscaler and RtxOptions::replaceFailedUpscaler:
+// which upscaler replaces an unsupported or failed DLSS or a failed XeSS, and when a fallback FSR that cannot start is
+// replaced in turn.
 // It has no runtime dependencies, so the unit test (tests/rtx/unit/test_upscaler_fallback.cpp) includes it as is.
 
 namespace dxvk {
@@ -30,8 +31,10 @@ namespace dxvk {
       bool xessSupported;
     };
 
-    // Why DLSS was replaced on a device that supports it.
+    // Why DLSS or XeSS was replaced after it was selected and tried.
     struct Failure {
+      // DLSS or XeSS.
+      Selected upscaler;
       // The name the user knows it by, such as "DLSS Ray Reconstruction".
       const char* featureName;
       // False when the feature could not start. True when it started and stopped working later.
@@ -76,17 +79,24 @@ namespace dxvk {
       return device.xessSupported ? Action::UseXeSS : Action::UseTAAU;
     }
 
-    // Called whenever the selected DLSS fails, and returns what replaces it.
+    // Called whenever the selected DLSS or XeSS fails, and returns what replaces it.
     // The replacement is only selected from the next frame.
     Action updateFailed(const Failure& failure, Device device) {
       device.dlssSupported = false;
-      const Action action = update(Selected::DLSS, device);
+      Action action = update(failure.upscaler, device);
+
+      // Only TAA-U comes after XeSS.
+      if (failure.upscaler == Selected::XeSS) {
+        action = Action::UseTAAU;
+      }
 
       // The first failure is the cause, and the ones after it follow from it.
+      // This includes the failure of an XeSS that replaces a failed DLSS.
       if (m_failureState == FailureState::None) {
         m_failure = failure;
-        m_failureState = FailureState::Replacing;
       }
+      m_failureState = FailureState::Replacing;
+      m_replacedUpscaler = failure.upscaler;
 
       if (action == Action::UseFSR) {
         m_failureReplacement = Selected::FSR;
@@ -103,6 +113,9 @@ namespace dxvk {
 
     // Returns true from a failure until its replacement is selected.
     bool replacingFailure() const { return m_failureState == FailureState::Replacing; }
+
+    // Returns true from a failure of DLSS until its replacement is selected.
+    bool replacingFailedDlss() const { return replacingFailure() && m_replacedUpscaler == Selected::DLSS; }
 
     // Returns the failure that the selected upscaler is the replacement for.
     // Returns nullptr when the selected upscaler was not picked because of a failure.
@@ -128,7 +141,7 @@ namespace dxvk {
     };
 
     // Ends a failure when the user selects another upscaler than its replacement.
-    // DLSS is such a choice too, because it makes DLSS start again.
+    // The upscaler that failed is such a choice too, because it starts again.
     void trackFailure(Selected selected) {
       if (m_failureState == FailureState::None) {
         return;
@@ -140,7 +153,7 @@ namespace dxvk {
       }
 
       const bool replacementPending =
-        (selected == Selected::DLSS && m_failureState == FailureState::Replacing) ||
+        (selected == m_replacedUpscaler && m_failureState == FailureState::Replacing) ||
         (selected == Selected::FSR && m_state == State::FsrReplaced);
       if (!replacementPending) {
         m_failureState = FailureState::None;
@@ -149,6 +162,8 @@ namespace dxvk {
 
     State m_state = State::None;
     FailureState m_failureState = FailureState::None;
+    // The upscaler that failed last, which stays selected until its replacement is.
+    Selected m_replacedUpscaler = Selected::Other;
     Selected m_failureReplacement = Selected::Other;
     Failure m_failure {};
   };
@@ -163,6 +178,13 @@ namespace dxvk {
   // Returns an empty string when it is not known.
   inline std::string describeUpscalerFailureCause(const UpscalerFallback::Failure& failure) {
     return failure.videoMemoryLow ? "The likely cause is that video memory was full or nearly full." : "";
+  }
+
+  // Returns the sentence for the menu that says how to use the failed feature again.
+  inline std::string describeUpscalerRetry(const UpscalerFallback::Failure& failure) {
+    return failure.upscaler == UpscalerFallback::Selected::XeSS
+      ? "To try XeSS again, select it as the Upscaler Type in the Graphics Settings Menu or restart the game."
+      : "To try DLSS again, change the DLSS Preset in the Graphics Settings Menu or restart the game.";
   }
 
 }

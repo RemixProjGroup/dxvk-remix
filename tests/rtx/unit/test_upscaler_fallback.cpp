@@ -4,7 +4,8 @@
 // - an FSR the user picked stays when it cannot start;
 // - any other upscaler ends the fallback;
 // - a DLSS that fails on a device that supports it is replaced in the same order, reported once,
-//   and named as the reason only while its replacement is the selected upscaler.
+//   and named as the reason only while its replacement is the selected upscaler;
+// - a failed XeSS is replaced with TAA-U, once, also when it replaces a DLSS itself.
 
 #include <cstdio>
 #include <cstdlib>
@@ -34,8 +35,9 @@ namespace {
     return d;
   }
 
-  constexpr UpscalerFallback::Failure kRayReconstructionFailure { "DLSS Ray Reconstruction", false, true };
-  constexpr UpscalerFallback::Failure kDlssFailure { "DLSS", true, false };
+  constexpr UpscalerFallback::Failure kRayReconstructionFailure { Selected::DLSS, "DLSS Ray Reconstruction", false, true };
+  constexpr UpscalerFallback::Failure kDlssFailure { Selected::DLSS, "DLSS", true, false };
+  constexpr UpscalerFallback::Failure kXessFailure { Selected::XeSS, "XeSS", false, true };
 }
 
 int main() {
@@ -146,6 +148,54 @@ int main() {
     check(f.replacedFailure() != nullptr, "XeSS replaces the failed DLSS");
   }
 
+  // A failed XeSS is replaced with TAA-U, also on a device where FSR works.
+  {
+    UpscalerFallback f;
+    check(f.update(Selected::XeSS, device(true, true, true)) == Action::Keep, "a working XeSS stays");
+    check(f.updateFailed(kXessFailure, device(true, true, true)) == Action::UseTAAU, "a failed XeSS falls back to TAA-U");
+    check(f.replacingFailure(), "TAA-U is pending after the XeSS failure");
+    check(!f.replacingFailedDlss(), "a failed XeSS is not a failed DLSS");
+
+    check(f.update(Selected::XeSS, device(false, false, false)) == Action::Keep, "XeSS stays selected until TAA-U is");
+    check(f.updateFailed(kXessFailure, device(false, false, false)) == Action::UseTAAU, "a second XeSS failure before the switch picks TAA-U again");
+    check(f.replacingFailure(), "a second XeSS failure before the switch is not a new one");
+
+    f.update(Selected::TAAU, device(false, false, false));
+    check(!f.replacingFailure(), "TAA-U is no longer pending");
+    const UpscalerFallback::Failure* failure = f.replacedFailure();
+    check(failure != nullptr && std::string(failure->featureName) == "XeSS", "the XeSS failure is the reason");
+
+    f.update(Selected::XeSS, device(false, false, false));
+    check(f.replacedFailure() == nullptr, "selecting XeSS again ends the failure");
+    f.updateFailed(kXessFailure, device(false, false, false));
+    check(f.replacingFailure(), "an XeSS failure after that is a new one");
+  }
+
+  // An XeSS that replaces a failed DLSS and fails too is replaced with TAA-U, and the DLSS failure stays the reason.
+  {
+    UpscalerFallback f;
+    check(f.updateFailed(kDlssFailure, device(true, false, true)) == Action::UseXeSS, "a failed DLSS falls back to XeSS");
+    check(f.replacingFailedDlss(), "the failed DLSS is being replaced");
+    f.update(Selected::XeSS, device(false, false, false));
+    check(!f.replacingFailure(), "XeSS replaced the failed DLSS");
+    check(f.updateFailed(kXessFailure, device(false, false, false)) == Action::UseTAAU, "the fallback XeSS falls back to TAA-U");
+    check(f.replacingFailure() && !f.replacingFailedDlss(), "the fallback XeSS is being replaced");
+    check(f.replacedFailure() == nullptr, "TAA-U is not selected yet");
+    f.update(Selected::TAAU, device(false, false, false));
+    const UpscalerFallback::Failure* failure = f.replacedFailure();
+    check(failure != nullptr && failure->upscaler == Selected::DLSS, "the DLSS failure is still the reason");
+  }
+
+  // An XeSS that replaces an unsupported DLSS and fails is the reason itself.
+  {
+    UpscalerFallback f;
+    check(f.update(Selected::DLSS, device(false, false, true)) == Action::UseXeSS, "an unsupported DLSS falls back to XeSS");
+    f.update(Selected::XeSS, device(false, false, false));
+    check(f.updateFailed(kXessFailure, device(false, false, false)) == Action::UseTAAU, "that XeSS falls back to TAA-U");
+    f.update(Selected::TAAU, device(false, false, false));
+    check(f.replacedFailure() != nullptr && f.replacedFailure()->upscaler == Selected::XeSS, "the XeSS failure is the reason");
+  }
+
   // The sentences name the feature, what happened and what runs instead.
   {
     check(describeUpscalerFailure(kRayReconstructionFailure, "FSR") == "DLSS Ray Reconstruction could not start, so Remix uses FSR instead.",
@@ -154,6 +204,8 @@ int main() {
           "a later failure is described");
     check(describeUpscalerFailureCause(kRayReconstructionFailure).find("video memory") != std::string::npos, "low video memory is named as the cause");
     check(describeUpscalerFailureCause(kDlssFailure).empty(), "an unknown cause is left out");
+    check(describeUpscalerRetry(kRayReconstructionFailure).find("DLSS Preset") != std::string::npos, "the DLSS preset starts DLSS again");
+    check(describeUpscalerRetry(kXessFailure).find("To try XeSS again") == 0, "a failed XeSS is not called DLSS");
   }
 
   if (g_failures != 0) {
