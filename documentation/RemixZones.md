@@ -68,7 +68,8 @@ the zone stays put in the world.
 | `remix:zone:fog:daylight` | token | `measured` | `none` is read but has no effect yet |
 
 Zone names must be unique within a mod: a second zone with the same name is not loaded, and the log says so.
-A zone with an unknown shape, or one its transform flattens to nothing, is not loaded either.
+A zone with an unknown shape, one its transform flattens to nothing, or one with a number that is `nan` or `inf` is not
+loaded either.
 
 **Editing.** Saving the USD file while the game runs reloads the zones (the same hot reload as meshes and
 lights). Only the zones section is read again.

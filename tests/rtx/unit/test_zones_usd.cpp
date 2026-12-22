@@ -9,6 +9,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 #include "rtx_render/rtx_asset_replacer.h"
@@ -95,6 +96,11 @@ namespace {
     zonePrim(stage, "/RootNode/zones/Odd", "cylinder");
     pxr::UsdGeomXform(zonePrim(stage, "/RootNode/zones/Flat", "box")).AddScaleOp().Set(pxr::GfVec3f(1.0f, 1.0f, 0.0f));
     zonePrim(stage, "/RootNode/zones/Later/Room", "box");
+    // Skipped too: a place or a fog value that is not a finite number.
+    pxr::UsdGeomXform(zonePrim(stage, "/RootNode/zones/NanPlace", "box")).AddTranslateOp()
+      .Set(pxr::GfVec3d(std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0));
+    set(zonePrim(stage, "/RootNode/zones/InfFog", "box"), "remix:zone:fog:visibilityMeters", pxr::SdfValueTypeNames->Float,
+        std::numeric_limits<float>::infinity());
     // An empty folder and an inactive zone.
     pxr::UsdGeomXform::Define(stage, pxr::SdfPath("/RootNode/zones/Empty"));
     zonePrim(stage, "/RootNode/zones/Inactive", "box").SetActive(false);

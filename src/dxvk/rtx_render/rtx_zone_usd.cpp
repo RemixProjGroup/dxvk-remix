@@ -1,5 +1,6 @@
 #include "rtx_zone_usd.h"
 
+#include <cmath>
 #include <unordered_set>
 
 #include "../../util/log/log.h"
@@ -59,6 +60,17 @@ namespace dxvk {
         if (readValue(prim, name, value)) {
           out = Vector3(value[0], value[1], value[2]);
         }
+      }
+
+      // False when a number that reaches the fog is nan or inf: one such value would spread through the haze.
+      bool isFinite(const Zone& zone) {
+        const auto finite = [](const auto& v) {
+          return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        };
+        const ZoneFog& fog = zone.fog;
+        return finite(zone.center) && finite(zone.halfAxes[0]) && finite(zone.halfAxes[1]) && finite(zone.halfAxes[2]) &&
+          std::isfinite(zone.edgeFade) && std::isfinite(fog.visibilityMeters) && std::isfinite(fog.removeShare) &&
+          finite(fog.color) && std::isfinite(fog.anisotropy) && finite(fog.glow) && finite(fog.roomLight);
       }
 
       bool readZone(const pxr::UsdPrim& prim, const pxr::UsdPrim& rootNode, pxr::UsdGeomXformCache& xformCache,
@@ -129,6 +141,10 @@ namespace dxvk {
         std::string daylight;
         if (readText(prim, kFogDaylight, daylight)) {
           fog.daylightNone = daylight == "none";
+        }
+        if (!isFinite(zone)) {
+          Logger::warn(str::format("Zones: ", path, " has a value that is not a finite number and was not loaded."));
+          return false;
         }
         return true;
       }
