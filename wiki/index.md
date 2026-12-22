@@ -1,4 +1,5 @@
 ---
+title: RTX Remix fork for path tracing in modern and classic games
 hide:
   - navigation
 ---
@@ -9,19 +10,19 @@ hide:
 
 # Remix Plus
 
-**Path tracing for classic games, with a physically based sky, faster scenes and a Remix API built for modern game
-integrations.**
+**A community fork of NVIDIA RTX Remix that enables path tracing in modern and classic games.**
 
 Remix Plus is a community fork of NVIDIA RTX Remix's runtime,
 [`dxvk-remix`](https://github.com/NVIDIAGameWorks/dxvk-remix): the part of RTX Remix that runs inside a game and
-path-traces it. Like `dxvk-remix`, it is built on [DXVK](https://github.com/doitsujin/dxvk). It is created and led by
+path-traces it. Remix Plus adds a physically based sky, faster scenes and a Remix API built for modern game
+integrations. Like `dxvk-remix`, it is built on [DXVK](https://github.com/doitsujin/dxvk). It is created and led by
 [Kim2091](https://github.com/Kim2091) and developed in the
-[RemixProjGroup/dxvk-remix](https://github.com/RemixProjGroup/dxvk-remix) repository.
+[RemixPlus/remix-plus](https://github.com/RemixPlus/remix-plus) repository.
 
 !!! warning "Not an NVIDIA product"
     Remix Plus is not affiliated with, endorsed by or supported by NVIDIA. NVIDIA, RTX and DLSS are trademarks of
     NVIDIA Corporation. Please report Remix Plus bugs in
-    [this project's issue tracker](https://github.com/RemixProjGroup/dxvk-remix/issues), not to NVIDIA or to DXVK.
+    [this project's issue tracker](https://github.com/RemixPlus/remix-plus/issues), not to NVIDIA or to DXVK.
 
 ## How it differs from RTX Remix
 
@@ -38,7 +39,7 @@ Remix Plus replaces the RTX Remix runtime. It works with the same kinds of games
   many more extensions, with recording and replay for bug reports.
 - **Compatibility:** fixes for AMD and Intel GPUs, Vulkan correctness, stable objects in D3D9 games, and Proton.
 
-The full list is in [What's new in Remix Plus](https://github.com/RemixProjGroup/dxvk-remix#whats-new-in-remix-plus-v2)
+The full list is in [What's new in Remix Plus](https://github.com/RemixPlus/remix-plus#whats-new-in-remix-plus-v2)
 and the [changelog](../docs/CHANGELOG.md). [Differences from upstream](developers/upstream-differences.md) explains
 the fork in detail.
 
@@ -84,7 +85,7 @@ This site describes the current release line. Features that are on `dev` but not
 
 ## Get Remix Plus
 
-- **Download:** the latest build is on the [Releases](https://github.com/RemixProjGroup/dxvk-remix/releases) page.
+- **Download:** the latest build is on the [Releases](https://github.com/RemixPlus/remix-plus/releases) page.
   See [Install](players/install.md).
 - **Questions:** open an issue, or ask on the [RTX Remix Discord](https://discord.gg/c7J6gUhXMk).
 - **Every runtime option:** [Runtime options](../RtxOptions.md), generated from the code.
