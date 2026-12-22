@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Remix API 1.19: a light's bounce light
+API lights can scale the light they add after a bounce with `remixapi_LightInfoIndirectEXT`, so a host can keep a light's direct light on the surfaces the camera sees while dropping or weakening its bounce light, for games whose lights never lit their surroundings indirectly. The factor (default 1) is packed as a half float into spare bits of the light's flag word, so the light stays 64 bytes, and the indirect integrator multiplies the light sample by it before the light is evaluated; ReSTIR GI, SHaRC, NRC and the NEE cache take their light from those vertices and see the scaled value.
+- Options: none. The factor is per light API data, so there is no menu control.
+- Commits: PR #131.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ### First-person glow can follow the exposure (`rtx.hostCalibration.exposureRelativeViewModelEmissive`)
 Glowing view model surfaces (a wrist computer's screen and lamps, a weapon's lights) emit at a fixed level, so when auto exposure lifts a dark scene by several stops they are lifted too and a lit screen becomes a flat, clipped colour (Fallout 4's Pip-Boy). With the option on, their emission is multiplied by `viewModelEmissiveReferenceExposure / exposure`, so they look on screen as at the reference exposure whatever the scene, as a game draws them. The light they cast on the hands follows. Off by default: the scale is then 0 and the resolve multiplies nothing, so other games are unchanged.
 - Options: added `rtx.hostCalibration.exposureRelativeViewModelEmissive` (default off), `rtx.hostCalibration.viewModelEmissiveReferenceExposure` (default 1).

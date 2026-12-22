@@ -1806,6 +1806,57 @@ defaults.
 - `QueryStructSupport` reports revision 1 on both light functions. The 32-bit
   bridge does not carry it yet.
 
+### Bounce light of a light (1.19)
+
+```c
+typedef struct remixapi_LightInfoIndirectEXT {  // flat, REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT
+  remixapi_StructType sType;
+  void*               pNext;
+  uint32_t            bodySize;               // 16 for revision 1
+  uint32_t            revision;               // 1
+  float               indirectRadianceScale;  // 0 to 65504; 1 is the light's normal bounce light
+  uint32_t            reserved;               // 0
+} remixapi_LightInfoIndirectEXT;
+```
+
+Chain `remixapi_LightInfoIndirectEXT` on the `remixapi_LightInfo` of a sphere,
+rect, disk, cylinder, distant or USD light (`CreateLight`, `CreateLightBatched`,
+`UpdateLightDefinition`) to scale the light it adds after a bounce, at every
+path vertex past the first surface. The first surface keeps the light's full
+direct light: what the camera sees, and what it sees in mirror-like reflections and
+through clear glass (primary surface replacement). Surfaces seen in other reflections,
+such as a rough wet road's, get the scaled light.
+
+Use it for lights the original game used only for direct lighting, such as street
+lamps that should light the road but not wash the walls around them with their
+colour. 0 removes the light's bounce light, values between 0 and 1 weaken it,
+and values above 1 strengthen it.
+
+```c
+remixapi_LightInfoIndirectEXT indirect = {
+  REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT, NULL, 16, 1, 0.0f, 0 };
+remixapi_LightInfoSphereEXT sphere = { REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT, &indirect };
+/* ... position, radius, shaping ... */
+remixapi_LightInfo info = { REMIXAPI_STRUCT_TYPE_LIGHT_INFO, &sphere };
+/* ... hash, radiance ... */
+remix.CreateLight(&info, &handle);
+```
+
+- A light without the struct uses 1. `UpdateLightDefinition` without the struct
+  sets the light back to 1.
+- The bounce light reaches the screen through ReSTIR GI, SHaRC, NRC and the NEE
+  cache, which all take their light from the same secondary vertices, so they
+  pick up the scaled light. After a change they settle at their usual speed.
+- Volumetric lighting is not affected; use `volumetricRadianceScale` for it. Dome
+  lights ignore the struct.
+- `CreateLight` returns `INVALID_ARGUMENTS` for a negative or non-finite factor,
+  and clamps a larger one to 65504. A struct with a `revision` below 1 or a
+  `bodySize` below 16 is ignored.
+- A light replacement (`light_<key>` in a mod) keeps the factor of the API light
+  it replaces.
+- `QueryStructSupport` reports revision 1 on both light functions. The 32-bit
+  bridge does not carry it yet.
+
 ### `DrawLightInstance`
 
 ```c
@@ -2533,7 +2584,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.17.0. 1.6, 1.7, 1.8 and 1.10 to 1.16 append no slot to `remixapi_Interface`; 1.9
+The API version is 1.19.0. 1.6, 1.7, 1.8 1.10 to 1.16, 1.18 and 1.19 append no slot to `remixapi_Interface`; 1.9
 appends `SetDistortionVolumes` and 1.17 appends `DrawParticleBatch`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. See "Version numbers shared with the Fallout 4 line" below for 1.14 to 1.16
@@ -2573,6 +2624,10 @@ layouts, revisions and slots mean the same thing on both lines:
   `SetDistortionVolumes`, `remixapi_ParticleBatchInfo` (`0x4E560020`) and
   `remixapi_InstanceInfoRayVisibilityEXT` (`0x4E56100D`), with the same
   layouts and revisions.
+- 1.18 and `0x4E56100E` are reserved for mesh levels of detail, which dev does
+  not have yet.
+- 1.19 is the bounce light factor of a light (`remixapi_LightInfoIndirectEXT`,
+  `0x4E56100F`). 1.18 and 1.19 append no interface slot.
 - The hex tiling bit and the D3D9 texture import flags that dev added as 1.13
   are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.
   Hosts detect each feature with `QueryStructSupport`, not by the version

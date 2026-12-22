@@ -43,6 +43,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-21: version 1.19.0, a light's bounce light. New flat struct
+  `remixapi_LightInfoIndirectEXT` (`REMIXAPI_STRUCT_TYPE_LIGHT_INFO_INDIRECT_EXT`
+  = 0x4E56100F, revision 1, 16-byte body). Chained on the `remixapi_LightInfo`
+  of any analytical light (`CreateLight`, `CreateLightBatched`,
+  `UpdateLightDefinition`), `indirectRadianceScale` scales the light at the
+  secondary vertices of a path, so 0 keeps the light's direct light and drops its
+  bounce light. A light without the struct uses 1. `QueryStructSupport` reports
+  it on both light functions. The bridge does not forward it. The C++ wrapper
+  has `remix::LightInfoIndirectEXT`. See `docs/RemixApi.md`, "Bounce light of a
+  light (1.19)". 1.18 and `0x4E56100E` are reserved for mesh levels of detail.
 - 2026-12-19: instance wind, version 1.15 (the runtime reports 1.17.0). New flat struct
   `remixapi_InstanceInfoWindEXT` (`REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT`
   = 0x4E56100B) chained on `remixapi_InstanceInfo` (`DrawInstance` only).
