@@ -40,6 +40,8 @@ A shader change is not done until its compile time is measured and as low as it 
 
 `MEASURE_SHADER_COMPILE_DEVICE=<index>` picks another Vulkan device than the first. Ray tracing shaders are compiled one module at a time (ray generation as a pipeline, other stages as pipeline libraries), so their numbers are per module, not per linked pipeline. Vertex and fragment shaders are skipped.
 
+A driver without shader execution reordering or opacity micromaps, such as lavapipe, cannot compile the shaders that need them. The report counts them, and one with over 5 % more instructions than its base fails the check. Measure those on an RTX GPU.
+
 Run it with no game or other GPU-heavy job running, so the times are not skewed. On Linux the script needs the system Vulkan loader. Do not run it inside a sandbox that hides the GPU.
 
 ## Budgets
