@@ -3943,6 +3943,51 @@ namespace dxvk {
     });
   }
 
+  bool D3D9Rtx::applyShaderAlphaTest(uint32_t colorStage) {
+    auto& material = m_activeDrawCallState.materialData;
+    if (!WorldSpaceCapture::alphaTestFromShader() || !material.alphaTestEnabled || !m_parent->UseProgrammablePS()) {
+      return true;
+    }
+    const D3D9CommonShader* pShader = d3d9State().pixelShader->GetCommonShader();
+    DxsoAlphaOutput alpha = pShader->GetCaptureInfo().analysis.alphaOutput;
+    if (alpha.kind == DxsoAlphaOutput::Kind::Unknown && alpha.drawConstants.any()) {
+      const float* pConstants = reinterpret_cast<const float*>(d3d9State().psConsts.fConsts);
+      XXH64_hash_t key = pShader->GetBytecodeHash();
+      for (uint32_t reg = 0; reg < caps::MaxFloatConstantsPS; ++reg) {
+        if (alpha.drawConstants[reg]) {
+          key = XXH3_64bits_withSeed(&pConstants[reg * 4], 4 * sizeof(float), key);
+        }
+      }
+      auto found = m_alphaOutputs.find(key);
+      if (found == m_alphaOutputs.end()) {
+        // A fade constant can take a new value in every draw, so a full cache starts over.
+        if (m_alphaOutputs.size() >= 4096) {
+          m_alphaOutputs.clear();
+        }
+        found = m_alphaOutputs.emplace(key, pShader->AnalyzeAlphaOutput(pConstants, caps::MaxFloatConstantsPS)).first;
+      }
+      alpha = found->second;
+    }
+
+    // Ray tracing tests the color texture's alpha, so a test on another texture stays as it is.
+    const DxsoAlphaTest original { material.alphaTestCompareOp, material.alphaTestReferenceValue };
+    DxsoAlphaTest test = original;
+    if ((alpha.kind == DxsoAlphaOutput::Kind::Texture && (alpha.sampler != colorStage || alpha.channel != 3)) ||
+        !translateAlphaTest(alpha, test)) {
+      return true;
+    }
+    if (WorldSpaceCapture::logChangingConstants() && m_loggedAlphaTests.size() < 200 &&
+        m_loggedAlphaTests.insert(pShader->GetBytecodeHash()).second) {
+      Logger::info(str::format("[WorldSpaceCapture] pixel shader ", std::hex, pShader->GetBytecodeHash(), std::dec,
+                               " alpha test ", uint32_t(original.compareOp), "/", uint32_t(original.reference),
+                               " becomes ", uint32_t(test.compareOp), "/", uint32_t(test.reference), " on the color texture"));
+    }
+    material.alphaTestEnabled = test.compareOp != VK_COMPARE_OP_ALWAYS;
+    material.alphaTestCompareOp = test.compareOp;
+    material.alphaTestReferenceValue = test.reference;
+    return test.compareOp != VK_COMPARE_OP_NEVER;
+  }
+
   void D3D9Rtx::applyMaterialColor() {
     if (WorldSpaceCapture::materialColorConstants().empty()) {
       if (m_worldSpaceDraw.active && WorldSpaceCapture::autoDetect() && d3d9State().pixelShader != nullptr) {
@@ -5534,6 +5579,10 @@ namespace dxvk {
       material.textureAlphaArg1Source = RtTextureArgSource::Texture;
       material.textureAlphaArg2Source = vertexAlpha ? RtTextureArgSource::VertexColor0 : RtTextureArgSource::None;
       material.textureAlphaOperation = vertexAlpha ? DxvkRtTextureOperation::Modulate : DxvkRtTextureOperation::SelectArg1;
+      if (!applyShaderAlphaTest(autoMaterialWithoutColor ? kNoAlbedoStage : firstStage)) {
+        m_worldSpaceDraw = WorldSpaceCaptureDraw();
+        return false;
+      }
     } else {
       setTextureStageState(d3d9State(), firstStage, useStageTextureFactorBlending, useMultipleStageTextureFactorBlending,
                            m_activeDrawCallState.materialData, m_activeDrawCallState.transformData);

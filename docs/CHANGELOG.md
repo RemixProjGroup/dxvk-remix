@@ -36,6 +36,12 @@ Trees, bushes and fences that a game draws relative to the camera can now be ray
 - Commits: the commit that adds this entry.
 - Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
 
+### World-space capture: alpha tests follow the pixel shader
+D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading

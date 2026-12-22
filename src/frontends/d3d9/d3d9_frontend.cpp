@@ -224,6 +224,7 @@ namespace dxvk {
               RemixGui::InputText("Material Color Constants", &D3D9Rtx::WorldSpaceCapture::materialColorConstantsObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::Checkbox("Recover Material Colors from Lit Shaders", &D3D9Rtx::WorldSpaceCapture::recoverLitMaterialsObject());
               RemixGui::Checkbox("Capture Vertex Color", &D3D9Rtx::WorldSpaceCapture::captureVertexColorObject());
+              RemixGui::Checkbox("Read Alpha Tests from the Shader", &D3D9Rtx::WorldSpaceCapture::alphaTestFromShaderObject());
               RemixGui::InputText("Normal Output (restart)", &D3D9Rtx::WorldSpaceCapture::normalOutputObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::InputText("Normal Map Samplers", &D3D9Rtx::WorldSpaceCapture::normalSamplersObject(), ImGuiInputTextFlags_EnterReturnsTrue);
               RemixGui::SliderInt("Normal Map Layout", &D3D9Rtx::WorldSpaceCapture::normalMapLayoutObject(), 0, 1);

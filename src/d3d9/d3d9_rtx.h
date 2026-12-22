@@ -135,6 +135,10 @@ namespace dxvk {
                  "Comma-separated pixel shader sampler names that hold the albedo texture, in order of preference. When the "
                  "bound pixel shader has one of them, its texture is the draw's color texture instead of the texture in stage 0, "
                  "which shader games often use for a lighting or normal buffer. The pixel shader is read, never run.");
+      RTX_OPTION("rtx.worldSpaceCapture", bool, alphaTestFromShader, false,
+                 "Reads from the pixel shader what a draw's alpha test compares. The test compares the alpha the shader writes, "
+                 "which is not always the color texture's own alpha. Foliage whose shader inverts or scales it, for example, is "
+                 "missing or cut the wrong way round without this option.");
       RTX_OPTION("rtx.worldSpaceCapture", std::string, materialColorConstants, "",
                  "Comma-separated shader constant names that hold a material's base color in rgb, in order of preference, looked "
                  "up in the pixel shader and then the vertex shader. The color multiplies the draw's albedo, and colors draws "
@@ -741,6 +745,13 @@ namespace dxvk {
     std::unordered_map<XXH64_hash_t, PbrStages> m_pbrStages;
     // rtx.worldSpaceCapture.logChangingConstants: the color textures whose size, mips and sampler were logged.
     std::unordered_set<XXH64_hash_t> m_loggedTextureQuality;
+
+    // rtx.worldSpaceCapture.alphaTestFromShader. The alpha of shaders that compute it from draw constants, by the shader
+    // and the values of those constants.
+    std::unordered_map<XXH64_hash_t, DxsoAlphaOutput> m_alphaOutputs;
+    std::unordered_set<XXH64_hash_t> m_loggedAlphaTests;
+    // Turns the draw's alpha test into one on the color texture's alpha. Returns false when no pixel passes it.
+    bool applyShaderAlphaTest(uint32_t colorStage);
     // Views of DXT5nm normal maps that read alpha as red, keyed by the view they were made from.
     std::unordered_map<const DxvkImageView*, std::pair<Rc<DxvkImageView>, Rc<DxvkImageView>>> m_swizzledNormalViews;
     Rc<DxvkImageView> normalMapView(const Rc<DxvkImageView>& view);

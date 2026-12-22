@@ -35,8 +35,14 @@ namespace dxvk {
     capture.math = analyzeShaderMath(m_header.info(), m_code.iter());
     if (m_header.info().type() == DxsoProgramType::VertexShader) {
       capture.outputConstants = analyzeOutputConstants(m_header.info(), m_code.iter());
+    } else {
+      capture.alphaOutput = analyzeAlphaOutput();
     }
     return capture;
+  }
+
+  DxsoAlphaOutput DxsoModule::analyzeAlphaOutput(const float* pConstants, uint32_t constantCount) const {
+    return dxvk::analyzeAlphaOutput(m_header.info(), m_code.iter(), pConstants, constantCount);
   }
 
   DxsoPermutations DxsoModule::compile(

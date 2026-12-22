@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dxso_alpha_output.h"
 #include "dxso_decoder.h"
 #include "dxso_output_constants.h"
 #include "dxso_shader_math.h"
@@ -54,6 +55,8 @@ namespace dxvk {
     DxsoShaderMath math;
     // Only filled for vertex shaders.
     DxsoOutputConstants outputConstants;
+    // Only filled for pixel shaders, without a draw's constants.
+    DxsoAlphaOutput alphaOutput;
   };
 
   class DxsoAnalyzer {

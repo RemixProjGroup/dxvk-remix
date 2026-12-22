@@ -148,6 +148,20 @@ For a recognized textured product, the pixel shader's sampler coordinates identi
 
 `rtx.worldSpaceCapture.recoverLitMaterials` defaults to false. It extends the strict product analysis to separate texture × constant tint × COLOR0 from recognized normal/dot/normalization lighting, uniform lighting interpolation, and additive pure lighting terms. Proven normal inputs do not become albedo. Known vertex material colors are captured automatically for recovered products. If the linked vertex shader also contains supported point lights, its input material RGB replaces lit RGB only after that draw's light-coordinate validation succeeds. Unsupported expressions retain the existing material heuristic. This is bounded material separation, not arbitrary pixel-shader execution. With the option off, only the strict product analysis above runs.
 
+### Alpha tests
+
+D3D9's alpha test compares the alpha the pixel shader writes, `oC0.a`. Ray tracing tests the color texture's own alpha, which is the same value only in some shaders. A tree card can write `1 - 2 * alpha` and keep the pixels below 1/255. Tested on the texture's alpha, that keeps the transparent texels and drops the leaves.
+
+With `rtx.worldSpaceCapture.alphaTestFromShader`, the shader's instructions are read once (`analyzeAlphaOutput` in `src/dxso/dxso_alpha_output.cpp`) and the draw's test is changed to match (`translateAlphaTest`):
+
+- **One texture channel, scaled and offset.** The test becomes the one on the texture that keeps the same 8-bit values, when the channel is the alpha of the draw's color texture.
+- **The same plus a vertex shader output**, such as a limit per tree or a fade. The output's value is not known here, so the test keeps the side the game keeps and cuts at half.
+- **A constant.** The test passes for the whole draw or for none of it. In the second case the game draws nothing, and the draw is left out.
+- **Vertex shader outputs and constants alone.** No texel is cut, so the test is turned off.
+- **Anything else**, such as a texture times a vertex color, a shader with flow control or a test on another texture, keeps the test on the color texture's alpha.
+
+A `lrp` or `cmp` counts when its weight or condition is constant, or when both operands are the same texture channel, as on a card that fades between two views in one texture. Constants the shader does not define come from the draw. With `logChangingConstants`, the first draw of each pixel shader whose test was read logs the test before and after.
+
 ### Normal samplers and repeated lighting passes
 
 Automatic sampler-role analysis follows straight-line pixel-shader data flow into RGB outputs, including secondary render targets used for deferred diffuse and normal data. Component selection and fractional packing preserve provenance; unsupported control flow still leaves the existing heuristic in place. Samples decoded from [0,1] to signed vectors and used by normalization or dot products are normal inputs. A sample that also reaches RGB as a color factor remains eligible as color. Unrecognized operations, predication, and relative addressing leave the existing material heuristic in place. This classifies shader instructions rather than texture colors, names, executable names, or hashes.
@@ -158,7 +172,7 @@ With `skipRepeatPasses` enabled, a normal-only opaque depth pass establishes lig
 
 ## Known limits
 
-- **Alpha cards.** Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster.
+- **Alpha cards.** Alpha-tested foliage and decal cards are not fully translated from arbitrary pixel shaders, so some cutouts render solid or stay raster. A cut by a second texture, a `texkill` and a limit that differs per vertex are not followed (see "Alpha tests").
 - **Camera-relative engines.** When the engine subtracts the camera position from everything it draws, no constant holds the camera's place in the world and the replay yields camera-relative positions. Orientation and placement work, but the absolute position, and with it stable world lighting while the camera moves, is not recovered. When only some draws are relative to the camera, `rtx.worldSpaceCapture.relativeClipMatrices` places them.
 - **Camera-relative skies.** With `rtx.worldSpaceCapture.relativeClipMatrices`, a sky that is drawn relative to the camera with the scene's own projection is captured as a shell around the camera unless its texture is in `rtx.skyBoxTextures`.
 - **Pixel shaders.** Translation is limited to the recognized products and sampler roles above. Arbitrary shading is not executed.
