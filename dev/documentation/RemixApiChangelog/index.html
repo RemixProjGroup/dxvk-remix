@@ -5357,6 +5357,9 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <li>2026-12-15: <code>__world.id</code> game value. Names the world or cell the game shows;
   zones with "Only in world" set (<code>remix:zone:world</code>) count only while it
   matches. Optional. No interface change. See <code>documentation/RemixWorldAPI.md</code>.</li>
+<li>2026-12-19: <code>__sky.nightCompensation</code> (<code>SetGameValue</code>): how much of the Halo Meter's night
+  compensation applies, 0 to 1, while <code>rtx.weather.gameSky</code> is on. 1 without the value. No
+  interface change. See <code>docs/RemixSkyAPI.md</code>.</li>
 <li>2026-12-13: version 1.13.0, hex tiling. New category bit
   <code>REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING</code> (<code>1 &lt;&lt; 30</code>): hides the visible
   repetition of the instance's tiled textures, like the texture list

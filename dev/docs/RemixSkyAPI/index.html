@@ -5060,6 +5060,10 @@ settings the game set. Unknown keys and unparsable values are ignored.</p>
 <td style="text-align: left;"><code>__sky.exposureBias</code></td>
 <td style="text-align: left;"><code>"&lt;stops&gt;"</code>: an exposure bias on top of <code>rtx.tonemap.exposureBias</code> while <code>rtx.weather.gameSky</code> is on, clamped to +-8. Auto exposure meters every weather to about the same brightness, while a game's own image is darker under an overcast sky than in sunshine; the game reports by how much, for example log2 of its light over a clear day's.</td>
 </tr>
+<tr>
+<td style="text-align: left;"><code>__sky.nightCompensation</code></td>
+<td style="text-align: left;"><code>"&lt;0..1&gt;"</code>: how much of the Halo Meter's night compensation (<code>rtx.autoExposure.halo.compensationNightStops</code>) applies while <code>rtx.weather.gameSky</code> is on. 1 or unset = all of it. The meter only knows how dark a scene is, so a dim interior gets darkened like a night; a game that shows its interiors at normal brightness sends 0 inside and 1 outside.</td>
+</tr>
 </tbody>
 </table>
 <p>The mapping from a game's quantities to NUMOS settings is the integration's. Fog that is a color rather than a
