@@ -30,6 +30,14 @@ Entry format:
 
 ## 2026-12-22
 
+### Performance overlay
+An overlay on top of the game shows the frame rate, a graph of the last 10 seconds with the slowest frame, the graphics card's time per frame and the video memory in use and free, without an open menu. With frame generation on, it names the rendered and the shown frame rate. A longer version lists the most expensive GPU passes under plain names. It works for D3D9 games and API games, on every card. Alt + F or a checkbox shows it, in the new first section of the Rendering tab and on the General tab of the player menu.
+- Cost: nothing while off. The pass list uses the timestamps that the runtime already takes in every 30th frame for the `[Perf]` line, so the overlay adds no GPU timer. Not measured in a game yet.
+- Options: added `rtx.perfOverlay.enable` (default off), `rtx.perfOverlay.hotkey` (Alt + F), `rtx.perfOverlay.corner` (top left), `rtx.perfOverlay.scale` (1) and `rtx.perfOverlay.showPasses` (off). No graphics preset sets them, because they do not change the picture.
+- Commits: the commit that adds this entry.
+- Docs: [PerformanceTools.md](../documentation/PerformanceTools.md)
+- Tests: `tests/rtx/unit/test_perf_overlay.cpp`.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.

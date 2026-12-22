@@ -154,6 +154,10 @@ exe = executable('test_upscaler_fallback',  files('test_upscaler_fallback.cpp'),
 test('test_upscaler_fallback', exe, env: test_env)
 tests += exe
 
+exe = executable('test_perf_overlay',  files('test_perf_overlay.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_perf_overlay', exe, env: test_env)
+tests += exe
+
 exe = executable('test_config_layer_blend',  files('test_config_layer_blend.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_config_layer_blend', exe, env: test_env)
 tests += exe
