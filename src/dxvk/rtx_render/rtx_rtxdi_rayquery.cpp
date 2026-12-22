@@ -413,8 +413,8 @@ namespace dxvk {
       && !rayReconstruction.useRayReconstruction()
       && !RtxOptions::useDenoiserReferenceMode();
 
-    // Gradients are only used when NRD is a primary denoiser and/or ReSTIR GI is using it
-    if (!isNrdAPrimaryDenoiser && !(restirGI.isActive() && restirGI.validateLightingChange())) {
+    // Gradients are only used for the confidence signal when NRD is a primary denoiser and/or by ReSTIR GI
+    if (!(isNrdAPrimaryDenoiser && isDenoiserConfidenceRequested()) && !(restirGI.isActive() && restirGI.validateLightingChange())) {
       return false;
     }
 
@@ -445,7 +445,7 @@ namespace dxvk {
 
     // Confidence is only used when NRD is a primary denoiser and in ReSTIR GI
     return (isNrdAPrimaryDenoiser || restirGI.isActive())
-        && enableTemporalReuse() && getEnableDenoiserGradient(ctx) && enableDenoiserConfidence();
+        && isDenoiserConfidenceRequested() && getEnableDenoiserGradient(ctx);
   }
 
   void DxvkRtxdiRayQuery::dispatch(RtxContext* ctx, const Resources::RaytracingOutput& rtOutput) {

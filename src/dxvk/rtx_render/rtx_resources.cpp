@@ -447,7 +447,7 @@ namespace dxvk {
     }
 
     const bool restirGIValidatesLighting = RtxOptions::useReSTIRGI() && DxvkReSTIRGIRayQuery::validateLightingChange();
-    return needsNrdDenoisingGuideResources() || restirGIValidatesLighting;
+    return (needsNrdDenoisingGuideResources() && DxvkRtxdiRayQuery::isDenoiserConfidenceRequested()) || restirGIValidatesLighting;
   }
 
   // Best-light sampling ranks lights by the current illuminance, so it needs the pair even without gradients.

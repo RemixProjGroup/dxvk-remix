@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### RTXDI gradients are only computed when something reads them
+With NRD as the denoiser, which is every GPU without Ray Reconstruction, RTXDI compared the light of this frame with the last one in every frame, with a shadow ray per 3x3 pixels, and kept a third page of reservoirs for it. Its readers are the denoiser confidence, which is off by default, and the lighting validation of ReSTIR GI. The runtime now computes the gradients and allocates their memory only while one of the two is on, which saves 28 MiB at a render resolution of 1280x720. The picture does not change.
+- Options: none added. `rtx.di.enableDenoiserGradient` no longer needs to be turned off by hand.
+- Commits: the commit that adds this entry.
+
 ### The decal pass does no work for particles or empty scenes
 The pass that blends decals into the G-buffer ran in every frame, also without a decal or particle in the scene, and its walk evaluated the full material of every particle on the way before it dropped the hit. It is now skipped without unordered geometry, and a walk that resolves only decals or only particles drops the other kind first. The picture does not change. A player with a Radeon RX 9070 XT proposed both.
 - Options: none.
