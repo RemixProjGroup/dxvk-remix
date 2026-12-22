@@ -574,6 +574,15 @@ namespace dxvk {
     m_hostBatches.push_back(std::move(queued));
   }
 
+  void RtxRasterParticles::onFrameEnd() {
+    if (!m_hostDispatchedThisFrame) {
+      m_hostBatches.clear();
+      m_hostQueuedQuads = 0;
+      m_hostDroppedQuads = 0;
+    }
+    m_hostDispatchedThisFrame = false;
+  }
+
   float RtxRasterParticles::psrDistanceScale(const Resources::RaytracingOutput& rtOutput, bool skyActive, float skyUnitsPerKm) {
     // The geometry resolver stores the distance in km while the sky provider runs (cb.skyMode 1), else in world units.
     if (rtOutput.m_raytraceArgs.skyMode != 1) {
@@ -786,6 +795,7 @@ namespace dxvk {
   }
 
   void RtxRasterParticles::dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
+    m_hostDispatchedThisFrame = true;
     // Host batches are drawn whenever a host submits them: the API call is their opt-in.
     drawHostBatches(ctx, contextState, rtOutput);
 

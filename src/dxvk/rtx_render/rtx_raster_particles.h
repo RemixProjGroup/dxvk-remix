@@ -106,6 +106,11 @@ namespace dxvk {
     // Runs on the render thread, in order with the frame's instances.
     void queueHostBatch(RtxContext& ctx, HostBatch&& batch);
 
+    // Drops the queued host batches of a frame that dispatched nothing (ray tracing off, shaders still compiling), so
+    // they neither pile up nor draw at old positions once frames are ray traced again.
+    // Runs on the render thread at the end of every frame.
+    void onFrameEnd();
+
     // Graphics preset quality: 0 Low, 1 Medium, 2 High, 3 Ultra.
     static void setQualityLevel(uint32_t level);
 
@@ -236,6 +241,7 @@ namespace dxvk {
     std::vector<QueuedHostBatch> m_hostBatches;
     uint32_t m_hostQueuedQuads = 0;
     uint32_t m_hostDroppedQuads = 0;
+    bool m_hostDispatchedThisFrame = false;
     std::vector<uint32_t> m_hostOrder;
     std::vector<float> m_hostDepths;
     Rc<DxvkBuffer> m_hostArgs;
