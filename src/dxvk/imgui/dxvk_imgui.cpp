@@ -2041,7 +2041,7 @@ namespace dxvk {
       ImGui::Indent();
       RemixGui::Checkbox("Detailed Performance Logging", &RtxPerfLog::detailedLoggingObject());
       RemixGui::Checkbox("Write All Repeated Log Lines", &RtxSessionLog::writeAllRepeatsObject());
-      RemixGui::SetTooltipToLastWidgetOnHover("Off: a kind of repeated diagnostic line is written for its first 10 lines, then at most once every 5 minutes with a count of the lines held back. On while Detailed Performance Logging is on.");
+      RemixGui::SetTooltipToLastRow("Off: a kind of repeated diagnostic line is written for its first 10 lines, then at most once every 5 minutes with a count of the lines held back. On while Detailed Performance Logging is on.");
       RemixGui::DragInt("Log Interval (frames)", &RtxPerfLog::detailedLogIntervalFramesObject(), 1.f, 10, 100000);
       RemixGui::DragInt("GPU Timestamp Sample Every N Frames", &RtxPerfLog::detailedGpuSamplePeriodObject(), 1.f, 1, 120);
       RemixGui::Checkbox("Serialize GPU Stage Timestamps (exact attribution)", &RtxPerfLog::serializeGpuStageTimestampsObject());
@@ -2216,7 +2216,7 @@ namespace dxvk {
       
       const auto crashHotkeyStr = buildKeyBindDescriptorStringForDisplay(RtxOptions::crashHotkey());
       const auto gpuCrashHotkeyStr = buildKeyBindDescriptorStringForDisplay(RtxOptions::gpuCrashHotkey());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         str::format("When armed: ", crashHotkeyStr, " = deliberate CPU crash; ", gpuCrashHotkeyStr, " = deliberate GPU crash.\n"
         "A red warning indicator will appear on screen while armed.").c_str());
       
@@ -2369,17 +2369,17 @@ namespace dxvk {
       }
       RemixGui::Checkbox("Hash Collision Detection", &HashCollisionDetectionOptions::enableObject());
       RemixGui::Checkbox("Keep Compiled Pipelines Between Runs (restart required)", &DxvkPipelineCache::persistObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.pipelineCache.persist. Restart required: the cache file is opened at device creation, so a change takes effect\n"
         "at the next launch (save rtx.conf first). When on, the compiled compute and ray tracing pipelines are saved to\n"
         "<exe>.remix-pipeline-cache next to the DXVK state cache and loaded at the next start.");
       RemixGui::Checkbox("Keep Compiled Pipelines Across Runtime Updates (restart required)", &DxvkPipelineCache::keepAcrossBuildsObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.pipelineCache.keepAcrossBuilds. Off: a pipeline cache saved by another runtime build is discarded and every\n"
         "pipeline compiles again. On: it loads as long as the GPU and driver match, so an update compiles only the shaders\n"
         "it changed. Read when the device is created.");
       RemixGui::DragInt("Pipeline Cache Max Size (MB)", &DxvkPipelineCache::maxSizeMBObject(), 16.f, 64, 65536);
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.pipelineCache.maxSizeMB. A cache larger than this is not saved, and the old file is removed so the next run\n"
         "starts a fresh one. Applies at the next save: when shader compiles that changed the cache settle, or at\n"
         "shutdown if the cache changed since the last save.");
@@ -2451,26 +2451,20 @@ namespace dxvk {
           "Filter options displayed in the Contents sections. Only options containing this text will be shown.");
 
           RemixGui::Checkbox("Pause Graph Execution", &GraphManager::pauseGraphUpdatesObject());
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-          "Many graphs set `enable`, `blendStrength`, and `blendThreshold` every frame.\n"
-          "Pausing the graph execution will allow controlling these values without interference.");
-      }
+      RemixGui::SetTooltipToLastRow(
+        "Many graphs set `enable`, `blendStrength`, and `blendThreshold` every frame.\n"
+        "Pausing the graph execution will allow controlling these values without interference.");
 
       RemixGui::Checkbox("Run Global Graphs", &GraphManager::enableGlobalGraphsObject());
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-          "Runs the global graphs of the loaded mods (OmniGraph prims under /RootNode/logic) once each,\n"
-          "instead of once per replaced mesh or light. The graph instance list shows them as 'Global: ...'.");
-      }
+      RemixGui::SetTooltipToLastRow(
+        "Runs the global graphs of the loaded mods (OmniGraph prims under /RootNode/logic) once each,\n"
+        "instead of once per replaced mesh or light. The graph instance list shows them as 'Global: ...'.");
 
       RemixGui::Checkbox("Allow Graph Option Writes", &GraphManager::enableOptionWritesObject());
-      if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip(
-          "Lets the Rtx Option Write components of Remix Logic graphs write RTX options.\n"
-          "Their values appear in the 'Remix Logic/Option Writes' layers and are never saved.\n"
-          "Turning this off removes the values they wrote.");
-      }
+      RemixGui::SetTooltipToLastRow(
+        "Lets the Rtx Option Write components of Remix Logic graphs write RTX options.\n"
+        "Their values appear in the 'Remix Logic/Option Writes' layers and are never saved.\n"
+        "Turning this off removes the values they wrote.");
 
         // Pre-compute lowercased filter once for efficiency
       std::string filterLower = optionLayerFilter;
@@ -2677,10 +2671,9 @@ namespace dxvk {
       }
 
       RemixGui::Checkbox("Problem Notice", &FaultNotice::enableObject());
-      ImGui::BeginDisabled(!FaultNotice::enable());
+      // Not greyed out with the notice off: the player menu's Help section uses them either way.
       RemixGui::InputText("Problem Notice Report Channel", &FaultNotice::supportChannelObject());
       RemixGui::InputText("Problem Notice Help Link", &FaultNotice::supportUrlObject());
-      ImGui::EndDisabled();
 
       {
         constexpr float indent = 60.0f;
@@ -4396,14 +4389,14 @@ namespace dxvk {
       RemixGui::Checkbox("Slim Indirect Variants Keep POM", &DxvkPathtracerIntegrateIndirect::slimKeepPomObject());
       RemixGui::Checkbox("SER SHARC Update on Displacement Frames", &DxvkPathtracerIntegrateIndirect::sharcUpdateSerWithPomObject());
       RemixGui::Checkbox("Indirect Ray Query Mode Runs the Compute Kernel on NVIDIA", &DxvkPathtracerIntegrateIndirect::rayQueryComputeKernelObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.integrateIndirect.rayQueryComputeKernel. Off, Ray Query mode traces the ray query kernel as a ray generation shader\n"
         "on NVIDIA GPUs, where the compute dispatch of this kernel faults the device, and the SHARC update and query run through\n"
         "their ray tracing pipelines there. Other GPUs always run the compute kernels.");
       showVariantTablesImguiSettings();
       showFrameFeaturesImguiSettings();
       RemixGui::Checkbox("Log Pipeline Shader Stats (restart required)", &RtxPipelineStats::logPipelineStatsObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.debug.logPipelineStats. Restart required: the Vulkan extension is enabled at device creation, and pipelines are\n"
         "created early and cached, so toggling this in a running game does nothing until the next launch (save rtx.conf first).\n"
         "When on, every compute / ray tracing / graphics pipeline logs one [PipelineStats] line per executable to remix-dxvk.log:\n"
@@ -4423,7 +4416,7 @@ namespace dxvk {
       RemixGui::DragInt("Scene: Self-Check Every N Frames (0 = off)", &scene::Options::selfCheckFramesObject(), 1.f, 0, 100000);
       RemixGui::Checkbox("Log Sampled GPU Stage Timings (verbose)", &RtxContext::gpuStagesObject());
       RemixGui::Checkbox("Device Fault Diagnostics on NVIDIA (restart required)", &GpuBreadcrumbs::deviceFaultDiagnosticsObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.deviceFaultDiagnostics. Restart required: the Vulkan extensions are enabled at device creation (save rtx.conf first).\n"
         "After a device loss, remix-dxvk.log gets [DeviceFault] lines: the driver's fault description, each faulting GPU address\n"
         "with the buffer that holds or recently held it, and the pass the GPU was in. GPUs other than NVIDIA always have this.");
@@ -4447,41 +4440,41 @@ namespace dxvk {
       ImGui::Indent();
       RemixGui::Checkbox("OMM: Log Triangle Opacity Census ([AlphaBake])", &RtxOptions::censusObject());
       RemixGui::Checkbox("OMM: Census Counts Micro-Triangle States", &RtxOptions::censusMicroStatesObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.censusMicroStates. Needs the census above. Adds the share of transparent / opaque / unknown\n"
         "micro-triangles inside mixed and uniform triangles to the [AlphaBake] census lines (micromaps baked after it is set).");
       RemixGui::Combo("OMM: Software Micromaps", &RtxOptions::softwareOmmObject(), "Off\0Only Without the Extension\0Always (No Hardware OMM)\0");
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmm. Bakes opacity micromaps as usual but keeps them as shader-readable stores instead of\n"
         "building hardware micromaps ([SoftOmm] log lines). Changing it restarts the micromap cache.");
       RemixGui::Checkbox("OMM: Simulate a GPU Without the Extension (restart)", &RtxOptions::softwareOmmSimulateNoExtensionObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmmSimulateNoExtension. Read once at startup: VK_EXT_opacity_micromap is then treated as\n"
         "unsupported (no hardware micromaps, no micromap pipeline flags).");
       RemixGui::Checkbox("OMM: Software Micromaps in Visibility Rays", &RtxOptions::softwareOmmVisibilityObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmmVisibility. Shadow / NEE candidates on surfaces with software micromap data skip transparent\n"
         "micro-triangles and commit opaque ones without the alpha test, as hardware micromaps do.");
       RemixGui::Checkbox("OMM: Software Micromaps in Resolve Loops (skip transparent)", &RtxOptions::softwareOmmResolveSkipObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmmResolveSkip. Primary and PSR resolves re-trace past transparent micro-triangles\n"
         "without the hit function, and emulate the final CULL_NON_OPAQUE iteration, as hardware micromaps do.");
       RemixGui::Checkbox("OMM: Software Micromaps in Resolve Loops: Indirect Too", &RtxOptions::softwareOmmResolveSkipIndirectObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmmResolveSkipIndirect. Also skips in the indirect resolves (integration and SHaRC update /\n"
         "query). Acts only with the option above on. Off by default because it adds GPU time in the indirect passes.");
       RemixGui::DragInt("OMM: Software Micromaps in Traversal (pass mask)", &RtxOptions::softwareOmmTraversalObject(), 0.05f, 0, 7);
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmmTraversal. Bitmask: 1 = G-buffer (primary + PSR), 2 = SHaRC update, 4 = indirect integration\n"
         "(add the bits, 7 = all). Ray query resolves only (indirect needs rtx.renderPassIntegrateIndirectRaytraceMode = Ray Query).\n"
         "The resolve trace drops FORCE_OPAQUE and skips transparent micro-triangles inside traversal (no re-trace); everything\n"
         "else is committed as before. Replaces the resolve-loop skip above in those passes. 0 = off.");
       RemixGui::Checkbox("OMM: Log Software Micromap Candidate Counters ([SoftOmm])", &RtxOptions::softwareOmmCountersObject());
       RemixGui::Checkbox("OMM: Run bary2index Self-Test", &RtxOptions::softwareOmmSelfTestObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.alphaBake.softwareOmmSelfTest. Each switch to on runs the check once and logs [SoftOmm] bary2index self-test lines.");
       RemixGui::Checkbox("OMM: Split API Point Instancers Between Scene Lanes", &scene::Options::directInstancerSplitObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.scene.directInstancerSplit. The scene owns the point-instanced API submeshes of every second mesh, and the\n"
         "rest stay on the retained path. With Detailed Performance Logging, [D3d9Alpha] pointInstancers compares both lanes.");
       ImGui::Unindent();
@@ -4490,10 +4483,9 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Live TLAS / Trace Readout", collapsingHeaderClosedFlags)) {
       ImGui::Indent();
       RemixGui::Checkbox("Enable Readout##livetrace", &RtxPerfLog::liveTraceReadoutObject());
-      static bool lastOn = false, lastMinimize = false, lastFastTrace = false;
-      static float lastCellSize = -1.f;
+      LiveTraceSettings& last = m_liveTraceLast;
       if (!RtxPerfLog::liveTraceReadout()) {
-        lastOn = false;
+        last.on = false;
       } else {
         SceneManager& scene = ctx->getCommonObjects()->getSceneManager();
         const uint32_t frameId = ctx->getDevice()->getCurrentFrameId();
@@ -4502,13 +4494,13 @@ namespace dxvk {
         const bool minimize = RtxOptions::minimizeBlasMerging();
         const bool fastTrace = RtxOptions::preferFastTraceForStaticMergedBlas();
         const float cellSize = RtxOptions::effectiveMergedBucketCellSize();
-        if (!lastOn || minimize != lastMinimize || fastTrace != lastFastTrace || cellSize != lastCellSize) {
+        if (!last.on || minimize != last.minimize || fastTrace != last.fastTrace || cellSize != last.cellSize) {
           RtxPerfLog::resetLiveTrace(frameId, kSettleFrames);
-          lastMinimize = minimize;
-          lastFastTrace = fastTrace;
-          lastCellSize = cellSize;
+          last.minimize = minimize;
+          last.fastTrace = fastTrace;
+          last.cellSize = cellSize;
         }
-        lastOn = true;
+        last.on = true;
 
         RemixGui::Checkbox("Minimize BLAS Merging##livetrace", &RtxOptions::minimizeBlasMergingObject());
         RemixGui::DragFloat("Merged BLAS World Cell Size (0 = auto)##livetrace", &RtxOptions::mergedBucketCellSizeObject(), 64.f, 0.f, 1000000.f, "%.0f");
@@ -4559,7 +4551,7 @@ namespace dxvk {
         "Cull Non-Opaque (fastest, leaks)\0OMM 2-State (keeps coverage)\0");
       RemixGui::Checkbox("Fast-Trace Flags for Static Per-Geometry BLAS", &RtxOptions::preferFastTraceForStaticBlasObject());
       RemixGui::Checkbox("Fast-Trace Flags for Static Merged BLAS", &RtxOptions::preferFastTraceForStaticMergedBlasObject());
-      RemixGui::SetTooltipToLastWidgetOnHover(
+      RemixGui::SetTooltipToLastRow(
         "rtx.preferFastTraceForStaticMergedBlas. Applies when a merged BLAS is next built: buckets that are already built\n"
         "keep their flags, so compare after a restart or a cell change (enter / leave a building, fast travel).");
       ShadowRays::showImguiSettings();
@@ -4810,7 +4802,7 @@ namespace dxvk {
       // NV-DXVK start: frame-generation panel (DLSS-G / FSR-FG selector)
       fork_hooks::showFrameGenerationOptions(ctx,
         ctx->getCommonObjects()->metaNGXContext().supportsDLFG() &&
-        !ctx->getCommonObjects()->metaDLFG().hasDLFGFailed());
+        !ctx->getCommonObjects()->metaDLFG().hasDLFGFailed(), true);
       // NV-DXVK end
 
       RemixGui::Separator();
@@ -5118,7 +5110,7 @@ namespace dxvk {
 
         RemixGui::Checkbox("Enable Opacity Micromap", &RtxOptions::OpacityMicromap::enableObject());
         RemixGui::Checkbox("Software Micromaps Without the Extension", &RtxOptions::softwareOmmAutoObject());
-        RemixGui::SetTooltipToLastWidgetOnHover(
+        RemixGui::SetTooltipToLastRow(
           "rtx.alphaBake.softwareOmmAuto. On GPUs without VK_EXT_opacity_micromap, bakes the micromaps into shader-readable\n"
           "stores and turns on the software micromaps in visibility rays and the primary / PSR resolve loops.\n"
           "Does nothing on GPUs with the extension. More software micromap options are under Opacity Micromap Diagnostics.");
