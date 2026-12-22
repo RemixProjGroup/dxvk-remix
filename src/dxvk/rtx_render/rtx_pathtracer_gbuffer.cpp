@@ -35,10 +35,12 @@
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/gbuffer/gbuffer_binding_indices.h"
 #include "rtx/concept/surface_material/surface_material_hitgroup.h"
+#include "rtx/utility/debug_view_indices.h"
 
 #include <rtx_shaders/gbuffer_variants.h>
 #include <rtx_shaders/gbuffer_rayquery_variants.h>
 #include <rtx_shaders/gbuffer_psr_prepare.h>
+#include <rtx_shaders/gbuffer_transmission_guide.h>
 #include <rtx_shaders/gbuffer_decal_prepare_variants.h>
 // The slim levels.
 #include <rtx_shaders/gbuffer_rayquery_psr_prepare_wboit_slim.h>
@@ -461,6 +463,10 @@ namespace dxvk {
 
     Rc<DxvkShader> getGbufferPSRPrepareComputeShader() {
       return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, gbuffer_psr_prepare);
+    }
+
+    Rc<DxvkShader> getGbufferTransmissionGuideComputeShader() {
+      return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, GbufferRayGenShader, gbuffer_transmission_guide);
     }
 
     Rc<DxvkShader> getGbufferDecalPrepareComputeShader(const uint32_t key) {
@@ -922,6 +928,7 @@ namespace dxvk {
 
       prewarmGbufferRayQueryComputeShaders(true, isNrcSupported, false);
       getGbufferPSRPrepareComputeShader();
+      getGbufferTransmissionGuideComputeShader();
       prewarmGbufferDecalPrepareComputeShaders();
       // The slim levels.
       prewarmGbufferSlimComputeShaders(true, true, isNrcSupported, isNrcSupported);
@@ -1002,6 +1009,9 @@ namespace dxvk {
 
       if (!portalsEnabled) {
         getGbufferPSRPrepareComputeShader();
+      }
+      if (!nrcEnabled && transmissionGuidePerceptualRoughnessThreshold() < 1.0f) {
+        getGbufferTransmissionGuideComputeShader();
       }
 
       prewarmGbufferDecalPrepareComputeShaders();
@@ -1252,6 +1262,7 @@ namespace dxvk {
     pushArgs.isTransmissionPSR = 0;
     pushArgs.usePSRPrepare = usePSRPrepare;
     pushArgs.deferUnorderedParticles = deferParticles ? 1u : 0u;
+    pushArgs.transmissionGuidePerceptualRoughnessThreshold = transmissionGuidePerceptualRoughnessThreshold();
     if (compactPsrActive) {
       pushArgs.compactPsrFlags = GBUFFER_COMPACT_PSR_FLAG_APPEND;
       pushArgs.compactPsrCapacity = m_compactPsrCapacity;
@@ -1294,6 +1305,19 @@ namespace dxvk {
       }
       ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getGbufferPSRPrepareSlimComputeShader(slimLevel));
       ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+
+      // Marks the transmission PSR payloads whose first surface keeps its own Ray Reconstruction guides. It needs the
+      // neighbors' final PSR flags, so it is a pass of its own. A frame without it guides by what is behind everywhere.
+      if (rtOutput.m_raytraceArgs.enableDLSSRR && rtOutput.m_raytraceArgs.enablePSTR &&
+          (pushArgs.transmissionGuidePerceptualRoughnessThreshold < 1.0f ||
+           rtOutput.m_raytraceArgs.debugView == DEBUG_VIEW_PSR_TRANSMISSION_GUIDE_PERCEPTUAL_ROUGHNESS)) {
+        const Rc<DxvkShader> guideShader = getGbufferTransmissionGuideComputeShader();
+        if (!variantFallbackActive(*ctx) || isVariantComputeShaderReady(*ctx, guideShader)) {
+          ScopedGpuProfileZone(ctx, "Transmission Guide");
+          ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, guideShader);
+          ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+        }
+      }
       stamp("GBufferPSRPrepare");
     };
 

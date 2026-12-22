@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-22
 
+### Wavy water and textured glass: steadier guides for Ray Reconstruction
+Behind glass and water, Ray Reconstruction is told the depth, motion and normal of whatever is seen through the surface. Where the surface is wavy, neighbouring pixels look at quite different things behind it, so that information is noise and the picture smears. A small new pass measures how much the surface's normals change from pixel to pixel, and where that is too much the surface keeps its own depth, motion and normal. Flat glass is unchanged. Small, strongly curved glass such as bottles keeps its own guides as well. It only runs with Ray Reconstruction and transmission PSR, and not with the neural radiance cache or raytraced render targets, which keep the old behaviour. The new debug view "PSR Transmission Guide Perceptual Roughness" shows the measured value.
+- Options: new `rtx.psr.transmissionGuidePerceptualRoughnessThreshold` (default 0.1, 1 turns it off), in the menu under PSR. All graphics presets use the same value.
+- Commits: ported from NVIDIA dxvk-remix 17d81d12533.
+
 ### Decals: the decal pass no longer builds the materials of smoke and other particles
 With decal blending on, a pass after the primary rays walks everything see-through between the camera and the surface to find the decals. It built the full material of every particle it met on the way, all texture reads included, and then used none of it. It now skips anything that is not a decal before building it. The particle walks also test for decals first, instead of building a decal's surface and then dropping it. The image is the same. The GPU time saved depends on how much smoke, fire and dust is on screen and has not been measured yet.
 - Options: none.

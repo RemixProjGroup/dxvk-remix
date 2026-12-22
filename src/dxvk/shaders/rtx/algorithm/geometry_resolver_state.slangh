@@ -381,6 +381,13 @@ struct GeometryPSRResolverState : IBasePayloadState
     set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 12, newValue); }
   }
 
+  // The first surface keeps its own Ray Reconstruction guides (gbuffer_transmission_guide.comp.slang).
+  property bool keepFirstSurfaceGuides
+  {
+    get { return packedFlagGet(_encodedFlags, 1 << 13); }
+    set { _encodedFlags = packedFlagAssign(_encodedFlags, 1 << 13, newValue); }
+  }
+
   property bool directionAltered
   {
       get { return false; }
@@ -426,6 +433,9 @@ struct GbufferPSRData
   uint mediumMaterialIndexAndGeometryFlags;
 };
 
+// Set in mediumMaterialIndexAndGeometryFlags above the bits packPSRData writes.
+static const uint kKeepFirstSurfaceGuidesPSRData = 1u << (SURFACE_INDEX_BIT_COUNT + 7);
+
 // Encodes various PSR data into storage formats
 // Note: mediumMaterialIndex occupies 21 bits (SURFACE_INDEX_BIT_COUNT), leaving 11 bits for
 // geometry flag data. Only portalSpace (2 bits), objectMask dynamic bits (4 bits) and isViewModel (1 bit)
@@ -466,6 +476,7 @@ void unpackPSRData(GbufferPSRData psrData, inout GeometryPSRResolverState geomet
   const uint objectMaskDynBits = (packed >> (SURFACE_INDEX_BIT_COUNT + 2)) & 0xF;
   geometryPSRResolverState.rayMask = uint8_t(objectMaskDynBits << OBJECT_MASK_ALL_DYNAMIC_FIRST_ACTIVE_BIT_OFFSET) | OBJECT_MASK_ALL;
   geometryPSRResolverState.firstHitViewModel = ((packed >> (SURFACE_INDEX_BIT_COUNT + 6)) & 0x1) != 0;
+  geometryPSRResolverState.keepFirstSurfaceGuides = (packed & kKeepFirstSurfaceGuidesPSRData) != 0;
 }
 
 void storeReflectionPSRData(GbufferPSRData psrData, uint2 pixelCoordinate)
@@ -510,6 +521,13 @@ void storeTransmissionPSRData(GbufferPSRData psrData, uint2 pixelCoordinate)
     psrData.encodedAccumulatedRotation, psrData.attenuation, psrData.mediumMaterialIndexAndGeometryFlags);
 
   TransmissionPSRData[transmissionPSRDataPointer(pixelCoordinate)] = packedData;
+}
+
+// Marks a stored payload, without consuming it as loadTransmissionPSRData does.
+void keepTransmissionPSRFirstSurfaceGuides(uint2 pixelCoordinate)
+{
+  const int pointer = transmissionPSRDataPointer(pixelCoordinate);
+  TransmissionPSRData[pointer].data1.w |= kKeepFirstSurfaceGuidesPSRData;
 }
 
 GbufferPSRData loadTransmissionPSRData(uint2 pixelCoordinate)
