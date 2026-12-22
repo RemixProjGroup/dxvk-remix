@@ -889,7 +889,12 @@ namespace dxvk {
         ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_TEXCOORDS, geometry.texcoordBuffer);
         // The shader does not read the colors or indices a draw lacks.
         ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_COLORS, hasColor ? geometry.color0Buffer : geometry.positionBuffer);
-        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_INDICES, hasIndices ? geometry.indexBuffer : geometry.positionBuffer);
+        // An odd number of 16-bit indices ends inside the last dword the shader reads, which has to be in the bound range.
+        const DxvkBufferSlice& indices = hasIndices ? static_cast<const DxvkBufferSlice&>(geometry.indexBuffer) : geometry.positionBuffer;
+        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_INDICES,
+                               DxvkBufferSlice(indices.buffer(), indices.offset(),
+                                               std::min<VkDeviceSize>(align(indices.length(), VkDeviceSize(4)),
+                                                                      indices.buffer()->info().size - indices.offset())));
         ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_OUTPUT,
                                DxvkBufferSlice(m_taggedVertices, VkDeviceSize(range.firstVertex) * sizeof(RasterHostParticleVertex),
                                                VkDeviceSize(gather.outputCount) * sizeof(RasterHostParticleVertex)));

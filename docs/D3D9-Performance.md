@@ -410,6 +410,7 @@ the developer menu, which write these hash lists.
 | `rtx.uiTextures` | All screen-space UI | It is rasterized on top, not ray traced. The first one drawn triggers the ray traced frame, so a UI texture drawn too early has side effects. |
 | `rtx.skyBoxTextures` | The sky and very distant backdrops | Treated as sky, not as far-away geometry. |
 | `rtx.particleTextures` | Blended billboard particles | Uses cheaper, more approximate rendering, which also usually looks better. |
+| `rtx.rasterParticleTextures` | Smoke, dust and steam that cost too much | Drawn over the ray traced image without any ray tracing. They light nothing and are missing from reflections. `rtx.rasterParticles.taggedParticles` does it for all particle textures ([Raster particles](../documentation/RasterParticles.md)). |
 | `rtx.decalTextures` | Decals | Blended over what is below, with an offset that avoids coplanar surfaces. |
 | `rtx.ignoreTextures` | Draws you don't want ray traced at all | The draw is skipped. It is the cheapest choice, and the object disappears from the ray traced image. |
 | `rtx.hideInstanceTextures` | Temporary hiding while you work | It is mostly a development tool, so use `rtx.ignoreTextures` in a released mod. |

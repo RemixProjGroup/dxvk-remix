@@ -40,6 +40,8 @@ The menu name comes first, then the option. Some names end in "(optional)" in th
 | Lightmap Textures | `rtx.lightmapTextures` | Baked lighting in older games. Ignored when Remix picks a draw's material texture. |
 | Ignore Lights | `rtx.ignoreLights` | Game lights (by light hash) that are not ray traced. |
 | Particle Texture | `rtx.particleTextures` | Blended billboard particles. Rendered with cheaper, approximate lighting that usually looks better too. |
+| Particle: Always Rasterize | `rtx.rasterParticleTextures` | Drawn over the ray traced image instead of ray traced: much cheaper, but lights nothing, casts no shadows and is missing from reflections ([Raster particles](../../documentation/RasterParticles.md)). Remix Plus only. |
+| Particle: Always Path Trace | `rtx.pathTracedParticleTextures` | Stays ray traced when `rtx.rasterParticles.taggedParticles` rasterizes the other particles. For particles that should light the scene. Remix Plus only. |
 | Hair Cards Texture | `rtx.hairCardTextures` | Alpha-tested hair cards: kept as cutouts with fine detail and no backface culling. |
 | Hide Texture Repetition | `rtx.hexTilingTextures` | Breaks a tiled texture into random patches so that its repetition does not show. For ground, rock and dirt, not for bricks, planks or tiles ([Hex tiling](../../documentation/HexTiling.md)). Remix Plus only. |
 | Beam Texture | `rtx.beamTextures` | Particles or emissive blends shaped like beams (a laser), which must not turn like a billboard in reflections. |

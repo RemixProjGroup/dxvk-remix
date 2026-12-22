@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-21
+
+### A D3D9 game's own particles drawn without ray tracing
+Particles a Direct3D 9 game draws itself can go to the raster particle pass instead of the path tracer, by mode for every particle-tagged texture and by list for single textures. The pass draws the game's own geometry with its texture stage, sampler, alpha test and blending, lit and hidden like host particle batches, and the draw costs no acceleration structure or ray work. Such particles light nothing, cast no shadows and are missing from reflections. A draw the pass cannot reproduce stays path traced, and the log says why once per texture.
+- Options: added `rtx.rasterParticles.taggedParticles` (default 0: path traced, 1: automatic, 2: all), `rtx.rasterParticles.taggedParticlesInReflections` (default off), `rtx.rasterParticleTextures` and `rtx.pathTracedParticleTextures` (default empty). With the defaults nothing changes.
+- Commits: this PR.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md)
+
 ## 2026-12-19
 
 ### Raster particles: rain and snow drawn over the path-traced frame
