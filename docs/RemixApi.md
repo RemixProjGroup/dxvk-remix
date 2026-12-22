@@ -96,6 +96,12 @@ table (`remixapi_Interface`) used for every subsequent call. Pass
 `REMIXAPI_VERSION_MAKE(major, minor, patch)` in `info->version`; an
 incompatible runtime returns `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
+Through the bridge, a call after the game's first `Direct3DCreate9` returns the
+error of the 64-bit runtime when that did not initialize its API, for example because
+the bridge and the runtime come from different releases. Before that first
+`Direct3DCreate9` the 64-bit process does not run yet, so the call returns
+`SUCCESS`, and later calls return errors or do nothing when the runtime has no API.
+
 Convenience helpers `remixapi_lib_loadRemixDllAndInitialize` and
 `remixapi_lib_shutdownAndUnloadRemixDll` exist in the header for
 projects that want one-shot DLL load + initialize.

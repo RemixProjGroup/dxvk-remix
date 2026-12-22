@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Bridge: no crash when the runtime's API does not start
+With `exposeRemixApi` on, the 64-bit process crashed at device creation when the runtime had not initialized its API, for example with a bridge and a runtime from different releases. The game now runs without the API, and `remixapi_InitializeLibrary` returns the runtime's error instead of success.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 57bba448d.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ### Fewer ways for bad input or low video memory to break a session
 A light with a NaN value from a mod file or the Remix API is no longer rendered with it, which could turn the picture black. A mod's NaN takes the default of its attribute, and the API refuses the light. A buffer or image whose video memory cannot be allocated no longer leaves its Vulkan object behind, and a host that presents through an external swapchain can present before the first rendered frame.
 - Options: none.

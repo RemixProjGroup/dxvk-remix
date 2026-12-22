@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-22: through the bridge, `remixapi_InitializeLibrary` returns the error of the 64-bit
+  runtime when that did not initialize its API. Before, it returned success, and the 64-bit
+  process crashed when the game created its device. No interface or header change.
 - 2026-12-22: light creates and updates return `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a
   NaN in the radiance, size, shaping or volumetric scale, and for a position that is not
   finite. Before, such a light was accepted. No interface or header change.
