@@ -4301,6 +4301,34 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#2026-12-20" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-20
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-20">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-fear-2-running-out-of-address-space-during-level-loading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix F.E.A.R. 2 running out of address space during level loading
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#2026-12-19" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -11334,6 +11362,34 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#2026-12-20" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2026-12-20
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2026-12-20">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fix-fear-2-running-out-of-address-space-during-level-loading" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fix F.E.A.R. 2 running out of address space during level loading
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#2026-12-19" class="md-nav__link">
@@ -18384,6 +18440,12 @@
 - Commits: abc1234, def5678.
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
+<h2 id="2026-12-20">2026-12-20<a class="headerlink" href="#2026-12-20" title="Permanent link">&para;</a></h2>
+<h3 id="fix-fear-2-running-out-of-address-space-during-level-loading">Fix F.E.A.R. 2 running out of address space during level loading<a class="headerlink" href="#fix-fear-2-running-out-of-address-space-during-level-loading" title="Permanent link">&para;</a></h3>
+<p>The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.
+For every game, a buffer or surface lock that cannot get memory now returns an error to the game, a buffer lock that starts past the end of the buffer is refused, and buffers follow the shared heap settings for their own usage.
+- Options: none.
+- Commits: the commit that adds this entry.</p>
 <h2 id="2026-12-19">2026-12-19<a class="headerlink" href="#2026-12-19" title="Permanent link">&para;</a></h2>
 <h3 id="fix-per-frame-api-draws-of-a-mesh-with-a-usd-replacement-drew-nothing">Fix: per-frame API draws of a mesh with a USD replacement drew nothing<a class="headerlink" href="#fix-per-frame-api-draws-of-a-mesh-with-a-usd-replacement-drew-nothing" title="Permanent link">&para;</a></h3>
 <p>A <code>DrawInstance</code> (not retained) of a mesh that a mod replaces in <code>/RootNode/meshes/mesh_&lt;hash&gt;</code> showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and <code>IgnoreAntiCulling</code> API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. <code>remix_testhost --usd-mod</code> also draws the replaced cube as a plain per-frame <code>DrawInstance</code>.
