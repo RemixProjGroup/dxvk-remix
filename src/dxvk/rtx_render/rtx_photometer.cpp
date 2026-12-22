@@ -152,25 +152,25 @@ namespace dxvk {
                   double(std::log2(PreExposure::get())));
     }
     RemixGui::DragFloat("Host lights (stops)", &HostCalibration::lightsEvObject(), 0.05f, -24.0f, 24.0f, "%.2f");
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.lightsEv: converts the game's light units to physical.");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.lightsEv: converts the game's light units to physical.");
     RemixGui::DragFloat("Host emissives vs lights (stops)", &HostCalibration::emissiveOffsetEvObject(), 0.05f, -24.0f, 24.0f, "%.2f");
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.emissiveOffsetEv: emissives are scaled by 2^(lightsEv + this).");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.emissiveOffsetEv: emissives are scaled by 2^(lightsEv + this).");
     RemixGui::Checkbox("Effects glow relative to exposure", &HostCalibration::exposureRelativeEmissiveBlendsObject());
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.exposureRelativeEmissiveBlends: additive and other emissive-blend "
-                                            "effects emit relative to the exposure, as the game drew them after its own.");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.exposureRelativeEmissiveBlends: additive and other emissive-blend "
+                                  "effects emit relative to the exposure, as the game drew them after its own.");
     RemixGui::Checkbox("Alpha-blended glow follows opacity", &HostCalibration::emissiveFollowsAlphaBlendObject());
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.emissiveFollowsAlphaBlend: an alpha-blended surface emits in proportion to its "
-                                            "opacity, so transparent texels of a glowing card do not glow.");
+    RemixGui::SetTooltipToLastRow("rtx.emissiveFollowsAlphaBlend: an alpha-blended surface emits in proportion to its "
+                                  "opacity, so transparent texels of a glowing card do not glow.");
     RemixGui::DragFloat("Effect glow display level", &HostCalibration::emissiveBlendDisplayLevelObject(), 0.01f, 0.0f, 16.0f, "%.2f");
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.emissiveBlendDisplayLevel: the exposed level of such an effect "
-                                            "at emissive intensity 1.");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.emissiveBlendDisplayLevel: the exposed level of such an effect "
+                                  "at emissive intensity 1.");
     RemixGui::Checkbox("First-person glow relative to exposure", &HostCalibration::exposureRelativeViewModelEmissiveObject());
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.exposureRelativeViewModelEmissive: glowing parts of the view model "
-                                            "(weapon lights, a wrist screen) look the same on screen at any exposure, so auto "
-                                            "exposure in a dark place does not wash them out.");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.exposureRelativeViewModelEmissive: glowing parts of the view model "
+                                  "(weapon lights, a wrist screen) look the same on screen at any exposure, so auto "
+                                  "exposure in a dark place does not wash them out.");
     RemixGui::DragFloat("First-person glow reference exposure", &HostCalibration::viewModelEmissiveReferenceExposureObject(), 0.01f, 0.01f, 64.0f, "%.2f");
-    RemixGui::SetTooltipToLastWidgetOnHover("rtx.hostCalibration.viewModelEmissiveReferenceExposure: the exposure at which they "
-                                            "glow at their authored level. Higher = brighter.");
+    RemixGui::SetTooltipToLastRow("rtx.hostCalibration.viewModelEmissiveReferenceExposure: the exposure at which they "
+                                  "glow at their authored level. Higher = brighter.");
   }
 
 }

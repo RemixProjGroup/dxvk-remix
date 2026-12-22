@@ -297,7 +297,7 @@ namespace dxvk {
 
   void showVariantTablesImguiSettings() {
     RemixGui::Checkbox("Shader Variants: Fall Back While Compiling", &RtxOptions::Shader::slimFallbackWhileCompilingObject());
-    RemixGui::SetTooltipToLastWidgetOnHover(
+    RemixGui::SetTooltipToLastRow(
       "rtx.shader.slimFallbackWhileCompiling. A compute pass binds the chosen variant only once its\n"
       "pipeline is compiled; until then it binds the next matching (larger) table entry, so a cold variant does not stall the\n"
       "frame. Same image. [VariantTable] fallback in the log names the entries.");

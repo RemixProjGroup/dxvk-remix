@@ -108,6 +108,14 @@ What that means for releases:
   the menus, `rtx.fsr.forceNonMl`, the fallback when a version cannot start, and rendering at
   the output resolution when FSR cannot run.
 
+### OpenRemix particle emitters
+
+- **Raster particles** (`rtx_raster_particles.*`, `shaders/rtx/pass/particles/raster_particles_*`): the
+  emitter model, the range allocator, the rain and snow presets, the GPU simulate and spawn passes and the
+  billboard shapes are ported from OpenRemix's particle emitters
+  (https://github.com/OpenRenderCollective/OpenRemix, PR #21, by Kim2091), Apache License 2.0.
+  The port is rewritten in Slang on this runtime's resources and lighting.
+
 ## Ideas from other projects
 
 ### Denoising

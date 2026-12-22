@@ -11,7 +11,9 @@
 //     on the user's own setting, so the preset follows the user's tuning;
 //   - weather.bindings = id, id, ...: the game weathers it stands for (any strings the game reports);
 //   - weather.transitionSeconds = s: how long the sky takes to blend into it (optional);
-//   - weather.enabled = false: the preset no longer answers to its bindings (optional).
+//   - weather.enabled = false: the preset no longer answers to its bindings (optional);
+//   - weather.rain = 0..1, weather.snow = 0..1: how much rain and snow the raster particles show while the
+//     preset shows (optional, default 0), blended like the sky (documentation/RasterParticles.md).
 // NUMOS's own presets (Clear ... Altostratus) are written to the folder as ordinary files once per
 // folder (.numos-presets-written records which); from then on they are edited, renamed and deleted
 // like any other, and a deleted one stays deleted.
@@ -88,6 +90,8 @@ namespace dxvk {
       std::vector<std::string> bindings; // game weather ids
       float transitionSeconds = -1.0f;   // < 0: rtx.weather.transitionSeconds
       bool enabled = true;               // false: the bindings are ignored
+      float rain = 0.0f;                 // weather.rain, 0..1: the rain amount raster particles show
+      float snow = 0.0f;                 // weather.snow, 0..1
       std::unique_ptr<numos::Settings> values;  // only the keys in `set` mean anything
       std::vector<bool> set;             // indexed like numos::settingInfos()
       std::vector<bool> relative;        // indexed like `set`: the value multiplies the user's setting
@@ -111,6 +115,10 @@ namespace dxvk {
     // Once per rendered frame, render thread: the settings NUMOS renders this frame, the presets
     // (and any held seed weather) applied and blended over `base`.
     const numos::Settings& update(const numos::Settings& base, float deltaSeconds);
+
+    // The rain and snow amounts (weather.rain, weather.snow) of what update() last returned, blended like the sky.
+    // Returns false before the first update.
+    bool precipitation(float& rain, float& snow) const;
 
     // The weather fields of what update() last returned (for seeds).
     const numos::WeatherSnapshot* currentSnapshot() const;

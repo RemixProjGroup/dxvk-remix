@@ -576,6 +576,10 @@ struct SceneDraw {
 
   bool isUsingRaytracedRenderTarget = false;
 
+  // Camera rays skip the instance, PSR and indirect rays see it (remixapi_InstanceInfoRayVisibilityEXT,
+  // secondary_rays in rtx_host_particles.h).
+  bool secondaryRaysOnly = false;
+
   // The draw's geometry is new every frame, as the particle system's output is. Its instance is collected the first
   // frame it is not drawn, whatever rtx.numFramesToKeepInstances is.
   bool newGeometryEveryFrame = false;
@@ -816,6 +820,9 @@ struct BlasEntry {
   uint64_t retainedPinGeneration = 0;
 
   Rc<PooledBlas> dynamicBlas = nullptr;
+  // rtx.rebuildParticleBlas: the per-geometry BLAS the previous build left, which takes the next full build once no
+  // TLAS still in use can reference it. Particle geometry rebuilt every frame alternates between the two.
+  Rc<PooledBlas> spareDynamicBlas = nullptr;
 
   std::vector<VkAccelerationStructureGeometryKHR> buildGeometries;
   std::vector<VkAccelerationStructureBuildRangeInfoKHR> buildRanges;
@@ -958,6 +965,7 @@ enum class RtxFramePassStage {
   FSR,
   TAA,
   DustParticles,
+  RasterParticles,
   Bloom,
   PostFX,
   AutoExposure_Histogram,
