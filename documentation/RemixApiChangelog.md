@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-22: the 32-bit bridge client exports `remixapi_UpdateMaterial`,
+  `remixapi_UpdateTexture`, `remixapi_CreateConfigLayer`, `remixapi_SetConfigLayerBlends`,
+  `remixapi_DestroyConfigLayer` and `remixapi_GetConfigValue`. No interface or header change.
+  See `docs/RemixApi.md`, "Updates and config layers through the bridge".
 - 2026-12-21: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
   `occlusionTexture` (`uint64_t` hash of a linear texture created via
   `remixapi_CreateTexture`, 0 = none), whose red channel multiplies

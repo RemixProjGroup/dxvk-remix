@@ -145,7 +145,9 @@ client forwards:
 The client also exports `remixapi_RegisterCallbacks` and the color grading functions (`remixapi_SetColorGradePreset`
 and the rest, see [RemixApi.md](../docs/RemixApi.md#color-grading-named-exports)), the
 [retained-instance calls](../docs/RemixApi.md#retained-instances-through-the-bridge) and the
-[host-settings calls](../docs/RemixApi.md#host-settings-through-the-bridge). It exports none of the other named exports.
+[host-settings calls](../docs/RemixApi.md#host-settings-through-the-bridge), and
+[`remixapi_UpdateMaterial`, `remixapi_UpdateTexture` and the config layer calls](../docs/RemixApi.md#updates-and-config-layers-through-the-bridge).
+It exports none of the other named exports.
 
 Chained structs: the client forwards the opaque, subsurface, translucent, portal, albedo tint and sky-lit particle
 (`remixapi_MaterialInfoOpaqueSkyLitParticleEXT`) extensions of a material; the geometry refresh and asset key of a mesh;

@@ -46,3 +46,11 @@ EXPORTS
 
   ; The client's CPU copies of surfaces and buffers (resolve by name).
   BridgeClient_GetMemoryStats @ 59
+
+  ; Updates of live materials and textures, and config layers (resolve by name, as the runtime's exports).
+  remixapi_UpdateMaterial @ 60
+  remixapi_UpdateTexture @ 61
+  remixapi_CreateConfigLayer @ 62
+  remixapi_SetConfigLayerBlends @ 63
+  remixapi_DestroyConfigLayer @ 64
+  remixapi_GetConfigValue @ 65

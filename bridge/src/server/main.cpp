@@ -35,6 +35,7 @@
 #include "util_hack_d3d_debug.h"
 #include "util_messagechannel.h"
 #include "util_modulecommand.h"
+#include "util_once.h"
 #include "util_process.h"
 #include "util_remixapi.h"
 #include "util_seh.h"
@@ -548,6 +549,107 @@ void publishHostSettingsGeneration() {
   if (const auto fn = remixapi::runtimeExport<PFN_remixapi_GetHostSettingsGeneration>("remixapi_GetHostSettingsGeneration")) {
     pBlock->hostSettingsGeneration.store(static_cast<uint32_t>(fn()), std::memory_order_relaxed);
     pBlock->hostSettingsPublished.store(1, std::memory_order_release);
+  }
+}
+
+// The chained structs of one material, kept here until the call returns.
+struct MaterialExtensions {
+  struct Structs {
+    serialize::MaterialInfoOpaque opaque;
+    serialize::MaterialInfoOpaqueSubsurface opaqueSubsurface;
+    serialize::MaterialInfoTranslucent translucent;
+    serialize::MaterialInfoPortal portal;
+    serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
+    serialize::MaterialInfoOpaqueAlbedoTint albedoTint;
+  } structs;
+  // Flat structs (remixapi_MaterialInfoMappingEXT among them), rebuilt with this process's header.
+  VNextChain flats;
+
+  MaterialExtensions() {
+    memset(&structs, 0, sizeof(structs));
+  }
+};
+
+// Reads the material description that the client's sendMaterialInfo() sends. The chained structs live in exts.
+void pullMaterialInfo(const char* command, serialize::MaterialInfo& matInfo, MaterialExtensions& exts) {
+  const auto matInfoSType = remixapi::pullSType();
+  assert(matInfoSType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO);
+  (void) matInfoSType;
+  deserializeFromQueue(matInfo);
+  
+  matInfo.pNext = nullptr;
+
+  bool bMatExtExists = remixapi::pullBool();
+  auto* pInfoProto = &getInfoProto(matInfo);
+  while(bMatExtExists) {
+    const auto extSType = remixapi::pullSType();
+    switch (extSType) {
+      case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT:
+      {
+        assert(!exts.structs.opaque.pNext);
+        deserializeFromQueue(exts.structs.opaque);
+        pInfoProto->pNext = &(exts.structs.opaque);
+        pInfoProto = &getInfoProto(exts.structs.opaque);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT:
+      {
+        assert(!exts.structs.opaqueSubsurface.pNext);
+        deserializeFromQueue(exts.structs.opaqueSubsurface);
+        pInfoProto->pNext = &(exts.structs.opaqueSubsurface);
+        pInfoProto = &getInfoProto(exts.structs.opaqueSubsurface);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT:
+      {
+        assert(!exts.structs.translucent.pNext);
+        deserializeFromQueue(exts.structs.translucent);
+        pInfoProto->pNext = &(exts.structs.translucent);
+        pInfoProto = &getInfoProto(exts.structs.translucent);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT:
+      {
+        assert(!exts.structs.portal.pNext);
+        deserializeFromQueue(exts.structs.portal);
+        pInfoProto->pNext = &(exts.structs.portal);
+        pInfoProto = &getInfoProto(exts.structs.portal);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
+      {
+        assert(!exts.structs.skyLitParticle.pNext);
+        deserializeFromQueue(exts.structs.skyLitParticle);
+        pInfoProto->pNext = &(exts.structs.skyLitParticle);
+        pInfoProto = &getInfoProto(exts.structs.skyLitParticle);
+        break;
+      }
+      case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT:
+      {
+        assert(!exts.structs.albedoTint.pNext);
+        deserializeFromQueue(exts.structs.albedoTint);
+        pInfoProto->pNext = &(exts.structs.albedoTint);
+        pInfoProto = &getInfoProto(exts.structs.albedoTint);
+        break;
+      }
+      default:
+      {
+        if (remixapi_discovery::isFlatStruct(extSType)) {
+          void* pBody = nullptr;
+          const uint32_t bodySize = DeviceBridge::get_data(&pBody);
+          if (pBody != nullptr && bodySize >= 2 * sizeof(uint32_t) && bodySize <= remixapi_discovery::kMaxFlatBodySize) {
+            void* const pFlat = rebuildFlatStruct(extSType, pBody, bodySize, exts.flats);
+            pInfoProto->pNext = pFlat;
+            pInfoProto = static_cast<AnyInfoPrototype*>(pFlat);
+            pInfoProto->pNext = nullptr;
+          }
+          break;
+        }
+        Logger::warn(std::string("[") + command + "] Unknown sType. Skipping.");
+        break;
+      }
+    }
+    bMatExtExists = remixapi::pullBool();
   }
 }
 
@@ -3358,100 +3460,9 @@ void ProcessDeviceCommandQueue() {
        */
       case RemixApi_CreateMaterial:
       {
-        // Rather than allocate deserialized struct extensions on the heap,
-        // allocate them locally, since we know only one instance will be
-        // supported at a time
-        struct MaterialExtensions {
-          serialize::MaterialInfoOpaque opaque;
-          serialize::MaterialInfoOpaqueSubsurface opaqueSubsurface;
-          serialize::MaterialInfoTranslucent translucent;
-          serialize::MaterialInfoPortal portal;
-          serialize::MaterialInfoOpaqueSkyLitParticle skyLitParticle;
-          serialize::MaterialInfoOpaqueAlbedoTint albedoTint;
-        } exts;
-        memset(&exts, 0, sizeof(MaterialExtensions));
-        // Flat structs (remixapi_MaterialInfoMappingEXT among them), rebuilt with this process's header.
-        VNextChain flatExts;
-
-        const auto matInfoSType = remixapi::pullSType();
-        assert(matInfoSType == REMIXAPI_STRUCT_TYPE_MATERIAL_INFO);
+        MaterialExtensions exts;
         serialize::MaterialInfo matInfo;
-        deserializeFromQueue(matInfo);
-        
-        matInfo.pNext = nullptr;
-
-        bool bMatExtExists = remixapi::pullBool();
-        auto* pInfoProto = &getInfoProto(matInfo);
-        while(bMatExtExists) {
-          const auto extSType = remixapi::pullSType();
-          switch (extSType) {
-            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT:
-            {
-              assert(!exts.opaque.pNext);
-              deserializeFromQueue(exts.opaque);
-              pInfoProto->pNext = &(exts.opaque);
-              pInfoProto = &getInfoProto(exts.opaque);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SUBSURFACE_EXT:
-            {
-              assert(!exts.opaqueSubsurface.pNext);
-              deserializeFromQueue(exts.opaqueSubsurface);
-              pInfoProto->pNext = &(exts.opaqueSubsurface);
-              pInfoProto = &getInfoProto(exts.opaqueSubsurface);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_TRANSLUCENT_EXT:
-            {
-              assert(!exts.translucent.pNext);
-              deserializeFromQueue(exts.translucent);
-              pInfoProto->pNext = &(exts.translucent);
-              pInfoProto = &getInfoProto(exts.translucent);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_PORTAL_EXT:
-            {
-              assert(!exts.portal.pNext);
-              deserializeFromQueue(exts.portal);
-              pInfoProto->pNext = &(exts.portal);
-              pInfoProto = &getInfoProto(exts.portal);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_SKY_LIT_PARTICLE_EXT:
-            {
-              assert(!exts.skyLitParticle.pNext);
-              deserializeFromQueue(exts.skyLitParticle);
-              pInfoProto->pNext = &(exts.skyLitParticle);
-              pInfoProto = &getInfoProto(exts.skyLitParticle);
-              break;
-            }
-            case REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_ALBEDO_TINT_EXT:
-            {
-              assert(!exts.albedoTint.pNext);
-              deserializeFromQueue(exts.albedoTint);
-              pInfoProto->pNext = &(exts.albedoTint);
-              pInfoProto = &getInfoProto(exts.albedoTint);
-              break;
-            }
-            default:
-            {
-              if (remixapi_discovery::isFlatStruct(extSType)) {
-                void* pBody = nullptr;
-                const uint32_t bodySize = DeviceBridge::get_data(&pBody);
-                if (pBody != nullptr && bodySize >= 2 * sizeof(uint32_t) && bodySize <= remixapi_discovery::kMaxFlatBodySize) {
-                  void* const pFlat = rebuildFlatStruct(extSType, pBody, bodySize, flatExts);
-                  pInfoProto->pNext = pFlat;
-                  pInfoProto = static_cast<AnyInfoPrototype*>(pFlat);
-                  pInfoProto->pNext = nullptr;
-                }
-                break;
-              }
-              Logger::warn("[Api_CreateMaterial] Unknown sType. Skipping.");
-              break;
-            }
-          }
-          bMatExtExists = remixapi::pullBool();
-        }
+        pullMaterialInfo("RemixApi_CreateMaterial", matInfo, exts);
 
         auto bridgeHandle = DeviceBridge::get_data();
         remixapi_MaterialHandle remixApiHandle = nullptr;
@@ -4116,6 +4127,172 @@ void ProcessDeviceCommandQueue() {
         }
         ServerMessage c(Commands::Bridge_Response, currentUID);
         c.send_data(static_cast<uint32_t>(result));
+        break;
+      }
+
+      case RemixApi_UpdateMaterial:
+      {
+        MaterialHandle handle(DeviceBridge::get_data());
+        MaterialExtensions exts;
+        serialize::MaterialInfo matInfo;
+        pullMaterialInfo("RemixApi_UpdateMaterial", matInfo, exts);
+        // The handle names the material. The client cannot know the runtime's handle, which a hash would have to equal.
+        matInfo.hash = 0;
+
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_UpdateMaterial>("remixapi_UpdateMaterial");
+        if (!handle.isValid()) {
+          Logger::err("[RemixApi_UpdateMaterial] Invalid material handle!");
+        } else if (fn == nullptr) {
+          ONCE(Logger::err("[RemixApi_UpdateMaterial] The runtime has no UpdateMaterial."));
+        } else {
+          const remixapi_ErrorCode result = fn(handle, &matInfo);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_UpdateMaterial] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_UpdateTexture:
+      {
+        PULL_U(count);
+        std::vector<remixapi_TextureUpdateInfo> updates(count);
+        std::vector<std::vector<remixapi_TextureUpdateRect>> rects(count);
+        bool valid = true;
+        for (uint32_t i = 0; i < count; ++i) {
+          TextureHandle handle(DeviceBridge::get_data());
+          const bool known = handle.isValid();
+          valid = valid && known;
+          rects[i].resize(DeviceBridge::get_data());
+          for (remixapi_TextureUpdateRect& rect : rects[i]) {
+            rect.x = DeviceBridge::get_data();
+            rect.y = DeviceBridge::get_data();
+            rect.width = DeviceBridge::get_data();
+            rect.height = DeviceBridge::get_data();
+            rect.rowPitch = DeviceBridge::get_data();
+            void* pPixels = nullptr;
+            const uint32_t size = DeviceBridge::get_data(&pPixels);
+            rect.pixels = pPixels;
+            valid = valid && pPixels != nullptr && size == uint64_t(rect.rowPitch) * rect.height;
+          }
+          updates[i].texture = known ? static_cast<remixapi_TextureHandle>(handle) : nullptr;
+          updates[i].rects_values = rects[i].data();
+          updates[i].rects_count = static_cast<uint32_t>(rects[i].size());
+        }
+
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_UpdateTexture>("remixapi_UpdateTexture");
+        if (!valid) {
+          Logger::err("[RemixApi_UpdateTexture] Invalid texture handle or pixels! The whole batch is dropped.");
+        } else if (fn == nullptr) {
+          ONCE(Logger::err("[RemixApi_UpdateTexture] The runtime has no UpdateTexture."));
+        } else {
+          const remixapi_ErrorCode result = fn(updates.data(), count);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_UpdateTexture] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_CreateConfigLayer:
+      {
+        void* pPath = nullptr;
+        const uint32_t pathSize = DeviceBridge::get_data(&pPath);
+        const std::wstring path = pathSize != 0 && pPath != nullptr
+          ? std::wstring(static_cast<const wchar_t*>(pPath), pathSize / sizeof(wchar_t))
+          : std::wstring();
+        PULL_U(valueCount);
+        std::string layerName;
+        std::vector<std::string> texts;
+        std::vector<remixapi_ConfigLayerValue> values(valueCount);
+        if (valueCount != 0) {
+          layerName = pullString();
+          for (uint32_t i = 0; i < valueCount * 2; ++i) {
+            texts.push_back(pullString());
+          }
+          for (uint32_t i = 0; i < valueCount; ++i) {
+            values[i] = { texts[i * 2].c_str(), texts[i * 2 + 1].c_str() };
+          }
+        }
+        remixapi_ConfigLayerInfoEXT info = {};
+        info.sType = REMIXAPI_STRUCT_TYPE_CONFIG_LAYER_INFO_EXT;
+        info.confPath = path.empty() ? nullptr : path.c_str();
+        info.values_values = valueCount != 0 ? values.data() : nullptr;
+        info.values_count = valueCount;
+        info.layerName = valueCount != 0 ? layerName.c_str() : nullptr;
+        info.priority = DeviceBridge::get_data();
+        void* pStrength = nullptr;
+        DeviceBridge::get_data(&pStrength);
+        void* pThreshold = nullptr;
+        DeviceBridge::get_data(&pThreshold);
+
+        uint64_t handle = 0;
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_CreateConfigLayer>("remixapi_CreateConfigLayer");
+        if (fn != nullptr && pStrength != nullptr && pThreshold != nullptr) {
+          memcpy(&info.initialStrength, pStrength, sizeof(float));
+          memcpy(&info.initialThreshold, pThreshold, sizeof(float));
+          result = fn(&info, &handle);
+        }
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(result));
+        c.send_many(static_cast<uint32_t>(handle & 0xFFFFFFFFull), static_cast<uint32_t>(handle >> 32));
+        break;
+      }
+
+      case RemixApi_SetConfigLayerBlends:
+      {
+        PULL_U(count);
+        void* pBlends = nullptr;
+        const uint32_t size = DeviceBridge::get_data(&pBlends);
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_SetConfigLayerBlends>("remixapi_SetConfigLayerBlends");
+        if (fn != nullptr && pBlends != nullptr && size == count * sizeof(remixapi_ConfigLayerBlend)) {
+          std::vector<remixapi_ConfigLayerBlend> blends(count);
+          memcpy(blends.data(), pBlends, size);
+          const remixapi_ErrorCode result = fn(blends.data(), count);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_SetConfigLayerBlends] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_DestroyConfigLayer:
+      {
+        const uint64_t handle = pullU64();
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_DestroyConfigLayer>("remixapi_DestroyConfigLayer")) {
+          const remixapi_ErrorCode result = fn(handle);
+          if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+            Logger::err(format_string("[RemixApi_DestroyConfigLayer] Remix API call failed with %d.", result));
+          }
+        }
+        break;
+      }
+
+      case RemixApi_GetConfigValue:
+      {
+        const std::string key = pullString();
+        remixapi_ErrorCode result = REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        std::vector<char> value;
+        if (const auto fn = remixapi::runtimeExport<PFN_remixapi_GetConfigValue>("remixapi_GetConfigValue")) {
+          uint32_t size = 0;
+          result = fn(key.c_str(), nullptr, &size);
+          // The value can grow between the two calls, because the render thread resolves options.
+          while (result == REMIXAPI_ERROR_CODE_SUCCESS || result == REMIXAPI_ERROR_CODE_BUFFER_TOO_SMALL) {
+            value.resize(size);
+            result = fn(key.c_str(), value.data(), &size);
+            if (result == REMIXAPI_ERROR_CODE_SUCCESS) {
+              value.resize(size);
+              break;
+            }
+          }
+        }
+        if (result != REMIXAPI_ERROR_CODE_SUCCESS) {
+          value.clear();
+        }
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(result));
+        c.send_data(static_cast<uint32_t>(value.size()), value.data());
         break;
       }
 

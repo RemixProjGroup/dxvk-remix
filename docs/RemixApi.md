@@ -1658,6 +1658,23 @@ brings every value along.
 
 ---
 
+## Updates and config layers through the bridge
+
+The 32-bit bridge client exports `remixapi_UpdateMaterial`, `remixapi_UpdateTexture`, `remixapi_CreateConfigLayer`,
+`remixapi_SetConfigLayerBlends`, `remixapi_DestroyConfigLayer` and `remixapi_GetConfigValue` under the runtime's names.
+Resolve them with `GetProcAddress` on the client's `d3d9.dll`. A client that lacks them is older than this feature.
+
+| Call | Waits for the server | Result |
+| :-- | :-- | :-- |
+| `remixapi_UpdateMaterial` | No | `INVALID_ARGUMENTS` for a null description or a handle the client never made. A change of material type shows only in the server's log. The handle names the material, so `hash` is not read. |
+| `remixapi_UpdateTexture` | No | The runtime's own results for a bad rectangle, a compressed format and a destroyed texture. The client sends only the rows' own bytes, without the padding of `rowPitch`. |
+| `remixapi_CreateConfigLayer` | Yes | The runtime's own. A relative `confPath` is resolved in the game's working folder. |
+| `remixapi_SetConfigLayerBlends`, `remixapi_DestroyConfigLayer` | No | `INVALID_ARGUMENTS` for a null array with a count, a non-finite value or a handle of 0. Any other handle that is not live shows only in the server's log. |
+| `remixapi_GetConfigValue` | Yes | The runtime's own. Do not call it every frame: the wait lasts until the server has done everything the game queued before. |
+
+A texture made with `remixapi_TextureInfoHostImportEXT` and a `vkFormat` can be updated when its `dataSize` is exactly the
+size of its mips. Otherwise the client cannot tell the size of a texel and returns `FEATURE_UNAVAILABLE`.
+
 ## v-next through the bridge (1.5)
 
 The 32-bit bridge carries the v-next calls of 1.2 to 1.5 for callers that pass
