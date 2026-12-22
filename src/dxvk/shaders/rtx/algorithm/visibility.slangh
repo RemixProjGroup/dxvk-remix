@@ -442,7 +442,7 @@ VisibilityResult traceVisibilityRay<let VisibilityMode : uint>(
         // the attenuation, and ends the search only in first-hit mode. An unknown one, or a surface without data, takes
         // the path below. With only the counters on, the state is counted but not used.
         uint softOmmCandidate = SOFT_OMM_STATE_NONE;
-        if (cb.surfaceSoftOmmTable != 0xFFFFFFFFu)
+        if (SOFT_OMM_TABLE_BOUND)
         {
           softOmmCandidate = softOmmCandidateState(rayHitInfo, rayQuery.CandidateTriangleBarycentrics(), usePreviousTLAS);
           softOmmCountCandidate(softOmmCandidate);

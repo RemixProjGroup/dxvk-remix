@@ -1549,6 +1549,12 @@ void resolveVertexUnordered<
 
     const Surface surface = surfaces[uint(rayInteraction.surfaceIndex)]; 
 
+    // A walk that resolves decals only has nothing to do for a particle, so it does not evaluate its material.
+    if (!ENABLE_PARTICLES && !(isTriangle && surfaceIsDecal(surface)))
+    {
+      continue;
+    }
+
     if (isTriangle)
       surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
 

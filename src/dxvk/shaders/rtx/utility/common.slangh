@@ -30,10 +30,18 @@
 static uvec2 g_compactPsrPixel;
 #endif
 
+#if defined(INDIRECT_DEFERRED_PASS) && !defined(RAY_PIPELINE)
+// rtx.integrateIndirect.splitSharcQuery. The deferred query kernel takes its pixel from a list rather than its thread position,
+// and main() sets this before any code asks for the pixel (integrate_indirect.slang).
+static uvec2 g_indirectDeferredPixel;
+#endif
+
 uvec3 getDispatchRaysIndex()
 {
 #ifdef RAY_PIPELINE
   return DispatchRaysIndex();
+#elif defined(INDIRECT_DEFERRED_PASS)
+  return uvec3(g_indirectDeferredPixel, 0);
 #elif defined(GBUFFER_COMPACT_PSR)
   return uvec3(g_compactPsrPixel, 0);
 #else

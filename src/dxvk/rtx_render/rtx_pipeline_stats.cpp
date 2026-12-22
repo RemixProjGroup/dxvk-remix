@@ -1,6 +1,7 @@
 #include "../dxvk_pipecache.h"
 #include "rtx_pipeline_stats.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <mutex>
@@ -101,6 +102,31 @@ namespace dxvk {
     }
   }
 
+
+  uint32_t RtxSubgroupSize::requiredSize(const std::string& shaderName) {
+    if (!s_supported.load(std::memory_order_relaxed)) {
+      return 0;
+    }
+    const std::string& list = subgroupSize32();
+    size_t begin = 0;
+    while (begin < list.size()) {
+      const size_t comma = std::min(list.find(',', begin), list.size());
+      size_t first = begin;
+      size_t last = comma;
+      while (first < last && std::isspace(static_cast<unsigned char>(list[first]))) {
+        ++first;
+      }
+      while (last > first && std::isspace(static_cast<unsigned char>(list[last - 1]))) {
+        --last;
+      }
+      const std::string part = list.substr(first, last - first);
+      if (!part.empty() && (part == "*" || shaderName.find(part) != std::string::npos)) {
+        return 32;
+      }
+      begin = comma + 1;
+    }
+    return 0;
+  }
 
   std::string RtxPipelineStats::shaderName(const DxvkShader* shader) {
     if (shader == nullptr)

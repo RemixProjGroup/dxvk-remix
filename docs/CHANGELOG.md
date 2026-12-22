@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Opt-in: a smaller SHARC query for paths that end in the cache, and 32-wide compute shaders
+`rtx.integrateIndirect.splitSharcQuery` runs the SHARC query compute kernel as two dispatches. A small one finishes the indirect paths that end at the sky or in the radiance cache at their first opaque hit, and the whole query runs through an indirect dispatch for the other pixels only. The deferred-flush SHARC update gets smaller kernels under the same option. `rtx.compute.subgroupSize32` requests 32 invocations per subgroup for the runtime's compute shaders by name. Always on: the decal pass is skipped on frames without unordered geometry, and a decal-only walk no longer evaluates the material of particles.
+- Options: added `rtx.integrateIndirect.splitSharcQuery` (default off), `rtx.compute.subgroupSize32` (default empty). Both are independent of the graphics presets, because they do not trade quality.
+- Measured: RX 9070 XT, Fallout: New Vegas at 1440p with FSR Performance, one fixed view, on a build of the New Vegas runtime branch. SHARC query 7.0 to 7.6 ms → 4.2 to 4.4 ms with both options. Single runs that vary by about 5 %.
+- Commits: the commit that adds this entry.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.

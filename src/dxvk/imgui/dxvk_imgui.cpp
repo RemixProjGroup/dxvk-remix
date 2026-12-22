@@ -4407,6 +4407,8 @@ namespace dxvk {
         "rtx.integrateIndirect.rayQueryComputeKernel. Off, Ray Query mode traces the ray query kernel as a ray generation shader\n"
         "on NVIDIA GPUs, where the compute dispatch of this kernel faults the device, and the SHARC update and query run through\n"
         "their ray tracing pipelines there. Other GPUs always run the compute kernels.");
+      RemixGui::Checkbox("Split SHARC Query Compute Kernel", &DxvkPathtracerIntegrateIndirect::splitSharcQueryObject());
+      RemixGui::InputText("Compute Shaders with 32 Invocations per Subgroup (restart required)", &RtxSubgroupSize::subgroupSize32Object());
       showVariantTablesImguiSettings();
       showFrameFeaturesImguiSettings();
       RemixGui::Checkbox("Log Pipeline Shader Stats (restart required)", &RtxPipelineStats::logPipelineStatsObject());

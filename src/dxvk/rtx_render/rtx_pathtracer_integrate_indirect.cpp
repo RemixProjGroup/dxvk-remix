@@ -240,6 +240,10 @@
 #include <rtx_shaders/integrate_indirect_sharc_update4_rayquery_wboit_leanls_df.h>
 #include <rtx_shaders/integrate_indirect_sharc_update8_rayquery_wboit_leanls_df.h>
 #include <rtx_shaders/integrate_indirect_sharc_query_rayquery_wboit_leanls.h>
+#include <rtx_shaders/integrate_indirect_sharc_query_rayquery_wboit_leanls_cache.h>
+#include <rtx_shaders/integrate_indirect_sharc_query_rayquery_wboit_leanls_deferred.h>
+#include <rtx_shaders/integrate_indirect_sharc_update4_rayquery_wboit_leanls_lite_df.h>
+#include <rtx_shaders/integrate_indirect_sharc_update8_rayquery_wboit_leanls_lite_df.h>
 #include <rtx_shaders/integrate_indirect_rayquery_wboit_lean.h>
 #include <rtx_shaders/integrate_indirect_raygen_neeCache_wboit_nopom.h>
 #include <rtx_shaders/integrate_indirect_raygen_ser_neeCache_wboit_nopom.h>
@@ -534,6 +538,17 @@ namespace dxvk {
         auto slots = IntegrateIndirectSharcBaseShader::getResourceSlots();
         slots.push_back({ SHARC_BINDING_HASH, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT });
         slots.push_back({ SHARC_BINDING_RESOLVED, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT });
+        return slots;
+      }
+    };
+
+    // rtx.integrateIndirect.splitSharcQuery: the query plus the pixel list the cache pass writes and the deferred pass reads.
+    class IntegrateIndirectSharcSplitQueryShader : public IntegrateIndirectSharcQueryShader {
+    public:
+      static std::vector<dxvk::DxvkResourceSlot> getResourceSlots() {
+        auto slots = IntegrateIndirectSharcQueryShader::getResourceSlots();
+        slots.push_back({ INTEGRATE_INDIRECT_BINDING_DEFERRED_LIST, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT });
+        slots.push_back({ INTEGRATE_INDIRECT_BINDING_DEFERRED_ARGS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_IMAGE_VIEW_TYPE_MAX_ENUM, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT });
         return slots;
       }
     };
@@ -1077,6 +1092,14 @@ namespace dxvk {
       if (wboitEnabled) {
         getSharcQueryComputeShader(wboitEnabled, SlimLevel::LeanLightSampler);
       }
+      if (wboitEnabled && splitSharcQuery()) {
+        GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcSplitQueryShader, integrate_indirect_sharc_query_rayquery_wboit_leanls_cache);
+        GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcSplitQueryShader, integrate_indirect_sharc_query_rayquery_wboit_leanls_deferred);
+        if (deferredFlush) {
+          GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcUpdateDeferredShader, integrate_indirect_sharc_update4_rayquery_wboit_leanls_lite_df);
+          GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcUpdateDeferredShader, integrate_indirect_sharc_update8_rayquery_wboit_leanls_lite_df);
+        }
+      }
       return;
     }
     for (int32_t depth4 = 1; depth4 >= 0; depth4--) {
@@ -1521,6 +1544,62 @@ namespace dxvk {
     return shaders;
   }
 
+  bool DxvkPathtracerIntegrateIndirect::indirectLitePossible(RtxContext* ctx, const RaytraceArgs& args) {
+    uint32_t blockers = 0;
+    blockers |= ctx->getCommonObjects()->metaNeeCache().isActive() || args.neeCacheArgs.enable ? 1u << 0 : 0u;
+    blockers |= args.enableUnorderedResolveInIndirectRays ? 1u << 1 : 0u;
+    blockers |= args.lightSamplingMode != 0 ? 1u << 2 : 0u;
+    blockers |= args.surfaceSoftOmmTable != 0xFFFFFFFFu ? 1u << 3 : 0u;
+    blockers |= ctx->getFrameFeatures().has(RtFrameFeatures::kScenePortalMaterial) ? 1u << 4 : 0u;
+    blockers |= args.debugView != DEBUG_VIEW_DISABLED ? 1u << 5 : 0u;
+    blockers |= args.lightRanges[lightTypeRect].count != 0 || args.lightRanges[lightTypeDisk].count != 0 ||
+                args.lightRanges[lightTypeCylinder].count != 0 ? 1u << 6 : 0u;
+    if (blockers != m_loggedLiteBlockers) {
+      m_loggedLiteBlockers = blockers;
+      Logger::info(str::format("[IntegrateIndirect] lite kernels: ", blockers == 0 ? "active" : "off", ", blockers 0x", std::hex, blockers,
+                               std::dec, " (bits: 0 NEE cache, 1 unordered resolving, 2 light BVH, 3 software micromaps, "
+                               "4 portal material, 5 debug view, 6 light types)"));
+    }
+    return blockers == 0;
+  }
+
+  bool DxvkPathtracerIntegrateIndirect::prepareDeferredQueryBuffers(const uint32_t pixelCount) {
+    if (pixelCount == 0) {
+      return false;
+    }
+    if (m_deferredQueryList != nullptr && m_deferredQueryArgs != nullptr && m_deferredQueryCapacity >= pixelCount) {
+      return true;
+    }
+    const uint32_t maxGroups = m_device->properties().core.properties.limits.maxComputeWorkGroupCount[0];
+    if ((uint64_t(pixelCount) + INTEGRATE_INDIRECT_DEFERRED_GROUP_SIZE - 1) / INTEGRATE_INDIRECT_DEFERRED_GROUP_SIZE > maxGroups) {
+      ONCE(Logger::warn("[IntegrateIndirect] splitSharcQuery: too many pixels for one indirect dispatch, keeping the single query."));
+      return false;
+    }
+    try {
+      DxvkBufferCreateInfo info = {};
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+      info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      info.size = VkDeviceSize(pixelCount) * sizeof(uint32_t);
+      Rc<DxvkBuffer> list = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHARC deferred query list");
+      if (m_deferredQueryArgs == nullptr) {
+        // Twice the reset size, so the per-frame reset is a partial update that DXVK records in order (no buffer rename).
+        DxvkBufferCreateInfo argsInfo = {};
+        argsInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        argsInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        argsInfo.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        argsInfo.size = 2 * INTEGRATE_INDIRECT_DEFERRED_ARGS_DWORDS * sizeof(uint32_t);
+        m_deferredQueryArgs = m_device->createBuffer(argsInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "SHARC deferred query args");
+      }
+      m_deferredQueryList = list;
+      m_deferredQueryCapacity = pixelCount;
+      return true;
+    } catch (const DxvkError& e) {
+      Logger::err(str::format("[IntegrateIndirect] splitSharcQuery: allocation failed, keeping the single query: ", e.message()));
+      return false;
+    }
+  }
+
   void DxvkPathtracerIntegrateIndirect::dispatchSharc(
     RtxContext* ctx,
     const Resources::RaytracingOutput& rtOutput,
@@ -1570,7 +1649,15 @@ namespace dxvk {
         updateSlimLevel = selectSharcVariantLevel(ctx, SlimPass::SharcUpdate, true, updateSlimLevel);
         noteSlimLevel(SlimPass::SharcUpdate, updateSlimLevel);
         const VkExtent3D workgroups = util::computeBlockCount(updateDims, VkExtent3D { 16, 8, 1 });
-        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getSharcUpdateComputeShader(depth4, wboitEnabled, deferredFlush, updateSlimLevel));
+        Rc<DxvkShader> updateShader;
+        if (deferredFlush && splitSharcQuery() && updateSlimLevel == SlimLevel::LeanLightSampler && indirectLitePossible(ctx, rtOutput.m_raytraceArgs)) {
+          updateShader = depth4
+            ? GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcUpdateDeferredShader, integrate_indirect_sharc_update4_rayquery_wboit_leanls_lite_df)
+            : GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcUpdateDeferredShader, integrate_indirect_sharc_update8_rayquery_wboit_leanls_lite_df);
+        } else {
+          updateShader = getSharcUpdateComputeShader(depth4, wboitEnabled, deferredFlush, updateSlimLevel);
+        }
+        ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, updateShader);
         ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
       } else {
         SlimLevel updateSlimLevel = selectSharcSlimLevel(ctx, rtOutput, ommEnabled, includePortals, wboitEnabled, false);
@@ -1620,6 +1707,29 @@ namespace dxvk {
         querySlimLevel = selectSharcVariantLevel(ctx, SlimPass::Integration, true, querySlimLevel);
         noteSlimLevel(SlimPass::Integration, querySlimLevel);
         const VkExtent3D workgroups = util::computeBlockCount(rayDims, VkExtent3D { 16, 8, 1 });
+        // The conditions are what the cache pass compiles out: see integrate_indirect.slang, "rtx.integrateIndirect.splitSharcQuery".
+        const RaytraceArgs& args = rtOutput.m_raytraceArgs;
+        if (splitSharcQuery() && querySlimLevel == SlimLevel::LeanLightSampler
+            && indirectLitePossible(ctx, args)
+            && args.sparseRenderingArgs.mode == SparseRenderingMode::Off
+            && prepareDeferredQueryBuffers(rayDims.width * rayDims.height)) {
+          const uint32_t resetArgs[INTEGRATE_INDIRECT_DEFERRED_ARGS_DWORDS] = { 0, 1, 1, 0 };
+          ctx->updateBuffer(m_deferredQueryArgs, 0, sizeof(resetArgs), resetArgs);
+          ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_DEFERRED_LIST, DxvkBufferSlice(m_deferredQueryList));
+          ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_DEFERRED_ARGS, DxvkBufferSlice(m_deferredQueryArgs));
+          ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcSplitQueryShader, integrate_indirect_sharc_query_rayquery_wboit_leanls_cache));
+          ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
+          ctx->recordGpuStageTiming("IndirectCachePass");
+
+          ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, IntegrateIndirectSharcSplitQueryShader, integrate_indirect_sharc_query_rayquery_wboit_leanls_deferred));
+          ctx->bindDrawBuffers(DxvkBufferSlice(m_deferredQueryArgs), DxvkBufferSlice());
+          ctx->dispatchIndirect(0);
+
+          ctx->bindDrawBuffers(DxvkBufferSlice(), DxvkBufferSlice());
+          ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_DEFERRED_LIST, DxvkBufferSlice());
+          ctx->bindResourceBuffer(INTEGRATE_INDIRECT_BINDING_DEFERRED_ARGS, DxvkBufferSlice());
+          return;
+        }
         ctx->bindShader(VK_SHADER_STAGE_COMPUTE_BIT, getSharcQueryComputeShader(wboitEnabled, querySlimLevel));
         ctx->dispatch(workgroups.width, workgroups.height, workgroups.depth);
         return;

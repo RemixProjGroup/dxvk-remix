@@ -968,6 +968,15 @@ RTXDI_LightRange RAB_GetLightRange(uint lightType)
   result.sampleCount = range.rtxdiSampleCount;
   result.volumeRISSampleCount = range.volumeRISSampleCount;
 
+  // Kernels without a light type are bound only on frames that have no light of it. The constant count lets the
+  // compiler drop that type's sampling loop.
+  if ((!ENABLE_RECT_LIGHTS && lightType == lightTypeRect) ||
+      (!ENABLE_DISK_LIGHTS && lightType == lightTypeDisk) ||
+      (!ENABLE_CYLINDER_LIGHTS && lightType == lightTypeCylinder))
+  {
+    result.count = 0;
+  }
+
   return result;
 }
 

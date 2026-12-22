@@ -130,9 +130,16 @@ void softOmmCountCandidate(uint state)
 // Returns whether the resolve skip acts in a resolve pass, which needs the option on and a table this frame.
 // The indirect pass also needs rtx.alphaBake.softwareOmmResolveSkipIndirect (SOFT_OMM_FLAG_RESOLVE_SKIP_INDIRECT).
 // pass (SOFT_OMM_RESOLVE_PASS_*) is a compile-time constant at every call site, so the pass test folds away.
+// Kernels with SOFT_OMM_COMPILED_OUT are bound only on frames without software micromaps (cb.surfaceSoftOmmTable).
+#ifdef SOFT_OMM_COMPILED_OUT
+#define SOFT_OMM_TABLE_BOUND false
+#else
+#define SOFT_OMM_TABLE_BOUND (cb.surfaceSoftOmmTable != 0xFFFFFFFFu)
+#endif
+
 bool softOmmResolveSkipActive(uint pass)
 {
-  if (cb.surfaceSoftOmmTable == 0xFFFFFFFFu || (cb.softOmmFlags & SOFT_OMM_FLAG_RESOLVE_SKIP) == 0u)
+  if (!SOFT_OMM_TABLE_BOUND || (cb.softOmmFlags & SOFT_OMM_FLAG_RESOLVE_SKIP) == 0u)
   {
     return false;
   }
@@ -222,7 +229,7 @@ bool softOmmTraversalActive(uint pass)
                       : pass == SOFT_OMM_TRAVERSAL_PASS_SHARC_UPDATE ? SOFT_OMM_FLAG_TRAVERSAL_SHARC_UPDATE
                       : pass == SOFT_OMM_TRAVERSAL_PASS_INDIRECT ? SOFT_OMM_FLAG_TRAVERSAL_INDIRECT
                       : 0u;
-  return passFlag != 0u && cb.surfaceSoftOmmTable != 0xFFFFFFFFu && (cb.softOmmFlags & passFlag) != 0u;
+  return passFlag != 0u && SOFT_OMM_TABLE_BOUND && (cb.softOmmFlags & passFlag) != 0u;
 }
 
 // Returns the flags to trace a resolve iteration of a traversal pass with, and the candidate loop mode (SOFT_OMM_TRAVERSAL_*).

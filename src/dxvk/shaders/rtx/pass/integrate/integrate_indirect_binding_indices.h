@@ -70,6 +70,14 @@
 
 #define INTEGRATE_INDIRECT_BINDING_ACTIVE_LOCAL_PIXEL_COORDS_INPUT          95
 
+// rtx.integrateIndirect.splitSharcQuery. The cache pass appends the pixels it does not finish, packed as x | (y << 16), and the
+// deferred pass is dispatched indirectly over them. The args are one VkDispatchIndirectCommand, then the entry count.
+#define INTEGRATE_INDIRECT_BINDING_DEFERRED_LIST                            96
+#define INTEGRATE_INDIRECT_BINDING_DEFERRED_ARGS                            97
+#define INTEGRATE_INDIRECT_DEFERRED_GROUP_SIZE                              64
+#define INTEGRATE_INDIRECT_DEFERRED_ARGS_COUNT_OFFSET                       3
+#define INTEGRATE_INDIRECT_DEFERRED_ARGS_DWORDS                             4
+
 
 #define INTEGRATE_INDIRECT_BINDING_NRC_PATH_DATA0_INPUT                     120
 #define INTEGRATE_INDIRECT_BINDING_NRC_UPDATE_PATH_DATA0_INPUT              121

@@ -71,6 +71,12 @@ namespace dxvk {
                "slightly. Needs SER, the deferred flush and the full update shaders, so "
                "rtx.integrateIndirect.slimKeepPom keeps the inline update.");
 
+    RTX_OPTION("rtx.integrateIndirect", bool, splitSharcQuery, false,
+               "Runs the SHARC query as two compute dispatches with the same image. The first is a small shader that finishes the "
+               "indirect paths that end at the sky or in the radiance cache at their first hit. The second runs the whole query for "
+               "the other pixels. The SHARC update also uses smaller shaders. This can be faster on GPUs that run the SHARC query as "
+               "a compute shader, such as AMD GPUs. It has no effect with the NEE cache, light BVH sampling, software opacity "
+               "micromaps, unordered resolving in indirect rays, ray portals, debug views, or rect, disk or cylinder lights.");
     RTX_OPTION("rtx.integrateIndirect", bool, rayQueryComputeKernel, false,
                "Runs the Ray Query indirect integration (rtx.renderPassIntegrateIndirectRaytraceMode = 0), and the SHARC "
                "update and query with it, as compute shaders on NVIDIA GPUs. Off, Ray Query mode traces the same ray "
@@ -140,6 +146,15 @@ namespace dxvk {
     static Rc<DxvkShader> getSharcUpdateComputeShader(const bool depth4, const bool wboitEnabled, const bool deferredFlush,
                                                       const SlimLevel slimLevel = SlimLevel::Full);
     static Rc<DxvkShader> getSharcQueryComputeShader(const bool wboitEnabled, const SlimLevel slimLevel = SlimLevel::Full);
+    // Returns whether the frame needs none of the code that the INDIRECT_LITE=1 kernels leave out.
+    bool indirectLitePossible(RtxContext* ctx, const RaytraceArgs& args);
+    // Creates the buffers of rtx.integrateIndirect.splitSharcQuery.
+    // Returns false when they cannot be used.
+    bool prepareDeferredQueryBuffers(const uint32_t pixelCount);
+    uint32_t m_loggedLiteBlockers = UINT32_MAX;
+    Rc<DxvkBuffer> m_deferredQueryList;
+    Rc<DxvkBuffer> m_deferredQueryArgs;
+    uint32_t m_deferredQueryCapacity = 0;
     void prewarmSharcShaders(DxvkPipelineManager& pipelineManager) const;
     // compute: the SHARC update and query run as compute shaders (sharcUsesCompute), which have Full and
     // LeanLightSampler only.
