@@ -35,10 +35,12 @@ A shader change is not done until its compile time is measured and as low as it 
 | `--budget-seconds S` | 30 | Largest cold compile time of one pipeline. 0 turns the check off (use it, or a scaled value, on lavapipe). |
 | `--max-regress-pct P` / `--max-regress-seconds S` | 20 / 2 | Allowed increase per pipeline over base, whichever is larger. |
 | `--time-limit-minutes M` | 0 (off) | Start no compile after M minutes; needs `--base`. Measures only pipelines whose code changed, not those that differ only in constants, offsets or names. The most grown one of each shader family goes first. Each is compiled once, and `--runs` times when it is close to a limit. The report counts what was left out, and a left-out pipeline with over 5 % more instructions fails the check. The total covers only pipelines that both builds have. |
-| `--jobs N` | 1 | With `--time-limit-minutes`: pipelines measured at once, each as a base and a new compile side by side. |
+| `--jobs N` | 1 | With `--time-limit-minutes`: pipelines measured at once, each as a base and a new compile side by side. On lavapipe one compile can take 7 GB of memory, so count on 14 GB per job. |
 | `--max-total-pct P` | 10 | Allowed increase of the sum over all pipelines (the prewarm proxy), or `--max-regress-seconds`, whichever is larger. |
 
 `MEASURE_SHADER_COMPILE_DEVICE=<index>` picks another Vulkan device than the first. Ray tracing shaders are compiled one module at a time (ray generation as a pipeline, other stages as pipeline libraries), so their numbers are per module, not per linked pipeline. Vertex and fragment shaders are skipped.
+
+A driver without shader execution reordering or opacity micromaps, such as lavapipe, cannot compile the shaders that need them. The report counts them, and one with over 5 % more instructions than its base fails the check. Measure those on an RTX GPU.
 
 Run it with no game or other GPU-heavy job running, so the times are not skewed. On Linux the script needs the system Vulkan loader. Do not run it inside a sandbox that hides the GPU.
 
