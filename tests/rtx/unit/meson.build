@@ -359,6 +359,12 @@ exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_f
 test('test_anticulling_game_frustum', exe, env: test_env)
 tests += exe
 
+# A replacement instance's lifetime: marked seen in the frame of its draw, anti-culling exemptions.
+exe = executable('test_replacement_instance_lifetime', files('test_replacement_instance_lifetime.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_replacement_instance_lifetime', exe, env: test_env)
+tests += exe
+
 # The RayQuery G-buffer slim variant coverage over every feature combination (self-contained, no runtime link).
 exe = executable('test_gbuffer_variant_coverage',  files('test_gbuffer_variant_coverage.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_gbuffer_variant_coverage', exe, env: test_env)

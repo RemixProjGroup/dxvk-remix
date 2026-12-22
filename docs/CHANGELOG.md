@@ -28,7 +28,7 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-19
+## 2026-12-22
 
 ### Fix: video memory blocks are 32 MiB, scene content gets its own memory from 4 MiB, empty blocks go back faster near the limit
 With the fixes above, a tester log still showed driver usage over the budget made of free space inside blocks in every block kind, not of content: a 128 MiB block goes back to the driver only when all of it is empty. Device-local blocks are now 32 MiB (the size scene-content, geometry and micromap blocks already had), scene content gets memory of its own from 4 MiB instead of 8 MiB, and while driver usage is above `rtx.vramBudget.highPercent`, up to 4 spare empty blocks go back every 10 frames instead of 2 every 60. Driver usage alone still never lowers quality or asks the host to release content. This changes memory behaviour for every game: more, smaller driver allocations (each own allocation stays under the guard that keeps half of the driver's allocation limit in reserve), less memory held in partly used blocks.
@@ -48,6 +48,21 @@ A tester log on a large mod list reached 101 % of the driver's budget within fou
 - Measured: in an allocator model with the real free list (`test_memory_block_reuse`: 1500 live textures, 15 % of them 11-21 MiB, the rest 0.25-4 MiB, 60,000 replacements), peak allocated memory fell from 1.62-1.71x the live textures to 1.12-1.16x, and blocks opened from 588-849 to 100-103.
 - Commits: port of f317ef23b5d (Fallout 4 line), without the rule from it and 338c5ec8af2 that let driver usage alone raise the level, which 1dce74e6f62 removed again there.
 - Docs: [D3D9-Performance.md](D3D9-Performance.md), [RemixApi-Performance.md](RemixApi-Performance.md)
+
+## 2026-12-20
+
+### Fix F.E.A.R. 2 running out of address space during level loading
+The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.
+For every game, a buffer or surface lock that cannot get memory now returns an error to the game, a buffer lock that starts past the end of the buffer is refused, and buffers follow the shared heap settings for their own usage.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+## 2026-12-19
+
+### Fix: per-frame API draws of a mesh with a USD replacement drew nothing
+A `DrawInstance` (not retained) of a mesh that a mod replaces in `/RootNode/meshes/mesh_<hash>` showed neither the replacement nor the kept original: its replacement instance was never marked seen, so the unseen-instance collection destroyed it and all its prims before the frame's TLAS build, every frame. The draw now marks its instance seen with its categories and skinning, as D3D9 draws do, and a plain API draw records its categories and skinning too, so anti-culling exempts skinned and `IgnoreAntiCulling` API objects as it does D3D9 ones. A replaced draw that the host GPU-instances is never kept unseen by anti-culling, because its bounding box covers the base transform only, not the host's placements. `remix_testhost --usd-mod` also draws the replaced cube as a plain per-frame `DrawInstance`.
+- Options: none.
+- Commits: this branch (fix/20261219-api-replacement-lifetime).
 
 ### Fix: more DXGI start-up hangs go to the system DXGI
 Builds on the start-up hang fix below (#126). The system dxgi.dll is now loaded from System32 (never the game folder's forwarder) before the Vulkan instance is created, so a driver's DXGI call under the Windows loader lock never has to load it while another thread waits. CreateDXGIFactory, CreateDXGIFactory1 and CreateDXGIFactory2 each call the matching system export, and CreateDXGIFactory2 calls with the driver-internal flag `0x80000000` always go to the system DXGI, which the log says once.
