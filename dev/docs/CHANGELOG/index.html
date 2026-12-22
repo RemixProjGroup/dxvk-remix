@@ -4794,6 +4794,50 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#world-space-capture-of-geometry-placed-relative-to-the-camera" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture of geometry placed relative to the camera
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-alpha-tests-follow-the-pixel-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: alpha tests follow the pixel shader
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-leaves-no-longer-stretch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: leaves no longer stretch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-objects-no-longer-get-another-objects-motion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: objects no longer get another object's motion
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -12248,6 +12292,50 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#world-space-capture-of-geometry-placed-relative-to-the-camera" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture of geometry placed relative to the camera
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-alpha-tests-follow-the-pixel-shader" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: alpha tests follow the pixel shader
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-leaves-no-longer-stretch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: leaves no longer stretch
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#world-space-capture-objects-no-longer-get-another-objects-motion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        World-space capture: objects no longer get another object's motion
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -19524,6 +19612,27 @@
 - Options: none.
 - Commits: this change.
 - Docs: <a href="../RemixApi-Migration/">RemixApi-Migration.md</a></p>
+<h3 id="world-space-capture-of-geometry-placed-relative-to-the-camera">World-space capture of geometry placed relative to the camera<a class="headerlink" href="#world-space-capture-of-geometry-placed-relative-to-the-camera" title="Permanent link">&para;</a></h3>
+<p>Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs <code>rtx.worldSpaceCapture.enable</code>; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added <code>rtx.worldSpaceCapture.relativeClipMatrices</code> (default off).
+- Commits: the commit that adds this entry.
+- Docs: <a href="../../documentation/WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>, "Camera-relative clip matrices" to "Identity of camera-relative draws"</p>
+<h3 id="world-space-capture-alpha-tests-follow-the-pixel-shader">World-space capture: alpha tests follow the pixel shader<a class="headerlink" href="#world-space-capture-alpha-tests-follow-the-pixel-shader" title="Permanent link">&para;</a></h3>
+<p>D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes <code>1 - 2 * alpha</code> or <code>limit - alpha</code> kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added <code>rtx.worldSpaceCapture.alphaTestFromShader</code> (default off).
+- Commits: the commit that adds this entry.
+- Docs: <a href="../../documentation/WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>, "Alpha tests"</p>
+<h3 id="world-space-capture-leaves-no-longer-stretch">World-space capture: leaves no longer stretch<a class="headerlink" href="#world-space-capture-leaves-no-longer-stretch" title="Permanent link">&para;</a></h3>
+<p>The capture takes texture coordinates from the vertex shader when the mesh's own have a format ray tracing cannot read, as packed foliage has. It then used TEXCOORD0 unless the color was a plain product of one texture, so trees whose shader keeps a light direction there showed stretched leaves. It now uses the coordinate the pixel shader reads the color texture with, also in shader model 2.
+- Behavior change: needs <code>rtx.worldSpaceCapture.autoDetect</code>. The affected draws get new geometry hashes, also those with <code>rtx.useVertexCapturedTexcoords</code> on whose coordinate was not recognized before, so replacement assets keyed on them need new hashes. Meshes with readable texture coordinates keep them while that option is off.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: <a href="../../documentation/WorldSpaceShaderCapture/#unlit-material-products-and-linked-texture-coordinates">WorldSpaceShaderCapture.md</a></p>
+<h3 id="world-space-capture-objects-no-longer-get-another-objects-motion">World-space capture: objects no longer get another object's motion<a class="headerlink" href="#world-space-capture-objects-no-longer-get-another-objects-motion" title="Permanent link">&para;</a></h3>
+<p>Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: <a href="../../documentation/WorldSpaceShaderCapture/">WorldSpaceShaderCapture.md</a>, "Motion of captured objects"</p>
 <h2 id="2026-12-20">2026-12-20<a class="headerlink" href="#2026-12-20" title="Permanent link">&para;</a></h2>
 <h3 id="fix-fear-2-running-out-of-address-space-during-level-loading">Fix F.E.A.R. 2 running out of address space during level loading<a class="headerlink" href="#fix-fear-2-running-out-of-address-space-during-level-loading" title="Permanent link">&para;</a></h3>
 <p>The 32-bit bridge releases full static texture uploads and stages write-only geometry by locked range for F.E.A.R. 2. This lets the Interval 01 checkpoint load past 92% while keeping video planes available for incremental decoding, and surfaces the game reads back keep their copy.

@@ -18404,6 +18404,14 @@
 <td style="text-align: left;">Keeps a Remix API parameterized camera (SetupCamera with CameraInfoParameterizedEXT) in double precision instead of rounding its view matrix to float. At world coordinates around 100,000 units, float rounding changes every frame as the camera turns, which makes a nearby view model wobble.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.worldSpaceCapture.alphaTestFromShader</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Reads from the pixel shader what a draw's alpha test compares. The test compares the alpha the shader writes, which is not always the color texture's own alpha. Foliage whose shader inverts or scales it, for example, is missing or cut the wrong way round without this option.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.worldSpaceCapture.autoCategories</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">False</td>
@@ -18514,6 +18522,14 @@
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
 <td style="text-align: left;">Recovers texture, tint and vertex-color factors from supported normal-dependent lighting expressions. The recovered surface is lit by Remix; additive original lighting is not baked into its albedo.</td>
+</tr>
+<tr>
+<td style="text-align: left;">rtx.worldSpaceCapture.relativeClipMatrices</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">False</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Ray traces geometry that a game places relative to the camera, as many engines do for trees, bushes and fences. Turn it on when such objects are missing from the ray traced scene or slide along with the camera. Drop shadows and other darkening layers the game blends over the scene this way are left out, since Remix casts its own shadows. A sky drawn this way needs its texture in rtx.skyBoxTextures, or it is ray traced as a shell around the camera. Turn it on before the first camera detection when rtx.worldSpaceCapture.autoDetect is used.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.worldSpaceCapture.saveDiscoveredBindings</td>
