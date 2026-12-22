@@ -259,11 +259,42 @@ NrcProgressState updateNrcOnHit(
 #define INDIRECT_SLIM_NEE_CACHE_ONLY 0
 #endif
 
+#ifndef INDIRECT_LITE
+// INDIRECT_LITE=1 variants are bound only on frames that cannot use the code they leave out: unordered resolving in
+// indirect rays (DxvkPathtracerIntegrateIndirect::indirectLitePossible).
+#define INDIRECT_LITE 0
+#endif
+
+#ifdef INDIRECT_CACHE_PASS
+// rtx.integrateIndirect.splitSharcQuery. Set for a pixel the cache pass leaves to the deferred pass. Nothing is written for it, so the
+// deferred pass starts from the inputs this pass read.
+static bool g_indirectDeferred = false;
+
+void indirectDefer(inout PathState pathState)
+{
+  g_indirectDeferred = true;
+  pathState.continuePath = false;
+  pathState.continueResolving = false;
+}
+#endif
+
 void integratePathVertex( 
   IndirectPathTextures indirectPathTextures, RayHitInfo rayHitInfo,
   inout PathState pathState)
 {
+#ifdef INDIRECT_CACHE_PASS
+  // This kernel has opaque material code only. The host binds it while unordered resolving in indirect rays is off.
+  if (rayHitInfo.hasHit && calculateMaterialType(rayHitInfo) != uint(surfaceMaterialTypeOpaque))
+  {
+    indirectDefer(pathState);
+    return;
+  }
+  const bool separateUnorderedApproximations = false;
+#elif INDIRECT_LITE
+  const bool separateUnorderedApproximations = false;
+#else
   const bool separateUnorderedApproximations = pathState.getSeparateUnorderedApproximationsActive();
+#endif
 
   // Setup resolve state
 
@@ -488,6 +519,7 @@ void integratePathVertex(
   // more expensive in some cases than doing it after resolving is finished, but saves payload space.
   // Additionally this allows for proper handling of infinite attenuation when a miss happens.
 
+#ifndef INDIRECT_CACHE_PASS
   if (pathState.mediumMaterialIndex != SURFACE_INDEX_INVALID)
   {
     const MemoryPolymorphicSurfaceMaterial memoryPolymorphicSurfaceMaterial = surfaceMaterials[pathState.mediumMaterialIndex];
@@ -512,12 +544,17 @@ void integratePathVertex(
 
     accumulateThroughput(pathState, volumeTransmittance);
   }
+#endif
 
   // If the camera index changed then this ray passed through a render target. Cast a ray from the new camera.
   // Note: NRC TerminateImmediately with boostEmissives must take priority as a query record has already been created
   if (cb.enableRaytracedRenderTarget && isRaytracedRenderTarget && pathState.bounceIteration == 1
       && !(ENABLE_NRC && nrcProgressState == NrcProgressState::TerminateImmediately))
   { 
+#ifdef INDIRECT_CACHE_PASS
+    indirectDefer(pathState);
+    return;
+#endif
     Ray newRay = rayCreateRenderTarget(cb.renderTargetCamera, surfaceInteraction.textureCoordinates, ray);
     pathState.origin = newRay.origin;
     pathState.direction = newRay.direction;
@@ -618,6 +655,11 @@ void integratePathVertex(
   {
     return;
   }
+
+#ifdef INDIRECT_CACHE_PASS
+  // The cache has no light for this surface, so the path needs light sampling or another ray.
+  indirectDefer(pathState);
+#else
 
   // When boostEmissives is enabled, defer TerminateImmediately until after emissive accumulation
   // so that the hit surface's emissive self-emission is properly MIS-weighted.
@@ -1163,6 +1205,7 @@ void integratePathVertex(
 #if (SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK & SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL) != 0
   }
 #endif // SURFACE_MATERIAL_RESOLVE_TYPE_RAY_PORTAL
+#endif // INDIRECT_CACHE_PASS
 }
 
 // Update the hit distance when a significant contribution to the final result is found
@@ -1473,6 +1516,15 @@ void integrateIndirectPath(
 #endif
 
   
+#ifdef INDIRECT_CACHE_PASS
+  // A path that starts inside a medium needs its attenuation, which only the deferred pass has.
+  if (mediumMaterialIndex != SURFACE_INDEX_INVALID)
+  {
+    indirectDefer(pathState);
+    return;
+  }
+#endif
+
   initNrc(pathState, gbufferPixelCoordinate, isNrcUpdate, geometryFlags, firstSampledSolidAnglePdf);
 
   initReSTIRGI(pathState, geometryFlags, firstHitPerceptualRoughness, firstSampledLobePdf, firstSampledSolidAnglePdf);
@@ -1643,6 +1695,13 @@ void integrateIndirectPath(
 #if SHARC_UPDATE
   // Flushes inline, or with rtx.sharc.deferredFlush hands off to sharc_update_flush.comp.
   sharcEndPath(pathState.sharcState, uvec2(gbufferPixelCoordinate));
+#endif
+
+#ifdef INDIRECT_CACHE_PASS
+  if (g_indirectDeferred)
+  {
+    return;
+  }
 #endif
 
 #if !SHARC_UPDATE

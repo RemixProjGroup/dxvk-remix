@@ -41,6 +41,11 @@ static const uint16_t kInvalidLightIdx = 0xffff;
 // Light BVH sampling, used by sampleLightRIS when rtx.lightSampling.mode = LightBVH.
 #include "rtx/algorithm/light_bvh.slangh"
 
+// Kernels with LIGHT_SAMPLING_NO_BVH=1 are bound only while rtx.lightSampling.mode is RTXDI.
+#ifndef LIGHT_SAMPLING_NO_BVH
+#define LIGHT_SAMPLING_NO_BVH 0
+#endif
+
 // Selects and samples from a light using RTXDI. Returns if the sample and the is valid or not
 // Note: Camera used only for resolution purposes in RTXDI offset calculations.
 bool sampleLightRTXDI(
@@ -348,7 +353,7 @@ bool sampleLightRIS(
 {
   // Every non-RTXDI light selection (indirect NEE, fallback, subsurface) goes through here.
   // A lightBvhCandidateCount of 0 selects the indirect candidate count.
-  if (cb.lightSamplingMode == lightSamplingModeLightBvh)
+  if (!LIGHT_SAMPLING_NO_BVH && cb.lightSamplingMode == lightSamplingModeLightBvh)
   {
     return sampleLightBvh(randomState, surfaceInteraction, opaqueSurfaceMaterialInteraction, viewDirection,
                           lightBvhCandidateCount != 0 ? lightBvhCandidateCount : cb.lightBvhIndirectCandidateCount, lightSample, inverseSelectionPdf, lightIndex, customIndex);

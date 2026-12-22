@@ -938,6 +938,78 @@
 //!>       INDIRECT_SLIM_NO_POM
 //!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
 
+/* rtx.integrateIndirect.splitSharcQuery: the SHARC query in two dispatches with the image of the single one. The cache pass
+   finishes the paths that end at the sky or in the radiance cache at their first opaque hit, and has no code for
+   light sampling, continuation rays, translucent hits, decals or media. It writes nothing for the other pixels and
+   lists them. The deferred pass runs the whole query for the listed pixels from the start. */
+
+//!variant integrate_indirect_sharc_query_rayquery_wboit_leanls_cache.comp
+//!>       ENABLE_SHARC=1
+//!>       SHARC_QUERY=1
+//!>       NEE_CACHE_ENABLE=0
+//!>       UNORDERED_RESOLVE_WBOIT
+//!>       INDIRECT_SLIM_NO_POM
+//!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
+//!>       INDIRECT_CACHE_PASS=1
+//!>       INDIRECT_LITE=1
+//!>       SOFT_OMM_COMPILED_OUT
+//!>       LIGHT_SAMPLING_NO_BVH=1
+//!>       ENABLE_RECT_LIGHTS=0
+//!>       ENABLE_DISK_LIGHTS=0
+//!>       ENABLE_CYLINDER_LIGHTS=0
+//!>       SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK=SURFACE_MATERIAL_RESOLVE_TYPE_OPAQUE
+
+//!variant integrate_indirect_sharc_query_rayquery_wboit_leanls_deferred.comp
+//!>       ENABLE_SHARC=1
+//!>       SHARC_QUERY=1
+//!>       NEE_CACHE_ENABLE=0
+//!>       UNORDERED_RESOLVE_WBOIT
+//!>       INDIRECT_SLIM_NO_POM
+//!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
+//!>       INDIRECT_DEFERRED_PASS=1
+//!>       SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK=SURFACE_MATERIAL_RESOLVE_TYPE_OPAQUE_TRANSLUCENT
+//!>       INDIRECT_LITE=1
+//!>       SOFT_OMM_COMPILED_OUT
+//!>       LIGHT_SAMPLING_NO_BVH=1
+//!>       ENABLE_RECT_LIGHTS=0
+//!>       ENABLE_DISK_LIGHTS=0
+//!>       ENABLE_CYLINDER_LIGHTS=0
+
+/* The deferred-flush SHARC update for the same frames. */
+//!variant integrate_indirect_sharc_update4_rayquery_wboit_leanls_lite_df.comp
+//!>       ENABLE_SHARC=1
+//!>       SHARC_UPDATE=1
+//!>       SHARC_DEFERRED_FLUSH=1
+//!>       SHARC_PROPAGATION_DEPTH=4
+//!>       NEE_CACHE_ENABLE=0
+//!>       UNORDERED_RESOLVE_WBOIT
+//!>       INDIRECT_SLIM_NO_POM
+//!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
+//!>       SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK=SURFACE_MATERIAL_RESOLVE_TYPE_OPAQUE_TRANSLUCENT
+//!>       INDIRECT_LITE=1
+//!>       SOFT_OMM_COMPILED_OUT
+//!>       LIGHT_SAMPLING_NO_BVH=1
+//!>       ENABLE_RECT_LIGHTS=0
+//!>       ENABLE_DISK_LIGHTS=0
+//!>       ENABLE_CYLINDER_LIGHTS=0
+
+//!variant integrate_indirect_sharc_update8_rayquery_wboit_leanls_lite_df.comp
+//!>       ENABLE_SHARC=1
+//!>       SHARC_UPDATE=1
+//!>       SHARC_DEFERRED_FLUSH=1
+//!>       SHARC_PROPAGATION_DEPTH=8
+//!>       NEE_CACHE_ENABLE=0
+//!>       UNORDERED_RESOLVE_WBOIT
+//!>       INDIRECT_SLIM_NO_POM
+//!>       INDIRECT_SLIM_LEAN_VISIBILITY=1
+//!>       SURFACE_MATERIAL_RESOLVE_TYPE_ACTIVE_MASK=SURFACE_MATERIAL_RESOLVE_TYPE_OPAQUE_TRANSLUCENT
+//!>       INDIRECT_LITE=1
+//!>       SOFT_OMM_COMPILED_OUT
+//!>       LIGHT_SAMPLING_NO_BVH=1
+//!>       ENABLE_RECT_LIGHTS=0
+//!>       ENABLE_DISK_LIGHTS=0
+//!>       ENABLE_CYLINDER_LIGHTS=0
+
 //!variant integrate_indirect_rayquery_wboit_lean.comp
 //!>       NEE_CACHE_ENABLE=0
 //!>       UNORDERED_RESOLVE_WBOIT
@@ -987,6 +1059,48 @@
 void main()
 {
   integrate_indirect_pass(DispatchRaysIndex().xy);
+}
+#elif defined(INDIRECT_CACHE_PASS)
+[shader("compute")]
+[numthreads(16, 8, 1)]
+void main(uint2 dispatchThreadId : SV_DispatchThreadID)
+{
+  g_indirectDeferred = false;
+  integrate_indirect_pass(dispatchThreadId);
+
+  // One atomic per wave. Every lane reaches this (uniform control flow). A pixel is listed at most once and the host
+  // sizes the list for every pixel, so it cannot overflow.
+  const uint appendCount = WaveActiveCountBits(g_indirectDeferred);
+  if (appendCount != 0u)
+  {
+    uint base = 0u;
+    if (WaveIsFirstLane())
+    {
+      InterlockedAdd(IndirectDeferredArgs[INTEGRATE_INDIRECT_DEFERRED_ARGS_COUNT_OFFSET], appendCount, base);
+      InterlockedMax(IndirectDeferredArgs[0],
+                     (base + appendCount + INTEGRATE_INDIRECT_DEFERRED_GROUP_SIZE - 1u) / INTEGRATE_INDIRECT_DEFERRED_GROUP_SIZE);
+    }
+    base = WaveReadLaneFirst(base);
+    const uint index = base + WavePrefixCountBits(g_indirectDeferred);
+    if (g_indirectDeferred)
+    {
+      IndirectDeferredList[index] = dispatchThreadId.x | (dispatchThreadId.y << 16);
+    }
+  }
+}
+#elif defined(INDIRECT_DEFERRED_PASS)
+[shader("compute")]
+[numthreads(INTEGRATE_INDIRECT_DEFERRED_GROUP_SIZE, 1, 1)]
+void main(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+  if (dispatchThreadId.x >= IndirectDeferredArgs[INTEGRATE_INDIRECT_DEFERRED_ARGS_COUNT_OFFSET])
+  {
+    return;
+  }
+  const uint packed = IndirectDeferredList[dispatchThreadId.x];
+  const uint2 pixelCoordinate = uint2(packed & 0xffffu, packed >> 16);
+  g_indirectDeferredPixel = pixelCoordinate;
+  integrate_indirect_pass(pixelCoordinate);
 }
 #else
 [shader("compute")]

@@ -1301,6 +1301,10 @@ namespace dxvk {
       if (!deferUnorderedDecals) {
         return;
       }
+      // Without unordered geometry there is no decal to blend, and the pass writes nothing.
+      if (!deferParticles && ctx->getFrameFeatures().has(RtFrameFeatures::kSceneUnorderedEmpty)) {
+        return;
+      }
 
       // Apply unordered decal material blending after the main GBuffer pass.
       // Decals are sparse, so keeping their sampling/blending out of Primary

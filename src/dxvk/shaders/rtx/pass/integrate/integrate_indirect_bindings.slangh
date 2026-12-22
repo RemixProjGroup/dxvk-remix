@@ -210,6 +210,14 @@ StructuredBuffer<uint> PrimitiveIDPrefixSum;
 
 
 
+#if defined(INDIRECT_CACHE_PASS) || defined(INDIRECT_DEFERRED_PASS)
+layout(binding = INTEGRATE_INDIRECT_BINDING_DEFERRED_LIST)
+RWStructuredBuffer<uint> IndirectDeferredList;
+
+layout(binding = INTEGRATE_INDIRECT_BINDING_DEFERRED_ARGS)
+RWStructuredBuffer<uint> IndirectDeferredArgs;
+#endif
+
 // Auxilary inputs/outputs
 
 layout(r32ui, binding = INTEGRATE_INSTRUMENTATION)

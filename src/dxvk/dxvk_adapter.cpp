@@ -976,6 +976,7 @@ namespace dxvk {
       }
       if (fsrSubgroupSizeFeatures.subgroupSizeControl) {
         fsrSubgroupSizeFeatures.pNext = std::exchange(enabledFeatures.core.pNext, &fsrSubgroupSizeFeatures);
+        RtxSubgroupSize::setSupported(true);
       }
     }
 

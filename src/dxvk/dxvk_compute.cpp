@@ -182,6 +182,15 @@ namespace dxvk {
     info.pNext                = nullptr;
     info.flags                = RtxPipelineStats::captureFlags(); // 0 unless rtx.debug.logPipelineStats
     info.stage                = csm.stageInfo(&specInfo);
+    // rtx.compute.subgroupSize32 applies to the runtime's own shaders only.
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo subgroupSizeInfo = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO };
+    if (m_shaders.cs->isRemixShader()) {
+      subgroupSizeInfo.requiredSubgroupSize = RtxSubgroupSize::requiredSize(m_shaders.cs->debugName());
+      if (subgroupSizeInfo.requiredSubgroupSize) {
+        subgroupSizeInfo.pNext = const_cast<void*>(info.stage.pNext);
+        info.stage.pNext = &subgroupSizeInfo;
+      }
+    }
     info.layout               = m_layout->pipelineLayout();
     info.basePipelineHandle   = VK_NULL_HANDLE;
     info.basePipelineIndex    = -1;

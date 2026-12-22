@@ -64,4 +64,22 @@ namespace dxvk {
   private:
     static std::atomic<bool> s_captureEnabled;
   };
+
+  // The subgroup (wave) size of the runtime's compute pipelines.
+  // It changes how invocations are packed for execution, not what a shader computes.
+  struct RtxSubgroupSize {
+    RTX_OPTION("rtx.compute", std::string, subgroupSize32, "",
+               "A comma-separated list of shader name parts. The runtime's compute shaders whose name contains one of them run with 32 "
+               "invocations per subgroup, on GPUs that let the application choose the size. * matches every shader. Empty leaves the "
+               "choice to the driver. This can make the large path tracing shaders faster on AMD GPUs. The image does not change. "
+               "Takes effect after a restart.");
+
+    // Set once the device exists and has VK_EXT_subgroup_size_control.
+    static void setSupported(bool supported) { s_supported.store(supported, std::memory_order_relaxed); }
+    // Returns 32, or 0 to leave the choice to the driver.
+    static uint32_t requiredSize(const std::string& shaderName);
+
+  private:
+    static inline std::atomic<bool> s_supported = false;
+  };
 }

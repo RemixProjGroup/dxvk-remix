@@ -481,9 +481,11 @@ bool sharcOnResolvedVertex(
 
 #if SHARC_QUERY
   const bool sharcFirstHit = pathState.bounceIteration <= 1;
+#ifndef INDIRECT_CACHE_PASS
   ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_CACHE_QUERIES, sharcFirstHit);
   ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_EXTRA_QUERIES, !sharcFirstHit);
   ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_MISS_REJECTED, sharcFirstHit && !sharcEligible);
+#endif
 
   const bool sharcDebugBounce = sharcDebugBounceSelected(pathState.bounceIteration);
   if (sharcDebugViewActive() && sharcDebugBounce)
@@ -530,12 +532,18 @@ bool sharcOnResolvedVertex(
       sharcDebugQuery(pathState, sharcDebugBounce, farEnough, footprintOk, cacheHit, cachedRadiance);
     }
 
+#ifdef INDIRECT_CACHE_PASS
+    // A path this pass does not finish is counted by the deferred pass, which runs it from the start.
+    ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_CACHE_QUERIES, cacheHit);
+#endif
     ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_CACHE_HITS, cacheHit && sharcFirstHit);
+#ifndef INDIRECT_CACHE_PASS
     ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_EXTRA_HITS, cacheHit && !sharcFirstHit);
     if (cb.ptPerformanceCounters)
     {
       sharcCountFirstMiss(sharcParameters, key, sharcFirstHit && !cacheHit, farEnough, footprintOk);
     }
+#endif
 
     if (cacheHit)
     {
