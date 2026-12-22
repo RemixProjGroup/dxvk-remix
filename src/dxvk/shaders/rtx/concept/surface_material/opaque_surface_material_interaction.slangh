@@ -1863,13 +1863,21 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
   opaqueSurfaceMaterialInteraction.flags |= thinFilmEnabled ? OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_USE_THIN_FILM_LAYER : 0;
 
 #ifdef OPAQUE_MATERIAL_USE_POM
+#ifdef INTEGRATE_INDIRECT
+  // Every material the indirect passes create belongs to a surface that one of their rays hit. The path's start point
+  // comes from the G-buffer.
+  const bool marchRelief = cb.pomEnableIndirectHit != 0;
+#else
+  const bool marchRelief = true;
+#endif
+
   // The SCCR shell march already placed the texture coordinates, re-framed the interaction and set the depth offset
   // (sccrShellResolve, called by resolveVertex in the G-buffer passes).
   if (surfaceInteraction.pomShellDone)
   {
     opaqueSurfaceMaterialInteraction.flags |= OPAQUE_SURFACE_MATERIAL_INTERACTION_FLAG_HAS_HEIGHT_TEXTURE;
   }
-  else if (cb.pomMode != DisplacementMode::Off && opaqueSurfaceMaterial.hasValidDisplacement())
+  else if (marchRelief && cb.pomMode != DisplacementMode::Off && opaqueSurfaceMaterial.hasValidDisplacement())
   {
     // pomParallaxFrameNormal is the geometry normal, except with SCCR's stable frame (the triangle normal).
     const mat3 worldToTexture = inverse(transpose(mat3(surfaceInteraction.rawTangent, surfaceInteraction.rawBitangent, pomParallaxFrameNormal(surfaceInteraction))));

@@ -1820,12 +1820,14 @@ namespace dxvk {
     if (constants.pomMode == DisplacementMode::Off) {
       constants.pomEnableDirectLighting = false;
       constants.pomEnableIndirectLighting = false;
+      constants.pomEnableIndirectHit = false;
       constants.pomEnableNEECache = false;
       constants.pomEnableReSTIRGI = false;
       constants.pomEnablePSR = true; // enable PSR for materials with heightmaps if POM is completely disabled.
     } else {
       constants.pomEnableDirectLighting = RtxOptions::Displacement::enableDirectLighting();
       constants.pomEnableIndirectLighting = RtxOptions::Displacement::enableIndirectLighting();
+      constants.pomEnableIndirectHit = RtxOptions::Displacement::enableIndirectHit();
       constants.pomEnableNEECache = RtxOptions::Displacement::enableNEECache();
       constants.pomEnableReSTIRGI = RtxOptions::Displacement::enableReSTIRGI();
       constants.pomEnablePSR = RtxOptions::Displacement::enablePSR();

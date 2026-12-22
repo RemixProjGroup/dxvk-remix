@@ -647,6 +647,10 @@ struct RaytraceArgs {
   // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
   float viewModelEmissiveExposureScale;
 
+  // rtx.displacement.enableIndirectHit: 1 = the rays of the indirect passes march the relief of the displaced surfaces
+  // they hit (opaqueSurfaceMaterialInteractionCreate). 0 while pomMode is Off.
+  uint pomEnableIndirectHit;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };
