@@ -637,6 +637,8 @@ namespace dxvk {
       bool lightmap = false;            // rtx.lightmapTextures
       bool ignoreBakedLighting = false; // rtx.ignoreBakedLightingTextures
       bool ui = false;                  // rtx.uiTextures
+      bool rasterParticle = false;      // rtx.rasterParticleTextures
+      bool pathTracedParticle = false;  // rtx.pathTracedParticleTextures
     };
     static constexpr size_t kMaxTextureListCacheEntries = 65536;
     fast_unordered_cache<TextureListInfo> m_textureListCache;
@@ -1048,6 +1050,13 @@ namespace dxvk {
 
     template<bool FixedFunction>
     bool processTextures();
+    // The stage of the current draw's color texture (processTextures).
+    uint32_t m_colorTextureStage = 0;
+    // Why the current draw is not one for the raster particle pass, or Reason::None when it is one, from all but the sky
+    // category and the geometry (rtx_tagged_particles.h). Valid once the draw's textures are processed.
+    tagged_particles::Reason rasterParticleReason();
+    // The draw goes to the raster particle pass (prepareDrawBody).
+    bool m_rasterParticleDraw = false;
 
     PrepareDrawFlags internalPrepareDraw(const IndexContext& indexContext, const VertexContext vertexContext[caps::MaxStreams], const DrawContext& drawContext);
     // internalPrepareDraw = head + body (the early change test runs between them). The head (post-injection

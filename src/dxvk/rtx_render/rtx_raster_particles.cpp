@@ -4,6 +4,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <unordered_map>
 
 #include "dxvk_device.h"
 #include "dxvk_context.h"
@@ -12,10 +14,13 @@
 #include "rtx_context.h"
 #include "rtx_fork_game_state.h"
 #include "rtx_imgui.h"
+#include "rtx_materials.h"
+#include "rtx_options.h"
 #include "rtx_particle_system.h"
 #include "rtx_numos.h"
 #include "rtx_numos_weather.h"
 #include "rtx_pre_exposure.h"
+#include "rtx_scene_types.h"
 #include "rtx_render/rtx_shader_manager.h"
 #include "rtx_texture_manager.h"
 #include "../util/util_global_time.h"
@@ -23,6 +28,7 @@
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/particles/raster_particles_common.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
+#include "rtx/concept/surface/legacy_surface_shared.h"
 
 #include <rtx_shaders/raster_particles_simulate.h>
 #include <rtx_shaders/raster_particles_spawn.h>
@@ -31,6 +37,9 @@
 #include <rtx_shaders/raster_particles_host_light.h>
 #include <rtx_shaders/raster_particles_host_vertex.h>
 #include <rtx_shaders/raster_particles_host_fragment.h>
+#include <rtx_shaders/raster_particles_tagged_gather.h>
+#include <rtx_shaders/raster_particles_tagged_vertex.h>
+#include <rtx_shaders/raster_particles_tagged_fragment.h>
 
 // The composite's air inputs besides the far field, for rasterParticleAir (raster_particles_light.slangh) and the host
 // particles' per-pixel air (raster_particles_host_air.slangh).
@@ -182,9 +191,133 @@ namespace dxvk {
       INTERFACE_OUTPUT_SLOTS(1);
     };
 
+    class RasterParticlesTaggedGatherShader : public ManagedShader {
+      SHADER_SOURCE(RasterParticlesTaggedGatherShader, VK_SHADER_STAGE_COMPUTE_BIT, raster_particles_tagged_gather)
+
+      PUSH_CONSTANTS(RasterTaggedParticleGatherArgs)
+
+      BEGIN_PARAMETER()
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_GATHER_POSITIONS)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_GATHER_TEXCOORDS)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_GATHER_COLORS)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_GATHER_INDICES)
+        RW_STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_GATHER_OUTPUT)
+      END_PARAMETER()
+    };
+
+    class RasterParticlesTaggedVertexShader : public ManagedShader {
+      SHADER_SOURCE(RasterParticlesTaggedVertexShader, VK_SHADER_STAGE_VERTEX_BIT, raster_particles_tagged_vertex)
+
+      PUSH_CONSTANTS(RasterTaggedParticleDrawArgs)
+
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        CONSTANT_BUFFER(RASTER_PARTICLES_BINDING_HOST_ARGS)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_VERTICES)
+        STRUCTURED_BUFFER(RASTER_PARTICLES_BINDING_HOST_LIGHT)
+      END_PARAMETER()
+
+      INTERFACE_OUTPUT_SLOTS(9);
+    };
+
+    class RasterParticlesTaggedFragmentShader : public ManagedShader {
+      SHADER_SOURCE(RasterParticlesTaggedFragmentShader, VK_SHADER_STAGE_FRAGMENT_BIT, raster_particles_tagged_fragment)
+
+      PUSH_CONSTANTS(RasterTaggedParticleDrawArgs)
+
+      BEGIN_PARAMETER()
+        COMMON_RAYTRACING_BINDINGS
+        CONSTANT_BUFFER(RASTER_PARTICLES_BINDING_HOST_ARGS)
+        SAMPLER2D(RASTER_PARTICLES_BINDING_HOST_TEXTURE)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_LINEAR_VIEW_Z)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_SHARED_FLAGS)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS)
+        TEXTURE2D(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND)
+        SAMPLER3D(RASTER_PARTICLES_BINDING_RADIANCE_Y)
+        SAMPLER3D(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG)
+        TEXTURE3D(COMPOSITE_SKY_AP_FAR_SCATTER_INPUT)
+        TEXTURE3D(COMPOSITE_SKY_AP_FAR_TRANSMITTANCE_INPUT)
+        SAMPLER(COMPOSITE_SKY_AP_SAMPLER)
+        RASTER_PARTICLES_AIR_BINDINGS
+      END_PARAMETER()
+
+      INTERFACE_INPUT_SLOTS(9);
+      INTERFACE_OUTPUT_SLOTS(1);
+    };
+
     // Per-frame limits of host particle batches. Batches over them are dropped and counted.
     constexpr uint32_t kMaxHostQuads = 1u << 18;
     constexpr uint32_t kMaxHostBatches = 4096;
+    // Per-frame limits of the game's own particle draws. Draws over them are path traced.
+    constexpr uint32_t kMaxTaggedTriangles = 1u << 18;
+    constexpr uint32_t kMaxTaggedDraws = 4096;
+
+    static_assert(sizeof(RasterHostParticleVertex) == 32 && sizeof(RasterTaggedParticleGatherArgs) == 128 &&
+                  sizeof(RasterTaggedParticleDrawArgs) == 48, "the shaders' layouts");
+    static_assert(tagged_particles::kBlendZero == VK_BLEND_FACTOR_ZERO && tagged_particles::kBlendOne == VK_BLEND_FACTOR_ONE &&
+                  tagged_particles::kBlendSrcAlpha == VK_BLEND_FACTOR_SRC_ALPHA &&
+                  tagged_particles::kBlendOneMinusSrcAlpha == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA &&
+                  tagged_particles::kBlendOpAdd == VK_BLEND_OP_ADD &&
+                  tagged_particles::kWriteRgb == (VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT));
+    static_assert(tagged_particles::kFormatBgra8 == VK_FORMAT_B8G8R8A8_UNORM && tagged_particles::kFormatHalf2 == VK_FORMAT_R16G16_SFLOAT &&
+                  tagged_particles::kFormatFloat2 == VK_FORMAT_R32G32_SFLOAT && tagged_particles::kFormatFloat3 == VK_FORMAT_R32G32B32_SFLOAT &&
+                  tagged_particles::kFormatFloat4 == VK_FORMAT_R32G32B32A32_SFLOAT);
+    static_assert(tagged_particles::kTopologyList == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST &&
+                  tagged_particles::kTopologyStrip == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP &&
+                  tagged_particles::kTopologyFan == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN);
+
+    // The game draws that were selected for the pass and stay path traced, by texture, and why.
+    struct PathTracedTexture {
+      tagged_particles::Reason reason = tagged_particles::Reason::None;
+      // The option generation of the report. A changed option decides every draw again, so older reports are out of date.
+      uint64_t generation = 0;
+    };
+    constexpr size_t kMaxPathTracedTextures = 4096;
+    std::mutex g_pathTracedMutex;
+    std::unordered_map<uint64_t, PathTracedTexture> g_pathTraced;
+
+    tagged_particles::Blend classifyBlend(const LegacyMaterialData& material) {
+      const DxvkBlendMode& mode = material.blendMode;
+      return tagged_particles::classifyBlend(mode.enableBlending, mode.colorSrcFactor, mode.colorDstFactor, mode.colorBlendOp,
+                                             mode.writeMask, RtxOptions::enableEmissiveBlendModeTranslation());
+    }
+
+    // The texture stage as LegacyTextureOps reads it (legacy_surface.slangh), packed as Surface packs it.
+    uint32_t packTextureOps(const LegacyMaterialData& material) {
+      return (uint32_t(material.textureColorArg1Source) & 0x3) | ((uint32_t(material.textureColorArg2Source) & 0x3) << 2) |
+             ((uint32_t(material.textureColorOperation) & 0x7) << 4) | ((uint32_t(material.textureAlphaArg1Source) & 0x3) << 7) |
+             ((uint32_t(material.textureAlphaArg2Source) & 0x3) << 9) | ((uint32_t(material.textureAlphaOperation) & 0x7) << 11) |
+             (material.isTextureFactorBlend ? LEGACY_SURFACE_FLAG_TEXTURE_FACTOR_BLEND : 0u) |
+             (material.isVertexColorBakedLighting ? LEGACY_SURFACE_FLAG_VERTEX_COLOR_BAKED_LIGHTING : 0u);
+    }
+
+    tagged_particles::Attribute attributeOf(const RasterBuffer& buffer) {
+      if (!buffer.defined()) {
+        return {};
+      }
+      return { uint32_t(buffer.vertexFormat()), buffer.offsetFromSlice(), buffer.stride() };
+    }
+
+    // Row r of a matrix that multiplies column vectors.
+    vec4 matrixRow(const Matrix4& m, uint32_t r) {
+      return vec4(m[0][r], m[1][r], m[2][r], m[3][r]);
+    }
+
+    // Returns a device-local storage buffer of at least the given size, the given one when it is large enough.
+    Rc<DxvkBuffer> deviceBuffer(RtxContext& ctx, const Rc<DxvkBuffer>& current, VkDeviceSize size, const char* name) {
+      if (current != nullptr && current->info().size >= size) {
+        return current;
+      }
+      DxvkBufferCreateInfo info;
+      info.size = 4096;
+      while (info.size < size) {
+        info.size *= 2;
+      }
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
+      info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+      return ctx.getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, name);
+    }
 
     constexpr uint64_t kRainEmitterId = 1;
     constexpr uint64_t kSnowEmitterId = 2;
@@ -574,13 +707,58 @@ namespace dxvk {
     m_hostBatches.push_back(std::move(queued));
   }
 
+  tagged_particles::Reason RtxRasterParticles::queueTaggedDraw(frontend::RasterParticleDraw&& draw) {
+    using tagged_particles::Reason;
+    const RasterGeometry& geometry = *draw.geometry;
+    const DxvkImageView* view = draw.material->getColorTexture().getImageView();
+    if (view == nullptr || view->info().type != VK_IMAGE_VIEW_TYPE_2D) {
+      return Reason::Texture;
+    }
+    if (!classifyBlend(*draw.material).supported) {
+      return Reason::Blend;
+    }
+    if (!tagged_particles::geometryReadable(geometry.topology, attributeOf(geometry.positionBuffer),
+                                            attributeOf(geometry.texcoordBuffer), attributeOf(geometry.color0Buffer))) {
+      return Reason::Geometry;
+    }
+    const uint32_t triangles = tagged_particles::triangleCount(
+      geometry.topology, geometry.usesIndices() ? geometry.indexCount : geometry.vertexCount);
+    if (triangles == 0) {
+      return Reason::None;
+    }
+    if (m_taggedDraws.size() >= kMaxTaggedDraws || m_taggedQueuedTriangles + triangles > kMaxTaggedTriangles) {
+      return Reason::Limit;
+    }
+    m_taggedQueuedTriangles += triangles;
+    m_taggedDraws.push_back(std::move(draw));
+    return Reason::None;
+  }
+
+  void RtxRasterParticles::reportPathTraced(uint64_t texture, tagged_particles::Reason reason) {
+    const uint64_t generation = g_rtxOptionResolveGeneration.load(std::memory_order_acquire);
+    std::lock_guard<std::mutex> lock(g_pathTracedMutex);
+    const auto found = g_pathTraced.find(texture);
+    if (found != g_pathTraced.end()) {
+      found->second = { reason, generation };
+      return;
+    }
+    if (g_pathTraced.size() >= kMaxPathTracedTextures) {
+      return;
+    }
+    g_pathTraced.emplace(texture, PathTracedTexture { reason, generation });
+    Logger::info(str::format("[RasterParticles] particles with texture 0x", std::hex, texture, std::dec, " stay path traced because ",
+                             tagged_particles::reasonText(reason), ". Logged once per texture."));
+  }
+
   void RtxRasterParticles::onFrameEnd() {
-    if (!m_hostDispatchedThisFrame) {
+    if (!m_dispatchedThisFrame) {
+      m_taggedDraws.clear();
+      m_taggedQueuedTriangles = 0;
       m_hostBatches.clear();
       m_hostQueuedQuads = 0;
       m_hostDroppedQuads = 0;
     }
-    m_hostDispatchedThisFrame = false;
+    m_dispatchedThisFrame = false;
   }
 
   float RtxRasterParticles::psrDistanceScale(const Resources::RaytracingOutput& rtOutput, bool skyActive, float skyUnitsPerKm) {
@@ -591,14 +769,18 @@ namespace dxvk {
     return skyActive && skyUnitsPerKm > 0.0f ? skyUnitsPerKm : 0.0f;
   }
 
-  void RtxRasterParticles::drawHostBatches(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
+  void RtxRasterParticles::drawBatches(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
     std::vector<QueuedHostBatch> batches = std::move(m_hostBatches);
     m_hostBatches.clear();
     m_hostStatistics = {};
     m_hostStatistics.dropped = m_hostDroppedQuads;
     m_hostQueuedQuads = 0;
     m_hostDroppedQuads = 0;
-    if (batches.empty()) {
+    std::vector<frontend::RasterParticleDraw> tagged = std::move(m_taggedDraws);
+    m_taggedDraws.clear();
+    m_taggedStatistics = {};
+    m_taggedQueuedTriangles = 0;
+    if (batches.empty() && tagged.empty()) {
       return;
     }
 
@@ -628,9 +810,12 @@ namespace dxvk {
       m_hostOrder.insert(m_hostOrder.end(), order.begin(), order.end());
       drawable.push_back(i);
     }
-    if (drawable.empty()) {
+    if (drawable.empty() && tagged.empty()) {
       return;
     }
+
+    // Draws of a world space capture arrive late, so the game's order is restored here.
+    std::stable_sort(tagged.begin(), tagged.end(), [](const auto& a, const auto& b) { return a.order < b.order; });
 
     const std::vector<uint32_t> drawOrder = host_particles::orderBatches(meanDepths);
     const uint32_t vertexCount = uint32_t(m_hostOrder.size() * 4);
@@ -639,25 +824,90 @@ namespace dxvk {
     ScopedGpuProfileZone(&ctx, "Raster Host Particles");
     ctx.setFramePassStage(RtxFramePassStage::RasterParticles);
 
+    // The game's draws: a corner list per draw, each from its own slice of one buffer.
+    struct TaggedRange {
+      uint32_t firstVertex;
+      uint32_t corners;
+    };
+    std::vector<TaggedRange> taggedRanges;
+    taggedRanges.reserve(tagged.size());
+    uint32_t taggedVertexCount = 0;
+    for (const frontend::RasterParticleDraw& draw : tagged) {
+      const RasterGeometry& geometry = *draw.geometry;
+      const uint32_t triangles = tagged_particles::triangleCount(
+        geometry.topology, geometry.usesIndices() ? geometry.indexCount : geometry.vertexCount);
+      taggedRanges.push_back({ taggedVertexCount, triangles * 3 });
+      taggedVertexCount += align(triangles * 3, uint32_t(RASTER_TAGGED_PARTICLES_VERTEX_ALIGNMENT));
+      m_taggedStatistics.triangles += triangles;
+    }
+    m_taggedStatistics.draws = uint32_t(tagged.size());
+    if (!tagged.empty()) {
+      m_taggedVertices = deviceBuffer(ctx, m_taggedVertices, VkDeviceSize(taggedVertexCount) * sizeof(RasterHostParticleVertex),
+                                      "Raster Tagged Particle Vertices");
+      // Two uvec4 per corner (raster_particles_host_light.comp.slang).
+      m_taggedLight = deviceBuffer(ctx, m_taggedLight, VkDeviceSize(taggedVertexCount) * 2 * sizeof(uvec4),
+                                   "Raster Tagged Particle Light");
+      ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RasterParticlesTaggedGatherShader::getShader());
+      for (uint32_t i = 0; i < tagged.size(); ++i) {
+        const frontend::RasterParticleDraw& draw = tagged[i];
+        const RasterGeometry& geometry = *draw.geometry;
+        const TaggedRange& range = taggedRanges[i];
+        const bool hasColor = geometry.color0Buffer.defined();
+        const bool hasIndices = geometry.usesIndices();
+        const bool index16 = hasIndices && geometry.indexBuffer.indexType() == VK_INDEX_TYPE_UINT16;
+
+        RasterTaggedParticleGatherArgs gather {};
+        for (uint32_t row = 0; row < 3; ++row) {
+          gather.objectToWorld[row] = matrixRow(draw.objectToWorld, row);
+        }
+        for (uint32_t row = 0; row < 2; ++row) {
+          gather.textureTransform[row] = matrixRow(draw.textureTransform, row);
+        }
+        gather.positionOffset = uint32_t(geometry.positionBuffer.offsetFromSlice() / 4);
+        gather.positionStride = geometry.positionBuffer.stride() / 4;
+        gather.texcoordOffset = uint32_t(geometry.texcoordBuffer.offsetFromSlice() / 4);
+        gather.texcoordStride = geometry.texcoordBuffer.stride() / 4;
+        if (hasColor) {
+          gather.colorOffset = uint32_t(geometry.color0Buffer.offsetFromSlice() / 4);
+          gather.colorStride = geometry.color0Buffer.stride() / 4;
+          gather.flags |= RASTER_TAGGED_PARTICLES_COLOR;
+        }
+        if (hasIndices) {
+          gather.indexOffset = uint32_t(geometry.indexBuffer.offsetFromSlice() / (index16 ? 2 : 4));
+          gather.flags |= index16 ? RASTER_TAGGED_PARTICLES_INDEX16 : RASTER_TAGGED_PARTICLES_INDEX32;
+        }
+        gather.flags |= geometry.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP ? RASTER_TAGGED_PARTICLES_STRIP : 0u;
+        gather.flags |= geometry.topology == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN ? RASTER_TAGGED_PARTICLES_FAN : 0u;
+        gather.flags |= geometry.texcoordBuffer.vertexFormat() == VK_FORMAT_R16G16_SFLOAT ? RASTER_TAGGED_PARTICLES_HALF_TEXCOORD : 0u;
+        gather.cornerCount = range.corners;
+        gather.vertexCount = geometry.vertexCount;
+        // The batch table holds the host batches first.
+        gather.batch = drawCount + i;
+        gather.outputCount = align(range.corners, uint32_t(RASTER_TAGGED_PARTICLES_VERTEX_ALIGNMENT));
+
+        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_POSITIONS, geometry.positionBuffer);
+        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_TEXCOORDS, geometry.texcoordBuffer);
+        // The shader does not read the colors or indices a draw lacks.
+        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_COLORS, hasColor ? geometry.color0Buffer : geometry.positionBuffer);
+        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_INDICES, hasIndices ? geometry.indexBuffer : geometry.positionBuffer);
+        ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_OUTPUT,
+                               DxvkBufferSlice(m_taggedVertices, VkDeviceSize(range.firstVertex) * sizeof(RasterHostParticleVertex),
+                                               VkDeviceSize(gather.outputCount) * sizeof(RasterHostParticleVertex)));
+        ctx.pushConstants(0, sizeof(gather), &gather);
+        ctx.dispatch((gather.outputCount + 63) / 64, 1, 1);
+      }
+      // The scene's passes write some of these buffers in later frames, so none stays bound for writing.
+      ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_GATHER_OUTPUT, DxvkBufferSlice());
+    }
+
     m_hostVertices = hostVisibleBuffer(ctx, m_hostVertices, VkDeviceSize(vertexCount) * sizeof(RasterHostParticleVertex),
                                        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "Raster Host Particle Vertices");
-    m_hostBatchTable = hostVisibleBuffer(ctx, m_hostBatchTable, VkDeviceSize(drawCount) * sizeof(RasterHostParticleBatch),
+    m_hostBatchTable = hostVisibleBuffer(ctx, m_hostBatchTable, VkDeviceSize(drawCount + tagged.size()) * sizeof(RasterHostParticleBatch),
                                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, "Raster Host Particle Batches");
     m_hostArgs = hostVisibleBuffer(ctx, m_hostArgs, sizeof(RasterHostParticleArgs), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
                                    "Raster Host Particle Args");
-    {
-      // Two uvec4 per corner (raster_particles_host_light.comp.slang).
-      const VkDeviceSize lightBytes = VkDeviceSize(vertexCount) * 2 * sizeof(uvec4);
-      if (m_hostLight == nullptr || m_hostLight->info().size < lightBytes) {
-        DxvkBufferCreateInfo info;
-        info.size = m_hostVertices->info().size / sizeof(RasterHostParticleVertex) * 2 * sizeof(uvec4);
-        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-        info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT;
-        info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        m_hostLight = ctx.getDevice()->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer,
-                                                    "Raster Host Particle Light");
-      }
-    }
+    // Two uvec4 per corner (raster_particles_host_light.comp.slang).
+    m_hostLight = deviceBuffer(ctx, m_hostLight, VkDeviceSize(vertexCount) * 2 * sizeof(uvec4), "Raster Host Particle Light");
 
     // The vertices in drawing order, and one batch table entry and one draw per batch.
     struct Draw {
@@ -695,6 +945,18 @@ namespace dxvk {
       draws.push_back({ written, quads, drawable[slot] });
       written += quads * 4;
     }
+    // The game's draws follow the host batches in the table. They take no sky light, as the path tracer gives its legacy
+    // particles none, and additive ones emit what the path tracer's emissive blend override gives them.
+    std::vector<tagged_particles::Blend> taggedBlends;
+    taggedBlends.reserve(tagged.size());
+    for (uint32_t i = 0; i < tagged.size(); ++i) {
+      const tagged_particles::Blend blend = classifyBlend(*tagged[i].material);
+      const float emission = blend.additive ? std::max(RtxOptions::emissiveBlendOverrideEmissiveIntensity(), 0.0f) * preExposure : 0.0f;
+      RasterHostParticleBatch& table = batchOut[drawCount + i];
+      table.emission = vec4(emission, emission, emission, 0.0f);
+      table.kind = uvec4 { blend.additive ? RASTER_HOST_PARTICLES_FLAG_ADDITIVE | RASTER_HOST_PARTICLES_FLAG_UNLIT : 0u, 0, 0, 0 };
+      taggedBlends.push_back(blend);
+    }
     ctx.invalidateBuffer(m_hostVertices, vertexSlice);
     ctx.invalidateBuffer(m_hostBatchTable, batchSlice);
     m_hostStatistics.batches = drawCount;
@@ -728,25 +990,54 @@ namespace dxvk {
     float jitter[2] = { 0.0f, 0.0f };
     camera.getJittering(jitter);
     args.exposure = vec4(preExposure, jitter[0], jitter[1], 0.0f);
-    const DxvkBufferSliceHandle argsSlice = m_hostArgs->allocSlice();
-    std::memcpy(argsSlice.mapPtr, &args, sizeof(args));
-    ctx.invalidateBuffer(m_hostArgs, argsSlice);
+    const auto writeArgs = [&]() {
+      const DxvkBufferSliceHandle argsSlice = m_hostArgs->allocSlice();
+      std::memcpy(argsSlice.mapPtr, &args, sizeof(args));
+      ctx.invalidateBuffer(m_hostArgs, argsSlice);
+    };
 
     // The light of every corner. The froxel radiance and the air bound here stay bound for the draws, whose fragment
     // shader reads them at every pixel.
     Rc<DxvkSampler> linearSampler = ctx.getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
     ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_ARGS, DxvkBufferSlice(m_hostArgs));
-    ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_VERTICES, DxvkBufferSlice(m_hostVertices));
     ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_BATCHES, DxvkBufferSlice(m_hostBatchTable));
-    ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_LIGHT, DxvkBufferSlice(m_hostLight));
+    // The corners and their light, of the host batches or of the game's draws.
+    const auto bindCorners = [&](bool taggedDraws) {
+      ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_VERTICES, DxvkBufferSlice(taggedDraws ? m_taggedVertices : m_hostVertices));
+      ctx.bindResourceBuffer(RASTER_PARTICLES_BINDING_HOST_LIGHT, DxvkBufferSlice(taggedDraws ? m_taggedLight : m_hostLight));
+    };
     ctx.bindResourceView(RASTER_PARTICLES_BINDING_RADIANCE_Y, froxelLight ? radianceY.view : nullptr, nullptr);
     ctx.bindResourceView(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG, froxelLight ? radianceCoCg.view : nullptr, nullptr);
     ctx.bindResourceSampler(RASTER_PARTICLES_BINDING_RADIANCE_Y, linearSampler);
     ctx.bindResourceSampler(RASTER_PARTICLES_BINDING_RADIANCE_CO_CG, linearSampler);
     ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RasterParticlesHostLightShader::getShader());
-    ctx.dispatch((vertexCount + 63) / 64, 1, 1);
+    if (vertexCount != 0) {
+      writeArgs();
+      bindCorners(false);
+      ctx.dispatch((vertexCount + 63) / 64, 1, 1);
+    }
+    if (taggedVertexCount != 0) {
+      args.counts.x = taggedVertexCount;
+      writeArgs();
+      bindCorners(true);
+      ctx.dispatch((taggedVertexCount + 63) / 64, 1, 1);
+    }
 
-    // The draws, farthest batch first. Untextured batches sample white.
+    // The draws: the game's in its own order, with the host batches between them, farthest first. Untextured batches
+    // sample white.
+    std::vector<float> hostDepths;
+    hostDepths.reserve(drawCount);
+    for (uint32_t slot : drawOrder) {
+      hostDepths.push_back(meanDepths[slot]);
+    }
+    std::vector<tagged_particles::Depth> taggedDepths;
+    taggedDepths.reserve(tagged.size());
+    for (const frontend::RasterParticleDraw& draw : tagged) {
+      tagged_particles::Depth depth;
+      depth.known = draw.centre.has_value();
+      depth.value = depth.known ? dot(*draw.centre - cameraPosition, forward) : 0.0f;
+      taggedDepths.push_back(depth);
+    }
     Rc<DxvkImageView> white;
     for (const Draw& draw : draws) {
       if (batches[draw.batch].texture.getImageView() == nullptr) {
@@ -762,9 +1053,53 @@ namespace dxvk {
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS, rtOutput.m_primarySurfaceFlags.view, nullptr);
       ctx.bindResourceView(RASTER_PARTICLES_BINDING_ATMOSPHERE_FOREGROUND, rtOutput.m_atmosphereForeground.view, nullptr);
       setupRasterState(ctx, rtOutput.m_finalOutput.resource(Resources::AccessType::ReadWrite));
-      ctx.bindShader(VK_SHADER_STAGE_VERTEX_BIT, RasterParticlesHostVertexShader::getShader());
-      ctx.bindShader(VK_SHADER_STAGE_FRAGMENT_BIT, RasterParticlesHostFragmentShader::getShader());
-      for (const Draw& draw : draws) {
+      const auto drawTagged = [&](uint32_t index) {
+        const frontend::RasterParticleDraw& draw = tagged[index];
+        const LegacyMaterialData& material = *draw.material;
+        const tagged_particles::Blend& blend = taggedBlends[index];
+        DxvkImageView* view = material.getColorTexture().getImageView();
+        ctx.bindResourceView(RASTER_PARTICLES_BINDING_HOST_TEXTURE, Rc<DxvkImageView>(view), nullptr);
+        // The game's own filter and address modes.
+        ctx.bindResourceSampler(RASTER_PARTICLES_BINDING_HOST_TEXTURE, material.getSampler() != nullptr
+          ? material.getSampler()
+          : ctx.getResourceManager().getSampler(VK_FILTER_LINEAR, VK_SAMPLER_MIPMAP_MODE_LINEAR, VK_SAMPLER_ADDRESS_MODE_REPEAT));
+
+        RasterTaggedParticleDrawArgs drawArgs {};
+        drawArgs.firstVertex = taggedRanges[index].firstVertex;
+        drawArgs.flags = (blend.additive ? RASTER_HOST_PARTICLES_FLAG_ADDITIVE | RASTER_HOST_PARTICLES_FLAG_UNLIT : 0u) |
+                         (blend.invertAlpha ? RASTER_HOST_PARTICLES_FLAG_INVERT_ALPHA : 0u) |
+                         (blend.ignoreAlpha ? RASTER_HOST_PARTICLES_FLAG_IGNORE_ALPHA : 0u) |
+                         (draw.copyInScene ? RASTER_HOST_PARTICLES_FLAG_HIDE_BEHIND_PSR : 0u) |
+                         (draw.clipPlane.has_value() ? RASTER_HOST_PARTICLES_FLAG_CLIP_PLANE : 0u);
+        if (RtxOptions::linearizeSrgbTextures() && TextureUtils::isSRGB(view->info().format)) {
+          drawArgs.flags |= RASTER_HOST_PARTICLES_FLAG_TEXTURE_LINEAR;
+        }
+        drawArgs.softness = std::max(RtxOptions::particleSoftnessFactor(), 0.0f);
+        drawArgs.tFactor = material.tFactor;
+        if (draw.clipPlane.has_value()) {
+          drawArgs.clipPlane = toVec4(*draw.clipPlane);
+        }
+        drawArgs.textureOps = packTextureOps(material);
+        drawArgs.alphaTest = uint32_t(material.alphaTestCompareOp) | (uint32_t(material.alphaTestReferenceValue) << 8);
+        ctx.pushConstants(0, sizeof(drawArgs), &drawArgs);
+        ctx.draw(taggedRanges[index].corners, 1, 0, 0);
+      };
+
+      int bound = -1;
+      for (const tagged_particles::Draw& item : tagged_particles::mergeDraws(taggedDepths, hostDepths)) {
+        if (bound != int(item.tagged)) {
+          bound = int(item.tagged);
+          bindCorners(item.tagged);
+          ctx.bindShader(VK_SHADER_STAGE_VERTEX_BIT, item.tagged ? RasterParticlesTaggedVertexShader::getShader()
+                                                                 : RasterParticlesHostVertexShader::getShader());
+          ctx.bindShader(VK_SHADER_STAGE_FRAGMENT_BIT, item.tagged ? RasterParticlesTaggedFragmentShader::getShader()
+                                                                   : RasterParticlesHostFragmentShader::getShader());
+        }
+        if (item.tagged) {
+          drawTagged(item.index);
+          continue;
+        }
+        const Draw& draw = draws[item.index];
         const QueuedHostBatch& queued = batches[draw.batch];
         DxvkImageView* view = queued.texture.getImageView();
         if (view == nullptr) {
@@ -795,9 +1130,10 @@ namespace dxvk {
   }
 
   void RtxRasterParticles::dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
-    m_hostDispatchedThisFrame = true;
-    // Host batches are drawn whenever a host submits them: the API call is their opt-in.
-    drawHostBatches(ctx, contextState, rtOutput);
+    m_dispatchedThisFrame = true;
+    // Host batches are drawn whenever a host submits them: the API call is their opt-in. The game's own draws have their
+    // mode and texture lists.
+    drawBatches(ctx, contextState, rtOutput);
 
     if (!enable()) {
       if (!m_emitters.empty() || m_particles[0] != nullptr) {
@@ -1123,7 +1459,41 @@ namespace dxvk {
     ImGui::Text("Host batches waiting for a texture: %u, quads over the limit: %u", m_hostStatistics.waiting,
                 m_hostStatistics.dropped);
 
-    RemixGui::Checkbox("Enable", &enableObject());
+    static const char* kTaggedModes[] = { "Path Traced", "Automatic", "Rasterize All" };
+    int taggedMode = std::clamp(taggedParticles(), 0, 2);
+    if (ImGui::Combo("Game Particles", &taggedMode, kTaggedModes, 3)) {
+      taggedParticlesObject().setDeferred(taggedMode);
+    }
+    RemixGui::SetTooltipToLastWidgetOnHover("How the particles a game draws itself (Particle Texture in the texture tagging menu) are drawn. "
+                                            "Automatic rasterizes smoke, dust and steam, and path traces fire and sparks, which light the scene. "
+                                            "Rasterized particles are much cheaper, but light nothing and cast no shadows.");
+    RemixGui::Checkbox("Show Rasterized Game Particles in Reflections", &taggedParticlesInReflectionsObject());
+    RemixGui::SetTooltipToLastWidgetOnHover("Also path traces a copy that only reflections, refractions and indirect light see. "
+                                            "It costs about as much as path tracing the particles, except for the part the camera sees directly.");
+    ImGui::Text("Rasterized game particle draws: %u, triangles: %u", m_taggedStatistics.draws, m_taggedStatistics.triangles);
+    {
+      uint32_t counts[size_t(tagged_particles::Reason::Count)] = {};
+      uint32_t total = 0;
+      {
+        const uint64_t generation = g_rtxOptionResolveGeneration.load(std::memory_order_acquire);
+        std::lock_guard<std::mutex> lock(g_pathTracedMutex);
+        for (const auto& [texture, entry] : g_pathTraced) {
+          if (entry.generation == generation) {
+            ++counts[size_t(entry.reason)];
+            ++total;
+          }
+        }
+      }
+      ImGui::Text("Particle textures that stay path traced: %u", total);
+      for (size_t r = 0; total != 0 && r < size_t(tagged_particles::Reason::Count); ++r) {
+        if (counts[r] != 0) {
+          ImGui::TextWrapped("  %u because %s", counts[r], tagged_particles::reasonText(tagged_particles::Reason(r)));
+        }
+      }
+    }
+    RemixGui::Separator();
+
+    RemixGui::Checkbox("Enable Rain, Snow and Emitters", &enableObject());
     ImGui::BeginDisabled(!enable());
 
     RemixGui::DragInt("Particle Budget", &budgetObject(), 256.0f, 1024, 1 << 20, "%d", ImGuiSliderFlags_AlwaysClamp);

@@ -21,6 +21,7 @@
 #include "d3d9_shader_matrix.h"
 #include "../dxvk/rtx_render/rtx_frontend_interface.h"
 #include "../dxvk/rtx_render/rtx_option_layer.h"
+#include "../dxvk/rtx_render/rtx_raster_particles.h"
 #include "../dxvk/rtx_render/rtx_terrain_baker.h"
 #include "../dxvk/rtx_render/rtx_types.h"
 #include "../dxvk/rtx_render/rtx_geometry_utils.h"
@@ -2649,6 +2650,8 @@ namespace dxvk {
     info.lightmap = lookupHash(RtxOptions::lightmapTextures(), textureHash);
     info.ignoreBakedLighting = lookupHash(RtxOptions::ignoreBakedLightingTextures(), textureHash);
     info.ui = lookupHash(RtxOptions::uiTextures(), textureHash);
+    info.rasterParticle = lookupHash(RtxOptions::rasterParticleTextures(), textureHash);
+    info.pathTracedParticle = lookupHash(RtxOptions::pathTracedParticleTextures(), textureHash);
     return &m_textureListCache.emplace(textureHash, info).first->second;
   }
 
@@ -2945,6 +2948,7 @@ namespace dxvk {
 
     m_activeDrawCallState.categories = 0;
     m_activeDrawCallState.materialData = {};
+    m_rasterParticleDraw = false;
 
     // Fetch all the legacy state (colour modes, alpha test, etc...)
     setLegacyMaterialState(m_parent, m_parent->m_alphaSwizzleRTs & (1 << kRenderTargetIndex), m_activeDrawCallState.materialData);
@@ -3171,11 +3175,18 @@ namespace dxvk {
     m_activeDrawCallState.worldSpaceCaptured = needVertexCapture && m_worldSpaceDraw.active && !m_worldSpaceDraw.patches.empty() &&
                                                !m_worldSpaceDraw.deferSubmission && !vertexTextures && !samplesRenderTarget;
 
+    // rtx.rasterParticles.taggedParticles, rtx.rasterParticleTextures: without them no draw is looked at.
+    const bool rasterParticlesActive = RtxOptions::enableAlphaBlend() &&
+      tagged_particles::active(tagged_particles::modeFromOption(RtxRasterParticles::taggedParticles()),
+                               RtxOptions::rasterParticleTextures().empty());
+    tagged_particles::Reason rasterParticle = rasterParticlesActive ? rasterParticleReason() : tagged_particles::Reason::NotSelected;
+
     // A world-space capture whose inputs equal the last frame's would write the same vertices again, which the scene
     // already has: the capture and its replay are skipped, and the frontend keeps the scene's geometry.
     bool captureSkipped = false;
 #if REMIX_D3D9_FRONTEND
-    if (m_activeDrawCallState.worldSpaceCaptured) {
+    // The scene does not hold the vertices of a particle the raster pass draws, so those are captured every frame.
+    if (m_activeDrawCallState.worldSpaceCaptured && rasterParticle != tagged_particles::Reason::None) {
       const XXH64_hash_t inputs = captureInputsKey(indexContext, vertexContext, drawContext);
       if (inputs != kEmptyHash) {
         const uint64_t slotParts[2] = { meshRangeKey(vertexContext, drawContext), d3d9State().vertexShader->GetCommonShader()->GetBytecodeHash() };
@@ -3224,6 +3235,29 @@ namespace dxvk {
     // Now that the DrawCallState is complete, we can use heuristics for detection
     m_activeDrawCallState.setupCategoriesForHeuristics(m_seenCameraPositionsPrev.size(),
                                                        m_seenCameraPositions);
+
+    if (rasterParticlesActive) {
+      if (rasterParticle == tagged_particles::Reason::None) {
+        const auto attribute = [](const RasterBuffer& buffer) {
+          return buffer.defined() ? tagged_particles::Attribute { uint32_t(buffer.vertexFormat()), buffer.offsetFromSlice(), buffer.stride() }
+                                  : tagged_particles::Attribute {};
+        };
+        if (m_activeDrawCallState.categories.test(InstanceCategories::Sky)) {
+          rasterParticle = tagged_particles::Reason::Sky;
+        } else if (m_activeDrawCallState.futureSkinningData.valid() || m_activeDrawCallState.vertexBlend) {
+          rasterParticle = tagged_particles::Reason::Skinned;
+        } else if (!tagged_particles::geometryReadable(uint32_t(geoData.topology), attribute(geoData.positionBuffer),
+                                                       attribute(geoData.texcoordBuffer), attribute(geoData.color0Buffer))) {
+          rasterParticle = tagged_particles::Reason::Geometry;
+        }
+      }
+      m_rasterParticleDraw = rasterParticle == tagged_particles::Reason::None;
+      // A draw nobody selected is no news.
+      if (!m_rasterParticleDraw && rasterParticle != tagged_particles::Reason::NotSelected &&
+          rasterParticle != tagged_particles::Reason::KeepPathTraced) {
+        RtxRasterParticles::reportPathTraced(m_activeDrawCallState.getMaterialData().getColorTexture().getImageHash(), rasterParticle);
+      }
+    }
 
     if (RtxOptions::fogIgnoreSky() && m_activeDrawCallState.categories.test(InstanceCategories::Sky)) {
       m_activeDrawCallState.fogState.mode = frontend::FogMode::None;
@@ -4818,7 +4852,9 @@ namespace dxvk {
     // A tag or a removal the person made in any of these lists is their choice and stays as it is.
     for (RtxOption<fast_unordered_set>* pList : { &RtxOptions::uiTexturesObject(), &RtxOptions::worldSpaceUiTexturesObject(),
                                                   &RtxOptions::particleTexturesObject(), &RtxOptions::skyBoxTexturesObject(),
-                                                  &RtxOptions::decalTexturesObject(), &RtxOptions::ignoreTexturesObject() }) {
+                                                  &RtxOptions::decalTexturesObject(), &RtxOptions::ignoreTexturesObject(),
+                                                  &RtxOptions::rasterParticleTexturesObject(),
+                                                  &RtxOptions::pathTracedParticleTexturesObject() }) {
       bool hasOpinion = false;
       pList->forEachLayerValue([&](const RtxOptionLayer*, const GenericValue&) {
         hasOpinion = true;
@@ -4830,6 +4866,75 @@ namespace dxvk {
     }
     list.addHash(texture);
     Logger::info(str::format("[AutoCategories] tagged texture 0x", std::hex, texture, std::dec, " as ", listName));
+  }
+
+  tagged_particles::Reason D3D9Rtx::rasterParticleReason() {
+    static_assert(tagged_particles::kOpDisable == D3DTOP_DISABLE && tagged_particles::kOpSelectArg1 == D3DTOP_SELECTARG1 &&
+                  tagged_particles::kOpSelectArg2 == D3DTOP_SELECTARG2 && tagged_particles::kOpModulate == D3DTOP_MODULATE &&
+                  tagged_particles::kOpAdd == D3DTOP_ADD && tagged_particles::kArgDiffuse == D3DTA_DIFFUSE &&
+                  tagged_particles::kArgCurrent == D3DTA_CURRENT && tagged_particles::kArgTexture == D3DTA_TEXTURE &&
+                  tagged_particles::kArgTFactor == D3DTA_TFACTOR);
+
+    const LegacyMaterialData& material = m_activeDrawCallState.getMaterialData();
+    const XXH64_hash_t texture = material.getColorTexture().getImageHash();
+    const TextureListInfo& lists = *getTextureListInfo(texture);
+    const CategoryFlags& categories = m_activeDrawCallState.categories;
+
+    tagged_particles::Facts facts;
+    facts.particle = categories.test(InstanceCategories::Particle);
+    facts.alwaysRaster = lists.rasterParticle;
+    facts.alwaysPathTraced = lists.pathTracedParticle;
+    const tagged_particles::Mode mode = tagged_particles::modeFromOption(RtxRasterParticles::taggedParticles());
+    // Most draws end here.
+    if (!facts.alwaysRaster && (!facts.particle || mode == tagged_particles::Mode::PathTraced)) {
+      return tagged_particles::Reason::NotSelected;
+    }
+
+    facts.blend = tagged_particles::classifyBlend(material.blendMode.enableBlending, material.blendMode.colorSrcFactor,
+                                                  material.blendMode.colorDstFactor, material.blendMode.colorBlendOp,
+                                                  material.blendMode.writeMask, RtxOptions::enableEmissiveBlendModeTranslation());
+    facts.emissionOverride = RtxOptions::enableEmissiveBlendEmissiveOverride();
+
+    D3D9CommonTexture* pTexture = d3d9State().textures[m_colorTextureStage] != nullptr
+      ? GetCommonTexture(d3d9State().textures[m_colorTextureStage]) : nullptr;
+    facts.plainTexture = material.getColorTexture().isValid() && pTexture != nullptr && pTexture->GetType() == D3DRTYPE_TEXTURE;
+    facts.renderTarget = m_activeDrawCallState.isDrawingToRaytracedRenderTarget || m_activeDrawCallState.isUsingRaytracedRenderTarget ||
+                         (pTexture != nullptr && (pTexture->IsRenderTarget() || pTexture->IsDepthStencil()));
+    facts.emissiveTexture = material.emissiveTexture.isValid() || material.hasShaderEmission;
+
+    if (!m_parent->UseProgrammablePS()) {
+      std::array<tagged_particles::Stage, caps::TextureStageCount> stages;
+      for (uint32_t i = 0; i < caps::TextureStageCount; ++i) {
+        const auto& state = d3d9State().textureStages[i];
+        stages[i].colorOp = state[DXVK_TSS_COLOROP];
+        stages[i].colorArg1 = state[DXVK_TSS_COLORARG1];
+        stages[i].colorArg2 = state[DXVK_TSS_COLORARG2];
+        stages[i].alphaOp = state[DXVK_TSS_ALPHAOP];
+        stages[i].alphaArg1 = state[DXVK_TSS_ALPHAARG1];
+        stages[i].alphaArg2 = state[DXVK_TSS_ALPHAARG2];
+        stages[i].resultArg = state[DXVK_TSS_RESULTARG];
+        stages[i].texcoordIndex = state[DXVK_TSS_TEXCOORDINDEX];
+        stages[i].transformFlags = state[DXVK_TSS_TEXTURETRANSFORMFLAGS];
+      }
+      facts.stagesReproducible = m_colorTextureStage == 0 &&
+        tagged_particles::stagesReproducible(stages.data(), stages.size(), material.isTextureFactorBlend);
+      // A vertex shader writes the texture coordinates itself.
+      facts.texcoordsReproducible = m_parent->UseProgrammableVS() || tagged_particles::texcoordsReproducible(stages[0]);
+    }
+    facts.texcoordsReproducible &= m_activeDrawCallState.getTransformData().texgenMode == TexGenMode::None;
+
+    facts.instanced = m_parent->GetInstanceCount() > 1;
+    // A material or geometry treatment the pass has no part of.
+    facts.otherCategory = categories.any(InstanceCategories::WorldUI, InstanceCategories::WorldMatte, InstanceCategories::IgnoreAlphaChannel,
+                                         InstanceCategories::Hidden, DECAL_CATEGORY_FLAGS, InstanceCategories::AlphaBlendToCutout,
+                                         InstanceCategories::Terrain, InstanceCategories::AnimatedWater, InstanceCategories::HairCards);
+    facts.playerModel = categories.any(InstanceCategories::ThirdPersonPlayerModel, InstanceCategories::ThirdPersonPlayerBody);
+    facts.sky = categories.test(InstanceCategories::Sky);
+    size_t portal = 0;
+    facts.rayPortal = RtxOptions::getRayPortalTextureIndex(texture, portal);
+    facts.particleEmitter = categories.test(InstanceCategories::ParticleEmitter);
+    facts.lightSource = RtxOptions::shouldConvertToLight(material.getHash());
+    return tagged_particles::decide(mode, facts);
   }
 
   void D3D9Rtx::applyAutoCategories() {
@@ -5230,6 +5335,8 @@ namespace dxvk {
       applyShaderEmission();
     }
 
+    m_colorTextureStage = firstStage;
+
     if (d3d9State().textures[firstStage]) {
       // Track the texture hash before checking if it should be ignored
       // This ensures we track all textures sent by the game, not just the ones that are actually rendered.
@@ -5249,7 +5356,8 @@ namespace dxvk {
         applyGlow();
       }
 
-      if (!FixedFunction && WorldSpaceCapture::autoCategories() && textureCategories.isClear()) {
+      if (!FixedFunction && WorldSpaceCapture::autoCategories() && textureCategories.isClear() &&
+          !getTextureListInfo(categoryHash)->rasterParticle) {
         applyAutoCategories();
       }
       // rtx.trackHashUsageOnlyWhenNeeded: no per-draw command while no hash checker component reads it.
@@ -5969,6 +6077,7 @@ namespace dxvk {
     prepared.raytracedRenderTarget = m_activeDrawCallState.isDrawingToRaytracedRenderTarget ||
                                      m_activeDrawCallState.isUsingRaytracedRenderTarget;
     prepared.skyAutoDetected = m_activeDrawCallState.skyAutoDetected;
+    prepared.rasterParticle = m_rasterParticleDraw;
     prepared.fog = frontendFog();
     if (m_frontendApp.statsActive()) {
       prepared.materialParts = materialIdentityParts(m_activeDrawCallState.getMaterialData());

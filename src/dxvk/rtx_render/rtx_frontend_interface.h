@@ -38,6 +38,7 @@
 #include "../dxvk_sampler.h"
 
 #include "rtx_scene_input.h"
+#include "rtx_tagged_particles.h"
 
 #include "rtx/pass/particles/particle_system_common.h"
 
@@ -417,6 +418,33 @@ namespace dxvk {
       float fov = 0.f;  // vertical, in radians
     };
 
+    // A draw of a game's own particles for the raster particle pass (documentation/RasterParticles.md, "Particles a game
+    // draws"). It is drawn over the path traced frame and is not part of the scene.
+    struct RasterParticleDraw {
+      // Positions, texture coordinates, color and indices the backend can keep (SceneInterface::createMesh).
+      std::shared_ptr<const RasterGeometry> geometry;
+      std::shared_ptr<const LegacyMaterialData> material;
+      Matrix4 objectToWorld;
+      Matrix4 textureTransform;
+      // The one user clip plane, in world space.
+      std::optional<Vector4> clipPlane;
+      // The centre of the draw in world space, when the CPU knows it. It orders host particle batches around the draw.
+      std::optional<Vector3> centre;
+      // The draw's place among the frame's draws. The pass draws them in ascending order.
+      uint32_t order = 0;
+      // The scene also holds a copy of the draw that only secondary rays see, so the drawn one hides behind mirrors and
+      // glass, where the rays find the copy.
+      bool copyInScene = false;
+    };
+
+    // Any thread. True while rasterized particles also need a copy in the scene for reflections
+    // (rtx.rasterParticles.taggedParticlesInReflections).
+    bool rasterParticlesNeedSceneCopy();
+
+    // Any thread. A particle draw that was selected for the raster particle pass is path traced for the given reason. The
+    // log names each texture once, and the Raster Particles menu lists the reasons.
+    void reportPathTracedParticles(uint64_t texture, tagged_particles::Reason reason);
+
     // Any thread. True while the Main camera renders with the free camera.
     bool freeCameraEnabled();
 
@@ -492,6 +520,10 @@ namespace dxvk {
       // past the vertex count collapse ([SceneInput]), with the bounds made again.
       // Returns false when the geometry has no vertices or a buffer could not be made.
       bool createMesh(RasterGeometry& geometry, const DxvkBuffer* adopt = nullptr);
+
+      // Queues a particle draw for this frame's raster particle pass.
+      // Returns Reason::None when it is queued, and else why the caller has to path trace it.
+      tagged_particles::Reason drawRasterParticles(RasterParticleDraw&& draw);
 
       // The first command of a frontend's frame. The GameMatched lights the game stopped setting age out here, once per
       // frame.

@@ -119,7 +119,14 @@ struct RasterParticle {
 // Set by the runtime when the sampler already linearizes the texture (an sRGB format, rtx.linearizeSrgbTextures).
 #define RASTER_HOST_PARTICLES_FLAG_TEXTURE_LINEAR 0x20000u
 
-// A host quad corner in world space. 32 bytes.
+// The flags below are for draws of the game's own particles (RasterTaggedParticleDrawArgs).
+// The coverage is one minus the draw's alpha.
+#define RASTER_HOST_PARTICLES_FLAG_INVERT_ALPHA 0x40000u
+// The coverage is 1 whatever the draw's alpha.
+#define RASTER_HOST_PARTICLES_FLAG_IGNORE_ALPHA 0x80000u
+#define RASTER_HOST_PARTICLES_FLAG_CLIP_PLANE 0x100000u
+
+// A host quad corner, or a triangle corner of a game draw, in world space. 32 bytes.
 struct RasterHostParticleVertex {
   // xyz: world position; w: unused.
   vec4 position;
@@ -160,6 +167,62 @@ struct RasterHostParticleDrawArgs {
   uint unused;
 };
 
+// Per draw of the game's own particles (documentation/RasterParticles.md, Particles a game draws): push constants. It
+// begins as RasterHostParticleDrawArgs does.
+struct RasterTaggedParticleDrawArgs {
+  uint firstVertex;
+  uint flags;
+  // The soft fade distance as a share of the particle's distance (rtx.particleSoftnessFactor), or 0.
+  float softness;
+  // The texture factor, as D3D9 packs it.
+  uint tFactor;
+  // World space. Points with a negative distance are cut off.
+  vec4 clipPlane;
+  // The texture stage's operations, packed as LegacyTextureOps::textureFlags.
+  uint textureOps;
+  // AlphaTestType in bits 0-7, the reference value (0..255) in bits 8-15.
+  uint alphaTest;
+  uint unused0;
+  uint unused1;
+};
+
+#define RASTER_TAGGED_PARTICLES_STRIP (1 << 0)
+#define RASTER_TAGGED_PARTICLES_FAN (1 << 1)
+#define RASTER_TAGGED_PARTICLES_INDEX16 (1 << 2)
+#define RASTER_TAGGED_PARTICLES_INDEX32 (1 << 3)
+#define RASTER_TAGGED_PARTICLES_COLOR (1 << 4)
+#define RASTER_TAGGED_PARTICLES_HALF_TEXCOORD (1 << 5)
+
+// raster_particles_tagged_gather.comp.slang, per game draw: push constants. Offsets and strides are in dwords. 128 bytes.
+struct RasterTaggedParticleGatherArgs {
+  // Rows.
+  vec4 objectToWorld[3];
+  // The first two rows. The third and fourth texture coordinate components are 1, as in the path tracer.
+  vec4 textureTransform[2];
+  uint positionOffset;
+  uint positionStride;
+  uint texcoordOffset;
+  uint texcoordStride;
+  uint colorOffset;
+  uint colorStride;
+  // In indices.
+  uint indexOffset;
+  // RASTER_TAGGED_PARTICLES_*
+  uint flags;
+  // The corners written: three per triangle.
+  uint cornerCount;
+  // The vertices of the draw. Triangles with an index past them are dropped.
+  uint vertexCount;
+  // The draw's index in the batch table.
+  uint batch;
+  // cornerCount rounded up to the output's alignment. The corners past cornerCount are written as empty ones.
+  uint outputCount;
+};
+
+// The output slice of each game draw starts at a multiple of this many vertices (256 bytes, the most Vulkan asks for a
+// storage buffer's offset), so the draws write separate slices and need no barriers between them.
+#define RASTER_TAGGED_PARTICLES_VERTEX_ALIGNMENT 8
+
 // The light of a host quad corner, two uvec4 of halves. The first: x: sky light rg, y: sky light b and in-scatter r,
 // z: in-scatter gb, w: the transmittance to the camera (packHostTransmittance). The second: x: emission rg,
 // y: emission b and haze v3 lamp glow r, z: glow gb, w: unused. The sky light, the emission and the in-scatter carry
@@ -182,6 +245,11 @@ struct RasterHostParticleDrawArgs {
 #define RASTER_PARTICLES_BINDING_HOST_LIGHT 54
 #define RASTER_PARTICLES_BINDING_HOST_TEXTURE 55
 #define RASTER_PARTICLES_BINDING_PRIMARY_SURFACE_FLAGS 56
+#define RASTER_PARTICLES_BINDING_GATHER_POSITIONS 57
+#define RASTER_PARTICLES_BINDING_GATHER_TEXCOORDS 58
+#define RASTER_PARTICLES_BINDING_GATHER_COLORS 59
+#define RASTER_PARTICLES_BINDING_GATHER_INDICES 60
+#define RASTER_PARTICLES_BINDING_GATHER_OUTPUT 61
 
 #define RASTER_PARTICLES_MIN_BINDING RASTER_PARTICLES_BINDING_ARGS
 

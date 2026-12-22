@@ -68,6 +68,9 @@ namespace dxvk {
         // A repeat of a Direct object prepared in full for the change test's self-check: compared with the scene's
         // copy and then handled as an Update.
         VerifyRepeat,
+        // A particle draw for the raster particle pass (rtx.rasterParticles.taggedParticles). The scene owns no object
+        // for it.
+        RasterParticle,
       };
 
       // What a full preparation derived for a draw, kept per object so a skipped draw can repeat its D3D9-thread
@@ -84,6 +87,7 @@ namespace dxvk {
         bool convertsToLight = false;      // rtx.lightConverter lists the legacy material
         bool raytracedRenderTarget = false;// draws to or samples a raytraced render target
         bool skyAutoDetected = false;      // the Sky category came from rtx.skyAutoDetect
+        bool rasterParticle = false;       // the draw can be drawn by the raster particle pass and is selected for it
         translator::FogRecord fog;         // The frame's fog order
         translator::MaterialIdentityParts materialParts;  // Filled while rtx.d3d9v2.log is on
       };
