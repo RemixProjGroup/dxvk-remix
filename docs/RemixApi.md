@@ -2513,6 +2513,7 @@ independently of the typed C API.
 | `__precip.scale`, `__precip.wind`, `__precip.timeScale`, `__precip.amount` | `SetGameValue` (read while `rtx.rasterParticles.enable` is on) | [`RemixPrecipAPI.md`](../documentation/RemixPrecipAPI.md) |
 | `__mcrtx.world_origin.x/y/z` | `SetGameValue` (read while `rtx.worldOrigin.enable` is on) | [`RemixApi-Migration.md`](RemixApi-Migration.md#49-game-values) |
 | `__grade.saturation`, `__grade.contrast`, `__grade.brightness`, `__grade.tint` | `SetGameValue` (read while `rtx.tonemap.gameGrade` is on) | [`RemixGradeAPI.md`](../documentation/RemixGradeAPI.md) |
+| `__world.id` | `SetGameValue` (read while `rtx.zones.enable` is on) | [`RemixWorldAPI.md`](../documentation/RemixWorldAPI.md) |
 | `logic.*` | `SetGameValue`, and the Game Value Write components of Remix Logic graphs | [`RemixLogic.md`](../documentation/RemixLogic.md#game-values) |
 | any key a RemixFx effect binds with `param.<id>.gameValue` | `SetGameValue` (read while that effect runs) | [`RemixFx.md`](RemixFx.md#binding-a-parameter-to-a-game-value) |
 

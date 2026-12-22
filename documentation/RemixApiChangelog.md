@@ -92,6 +92,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   particles' rain and snow while `rtx.rasterParticles.enable` is on. Weather
   preset files take `weather.rain` and `weather.snow` (0..1). See
   `documentation/RemixPrecipAPI.md`.
+- 2026-12-15: `__world.id` game value. Names the world or cell the game shows;
+  zones with "Only in world" set (`remix:zone:world`) count only while it
+  matches. Optional. No interface change. See `documentation/RemixWorldAPI.md`.
 - 2026-12-13: version 1.13.0, hex tiling. New category bit
   `REMIXAPI_INSTANCE_CATEGORY_BIT_HEX_TILING` (`1 << 30`): hides the visible
   repetition of the instance's tiled textures, like the texture list
