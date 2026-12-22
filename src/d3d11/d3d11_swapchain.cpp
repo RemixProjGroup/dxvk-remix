@@ -10,6 +10,7 @@
 #include <cassert>
 #include <mutex>
 #include <unordered_map>
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
 
@@ -139,7 +140,7 @@ namespace dxvk {
       return S_OK;
     }
 
-    Logger::warn("D3D11SwapChain::QueryInterface: Unknown interface query");
+    logUnknownInterfaceQuery("D3D11SwapChain::QueryInterface", riid);
     return E_NOINTERFACE;
   }
 

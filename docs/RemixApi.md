@@ -132,7 +132,9 @@ and the v-next functions `CREATE_MESH_FROM_BUFFERS` and
   1. An unknown function returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS`.
   Through the bridge, the answer is 0 for every struct the bridge client does
   not forward, and for functions it does not forward at all (before 1.5 every
-  v-next function).
+  v-next function). When several modules of a process initialise the API, the
+  bridge answers and forwards for the newest version any of them passed (see
+  `RemixApi-Migration.md`, "Two plugins in one process").
 - `TakeIgnoredStructs` reports the chained structs that these functions
   skipped since the last call, one entry per (function, sType) with a count.
   It moves up to `capacity` entries into `out_entries` and sets `*out_count`
@@ -2396,6 +2398,16 @@ the curve rises monotonically and stays below the peak: it is monotonic
 for any shoulder up to e / 2, and the anchor stays below the lowest peak.
 Contrast pivots on mid gray (0.18) whatever the anchor.
 
+Preset files also take a toe, `grade.toe` (default 0, range 0..0.9). It
+darkens the values below the anchor and leaves the anchor and the shoulder
+as they are: with `u = color / anchor` the curve below the anchor is
+`color * (1 - toe * (1 - u)^2)`, which meets the anchor with slope 1 and
+leaves black with slope `1 - toe`. A toe of 0 is the standard curve.
+`remixapi_ColorGradeEXT` has no toe field: `SetColorGrade` and
+`SaveColorGradePreset` set a toe of 0, and `GetColorGrade` leaves it out.
+Presets with a toe keep it through `SetColorGradePreset` and
+`MixColorGradePresets`.
+
 Presets are the built-in "None", "Warm Amber" and "Olive Green", and the
 preset files in `rtx.tonemap.gradePresetDirectory` (default
 `rtx-remix/colorgrade` in the game folder). A preset file is
@@ -2408,6 +2420,7 @@ grade.saturation = 1
 grade.contrast = 1
 grade.anchor = 0.18
 grade.shoulder = 0.01
+grade.toe = 0
 ```
 
 A missing key takes its neutral or default value. The developer menu's tone mapping

@@ -425,6 +425,14 @@ namespace dxvk {
     }
 
     const RtCamera& mainCamera = getSceneManager().getCamera();
+    // What restarted the temporal history this frame, for the log line below.
+    std::string resetReasons = m_resetHistory ? "start, resolution or mode change; " : "";
+    if (mainCamera.isCameraCut()) {
+      resetReasons += str::format("camera jumped ",
+        length(mainCamera.getViewToWorld()[3] - mainCamera.getPreviousViewToWorld()[3]), " units; ");
+    } else if (mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId())) {
+      resetReasons += "view history invalidated (camera cut signal or camera medium change); ";
+    }
     m_resetHistory = m_resetHistory || mainCamera.isViewHistoryInvalidated(m_device->getCurrentFrameId());
 
     // Call onFrameBegin callbacks for RtxPases
@@ -436,6 +444,7 @@ namespace dxvk {
     // Force history reset on integrate indirect mode change to discard incompatible history 
     if (RtxOptions::resolvedIntegrateIndirectMode() != m_prevIntegrateIndirectMode) {
       m_resetHistory = true;
+      resetReasons += "indirect mode change; ";
       m_prevIntegrateIndirectMode = RtxOptions::resolvedIntegrateIndirectMode();
     }
 
@@ -443,12 +452,23 @@ namespace dxvk {
     const float sparseRenderingSamplingRate = m_common->metaSparseRendering().getSamplingRate();
     if (sparseRenderingSamplingRate != m_prevSparseRenderingSamplingRate) {
       m_resetHistory = true;
+      resetReasons += str::format("sparse rendering rate ", m_prevSparseRenderingSamplingRate, " -> ", sparseRenderingSamplingRate, "; ");
       m_prevSparseRenderingSamplingRate = sparseRenderingSamplingRate;
     }
 
     if (RtxOptions::resolvedIntegrateIndirectMode() == IntegrateIndirectMode::NeuralRadianceCache &&
         m_common->metaNeuralRadianceCache().isResettingHistory()) {
       m_resetHistory = true;
+      resetReasons += "neural radiance cache reset; ";
+    }
+
+    // One line per restart (a run of reset frames counts once): the image darkens and blurs for about a second after it.
+    if (m_resetHistory) {
+      const uint32_t frame = m_device->getCurrentFrameId();
+      if (m_lastHistoryResetFrame == 0 || frame > m_lastHistoryResetFrame + 1) {
+        Logger::info(str::format("[HistoryReset] frame ", frame, ": ", resetReasons));
+      }
+      m_lastHistoryResetFrame = frame;
     }
 
     // Release resources when switching upscalers
@@ -708,7 +728,7 @@ namespace dxvk {
       beginGpuStageTiming();
 
       // Resolved once per frame, so a mid-frame option change cannot split twice.
-      const uint32_t preGatePoint = RtxPerfLog::presentWaitPacing() ? std::min(RtxPerfLog::presentWaitPreGateFlush(), 4u) : 0u;
+      const uint32_t preGatePoint = RtxPerfLog::presentWaitPacingActive() ? std::min(RtxPerfLog::presentWaitPreGateFlush(), 4u) : 0u;
       uint64_t preGateBuildBase[8] = {};
       if (preGatePoint) {
         getSceneManager().getAccelManager().getCumulativeBuildCounts(preGateBuildBase);
@@ -2380,7 +2400,7 @@ namespace dxvk {
       if (m_device->getCurrentFrameId() - frame.frameId < kGpuStageReadDelayFrames) {
         continue;
       }
-      std::array<DxvkQueryData, 64> data;
+      std::array<DxvkQueryData, kMaxGpuStageStamps> data;
       bool ready = true;
       for (uint32_t i = 0; i < frame.count; ++i) {
         const auto status = frame.queries[i]->getData(data[i]);
@@ -2421,7 +2441,7 @@ namespace dxvk {
         }
       }
       if ((perfLogOn || liveTraceOn || sweepOn) && frame.count > 1) {
-        std::array<double, 80> stageMs;
+        std::array<double, kMaxGpuStageStamps> stageMs;
         for (uint32_t i = 1; i < frame.count; ++i) {
           stageMs[i] = double(data[i].timestamp.time - data[i - 1].timestamp.time) * scale;
         }
