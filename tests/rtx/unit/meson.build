@@ -146,6 +146,10 @@ exe = executable('test_numos_game_fog',  files('test_numos_game_fog.cpp'), win_s
 test('test_numos_game_fog', exe, env: test_env)
 tests += exe
 
+exe = executable('test_zones',  files('test_zones.cpp'), dependencies : [ test_unit_deps, numos_dep ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_zones', exe, env: test_env)
+tests += exe
+
 exe = executable('test_upscaler_fallback',  files('test_upscaler_fallback.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_upscaler_fallback', exe, env: test_env)
 tests += exe
@@ -211,6 +215,11 @@ tests += exe
 exe = executable('test_graph_usd_parser',  files('graph/test_component.h', 'graph/test_flexible_component.h', 'graph/test_flexible_component.cpp', 'test_graph_usd_parser.cpp'),
   include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ] , win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_graph_usd_parser', exe, env: test_env)
+tests += exe
+
+exe = executable('test_zones_usd', files('test_zones_usd.cpp'),
+  include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options : ['cpp_std='+dxvk_cpp_std])
+test('test_zones_usd', exe, env: test_env)
 tests += exe
 
 exe = executable('test_replacement_graph_lifetime', files('test_replacement_graph_lifetime.cpp'),
