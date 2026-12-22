@@ -9,6 +9,7 @@ X("__sky.lightningStrike", "text", "Each new value is one lightning strike: \"<n
 X("__sky.lightningFromGame", "bool", "\"1\" stops the automatic lightning strikes, so the sky flashes only when the game does.", "NUMOS clouds", "rtx.atmosphere.lightningEnable")
 X("__sky.settings", "text", "The game's live sky settings: \"key=value;key=value\" with NUMOS setting names.", "NUMOS weather", "rtx.weather.gameSky")
 X("__sky.exposureBias", "number", "Exposure bias in stops, added to the tone mapper's.", "Tone mapping", "rtx.weather.gameSky")
+X("__sky.nightCompensation", "number", "How much of the Halo Meter's night compensation applies, 0 to 1 (1 without the value): 0 keeps dim interiors from being darkened like a night.", "Auto exposure", "rtx.weather.gameSky")
 X("__sky.interior", "bool", "\"1\" while the player is in an interior: the second cloud layer is off and the v3 haze uses its interior settings.", "NUMOS weather", "rtx.atmosphere.hazeMode")
 X("__sky.sealed", "bool", "\"1\" while the interior has no sky at all: the v3 haze then leaves out the sun and the sky.", "NUMOS weather", "rtx.atmosphere.hazeMode")
 X("__precip.scale", "number", "Multiplies the rain and snow amounts (0..1); 0 in interiors and wherever the game shows no weather.", "Raster particles", "rtx.rasterParticles.enable")

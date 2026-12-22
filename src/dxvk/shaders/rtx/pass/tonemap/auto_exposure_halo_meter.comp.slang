@@ -158,7 +158,11 @@ void main(uint2 id : SV_DispatchThreadID, uint2 group : SV_GroupID, uint index :
       inScene = 0.0f;
     }
 
-    const float average = (lighting.r + lighting.g + lighting.b) * (1.0f / 3.0f);
+    const float channelAverage = (lighting.r + lighting.g + lighting.b) * (1.0f / 3.0f);
+    // At weight 0 (the default) the plain channel average, exactly as before.
+    const float average = cb.saturatedLightWeight > 0.0f
+      ? lerp(channelAverage, max(lighting.r, max(lighting.g, lighting.b)), cb.saturatedLightWeight)
+      : channelAverage;
     centreWeight = meterWeight(id, size);
     // A sky pixel's weight follows its own radiance, so a dark night sky cannot drag the mean
     // to the floor. skyLumHigh <= skyLumLow gives full weight.

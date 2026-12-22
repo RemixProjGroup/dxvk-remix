@@ -30,6 +30,22 @@ Entry format:
 
 ## 2026-12-22
 
+### First-person glow can follow the exposure (`rtx.hostCalibration.exposureRelativeViewModelEmissive`)
+Glowing view model surfaces (a wrist computer's screen and lamps, a weapon's lights) emit at a fixed level, so when auto exposure lifts a dark scene by several stops they are lifted too and a lit screen becomes a flat, clipped colour (Fallout 4's Pip-Boy). With the option on, their emission is multiplied by `viewModelEmissiveReferenceExposure / exposure`, so they look on screen as at the reference exposure whatever the scene, as a game draws them. The light they cast on the hands follows. Off by default: the scale is then 0 and the resolve multiplies nothing, so other games are unchanged.
+- Options: added `rtx.hostCalibration.exposureRelativeViewModelEmissive` (default off), `rtx.hostCalibration.viewModelEmissiveReferenceExposure` (default 1).
+- Commits: ported from the Fallout 4 line, aa1f6098cfa.
+
+### Games can switch the night exposure off indoors (`__sky.nightCompensation`)
+The Halo Meter darkens dim scenes so that nights look like night. It did the same to dim interiors, which a game may show at normal brightness. The game can now report how much of it applies (`SetGameValue`, 0 to 1). Read only while `rtx.weather.gameSky` is on; without the value the factor is exactly 1, so games that do not send it are unchanged.
+- Options: none new (gated by `rtx.weather.gameSky`).
+- Commits: ported from the Fallout 4 line, 423847d060a.
+- Docs: [RemixSkyAPI.md](RemixSkyAPI.md)
+
+### The Halo Meter can weigh saturated light (`rtx.autoExposure.halo.saturatedLightWeight`)
+The meter takes the plain channel average, so a scene lit by one strong hue (red lamp light in a game's night town) meters like a neutral one, and that hue is driven about 2x over the target and clips. The new weight meters part of the way towards the strongest channel; neutral scenes do not change. At the default 0 the shader takes the plain average through a branch, so metering is exactly as before for every game.
+- Options: added `rtx.autoExposure.halo.saturatedLightWeight` (default 0, the old behaviour; 0.5 is a good value for games with strongly coloured lamps). It changes the metering, not quality.
+- Commits: ported from the Fallout 4 line, 522bab59313.
+
 ### Trees and grass sway in the wind (Remix API 1.15, opt-in)
 Ported from the Fallout 4 alpha runtime. Trees and grass in the path-traced scene stood still while the game's raster moved them with its vertex-shader wind. A host can now chain `remixapi_InstanceInfoWindEXT` on `DrawInstance`. Trees (`REMIXAPI_WIND_MODEL_FO4_TREE`): a compute pass moves the instance's vertices with Fallout 4's tree wind and the instance's own BLAS is refit, so shadows, reflections and motion vectors follow. Grass (`REMIXAPI_WIND_MODEL_FO4_GRASS`, revision 2): the instancing pass leans each GPU-instanced placement's ray-tracing transform toward the wind, with no geometry copies or refits. Both options are off by default; off, or without the struct, the runtime renders and costs exactly as before. The API version stays 1.17; 1.15 is the version this struct has on both lines, and 1.14 and 1.16 still have no struct on dev.
 - Known limit: a wind tree's own BLAS is built without an opacity micromap, so its leaf cutouts are alpha tested while tracing. Dev never refits a BLAS that holds a micromap (the device-loss guard of PR #93, kept), so with one every swaying tree would be fully rebuilt every frame. The Fallout 4 alpha line refits wind BLASes with their micromaps. Refitting them on dev behind an option that is off by default is left for a decision after a device-loss test. Wind BLASes are also not rebuilt by `rtx.rebuildParticleBlas`.
