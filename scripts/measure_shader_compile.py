@@ -455,7 +455,10 @@ def probe(spvPath, timeoutPayload):
                                            ctypes.addressof(pipeline), None)
         elapsed = time.perf_counter() - start
     check(result, 'pipeline creation')
-    print(json.dumps({'seconds': elapsed, 'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}))
+    print(json.dumps({'seconds': elapsed, 'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}), flush=True)
+    # The NVIDIA driver keeps threads busy after it returns a ray generation pipeline, and its cleanup at a normal
+    # exit crashes while they run.
+    os._exit(0)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -490,12 +493,12 @@ def listShaders(directory, patterns):
     return shaders
 
 
-def probeEnvironment(icd):
+def probeEnvironment(icd, cacheDir):
     env = dict(os.environ)
     # The NVIDIA, Mesa and AMD drivers' own disk caches. The cache path points at an empty directory as well,
     # in case a driver ignores the switch.
     env['__GL_SHADER_DISK_CACHE'] = '0'
-    env['__GL_SHADER_DISK_CACHE_PATH'] = tempfile.mkdtemp(prefix='measure_shader_compile_')
+    env['__GL_SHADER_DISK_CACHE_PATH'] = cacheDir
     env['MESA_SHADER_CACHE_DISABLE'] = 'true'
     env['MESA_DISK_CACHE_SINGLE_FILE'] = '0'
     env['AMD_VK_PIPELINE_CACHE_FILENAME'] = ''
@@ -511,10 +514,10 @@ def measureOne(path, runs, timeout, icd, payload):
     info = {}
     error = None
     for _ in range(runs):
-        env = probeEnvironment(icd)
         try:
-            out = subprocess.run([sys.executable, os.path.abspath(__file__), '--probe', path, '--payload', str(payload)],
-                                 env=env, capture_output=True, text=True, timeout=timeout)
+            with tempfile.TemporaryDirectory(prefix='measure_shader_compile_', ignore_cleanup_errors=True) as cacheDir:
+                out = subprocess.run([sys.executable, os.path.abspath(__file__), '--probe', path, '--payload', str(payload)],
+                                     env=probeEnvironment(icd, cacheDir), capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             times.append(float(timeout))
             error = 'timed out after %d s' % timeout
@@ -730,8 +733,12 @@ def main():
     newTotal = sum(r['new']['median'] for r in results.values() if r.get('new') and r['new'].get('median') is not None)
     if args.time_limit_minutes > 0:
         # Only a part of the base is measured, so the time of added pipelines has nothing to be a percentage of.
-        newTotal = sum(r['new']['median'] for r in results.values() if r.get('base') and r['new'].get('median') is not None)
-        notes.append('The total leaves out added pipelines.')
+        # A pipeline whose base or new compile failed would count on one side only.
+        pairs = [(r['base']['median'], r['new']['median']) for r in results.values()
+                 if r.get('base') and r['base'].get('median') is not None and r['new'].get('median') is not None]
+        baseTotal = sum(p[0] for p in pairs)
+        newTotal = sum(p[1] for p in pairs)
+        notes.append('The total leaves out added pipelines and those with a failed compile.')
     # In seconds too: a few small shaders sum up to hundredths of a second, where 10 % is measuring noise.
     allowedTotal = max(baseTotal * args.max_total_pct / 100.0, args.max_regress_seconds)
     if baseShaders and baseTotal > 0 and newTotal - baseTotal > allowedTotal:
