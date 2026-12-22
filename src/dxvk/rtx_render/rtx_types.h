@@ -229,6 +229,10 @@ struct ReplacementInstance {
   bool isSkinned = false;
   // SceneDraw::newGeometryEveryFrame of the last draw.
   bool newGeometryEveryFrame = false;
+  // The last draw was a per-frame Remix API draw with a mesh replacement, GPU-instanced by the host. Such an instance is
+  // never kept alive unseen (anti-culling): its bounding box covers the base transform only, not the host's placements,
+  // and a draw whose placement list changes can be matched to a new instance while the old one would stay.
+  bool hostInstancedReplacement = false;
 
   // When true, the aggregate object-space bounding boxes (geometryBoundingBox,
   // lightBoundingBox) will be recomputed from the replacement mesh/light data

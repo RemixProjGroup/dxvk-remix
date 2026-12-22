@@ -5208,6 +5208,16 @@ namespace dxvk {
   }
 
   namespace {
+    // Marks an external draw's instance drawn this frame, with the draw properties DrawCallTracker::keepReplacementInstance
+    // judges it by once it goes unseen.
+    void markExternalDrawSeen(ReplacementInstance& replacementInstance, const SceneDraw& drawCall, uint32_t frameId,
+                              bool hostInstancedReplacement) {
+      replacementInstance.frameLastSeen = frameId;
+      replacementInstance.categoryFlags = drawCall.getCategoryFlags().raw();
+      replacementInstance.isSkinned = drawCall.getSkinningState().numBones > 0;
+      replacementInstance.hostInstancedReplacement = hostInstancedReplacement;
+    }
+
     // A material's vertex color use (remixapi_MaterialInfoMappingEXT) sets the stages of the instance's texture stage state
     // that are the default, as a D3D9 stage that modulates the texture by the diffuse color does. The stages the previous
     // submesh's material set are reset first, since submeshes have materials of their own.
@@ -5460,14 +5470,13 @@ namespace dxvk {
         replacementInstance->setup({}, pReplacements->replacements.size(), pReplacements);
       }
       drawReplacements(ctx, &replacementDrawCall, pReplacements, renderMaterialData, replacementInstance);
-      // drawReplacements does not mark the replacement instance seen, so a second
-      // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match
-      // (two retained instances fighting over one, both invisible), and the unseen-instance GC recreates it every
-      // few frames. Marked seen here for retained draws (in their own spatial map, see above). For per-frame draws,
-      // the instance is not marked: marking a GPU-instanced one seen piles up point-instancer batches.
-      if (retainedOwnMap) {
-        replacementInstance->frameLastSeen = m_device->getCurrentFrameId();
-      }
+
+      // Unmarked, the instance would be collected with all its prims before this frame's TLAS build, and a second
+      // replaced draw of the same mesh this frame could take it over through the tracker's nearest-neighbour match.
+      const DrawCallTransforms& transforms = replacementDrawCall.getTransformData();
+      const bool hostInstanced = !retainedOwnMap && transforms.instancesFromHost &&
+        transforms.instancesToObject != nullptr && !transforms.instancesToObject->empty();
+      markExternalDrawSeen(*replacementInstance, replacementDrawCall, m_device->getCurrentFrameId(), hostInstanced);
       return;
     }
 
@@ -5502,7 +5511,7 @@ namespace dxvk {
       geometryBBox.unionWith(submeshes[i].boundingBox);
     }
 
-    replacementInstance->frameLastSeen = m_device->getCurrentFrameId();
+    markExternalDrawSeen(*replacementInstance, state.drawCall, m_device->getCurrentFrameId(), false);
 
     if (geometryBBox.isValid()) {
       replacementInstance->geometryBoundingBox = geometryBBox;

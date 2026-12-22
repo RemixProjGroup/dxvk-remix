@@ -1035,6 +1035,7 @@ namespace dxvk {
       // Fallback inject (is a no-op if already injected this frame, or no valid RT scene)
       injectRTX(cachedReflexFrameId, targetImage);
     }
+    m_common->metaRasterParticles().onFrameEnd();
 
 #ifdef REMIX_DEVELOPMENT
     queryAvailableResourceAliasing();
