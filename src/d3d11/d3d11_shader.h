@@ -14,6 +14,7 @@
 
 #include "d3d11_device_child.h"
 #include "d3d11_interfaces.h"
+#include "../util/com/com_query_log.h"
 
 namespace dxvk {
   
@@ -94,7 +95,7 @@ namespace dxvk {
         return S_OK;
       }
       
-      Logger::warn("D3D11Shader::QueryInterface: Unknown interface query");
+      logUnknownInterfaceQuery("D3D11Shader::QueryInterface", riid);
       return E_NOINTERFACE;
     }
     
