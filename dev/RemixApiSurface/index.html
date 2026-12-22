@@ -11350,7 +11350,9 @@ occlusion value, 1 = none occluded); the runtime turns it into a reduction of F0
 reflectance) that grows toward grazing view angles and on smoother surfaces. strength scales the effect.
 A zero field means 1, so a zero-initialised struct has no effect. Applied while rtx.specularOcclusion.enable is
 on. Read by a runtime whose QueryStructSupport(REMIXAPI_FUNCTION_CREATE_MATERIAL, ...) reports revision 1 or
-later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, section 3.5). Added in 1.11.</p>
+later; other runtimes ignore it. Revision 2 adds occlusionTexture (hash of a linear texture created via
+remixapi_CreateTexture; 0 = none), whose red channel multiplies occlusionConstant per pixel. A flat struct
+(docs/api-vnext-design.md, section 3.5). Added in 1.11; revision 2 added in 1.19.</p>
 <table>
 <thead>
 <tr>
@@ -11373,12 +11375,12 @@ later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, sectio
 <tr>
 <td style="text-align: left;"><code>uint32_t</code></td>
 <td style="text-align: left;"><code>bodySize</code></td>
-<td style="text-align: left;">24 for revision 1</td>
+<td style="text-align: left;">24 for revision 1, 32 for revision 2</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>uint32_t</code></td>
 <td style="text-align: left;"><code>revision</code></td>
-<td style="text-align: left;">1</td>
+<td style="text-align: left;">1 or 2</td>
 </tr>
 <tr>
 <td style="text-align: left;"><code>float</code></td>
@@ -11399,6 +11401,11 @@ later; other runtimes ignore it. A flat struct (docs/api-vnext-design.md, sectio
 <td style="text-align: left;"><code>uint32_t</code></td>
 <td style="text-align: left;"><code>reserved</code></td>
 <td style="text-align: left;">0</td>
+</tr>
+<tr>
+<td style="text-align: left;"><code>uint64_t</code></td>
+<td style="text-align: left;"><code>occlusionTexture</code></td>
+<td style="text-align: left;">Revision 2 (bodySize &gt;= 32):</td>
 </tr>
 </tbody>
 </table>
