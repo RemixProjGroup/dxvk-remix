@@ -397,7 +397,16 @@ namespace dxvk {
     if (!savedConfig) {
       return false;
     }
-    setConfig(*savedConfig);
+
+    // A line typed into the file since the layer was loaded belongs to the layer only after a reload.
+    // Until then, the layer must not treat it as a value that was removed.
+    Config config;
+    for (const auto& [name, value] : savedConfig->getOptions()) {
+      if (RtxOptionImpl::getOptionByFullName(name) == nullptr || layerConfig.getOptions().count(name) != 0 || m_config.getOptions().count(name) != 0) {
+        config.setOption(name, value);
+      }
+    }
+    setConfig(config);
     
     // Clear the unsaved changes cache since we just saved
     m_hasUnsavedChanges = false;

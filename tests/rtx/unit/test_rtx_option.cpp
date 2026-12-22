@@ -1883,6 +1883,7 @@ namespace rtx_option_test {
     TEST_ASSERT(readTextFile(path) == expected, "Saving should only change the line of the changed option");
     layer->onLayerValueChanged();
     TEST_ASSERT(!layer->hasUnsavedChanges(), "A saved layer should have no unsaved changes");
+    TEST_ASSERT(layer->save() && readTextFile(path) == expected, "Another save should keep the line typed into the file");
 
     // The new line is read, and a second save changes nothing.
     TEST_ASSERT(layer->reload(), "Reloading should succeed");
