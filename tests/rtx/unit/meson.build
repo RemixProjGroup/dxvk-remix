@@ -292,6 +292,11 @@ exe = executable('test_raster_particle_edge',  files('test_raster_particle_edge.
 test('test_raster_particle_edge', exe, env: test_env)
 tests += exe
 
+# The sparse rendering activity test: the share of active pixels against the rate the brightness is corrected with (self-contained).
+exe = executable('test_sparse_activity',  files('test_sparse_activity.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_sparse_activity', exe, env: test_env)
+tests += exe
+
 # The input checks of the scene interface boundary (self-contained, no runtime link).
 exe = executable('test_scene_input',  files('test_scene_input.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_scene_input', exe, env: test_env)

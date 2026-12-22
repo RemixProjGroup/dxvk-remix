@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-22
 
+### Sparse rendering no longer brightens the image
+With the blue noise source, the default, one noise value too many counted as active, so the inactive pixels were made up for with slightly too much light: 0.7 % at the High preset's base rate (0.357), 1.3 % at Medium's (0.228), 2.7 % at Low's (0.125) and 5.8 % at the lowest rate. The share of active pixels and the brightness correction now use the same number, exactly, for every rate. The noise is also read at a new position every 64 frames, because a pixel is not active for exactly the requested share of one 64 frame cycle, and that error used to stay at the same pixels for good.
+- Options: none.
+- Measured: counted offline over all 256 stored rates and the shipped noise texture (`tests/rtx/unit/test_sparse_activity.cpp`). No image measurement yet.
+- Commits: ported in parts from NVIDIA dxvk-remix 65c7ce3ed14, 9a4ee406b58 and 1689afa9c95.
+
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

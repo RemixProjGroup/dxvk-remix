@@ -113,7 +113,8 @@ void main(uint3 dispatchThreadId : SV_DispatchThreadID)
       // path to a different pixel, which may not even be active this frame.
       if (Nrc::isNrcTrainingQueryPixelOffsetRepresentable(queryPixelOffsetInCell))
       {
-        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, quantizedRate);
+        const float candidateProbability = calculateActivityProbability(quantizedRate, cb.sparseRenderingArgs);
+        const uint key = calculateNrcTrainingQueryKey(pixelCoordinate, cb.frameIdx, candidateProbability);
 
         InterlockedMax(NrcTrainingQueryReservoir[trainingPixelCoordinate],
           Nrc::packNrcTrainingQueryReservoirEntry(key, queryPixelOffsetInCell));

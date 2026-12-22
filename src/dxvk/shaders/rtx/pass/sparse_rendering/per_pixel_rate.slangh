@@ -30,6 +30,9 @@
 #include "rtx/pass/nrc/nrc_utilities.slangh"
 #include "rtx/utility/noise.slangh"
 
+// Keeps the activity test off the blue noise that the lighting draws of the same pixel and frame read.
+static const uint32_t kSparseActivityRngOffset = 0x5341u;
+
 // Returns a deterministic [0,1) sample for thresholding the per-pixel sampling rate.
 float calculatePerPixelRateThreshold(uvec2 pixelCoordinate, SparseRenderingArgs args, uint32_t frameIdx)
 {
@@ -42,8 +45,12 @@ float calculatePerPixelRateThreshold(uvec2 pixelCoordinate, SparseRenderingArgs 
     }
     case PerPixelRateNoiseSource::BlueNoise128x128x64x8:
     {
-      const ivec3 c = ivec3(int(pixelCoordinate.x & 127u), int(pixelCoordinate.y & 127u), int(frameIdx & 63u));
-      return BlueNoise.Load(int4(c, 0)).r;
+      // The noise repeats after 64 frames, and over those a pixel is not active for exactly the requested share of frames.
+      // The read moves every cycle, so that this error does not stay at the same pixels.
+      const uvec2 readOffset = uvec2(R2(frameIdx / RNG_SEED_FRAME_RANGE + kSparseActivityRngOffset) * vec2(128.f, 128.f));
+      const uvec2 noiseCoordinate = (pixelCoordinate + readOffset) & 127u;
+      const float noiseValue = BlueNoise.Load(int4(int2(noiseCoordinate), int(frameIdx & (RNG_SEED_FRAME_RANGE - 1)), 0)).r;
+      return calculateBlueNoiseActivityThreshold(noiseValue);
     }
   }
 }
@@ -61,7 +68,7 @@ float dequantizeSamplingRate(uint samplingRate255)
 }
 
 // Per-pixel-rate active selection given an already-computed sampling rate. Returns active==true
-// with probability ~rate via the configured per-pixel noise source.
+// with the probability calculateActivityProbability gives for the rate.
 bool isActivePixelFromSamplingRate(
   uvec2 pixelCoordinate,
   float samplingRate,
@@ -69,7 +76,7 @@ bool isActivePixelFromSamplingRate(
   uint32_t frameIdx)
 {
   const float threshold = calculatePerPixelRateThreshold(pixelCoordinate, args, frameIdx);
-  return threshold <= samplingRate;
+  return threshold < calculateActivityProbability(samplingRate, args);
 }
 
 // Decorrelates the training query-pixel selection key from the per-pixel rate thresholds.
@@ -80,7 +87,7 @@ static const uint32_t kNrcTrainingQueryKeySampleOffset = 0x9E3779B9u;
 static const float kNrcTrainingQueryKeyScale = float((1u << (32u - Nrc::kNrcTrainingQueryKeyShift)) - 1u);
 
 // Key selecting one query pixel per training cell (highest wins); non-zero so 0 means an empty reservoir.
-// candidateProbability is the pixel's sampling rate, which is also its chance of competing, since a pixel is a
+// candidateProbability is the pixel's activity probability, which is also its chance of competing, since a pixel is a
 // candidate exactly on the frames it is active.
 uint calculateNrcTrainingQueryKey(uvec2 pixelCoordinate, uint32_t frameIdx, float candidateProbability)
 {
