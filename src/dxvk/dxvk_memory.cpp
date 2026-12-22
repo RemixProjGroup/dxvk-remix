@@ -25,6 +25,7 @@
 
 #include "dxvk_device.h"
 #include "dxvk_memory.h"
+#include "dxvk_memory_fault_injection.h"
 
 namespace dxvk {
 
@@ -467,6 +468,10 @@ DxvkMemory::DxvkMemory() { }
     // NV-DXVK start: Allocation mutex removal
     // Note: The mutex here in DXVK has been removed in favor of the per-memory type mutex in tryAllocFromType.
     // NV-DXVK end
+
+    if (DxvkMemoryFaultInjection::shouldFail(category, req->size)) {
+      throw DxvkError("DxvkMemoryAllocator: Memory allocation failed (rtx.memory.faultInjection)");
+    }
 
     // Keep small allocations together to avoid fragmenting
     // chunks for larger resources with lots of small gaps,
@@ -925,7 +930,8 @@ DxvkMemory::DxvkMemory() { }
     bool useMemoryPriority = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
                           && (m_device->features().extMemoryPriority.memoryPriority);
     
-    if (type->heap->budget && type->heap->stats.totalAllocated() + size > type->heap->budget)
+    const VkDeviceSize budget = DxvkMemoryFaultInjection::limitBudget(type->heap->budget, type->heap->properties.flags);
+    if (budget && type->heap->stats.totalAllocated() + size > budget)
       return DxvkDeviceMemory();
 
     float priority = 0.0f;
@@ -1120,6 +1126,7 @@ DxvkMemory::DxvkMemory() { }
 
     if (!budget)
       budget = (heap->properties.size * 4) / 5;
+    budget = DxvkMemoryFaultInjection::limitBudget(budget, heap->properties.flags);
 
     return heap->stats.totalAllocated() + allocationSize > budget;
   }

@@ -45,6 +45,7 @@
 #include "rtx_fault_notice.h"
 #include "rtx_render/rtx_imgui.h"
 #include "dxvk_device.h"
+#include "dxvk_memory_fault_injection.h"
 #include "rtx_render/graph/rtx_graph_gui.h"
 #include "rtx_render/rtx_utils.h"
 #include "../../util/util_env.h"
@@ -2390,6 +2391,23 @@ namespace dxvk {
         "rtx.pipelineCache.maxSizeMB. A cache larger than this is not saved, and the old file is removed so the next run\n"
         "starts a fresh one. Applies at the next save: when shader compiles that changed the cache settle, or at\n"
         "shutdown if the cache changed since the last save.");
+
+      if (RemixGui::CollapsingHeader("Video Memory Failure Test", collapsingHeaderClosedFlags)) {
+        ImGui::Indent();
+        ImGui::TextWrapped("Allocations of the checked kinds fail while they are checked. The game can crash. These settings are not saved.");
+        uint32_t mask = DxvkMemoryFaultInjection::failCategoryMask();
+        bool maskChanged = false;
+        for (uint32_t i = DxvkMemoryStats::First; i <= DxvkMemoryStats::Last; i++) {
+          maskChanged |= ImGui::CheckboxFlags(DxvkMemoryStats::categoryToString(DxvkMemoryStats::Category(i)), &mask, 1u << i);
+        }
+        if (maskChanged) {
+          DxvkMemoryFaultInjection::failCategoryMaskObject().setDeferred(mask);
+        }
+        RemixGui::DragInt("Allocations Before the First Failure", &DxvkMemoryFaultInjection::failAfterCountObject(), 1.f, 0, 1000000);
+        RemixGui::DragFloat("Share That Fails", &DxvkMemoryFaultInjection::failProbabilityObject(), 0.01f, 0.f, 1.f, "%.2f", sliderFlags);
+        RemixGui::DragInt("Use at Most This Much Video Memory (MB, 0 = no limit)", &DxvkMemoryFaultInjection::deviceLocalHeapLimitMBObject(), 64.f, 0, 65536);
+        ImGui::Unindent();
+      }
 
       ImGui::Indent();
       showDeveloperSection(ctx);
