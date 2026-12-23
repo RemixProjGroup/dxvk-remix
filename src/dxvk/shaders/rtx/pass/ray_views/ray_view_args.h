@@ -40,6 +40,10 @@
 #define RAY_VIEW_CUTOUTS_STOPS_WITHOUT_MICROMAP 2
 #define RAY_VIEW_CUTOUTS_RAYS_WITHOUT_MICROMAP  3 // pixels whose rays stopped at a cutout without a micromap
 
+// The kinds of tree that can hold a surface (dxvk::RayTreeKind). The statistics of the tree view count the pixels of each
+// kind, and the pixels without a surface in the slot after them.
+#define RAY_VIEW_TREE_KINDS             4
+
 // The brightness of a pixel whose rays stopped once, relative to one at the end of the scale.
 #define RAY_VIEW_FEWEST_STOPS_BRIGHTNESS 0.4f
 
@@ -48,6 +52,9 @@
 
 // RAY_VIEW_BINDING_SURFACE_TREES holds these bits for every surface slot (AccelManager::describeSurfaceTrees).
 #define RAY_VIEW_SURFACE_HAS_MICROMAP   (1 << 0)
+#define RAY_VIEW_SURFACE_KIND_SHIFT     1
+#define RAY_VIEW_SURFACE_KIND_MASK      0x7
+#define RAY_VIEW_SURFACE_SHADE_SHIFT    16       // a random number for each tree, to tell trees of one kind apart
 
 #define RAY_VIEW_FLAG_BOUNCE            (1 << 0) // traces one bounce after the camera ray
 #define RAY_VIEW_FLAG_LINEAR_OUTPUT     (1 << 1) // the output image is linear instead of gamma encoded

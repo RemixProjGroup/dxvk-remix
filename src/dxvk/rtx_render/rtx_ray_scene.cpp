@@ -32,6 +32,8 @@
 
 namespace dxvk {
 
+  static_assert(uint32_t(RayTreeKind::Count) == RAY_VIEW_TREE_KINDS);
+
   namespace {
 
     // Returns whether a tree was built with the micromap of the instance's opacity texture.
@@ -65,6 +67,31 @@ namespace dxvk {
     return index < m_cachedBuckets.size() && !m_cachedBuckets[index].invalidated ? &m_cachedBuckets[index] : nullptr;
   }
 
+  RayTreeKind AccelManager::treeKindOf(const RtInstance& instance, const CachedBucketState* bucket) const {
+    if (bucket != nullptr) {
+      return bucket->key.isVolatile ? RayTreeKind::Moving : RayTreeKind::Merged;
+    }
+    const BlasEntry* entry = instance.getBlas();
+    if (entry == nullptr) {
+      return RayTreeKind::Own;
+    }
+    if (entry->input.getSkinningState().numBones != 0 || entry->deforming) {
+      return RayTreeKind::Moving;
+    }
+    const RtSurface& surface = instance.surface;
+    if (surface.objectToWorld != surface.prevObjectToWorld) {
+      return RayTreeKind::Moving;
+    }
+    if (surface.instancesToObject != nullptr || entry->getLinkedInstances().size() > 1) {
+      return RayTreeKind::Repeated;
+    }
+    // A mesh keeps its own tree for a while after it moved. The color stays with it for that time.
+    const uint32_t frame = m_device->getCurrentFrameId();
+    const uint32_t moved = entry->frameLastInstanceMoved;
+    const uint32_t hold = RtxOptions::ownBlasForMovedInstancesFrames() * entry->accelMoveHoldMult;
+    return moved != kInvalidFrameIndex && moved <= frame && frame - moved < hold ? RayTreeKind::Moving : RayTreeKind::Own;
+  }
+
   void AccelManager::describeSurfaceTrees(std::vector<uint32_t>& descriptions) const {
     descriptions.resize(m_reorderedSurfaces.size());
     const RtInstance* previous = nullptr;
@@ -74,12 +101,13 @@ namespace dxvk {
       // The placements of a repeated mesh are one instance with many slots.
       if (instance != previous) {
         previous = instance;
-        description = 0;
         const CachedBucketState* bucket = findBucketOf(instance);
         const BlasEntry* entry = instance->getBlas();
         const PooledBlas* blas = bucket != nullptr ? bucket->assignedBlas.ptr() : (entry != nullptr ? entry->dynamicBlas.ptr() : nullptr);
-        if (blas != nullptr && hasBoundMicromap(*blas, bucket != nullptr, *instance)) {
-          description |= RAY_VIEW_SURFACE_HAS_MICROMAP;
+        description = uint32_t(treeKindOf(*instance, bucket)) << RAY_VIEW_SURFACE_KIND_SHIFT;
+        if (blas != nullptr) {
+          description |= uint32_t(XXH3_64bits(&blas->accelerationStructureReference, sizeof(blas->accelerationStructureReference))) << RAY_VIEW_SURFACE_SHADE_SHIFT;
+          description |= hasBoundMicromap(*blas, bucket != nullptr, *instance) ? RAY_VIEW_SURFACE_HAS_MICROMAP : 0u;
         }
       }
       descriptions[slot] = description;

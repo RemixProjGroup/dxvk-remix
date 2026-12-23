@@ -36,6 +36,7 @@
 
 #include <rtx_shaders/ray_view_cost.h>
 #include <rtx_shaders/ray_view_cutouts.h>
+#include <rtx_shaders/ray_view_trees.h>
 
 namespace dxvk {
 
@@ -68,10 +69,13 @@ namespace dxvk {
     static_assert(std::size(kRayViewHeatColors) == RAY_VIEW_HEAT_COLORS);
     static_assert(sizeof(RayViewArgs::colors) >= sizeof(kRayViewHeatColors));
     static_assert(sizeof(RayViewArgs::colors) >= sizeof(kRayViewCutoutColors));
+    static_assert(std::size(kRayViewTreeColors) == size_t(RayTreeKind::Count));
+    static_assert(sizeof(RayViewArgs::colors) >= sizeof(kRayViewTreeColors));
 
     Rc<DxvkShader> viewShader(RayView view) {
       switch (view) {
       case RayView::CutoutStops: return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, RayViewShader, ray_view_cutouts);
+      case RayView::TreeKind: return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, RayViewShader, ray_view_trees);
       default: return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, RayViewShader, ray_view_cost);
       }
     }
@@ -87,6 +91,7 @@ namespace dxvk {
           { RayView::Off, "Off" },
           { RayView::RayCost, "Ray Cost" },
           { RayView::CutoutStops, "Cutout Stops" },
+          { RayView::TreeKind, "Kind of Tree" },
         } }
       };
       return s_combo;
@@ -96,6 +101,7 @@ namespace dxvk {
       switch (view) {
       case RayView::RayCost: return "Ray cost";
       case RayView::CutoutStops: return "Cutout stops";
+      case RayView::TreeKind: return "Kind of tree";
       default: return "";
       }
     }
@@ -116,6 +122,26 @@ namespace dxvk {
       ImGui::TextUnformatted(low);
       ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + size.x - ImGui::CalcTextSize(high).x));
       ImGui::TextUnformatted(high);
+    }
+
+    const char* treeKindText(RayTreeKind kind) {
+      switch (kind) {
+      case RayTreeKind::Merged: return "Merged: several meshes share one tree";
+      case RayTreeKind::Own: return "Own: one mesh has a tree for itself";
+      case RayTreeKind::Repeated: return "Repeated: one tree is placed several times";
+      case RayTreeKind::Moving: return "Moving: skinned, changing or moving meshes";
+      default: return "";
+      }
+    }
+
+    // Draws a color and the text next to it.
+    void drawColorEntry(uint32_t color, const char* text) {
+      const ImVec2 origin = ImGui::GetCursorScreenPos();
+      const float size = ImGui::GetFontSize();
+      ImGui::GetWindowDrawList()->AddRectFilled(origin, ImVec2(origin.x + size, origin.y + size), toImColor(color));
+      ImGui::Dummy(ImVec2(size, size));
+      ImGui::SameLine();
+      ImGui::TextUnformatted(text);
     }
 
     void drawStopsScale(uint32_t color, const char* what) {
@@ -218,6 +244,15 @@ namespace dxvk {
       results.stopsWithoutMicromap = float(values[RAY_VIEW_CUTOUTS_STOPS_WITHOUT_MICROMAP]) * perRay;
       results.stops = float(values[RAY_VIEW_CUTOUTS_STOPS_WITH_MICROMAP]) * perRay + results.stopsWithoutMicromap;
       results.raysWithoutMicromap = float(values[RAY_VIEW_CUTOUTS_RAYS_WITHOUT_MICROMAP]) * perRay;
+    } else if (current == RayView::TreeKind) {
+      // The pixels without a surface come after those of the kinds.
+      uint32_t rays = values[RAY_VIEW_TREE_KINDS];
+      for (size_t kind = 0; kind < std::size(results.kindShare); ++kind) {
+        rays += values[kind];
+      }
+      for (size_t kind = 0; kind < std::size(results.kindShare); ++kind) {
+        results.kindShare[kind] = float(values[kind]) / float(std::max(rays, 1u));
+      }
     }
     std::lock_guard<std::mutex> lock(m_resultsMutex);
     m_results = results;
@@ -248,6 +283,9 @@ namespace dxvk {
       // The first stop is at the dark end.
       args.inverseScaleEnd = 1.0f / float(kRayViewFullStops - 1);
       std::copy(std::begin(kRayViewCutoutColors), std::end(kRayViewCutoutColors), &args.colors[0].x);
+      uploadSurfaceTrees(ctx);
+    } else if (current == RayView::TreeKind) {
+      std::copy(std::begin(kRayViewTreeColors), std::end(kRayViewTreeColors), &args.colors[0].x);
       uploadSurfaceTrees(ctx);
     }
 
@@ -310,6 +348,20 @@ namespace dxvk {
         ImGui::Text("%.1f %% of the picture stops at a cutout without a micromap", current.raysWithoutMicromap * 100.0f);
       }
       explainMissingMicromaps(withAdvice);
+    } else if (shown == RayView::TreeKind) {
+      for (size_t kind = 0; kind < size_t(RayTreeKind::Count); ++kind) {
+        drawColorEntry(kRayViewTreeColors[kind], treeKindText(RayTreeKind(kind)));
+        if (measured) {
+          ImGui::SameLine(0.0f, 0.0f);
+          ImGui::Text(", %.0f %% of the picture", current.kindShare[kind] * 100.0f);
+        }
+      }
+      ImGui::TextWrapped("Rays find a mesh through a search tree. The color shows how the tree of each mesh is made, and a "
+                         "different shade is a different tree.");
+      if (withAdvice) {
+        ImGui::TextWrapped("The trees of moving meshes are updated in every frame, and rays often need longer in them. If something "
+                           "that stands still has that color, the game or a mod sends its vertices again all the time.");
+      }
     }
   }
 
@@ -321,7 +373,9 @@ namespace dxvk {
                          "frame rate while it is on, and nothing while it is off.");
       return;
     }
-    RemixGui::Checkbox("Follow the Rays for One Bounce", &bounceObject());
+    if (shown != RayView::TreeKind) {
+      RemixGui::Checkbox("Follow the Rays for One Bounce", &bounceObject());
+    }
     explain(shown, true);
     if (m_device->getCommon()->metaDebugView().isActive()) {
       ImGui::TextWrapped("The Debug View is on and covers this view. Switch it off to see this one.");

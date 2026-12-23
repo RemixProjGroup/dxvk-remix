@@ -57,7 +57,7 @@ What to do about an **orange** place, for example "this fence has no micromap":
     - The mesh has no texture coordinates of its own, or its texture scrolls or is animated.
     - Its material has no opacity texture.
     - Its texture is tagged **Opacity Micromap Ignore Texture** or **Terrain Texture** in the [texture categories](../wiki/modders/texture-categories.md).
-    - The same mesh is placed several times with different opacity textures. Its copies share one tree, and a tree can only hold a micromap that fits all of them.
+    - The same mesh is placed several times with different opacity textures. Its copies share one [tree](#kind-of-tree), and a tree can only hold a micromap that fits all of them.
     - Video memory is short, so there is no room for more micromaps. The [performance overlay](#the-performance-overlay) shows how much is free.
 - If the surface has no holes at all, its material uses transparency for nothing. Make the material opaque, or tag the texture with **Ignore Alpha Channel of Textures**.
 
@@ -67,6 +67,23 @@ What to do about a **bright blue** place:
 - Many cutouts may stand behind each other, as in a dense bush. Use fewer and larger leaf cards, cut away the empty parts of each card, or model the leaves as real triangles without a cutout.
 
 Smoke, sparks and other effects that Remix draws without a fixed order are not counted here. Rays meet every one of them in any case. The ray cost view includes them.
+
+### Kind of tree
+
+Rays do not test every triangle of the scene. They find a mesh through a search tree of boxes (a BLAS, see the [glossary](../wiki/reference/glossary.md)). Remix decides for each mesh what kind of tree it gets, and this view colors the picture by that decision. Different shades of one color are different trees.
+
+| Color | Kind | What it means |
+|---|---|---|
+| Light blue | Merged | Several meshes share one tree. This is normal for small things that stand still. |
+| Green | Own | One mesh has a tree for itself. This is normal for large meshes. |
+| Yellow | Repeated | One tree is placed several times, for example the same rock all over a landscape. This needs the least memory and building time. |
+| Orange red | Moving | The mesh is skinned (a character), changes its shape, or has moved a short time ago. Its tree is updated or built again whenever it changes. |
+
+What to look for:
+
+- **Something that stands still has the moving color.** The game or a mod sends its vertices again all the time, so Remix has to treat it as moving. This costs time in every frame.
+- **Many copies of one thing are merged or have their own trees.** If each copy is a mesh with different vertices, Remix cannot see that they are the same. As a mod author, use one mesh and place it several times.
+- **A merged tree reaches across the whole place.** Then every ray that crosses it has to search it. The number of boxes on the way of a ray is a better measure of this than the color.
 
 ## Lines in the log
 

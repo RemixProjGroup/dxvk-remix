@@ -40,6 +40,7 @@ namespace dxvk {
     Off = 0,
     RayCost,
     CutoutStops,
+    TreeKind,
     Count
   };
 
@@ -56,7 +57,9 @@ namespace dxvk {
                     "1: Ray cost, how long the graphics card works on the ray of each pixel. It needs a card that can read "
                     "its clock in a shader (VK_KHR_shader_clock).\n"
                     "2: Cutout stops, how often a ray has to stop at a cutout to look for a hole in its texture. Blue "
-                    "cutouts have an opacity micromap, orange ones have none.",
+                    "cutouts have an opacity micromap, orange ones have none.\n"
+                    "3: Kind of tree, how the acceleration structures hold each mesh: merged with others, on its own, "
+                    "repeated, or moving.",
                     args.minValue = RayView::Off, args.maxValue = RayView(int(RayView::Count) - 1),
                     args.flags = RtxOptionFlags::NoSave);
     RTX_OPTION_ARGS("rtx.rayViews", bool, bounce, false,
@@ -86,6 +89,8 @@ namespace dxvk {
       float stops = 0.0f;
       float stopsWithoutMicromap = 0.0f;
       float raysWithoutMicromap = 0.0f; // The share of rays that stopped at a cutout without a micromap.
+      // Kind of tree, the share of the picture
+      float kindShare[size_t(RayTreeKind::Count)] = {};
     };
 
     bool isSupported(RayView wanted) const;

@@ -33,6 +33,7 @@
 #include "rtx_gpu_crash_recorder.h"
 #include "rtx_staging.h"
 #include "rtx_point_instancer_system.h"
+#include "rtx_ray_view_data.h"
 #include "../util/util_vector.h"
 #include "../util/util_matrix.h"
 #include "../util/util_struct_hash.h"
@@ -594,6 +595,8 @@ private:
   uint32_t findCachedBucketOf(RtInstance* instance) const;
   // The bucket holding this (live) instance in either bookkeeping mode, or null (rtx_ray_scene.cpp).
   const CachedBucketState* findBucketOf(RtInstance* instance) const;
+  // The kind of tree that holds the instance, with the bucket from findBucketOf (rtx_ray_scene.cpp).
+  RayTreeKind treeKindOf(const RtInstance& instance, const CachedBucketState* bucket) const;
   // Uids of m_cachedBuckets in the same order, so the per-instance lookup binary-searches a small
   // dense array (L1-resident) instead of the large CachedBucketState records. Rebuilt whenever
   // m_cachedBuckets is replaced or cleared.

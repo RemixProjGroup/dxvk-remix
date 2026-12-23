@@ -58,6 +58,23 @@ namespace dxvk {
     rayViewColor(255, 140, 20),
   };
 
+  // How the ray tracing scene holds a mesh.
+  enum class RayTreeKind : uint32_t {
+    Merged = 0, // The mesh shares a tree with others.
+    Own,        // The mesh has a tree of its own.
+    Repeated,   // The mesh has a tree of its own that is placed several times.
+    Moving,     // The mesh is skinned, changes its shape or has moved a short time ago.
+    Count
+  };
+
+  // The colors of the kinds, which stay apart without full color vision.
+  constexpr uint32_t kRayViewTreeColors[] = {
+    rayViewColor(86, 180, 233),
+    rayViewColor(0, 158, 115),
+    rayViewColor(240, 228, 66),
+    rayViewColor(213, 94, 0),
+  };
+
   // The stops of a ray at the bright end of the cutout view.
   constexpr uint32_t kRayViewFullStops = 8;
 

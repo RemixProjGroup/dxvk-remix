@@ -31,6 +31,9 @@
 //!variant ray_view_cutouts.comp
 //!>       RAY_VIEW_CUTOUTS
 
+//!variant ray_view_trees.comp
+//!>       RAY_VIEW_TREES
+
 //!end-variants
 
 #include "rtx/pass/common_bindings.slangh"
@@ -53,10 +56,12 @@ RWTexture2D<float4> Output;
 layout(binding = RAY_VIEW_BINDING_STATISTICS)
 RWStructuredBuffer<uint> Statistics;
 
-#ifdef RAY_VIEW_CUTOUTS
+#if defined(RAY_VIEW_CUTOUTS) || defined(RAY_VIEW_TREES)
 layout(binding = RAY_VIEW_BINDING_SURFACE_TREES)
 StructuredBuffer<uint> SurfaceTrees;
+#endif
 
+#ifdef RAY_VIEW_CUTOUTS
 // How often the rays of this pixel stopped at cutouts with (x) and without (y) a micromap.
 static uint2 cutoutStops = uint2(0u, 0u);
 #endif
@@ -101,6 +106,10 @@ void countCutoutStop(RayHitInfo candidate, uint micromapState)
   const bool hasMicromap = micromapState != SOFT_OMM_STATE_NONE || (SurfaceTrees[surfaceIndex] & RAY_VIEW_SURFACE_HAS_MICROMAP) != 0u;
   cutoutStops += hasMicromap ? uint2(1u, 0u) : uint2(0u, 1u);
 }
+
+#endif
+
+#if defined(RAY_VIEW_CUTOUTS) || defined(RAY_VIEW_TREES)
 
 // Returns how directly the surface at a hit faces the ray, from 0 to 1.
 float facingOfHit(Ray ray, RayHitInfo hit)
@@ -281,6 +290,19 @@ void main(uint2 threadId : SV_DispatchThreadID)
     InterlockedAdd(Statistics[RAY_VIEW_CUTOUTS_STOPS_WITHOUT_MICROMAP], stopsWithout);
     InterlockedAdd(Statistics[RAY_VIEW_CUTOUTS_RAYS_WITHOUT_MICROMAP], stopsWithout != 0u ? 1u : 0u);
   }
+#endif
+
+#ifdef RAY_VIEW_TREES
+  const RayHitInfo hit = traceRay(topLevelAS, cameraRay, cameraMask, cameraFlags);
+  uint kind = RAY_VIEW_TREE_KINDS;
+  if (hit.hasHit)
+  {
+    const uint tree = SurfaceTrees[calculateSurfaceIndex(hit)];
+    kind = (tree >> RAY_VIEW_SURFACE_KIND_SHIFT) & RAY_VIEW_SURFACE_KIND_MASK;
+    const float shade = lerp(0.6f, 1.0f, float(tree >> RAY_VIEW_SURFACE_SHADE_SHIFT) * (1.0f / 65535.0f));
+    color = unpackColor(viewArgs.colors[kind / 4][kind % 4]) * shade * lerp(0.4f, 1.0f, facingOfHit(cameraRay, hit));
+  }
+  InterlockedAdd(Statistics[kind], 1u);
 #endif
 
   if ((viewArgs.flags & RAY_VIEW_FLAG_LINEAR_OUTPUT) != 0u)
