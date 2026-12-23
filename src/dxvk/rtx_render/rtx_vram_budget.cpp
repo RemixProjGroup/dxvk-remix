@@ -745,6 +745,7 @@ namespace dxvk {
       for (uint32_t c = DxvkMemoryStats::Category::First; c <= DxvkMemoryStats::Category::Last; c++) {
         displaced += allocator.getDisplacedBytes(DxvkMemoryStats::Category(c));
       }
+      const OutOfViewMemory::Counts keptCounts = outOfView.counts();
       const uint64_t importSkipped = s_importCapSkipped.load(std::memory_order_relaxed);
       const DxvkMemoryAllocator::AllocTiming allocTiming = allocator.takeAllocTiming();
       const DxvkMemoryAllocator::AllocTotals allocTotals = allocator.getAllocTotals();
@@ -779,6 +780,10 @@ namespace dxvk {
         s.blasRelocated - s.blasRelocatedAtLog, " (", mib(s.blasRelocatedBytes - s.blasRelocatedBytesAtLog), "), textures relocated ",
         s.texturesRelocated - s.texturesRelocatedAtLog, ", textures that dropped idle mips ", s.idleMipDrops - s.idleMipDropsAtLog,
         " | in system memory for lack of room ", mib(displaced), ", scene geometry moved back ", mib(s.geometryReturned - s.geometryReturnedAtLog),
+        outOfView.isActive()
+          ? str::format(" | kept objects so far: dropped ", keptCounts.drops, ", needed again within a minute ", keptCounts.returns,
+                        " (", mib(keptCounts.returnedBytes), ")")
+          : std::string(),
         " | vkAllocateMemory ", allocTiming.calls, " calls, ", uint32_t(allocTiming.totalMs * 10.0) / 10.0, " ms, longest ",
         uint32_t(allocTiming.maxMs * 100.0) / 100.0, " ms; chunks made ", allocTiming.chunksMade, ", freed ", allocTiming.chunksFreed,
         " | alloc totals: calls=", allocTotals.calls, " totalMs=", uint64_t(allocTotals.totalMs),
