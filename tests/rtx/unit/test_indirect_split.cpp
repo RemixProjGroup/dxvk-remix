@@ -12,6 +12,11 @@
 #include "rtx/pass/integrate/integrate_indirect_split.h"
 #include "../../../src/dxvk/rtx_render/rtx_split_sharc_query_choice.h"
 
+namespace dxvk {
+  // The shared headers use the logger.
+  Logger Logger::s_instance("test_indirect_split.log");
+}
+
 namespace {
   using dxvk::SplitSharcQueryChoice;
 
