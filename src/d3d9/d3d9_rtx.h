@@ -5,6 +5,7 @@
 #include "d3d9_shader_material.h"
 #include "../dxso/dxso_output_constants.h"
 #include "../dxvk/dxvk_buffer.h"
+#include "../dxvk/rtx_render/rtx_derived_texture_cache.h"
 #include "../dxvk/rtx_render/rtx_image_utils.h"
 #include "../util/util_threadpool.h"
 
@@ -713,10 +714,20 @@ namespace dxvk {
       RtxImageUtils::GlowShape shape;
     };
     // The emissive maps of rtx.glowTextures by color texture hash, rebuilt when the threshold or softness changes.
-    std::unordered_map<XXH64_hash_t, GlowTexture> m_glowTextures;
+    DerivedTextureCache<XXH64_hash_t, Rc<DxvkImageView>, GlowTexture> m_glowTextures;
     // rtx.worldSpaceCapture.glossInAlpha: the repacked spec/gloss map of a gloss texture, made once per image hash.
     Rc<DxvkImageView> specGlossRepacked(D3D9CommonTexture& gloss);
-    std::unordered_map<XXH64_hash_t, Rc<DxvkImageView>> m_specGlossRepacked;
+    DerivedTextureCache<XXH64_hash_t, Rc<DxvkImageView>, Rc<DxvkImageView>> m_specGlossRepacked;
+    // Lets go of derived textures by the rules of DerivedTextureCache, twice a second.
+    void sweepDerivedTextures();
+    // Removes an image that Remix made from a game texture from the texture cache.
+    void releaseDerivedImage(const Rc<DxvkImageView>& view);
+    static uint64_t steadyClockMs();
+    // The clock at the end of the last frame, which every lookup of a derived texture takes as its time.
+    uint64_t m_derivedTextureTimeMs = steadyClockMs();
+    uint64_t m_lastDerivedTextureSweepMs = 0;
+    uint64_t m_lastDerivedTextureLogMs = 0;
+    uint64_t m_loggedDerivedTextureDrops = 0;
 
     // rtx.vertexColorLights: scans the draw's baked vertex colors into the light grid once per capture inputs.
     void scanVertexColorLights(XXH64_hash_t slot, XXH64_hash_t inputs, const VertexContext vertexContext[caps::MaxStreams],
@@ -753,7 +764,9 @@ namespace dxvk {
     // Turns the draw's alpha test into one on the color texture's alpha. Returns false when no pixel passes it.
     bool applyShaderAlphaTest(uint32_t colorStage);
     // Views of DXT5nm normal maps that read alpha as red, keyed by the view they were made from.
-    std::unordered_map<const DxvkImageView*, std::pair<Rc<DxvkImageView>, Rc<DxvkImageView>>> m_swizzledNormalViews;
+    // The entry's source keeps the key's address from being reused.
+    DerivedTextureCache<const DxvkImageView*, Rc<DxvkImageView>, Rc<DxvkImageView>> m_swizzledNormalViews { swizzledViewPolicy() };
+    static DerivedTexturePolicy swizzledViewPolicy();
     Rc<DxvkImageView> normalMapView(const Rc<DxvkImageView>& view);
     std::unordered_set<XXH64_hash_t> m_loggedMaterialColorShaders;
     std::unordered_map<XXH64_hash_t, uint32_t> m_albedoStages;

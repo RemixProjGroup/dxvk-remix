@@ -1119,8 +1119,16 @@ namespace dxvk {
     }
     const Rc<ManagedTexture>& tex = texRef.getManagedTexture();
     if (tex == nullptr) {
-      if (DxvkImageView* view = texRef.getImageView()) {
-        view->image()->markInTextureCache();
+      // Entries with a host's key leave with remixapi_DestroyTexture instead.
+      const DxvkImageView* pView = texRef.getImageView();
+      if (pView != nullptr && !pView->image()->isInTextureCache() &&
+          texRef.getUniqueKey() == handleOrUniqueKey(kInvalidTextureKey, pView->handle())) {
+        pView->image()->setInTextureCache(true);
+        // The application can release a texture before its first draw gets here,
+        // and a material that was kept elsewhere can bring a released texture back.
+        if (pView->image()->isHeldAfterAppRelease()) {
+          noteAppTextureReleased(pView->image());
+        }
       }
       return;
     }
@@ -1311,6 +1319,11 @@ namespace dxvk {
     for (const auto& [image, inUse] : due) {
       if (!inUse) {
         released.insert(image);
+      }
+    }
+    for (const AppRelease& release : m_appReleasedPending) {
+      if (released.count(release.image.ptr()) != 0) {
+        release.image->setInTextureCache(false);
       }
     }
     if (ctx != nullptr) {

@@ -379,21 +379,30 @@ namespace dxvk {
 
     // Counts the image in DxvkAppImageStats::heldAfterRelease until it is destroyed.
     // The D3D11 frontend calls it when the application releases an imported texture that other references keep alive.
-    // The D3D9 frontend calls it for every texture the application releases.
+    // The D3D9 frontend calls it for every texture the application releases, and for an image Remix made from one
+    // and no longer needs.
     void markHeldAfterAppRelease();
+
+    // True once the application released its texture, while other references keep the image. Any thread may read it.
+    bool isHeldAfterAppRelease() const {
+      return m_heldAfterAppRelease.load();
+    }
 
     // Marks the image as tracked by AllocationTrace, which the destructor then notifies.
     void markAllocationTraced() {
       m_allocationTraced = true;
     }
 
-    // Marks the image as referenced by an entry of RtxTextureManager's texture cache. Any thread may read it.
-    void markInTextureCache() {
-      m_inTextureCache.store(true, std::memory_order_relaxed);
+    // Set while RtxTextureManager's texture cache has an entry of the image that leaves with the application's release.
+    // The releasing thread marks the release first and then reads this flag.
+    // The CS thread sets this flag first and then reads the release.
+    // The sequentially consistent order of both flags makes sure that at least one of the threads sees both.
+    void setInTextureCache(bool inTextureCache) {
+      m_inTextureCache.store(inTextureCache);
     }
 
     bool isInTextureCache() const {
-      return m_inTextureCache.load(std::memory_order_relaxed);
+      return m_inTextureCache.load();
     }
 
     // NV-DXVK start: Hashes to identify textures.

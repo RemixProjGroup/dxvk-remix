@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-23
+
+### Fix: maps made from game textures no longer stay in video memory for the whole session
+The D3D9 path makes its own maps from some game textures: repacked gloss maps, glow maps and second views of normal maps. They stayed after the game had released the texture, and two of the three tables were emptied all at once when they were full. Now the game's texture goes as soon as the game releases it, and the map made from it stays for another 30 seconds in case the game loads the same texture again. Maps of textures that are only out of view stay, and go only when video memory is low or the table is full: the longest unused first, at most 8 every half second, and never one used in the last 10 seconds. When maps are needed again within a minute after they went, these times grow up to 8 times. Game textures that were released right after their first draw, or brought back by a kept material, now leave the texture cache as well.
+- Options: none. A `[DerivedTextures]` log line counts the maps that went and those that were made again within a minute.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_derived_texture_cache.cpp`.
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread

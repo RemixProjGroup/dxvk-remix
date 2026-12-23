@@ -190,8 +190,8 @@ namespace dxvk {
     }
     // NV-DXVK end
 
-    // Any thread. The application released the texture that owns image. Its game texture entries leave
-    // the cache in releaseAppTextures, once no instance's material uses them.
+    // Any thread. The application released the texture that owns image, or Remix no longer needs an image it made from
+    // one. The image's entries leave the cache in releaseAppTextures, once no instance's material uses them.
     void noteAppTextureReleased(const Rc<DxvkImage>& image);
 
     // CS thread, once per frame. Frees the game texture entries of the images noteAppTextureReleased
