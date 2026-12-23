@@ -211,11 +211,12 @@ The developer menu can replace the picture with colors that show where rays are 
 - Boxes on the Way of a Ray: a button that counts how many boxes of trees and placements the camera's rays pass through, and how many the camera is inside of, with a small picture and a `[RayBoxes]` log line. It counts once for each press.
 - Write the Boxes to a File: a table of every box with its place, kind, triangle count and mesh hash, as `remix-ray-boxes-<date>-<time>.csv` in the log folder, for comparing how meshes are grouped without a graphics card.
 - The `[AccelSpatial]` log line names the same numbers. Its overlap number is gone: it compared the merged boxes with the size of the whole world, so it stayed low however much they overlapped around the camera.
+- Slow Frames: a switch for the detailed performance log, which has a new `[SpikeRest]` line after each `[Spike]` line. It says where the time of a slow frame went that no measured part covers: building shaders, waiting for the graphics card, a present or a lock, taking in the game's draws, or the game's own work.
 - Cost: nothing while off. A compute pass of its own traces the camera rays again, so no path tracing shader changed. Not measured or seen in a game yet.
 - Options: added `rtx.rayViews.view` (default 0, off), `rtx.rayViews.bounce` (off) and `rtx.rayViews.boxListFrame` (0, off). None of them is saved, and no graphics preset sets them.
 - Commits: the commit that adds this entry.
 - Docs: [PerformanceTools.md](../documentation/PerformanceTools.md)
-- Tests: `tests/rtx/unit/test_ray_views.cpp`.
+- Tests: `tests/rtx/unit/test_ray_views.cpp`, `tests/rtx/unit/test_frame_time.cpp`.
 
 ## 2026-12-20
 

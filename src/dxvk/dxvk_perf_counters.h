@@ -9,10 +9,9 @@
 #include <chrono>
 #include <cstdint>
 
-namespace dxvk::perf {
+#include "dxvk_frame_time.h"
 
-  // Mirrors rtx.profile.detailedLogging (set by RtxPerfLog every frame).
-  inline std::atomic<bool> g_perfDetailed { false };
+namespace dxvk::perf {
 
   // Mirrors rtx.gpuStallWarnSeconds / rtx.gpuStallTimeoutSeconds (milliseconds; 0 = off).
   inline std::atomic<uint32_t> g_gpuStallWarnMs    { 1000 };
@@ -20,11 +19,6 @@ namespace dxvk::perf {
   // Longest fence wait seen since the last drain (milliseconds), and the stall count.
   inline std::atomic<uint32_t> g_gpuStallMaxWaitMs { 0 };
   inline std::atomic<uint32_t> g_gpuStallCount     { 0 };
-
-  inline uint64_t nowNs() {
-    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::steady_clock::now().time_since_epoch()).count());
-  }
 
   inline void atomicMax(std::atomic<uint64_t>& a, uint64_t v) {
     uint64_t cur = a.load(std::memory_order_relaxed);
@@ -115,7 +109,7 @@ namespace dxvk::perf {
   class ApiScope {
   public:
     explicit ApiScope(Api api, uint64_t items = 1)
-    : m_api(api), m_items(items), m_start(g_perfDetailed.load(std::memory_order_relaxed) ? nowNs() : 0) { }
+    : m_api(api), m_items(items), m_start(g_perfDetailed.load(std::memory_order_relaxed) ? nowNs() : 0), m_spent(Spent::Calls, m_start) { }
     ~ApiScope() {
       stop();
     }
@@ -124,7 +118,9 @@ namespace dxvk::perf {
       if (m_start == 0) {
         return;
       }
-      const uint64_t dt = nowNs() - m_start;
+      const uint64_t now = nowNs();
+      const uint64_t dt = now - m_start;
+      m_spent.end(now);
       m_start = 0;
       ApiStat& s = g_api[uint32_t(m_api)];
       s.calls.fetch_add(1, std::memory_order_relaxed);
@@ -138,6 +134,7 @@ namespace dxvk::perf {
     Api m_api;
     uint64_t m_items;
     uint64_t m_start;
+    SpentScope m_spent;
   };
 
   // Records one frame-latency wait; cheap enough to run unconditionally (two clock reads per present).

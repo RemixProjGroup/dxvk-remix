@@ -1,5 +1,6 @@
 #include "d3d11_device.h"
 #include "d3d11_shader.h"
+#include "../dxvk/dxvk_frame_time.h"
 
 namespace dxvk {
   
@@ -101,6 +102,7 @@ namespace dxvk {
     
     // This shader has not been compiled yet, so we have to create a
     // new module. This takes a while, so we won't lock the structure.
+    const perf::SpentScope spent { perf::Spent::Shaders };
     D3D11CommonShader module;
     
     try {

@@ -204,6 +204,7 @@ namespace dxvk {
     const uint64_t csSyncUs = counters.getCtr(DxvkStatCounter::CsSyncTicks);
     const uint64_t gpuSyncUs = counters.getCtr(DxvkStatCounter::GpuSyncTicks);
     const uint64_t latencyNs = perf::g_latencyWaitNs.load(std::memory_order_relaxed);
+    const perf::FrameTimeTotals totals = perf::FrameTimeTotals::read(nowNs);
 
     const auto startWindow = [&]() {
       m_w = Window();
@@ -234,6 +235,7 @@ namespace dxvk {
       m_prevCsSyncUs = csSyncUs;
       m_prevGpuSyncUs = gpuSyncUs;
       m_prevLatencyNs = latencyNs;
+      m_prevTotals = totals;
     };
 
     if (m_started && frameId > m_lastFrameId + 2) {
@@ -287,6 +289,7 @@ namespace dxvk {
     r.appOnCsMs = deltaMs(csSyncUs, m_prevCsSyncUs);
     r.cpuOnGpuMs = deltaMs(gpuSyncUs, m_prevGpuSyncUs);
     r.latencyWaitMs = latencyNs >= m_prevLatencyNs ? float(double(latencyNs - m_prevLatencyNs) / 1e6) : 0.f;
+    r.split = perf::splitFrameTime(double(nowNs - m_lastFrameNs) / 1e6, m_prevTotals, totals);
     r.cpu = cpu;
     readChanges(ctx, r.changes);
     snapshot();
@@ -378,6 +381,7 @@ namespace dxvk {
         const FrameRec& s = m_ring[*it % kRing];
         if (s.frameId == *it) {
           emitSpike(s, m_labels);
+          emitSpikeRest(s);
         }
         it = m_pendingSpikes.erase(it);
       } else {
@@ -432,6 +436,26 @@ namespace dxvk {
     }
     Logger::warn(str::format("[Spike] frame=", r.frameId, " ms=", f2(r.frameMs), " median=", f2(r.medianMs),
       " gpuBusyEst=", f2(r.gpuBusyMs), cpu, gpu, changes, anyApi ? api : std::string(" | api: none")));
+  }
+
+  void RtxPerfLog::emitSpikeRest(const FrameRec& r) {
+    static constexpr const char* kPartNames[perf::kFramePartCount] = { "rest", "timedParts", "noWork" };
+    static constexpr const char* kOtherNames[perf::kFramePartCount] = { "other", "ownWork", "outsideRuntime" };
+    // Shares below this many milliseconds are left out.
+    constexpr double kShownMs = 0.05;
+
+    std::string parts;
+    for (uint32_t p = 0; p < perf::kFramePartCount; ++p) {
+      parts += str::format(" | ", kPartNames[p], "=", f2(r.split.partMs[p]), ":");
+      for (uint32_t s = 0; s < perf::kSpentCount; ++s) {
+        if (r.split.spentMs[p][s] >= kShownMs) {
+          parts += str::format(" ", perf::kSpentNames[s], "=", f2(r.split.spentMs[p][s]));
+        }
+      }
+      parts += str::format(" ", kOtherNames[p], "=", f2(r.split.otherMs[p]));
+    }
+    Logger::warn(str::format("[SpikeRest] frame=", r.frameId, " ms=", f2(r.frameMs), parts,
+      " | most of it: ", perf::largestShare(r.split)));
   }
 
   void RtxPerfLog::logInterval(RtxContext& ctx) {

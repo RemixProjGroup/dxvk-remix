@@ -39,6 +39,7 @@
 #include "../../dxvk/rtx_render/rtx_frontend_ui.h"
 #include "../../dxvk/rtx_render/rtx_imgui.h"
 #include "../../dxvk/rtx_render/rtx_matrix_helpers.h"
+#include "../../dxvk/dxvk_frame_time.h"
 #include "../../dxvk/rtx_render/rtx_option.h"
 #include "../../dxvk/rtx_render/rtx_options.h"
 #include "../translator/change_test.h"
@@ -1632,6 +1633,7 @@ namespace dxvk {
 
       void D3D9Frontend::commit(RtxContext* ctx, const DrawParameters& params, DrawCallState& drawCallState,
                                 CommitMode mode, uint64_t handle) {
+        const perf::SpentScope spent { perf::Spent::Draws };
         m_impl->keepFogDraw(drawCallState);
         // Held skinned draws go first once this frame's camera is set up, and a draw of a held object waits for it.
         m_impl->drainSkinned(ctx, false, handle);
@@ -1698,6 +1700,7 @@ namespace dxvk {
       }
 
       void D3D9Frontend::flush(RtxContext* ctx, const std::shared_ptr<translator::FrameBatch>& batch) {
+        const perf::SpentScope spent { perf::Spent::Draws };
         m_impl->drainSkinned(ctx, true);
         frontend::SceneInterface { *ctx }.beginFrame();
         if (batch != nullptr) {

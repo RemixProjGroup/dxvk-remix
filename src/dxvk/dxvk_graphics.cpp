@@ -3,6 +3,7 @@
 #include "../util/util_time.h"
 
 #include "dxvk_device.h"
+#include "dxvk_frame_time.h"
 #include "dxvk_graphics.h"
 #include "dxvk_pipemanager.h"
 #include "dxvk_spec_const.h"
@@ -78,7 +79,10 @@ namespace dxvk {
     // The handle is read under the lock because another thread's createInstance can reallocate the instance list.
     VkPipeline pipeline = VK_NULL_HANDLE;
 
-    { std::lock_guard<sync::Spinlock> lock(m_mutex);
+    // It also holds the lock while it builds an instance.
+    perf::lockAndBook(m_mutex, perf::Spent::Shaders);
+
+    { std::lock_guard<sync::Spinlock> lock(m_mutex, std::adopt_lock);
 
       DxvkGraphicsPipelineInstance* instance = this->findInstance(state, renderPass);
 
@@ -116,6 +120,7 @@ namespace dxvk {
     if (!this->validatePipelineState(state))
       return nullptr;
 
+    const perf::SpentScope spent { perf::Spent::Shaders };
     VkPipeline newPipelineHandle = this->createPipeline(state, renderPass);
 
     m_pipeMgr->m_numGraphicsPipelines += 1;

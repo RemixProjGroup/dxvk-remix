@@ -2,6 +2,8 @@
 
 #include "d3d10_include.h"
 
+#include "../dxvk/dxvk_frame_time.h"
+
 namespace dxvk {
   
   /**
@@ -21,7 +23,7 @@ namespace dxvk {
 
     D3D10DeviceLock(sync::RecursiveSpinlock& mutex)
     : m_mutex(&mutex) {
-      mutex.lock();
+      perf::lockAndBook(mutex);
     }
 
     D3D10DeviceLock(D3D10DeviceLock&& other)

@@ -22,6 +22,7 @@
 #include "rtx_reflex.h"
 #include "rtx_bridge_message_channel.h"
 #include "dxvk_device.h"
+#include "../dxvk_frame_time.h"
 #include "../../util/util_env.h"
 #include "../../util/util_frame_pacer.h"
 
@@ -148,6 +149,8 @@ namespace dxvk {
   }
 
   void RtxReflex::sleep() const {
+    const perf::SpentScope spent { perf::Spent::Present };
+
     // Early out if Reflex was not initialized
     // Note: This Reflex sleep code is run even when the Reflex mode is set to None as this is the recommendation from the
     // Reflex team as the API expects the sleep function to be called even in this case. Do note however that this does have
@@ -649,6 +652,7 @@ namespace dxvk {
 
   void RtxReflex::pacePresent(uint32_t limit) {
     ScopedCpuProfileZoneN("FrameRateLimit_Present");
+    const perf::SpentScope spent { perf::Spent::Present };
     m_presentPacer->holdFrame(limit);
 
     std::string report;

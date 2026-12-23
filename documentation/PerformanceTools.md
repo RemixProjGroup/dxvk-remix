@@ -119,6 +119,34 @@ What to do about high numbers:
 
 The first line holds the camera, so that the same rays can be counted again. For test runs, `rtx.rayViews.boxListFrame` writes the file once, in the frame it names.
 
+## Slow frames
+
+A stutter is one frame that takes much longer than the others. Tick **Explain Slow Frames in the Log** under **Slow Frames** in the same section of the menu (`rtx.profile.detailedLogging`), play until it stutters, and look for `[Spike]` in the log. Each slow frame has two lines. The first, `[Spike]`, names the time of every part of Remix that is measured. The second, `[SpikeRest]`, says where the remaining time went, and ends with the largest share in plain words:
+
+```text
+[SpikeRest] frame=5210 ms=96.40 | rest=71.90: shaders=68.20 draws=1.10 other=2.60 | timedParts=18.30: gpuWait=4.00 ownWork=14.30 | noWork=6.20: presentWait=1.00 calls=2.00 outsideRuntime=3.20 | most of it: building shaders
+```
+
+The three parts add up to the frame:
+
+- `rest` is the work of Remix's render thread outside the measured parts.
+- `timedParts` is what the `[Spike]` line names. Waits inside it are listed here, because the first line does not show them.
+- `noWork` is the time in which the render thread had nothing to do, because the game had not sent the next frame yet. What follows is what the game's thread did in that time.
+
+| Name | What the time went to | What to do |
+|---|---|---|
+| `shaders` | Building shaders. | Usually only the first time. If it happens again in the same place, check that the shader cache is kept between sessions. |
+| `gpuWait` | Waiting for the graphics card. | Lower the resolution or the settings. The `[Spike]` line names the slowest passes. |
+| `presentWait` | Waiting until a frame could be shown: the card or the display still had earlier frames, or a frame rate limit held this one back. | Nothing, if a limit or V-Sync is on. Otherwise as for `gpuWait`. |
+| `lockWait` | One thread waited for another one of Remix or the game. | Report it with the log. |
+| `draws` | Taking the game's draws into the ray traced scene. | Many draws in one frame, for example when a level loads. |
+| `objects` | Creating and changing objects that a Remix API plugin sent. | Spread new objects over several frames. |
+| `calls` | Remix's own work inside the calls of the game or the plugin. | The `[PerfApi]` lines say which calls. |
+| `outsideRuntime` | The game's own work, a file it loads, or the bridge that passes its calls on. | Not something Remix can change. |
+| `ownWork`, `other` | What is left of the measured parts, and of the rest. The latter is mostly the game's own drawing and uploads. | See the `[Spike]` line. |
+
+Waits count for the thread that shows the frames. If a game sends its draws from another thread, the time that thread waited counts as `outsideRuntime`.
+
 ## Lines in the log
 
 The log of a session holds the numbers behind these tools (`remix-dxvk.log`, see [logs and crash reports](../wiki/players/logs-and-crash-reports.md)).

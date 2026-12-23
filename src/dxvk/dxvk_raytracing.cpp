@@ -5,6 +5,7 @@
 #include <future>
 
 #include "dxvk_device.h"
+#include "dxvk_frame_time.h"
 #include "dxvk_pipemanager.h"
 #include "../util/util_worker_scaling.h"
 #include "rtx_render/rtx.h"
@@ -193,6 +194,7 @@ namespace dxvk {
 
   void DxvkRaytracingPipeline::compilePipeline() {
     ScopedCpuProfileZone();
+    const perf::SpentScope spent { perf::Spent::Shaders };
 
     std::lock_guard<dxvk::mutex> lock(m_mutex);
 

@@ -80,6 +80,8 @@ namespace dxvk {
 
   void DxvkSubmissionQueue::submit(DxvkSubmitInfo submitInfo, DxvkSubmitStatus* status) {
     ScopedCpuProfileZone();
+    // A full queue holds the caller until the graphics card has finished a command list.
+    const perf::SpentScope spent { perf::Spent::Gpu };
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
     m_finishCond.wait(lock, [this] {
@@ -123,6 +125,7 @@ namespace dxvk {
   void DxvkSubmissionQueue::synchronizeSubmission(
           DxvkSubmitStatus*   status) {
     ScopedCpuProfileZone();
+    const perf::SpentScope spent { perf::Spent::Present };
     std::unique_lock<dxvk::mutex> lock(m_mutex);
 
     m_submitCond.wait(lock, [status] {
@@ -155,7 +158,7 @@ namespace dxvk {
 
   void DxvkSubmissionQueue::lockDeviceQueue() {
     ScopedCpuProfileZone();
-    m_mutexQueue.lock();
+    perf::lockAndBook(m_mutexQueue);
   }
 
 

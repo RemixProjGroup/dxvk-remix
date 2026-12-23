@@ -1,4 +1,5 @@
 #include "dxvk_cs.h"
+#include "dxvk_frame_time.h"
 #include "dxvk_scoped_annotation.h"
 
 // NV-DXVK start: notify user and kill process on exception in CS thread to avoid silent hangs
@@ -168,6 +169,7 @@ namespace dxvk {
     ScopedCpuProfileZone();
 
     env::setThreadName("dxvk-cs");
+    perf::markRenderThread();
 
     DxvkCsChunkRef chunk;
 
@@ -185,12 +187,19 @@ namespace dxvk {
           
           if (m_chunksQueued.size() == 0) {
             const auto idleStart = dxvk::high_resolution_clock::now();
+            const bool countNoWork = perf::g_perfDetailed.load(std::memory_order_relaxed);
+            if (countNoWork) {
+              perf::g_renderNoWork.begin(perf::nowNs());
+            }
             m_condOnAdd.wait(lock, [this] {
               return (m_chunksQueued.size() != 0)
                   || (m_stopped.load());
             });
             m_device->addStatCtr(DxvkStatCounter::CsIdleTicks,
               std::chrono::duration_cast<std::chrono::microseconds>(dxvk::high_resolution_clock::now() - idleStart).count());
+            if (countNoWork) {
+              perf::g_renderNoWork.end(perf::nowNs());
+            }
           }
           
           if (m_chunksQueued.size() != 0) {

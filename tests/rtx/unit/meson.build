@@ -439,4 +439,9 @@ exe = executable('test_ray_views', files('test_ray_views.cpp'), win_subsystem : 
 test('test_ray_views', exe, env: test_env)
 tests += exe
 
+# How a slow frame is cut into parts for the log (self-contained, no runtime link).
+exe = executable('test_frame_time', files('test_frame_time.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_frame_time', exe, env: test_env)
+tests += exe
+
 alias_target('unit_tests', tests)

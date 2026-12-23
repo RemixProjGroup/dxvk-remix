@@ -90,6 +90,7 @@ dxvk_src = files([
   'dxvk_extensions.h',
   'dxvk_format.cpp',
   'dxvk_format.h',
+  'dxvk_frame_time.h',
   'dxvk_framebuffer.cpp',
   'dxvk_framebuffer.h',
   'dxvk_gpu_event.cpp',
