@@ -49,7 +49,6 @@
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
 #include "rtx_remix_api_device.h"
-#include "rtx_remix_api_guard.h"
 #include "rtx_remix_api_light.h"
 #include "rtx_remix_api_material.h"
 #include "rtx_host_settings.h"
@@ -60,6 +59,7 @@
 #include "../../util/util_math.h"
 #include "../../util/util_remix_api_asset_name.h"
 #include "../../util/util_remix_api_discovery.h"
+#include "../../util/util_remix_api_guard.h"
 #include "../../util/util_remix_api_version.h"
 #include "../../util/util_rollback.h"
 #include "../../util/util_vector.h"

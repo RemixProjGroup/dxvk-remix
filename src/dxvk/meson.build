@@ -430,7 +430,6 @@ dxvk_src = files([
   'rtx_render/rtx_host_settings.cpp',
   'rtx_render/rtx_host_settings.h',
   'rtx_render/rtx_remix_api_device.h',
-  'rtx_render/rtx_remix_api_guard.h',
   'rtx_render/rtx_remix_api_light.cpp',
   'rtx_render/rtx_remix_api_light.h',
   'rtx_render/rtx_remix_api_material.cpp',

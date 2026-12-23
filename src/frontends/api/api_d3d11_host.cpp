@@ -38,7 +38,7 @@
 #include "../../dxvk/rtx_render/rtx_fork_api_recorder.h"
 #include "../../dxvk/rtx_render/rtx_options.h"
 #include "../../dxvk/rtx_render/rtx_remix_api_device.h"
-#include "../../dxvk/rtx_render/rtx_remix_api_guard.h"
+#include "../../util/util_remix_api_guard.h"
 
 namespace {
   using namespace dxvk;

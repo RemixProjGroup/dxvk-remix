@@ -7,7 +7,7 @@
 #include <remix/remix_c.h>
 
 #include "../../dxvk/rtx_render/rtx_color_grade.h"
-#include "../../dxvk/rtx_render/rtx_remix_api_guard.h"
+#include "../../util/util_remix_api_guard.h"
 
 namespace {
   using dxvk::ColorGrade;

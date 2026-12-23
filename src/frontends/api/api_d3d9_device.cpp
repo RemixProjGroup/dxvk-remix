@@ -39,7 +39,7 @@
 #include "../../d3d9/d3d9_texture.h"
 #include "../../dxvk/rtx_render/rtx_fork_api_recorder.h"
 #include "../../dxvk/rtx_render/rtx_remix_api_device.h"
-#include "../../dxvk/rtx_render/rtx_remix_api_guard.h"
+#include "../../util/util_remix_api_guard.h"
 
 namespace dxvk {
   HRESULT CreateD3D9(
