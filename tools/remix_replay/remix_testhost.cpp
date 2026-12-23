@@ -5,7 +5,7 @@
 //   remix_testhost --runtime <dir> [--frames N] [--d3d11] [--show] [--origin-shift [--camera-events] [--instanced]]
 //                  [--skinned N [--reorder] [--skinned-dense]] [--particles] [--usd-mod [--mod-edit-frame F]] [--light-updates N]
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
-//                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
+//                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M] [--rooms N [--rooms-retained]]
 //                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
 //                  [--mesh-skin [--mesh-skin-reference]] [--instance-ids [--instance-ids-reference]]
 //                  [--instance-streams [--instance-streams-reference]] [--conventions [--conventions-reference]]
@@ -48,6 +48,14 @@
 // Then it creates textures again until demand reaches 96% of M, and the level must rise. Each check reads the level from
 // remixapi_GetMemoryPressure and from the runtime log's last [VramBudget] line. Prints PASS or FAIL per check and exits
 // with 1 on a failure.
+//
+// --rooms N: instead of the default scene, N rooms (at least 5) of 36 meshes with 97200 triangles each, of which the host
+// draws only one at a time, at 60 frames per second. It walks through all rooms, then sets a memory budget 5% below what
+// is in use, so rtx.memory.keepOutOfView has to drop rooms. Then it goes back to a room it left a few seconds ago, to the
+// room it left first, to and fro between two rooms, and twice through all rooms. It prints for every stay what the log's
+// last [VramBudget] line says and the longest frame after entering, and PASS or FAIL per check. Without
+// rtx.memory.keepOutOfView it prints only the figures. --vram-budget M then sets the budget, to compare the two at the
+// same one. --frames has no effect. With --rooms-retained the meshes are retained instances that the host hides and shows.
 //
 // --usd-mod: writes <runtime>/rtx-remix/mods/testhost_usd/mod.usda before startup, replacing the cube mesh (hash
 // 0x8000000000000002) with a pyramid plus a sphere light prim, and removes it at exit. Retained cube 0 moves every
@@ -169,6 +177,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -395,6 +404,8 @@ int wmain(int argc, wchar_t** argv) {
   bool assetKey = false;
   int modEditFrame = -1;
   int clustersCount = 0;
+  int roomsCount = 0;
+  bool roomsRetained = false;
   bool distinctMeshes = false;
   int streamPerFrame = 0;
   bool createFirst = false;
@@ -475,6 +486,10 @@ int wmain(int argc, wchar_t** argv) {
       distinctMeshes = true;
     } else if (a == L"--clusters" && i + 1 < argc) {
       clustersCount = _wtoi(argv[++i]);
+    } else if (a == L"--rooms" && i + 1 < argc) {
+      roomsCount = std::max(_wtoi(argv[++i]), 5);
+    } else if (a == L"--rooms-retained") {
+      roomsRetained = true;
     } else if (a == L"--stream" && i + 1 < argc) {
       streamPerFrame = _wtoi(argv[++i]);
     } else if (a == L"--create-first") {
@@ -575,6 +590,10 @@ int wmain(int argc, wchar_t** argv) {
   }
   if (conventions && (meshBuffers || meshDeform || meshSkin || instanceIds || instanceStreams || d3d9Buffers || instanceTint)) {
     std::printf("--conventions changes the content of the other v-next cases, so it runs on its own\n");
+    return 2;
+  }
+  if (roomsCount > 0 && d3d11) {
+    std::printf("--rooms presents through the Remix API, so it cannot run with --d3d11\n");
     return 2;
   }
   if (d3d9Buffers && d3d11) {
@@ -749,11 +768,11 @@ int wmain(int argc, wchar_t** argv) {
     bool failed = false;
     bool done = false;
   } vram;
-  // The runtime's own pressure level, from the last [VramBudget] line of its log, or -1 without one.
-  const auto loggedVramLevel = [&]() {
+  // The last [VramBudget] line of the runtime's log, or an empty text without one.
+  const auto loggedVramLine = [&]() {
     FILE* f = _wfopen((runtime / "rtx-remix" / "logs" / "remix-dxvk.log").wstring().c_str(), L"rb");
     if (!f) {
-      return -1;
+      return std::string();
     }
     std::string text;
     char buf[65536];
@@ -762,11 +781,18 @@ int wmain(int argc, wchar_t** argv) {
       text.append(buf, n);
     }
     std::fclose(f);
-    const size_t line = text.rfind("[VramBudget] frame ");
-    const size_t level = line == std::string::npos ? line : text.find(" level ", line);
-    return level == std::string::npos ? -1 : std::atoi(text.c_str() + level + 7);
+    // Without the line break the runtime has not finished writing the line.
+    const size_t end = text.rfind('\n');
+    const size_t line = end == std::string::npos ? end : text.rfind("[VramBudget] frame ", end);
+    return line == std::string::npos ? std::string() : text.substr(line, text.find('\n', line) - line);
   };
-  if (vramBudgetMB > 0) {
+  // The runtime's own pressure level, or -1 without a line.
+  const auto loggedVramLevel = [&]() {
+    const std::string line = loggedVramLine();
+    const size_t level = line.find(" level ");
+    return level == std::string::npos ? -1 : std::atoi(line.c_str() + level + 7);
+  };
+  if (vramBudgetMB > 0 && roomsCount == 0) {
     if (!getPressure) {
       std::printf("FAILED: no remixapi_GetMemoryPressure export\n");
       return 1;
@@ -1062,6 +1088,261 @@ int wmain(int argc, wchar_t** argv) {
       gridLightInfo(k, 0.f, sphere, li);
       check(g_remix.CreateLight(&li, &gridLights[k]), "CreateLight grid");
     }
+  }
+
+  if (roomsCount > 0) {
+    constexpr int kSide = 6;
+    constexpr int kMeshes = kSide * kSide;
+    constexpr int kFramesPerSecond = 60;
+    // What was in view this recently never goes (rtx.memory.keepOutOfView).
+    constexpr double kNeverGoesSeconds = 10;
+    g_remix.SetConfigVariable("rtx.vramBudget.logIntervalFrames", "15");
+
+    std::vector<remixapi_HardcodedVertex> shape;
+    std::vector<uint32_t> indices;
+    denseCube(shape, indices, 90);
+    std::vector<remixapi_MeshHandle> meshes(size_t(roomsCount) * kMeshes);
+    std::vector<remixapi_Transform> transforms(kMeshes);
+    std::vector<uint64_t> retained(meshes.size(), 0);
+    for (int i = 0; i < kMeshes; ++i) {
+      transforms[i] = translate(1.5f * float(i % kSide) - 3.75f, 0.5f, 1.5f * float(i / kSide) - 3.75f, 0.9f);
+    }
+    for (int room = 0; room < roomsCount; ++room) {
+      // Every room has a colour of its own, so a picture shows which one is drawn.
+      remixapi_MaterialInfoOpaqueEXT opaque {};
+      opaque.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO_OPAQUE_EXT;
+      opaque.albedoConstant = { room & 1 ? 0.8f : 0.2f, room & 2 ? 0.8f : 0.2f, room & 4 ? 0.8f : 0.2f };
+      opaque.opacityConstant = 1;
+      opaque.alphaTestType = 7;
+      opaque.useDrawCallAlphaState = 1;
+      opaque.roughnessConstant = 0.6f;
+      remixapi_MaterialInfo material {};
+      material.sType = REMIXAPI_STRUCT_TYPE_MATERIAL_INFO;
+      material.pNext = &opaque;
+      material.hash = 0x7100000000000000ull + uint64_t(room);
+      material.filterMode = 1;
+      remixapi_MaterialHandle roomMat = nullptr;
+      check(g_remix.CreateMaterial(&material, &roomMat), "CreateMaterial room");
+      for (int i = 0; i < kMeshes; ++i) {
+        const size_t m = size_t(room) * kMeshes + i;
+        // No two meshes have the same content.
+        std::vector<remixapi_HardcodedVertex> vertices = shape;
+        for (remixapi_HardcodedVertex& v : vertices) {
+          v.position[1] *= 1.f + 0.001f * float(m);
+        }
+        remixapi_MeshInfoSurfaceTriangles s {};
+        s.vertices_values = vertices.data(); s.vertices_count = vertices.size();
+        s.indices_values = indices.data(); s.indices_count = indices.size();
+        s.material = roomMat;
+        remixapi_MeshInfo mi {};
+        mi.sType = REMIXAPI_STRUCT_TYPE_MESH_INFO;
+        mi.hash = 0x9100000000000000ull + uint64_t(m);
+        mi.surfaces_values = &s;
+        mi.surfaces_count = 1;
+        check(g_remix.CreateMesh(&mi, &meshes[m]), "CreateMesh room");
+      }
+    }
+    const auto show = [&](int room, bool visible) {
+      std::vector<remixapi_RetainedInstanceUpdate> updates;
+      for (int i = 0; i < kMeshes; ++i) {
+        const size_t m = size_t(room) * kMeshes + i;
+        if (retained[m] == 0) {
+          remixapi_InstanceInfo ii {};
+          ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+          ii.mesh = meshes[m];
+          ii.transform = transforms[i];
+          check(createRetained(&ii, &retained[m]), "CreateRetainedInstance room");
+          continue;
+        }
+        remixapi_RetainedInstanceUpdate update {};
+        update.handle = retained[m];
+        update.flags = REMIXAPI_RETAINED_UPDATE_VISIBILITY;
+        update.visible = visible;
+        updates.push_back(update);
+      }
+      if (!updates.empty()) {
+        check(updateRetainedMany(updates.data(), uint32_t(updates.size())), "UpdateRetainedInstances room");
+      }
+    };
+
+    struct Memory {
+      double demandMiB = 0;
+      double keptMiB = 0;
+      long long dropped = -1;  // -1 while rtx.memory.keepOutOfView is off.
+      long long returned = -1;
+    };
+    const auto memory = [&]() {
+      const std::string line = loggedVramLine();
+      const auto after = [&](const char* text, double without) {
+        const size_t at = line.find(text);
+        return at == std::string::npos ? without : std::atof(line.c_str() + at + std::strlen(text));
+      };
+      Memory out;
+      out.demandMiB = after(" demand ", 0);
+      out.keptMiB = line.find(" only kept") == std::string::npos ? 0 : after(" free inside chunks and ", 0);
+      out.dropped = (long long) after("kept objects so far: dropped ", -1);
+      out.returned = (long long) after("needed again within a minute ", -1);
+      return out;
+    };
+
+    enum class Check { None, SetBudget, Dropped, NotDropped, CameBack, ToAndFro, FirstRound, SecondRound };
+    struct Stay {
+      int room;
+      double seconds;
+      Check check;
+      const char* what;
+    };
+    const int last = roomsCount - 1;
+    std::vector<Stay> stays;
+    stays.push_back({ 0, 6, Check::None, "start" });
+    for (int room = 1; room < roomsCount; ++room) {
+      stays.push_back({ room, 4, room == last ? Check::SetBudget : Check::None, "first walk" });
+    }
+    stays.push_back({ last, 3, Check::Dropped, "budget set" });
+    stays.push_back({ last - 1, 3, Check::NotDropped, "left a few seconds ago" });
+    stays.push_back({ 0, 4, Check::CameBack, "left first" });
+    for (int i = 0; i < 16; ++i) {
+      stays.push_back({ i & 1 ? 0 : last - 1, 1, i == 15 ? Check::ToAndFro : Check::None, "to and fro" });
+    }
+    for (int i = 0; i < 2 * roomsCount; ++i) {
+      stays.push_back({ i % roomsCount, 3, i == last ? Check::FirstRound : i == 2 * roomsCount - 1 ? Check::SecondRound : Check::None,
+                        i < roomsCount ? "first round" : "second round" });
+    }
+
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point start = Clock::now();
+    const auto secondsSince = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+    std::vector<Clock::time_point> leftAt(roomsCount, start);
+    bool failed = false;
+    const auto result = [&](bool passed, const char* text) {
+      std::printf("%s rooms: %s\n", passed ? "PASS" : "FAIL", text);
+      failed |= !passed;
+    };
+    Memory mark;
+    long long firstRoundReturns = 0;
+    int frame = 0;
+    int drawnRoom = -1;
+    for (const Stay& stay : stays) {
+      if (stay.room != drawnRoom) {
+        if (roomsRetained) {
+          if (drawnRoom >= 0) {
+            show(drawnRoom, false);
+          }
+          show(stay.room, true);
+        }
+        if (drawnRoom >= 0) {
+          leftAt[drawnRoom] = Clock::now();
+        }
+      }
+      const bool isReturn = stay.room != drawnRoom;
+      const double awaySeconds = secondsSince(leftAt[stay.room]);
+      drawnRoom = stay.room;
+      const int firstFrame = frame;
+      double longestMs = 0;
+      for (const int end = frame + int(stay.seconds * kFramesPerSecond); frame < end; ++frame) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+          TranslateMessage(&msg);
+          DispatchMessageW(&msg);
+        }
+        const Clock::time_point frameStart = Clock::now();
+        remixapi_CameraInfoParameterizedEXT cam {};
+        cam.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
+        cam.position = { 0.f, 7.f, -7.f };
+        cam.forward = { 0.f, -0.707f, 0.707f };
+        cam.right = { 1.f, 0.f, 0.f };
+        cam.up = { 0.f, 0.707f, 0.707f };
+        cam.fovYInDegrees = 60;
+        cam.aspect = float(width) / float(height);
+        cam.nearPlane = 0.1f;
+        cam.farPlane = 1000;
+        remixapi_CameraInfo cinfo {};
+        cinfo.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO;
+        cinfo.pNext = &cam;
+        cinfo.type = REMIXAPI_CAMERA_TYPE_WORLD;
+        check(g_remix.SetupCamera(&cinfo), "SetupCamera");
+        remixapi_InstanceInfo ii {};
+        ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+        ii.mesh = groundMesh;
+        ii.transform = translate(0, 0, 0, 1.f);
+        ii.doubleSided = 1;
+        check(g_remix.DrawInstance(&ii), "DrawInstance ground");
+        if (roomsRetained) {
+          check(drawRetained(nullptr), "DrawRetainedInstances");
+        } else {
+          ii.doubleSided = 0;
+          for (int i = 0; i < kMeshes; ++i) {
+            ii.mesh = meshes[size_t(drawnRoom) * kMeshes + i];
+            ii.transform = transforms[i];
+            check(g_remix.DrawInstance(&ii), "DrawInstance room");
+          }
+        }
+        check(g_remix.DrawLightInstance(sunLight), "DrawLightInstance sun");
+        remixapi_PresentInfo pi {};
+        pi.sType = REMIXAPI_STRUCT_TYPE_PRESENT_INFO;
+        check(g_remix.Present(&pi), "Present");
+        longestMs = std::max(longestMs, 1000.0 * secondsSince(frameStart));
+        std::this_thread::sleep_until(start + std::chrono::microseconds(int64_t(frame + 1) * 1000000 / kFramesPerSecond));
+      }
+
+      const Memory now = memory();
+      std::printf("rooms %5.1f s, frames %d-%d: room %d, %s", secondsSince(start), firstFrame, frame - 1, drawnRoom, stay.what);
+      if (isReturn && firstFrame > 0) {
+        std::printf(", after %.1f s", awaySeconds);
+      }
+      std::printf(": demand %.0f MiB, only kept %.0f MiB, dropped %lld, needed again %lld, longest frame %.1f ms\n",
+                  now.demandMiB, now.keptMiB, now.dropped, now.returned, longestMs);
+      std::fflush(stdout);
+
+      if (stay.check == Check::SetBudget) {
+        const int budgetMB = vramBudgetMB > 0 ? vramBudgetMB : int((now.demandMiB + now.keptMiB) / 1.05);
+        std::printf("rooms: memory budget %d MiB from now on\n", budgetMB);
+        g_remix.SetConfigVariable("rtx.vramBudget.budgetOverrideMB", std::to_string(budgetMB).c_str());
+      }
+      if (now.dropped >= 0) {
+        switch (stay.check) {
+        case Check::SetBudget:
+          result(now.keptMiB > 0 && now.dropped == 0, "with room to spare every room stays");
+          break;
+        case Check::Dropped:
+          result(now.dropped > 0, "over the budget something goes");
+          break;
+        case Check::NotDropped:
+          if (awaySeconds < kNeverGoesSeconds) {
+            result(now.returned == mark.returned, "a room left a few seconds ago is still there");
+          } else {
+            std::printf("rooms: this machine is too slow for this check\n");
+          }
+          break;
+        case Check::CameBack:
+          result(now.returned > mark.returned, "the room left first went, and is made again");
+          break;
+        case Check::ToAndFro:
+          result(now.returned == mark.returned, "nothing is made again while the host goes to and fro between two rooms");
+          break;
+        case Check::FirstRound:
+          firstRoundReturns = now.returned - mark.returned;
+          break;
+        case Check::SecondRound:
+          std::printf("rooms: made again in the first round %lld, in the second %lld\n", firstRoundReturns, now.returned - mark.returned);
+          result(now.returned - mark.returned <= firstRoundReturns, "the second round makes no more again than the first");
+          break;
+        default:
+          break;
+        }
+      }
+      if (stay.check != Check::None) {
+        mark = now;
+      }
+    }
+    for (uint64_t& handle : retained) {
+      if (handle != 0) {
+        destroyRetained(&handle, 1);
+      }
+    }
+    g_remix.Shutdown();
+    std::printf("testhost: %d frames done (rooms %d%s)\n", frame, roomsCount, roomsRetained ? ", retained" : "");
+    return failed ? 1 : 0;
   }
 
   if (clustersCount > 0) {
