@@ -4,6 +4,7 @@
 #include "rtx_fork_hooks.h"
 #include "rtx_remix_api_device.h"
 
+#include "rtx_api_texture_table.h"        // api_texture_table::ApiTexture
 #include "rtx_context.h"                  // DxvkContext::getCommonObjects(), RtxContext
 #include "rtx_option.h"                   // RtxOption, RtxOptionImpl, fast_unordered_set
 #include "rtx_option_layer.h"             // RtxOptionLayer::getUserLayer()
@@ -48,7 +49,6 @@ extern "C" {
 #include <cstring>                        // memcpy
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace dxvk {
@@ -269,16 +269,7 @@ namespace fork_hooks {
   }
 
   namespace {
-    // What remixapi_UpdateTexture needs of a live texture. The mutex is the innermost lock of the API.
-    struct ApiTexture {
-      uint32_t width = 0;
-      uint32_t height = 0;
-      uint32_t mipLevels = 1;
-      uint32_t elementSize = 0;
-      remixapi_ErrorCode updateResult = REMIXAPI_ERROR_CODE_SUCCESS;
-    };
-    std::unordered_map<uint64_t, ApiTexture> s_apiTextures;
-    dxvk::mutex s_apiTexturesMutex;
+    using api_texture_table::ApiTexture;
 
     // Logged as [TextureUpdate]. CS thread.
     struct TextureUpdateStats {
@@ -389,24 +380,18 @@ namespace fork_hooks {
   }
 
   void noteImportedTexture(remixapi_TextureHandle handle) {
-    std::lock_guard lock { s_apiTexturesMutex };
-    s_apiTextures[reinterpret_cast<uint64_t>(handle)].updateResult = REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE;
-  }
-
-  bool isApiTexture(uint64_t handle) {
-    std::lock_guard lock { s_apiTexturesMutex };
-    return s_apiTextures.count(handle) != 0;
+    ApiTexture imported;
+    imported.updateResult = REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE;
+    api_texture_table::add(reinterpret_cast<uint64_t>(handle), imported, true);
   }
 
   uint32_t updatableTextureElementSize(remixapi_TextureHandle handle) {
-    std::lock_guard lock { s_apiTexturesMutex };
-    auto found = s_apiTextures.find(reinterpret_cast<uint64_t>(handle));
-    return found != s_apiTextures.end() && found->second.updateResult == REMIXAPI_ERROR_CODE_SUCCESS ? found->second.elementSize : 0;
+    const std::optional<ApiTexture> texture = api_texture_table::find(reinterpret_cast<uint64_t>(handle));
+    return texture && texture->updateResult == REMIXAPI_ERROR_CODE_SUCCESS ? texture->elementSize : 0;
   }
 
   void forgetApiTextures() {
-    std::lock_guard lock { s_apiTexturesMutex };
-    s_apiTextures.clear();
+    api_texture_table::clear();
   }
 
   remixapi_ErrorCode updateTexture(
@@ -427,30 +412,26 @@ namespace fork_hooks {
     // The staging copy runs on what validation saw. A texture destroyed or replaced since is dropped on the CS thread.
     std::vector<uint32_t> elementSizes(count);
     VkDeviceSize total = 0;
-    {
-      std::lock_guard lock { s_apiTexturesMutex };
-      for (uint32_t i = 0; i < count; ++i) {
-        const remixapi_TextureUpdateInfo& update = infos[i];
-        if (update.rects_count != 0 && !update.rects_values) {
+    for (uint32_t i = 0; i < count; ++i) {
+      const remixapi_TextureUpdateInfo& update = infos[i];
+      if (update.rects_count != 0 && !update.rects_values) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      const std::optional<ApiTexture> texture = api_texture_table::find(reinterpret_cast<uint64_t>(update.texture));
+      if (!texture) {
+        return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+      }
+      if (texture->updateResult != REMIXAPI_ERROR_CODE_SUCCESS) {
+        return texture->updateResult;
+      }
+      elementSizes[i] = texture->elementSize;
+      for (uint32_t r = 0; r < update.rects_count; ++r) {
+        const remixapi_TextureUpdateRect& rect = update.rects_values[r];
+        if (!rect.pixels || !validateTexturePatch(texture->width, texture->height, texture->elementSize,
+                                                  rect.x, rect.y, rect.width, rect.height, rect.rowPitch)) {
           return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
         }
-        auto found = s_apiTextures.find(reinterpret_cast<uint64_t>(update.texture));
-        if (found == s_apiTextures.end()) {
-          return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-        }
-        const ApiTexture& texture = found->second;
-        if (texture.updateResult != REMIXAPI_ERROR_CODE_SUCCESS) {
-          return texture.updateResult;
-        }
-        elementSizes[i] = texture.elementSize;
-        for (uint32_t r = 0; r < update.rects_count; ++r) {
-          const remixapi_TextureUpdateRect& rect = update.rects_values[r];
-          if (!rect.pixels || !validateTexturePatch(texture.width, texture.height, texture.elementSize,
-                                                    rect.x, rect.y, rect.width, rect.height, rect.rowPitch)) {
-            return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-          }
-          total = alignToTexel(total, texture.elementSize) + VkDeviceSize(rect.width) * rect.height * texture.elementSize;
-        }
+        total = alignToTexel(total, texture->elementSize) + VkDeviceSize(rect.width) * rect.height * texture->elementSize;
       }
     }
     if (total == 0) {
@@ -676,24 +657,9 @@ namespace fork_hooks {
 
     // A create without the replace flag over a live hash keeps the live image (addTexture), so the entry stays too.
     const bool replaces = hostImport && (hostImport->flags & REMIXAPI_TEXTURE_HOST_IMPORT_FLAG_REPLACE) != 0;
-    std::optional<ApiTexture> previous;
-    {
-      std::lock_guard lock { s_apiTexturesMutex };
-      auto [entry, isNew] = s_apiTextures.try_emplace(info->hash, apiTexture);
-      if (!isNew) {
-        previous = entry->second;
-      }
-      if (!isNew && replaces) {
-        entry->second = apiTexture;
-      }
-    }
+    const std::optional<ApiTexture> previous = api_texture_table::add(info->hash, apiTexture, replaces);
     RollbackGuard undoRegistration { [&previous, hash = info->hash]() {
-      std::lock_guard lock { s_apiTexturesMutex };
-      if (previous) {
-        s_apiTextures[hash] = *previous;
-      } else {
-        s_apiTextures.erase(hash);
-      }
+      api_texture_table::restore(hash, previous);
     } };
 
     remixDevice->EmitCs([
@@ -780,10 +746,7 @@ namespace fork_hooks {
 
     auto devLock = remixDevice->LockDevice();
 
-    {
-      std::lock_guard lock { s_apiTexturesMutex };
-      s_apiTextures.erase(reinterpret_cast<uint64_t>(handle));
-    }
+    api_texture_table::erase(reinterpret_cast<uint64_t>(handle));
 
     remixDevice->EmitCs([cHash = reinterpret_cast<uint64_t>(handle)](DxvkContext* ctx) {
       auto& textureManager = ctx->getCommonObjects()->getTextureManager();

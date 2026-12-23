@@ -187,6 +187,8 @@ dxvk_src = files([
   'rtx_render/rtx_anti_culling_view.h',
   'rtx_render/rtx_allocation_trace.cpp',
   'rtx_render/rtx_allocation_trace.h',
+  'rtx_render/rtx_api_texture_table.cpp',
+  'rtx_render/rtx_api_texture_table.h',
   'rtx_render/rtx_sparse_rendering.cpp',
   'rtx_render/rtx_sparse_rendering.h',
   'rtx_render/rtx_asset_data.h',

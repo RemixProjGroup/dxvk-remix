@@ -28,8 +28,8 @@
 #include "dxvk_device.h"
 #include "dxvk_image.h"
 #include "rtx_accel_manager.h"
+#include "rtx_api_texture_table.h"
 #include "rtx_asset_replacer.h"
-#include "rtx_fork_hooks.h"
 #include "rtx_fork_pom_cone_map.h"
 #include "rtx_geometry_utils.h"
 #include "rtx_opacity_micromap_manager.h"
@@ -223,7 +223,7 @@ namespace dxvk {
       const std::vector<TextureRef>& table = textures.getTextureTable();
       for (; m_tableIndex < table.size() && maxElements > 0; m_tableIndex++, maxElements--) {
         const TextureRef& texture = table[m_tableIndex];
-        if (!texture.isValid() || texture.getManagedTexture() != nullptr || !fork_hooks::isApiTexture(texture.getUniqueKey())) {
+        if (!texture.isValid() || texture.getManagedTexture() != nullptr || !api_texture_table::contains(texture.getUniqueKey())) {
           continue;
         }
         const uint64_t idleMs = m_textureUse.note(texture.getUniqueKey(), textures.isTextureInUse(texture.getUniqueKey()), nowMs);
