@@ -39,7 +39,7 @@ With the option off, the default, the rays of indirect light still marched the r
 ### Smaller G-buffer kernels for displaced scenes
 Shell tracing (`rtx.displacement.shell.enable`) and the wall projection (`rtx.displacement.wallProjection`) are off by default, but every displaced G-buffer kernel carried their code. The displaced kernels of the default feature set now compile them out, and a `relief` twin with both is bound only while one of the two is on. The image is the same.
 - Options: none.
-- Measured: compiler statistics only (RADV, RDNA2, no layers), not yet run in a game. The displaced first hit kernel goes from 34,711 to 25,152 instructions and from 36 KiB of scratch memory per wave to none, the compact PSR kernel from 57,846 to 48,024 instructions and from 40 KiB to 6 KiB. The `relief` twins compile to the same machine code as the kernels before.
+- Measured: compiler statistics only, not yet run in a game. The displaced first hit kernel goes from 45,298 to 26,545 instructions on RADV (RDNA2) and from 464 bytes of scratch memory per thread to none on AMD's own compiler (RX 9070, waves of 32). The compact PSR kernel goes from 76,151 to 49,826 instructions and from 816 to 176 bytes. The `relief` twins compile to the same machine code as the kernels before.
 - Commits: the commit that adds this entry.
 - Docs: [ShaderVariants.md](ShaderVariants.md)
 
