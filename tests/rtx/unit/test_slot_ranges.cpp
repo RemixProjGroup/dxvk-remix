@@ -2,8 +2,11 @@
 // layouts, with a simulated GPU buffer whose bytes are compared after every frame.
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <stdexcept>
@@ -330,6 +333,128 @@ namespace {
     require(frame(2) == size_t(kCopies) * 64, "a new template record reaches every copy");
   }
 
+  // No placement may be nearer than the returned distance, with the arithmetic of the culling shader.
+  void testPlacementDistance(std::mt19937& rng) {
+    std::uniform_real_distribution<float> unit(-1.f, 1.f);
+    for (uint32_t round = 0; round < 2000; ++round) {
+      const float scale = std::pow(10.f, unit(rng) * 3.f + 2.f);
+      float matrix[4][4] = {};
+      for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < 3; ++r) {
+          matrix[c][r] = unit(rng) * (c == 3 ? 100.f * scale : 2.f);
+        }
+      }
+      const float camera[3] = { unit(rng) * scale * 100.f, unit(rng) * scale * 100.f, unit(rng) * scale };
+      PlacementBounds bounds;
+      float nearest = FLT_MAX;
+      for (uint32_t i = 0, n = 1 + rng() % 30; i < n; ++i) {
+        const float p[3] = { unit(rng) * scale, unit(rng) * scale, unit(rng) * scale };
+        bounds.add(p[0], p[1], p[2]);
+        float distanceSq = 0.f;
+        for (int r = 0; r < 3; ++r) {
+          const float world = matrix[0][r] * p[0] + matrix[1][r] * p[1] + matrix[2][r] * p[2] + matrix[3][r];
+          distanceSq += (world - camera[r]) * (world - camera[r]);
+        }
+        nearest = std::min(nearest, std::sqrt(distanceSq));
+      }
+      const float distance = minPlacementDistance(camera, matrix, bounds);
+      require(distance <= nearest, "a placement is nearer than the distance");
+    }
+
+    float identity[4][4] = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
+    PlacementBounds bounds;
+    bounds.add(100.f, 0.f, 0.f);
+    bounds.add(200.f, 0.f, 0.f);
+    require(std::abs(minPlacementDistance({ 0.f, 0.f, 0.f }, identity, bounds) - 100.f) < 0.01f, "distance along one axis");
+    require(minPlacementDistance({ 150.f, 0.f, 0.f }, identity, bounds) == 0.f, "distance from inside");
+    identity[0][0] = std::numeric_limits<float>::quiet_NaN();
+    require(minPlacementDistance({ 0.f, 0.f, 0.f }, identity, bounds) == 0.f, "distance with an invalid transform");
+  }
+
+  void testSlotGrants(std::mt19937& rng) {
+    for (uint32_t round = 0; round < 3000; ++round) {
+      std::vector<SlotRequest> requests(rng() % 20);
+      uint64_t total = 0;
+      for (SlotRequest& request : requests) {
+        request.count = rng() % 50;
+        request.distance = float(rng() % 1000);
+        request.hadSlots = rng() % 2 != 0;
+        total += request.count;
+      }
+      const uint32_t budget = rng() % 600;
+      grantSlots(requests, budget);
+      uint64_t granted = 0;
+      uint32_t cut = 0;
+      for (const SlotRequest& request : requests) {
+        granted += request.granted;
+        require(request.granted <= request.count, "more slots than asked for");
+        cut += request.granted != 0 && request.granted != request.count ? 1 : 0;
+        for (const SlotRequest& other : requests) {
+          // Nothing is dropped while something clearly farther away keeps its slots.
+          require(!(request.count != 0 && request.granted == 0 && other.granted != 0 && budget != 0 && request.distance < other.distance * 0.9f),
+                  "a nearer instancer is dropped");
+        }
+      }
+      require(granted <= budget || granted == 0, "over the budget");
+      require(total > budget || granted == total, "all fit, but some are dropped");
+      require(cut <= 1, "more than one instancer is cut short");
+    }
+
+    std::vector<SlotRequest> single = { { 100, 5.f, false, 0 }, { 10, 50.f, true, 0 } };
+    grantSlots(single, 60);
+    require(single[0].granted == 60 && single[1].granted == 0, "the nearest instancer is cut short");
+
+    // Two instancers at nearly the same distance: the one that has slots keeps them.
+    std::vector<SlotRequest> pair = { { 100, 1000.f, false, 0 }, { 100, 1001.f, false, 0 } };
+    for (uint32_t frame = 0; frame < 20; ++frame) {
+      grantSlots(pair, 150);
+      require(pair[0].granted == 100 && pair[1].granted == 0, "instancers take turns");
+      for (SlotRequest& request : pair) {
+        request.hadSlots = request.granted != 0;
+      }
+      pair[0].distance = 1000.f + float(frame % 2) * 20.f;
+    }
+
+    // Large counts do not wrap.
+    std::vector<SlotRequest> many(3, SlotRequest { 0xC0000000u, 1.f, false, 0 });
+    grantSlots(many, 1000);
+    require(many[0].granted == 1000 && many[1].granted == 0 && many[2].granted == 0, "large counts");
+
+    require(instancerSlotBudget(2097150, 0) == 2097150, "budget without ordinary surfaces");
+    require(instancerSlotBudget(2097150, 1) == 2097150 - 16384 && instancerSlotBudget(2097150, 16384) == 2097150 - 16384, "budget in steps");
+    require(instancerSlotBudget(2097150, 2097150) == 0 && instancerSlotBudget(2097150, UINT32_MAX) == 0, "no budget left");
+  }
+
+  void testPrefixSumLimit(std::mt19937& rng) {
+    for (uint32_t round = 0; round < 2000; ++round) {
+      const uint32_t limit = 1 + rng() % 400;
+      SlotValueTable table(kFillValue);
+      table.begin();
+      std::vector<uint32_t> expected;
+      uint64_t sum = 0;
+      uint64_t running = 0;
+      for (uint32_t r = 0, runs = 1 + rng() % 12; r < runs; ++r) {
+        const SlotRun run { uint32_t(expected.size()), 1 + uint32_t(rng() % 40) };
+        const uint32_t value = uint32_t(rng() % 4) * uint32_t(rng() % 9);
+        sum = addPrefixSumRun(table, run, value, sum, limit);
+        for (uint32_t i = 0; i < run.count; ++i) {
+          expected.push_back(uint32_t(std::min<uint64_t>(running, limit)));
+          running += value;
+        }
+      }
+      require(sum == running, "prefix sum total");
+      std::vector<uint32_t> buffer(expected.size(), 0xCDCDCDCDu);
+      table.upload(uint32_t(expected.size()), [&](size_t offset, size_t size, const void* data) {
+        std::memcpy(reinterpret_cast<unsigned char*>(buffer.data()) + offset, data, size);
+      });
+      require(buffer == expected, "prefix sum stops at its limit");
+    }
+
+    // A total beyond 32 bits.
+    SlotValueTable table(kFillValue);
+    require(addPrefixSumRun(table, { 0, 2000000 }, 32000, 0, 0x7FFFFFF) == 64000000000ull, "prefix sum beyond 32 bits");
+  }
+
 } // namespace
 
 int main() {
@@ -339,6 +464,10 @@ int main() {
       testSharedLists(seed);
     }
     testOwnerChange();
+    std::mt19937 rng(7);
+    testPlacementDistance(rng);
+    testSlotGrants(rng);
+    testPrefixSumLimit(rng);
     testLargeInstancer();
   } catch (const std::exception& e) {
     std::cerr << "FAILED: " << e.what() << std::endl;

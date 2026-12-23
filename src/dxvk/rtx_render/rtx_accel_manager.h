@@ -497,6 +497,34 @@ private:
   void addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject, bool separateUnordered);
   void addPointInstancerBlas(RtInstance* rtInstance, BlasEntry* blasEntry);
 
+  // The surface slots of a point instancer, decided every frame by planPointInstancers.
+  struct PointInstancerPlacement {
+    std::shared_ptr<const std::vector<Matrix4>> boundsSource; // The placements the bounds were made from.
+    slot_ranges::PlacementBounds bounds;
+    uint32_t slotCount = 0; // 0 while it is left out of the frame.
+  };
+  std::unordered_map<const RtInstance*, PointInstancerPlacement> m_pointInstancerPlacements;
+  // The point instancers of the last rebuild that are not placed as zero-mask instances.
+  std::vector<RtInstance*> m_pointInstancers;
+  std::vector<slot_ranges::SlotRequest> m_slotRequestScratch;
+  uint32_t m_pointInstancerSlotBudget = 0;
+  // Decides how many slots each point instancer gets, so that the surface table stays within its limit.
+  // Returns true when that differs from the last call.
+  bool planPointInstancers(const CameraManager& cameraManager);
+  uint32_t getPointInstancerSlots(const RtInstance* instance) const;
+  // The surfaces and copies that did not fit into the surface table.
+  struct DroppedSurfaces {
+    uint32_t ordinary = 0;
+    uint64_t copies = 0;
+    uint64_t allCopies = 0;
+    uint32_t instancers = 0;
+    uint32_t allInstancers = 0;
+  };
+  DroppedSurfaces m_droppedSurfaces;
+  DroppedSurfaces m_loggedDroppedSurfaces;
+  uint32_t m_droppedSurfacesLogFrame = 0;
+  void logDroppedSurfaces();
+
   void createBlasBuffersAndInstances(Rc<DxvkContext> ctx, 
                                      const std::vector<std::unique_ptr<BlasBucket>>& blasBuckets,
                                      std::vector<VkAccelerationStructureBuildGeometryInfoKHR>& blasToBuild,

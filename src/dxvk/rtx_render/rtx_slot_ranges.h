@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cfloat>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -592,5 +594,105 @@ namespace dxvk::slot_ranges {
     bool m_mirrorEnabled = false;
     std::vector<unsigned char> m_mirror;
   };
+
+  // Adds the exclusive prefix sum of a run whose slots hold valuePerSlot each, starting at sum. Entries stop at limit.
+  // Returns the sum after the run, which does not stop there.
+  inline uint64_t addPrefixSumRun(SlotValueTable& table, const SlotRun& run, uint32_t valuePerSlot, uint64_t sum, uint32_t limit) {
+    uint32_t below = sum < limit ? run.count : 0;
+    if (below != 0 && valuePerSlot != 0) {
+      below = uint32_t(std::min<uint64_t>(below, (limit - sum + valuePerSlot - 1) / valuePerSlot));
+    }
+    table.add(run.first, below, uint32_t(std::min<uint64_t>(sum, limit)), valuePerSlot);
+    table.add(run.first + below, run.count - below, limit);
+    return sum + uint64_t(run.count) * valuePerSlot;
+  }
+
+  // The bounds of an instancer's placement origins, in the space its transforms lead to.
+  struct PlacementBounds {
+    float min[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
+    float max[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+
+    void add(float x, float y, float z) {
+      const float position[3] = { x, y, z };
+      for (int axis = 0; axis < 3; ++axis) {
+        min[axis] = std::min(min[axis], position[axis]);
+        max[axis] = std::max(max[axis], position[axis]);
+      }
+    }
+  };
+
+  // A distance no placement origin is nearer to the camera than, also when the GPU computes it in single precision.
+  // objectToWorld[c][r] is column c, row r. Returns 0 when the transform is not finite.
+  template<typename Matrix>
+  float minPlacementDistance(const float (&camera)[3], const Matrix& objectToWorld, const PlacementBounds& bounds) {
+    double distanceSq = 0.0;
+    double magnitude = 0.0;
+    for (int r = 0; r < 3; ++r) {
+      double center = double(objectToWorld[3][r]);
+      double extent = 0.0;
+      double largest = std::abs(center);
+      for (int c = 0; c < 3; ++c) {
+        const double column = double(objectToWorld[c][r]);
+        center += column * 0.5 * (double(bounds.min[c]) + double(bounds.max[c]));
+        extent += std::abs(column) * 0.5 * (double(bounds.max[c]) - double(bounds.min[c]));
+        largest += std::abs(column) * std::max(std::abs(double(bounds.min[c])), std::abs(double(bounds.max[c])));
+      }
+      const double outside = std::max(0.0, std::abs(double(camera[r]) - center) - extent);
+      distanceSq += outside * outside;
+      magnitude += largest + std::abs(double(camera[r]));
+    }
+    // A few single precision roundings of the largest term.
+    const double error = magnitude * 1e-6;
+    return float(std::max(0.0, std::sqrt(distanceSq) - error));
+  }
+
+  // A point instancer that asks for surface slots.
+  struct SlotRequest {
+    uint32_t count = 0;
+    float distance = 0.f;  // From the camera to its nearest placement.
+    bool hadSlots = false; // In the last frame.
+    uint32_t granted = 0;
+  };
+
+  // The slots left for point instancers next to the ordinary surfaces. What is kept for those changes in large steps, so a
+  // few new ones do not change which instancers fit.
+  inline uint32_t instancerSlotBudget(uint32_t limit, uint32_t ordinaryCount) {
+    constexpr uint32_t kReserveStep = 16384;
+    const uint64_t reserved = (uint64_t(ordinaryCount) + kReserveStep - 1) / kReserveStep * kReserveStep;
+    return reserved >= limit ? 0 : uint32_t(limit - reserved);
+  }
+
+  // Grants slots to all requests, or, when they do not fit, to whole instancers from the nearest one on until the first that
+  // does not fit. Only the nearest one is ever cut short, when it exceeds the budget on its own. An instancer that had slots
+  // counts as a little nearer, so two at about the same distance do not take turns.
+  inline void grantSlots(std::vector<SlotRequest>& requests, uint32_t budget) {
+    uint64_t total = 0;
+    for (SlotRequest& request : requests) {
+      request.granted = request.count;
+      total += request.count;
+    }
+    if (total <= budget) {
+      return;
+    }
+
+    constexpr float kHadSlotsFactor = 0.9f;
+    const auto sortKey = [&](uint32_t i) { return requests[i].distance * (requests[i].hadSlots ? kHadSlotsFactor : 1.f); };
+    std::vector<uint32_t> order;
+    for (uint32_t i = 0; i < requests.size(); ++i) {
+      if (requests[i].count != 0) {
+        order.push_back(i);
+      }
+    }
+    std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return sortKey(a) < sortKey(b); });
+
+    uint32_t left = budget;
+    bool full = false;
+    for (size_t i = 0; i < order.size(); ++i) {
+      SlotRequest& request = requests[order[i]];
+      full = full || request.count > left;
+      request.granted = !full ? request.count : i == 0 ? left : 0;
+      left -= request.granted;
+    }
+  }
 
 } // namespace dxvk::slot_ranges

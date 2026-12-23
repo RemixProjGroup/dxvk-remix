@@ -63,6 +63,10 @@ namespace dxvk {
     constexpr VkBufferUsageFlags kSurfaceTableBufferUsage = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
       VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     constexpr VkPipelineStageFlags kSurfaceTableBufferStages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
+
+    // The most surfaces a frame can have. The two highest surface indices are SURFACE_INDEX_INVALID and the material of
+    // the medium around the camera, which follows the last surface.
+    constexpr uint32_t kMaxSurfaceCount = SURFACE_INDEX_INVALID - 1;
   }
 
   AccelManager::AccelManager(DxvkDevice* device)
@@ -103,6 +107,8 @@ namespace dxvk {
     }
     m_compactionQueries.clear();
     m_uploadedSurfaceBuffer = nullptr;
+    m_pointInstancers.clear();
+    m_pointInstancerPlacements.clear();
 
     // Invalidate incremental rebuild cache
     m_cachedBuckets.clear();
@@ -256,6 +262,7 @@ namespace dxvk {
   }
 
   void AccelManager::onInstanceFreed(RtInstance* instance) {
+    m_pointInstancerPlacements.erase(instance);
     // Only the incremental bookkeeping relies on this. The map mode keeps a per-frame live-instance set.
     if (!m_bucketIndexMapInUse) {
       removeInstanceFromBucketCache(instance);
@@ -1095,9 +1102,11 @@ namespace dxvk {
 
       // An aged young / volatile bucket folds into its cluster even when nothing else changed.
       const bool clusterFoldDue = optClusterYoungFrames != 0 && m_nextClusterFoldFrame <= currentFrame;
-      if (sceneUnchanged && !m_ommBindPending && m_surfaceTable.slotCount() != 0 && !clusterFoldDue) {
+      if (sceneUnchanged && !m_ommBindPending && m_surfaceTable.slotCount() != 0 && !clusterFoldDue &&
+          !planPointInstancers(cameraManager)) {
         m_sceneUnchangedThisFrame = true;
         m_buildStats.unchangedFrames++;
+        logDroppedSurfaces();
         // Touch only the merged BLASes the cached buckets use, so idle pooled BLASes can still be freed.
         for (auto& cachedBucket : m_cachedBuckets) {
           if (cachedBucket.assignedBlas.ptr()) {
@@ -1493,17 +1502,12 @@ namespace dxvk {
     m_surfaceTable.clear();
     m_primitiveCountsStale = true;
     m_pointInstancerBatches.clear();
+    m_pointInstancers.clear();
+    m_droppedSurfaces.ordinary = 0;
     // m_activeDynamicBlases is refilled in place by the per-geometry BLAS loop below.
     memset(m_pointInstancerSlotsPerType, 0, sizeof(m_pointInstancerSlotsPerType));
     for (auto& mergedInst : m_mergedInstances) {
       mergedInst.clear();
-    }
-
-    if (instances.size() > CUSTOM_INDEX_SURFACE_MASK) {
-      ONCE(Logger::err(str::format("DxvkRaytrace: instance count (", instances.size(),
-        ") exceeds the maximum surface index (", CUSTOM_INDEX_SURFACE_MASK,
-        ") representable in ", SURFACE_INDEX_BIT_COUNT, "-bit instanceCustomIndex field. "
-        "Surfaces beyond the limit will alias index 0.")));
     }
 
     if (opacityMicromapManager) {
@@ -1554,6 +1558,10 @@ namespace dxvk {
     // this way skips addPointInstancerBlas this frame, so surfaceIndexOfFirstInstance is set here to
     // make it the template (instance 0) of its own single slot.
     const auto placeZeroMaskSurface = [&](RtInstance* instance) {
+      if (m_surfaceTable.slotCount() >= kMaxSurfaceCount) {
+        ++m_droppedSurfaces.ordinary;
+        return;
+      }
       const uint32_t slot = m_surfaceTable.append(instance);
       instance->setSurfaceIndex(slot);
       if (instance->surface.instancesToObject != nullptr) {
@@ -1826,6 +1834,9 @@ namespace dxvk {
         // so the next frame's flag says whether it was dirtied again (the chronic streak above).
         if (optChronicDirtyFrames != 0 && instance->isBlasDirty()) {
           instance->clearBlasDirty();
+        }
+        if (instance->surface.instancesToObject != nullptr) {
+          m_pointInstancers.push_back(instance);
         }
         // Since this loop is iterating over instances, and instances can share BLAS, we will build these later after identifying unique ones.
         if (incrementalBookkeeping) {
@@ -2248,9 +2259,6 @@ namespace dxvk {
         if (!optSkipIdleInputTracking) {
           trackBlasBuildResources(ctx, execBarriers, m_uniqueDynamicBlas[uniqueBlasIdx].blasEntry, !batchBarriers, !batchBarriers);
         }
-        if (!deferDynamicEmission) {
-          emitDynamicGroup(uniqueBlasIdx, optSeparateUnordered);
-        }
         continue;
       }
       prefetchDynamic(uniqueBlasIdx + 6);
@@ -2432,10 +2440,6 @@ namespace dxvk {
         copyAccelerationStructureBuildGeometryInfo(buildInfo, selectedBlas->buildInfo);
       }
 
-      if (!deferDynamicEmission) {
-        emitDynamicGroup(uniqueBlasIdx, optSeparateUnordered);
-      }
-
       // rtx.trackDynamicBlasOnChange: a BLAS that is neither built nor refit is kept alive by
       // m_activeDynamicBlases (below) for as long as the TLAS uses it, and handed to the command
       // list's lifetime tracker when it leaves that list. That command list completes after every
@@ -2496,6 +2500,35 @@ namespace dxvk {
     // prep.merge.dynBlas covers both passes; prep.merge.dynBlas.omm is the first one.
     m_mergeSubMs[2] += m_mergeSubMs[7];
 
+    // The point instancers get the slots that the other surfaces leave.
+    {
+      size_t ordinaryCount = m_surfaceTable.slotCount();
+      for (uint32_t bi = 0; hasValidBucketCache && bi < m_cachedBuckets.size(); ++bi) {
+        ordinaryCount += bucketDirty[bi] ? 0 : m_cachedBuckets[bi].surfaces.size();
+      }
+      for (const auto& blasBucket : blasBuckets) {
+        ordinaryCount += blasBucket->originalInstances.size();
+      }
+      for (uint32_t g = 0; g < m_uniqueDynamicBlasCount; ++g) {
+        ordinaryCount += m_uniqueDynamicBlas[g].instances.size();
+      }
+      ordinaryCount -= m_pointInstancers.size();
+      m_pointInstancerSlotBudget = slot_ranges::instancerSlotBudget(kMaxSurfaceCount, uint32_t(ordinaryCount));
+      planPointInstancers(cameraManager);
+    }
+
+    // rtx.stableSurfaceOrder: the per-geometry BLAS instances go last, so a change in their number
+    // does not shift the merged buckets' surfaces. Those keep their positions, GPU records and
+    // previous-frame mappings unless the buckets themselves change. Without it they go first.
+    const auto emitDynamic = [&]() {
+      const auto emitStart = std::chrono::steady_clock::now();
+      emitDynamicInstances(optSeparateUnordered, optParallelDynamicPass);
+      m_mergeSubMs[11] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - emitStart).count();
+    };
+    if (!deferDynamicEmission) {
+      emitDynamic();
+    }
+
     // --- Restore clean cached buckets and collect surfaces ---
     // Clean cached buckets: restore surfaces + TLAS instances directly, touch BLAS.
     // Dirty/new buckets: their surfaces were already added by the main loop via
@@ -2507,16 +2540,20 @@ namespace dxvk {
         }
         auto& cached = m_cachedBuckets[bi];
 
-        // Restore surfaces from this clean bucket
-        const uint32_t surfaceOffset = m_surfaceTable.slotCount();
-        for (size_t i = 0; i < cached.surfaces.size(); ++i) {
-          m_surfaceTable.append(cached.surfaces[i], 1, cached.indexOffsets[i]);
-        }
-
         // Touch the BLAS so GC doesn't collect it
         cached.assignedBlas->frameLastTouched = currentFrame;
         if (m_skinCheck.active) {
           noteSkinnedBucket(cached.instances, *cached.assignedBlas, false);
+        }
+
+        // Restore surfaces from this clean bucket
+        const uint32_t surfaceOffset = m_surfaceTable.slotCount();
+        if (surfaceOffset + cached.surfaces.size() > kMaxSurfaceCount) {
+          m_droppedSurfaces.ordinary += uint32_t(cached.surfaces.size());
+          continue;
+        }
+        for (size_t i = 0; i < cached.surfaces.size(); ++i) {
+          m_surfaceTable.append(cached.surfaces[i], 1, cached.indexOffsets[i]);
         }
 
         // Emit TLAS instance with updated surface offset
@@ -2543,20 +2580,21 @@ namespace dxvk {
 
     // Collect surfaces from newly-built (dirty) buckets
     for (const auto& blasBucket : blasBuckets) {
+      if (m_surfaceTable.slotCount() + blasBucket->originalInstances.size() > kMaxSurfaceCount) {
+        blasBucket->reorderedSurfacesOffset = SURFACE_INDEX_INVALID;
+        m_droppedSurfaces.ordinary += uint32_t(blasBucket->originalInstances.size());
+        continue;
+      }
       blasBucket->reorderedSurfacesOffset = m_surfaceTable.slotCount();
       for (size_t i = 0; i < blasBucket->originalInstances.size(); ++i) {
         m_surfaceTable.append(blasBucket->originalInstances[i], 1, blasBucket->indexOffsets[i]);
       }
     }
 
-    // rtx.stableSurfaceOrder: the per-geometry BLAS instances go last, so a change in their number
-    // does not shift the merged buckets' surfaces. Those keep their positions, GPU records and
-    // previous-frame mappings unless the buckets themselves change.
     if (deferDynamicEmission) {
-      const auto emitStart = std::chrono::steady_clock::now();
-      emitDynamicInstances(optSeparateUnordered, optParallelDynamicPass);
-      m_mergeSubMs[11] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - emitStart).count();
+      emitDynamic();
     }
+    logDroppedSurfaces();
 
     subPhase(3);
     buildBlases(ctx, execBarriers, cameraManager, opacityMicromapManager, instanceManager,
@@ -2859,6 +2897,85 @@ namespace dxvk {
     }
   }
 
+  uint32_t AccelManager::getPointInstancerSlots(const RtInstance* instance) const {
+    const auto placement = m_pointInstancerPlacements.find(instance);
+    return placement != m_pointInstancerPlacements.end() ? placement->second.slotCount : 0;
+  }
+
+  bool AccelManager::planPointInstancers(const CameraManager& cameraManager) {
+    m_droppedSurfaces.copies = 0;
+    m_droppedSurfaces.instancers = 0;
+    m_droppedSurfaces.allCopies = 0;
+    m_droppedSurfaces.allInstancers = uint32_t(m_pointInstancers.size());
+    if (m_pointInstancers.empty()) {
+      return false;
+    }
+
+    for (const RtInstance* instance : m_pointInstancers) {
+      m_droppedSurfaces.allCopies += instance->surface.instancesToObject->size();
+    }
+    // The distances only matter when not everything fits.
+    const bool needsDistance = m_droppedSurfaces.allCopies > m_pointInstancerSlotBudget;
+    // The position dispatchPointInstancerCulling uses later in the frame.
+    const Vector3 cameraPosition = cameraManager.getMainCamera().getPosition();
+    const float camera[3] = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
+
+    m_slotRequestScratch.clear();
+    for (const RtInstance* instance : m_pointInstancers) {
+      PointInstancerPlacement& placement = m_pointInstancerPlacements[instance];
+      const auto& transforms = instance->surface.instancesToObject;
+      slot_ranges::SlotRequest request;
+      request.count = uint32_t(transforms->size());
+      request.hadSlots = placement.slotCount != 0;
+      if (needsDistance) {
+        if (placement.boundsSource != transforms) {
+          placement.bounds = {};
+          for (const Matrix4& transform : *transforms) {
+            placement.bounds.add(transform[3].x, transform[3].y, transform[3].z);
+          }
+          placement.boundsSource = transforms;
+        }
+        request.distance = slot_ranges::minPlacementDistance(camera, instance->surface.objectToWorld, placement.bounds);
+      }
+      m_slotRequestScratch.push_back(request);
+    }
+    slot_ranges::grantSlots(m_slotRequestScratch, m_pointInstancerSlotBudget);
+
+    bool changed = false;
+    for (size_t i = 0; i < m_pointInstancers.size(); ++i) {
+      const slot_ranges::SlotRequest& request = m_slotRequestScratch[i];
+      PointInstancerPlacement& placement = m_pointInstancerPlacements[m_pointInstancers[i]];
+      changed = changed || placement.slotCount != request.granted;
+      placement.slotCount = request.granted;
+      m_droppedSurfaces.copies += request.count - request.granted;
+      m_droppedSurfaces.instancers += request.count != 0 && request.granted == 0 ? 1 : 0;
+    }
+    return changed;
+  }
+
+  void AccelManager::logDroppedSurfaces() {
+    const DroppedSurfaces& dropped = m_droppedSurfaces;
+    if (dropped.ordinary == m_loggedDroppedSurfaces.ordinary && dropped.copies == m_loggedDroppedSurfaces.copies) {
+      return;
+    }
+    // A moving camera changes the numbers often.
+    constexpr uint32_t kLogIntervalFrames = 300;
+    const uint32_t frame = m_device->getCurrentFrameId();
+    const bool hadDropped = m_loggedDroppedSurfaces.ordinary != 0 || m_loggedDroppedSurfaces.copies != 0;
+    if (hadDropped && frame - m_droppedSurfacesLogFrame < kLogIntervalFrames) {
+      return;
+    }
+    m_loggedDroppedSurfaces = dropped;
+    m_droppedSurfacesLogFrame = frame;
+    if (dropped.ordinary == 0 && dropped.copies == 0) {
+      Logger::info("[SurfaceLimit] All surfaces fit into the scene again.");
+      return;
+    }
+    Logger::warn(str::format("[SurfaceLimit] A frame can have ", kMaxSurfaceCount, " surfaces, and this scene has more. Left out: ",
+      dropped.copies, " of ", dropped.allCopies, " point instancer copies (", dropped.instancers, " of ", dropped.allInstancers,
+      " instancers entirely, the farthest ones) and ", dropped.ordinary, " other surfaces."));
+  }
+
   // Emits the TLAS instances, surfaces and point-instancer batches of one per-geometry BLAS group.
   void AccelManager::emitDynamicGroup(uint32_t uniqueBlasIdx, bool separateUnordered) {
     const UniqueBlasInstances& group = m_uniqueDynamicBlas[uniqueBlasIdx];
@@ -2912,7 +3029,7 @@ namespace dxvk {
               }
             }
           } else {
-            const uint32_t n = uint32_t(inst->surface.instancesToObject->size());
+            const uint32_t n = getPointInstancerSlots(inst);
             if (n == 0) {
               continue;
             }
@@ -2954,9 +3071,9 @@ namespace dxvk {
       }
       running.batches += c.batches;
     }
-    // A point instancer past the surface-index limit is clamped by the sequential path.
-    if (size_t(running.surfaces) > size_t(SURFACE_INDEX_MAX_VALUE) + 1) {
-      ONCE(Logger::info("[DynamicEmitCheck] parallel per-geometry emission fell back to the sequential one (surface-index clamp case)."));
+    // The sequential path leaves out the surfaces past the limit.
+    if (running.surfaces > kMaxSurfaceCount) {
+      ONCE(Logger::info("[DynamicEmitCheck] parallel per-geometry emission fell back to the sequential one (too many surfaces)."));
       emitSerial();
       return;
     }
@@ -3005,7 +3122,7 @@ namespace dxvk {
           } else {
             // addPointInstancerBlas
             const auto& transforms = inst->surface.instancesToObject;
-            const uint32_t instanceCount = uint32_t(transforms->size());
+            const uint32_t instanceCount = getPointInstancerSlots(inst);
             if (instanceCount == 0) {
               inst->surface.surfaceIndexOfFirstInstance = SIZE_MAX;
               continue;
@@ -3113,6 +3230,11 @@ namespace dxvk {
 
   void AccelManager::addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject,
                              bool separateUnordered) {
+    if (m_surfaceTable.slotCount() >= kMaxSurfaceCount) {
+      ++m_droppedSurfaces.ordinary;
+      return;
+    }
+
     // Create an instance for this BLAS
     VkAccelerationStructureInstanceKHR blasInstance = instance->getVkInstance();
     blasInstance.accelerationStructureReference = blasEntry->dynamicBlas->accelerationStructureReference;
@@ -3404,6 +3526,11 @@ namespace dxvk {
         { 0.f, 0.f, 1.f, 0.f }
       };
 
+      // The bucket's surfaces did not fit into the surface table.
+      if (bucket->reorderedSurfacesOffset == SURFACE_INDEX_INVALID) {
+        continue;
+      }
+
       // Append an instance of this merged BLAS to the merged instance list
       VkAccelerationStructureInstanceKHR instance {};
       instance.accelerationStructureReference = selectedBlas->accelerationStructureReference;
@@ -3464,7 +3591,8 @@ namespace dxvk {
       uint32_t index = 0;
 
       for (const auto& billboard : instanceManager.getBillboards()) {
-        if (billboard.instanceMask == 0 || !billboard.allowAsIntersectionPrimitive) {
+        if (billboard.instanceMask == 0 || !billboard.allowAsIntersectionPrimitive ||
+            billboard.instance->getSurfaceIndex() == SURFACE_INDEX_INVALID) {
           continue;
         }
 
@@ -3803,22 +3931,19 @@ namespace dxvk {
     PrimitiveIdPrefixSum& current = m_primitiveIdPrefixSums[m_currentPrefixSum];
     PrimitiveIdPrefixSum& previous = m_primitiveIdPrefixSums[m_currentPrefixSum ^ 1];
 
-    // Exclusive prefix sum, with one more element for the scene's total primitive count.
+    // Exclusive prefix sum, with one more element for the scene's total primitive count. It stops at PRIMITIVE_INDEX_MAX_VALUE,
+    // the invalid ID: the primitives past that have no ID, and nothing refers to them.
     const std::vector<slot_ranges::SlotRun>& runs = m_surfaceTable.runs();
-    uint32_t primitiveOffset = 0;
+    uint64_t primitiveOffset = 0;
     current.table.begin();
     for (size_t r = 0; r < runs.size(); ++r) {
-      current.table.add(runs[r].first, runs[r].count, primitiveOffset, m_primitiveCounts[r]);
-      primitiveOffset += runs[r].count * m_primitiveCounts[r];
+      primitiveOffset = slot_ranges::addPrefixSumRun(current.table, runs[r], m_primitiveCounts[r], primitiveOffset, PRIMITIVE_INDEX_MAX_VALUE);
     }
-    current.table.add(m_surfaceTable.slotCount(), 1, primitiveOffset);
+    slot_ranges::addPrefixSumRun(current.table, { m_surfaceTable.slotCount(), 1 }, 0, primitiveOffset, PRIMITIVE_INDEX_MAX_VALUE);
 
-    // Validate total primitive count against the engine-wide PRIMITIVE_INDEX_BIT_COUNT limit.
     if (primitiveOffset > PRIMITIVE_INDEX_MAX_VALUE) {
-      ONCE(Logger::err(str::format("DxvkRaytrace: total primitive count (", primitiveOffset,
-        ") exceeds the maximum primitive index (", PRIMITIVE_INDEX_MAX_VALUE,
-        ") representable in ", PRIMITIVE_INDEX_BIT_COUNT, " bits. "
-        "Downstream systems (NEE cache, prefix-sum lookups) may produce incorrect results.")));
+      ONCE(Logger::warn(str::format("The scene has ", primitiveOffset, " triangles counting every point instancer copy, and the NEE cache can "
+        "address ", PRIMITIVE_INDEX_MAX_VALUE, ". It does not sample the emissive triangles of the surfaces past that.")));
     }
 
     DxvkBufferCreateInfo info;
@@ -4007,7 +4132,7 @@ namespace dxvk {
     std::vector<unsigned char> record(kSurfaceGPUSize);
     std::unordered_set<const RtInstance*> seen;
     std::vector<uint32_t> mapping(mappingSize, SURFACE_INDEX_INVALID);
-    uint32_t running = 0;
+    uint64_t running = 0;
     size_t run = 0;
     for (uint32_t i = 0; i < surfaceCount; ++i) {
       run += i == runs[run].end() ? 1 : 0;
@@ -4033,12 +4158,13 @@ namespace dxvk {
         }
       }
 
-      prefixSumMismatches += prefixSum[i] != running ? 1 : 0;
+      prefixSumMismatches += prefixSum[i] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
       for (const auto& buildRange : instance.getBlas()->buildRanges) {
         running += buildRange.primitiveCount;
       }
     }
-    prefixSumMismatches += prefixSum.size() != size_t(surfaceCount) + 1 || prefixSum[surfaceCount] != running ? 1 : 0;
+    prefixSumMismatches += prefixSum.size() != size_t(surfaceCount) + 1 ||
+      prefixSum[surfaceCount] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
 
     for (const ParticleSurfaces& previous : m_previousParticleSurfaces) {
       for (uint32_t i = previous.slots.first; i < previous.slots.end() && i < mappingSize; ++i) {
@@ -4701,7 +4827,8 @@ namespace dxvk {
     // fully populated on the CPU; the GPU culling shader copies the template
     // surface data and patches per-instance transforms for the rest.
     const auto& transforms = rtInstance->surface.instancesToObject;
-    uint32_t instanceCount = static_cast<uint32_t>(transforms->size());
+    const uint32_t surfaceIndex = m_surfaceTable.slotCount();
+    const uint32_t instanceCount = std::min(getPointInstancerSlots(rtInstance), kMaxSurfaceCount - surfaceIndex);
     rtInstance->surface.surfaceIndexOfFirstInstance = SIZE_MAX;
     if (instanceCount == 0) {
       return;
@@ -4709,21 +4836,6 @@ namespace dxvk {
 
     // Reserve N surface slots in one run.  The first one is the "template" that
     // uploadSurfaceData writes fully; slots 1..N-1 are copies.
-    const uint32_t surfaceIndex = m_surfaceTable.slotCount();
-
-    // Clamp instance count so the last reserved surface index stays within the 21-bit limit.
-    // Exceeding SURFACE_INDEX_MAX_VALUE would cause the GPU culling shader to write
-    // truncated customInstanceIndex values, leading to surface/material aliasing or OOB access.
-    if (surfaceIndex + instanceCount - 1 > SURFACE_INDEX_MAX_VALUE) {
-      const uint32_t maxAllowed = (surfaceIndex <= SURFACE_INDEX_MAX_VALUE) ? (SURFACE_INDEX_MAX_VALUE - surfaceIndex + 1) : 0;
-      ONCE(Logger::err(str::format("DxvkRaytrace: PointInstancer needs ", instanceCount, " surface slots starting at ", surfaceIndex, " but only ", maxAllowed,
-                                   " fit within SURFACE_INDEX_MAX_VALUE (", SURFACE_INDEX_MAX_VALUE, "). Clamping to ", maxAllowed, " instances.")));
-      instanceCount = maxAllowed;
-      if (instanceCount == 0) {
-        return;
-      }
-    }
-
     rtInstance->surface.surfaceIndexOfFirstInstance = surfaceIndex;
     m_surfaceTable.append(rtInstance, instanceCount);
 

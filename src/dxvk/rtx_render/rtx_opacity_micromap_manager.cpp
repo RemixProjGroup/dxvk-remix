@@ -2559,6 +2559,11 @@ namespace dxvk {
       return OmmResult::DependenciesUnavailable;
     }
 
+    // The bake reads the instance's surface record, which an instance outside this frame's surface table does not have.
+    if (instance.getSurfaceIndex() == SURFACE_INDEX_INVALID) {
+      return OmmResult::DependenciesUnavailable;
+    }
+
     BlasEntry& blasEntry = *instance.getBlas();
 
     // The array takes the level the texel footprints were computed for, within the device limit the item was created
