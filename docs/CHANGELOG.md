@@ -30,6 +30,17 @@ Entry format:
 
 ## 2026-12-22
 
+### Opacity micromaps: waiting requests are no longer thrown away
+The idle trim deleted micromap requests that had only waited too long for their bake, and most of the surfaces that wanted them never asked again. In four logs of an API host, each run lost 3,700 to 5,100 requests this way while about 500 micromaps were baked. The picture does not change. More foliage gets a micromap over time.
+- The trim and the eviction under memory pressure now only look at micromaps that hold memory. An unfinished bake that made no progress for the whole idle time gives its memory back and keeps its place in the queue.
+- A request shared by several surfaces now ends only with the surface it is baked from. The others are then found and asked again, 1,024 surfaces per frame. Failed or rejected micromaps are not asked for again.
+- Surfaces of the retained scene that ask again get the updates their bake needs. Before, the bake dropped them as idle.
+- Log: `[OmmChurn]` has `requestsDropped`, `bakesRestarted` and "dropped while queued", `[OmmCache]` has the requests waiting without memory and the longest wait, and the trim line counts the queued requests it kept.
+- Options: none. `rtx.opacityMicromap.rerequestLostMicromaps` (on) now also covers requests that ended before their bake.
+- Commits: the commit that adds this entry.
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md), [D3D9-Performance.md](D3D9-Performance.md)
+- Tests: `tests/rtx/unit/test_omm_request_lifetime.cpp`.
+
 ### Large alpha-tested meshes get opacity micromaps, and the log says why triangles have none
 In a 16-minute session of an API host on an RTX 5080, 90-94% of the alpha-tested instances had a micromap, but only 15-21% of their triangles. Adaptive subdivision put every mesh at level 8 (65,536 micro-triangles and 16 KiB per triangle), so the bake budget finished about 2 triangles a frame. The queue bakes the smallest meshes first and never reached one above about 500 triangles, while most of the 1,536 MiB memory budget stayed unused.
 - The size cap now lowers large meshes to a level whose micromap fits 16 MiB, but not below the level at which the mesh would fail the texel-tap check and get no micromap. A mesh so large that the whole budget could never hold it at that level is still lowered and rejected.

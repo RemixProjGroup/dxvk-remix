@@ -145,6 +145,10 @@ exe = executable('test_omm_coverage_rules',  files('test_omm_coverage_rules.cpp'
 test('test_omm_coverage_rules', exe, env: test_env)
 tests += exe
 
+exe = executable('test_omm_request_lifetime',  files('test_omm_request_lifetime.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_omm_request_lifetime', exe, env: test_env)
+tests += exe
+
 exe = executable('test_pipecache_save_policy',  files('test_pipecache_save_policy.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_pipecache_save_policy', exe, env: test_env)
 tests += exe

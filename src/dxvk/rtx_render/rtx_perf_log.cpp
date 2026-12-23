@@ -745,7 +745,8 @@ namespace dxvk {
       const OpacityMicromapManager::ChurnStats churn = const_cast<OpacityMicromapManager*>(omm)->takeChurnStats();
       Logger::info(str::format("[OmmChurn] textureChangeRebakes=", churn.textureChangeRebakes,
         " (kept: slotReused=", churn.slotReusedSkips, " sameSize=", churn.sameExtentSkips, ")",
-        " lostRerequests=", churn.lostRerequests, " evictions=", churn.evictions,
+        " lostRerequests=", churn.lostRerequests, " (dropped while queued ", churn.droppedRerequests, ")",
+        " requestsDropped=", churn.requestsDropped, " bakesRestarted=", churn.bakesRestarted, " evictions=", churn.evictions,
         " (younger than minUsageFrameAge ", churn.evictedYoungerThan900, ")",
         " mergedInUseRefreshes=", churn.mergedTouches,
         // The request filter's table: hashes waiting in it now against its cap, entries dropped as stale, and

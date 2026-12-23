@@ -30,6 +30,7 @@
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
 #include "rtx_omm_coverage_rules.h"
+#include "rtx_omm_request_lifetime.h"
 #include "rtx_omm_request_stats_purge.h"
 #include <vector>
 #include <list>
@@ -63,8 +64,8 @@ namespace dxvk {
                "The most opacity micromaps rtx.opacityMicromap.rebakeOnTextureChange drops for rebaking per frame.");
     RTX_OPTION("rtx.opacityMicromap", bool, rerequestLostMicromaps, true,
                "When an instance finds that its registered opacity micromap is no longer cached (evicted, dropped for a "
-               "rebake, or destroyed with another instance that shared it), registers it again. Without this, such an "
-               "instance traces without a micromap until it is recreated.");
+               "rebake, or destroyed with another instance that shared it), or its request ended before the micromap was "
+               "built, registers it again. Without this, such an instance traces without a micromap until it is recreated.");
 
 
     struct Cache {
@@ -301,7 +302,9 @@ namespace dxvk {
     uint16_t subdivisionLevel = UINT16_MAX;
     uint32_t numTriangles = UINT32_MAX;
     VkOpacityMicromapFormatEXT ommFormat = VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT;
+    // Only valid while the item holds device memory. A request waiting in the bake queue has nothing to evict.
     std::list<XXH64_hash_t>::iterator leastRecentlyUsedListIter;
+    bool isInLeastRecentlyUsedList = false;
 
     // Iterator to a cache state list for the current cacheState.
     // Since the iterator is moved between the lists, it is initalized only once
@@ -359,7 +362,7 @@ namespace dxvk {
 
     OpacityMicromapCacheItem();
     OpacityMicromapCacheItem(DxvkDevice& device, OpacityMicromapCacheState _cacheState, const uint32_t subdivisionLevel, const bool enableVertexAndTextureOperations,
-                             uint32_t currentFrameIndex, std::list<XXH64_hash_t>::iterator _mostRecentlyUsedListIter, std::list<XXH64_hash_t>::iterator _cacheStateListIter,
+                             uint32_t currentFrameIndex, std::list<XXH64_hash_t>::iterator _cacheStateListIter,
                              const OmmRequest& ommRequest, bool software = false);
     OpacityMicromapCacheItem(const OpacityMicromapCacheItem& src) 
     : cacheState(src.cacheState)
@@ -369,6 +372,7 @@ namespace dxvk {
     , subdivisionLevel(src.subdivisionLevel)
     , ommFormat(src.ommFormat)
     , leastRecentlyUsedListIter(src.leastRecentlyUsedListIter)
+    , isInLeastRecentlyUsedList(src.isInLeastRecentlyUsedList)
     , cacheStateListIter(src.cacheStateListIter)
     , isUnprocessedCacheStateListIterValid(src.isUnprocessedCacheStateListIterValid)
     , bakedOpacityTextureIndex(src.bakedOpacityTextureIndex)
@@ -505,6 +509,7 @@ namespace dxvk {
     VkDeviceSize getCacheBudgetBytes() const { return m_memoryManager.getBudget(); }
 
     // Evicts, at the next onFrameStart, every cached micromap not used for at least minAgeFrames traced frames.
+    // Requests waiting in the bake queue stay. An unfinished bake that stalled that long gives its memory back and waits again.
     // The VRAM budget calls it when the scene changes, so the old scene's micromaps do not pin memory.
     void requestTrim(uint32_t minAgeFrames) { m_trimMinAgeFrames = std::max(minAgeFrames, 1u); }
 
@@ -658,6 +663,16 @@ namespace dxvk {
       return m_ommCandidates.find(const_cast<RtInstance*>(&instance)) != m_ommCandidates.end();
     }
 
+    // Hands over the instances that asked for a lost micromap again since the last call. Registering needs
+    // instance-update events, which the retained scene only raises for instances it knows are waiting.
+    template<typename Visit>
+    void takeRerequestedInstances(Visit visit) {
+      for (RtInstance* instance : m_rerequestedInstances) {
+        visit(instance);
+      }
+      m_rerequestedInstances.clear();
+    }
+
     // rtx.opacityMicromap.cache.keepMergedBlasMicromapsInUse: marks the micromap held by a BLAS
     // under this hash as used this frame, if it is still the cache's live one.
     void touchBoundOmm(XXH64_hash_t ommSrcHash, const DxvkResource* buffers);
@@ -668,6 +683,9 @@ namespace dxvk {
       uint32_t slotReusedSkips = 0;       // baked slot now holds another texture: not a change, kept
       uint32_t sameExtentSkips = 0;       // same texture, new view of the same or a smaller size: kept
       uint32_t lostRerequests = 0;        // rtx.opacityMicromap.rerequestLostMicromaps
+      uint32_t droppedRerequests = 0;     // the part of lostRerequests found by rerequestDroppedRequests
+      uint32_t requestsDropped = 0;       // requests that ended before their micromap was built
+      uint32_t bakesRestarted = 0;        // unfinished bakes whose memory was evicted, still queued
       uint32_t evictions = 0;             // LRU evictions
       uint32_t evictedYoungerThan900 = 0; // evictions forced by a budget decrease
       uint32_t mergedTouches = 0;         // keepMergedBlasMicromapsInUse refreshes
@@ -723,6 +741,12 @@ namespace dxvk {
     bool insertToUnprocessedList(const OmmRequest& ommRequest, std::list<XXH64_hash_t>::iterator& cacheStateListIter);
     void destroyOmmData(OpacityMicromapCache::iterator ommCacheIterator, bool destroyParentInstanceOmmRequestContainer = true);
     void destroyOmmData(XXH64_hash_t ommSrcHash);
+    // Evicts an item to free its memory. A request in the bake queue is never lost by it.
+    OmmRequestLifetime::Eviction evictOmmData(OpacityMicromapCache::iterator ommCacheItemIter);
+    void restartBake(OpacityMicromapCacheItem& ommCacheItem);
+    void markUsed(OpacityMicromapCacheItem& ommCacheItem);
+    // Remembers a request that ended before its micromap was built, for rerequestDroppedRequests.
+    void noteDroppedRequest(XXH64_hash_t ommSrcHash);
     static OpacityMicromapInstanceData& getOmmInstanceData(const RtInstance& instance);
 
     // Destroys references to an instance, but retains associated cached baked/built OMM data that doesn't depend on lifetime of the instance
@@ -860,7 +884,7 @@ namespace dxvk {
     uint32_t m_numMicroTrianglesBuilt = 0;    // Per frame
 
     // LRU management
-    std::list<XXH64_hash_t> m_leastRecentlyUsedList;  // Items stored in their usage order starting with least recently used item
+    std::list<XXH64_hash_t> m_leastRecentlyUsedList;  // Items that hold device memory, starting with least recently used item
 
     fast_unordered_cache<OMMBuildRequestStatistics> m_ommBuildRequestStatistics;
 
@@ -905,6 +929,8 @@ namespace dxvk {
     // condition (filter age/count, texture residency).  Retried each frame via
     // processOmmCandidates().
     std::unordered_set<RtInstance*> m_ommCandidates;
+    std::unordered_set<RtInstance*> m_rerequestedInstances;  // see takeRerequestedInstances
+    OmmRequestLifetime::LostRequestSweep m_lostRequests;
 
     // Set to true whenever buildOpacityMicromapsInternal transitions any OMM to
     // the Built state.  The accel manager uses this to force a scene rebuild so
@@ -1002,6 +1028,8 @@ namespace dxvk {
     void queueSoftwareSlotRelease(OpacityMicromapCacheItem& ommCacheItem);
     // rtx.opacityMicromap.rerequestLostMicromaps for an instance whose registered micromap is no longer in the cache.
     void rerequestLostMicromap(const RtInstance& instance, XXH64_hash_t ommSrcHash);
+    // The same for instances whose request was dropped before a BLAS could miss it, spread over frames.
+    void rerequestDroppedRequests(const InstanceManager& instanceManager);
     std::vector<uint32_t> m_softSlotsToRelease;
     // Per instance: the source hash of a fresh request (as a hardware bind builds it), recomputed when the instance is
     // updated outside the preserve path.

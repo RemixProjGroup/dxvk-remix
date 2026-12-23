@@ -502,7 +502,7 @@ blocks, which new allocations fill first. Driver usage overstates it, here by 52
 
 | Level | Starts at (`demand` / `budget`) | What Remix does |
 | :-- | :-- | :-- |
-| 0 | Below 90% | Drains sparse blocks, moves material textures out of them, drops mips nothing sampled for `rtx.vramBudget.idleMipFrames` and evicts micromaps unused for `rtx.vramBudget.idleMicromapFrames`. A dropped mip or micromap comes back on its next use. |
+| 0 | Below 90% | Drains sparse blocks, moves material textures out of them, drops mips nothing sampled for `rtx.vramBudget.idleMipFrames` and evicts micromaps unused for `rtx.vramBudget.idleMicromapFrames` (requests that wait for their bake stay). A dropped mip or micromap comes back on its next use. |
 | 1 Elevated | `rtx.vramBudget.elevatedPercent` (90) | Frees idle BLASes, scratch memory and empty blocks. OMM cache halved, replacement texture budget × 0.75. |
 | 2 High | `highPercent` (94) | OMM cache quartered, replacement texture budget × 0.5. |
 | 3 Critical | `criticalPercent` (97) | The highest level. |
@@ -510,7 +510,9 @@ blocks, which new allocations fill first. Driver usage overstates it, here by 52
 At levels 1 and above, your textures drop mips and your micromaps get evicted, so a mod at level 1 or above loses
 quality or speed. Lower your texture sizes first. `app textures` is the game's own, and `material textures` holds streamed material textures such as your replacements.
 
-`[OmmCache]` follows `[OmmChurn]` and says what fills the micromap budget: items by state and triangle count, reserved MiB against the buffers alive, the largest item, and how many items nothing used for 600 frames. A budget far above the buffers alive means big meshes are still baking, since a bake reserves the array and the micromap at once.
+`[OmmCache]` follows `[OmmChurn]` and says what fills the micromap budget: items by state and triangle count, reserved MiB against the buffers alive, the largest item, and how many items nothing used for 600 frames. A budget far above the buffers alive means big meshes are still baking, since a bake reserves the array and the micromap at once. `requests waiting without memory` counts the queued requests whose bake has not started, how many have waited 600 frames or more, and the longest wait.
+
+In `[OmmChurn]`, `requestsDropped` counts requests that ended before their micromap was built, mostly because the instance they were baked from is gone. In a game whose draws come and go with the camera this number is high. `lostRerequests` counts the instances that asked again, and its `dropped while queued` part those that shared a dropped request. `bakesRestarted` counts unfinished bakes that gave their memory back and stayed in the queue.
 
 `[OmmCoverage]` follows `[OmmCache]` and says how many alpha-tested triangles in the scene trace with a micromap, and why the others do not:
 

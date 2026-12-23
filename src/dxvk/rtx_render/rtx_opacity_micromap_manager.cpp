@@ -81,13 +81,11 @@ namespace dxvk {
                                                      const uint32_t inputSubdivisionLevel,
                                                      const bool enableVertexAndTextureOperations,
                                                      uint32_t currentFrameIndex,
-                                                     std::list<XXH64_hash_t>::iterator _leastRecentlyUsedListIter,
                                                      std::list<XXH64_hash_t>::iterator _cacheStateListIter,
                                                      const OmmRequest& ommRequest,
                                                      bool software)
     : cacheState(_cacheState)
     , lastUseFrameIndex(currentFrameIndex)
-    , leastRecentlyUsedListIter(_leastRecentlyUsedListIter)
     , cacheStateListIter(_cacheStateListIter)
     , isUnprocessedCacheStateListIterValid(true)
     , numTriangles(ommRequest.numTriangles)
@@ -512,8 +510,10 @@ namespace dxvk {
       break;
     }
 
-    if (ommCacheState <= OpacityMicromapCacheState::eStep2_Baked)
+    if (ommCacheState <= OpacityMicromapCacheState::eStep2_Baked) {
       deleteCachedSourceData(ommSrcHash, ommCacheState, destroyParentInstanceOmmRequestContainer);
+      noteDroppedRequest(ommSrcHash);
+    }
 
     // A bindable micromap may be built into cached merged BLASes that are not rebound every frame.
     // Report it like a newly bindable one, so the accel manager rebuilds the buckets whose
@@ -527,9 +527,53 @@ namespace dxvk {
     }
     queueSoftwareSlotRelease(ommCacheItem);
 
-    m_leastRecentlyUsedList.erase(ommCacheItemIter->second.leastRecentlyUsedListIter);
-    m_memoryManager.release(ommCacheItemIter->second.getDeviceSize());
+    if (ommCacheItem.isInLeastRecentlyUsedList) {
+      m_leastRecentlyUsedList.erase(ommCacheItem.leastRecentlyUsedListIter);
+    }
+    m_memoryManager.release(ommCacheItem.getDeviceSize());
     m_ommCache.erase(ommCacheItemIter);
+  }
+
+  void OpacityMicromapManager::noteDroppedRequest(XXH64_hash_t ommSrcHash) {
+    ++m_churn.requestsDropped;
+    if (OpacityMicromapOptions::rerequestLostMicromaps()) {
+      m_lostRequests.add(ommSrcHash);
+    }
+  }
+
+  void OpacityMicromapManager::markUsed(OpacityMicromapCacheItem& ommCacheItem) {
+    ommCacheItem.lastUseFrameIndex = m_tracedFrameIndex;
+    if (ommCacheItem.isInLeastRecentlyUsedList) {
+      m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, ommCacheItem.leastRecentlyUsedListIter);
+    }
+  }
+
+  void OpacityMicromapManager::restartBake(OpacityMicromapCacheItem& ommCacheItem) {
+    if (ommCacheItem.isInLeastRecentlyUsedList) {
+      m_leastRecentlyUsedList.erase(ommCacheItem.leastRecentlyUsedListIter);
+      ommCacheItem.isInLeastRecentlyUsedList = false;
+    }
+    m_memoryManager.release(ommCacheItem.getDeviceSize());
+    ommCacheItem.arrayBufferDeviceSize = 0;
+    ommCacheItem.blasOmmBuffersDeviceSize = 0;
+    ommCacheItem.ommArrayBuffer = nullptr; // The command lists that bake into it keep it alive.
+    ommCacheItem.bakingState = RtxGeometryUtils::BakeOpacityMicromapState {};
+    ommCacheItem.cacheState = OpacityMicromapCacheState::eStep0_Unprocessed;
+  }
+
+  OmmRequestLifetime::Eviction OpacityMicromapManager::evictOmmData(OpacityMicromapCache::iterator ommCacheItemIter) {
+    using OmmRequestLifetime::Eviction;
+    OpacityMicromapCacheItem& ommCacheItem = ommCacheItemIter->second;
+    const Eviction eviction = OmmRequestLifetime::evictionFor(
+      ommCacheItem.getDeviceSize() != 0, ommCacheItem.isUnprocessedCacheStateListIterValid);
+    if (eviction == Eviction::Destroy) {
+      ++m_churn.evictions;
+      destroyOmmData(ommCacheItemIter);
+    } else if (eviction == Eviction::RestartBake) {
+      ++m_churn.bakesRestarted;
+      restartBake(ommCacheItem);
+    }
+    return eviction;
   }
 
   void OpacityMicromapManager::destroyOmmData(XXH64_hash_t ommSrcHash) {
@@ -555,6 +599,12 @@ namespace dxvk {
       const OpacityMicromapCacheState ommCacheState = ommCacheItem.cacheState;
 
       if (!forceDestroy) {
+        // The request is baked from another instance that shares it, so it does not depend on this one.
+        const auto sourceDataIter = m_cachedSourceData.find(ommSrcHash);
+        if (sourceDataIter != m_cachedSourceData.end() && sourceDataIter->second.getInstance() != &instance) {
+          return;
+        }
+
         switch (ommCacheState) {
           // Continue with destruction of unbaked items
         case OpacityMicromapCacheState::eStep0_Unprocessed:
@@ -562,11 +612,17 @@ namespace dxvk {
 
           // If the OMM data has been at least partially baked keep it in the cache
         case OpacityMicromapCacheState::eStep1_Baking:
+          // Nothing is baked yet without memory.
+          // The item is destroyed, because the eviction only visits items that hold memory.
+          if (ommCacheItem.getDeviceSize() == 0) {
+            break;
+          }
           // Remove partially baked OMM items from to be baked list until a new instance is linked with it again
           if (ommCacheItem.isUnprocessedCacheStateListIterValid) {
             m_unprocessedList.erase(ommCacheItem.cacheStateListIter);
             ommCacheItem.isUnprocessedCacheStateListIterValid = false;
             deleteCachedSourceData(ommSrcHash, ommCacheState, destroyParentInstanceOmmRequestContainer);
+            noteDroppedRequest(ommSrcHash);
           }
           return;
         case OpacityMicromapCacheState::eStep2_Baked:
@@ -597,7 +653,10 @@ namespace dxvk {
         for (auto& ommRequest : instanceOmmRequestsIter->second.ommRequests)
           destroyCachedData(ommRequest.ommSrcHash);
 
-        m_instanceOmmRequests.erase(instanceOmmRequestsIter);
+        // Another instance with the same hash may still own requests.
+        if (forceDestroy || instanceOmmRequestsIter->second.numActiveRequests == 0) {
+          m_instanceOmmRequests.erase(instanceOmmRequestsIter);
+        }
       }
     }
   }
@@ -638,6 +697,8 @@ namespace dxvk {
     // pointers dangling and faults the next scan. A generation counter would
     // not help, because reading it means dereferencing the stale pointer.
     m_ommCandidates.clear();
+    m_rerequestedInstances.clear();
+    m_lostRequests.clear();
 
     m_ommGeneration++;
     m_ommCandidatesFullScanPending = true;
@@ -1239,6 +1300,7 @@ namespace dxvk {
 
   void OpacityMicromapManager::onInstanceDestroyed(const RtInstance& instance) {
     m_softInstanceHashes.erase(&instance); // rtx.alphaBake.softwareOmm: the memory may be reused for another instance
+    m_rerequestedInstances.erase(const_cast<RtInstance*>(&instance));
     destroyInstance(instance);
   }
 
@@ -1512,15 +1574,12 @@ namespace dxvk {
     if (!insertToUnprocessedList(ommRequest, cacheStateListIter))
       return false;
 
-    // Place the element to the end of the LRU list, and thus marking it as most recent 
-    m_leastRecentlyUsedList.emplace_back(ommSrcHash);
-    auto lastElementIterator = std::next(m_leastRecentlyUsedList.end(), -1);
     m_ommCache.emplace(
       std::piecewise_construct,
       std::forward_as_tuple(ommSrcHash),
       std::forward_as_tuple(*m_device, OpacityMicromapCacheState::eStep0_Unprocessed, OpacityMicromapOptions::Building::subdivisionLevel(), 
                             OpacityMicromapOptions::Building::enableVertexAndTextureOperations(), m_tracedFrameIndex,
-                            lastElementIterator, cacheStateListIter, ommRequest, m_software));
+                            cacheStateListIter, ommRequest, m_software));
     m_ommCache.find(ommSrcHash)->second.queuedFrame = m_device->getCurrentFrameId();
 
     return true;
@@ -1609,8 +1668,7 @@ namespace dxvk {
     if (found->second.lastUseFrameIndex == m_tracedFrameIndex) {
       return;
     }
-    found->second.lastUseFrameIndex = m_tracedFrameIndex;
-    m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, found->second.leastRecentlyUsedListIter);
+    markUsed(found->second);
     ++m_churn.mergedTouches;
   }
 
@@ -1697,6 +1755,41 @@ namespace dxvk {
     }
   }
 
+  void OpacityMicromapManager::rerequestDroppedRequests(const InstanceManager& instanceManager) {
+    if (m_lostRequests.isIdle()) {
+      return;
+    }
+    constexpr uint32_t kMaxInstancesPerFrame = 1024;
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    const std::vector<RtInstance*>& instances = instanceManager.getInstanceTable();
+    const auto hashAt = [&](uint32_t index) -> XXH64_hash_t {
+      const RtInstance* instance = instances[index];
+      if (instance == nullptr) {
+        return kEmptyHash;
+      }
+      // An instance kept without a draw this frame (rtx.numFramesToKeepInstances, anti-culling) gets no updates, so the
+      // bake would unlink its request as idle. The retained scene updates its own instances when they ask again.
+      if (instance->getFrameLastUpdated() != currentFrame && instance->getSceneOwnedHandle() == 0) {
+        return kEmptyHash;
+      }
+      const OpacityMicromapInstanceData& data = instance->getOpacityMicromapInstanceData();
+      return data.isOmmBuildRequested(m_ommGeneration) ? data.ommSrcHash : kEmptyHash;
+    };
+    const auto needsRequest = [&](XXH64_hash_t ommSrcHash) {
+      if (m_blackListedList.find(ommSrcHash) != m_blackListedList.end()) {
+        return false;
+      }
+      const auto found = m_ommCache.find(ommSrcHash);
+      // A partly baked item without an instance continues when one asks for it.
+      return found == m_ommCache.end() ||
+             (found->second.cacheState == OpacityMicromapCacheState::eStep1_Baking && !found->second.isUnprocessedCacheStateListIterValid);
+    };
+    const uint32_t rerequestsBefore = m_churn.lostRerequests;
+    m_lostRequests.advance(uint32_t(instances.size()), kMaxInstancesPerFrame, hashAt, needsRequest,
+                           [&](uint32_t index) { rerequestLostMicromap(*instances[index], hashAt(index)); });
+    m_churn.droppedRerequests += m_churn.lostRerequests - rerequestsBefore;
+  }
+
   void OpacityMicromapManager::processOmmCandidates(const InstanceManager& instanceManager,
                                                      const std::vector<TextureRef>& textures) {
     ScopedCpuProfileZone();
@@ -1705,6 +1798,10 @@ namespace dxvk {
 
     // Nothing to do if budget is zero — no OMMs can be created.
     const bool hasBudget = m_memoryManager.getBudget() != 0;
+
+    if (hasBudget) {
+      rerequestDroppedRequests(instanceManager);
+    }
 
     const uint32_t currentFrameIndex = m_device->getCurrentFrameId();
 
@@ -2193,7 +2290,8 @@ namespace dxvk {
     constexpr uint32_t kStaleAgeFrames = 600;
     uint32_t items[kNumStates] = {};
     uint32_t perTriangleBin[kNumTriangleBins] = {};
-    uint32_t stale = 0, neverBound = 0;
+    uint32_t stale = 0, neverBound = 0, waiting = 0, waitingLong = 0, longestWait = 0;
+    const uint32_t currentFrameIndex = m_device->getCurrentFrameId();
     VkDeviceSize reservedArray = 0, reservedBlas = 0, heldArray = 0, heldBlas = 0, staleBytes = 0, neverBoundBytes = 0, largest = 0;
     for (const auto& [hash, item] : m_ommCache) {
       items[std::min(uint32_t(item.cacheState), kNumStates - 1)]++;
@@ -2216,7 +2314,12 @@ namespace dxvk {
           heldBlas += item.blasOmmBuffers->opacityMicromapTriangleIndexBuffer->info().size;
         }
       }
-      if (m_tracedFrameIndex - item.lastUseFrameIndex >= kStaleAgeFrames) {
+      if (item.isUnprocessedCacheStateListIterValid && item.getDeviceSize() == 0) {
+        const uint32_t wait = currentFrameIndex - item.queuedFrame;
+        waiting++;
+        waitingLong += wait >= kStaleAgeFrames ? 1 : 0;
+        longestWait = std::max(longestWait, wait);
+      } else if (m_tracedFrameIndex - item.lastUseFrameIndex >= kStaleAgeFrames) {
         stale++;
         staleBytes += item.getDeviceSize();
       }
@@ -2234,7 +2337,8 @@ namespace dxvk {
       " | budget used ", mib(m_memoryManager.getUsed()), " of ", mib(m_memoryManager.getBudget()), " MiB: arrays ", mib(reservedArray),
       ", micromaps ", mib(reservedBlas), ", largest item ", mib(largest), " | buffers alive: arrays ", mib(heldArray), ", micromaps ", mib(heldBlas),
       " MiB | unused for ", kStaleAgeFrames, "+ frames ", stale, " (", mib(staleBytes), " MiB), built but never bound ", neverBound,
-      " (", mib(neverBoundBytes), " MiB)"));
+      " (", mib(neverBoundBytes), " MiB) | requests waiting without memory ", waiting, ", for ", kStaleAgeFrames, "+ frames ", waitingLong,
+      ", longest ", longestWait, " frames"));
   }
 
   void OpacityMicromapManager::tallyCoverage(const RtInstance& instance, uint32_t prims, OmmCoverageRules::Tally& tally) const {
@@ -2354,10 +2458,7 @@ namespace dxvk {
       return kEmptyHash;
     }
 
-    ommCacheItem.lastUseFrameIndex = m_tracedFrameIndex;
-
-    // Make the item most recently used
-    m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, ommCacheItem.leastRecentlyUsedListIter);
+    markUsed(ommCacheItem);
 
     // Bind OMM if the data is ready
     switch (ommCacheState) {
@@ -2398,8 +2499,10 @@ namespace dxvk {
         !instance.isMarkedForGC() && !instance.isCreatedByRenderer() &&
         m_blackListedList.find(ommSrcHash) == m_blackListedList.end()) {
       ommInstanceData.ommBuildRequested = false;
-      ommInstanceData.ommRetryAfterFrame = 0;
+      // The retained scene has to update the instance before a bake looks at it, or the bake unlinks it as idle.
+      ommInstanceData.ommRetryAfterFrame = m_device->getCurrentFrameId() + 1;
       m_ommCandidates.insert(const_cast<RtInstance*>(&instance));
+      m_rerequestedInstances.insert(const_cast<RtInstance*>(&instance));
       ++m_churn.lostRerequests;
     }
   }
@@ -2739,6 +2842,10 @@ namespace dxvk {
 
       ommCacheItem.arrayBufferDeviceSize = arrayBufferDeviceSize;
       ommCacheItem.blasOmmBuffersDeviceSize = blasOmmBuffersDeviceSize;
+
+      ommCacheItem.leastRecentlyUsedListIter = m_leastRecentlyUsedList.insert(m_leastRecentlyUsedList.end(), ommSrcHash);
+      ommCacheItem.isInLeastRecentlyUsedList = true;
+      ommCacheItem.lastUseFrameIndex = m_tracedFrameIndex;
     }
 
     // Create micromap buffer
@@ -3136,6 +3243,9 @@ namespace dxvk {
       OmmResult result = bakeOpacityMicromapArray(ctx, ommSrcHash, ommCacheItem, sourceData, textures, budget);
 
       if (result == OmmResult::Success) {
+        // Bake progress counts as a use, so a long bake and a micromap waiting for its first bind are not idle.
+        markUsed(ommCacheItem);
+
         // Use >= as the number of baked micro triangles is aligned up
         if (ommCacheItem.bakingState.numMicroTrianglesBaked >= ommCacheItem.bakingState.numMicroTrianglesToBake) {
 
@@ -3522,17 +3632,17 @@ namespace dxvk {
             // Increment the iterator before any deletion
             lruOmmSrcHashIter++;
 
-            ++m_churn.evictions;
-            if (cacheItemUsageFrameAge < OpacityMicromapOptions::Cache::minUsageFrameAgeBeforeEviction()) {
+            if (evictOmmData(cacheItemIter) == OmmRequestLifetime::Eviction::Destroy &&
+                cacheItemUsageFrameAge < OpacityMicromapOptions::Cache::minUsageFrameAgeBeforeEviction()) {
               ++m_churn.evictedYoungerThan900;
             }
-            destroyOmmData(cacheItemIter);
           }
         }
 
         // requestTrim: the list runs from least to most recently used, so the walk stops at the first recent item.
         if (m_trimMinAgeFrames > 0) {
           uint32_t trimmed = 0;
+          uint32_t restarted = 0;
           const VkDeviceSize usedBefore = m_memoryManager.getUsed();
           for (auto lruOmmSrcHashIter = m_leastRecentlyUsedList.begin(); lruOmmSrcHashIter != m_leastRecentlyUsedList.end();) {
             auto cacheItemIter = m_ommCache.find(*lruOmmSrcHashIter);
@@ -3544,13 +3654,15 @@ namespace dxvk {
               break;
             }
             lruOmmSrcHashIter++;
-            ++m_churn.evictions;
-            ++trimmed;
-            destroyOmmData(cacheItemIter);
+            const OmmRequestLifetime::Eviction eviction = evictOmmData(cacheItemIter);
+            trimmed += eviction == OmmRequestLifetime::Eviction::Destroy ? 1 : 0;
+            restarted += eviction == OmmRequestLifetime::Eviction::RestartBake ? 1 : 0;
           }
-          if (trimmed != 0) {
+          if (trimmed != 0 || restarted != 0) {
             Logger::info(str::format("[RTX Opacity Micromap] Trim: evicted ", trimmed, " micromaps unused for ", m_trimMinAgeFrames,
-                                     "+ traced frames, cache held ", usedBefore >> 20, " MiB, ", m_ommCache.size(), " micromaps remain"));
+                                     "+ traced frames, put ", restarted, " stalled bakes back in the queue, cache held ", usedBefore >> 20, " MiB, ",
+                                     m_leastRecentlyUsedList.size(), " micromaps with memory remain, all ", m_unprocessedList.size(),
+                                     " queued requests kept"));
           }
         }
       } else { // budget == 0
@@ -4203,8 +4315,7 @@ namespace dxvk {
 
       // In use: most recently used for the LRU eviction, as a hardware bind does.
       if (ommCacheItem.lastUseFrameIndex != m_tracedFrameIndex) {
-        ommCacheItem.lastUseFrameIndex = m_tracedFrameIndex;
-        m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, ommCacheItem.leastRecentlyUsedListIter);
+        markUsed(ommCacheItem);
       }
 
       if (ommCacheItem.cacheState != OpacityMicromapCacheState::eStep4_Ready || ommCacheItem.softStore == nullptr) {
