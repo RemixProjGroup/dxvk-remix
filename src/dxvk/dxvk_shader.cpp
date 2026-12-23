@@ -146,6 +146,9 @@ namespace dxvk {
 
         if (ins.arg(2) == spv::ExecutionModeXfb)
           m_flags.set(DxvkShaderFlag::HasTransformFeedback);
+
+        if (ins.arg(2) == spv::ExecutionModeLocalSize)
+          m_workgroupInvocations = ins.arg(3) * ins.arg(4) * ins.arg(5);
       }
 
       if (ins.opCode() == spv::OpCapability) {
@@ -154,6 +157,11 @@ namespace dxvk {
 
         if (ins.arg(1) == spv::CapabilityShaderViewportIndexLayerEXT)
           m_flags.set(DxvkShaderFlag::ExportsViewportIndexLayerFromVertexStage);
+
+        // SpvCapabilityRayQueryKHR, which the SPIR-V header in this tree does not name.
+        constexpr uint32_t kCapabilityRayQueryKHR = 4472;
+        if (ins.arg(1) == kCapabilityRayQueryKHR)
+          m_flags.set(DxvkShaderFlag::UsesRayQuery);
       }
     }
   }

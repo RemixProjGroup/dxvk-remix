@@ -28,6 +28,7 @@ namespace dxvk {
     VkPhysicalDeviceFloatControlsPropertiesKHR                khrShaderFloatControls;
     VkPhysicalDeviceOpacityMicromapPropertiesEXT              extOpacityMicromapProperties;
     VkPhysicalDeviceRayTracingInvocationReorderPropertiesNV   nvRayTracingInvocationReorderProperties;
+    VkPhysicalDeviceSubgroupSizeControlProperties             extSubgroupSizeControl;
   };
 
 
@@ -65,6 +66,7 @@ namespace dxvk {
     VkPhysicalDeviceOpacityMicromapFeaturesEXT                extOpacityMicromap;
     VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT          extMutableDescriptorType;
     VkPhysicalDeviceShaderIntegerDotProductFeatures           khrShaderIntegerDotProduct;
+    VkPhysicalDeviceSubgroupSizeControlFeatures               extSubgroupSizeControl;
   };
 
 }

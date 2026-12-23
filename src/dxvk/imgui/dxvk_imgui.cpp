@@ -105,6 +105,7 @@
 #include "rtx_render/rtx_sky_ui.h"
 #include "../rtx_render/rtx_sharc.h"
 #include "../rtx_render/rtx_pt_performance.h"
+#include "../rtx_render/rtx_wave_size.h"
 #include "../dxvk_instance.h"
 
 
@@ -4809,6 +4810,7 @@ namespace dxvk {
         renderPassGBufferRaytraceModeCombo.getKey(&RtxOptions::renderPassGBufferRaytraceModeObject());
         renderPassIntegrateDirectRaytraceModeCombo.getKey(&RtxOptions::renderPassIntegrateDirectRaytraceModeObject());
         renderPassIntegrateIndirectRaytraceModeCombo.getKey(&RtxOptions::renderPassIntegrateIndirectRaytraceModeObject());
+        RtxWaveSize::showImguiSettings();
 
         RemixGui::Separator();
       }

@@ -174,6 +174,18 @@ storage features.
 At startup one `[PtPerformance] Indirect light in performance mode:` line names the path performance mode uses on this device and why. The
 Path Tracing: Performance block of the developer menu shows the path in use while performance mode is on.
 
+### Wave size on AMD GPUs
+
+An AMD GPU runs a compute shader in waves of 32 or 64 threads, and by default its driver chooses. `rtx.rayQueryWaveSize`
+(Rendering tab, General, Ray Query Wave Size) requires one of the two for every compute shader that traces rays with ray queries,
+which includes the SHARC update and query, the G-buffer, direct light and NEE. Neighboring rays often need different work, and a
+wave takes as long as its slowest thread, so 32 can be faster there. The picture does not change, because these shaders
+give the same result at both sizes.
+
+The option takes effect after a restart. It changes nothing on GPUs with one size, such as NVIDIA's, or when the driver has no
+`subgroupSizeControl`. The log line `[WaveSize]` states the sizes the GPU offers, the driver's default and whether the
+request is used, and `rtx.debug.logPipelineStats` lists the size of every pipeline.
+
 ## Cheaper indirect rays
 
 Performance mode has four shortcuts for the rays after the primary hit, each with its own option. On NVIDIA GPUs all four

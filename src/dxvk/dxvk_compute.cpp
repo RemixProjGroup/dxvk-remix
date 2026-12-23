@@ -30,6 +30,7 @@
 #include "dxvk_spec_const.h"
 #include "dxvk_state_cache.h"
 #include "rtx_render/rtx_pipeline_stats.h"
+#include "rtx_render/rtx_wave_size.h"
 
 namespace dxvk {
   
@@ -199,6 +200,12 @@ namespace dxvk {
     if (m_pipeMgr->m_cache->feedbackSupported()) {
       feedbackInfo.pNext = info.pNext;
       info.pNext = &feedbackInfo;
+    }
+
+    VkPipelineShaderStageRequiredSubgroupSizeCreateInfo waveSizeInfo = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO };
+    waveSizeInfo.requiredSubgroupSize = RtxWaveSize::requiredSize(*m_pipeMgr->m_device, *m_shaders.cs);
+    if (waveSizeInfo.requiredSubgroupSize != 0) {
+      waveSizeInfo.pNext = const_cast<void*>(std::exchange(info.stage.pNext, &waveSizeInfo));
     }
 
     VkPipeline pipeline = VK_NULL_HANDLE;
