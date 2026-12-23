@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface or header change. See `docs/RemixApi.md`, "Object picking values".
 
 ### Changed
+- 2026-12-23: `remixapi_GetMemoryPressure` leaves out what the runtime only keeps
+  for a quick return while `rtx.memory.keepOutOfView` is on (default off), in
+  `usageBytes`, `level`, `bytesToRelease` and `requestHostRelease`. The runtime
+  frees that before it asks the host for anything. No interface change.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent

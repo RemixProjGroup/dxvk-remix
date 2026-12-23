@@ -57,6 +57,7 @@
 #include "rtx_render/rtx_initializer.h"
 #include "rtx_render/rtx_scene_manager.h"
 #include "rtx_render/rtx_memory_report.h"
+#include "rtx_render/rtx_out_of_view_memory.h"
 #include "rtx_render/rtx_screenshot.h"
 #include "rtx_render/rtx_reflex.h"
 #include "rtx_render/rtx_game_capturer.h"
@@ -398,6 +399,10 @@ namespace dxvk {
       return m_memoryReport.get(m_device);
     }
 
+    OutOfViewMemory& metaOutOfViewMemory() {
+      return m_outOfViewMemory.get(m_device);
+    }
+
     PomConeMapManager& metaPomConeMaps() {
       return m_pomConeMaps.get(m_device);
     }
@@ -500,6 +505,7 @@ namespace dxvk {
     Lazy<RtxPointInstancerSystem>            m_pointInstancerSystem;
     Lazy<RtxRasterFirstHit>                  m_rasterFirstHit;
     Lazy<RtxMemoryReport>                    m_memoryReport;
+    Lazy<OutOfViewMemory>                    m_outOfViewMemory;
     Lazy<PomConeMapManager>                  m_pomConeMaps;
     Lazy<SccrShellManager>                   m_sccrShell;
 

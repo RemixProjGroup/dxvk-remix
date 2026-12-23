@@ -30,6 +30,17 @@ Entry format:
 
 ## 2026-12-23
 
+### Option to keep what is only out of view
+Turning away from a place threw its micromaps away after some seconds, even with gigabytes free, and turning back made them again. With `rtx.memory.keepOutOfView` they stay while there is room. When memory use reaches `rtx.vramBudget.elevatedPercent`, what was out of view the longest goes first, until it is `rtx.vramBudget.hysteresisPercent` below that. What was in view in the last 10 seconds never goes. What is only kept counts as free memory in every budget, so it takes nothing from what is on screen. An object that is needed again within a minute after it went makes everything of its kind stay twice as long, up to 8 times, so nothing is thrown away and made again over and over.
+Kinds that follow the rule: opacity micromaps.
+- Options: added `rtx.memory.keepOutOfView` (default off, needs `rtx.vramBudget.enable`), in the menu under "VRAM Budget" as "Keep What Is Only Out of View". The graphics presets do not set it, because it costs no image quality. `rtx.vramBudget.idleMicromapFrames` has no effect while it is on.
+- The memory report shows how much is only kept, how much of it went, and how much of that was needed again within a minute.
+- API: `remixapi_GetMemoryPressure` leaves out what is only kept, since the runtime frees it before it asks the host for anything.
+- Measured: not yet.
+- Commits: the commits that extend this entry.
+- Tests: `tests/rtx/unit/test_out_of_view_rules.cpp`.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md#9-vram)
+
 ### A memory report, and warnings about what only ever grows
 Nobody could tell what filled the memory in a long session, or whether the game, a plugin or Remix kept it. The report lists each kind of content with its video memory, the part that nothing uses now and the part in system memory. It counts textures that the game released and that still take memory, among them those that an API material still names, and API meshes, materials and textures that nothing has used for 5 minutes. The menu shows it under "VRAM Budget" > "Memory Report", the log has it after two minutes, every ten minutes and when video memory runs short, and a plugin reads it with `remixapi_GetMemoryReport` (API 1.20). The report never frees anything.
 The log also warns when one of these counts grows for five minutes in a row, and once about settings that hold a lot of memory: `rtx.keepTexturesForTagging`, a high `rtx.numFramesToKeepBLAS` and a fixed texture budget above what the game may use. The D3D9 part and the 32-bit bridge client warn when the game holds 1000 references to one texture, and again each time that number doubles, which usually means that a mod or the game does not release what it asked for.

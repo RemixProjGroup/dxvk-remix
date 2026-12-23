@@ -984,6 +984,11 @@ namespace dxvk {
     showAmount("Meshes", figures.unusedMeshes);
     ImGui::BulletText("Materials: %u", figures.unusedMaterials.count);
     showAmount("Textures", figures.unusedTextures);
+    if (figures.keepsOutOfView) {
+      ImGui::Text("Kept for a quick return because it is only out of view: %llu MB. It goes first when memory runs short.", mb(figures.outOfViewBytes));
+      ImGui::BulletText("Went so far: %llu objects, of which %llu (%llu MB) were needed again within a minute", (unsigned long long) figures.outOfView.drops,
+                        (unsigned long long) figures.outOfView.returns, mb(figures.outOfView.returnedBytes));
+    }
     ImGui::Text("Derived textures dropped: %llu, of which made again soon after: %llu",
                 (unsigned long long) figures.droppedCount, (unsigned long long) figures.returnedCount);
     if (ImGui::Button("Write to Log##memoryReport")) {
@@ -5718,6 +5723,9 @@ namespace dxvk {
         ImGui::TreePop();
       }
       RemixGui::Checkbox("Enable VRAM Budget", &VramBudget::enableObject());
+      ImGui::BeginDisabled(!VramBudget::enable());
+      RemixGui::Checkbox("Keep What Is Only Out of View", &OutOfViewMemory::keepOutOfViewObject());
+      ImGui::EndDisabled();
       if (ImGui::TreeNode("Advanced##vrambudget")) {
         ImGui::BeginDisabled(!VramBudget::enable());
         RemixGui::DragFloat("Elevated at % of Budget", &VramBudget::elevatedPercentObject(), 0.1f, 50.f, 120.f, "%.1f");

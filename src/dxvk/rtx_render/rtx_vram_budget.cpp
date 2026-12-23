@@ -33,6 +33,7 @@
 #include "rtx_accel_manager.h"
 #include "rtx_numos.h"
 #include "rtx_opacity_micromap_manager.h"
+#include "rtx_out_of_view_memory.h"
 
 namespace dxvk {
   namespace vram_budget {
@@ -467,6 +468,7 @@ namespace dxvk {
     void update(DxvkDevice* device, AccelManager& accel, OpacityMicromapManager* omm, uint32_t instanceCount) {
       const uint32_t frame = device->getCurrentFrameId();
       DxvkMemoryAllocator& allocator = device->getCommon()->memoryManager();
+      OutOfViewMemory& outOfView = device->getCommon()->metaOutOfViewMemory();
 
       if (!VramBudget::enable() || !device->extensions().extMemoryBudget) {
         if (!VramBudget::enable() && s.level != 0) {
@@ -478,6 +480,7 @@ namespace dxvk {
         }
         s.level = 0;
         s.relaxCount = 0;
+        outOfView.disable();
         publish(0);
         s_usage = 0;
         s_budget = 0;
@@ -508,6 +511,7 @@ namespace dxvk {
         budget = uint64_t(VramBudget::budgetOverrideMB()) << 20;
       }
       if (budget == 0) {
+        outOfView.disable();
         return;
       }
       logGrowth(allocator, usage, budget);
@@ -520,7 +524,7 @@ namespace dxvk {
         s.chunkFree = deviceLocalChunkFree(allocator);
         s.slackAge = 0;
       }
-      const uint64_t demand = usage > s.chunkFree ? usage - s.chunkFree : 0;
+      const uint64_t demandWithKept = usage > s.chunkFree ? usage - s.chunkFree : 0;
 
       // Thresholds as fractions, kept ascending.
       float t[4];
@@ -530,6 +534,19 @@ namespace dxvk {
       t[3] = std::max(std::clamp(VramBudget::criticalPercent(), 1.f, 200.f) / 100.f, t[2]);
       const float hyst = std::clamp(VramBudget::hysteresisPercent(), 0.f, 50.f) / 100.f;
       const uint32_t maxLevel = uint32_t(std::clamp(VramBudget::maxLevel(), 0, 3));
+
+      // What is only kept for a quick return goes before anything else gives way, so it is no demand
+      // (rtx.memory.keepOutOfView). The driver's figures can leave room that an allocation did not get.
+      const bool hasFailedAllocation = allocator.isShortOfVideoMemory();
+      OutOfViewBudget::Demand keptDemand;
+      keptDemand.bytes = demandWithKept;
+      keptDemand.startBytes = uint64_t(double(t[1]) * double(budget));
+      keptDemand.stopBytes = uint64_t(std::max(double(t[1]) - hyst, 0.0) * double(budget));
+      keptDemand.isNew = s.slackAge == 0;
+      keptDemand.isShort = hasFailedAllocation;
+      const uint64_t keptBytes = std::min(outOfView.isActive() ? outOfView.budget().dueBytes() : 0, demandWithKept);
+      const uint64_t demand = demandWithKept - keptBytes;
+      outOfView.update(keptDemand, hasFailedAllocation || double(demand) >= double(t[2]) * double(budget));
       const double frac = double(demand) / double(budget);
       const double driverFrac = double(usage) / double(budget);
 
@@ -539,8 +556,7 @@ namespace dxvk {
           target = l;
         }
       }
-      // The driver's figures can leave room that an allocation did not get.
-      const bool isShort = allocator.isShortOfVideoMemory();
+      const bool isShort = hasFailedAllocation && keptBytes < OutOfViewBudget::kShortBytes;
       if (isShort) {
         target = 3;
       }
@@ -610,7 +626,7 @@ namespace dxvk {
           if (ommDraining) {
             ommTrimAge = ommTrimAge == 0 ? kDrainOmmMinAgeFrames : std::min(ommTrimAge, kDrainOmmMinAgeFrames);
           }
-          if (ommTrimAge != 0) {
+          if (ommTrimAge != 0 && !outOfView.isActive()) {
             omm->requestTrim(ommTrimAge);
           }
         }
@@ -632,7 +648,7 @@ namespace dxvk {
         s.trimChunks = 0;
         s.pooled += s.trimPooled;
         s.scratch += s.trimScratch;
-        if (omm) {
+        if (omm && !outOfView.isActive()) {
           omm->requestTrim(kTrimOmmMinAgeFrames);
         }
         s.trimFramesLeft = kTrimFrames;

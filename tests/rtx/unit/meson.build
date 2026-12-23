@@ -427,6 +427,11 @@ exe = executable('test_memory_watch',  files('test_memory_watch.cpp'),  dependen
 test('test_memory_watch', exe, env: test_env)
 tests += exe
 
+# What may go of the things that are only out of view, and when (self-contained, no runtime link).
+exe = executable('test_out_of_view_rules',  files('test_out_of_view_rules.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_out_of_view_rules', exe, env: test_env)
+tests += exe
+
 # When Remix lets go of the textures it makes out of game textures (self-contained, no runtime link).
 exe = executable('test_derived_texture_cache',  files('test_derived_texture_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_derived_texture_cache', exe, env: test_env)

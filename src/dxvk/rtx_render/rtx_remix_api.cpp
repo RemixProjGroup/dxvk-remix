@@ -5788,8 +5788,8 @@ extern "C"
     report.unusedMeshes                = amount(figures.unusedMeshes);
     report.unusedMaterials             = amount(figures.unusedMaterials);
     report.unusedTextures              = amount(figures.unusedTextures);
-    report.droppedCount                = figures.droppedCount;
-    report.returnedCount               = figures.returnedCount;
+    report.droppedCount                = figures.droppedCount + figures.outOfView.drops;
+    report.returnedCount               = figures.returnedCount + figures.outOfView.returns;
     *out_report = report;
     return REMIXAPI_ERROR_CODE_SUCCESS;
   } REMIXAPI_CATCH("GetMemoryReport")

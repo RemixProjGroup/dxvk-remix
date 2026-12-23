@@ -81,7 +81,7 @@ namespace dxvk {
                                                      const uint32_t inputSubdivisionLevel,
                                                      const bool enableVertexAndTextureOperations,
                                                      uint32_t currentFrameIndex,
-                                                     std::list<XXH64_hash_t>::iterator _leastRecentlyUsedListIter,
+                                                     LastUseList<XXH64_hash_t>::Handle _leastRecentlyUsedListIter,
                                                      std::list<XXH64_hash_t>::iterator _cacheStateListIter,
                                                      const OmmRequest& ommRequest,
                                                      bool software)
@@ -164,6 +164,10 @@ namespace dxvk {
       }
     }
 
+    // Other caches give way to micromaps that are in use (rtx.memory.keepOutOfView).
+    vidmemUsedSize -= std::min<VkDeviceSize>(vidmemUsedSize,
+      m_device->getCommon()->metaOutOfViewMemory().dueBytesOfOthers(OutOfViewBudget::Micromaps));
+
     m_vidmemFreeSize = vidmemSize - std::min(vidmemUsedSize, vidmemSize);
   }
 
@@ -224,6 +228,13 @@ namespace dxvk {
 
     if (m_budget < static_cast<VkDeviceSize>(OpacityMicromapOptions::Cache::minBudgetSizeMB()) * 1024 * 1024) {
       m_budget = 0;
+    }
+
+    m_overBudget = 0;
+    if (m_device->getCommon()->metaOutOfViewMemory().isActive()) {
+      const VkDeviceSize used = m_used - std::min(m_used, calculatePendingReleasedSize());
+      m_overBudget = used - std::min(used, m_budget);
+      m_budget = std::max(m_budget, m_used);
     }
   
     if (m_budget != m_prevBudget && m_budget == 0) {
@@ -1469,8 +1480,8 @@ namespace dxvk {
       return false;
 
     // Place the element to the end of the LRU list, and thus marking it as most recent 
-    m_leastRecentlyUsedList.emplace_back(ommSrcHash);
-    auto lastElementIterator = std::next(m_leastRecentlyUsedList.end(), -1);
+    const auto lastElementIterator = m_leastRecentlyUsedList.add(ommSrcHash, m_useClock.now());
+    m_returns.noteMade(ommSrcHash, m_useClock.now());
     m_ommCache.emplace(
       std::piecewise_construct,
       std::forward_as_tuple(ommSrcHash),
@@ -1565,7 +1576,7 @@ namespace dxvk {
       return;
     }
     found->second.lastUseFrameIndex = m_tracedFrameIndex;
-    m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, found->second.leastRecentlyUsedListIter);
+    m_leastRecentlyUsedList.touch(found->second.leastRecentlyUsedListIter, m_useClock.now());
     ++m_churn.mergedTouches;
   }
 
@@ -2216,7 +2227,7 @@ namespace dxvk {
     ommCacheItem.lastUseFrameIndex = m_tracedFrameIndex;
 
     // Make the item most recently used
-    m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, ommCacheItem.leastRecentlyUsedListIter);
+    m_leastRecentlyUsedList.touch(ommCacheItem.leastRecentlyUsedListIter, m_useClock.now());
 
     // Bind OMM if the data is ready
     switch (ommCacheState) {
@@ -3191,12 +3202,42 @@ namespace dxvk {
     m_churn.requestStatsPurged += OmmRequestStatsPurge::purge(m_ommBuildRequestStatistics, m_statsTick);
   }
 
+  void OpacityMicromapManager::dropOutOfView() {
+    constexpr uint32_t kMaxDropsPerFrame = 32;
+    OutOfViewMemory& outOfView = m_device->getCommon()->metaOutOfViewMemory();
+    const uint64_t nowMs = m_useClock.now();
+    m_leastRecentlyUsedList.update(nowMs, m_returns.waitMs(outOfView.isPressing()), [this](XXH64_hash_t ommSrcHash) {
+      const auto found = m_ommCache.find(ommSrcHash);
+      return found != m_ommCache.end() ? uint64_t(found->second.getDeviceSize()) : 0;
+    });
+    outOfView.note(OutOfViewBudget::Micromaps, m_leastRecentlyUsedList, m_returns, nowMs);
+
+    VkDeviceSize overBudget = m_memoryManager.getOverBudget();
+    for (uint32_t i = 0; i < kMaxDropsPerFrame && m_leastRecentlyUsedList.hasDue(); i++) {
+      const auto oldest = m_leastRecentlyUsedList.begin();
+      const auto cacheItemIter = m_ommCache.find(oldest->key);
+      if (cacheItemIter == m_ommCache.end()) {
+        m_leastRecentlyUsedList.erase(oldest);
+        continue;
+      }
+      if (overBudget != 0) {
+        overBudget -= std::min<VkDeviceSize>(overBudget, oldest->bytes);
+      } else if (!outOfView.budget().mayDrop(OutOfViewBudget::Micromaps, nowMs - oldest->lastUsedMs, oldest->bytes)) {
+        break;
+      }
+      m_returns.noteDropped(oldest->key, oldest->bytes, nowMs);
+      ++m_churn.evictions;
+      destroyOmmData(cacheItemIter);
+    }
+  }
+
   void OpacityMicromapManager::onFrameStart(Rc<DxvkContext> ctx) {
     ScopedCpuProfileZone();
     const uint32_t currentFrameIndex = m_device->getCurrentFrameId();
     if (m_tracedFrameDeviceFrame != currentFrameIndex) {
       m_tracedFrameDeviceFrame = currentFrameIndex;
       ++m_tracedFrameIndex;
+      m_useClock.advance(OutOfViewMemory::steadyMs());
     }
 
     m_numBoundOMMs = 0;
@@ -3294,6 +3335,10 @@ namespace dxvk {
     // Update memory management
     {
       m_memoryManager.updateMemoryBudget(ctx);
+      const bool keepsOutOfView = m_device->getCommon()->metaOutOfViewMemory().isActive();
+      if (keepsOutOfView) {
+        dropOutOfView();
+      }
 
       if (m_memoryManager.getBudget() != 0) {
         const bool hasVRamBudgetDecreased = m_memoryManager.getBudget() < m_memoryManager.getPrevBudget();
@@ -3316,7 +3361,7 @@ namespace dxvk {
           for (auto lruOmmSrcHashIter = m_leastRecentlyUsedList.begin();
                lruOmmSrcHashIter != m_leastRecentlyUsedList.end() && m_amountOfMemoryMissing > m_memoryManager.calculatePendingAvailableSize();
                ) {
-            auto cacheItemIter = m_ommCache.find(*lruOmmSrcHashIter);
+            auto cacheItemIter = m_ommCache.find(lruOmmSrcHashIter->key);
             if (cacheItemIter == m_ommCache.end()) {
               auto iterToDelete = lruOmmSrcHashIter;
               // Increment the iterator before any deletion
@@ -3334,6 +3379,14 @@ namespace dxvk {
               !hasVRamBudgetDecreased)
               break;
 
+            // rtx.memory.keepOutOfView: what was used a moment ago stays, also when it is above the budget.
+            if (keepsOutOfView) {
+              if (!lruOmmSrcHashIter->isDue) {
+                break;
+              }
+              m_returns.noteDropped(lruOmmSrcHashIter->key, lruOmmSrcHashIter->bytes, m_useClock.now());
+            }
+
             // Increment the iterator before any deletion
             lruOmmSrcHashIter++;
 
@@ -3350,7 +3403,7 @@ namespace dxvk {
           uint32_t trimmed = 0;
           const VkDeviceSize usedBefore = m_memoryManager.getUsed();
           for (auto lruOmmSrcHashIter = m_leastRecentlyUsedList.begin(); lruOmmSrcHashIter != m_leastRecentlyUsedList.end();) {
-            auto cacheItemIter = m_ommCache.find(*lruOmmSrcHashIter);
+            auto cacheItemIter = m_ommCache.find(lruOmmSrcHashIter->key);
             if (cacheItemIter == m_ommCache.end()) {
               lruOmmSrcHashIter = m_leastRecentlyUsedList.erase(lruOmmSrcHashIter);
               continue;
@@ -4026,7 +4079,7 @@ namespace dxvk {
       // In use: most recently used for the LRU eviction, as a hardware bind does.
       if (ommCacheItem.lastUseFrameIndex != m_tracedFrameIndex) {
         ommCacheItem.lastUseFrameIndex = m_tracedFrameIndex;
-        m_leastRecentlyUsedList.splice(m_leastRecentlyUsedList.end(), m_leastRecentlyUsedList, ommCacheItem.leastRecentlyUsedListIter);
+        m_leastRecentlyUsedList.touch(ommCacheItem.leastRecentlyUsedListIter, m_useClock.now());
       }
 
       if (ommCacheItem.cacheState != OpacityMicromapCacheState::eStep4_Ready || ommCacheItem.softStore == nullptr) {

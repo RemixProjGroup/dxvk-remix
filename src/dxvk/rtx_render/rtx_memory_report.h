@@ -32,6 +32,7 @@
 #include "rtx_common_object.h"
 #include "rtx_derived_texture_cache.h"
 #include "rtx_memory_watch.h"
+#include "rtx_out_of_view_memory.h"
 
 namespace dxvk {
 
@@ -113,6 +114,11 @@ namespace dxvk {
       // A second number that keeps rising means that Remix throws away what it still needs.
       uint64_t droppedCount = 0;
       uint64_t returnedCount = 0;
+
+      // rtx.memory.keepOutOfView: what goes first when memory runs short, and the same two numbers for it.
+      bool keepsOutOfView = false;
+      uint64_t outOfViewBytes = 0;
+      OutOfViewMemory::Counts outOfView;
     };
 
     // CS thread, once per frame at its end.

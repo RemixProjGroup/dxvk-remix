@@ -3283,7 +3283,9 @@ typedef struct remixapi_InstanceInfoDecalOrderEXT {
 // (VK_EXT_memory_budget). usageBytes is the driver's usage for the whole process,
 // so the host's own D3D11 resources on the shared device are included, minus the
 // free space inside the runtime's memory blocks: new allocations fill that space
-// first, and memory the host releases only adds to it. level is the runtime's own
+// first, and memory the host releases only adds to it. It also leaves out what the
+// runtime only keeps for a quick return (rtx.memory.keepOutOfView), which goes
+// before the host is asked for anything. level is the runtime's own
 // pressure level, computed from usageBytes. The runtime reacts first (frees idle BLAS and
 // scratch, shrinks caches, lowers the resolution of new texture copies); when
 // requestHostRelease is set it has run out of cheap levers and asks the host to
@@ -3369,7 +3371,7 @@ typedef struct remixapi_MemoryReport {
   remixapi_MemoryAmount unusedMeshes;
   remixapi_MemoryAmount unusedMaterials;
   remixapi_MemoryAmount unusedTextures;
-  // Textures that the runtime made from others and dropped, and how many of them it made again soon after.
+  // What the runtime dropped to free memory, and how many of these objects it needed again soon after.
   uint64_t droppedCount;
   uint64_t returnedCount;
 } remixapi_MemoryReport;

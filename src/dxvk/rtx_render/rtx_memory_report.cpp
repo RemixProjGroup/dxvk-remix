@@ -333,6 +333,11 @@ namespace dxvk {
     found.droppedCount += m_frontendDropped.load(std::memory_order_relaxed);
     found.returnedCount += m_frontendReturned.load(std::memory_order_relaxed);
 
+    OutOfViewMemory& outOfView = m_device->getCommon()->metaOutOfViewMemory();
+    found.keepsOutOfView = outOfView.isActive();
+    found.outOfViewBytes = outOfView.budget().dueBytes();
+    found.outOfView = outOfView.counts();
+
     {
       std::lock_guard lock { m_mutex };
       m_found = found;
@@ -417,6 +422,11 @@ namespace dxvk {
     } };
     for (size_t i = 0; i < watched.size(); i++) {
       GrowthWatch& watch = m_watches[i];
+      if (figures.keepsOutOfView && &watched[i].amount == &figures.unusedGeometry) {
+        // It grows until memory runs short, as it should.
+        watch = GrowthWatch();
+        continue;
+      }
       if (watch.note(nowMs, watched[i].amount.count)) {
         Logger::warn(str::format("[Memory] ", watched[i].what, ": ", describe(watched[i].amount), ", ", watch.grownBy(),
           " more than ", watch.grownMinutes(), " minutes ago, and the number only ever grows. ", watched[i].advice));
@@ -481,6 +491,10 @@ namespace dxvk {
       "\n[Memory]   Released D3D11 textures that only a host's import token keeps: ", describe(figures.releasedImportTextures), ".",
       "\n[Memory]   API objects that nothing has used for 5 minutes: meshes ", describe(figures.unusedMeshes),
       ", materials ", figures.unusedMaterials.count, ", textures ", describe(figures.unusedTextures), ".",
+      !figures.keepsOutOfView ? std::string() : str::format(
+        "\n[Memory]   Kept for a quick return because it is only out of view: ", megabytes(figures.outOfViewBytes),
+        ". It goes first when memory runs short. So far ", figures.outOfView.drops, " objects went, and ", figures.outOfView.returns, " (",
+        megabytes(figures.outOfView.returnedBytes), ") were needed again within a minute."),
       "\n[Memory]   Since the start: ", refused, " allocations left out for lack of room, ", figures.droppedCount,
       " derived textures dropped, ", figures.returnedCount, " of them made again soon after.");
     Logger::status(text);

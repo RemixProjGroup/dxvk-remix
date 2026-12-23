@@ -59,6 +59,9 @@ struct IUnknown;
 // freed as well, which costs no quality. Material textures in draining chunks are loaded again into other
 // chunks, a few per second (rtx.vramBudget.relocateDrainingTextures).
 //
+// While rtx.memory.keepOutOfView is on, what is only out of view is no demand: it goes first, above the Elevated threshold
+// (OutOfViewMemory). Micromaps are then not evicted for their age.
+//
 // Two caches follow the scene at every level, so they do not stay at their high-water mark:
 // replacement-texture mips nothing sampled for rtx.vramBudget.idleMipFrames are dropped, and micromaps unused for
 // rtx.vramBudget.idleMicromapFrames are evicted. Both come back on the next use.
@@ -141,7 +144,8 @@ namespace dxvk {
                "Evicts opacity micromaps no BLAS has used for this many traced frames, at any pressure level, so the "
                "cache follows the scene instead of filling to its limit. An evicted micromap bakes again when its geometry "
                "comes back, and that geometry alpha-tests every ray until then: the image does not change, but foliage "
-               "can cost more for a moment. Set by the graphics preset. 0 = only evict at the cache limit.");
+               "can cost more for a moment. Set by the graphics preset. No effect while rtx.memory.keepOutOfView is on. "
+               "0 = only evict at the cache limit.");
     RTX_OPTION("rtx.vramBudget", int, releasedImportMaxSize, 256,
                "When the game destroys a texture that Remix samples in place (a host D3D11 import) while the host "
                "still uses the import, Remix copies the import's mips up to this many pixels and releases the game's "
@@ -235,7 +239,7 @@ namespace dxvk {
     struct HostInfo {
       uint32_t level;
       uint32_t requestHostRelease;
-      uint64_t usageBytes;         // demand: driver usage minus the free space inside allocator chunks
+      uint64_t usageBytes;         // demand: driver usage minus the free space inside allocator chunks and what is only kept
       uint64_t budgetBytes;
       uint64_t bytesToRelease;
       uint32_t frame;

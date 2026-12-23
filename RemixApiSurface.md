@@ -2031,7 +2031,7 @@ not forward it. A runtime that predates it ignores the struct.
 | `remixapi_MemoryAmount` | `unusedMeshes` | Objects made through this API that nothing has used for 5 minutes. Materials have no bytes of their own. |
 | `remixapi_MemoryAmount` | `unusedMaterials` |  |
 | `remixapi_MemoryAmount` | `unusedTextures` |  |
-| `uint64_t` | `droppedCount` | Textures that the runtime made from others and dropped, and how many of them it made again soon after. |
+| `uint64_t` | `droppedCount` | What the runtime dropped to free memory, and how many of these objects it needed again soon after. |
 | `uint64_t` | `returnedCount` |  |
 
 ---
