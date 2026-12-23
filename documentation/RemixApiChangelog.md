@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-23: every API function returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE` when it
+  runs out of memory or fails inside. Before, the C++ exception left the runtime and
+  ended the host's process. A create that failed is not registered, so the same create
+  can be sent again. Before, a material whose create failed counted as live, and a
+  repeat returned success without making it. No interface or header change. See
+  `docs/RemixApi.md`, "When a call fails".
 - 2026-12-22: through the bridge, `remixapi_InitializeLibrary` returns the error of the 64-bit
   runtime when that did not initialize its API. Before, it returned success, and the 64-bit
   process crashed when the game created its device. No interface or header change.

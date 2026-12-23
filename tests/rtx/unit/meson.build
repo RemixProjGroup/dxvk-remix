@@ -414,6 +414,11 @@ exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_f
 test('test_anticulling_game_frustum', exe, env: test_env)
 tests += exe
 
+# A scope that throws takes back what it registered (self-contained, no runtime link).
+exe = executable('test_util_rollback',  files('test_util_rollback.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_util_rollback', exe, env: test_env)
+tests += exe
+
 # When Remix lets go of the textures it makes out of game textures (self-contained, no runtime link).
 exe = executable('test_derived_texture_cache',  files('test_derived_texture_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_derived_texture_cache', exe, env: test_env)

@@ -49,6 +49,7 @@
 #include <remix/remix_c.h>
 #include "rtx_remix_pnext.h"
 #include "rtx_remix_api_device.h"
+#include "rtx_remix_api_guard.h"
 #include "rtx_remix_api_light.h"
 #include "rtx_remix_api_material.h"
 #include "rtx_host_settings.h"
@@ -60,6 +61,7 @@
 #include "../../util/util_remix_api_asset_name.h"
 #include "../../util/util_remix_api_discovery.h"
 #include "../../util/util_remix_api_version.h"
+#include "../../util/util_rollback.h"
 #include "../../util/util_vector.h"
 #include "../../util/util_string.h"
 #include "../../util/util_sentry.h"
@@ -2160,7 +2162,7 @@ namespace {
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMaterial(
     const remixapi_MaterialInfo* info,
-    remixapi_MaterialHandle* out_handle) {
+    remixapi_MaterialHandle* out_handle) try {
     REMIX_FORK_RECORD(CreateMaterial, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateMaterial, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -2208,7 +2210,13 @@ namespace {
       *out_handle = handle;
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
-    live->second = { digest, dxvk::apiMaterialRebuildState(*info, s_apiVersion), dxvk::apiMaterialKind(*info) };
+    // The new description counts as live only once its command is queued, so a repeat after a failure runs in full.
+    dxvk::RollbackGuard undoRegistration { [handle, wasLive = !isNew]() {
+      if (!wasLive) {
+        s_liveMaterials.erase(handle);
+      }
+    } };
+    const dxvk::ApiMaterialSummary summary { digest, dxvk::apiMaterialRebuildState(*info, s_apiVersion), dxvk::apiMaterialKind(*info) };
 
     dxvk::MaterialData materialData = convert::toRtMaterialWithoutTexturePreload(*info, mapping != nullptr ? plan.albedoTint : nullptr);
     auto preload = convert::makePreloadSource(*info);
@@ -2229,19 +2237,21 @@ namespace {
         convert::toRtMaterialFinalized(*ctx, cMaterialData, cPreloadSrc));
       assets->setExternalMaterialVertexColor(cHandle, cPlan.vertexColor);
     });
+    live->second = summary;
+    undoRegistration.commit();
     }
     emitAssetKey(remixDevice, info->pNext, info->hash, false);
 
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateMaterial")
 
   uint64_t sceneCommandsIssued(dxvk::RemixApiDevice* remixDevice) {
     return dxvk::sceneCommandsIssued(*remixDevice->GetDXVKDevice());
   }
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyMaterial(
-    remixapi_MaterialHandle handle) {
+    remixapi_MaterialHandle handle) try {
     REMIX_FORK_RECORD(DestroyMaterial, handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DestroyMaterial, 1 }; // rtx.profile.detailedLogging
     if (auto remixDevice = tryAsDxvk()) {
@@ -2258,7 +2268,7 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
-  }
+  } REMIXAPI_CATCH("DestroyMaterial")
 
   // Skinned meshes are re-read by GPU skinning every frame, so their buffers
   // live in device memory, filled once from the host copy on the command
@@ -2316,7 +2326,7 @@ namespace {
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMesh(
     const remixapi_MeshInfo* info,
-    remixapi_MeshHandle* out_handle) {
+    remixapi_MeshHandle* out_handle) try {
     REMIX_FORK_RECORD(CreateMesh, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateMesh, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -2355,6 +2365,11 @@ namespace {
     auto allocatedSurfaces = std::vector<dxvk::RasterGeometry> {};
     auto stagedBuffers = std::vector<StagedMeshBuffer> {};
     auto slotRenames = std::vector<SlotRename> {};
+    dxvk::RollbackGuard freeSlotRenames { [&slotRenames]() {
+      for (const SlotRename& rename : slotRenames) {
+        rename.buffer->freeSlice(rename.slice);
+      }
+    } };
     uint32_t usedBones = 0;
     bool blendIndexFixed = false;
     const bool refreshInPlace = refreshGeometry && dxvk::RtxOptions::HostImport::refreshGeometryInPlace();
@@ -2578,7 +2593,13 @@ namespace {
     }
 
     std::lock_guard lock { s_mutex };
-    s_liveMeshHandles.insert(handle);
+    const bool isNewMesh = s_liveMeshHandles.insert(handle).second;
+    dxvk::RollbackGuard undoRegistration { [handle, isNewMesh]() {
+      if (isNewMesh) {
+        s_liveMeshHandles.erase(handle);
+        s_meshBones.erase(handle);
+      }
+    } };
     if (usedBones != 0) {
       s_meshBones[handle] = usedBones;
     }
@@ -2599,10 +2620,12 @@ namespace {
         sceneManager.sceneInput().add(dxvk::SceneInput::LiveMesh);
       }
     });
+    freeSlotRenames.commit();
+    undoRegistration.commit();
 
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateMesh")
 
   // Shared builder used by both the synchronous remixapi_CreateMesh path and
   // the batched path (remixapi_CreateMeshBatched) when the render thread
@@ -2779,7 +2802,7 @@ namespace {
   // meshes outside a frame boundary without taking the device lock per mesh.
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMeshBatched(
     const remixapi_MeshInfo* info,
-    remixapi_MeshHandle* out_handle) {
+    remixapi_MeshHandle* out_handle) try {
     REMIX_FORK_RECORD(CreateMeshBatched, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateMeshBatched, 1 }; // rtx.profile.detailedLogging
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_MESH_INFO) {
@@ -2873,20 +2896,27 @@ namespace {
 
     {
       std::lock_guard lock { s_mutex };
-      s_pendingMeshCreates.push_back(std::move(pending));
-      s_hasPendingMeshCreates.store(true);
-      s_liveMeshHandles.insert(handle);
+      const bool isNewMesh = s_liveMeshHandles.insert(handle).second;
+      dxvk::RollbackGuard undoRegistration { [handle, isNewMesh]() {
+        if (isNewMesh) {
+          s_liveMeshHandles.erase(handle);
+          s_meshBones.erase(handle);
+        }
+      } };
       if (usedBones != 0) {
         s_meshBones[handle] = usedBones;
       }
+      s_pendingMeshCreates.push_back(std::move(pending));
+      s_hasPendingMeshCreates.store(true);
+      undoRegistration.commit();
     }
 
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateMeshBatched")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyMesh(
-    remixapi_MeshHandle handle) {
+    remixapi_MeshHandle handle) try {
     REMIX_FORK_RECORD(DestroyMesh, handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DestroyMesh, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -2918,10 +2948,10 @@ namespace {
         reinterpret_cast<uint64_t>(cHandle));
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DestroyMesh")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetupCamera(
-    const remixapi_CameraInfo* info) {
+    const remixapi_CameraInfo* info) try {
     REMIX_FORK_RECORD(SetupCamera, info);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::SetupCamera, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -2962,10 +2992,10 @@ namespace {
       dxvk::frontend::SceneInterface { *static_cast<dxvk::RtxContext*>(ctx) }.setupCamera(cCamera);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetupCamera")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetCameraMediumMaterial(
-    const remixapi_CameraMediumInfo* info) {
+    const remixapi_CameraMediumInfo* info) try {
     REMIX_FORK_RECORD(SetCameraMediumMaterial, info);
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -2998,10 +3028,10 @@ namespace {
       sceneManager.setExternalStartInMediumMaterial(*material);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetCameraMediumMaterial")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawInstance(
-    const remixapi_InstanceInfo* info) {
+    const remixapi_InstanceInfo* info) try {
     REMIX_FORK_RECORD(DrawInstance, info);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DrawInstance, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -3043,11 +3073,11 @@ namespace {
       dxvk::frontend::SceneInterface { *static_cast<dxvk::RtxContext*>(dxvkCtx) }.drawInstance(std::move(cInstance));
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DrawInstance")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateLight(
     const remixapi_LightInfo* info,
-    remixapi_LightHandle* out_handle) {
+    remixapi_LightHandle* out_handle) try {
     REMIX_FORK_RECORD(CreateLight, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateLight, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -3114,11 +3144,11 @@ namespace {
     }
     s_externalLightApiUsed.store(true, std::memory_order_relaxed);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateLight")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateLightBatched(
     const remixapi_LightInfo* info,
-    remixapi_LightHandle* out_handle) {
+    remixapi_LightHandle* out_handle) try {
     REMIX_FORK_RECORD(CreateLightBatched, info, out_handle);
     // Validate inputs
     if (!out_handle || !info || info->sType != REMIXAPI_STRUCT_TYPE_LIGHT_INFO) {
@@ -3173,10 +3203,10 @@ namespace {
 
     s_externalLightApiUsed.store(true, std::memory_order_relaxed);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateLightBatched")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyLight(
-    remixapi_LightHandle handle) {
+    remixapi_LightHandle handle) try {
     REMIX_FORK_RECORD(DestroyLight, handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DestroyLight, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -3188,11 +3218,11 @@ namespace {
       s_pendingLightDestroys.insert(handle);
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DestroyLight")
 
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawLightInstance(
-    remixapi_LightHandle lightHandle) {
+    remixapi_LightHandle lightHandle) try {
     REMIX_FORK_RECORD(DrawLightInstance, lightHandle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DrawLightInstance, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -3214,11 +3244,11 @@ namespace {
     });
 
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DrawLightInstance")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigVariable(
     const char* key,
-    const char* value) {
+    const char* value) try {
     REMIX_FORK_RECORD(SetConfigVariable, key, value);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::SetConfigVariable, 1 }; // rtx.profile.detailedLogging
     std::lock_guard lock { s_mutex };
@@ -3248,7 +3278,7 @@ namespace {
     // Takes the option update mutex. Lock order: s_mutex first.
     dxvk::RtxOptionManager::writeUserValue(*option, value);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetConfigVariable")
 
   // ---- Config layers ------------------------------------------------------------------------------------------
 
@@ -3317,21 +3347,21 @@ namespace {
     }
   }
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_RequestVramCompaction() {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_RequestVramCompaction() try {
     REMIX_FORK_RECORD0(RequestVramCompaction);
     return dxvk::fork_hooks::requestVramCompaction(tryAsDxvk());
-  }
+  } REMIXAPI_CATCH("RequestVramCompaction")
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_RequestTextureVramFree() {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_RequestTextureVramFree() try {
     REMIX_FORK_RECORD0(RequestTextureVramFree);
     return dxvk::fork_hooks::requestTextureVramFree(tryAsDxvk());
-  }
+  } REMIXAPI_CATCH("RequestTextureVramFree")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_GetVramStats(
-      remixapi_VramStats* out_stats) {
+      remixapi_VramStats* out_stats) try {
     REMIX_FORK_RECORD(GetVramStats, out_stats);
     return dxvk::fork_hooks::getVramStats(tryAsDxvk(), out_stats);
-  }
+  } REMIXAPI_CATCH("GetVramStats")
 
   // The helper body lives in rtx_fork_api_entry.cpp as
   // fork_hooks::mutateTextureHashOption, which takes an add flag.
@@ -3340,23 +3370,23 @@ namespace {
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_AddTextureHash(
     const char* textureCategory,
-    const char* textureHash) {
+    const char* textureHash) try {
     REMIX_FORK_RECORD(AddTextureHash, textureCategory, textureHash);
     std::lock_guard lock { s_mutex };
     return dxvk::fork_hooks::mutateTextureHashOption(textureCategory, textureHash, /*add*/ true);
-  }
+  } REMIXAPI_CATCH("AddTextureHash")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_RemoveTextureHash(
     const char* textureCategory,
-    const char* textureHash) {
+    const char* textureHash) try {
     REMIX_FORK_RECORD(RemoveTextureHash, textureCategory, textureHash);
     std::lock_guard lock { s_mutex };
     return dxvk::fork_hooks::mutateTextureHashOption(textureCategory, textureHash, /*add*/ false);
-  }
+  } REMIXAPI_CATCH("RemoveTextureHash")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateTexture(
     const remixapi_TextureInfo* info,
-    remixapi_TextureHandle* out_handle) {
+    remixapi_TextureHandle* out_handle) try {
     REMIX_FORK_RECORD(CreateTexture, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateTexture, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -3364,21 +3394,21 @@ namespace {
       s_ignoredStructs.noteRuntimeChain(REMIXAPI_FUNCTION_CREATE_TEXTURE, info->pNext);
     }
     return dxvk::fork_hooks::createTexture(remixDevice, s_mutex, info, out_handle);
-  }
+  } REMIXAPI_CATCH("CreateTexture")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyTexture(
-    remixapi_TextureHandle handle) {
+    remixapi_TextureHandle handle) try {
     REMIX_FORK_RECORD(DestroyTexture, handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DestroyTexture, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     std::lock_guard lock { s_mutex };
     return dxvk::fork_hooks::destroyTexture(remixDevice, handle);
-  }
+  } REMIXAPI_CATCH("DestroyTexture")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_pick_RequestObjectPicking(
     const remixapi_Rect2D* pixelRegion,
     PFN_remixapi_pick_RequestObjectPickingUserCallback callback,
-    void* callbackUserData) {
+    void* callbackUserData) try {
     REMIX_FORK_RECORD(pick_RequestObjectPicking, pixelRegion, callback, callbackUserData);
     if (!pixelRegion || !callback) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -3402,14 +3432,14 @@ namespace {
       }
     );
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("pick_RequestObjectPicking")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_pick_HighlightObjects(
     const uint32_t* objectPickingValues_values,
     uint32_t objectPickingValues_count,
     uint8_t colorR,
     uint8_t colorG,
-    uint8_t colorB) {
+    uint8_t colorB) try {
     REMIX_FORK_RECORD(pick_HighlightObjects, objectPickingValues_values, objectPickingValues_count, colorR, colorG, colorB);
     if (!objectPickingValues_values) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -3436,10 +3466,10 @@ namespace {
           frameId);   // thread-safe
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("pick_HighlightObjects")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_SetDefaultOutput(
-    remixapi_dxvk_CopyRenderingOutputType type, const remixapi_Float4D* color) {
+    remixapi_dxvk_CopyRenderingOutputType type, const remixapi_Float4D* color) try {
     REMIX_FORK_RECORD_DXVK(SetDefaultOutput, dxvk_SetDefaultOutput, type, color);
     if (!color) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -3473,9 +3503,9 @@ namespace {
     });
     
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("dxvk_SetDefaultOutput")
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_Shutdown(void) {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_Shutdown(void) try {
     dxvk::ApiRecorder::onShutdown();
     // Clears the frame-boundary callback state.
     dxvk::fork_hooks::shutdownCallbacks();
@@ -3505,9 +3535,9 @@ namespace {
 
     dxvk::ApiRecorder::onShutdownDone();
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("Shutdown")
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_Present(const remixapi_PresentInfo* info) {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_Present(const remixapi_PresentInfo* info) try {
     REMIX_FORK_RECORD(Present, info);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::Present, 1 }; // rtx.profile.detailedLogging
     auto* host = tryAsDxvk();
@@ -3557,7 +3587,7 @@ namespace {
     dxvk::fork_hooks::presentCallbackDispatch();
 
     return host->fitToWindow(hwndOverride);
-  }
+  } REMIXAPI_CATCH("Present")
 
   bool isVersionCompatible(uint64_t userVersion) {
     constexpr uint64_t compiledVersion = REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR, REMIXAPI_VERSION_PATCH);
@@ -4978,7 +5008,7 @@ namespace {
 
 extern "C"
 {
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_AutoInstancePersistentLights(void) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_AutoInstancePersistentLights(void) try {
     REMIX_FORK_RECORD0(AutoInstancePersistentLights);
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -5017,11 +5047,11 @@ extern "C"
     dxvk::fork_hooks::presentScreenOverlayFlush(remixDevice);
 
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("AutoInstancePersistentLights")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateLightDefinition(
     remixapi_LightHandle handle,
-    const remixapi_LightInfo* info) {
+    const remixapi_LightInfo* info) try {
     REMIX_FORK_RECORD(UpdateLightDefinition, handle, info);
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -5067,32 +5097,35 @@ extern "C"
       s_pendingLightUpdates.push_back(PendingLightUpdate{ handle, std::move(rt) });
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("UpdateLightDefinition")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_RegisterCallbacks(
     PFN_remixapi_BridgeCallback beginSceneCallback,
     PFN_remixapi_BridgeCallback endSceneCallback,
-    PFN_remixapi_BridgeCallback presentCallback) {
+    PFN_remixapi_BridgeCallback presentCallback) try {
     REMIX_FORK_RECORD(RegisterCallbacks, beginSceneCallback, endSceneCallback, presentCallback);
     dxvk::fork_hooks::registerCallbacks(beginSceneCallback, endSceneCallback, presentCallback);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("RegisterCallbacks")
 
-  remixapi_UIState REMIXAPI_CALL remixapi_GetUIState(void) {
+  remixapi_UIState REMIXAPI_CALL remixapi_GetUIState(void) try {
     return dxvk::fork_hooks::getUiState(tryAsDxvk());
+  } catch (...) {
+    dxvk::remix_api::reportFailedCall("GetUIState");
+    return REMIXAPI_UI_STATE_NONE;
   }
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_SetUIState(remixapi_UIState state) {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_SetUIState(remixapi_UIState state) try {
     REMIX_FORK_RECORD(SetUIState, state);
     return dxvk::fork_hooks::setUiState(tryAsDxvk(), state);
-  }
+  } REMIXAPI_CATCH("SetUIState")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawScreenOverlay(
     const void*     pPixelData,
     uint32_t        width,
     uint32_t        height,
     remixapi_Format format,
-    float           opacity) {
+    float           opacity) try {
     REMIX_FORK_RECORD(DrawScreenOverlay, pPixelData, width, height, format, opacity);
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -5100,22 +5133,22 @@ extern "C"
     }
     std::lock_guard lock { s_mutex };
     return dxvk::fork_hooks::drawScreenOverlay(remixDevice, pPixelData, width, height, format, opacity);
-  }
+  } REMIXAPI_CATCH("DrawScreenOverlay")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetDistortionVolumes(
     const remixapi_DistortionVolume* volumes,
-    uint32_t count) {
+    uint32_t count) try {
     if (volumes == nullptr && count != 0) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     std::vector<remixapi_DistortionVolume> copy(volumes, volumes + std::min(count, REMIXAPI_MAX_DISTORTION_VOLUMES));
     dxvk::RtxExternalEffects::instance().setDistortionVolumes(std::move(copy));
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetDistortionVolumes")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_SetGameValue(
     const char* key,
-    const char* value) {
+    const char* value) try {
     REMIX_FORK_RECORD(SetGameValue, key, value);
     if (!key || key[0] == '\0' || !value) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -5124,13 +5157,13 @@ extern "C"
     dxvk::fork_game_state::GameStateStore::get().set(
       std::string{ key }, std::string{ value });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetGameValue")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_GetGameValue(
     const char* key,
     char*       out_buffer,
     uint32_t    in_buffer_size,
-    uint32_t*   out_actual_size) {
+    uint32_t*   out_actual_size) try {
     REMIX_FORK_RECORD(GetGameValue, key, out_buffer, in_buffer_size, out_actual_size);
     if (key == nullptr || key[0] == '\0') {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -5155,7 +5188,7 @@ extern "C"
       out_buffer[value.size()] = '\0';
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("GetGameValue")
 
   // ---- Retained instances (after doodlum/dxvk-remix 5e39a218a) -----------
   // See remix_c.h. Conversion runs on the calling thread and touches nothing shared.
@@ -5194,14 +5227,14 @@ extern "C"
   }
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateTexture(
-      const remixapi_TextureUpdateInfo* infos, uint32_t count) {
+      const remixapi_TextureUpdateInfo* infos, uint32_t count) try {
     REMIX_FORK_RECORD(UpdateTexture, infos, count, &dxvk::fork_hooks::updatableTextureElementSize);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::UpdateTexture, count }; // rtx.profile.detailedLogging
     return dxvk::fork_hooks::updateTexture(tryAsDxvk(), s_mutex, infos, count);
-  }
+  } REMIXAPI_CATCH("UpdateTexture")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateMaterial(
-      remixapi_MaterialHandle handle, const remixapi_MaterialInfo* info) {
+      remixapi_MaterialHandle handle, const remixapi_MaterialInfo* info) try {
     REMIX_FORK_RECORD(UpdateMaterial, handle, info);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::UpdateMaterial, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5227,7 +5260,6 @@ extern "C"
       if (change == dxvk::ApiMaterialChange::None) {
         return REMIXAPI_ERROR_CODE_SUCCESS;
       }
-      live->second = next;
       remixDevice->EmitCs([cHandle = handle,
                            cMaterialData = convert::toRtMaterialWithoutTexturePreload(*info),
                            cPreloadSrc = convert::makePreloadSource(*info),
@@ -5235,13 +5267,14 @@ extern "C"
         ctx->getCommonObjects()->getSceneManager().updateExternalMaterial(
           *ctx, cHandle, convert::toRtMaterialFinalized(*ctx, cMaterialData, cPreloadSrc), cRebuild);
       });
+      live->second = next;
     }
     emitAssetKey(remixDevice, info->pNext, reinterpret_cast<uint64_t>(handle), false);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("UpdateMaterial")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateConfigLayer(
-      const remixapi_ConfigLayerInfoEXT* info, uint64_t* out_handle) {
+      const remixapi_ConfigLayerInfoEXT* info, uint64_t* out_handle) try {
     REMIX_FORK_RECORD(CreateConfigLayer, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::ConfigLayer, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5315,6 +5348,7 @@ extern "C"
     }
     const uint64_t handle = ++s_lastHostConfigLayer;
     s_hostConfigLayers.emplace(handle, HostConfigLayer { path, priority, { strength, threshold }, inMemory, std::move(values) });
+    dxvk::RollbackGuard undoRegistration { [handle]() { s_hostConfigLayers.erase(handle); } };
     remixDevice->EmitCs([cPath = path, cPriority = priority, cConfig = std::move(config), cInMemory = inMemory,
                          cBlend = *combinedHostBlend(path, priority), cStrength = strength, cThreshold = threshold](dxvk::DxvkContext*) {
       std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
@@ -5324,12 +5358,13 @@ extern "C"
         layer->setHostBlend(cBlend);
       }
     });
+    undoRegistration.commit();
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateConfigLayer")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetConfigLayerBlends(
-      const remixapi_ConfigLayerBlend* blends, uint32_t count) {
+      const remixapi_ConfigLayerBlend* blends, uint32_t count) try {
     REMIX_FORK_RECORD(SetConfigLayerBlends, blends, count);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::ConfigLayer, count }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5357,8 +5392,14 @@ extern "C"
         return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
       }
     }
+    // sanitized holds the previous blends from here on. The undo runs backwards, because a handle can be listed twice.
+    dxvk::RollbackGuard undoBlends { [&]() {
+      for (uint32_t i = count; i-- > 0;) {
+        std::swap(s_hostConfigLayers[blends[i].handle].blend, sanitized[i]);
+      }
+    } };
     for (uint32_t i = 0; i < count; ++i) {
-      s_hostConfigLayers[blends[i].handle].blend = sanitized[i];
+      std::swap(s_hostConfigLayers[blends[i].handle].blend, sanitized[i]);
     }
 
     struct LayerBlend {
@@ -5377,10 +5418,11 @@ extern "C"
         applyHostConfigBlend(blend.path, blend.priority, blend.blend);
       }
     });
+    undoBlends.commit();
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetConfigLayerBlends")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyConfigLayer(uint64_t handle) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyConfigLayer(uint64_t handle) try {
     REMIX_FORK_RECORD(DestroyConfigLayer, handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::ConfigLayer, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5392,17 +5434,19 @@ extern "C"
     if (found == s_hostConfigLayers.end()) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    HostConfigLayer layer = std::move(found->second);
-    s_hostConfigLayers.erase(found);
+    auto removed = s_hostConfigLayers.extract(found);
+    dxvk::RollbackGuard undoRemoval { [&removed]() { s_hostConfigLayers.insert(std::move(removed)); } };
+    const HostConfigLayer& layer = removed.mapped();
     remixDevice->EmitCs([cPath = layer.path, cPriority = layer.priority,
                          cRemaining = combinedHostBlend(layer.path, layer.priority)](dxvk::DxvkContext*) {
       releaseHostConfigLayer(cPath, cPriority, cRemaining);
     });
+    undoRemoval.commit();
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DestroyConfigLayer")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetConfigValue(
-      const char* key, char* value, uint32_t* inout_size) {
+      const char* key, char* value, uint32_t* inout_size) try {
     REMIX_FORK_RECORD(GetConfigValue, key, value, inout_size);
     if (!key || key[0] == '\0' || !inout_size) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -5428,10 +5472,10 @@ extern "C"
     std::memcpy(value, text.c_str(), needed);
     *inout_size = needed;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("GetConfigValue")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateRetainedInstance(
-      const remixapi_InstanceInfo* info, uint64_t* out_handle) {
+      const remixapi_InstanceInfo* info, uint64_t* out_handle) try {
     REMIX_FORK_RECORD(CreateRetainedInstance, info, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateRetained, 1 }; // rtx.profile.detailedLogging
     if (!out_handle) {
@@ -5443,17 +5487,17 @@ extern "C"
       *out_handle = handle;
     }
     return result;
-  }
+  } REMIXAPI_CATCH("CreateRetainedInstance")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateRetainedInstance(
-      uint64_t handle, const remixapi_InstanceInfo* info) {
+      uint64_t handle, const remixapi_InstanceInfo* info) try {
     REMIX_FORK_RECORD(UpdateRetainedInstance, handle, info);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::UpdateRetained, 1 }; // rtx.profile.detailedLogging
     return setRetainedInstance(handle, info, false);
-  }
+  } REMIXAPI_CATCH("UpdateRetainedInstance")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateRetainedInstances(
-      const remixapi_RetainedInstanceUpdate* updates, uint32_t count) {
+      const remixapi_RetainedInstanceUpdate* updates, uint32_t count) try {
     REMIX_FORK_RECORD(UpdateRetainedInstances, updates, count);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::UpdateRetainedBatch, count }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5496,10 +5540,10 @@ extern "C"
     }
     pushSceneCommands(remixDevice, std::move(commands));
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("UpdateRetainedInstances")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyRetainedInstances(
-      const uint64_t* handles, uint32_t count) {
+      const uint64_t* handles, uint32_t count) try {
     REMIX_FORK_RECORD(DestroyRetainedInstances, handles, count);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DestroyRetained, count }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5519,18 +5563,18 @@ extern "C"
     }
     pushSceneCommands(remixDevice, std::move(commands));
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DestroyRetainedInstances")
 
   // Batched CreateRetainedInstance (remix_c.h): one queue push for all of them.
   // Nothing is created unless every description is valid.
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateRetainedInstances(
-      const remixapi_InstanceInfo* infos, uint32_t count, uint64_t* out_handles) {
+      const remixapi_InstanceInfo* infos, uint32_t count, uint64_t* out_handles) try {
     REMIX_FORK_RECORD(CreateRetainedInstances, infos, count, out_handles);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::CreateRetained, count }; // rtx.profile.detailedLogging
     return createRetainedInstances(infos, count, out_handles);
-  }
+  } REMIXAPI_CATCH("CreateRetainedInstances")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawRetainedInstances(const float* sceneOrigin) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawRetainedInstances(const float* sceneOrigin) try {
     REMIX_FORK_RECORD(DrawRetainedInstances, sceneOrigin);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::DrawRetained, 1 }; // rtx.profile.detailedLogging
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
@@ -5560,10 +5604,10 @@ extern "C"
       static_cast<dxvk::RtxContext*>(dxvkCtx)->drainSceneCommands(cBound);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DrawRetainedInstances")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_RegisterHostSetting(
-      const remixapi_HostSettingInfo* info, remixapi_HostSettingHandle* out_handle) {
+      const remixapi_HostSettingInfo* info, remixapi_HostSettingHandle* out_handle) try {
     REMIX_FORK_RECORD(RegisterHostSetting, info, out_handle);
     if (out_handle) {
       *out_handle = 0;
@@ -5577,31 +5621,36 @@ extern "C"
     }
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("RegisterHostSetting")
 
-  REMIXAPI uint64_t REMIXAPI_CALL remixapi_GetHostSettingsGeneration(void) {
+  REMIXAPI uint64_t REMIXAPI_CALL remixapi_GetHostSettingsGeneration(void) try {
     return dxvk::host_settings::generation();
+  } catch (...) {
+    dxvk::remix_api::reportFailedCall("GetHostSettingsGeneration");
+    return 0;
   }
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetHostSettingValue(
-      remixapi_HostSettingHandle handle, double* out_value) {
+      remixapi_HostSettingHandle handle, double* out_value) try {
     if (!out_value) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     return dxvk::host_settings::getValue(handle, *out_value)
       ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-  }
+  } REMIXAPI_CATCH("GetHostSettingValue")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetHostSettingValue(
-      remixapi_HostSettingHandle handle, double value) {
+      remixapi_HostSettingHandle handle, double value) try {
     REMIX_FORK_RECORD(SetHostSettingValue, handle, value);
     return dxvk::host_settings::setValue(handle, value)
       ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-  }
+  } REMIXAPI_CATCH("SetHostSettingValue")
 
-  REMIXAPI void REMIXAPI_CALL remixapi_ClearHostSettings(void) {
+  REMIXAPI void REMIXAPI_CALL remixapi_ClearHostSettings(void) try {
     REMIX_FORK_RECORD0(ClearHostSettings);
     dxvk::host_settings::clear();
+  } catch (...) {
+    dxvk::remix_api::reportFailedCall("ClearHostSettings");
   }
 
   REMIXAPI uint32_t REMIXAPI_CALL remixapi_GetSpecGlossMaterialVersion(void) {
@@ -5624,7 +5673,7 @@ extern "C"
     return 1;
   }
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawParticleBatch(const remixapi_ParticleBatchInfo* info) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawParticleBatch(const remixapi_ParticleBatchInfo* info) try {
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
@@ -5659,7 +5708,7 @@ extern "C"
       ctx.getCommonObjects()->metaRasterParticles().queueHostBatch(ctx, std::move(cBatch));
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DrawParticleBatch")
 
   // remixapi_InstanceInfoMaterialOverrideEXT revision. The override itself is always
   // honoured; rtx.hostImport.shareGeometryAcrossMaterials only controls geometry sharing.
@@ -5668,7 +5717,7 @@ extern "C"
   }
 
   // rtx.vramBudget state for the host. Lock-free; any thread.
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetMemoryPressure(remixapi_MemoryPressureInfo* out_info) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetMemoryPressure(remixapi_MemoryPressureInfo* out_info) try {
     REMIX_FORK_RECORD(GetMemoryPressure, out_info);
     if (!out_info || out_info->structSize < sizeof(remixapi_MemoryPressureInfo)) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -5682,28 +5731,28 @@ extern "C"
     out_info->bytesToRelease     = info.bytesToRelease;
     out_info->frame              = info.frame;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("GetMemoryPressure")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_QueryStructSupport(
-      uint32_t function, remixapi_StructType sType, uint32_t* out_revision) {
+      uint32_t function, remixapi_StructType sType, uint32_t* out_revision) try {
     if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     *out_revision = remixapi_discovery::runtimeStructRevision(function, sType);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("QueryStructSupport")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_TakeIgnoredStructs(
-      remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count) {
+      remixapi_IgnoredStruct* out_entries, uint32_t capacity, uint32_t* out_count) try {
     if (!out_count) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     *out_count = s_ignoredStructs.take(out_entries, capacity);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("TakeIgnoredStructs")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_QueryFormatSupport(
-      uint32_t use, uint32_t format, remixapi_Bool* out_supported) {
+      uint32_t use, uint32_t format, remixapi_Bool* out_supported) try {
     if (!out_supported) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -5722,10 +5771,10 @@ extern "C"
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-  }
+  } REMIXAPI_CATCH("QueryFormatSupport")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateBufferFromData(
-      const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags) {
+      const void* data, uint64_t size, remixapi_BufferId id, uint32_t flags) try {
     warnUnrecorded();
     if (!data || size == 0 || id == 0 || (flags & ~REMIXAPI_BUFFER_FLAG_IMMUTABLE) != 0) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -5742,14 +5791,9 @@ extern "C"
     }
     // The copy step of CreateMeshFromBuffers reads it on the GPU, so it stays in host memory.
     ApiBuffer created;
-    try {
-      created.buffer = createApiBuffer(*remixDevice->GetDXVKDevice(), size, 0,
-                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-                                       "Remix API host buffer");
-    } catch (const dxvk::DxvkError& e) {
-      dxvk::Logger::err(dxvk::str::format("CreateBufferFromData: ", e.message()));
-      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-    }
+    created.buffer = createApiBuffer(*remixDevice->GetDXVKDevice(), size, 0,
+                                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                     "Remix API host buffer");
     if (created.buffer == nullptr || created.buffer->mapPtr(0) == nullptr) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
@@ -5761,10 +5805,10 @@ extern "C"
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateBufferFromData")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D11Buffer(
-      void* d3d11Buffer, remixapi_BufferId id, uint32_t flags) {
+      void* d3d11Buffer, remixapi_BufferId id, uint32_t flags) try {
     warnUnrecorded();
     constexpr uint32_t kBothFlags = REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES;
     if (!d3d11Buffer || id == 0 || (flags & ~kBothFlags) != 0 || (flags & kBothFlags) == kBothFlags) {
@@ -5785,10 +5829,10 @@ extern "C"
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("ImportD3D11Buffer")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D9Buffer(
-      void* d3d9Buffer, remixapi_BufferId id, uint32_t flags) {
+      void* d3d9Buffer, remixapi_BufferId id, uint32_t flags) try {
     warnUnrecorded();
     constexpr uint32_t kBothFlags = REMIXAPI_BUFFER_FLAG_IMMUTABLE | REMIXAPI_BUFFER_FLAG_HOST_WRITES;
     if (!d3d9Buffer || id == 0 || (flags & ~kBothFlags) != 0 || (flags & kBothFlags) == kBothFlags) {
@@ -5818,19 +5862,19 @@ extern "C"
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("ImportD3D9Buffer")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseBuffer(remixapi_BufferId id) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ReleaseBuffer(remixapi_BufferId id) try {
     std::lock_guard lock { s_mutex };
     if (s_buffers.erase(id) == 0) {
       countInput(dxvk::SceneInput::UnknownBuffer);
       return REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT;
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("ReleaseBuffer")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateMeshFromBuffers(
-      const remixapi_MeshDescInfo* info, remixapi_MeshHandle* out_handle) {
+      const remixapi_MeshDescInfo* info, remixapi_MeshHandle* out_handle) try {
     warnUnrecorded();
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -5871,12 +5915,7 @@ extern "C"
       countInput(reason);
       return status;
     }
-    try {
-      allocateBufferMesh(*remixDevice->GetDXVKDevice(), *mesh);
-    } catch (const dxvk::DxvkError& e) {
-      dxvk::Logger::err(dxvk::str::format("CreateMeshFromBuffers: ", e.message()));
-      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-    }
+    allocateBufferMesh(*remixDevice->GetDXVKDevice(), *mesh);
 
     emitAssetKey(remixDevice, info->pNext, info->hash, true, true);
     std::lock_guard lock { s_mutex };
@@ -5884,7 +5923,14 @@ extern "C"
       countInput(dxvk::SceneInput::LiveMesh);
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
-    s_vnextContentMade = true;
+    dxvk::RollbackGuard undoRegistration { [handle]() {
+      s_liveMeshHandles.erase(handle);
+      s_updatableMeshes.erase(handle);
+      s_updatableMeshSources.erase(handle);
+      if (s_deformingMeshes.erase(handle) != 0) {
+        s_deformingMeshCount.fetch_sub(1, std::memory_order_relaxed);
+      }
+    } };
     // The D3D9 buffers among the sources upload the host's pending writes before the copies read them.
     std::vector<std::shared_ptr<dxvk::RemixApiBufferSource>> sources = meshSources(*info);
     for (const std::shared_ptr<dxvk::RemixApiBufferSource>& source : sources) {
@@ -5905,12 +5951,14 @@ extern "C"
       cDevice->flushDeferredUploads();
       buildBufferMesh(ctx, *cMesh);
     });
+    undoRegistration.commit();
+    s_vnextContentMade = true;
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateMeshFromBuffers")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_CreateHostBuffer(
-      uint64_t size, remixapi_BufferId id, uint32_t flags, void** out_mapped) {
+      uint64_t size, remixapi_BufferId id, uint32_t flags, void** out_mapped) try {
     warnUnrecorded();
     if (!out_mapped || size == 0 || id == 0 || flags != 0) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -5929,16 +5977,9 @@ extern "C"
     // The host writes plain memory. BufferWritten copies its ranges into the device-local buffer that meshes read, in
     // command stream order, so the GPU never reads memory while the host writes it.
     ApiBuffer created;
-    try {
-      created.hostMemory = std::make_unique<uint8_t[]>(size_t(size));
-      created.buffer = createApiBuffer(*remixDevice->GetDXVKDevice(), size, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                       "Remix API host-written buffer");
-    } catch (const dxvk::DxvkError& e) {
-      dxvk::Logger::err(dxvk::str::format("CreateHostBuffer: ", e.message()));
-      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-    } catch (const std::bad_alloc&) {
-      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-    }
+    created.hostMemory = std::make_unique<uint8_t[]>(size_t(size));
+    created.buffer = createApiBuffer(*remixDevice->GetDXVKDevice(), size, 0, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                     "Remix API host-written buffer");
     if (created.buffer == nullptr) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
@@ -5949,16 +5990,18 @@ extern "C"
     if (!s_buffers.emplace(id, std::move(created)).second) {
       return REMIXAPI_ERROR_CODE_LIVE_OBJECT;
     }
+    dxvk::RollbackGuard undoRegistration { [id]() { s_buffers.erase(id); } };
     auto devLock = remixDevice->LockDevice();
     remixDevice->EmitCs([cBuffer = deviceBuffer](dxvk::DxvkContext* ctx) {
       ctx->clearBuffer(cBuffer, 0, cBuffer->info().size, 0u);
     });
+    undoRegistration.commit();
     *out_mapped = mapped;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("CreateHostBuffer")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_BufferWritten(
-      remixapi_BufferId id, uint64_t offset, uint64_t size) {
+      remixapi_BufferId id, uint64_t offset, uint64_t size) try {
     warnUnrecorded();
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -5981,15 +6024,9 @@ extern "C"
       countInput(dxvk::SceneInput::BufferRange);
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
-    dxvk::Rc<dxvk::DxvkBuffer> staging;
-    try {
-      staging = createApiBuffer(*remixDevice->GetDXVKDevice(), bytes, 0,
-                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
-                                "Remix API host-written buffer staging");
-    } catch (const dxvk::DxvkError& e) {
-      dxvk::Logger::err(dxvk::str::format("BufferWritten: ", e.message()));
-      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-    }
+    dxvk::Rc<dxvk::DxvkBuffer> staging = createApiBuffer(*remixDevice->GetDXVKDevice(), bytes, 0,
+                                                         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT,
+                                                         "Remix API host-written buffer staging");
     if (staging == nullptr || staging->mapPtr(0) == nullptr) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
@@ -6000,10 +6037,10 @@ extern "C"
       ctx->copyBuffer(cBuffer, cOffset, cStaging, 0, cSize);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("BufferWritten")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateMeshFromBuffers(
-      remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo* info) {
+      remixapi_MeshHandle mesh, const remixapi_MeshUpdateInfo* info) try {
     warnUnrecorded();
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -6063,9 +6100,9 @@ extern "C"
       rereadBufferMesh(ctx, *cMesh, cSubmesh, cFirst, cCount);
     });
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("UpdateMeshFromBuffers")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetSceneConventions(const remixapi_SceneConventionsInfo* info) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetSceneConventions(const remixapi_SceneConventionsInfo* info) try {
     warnUnrecorded();
     constexpr uint32_t kKnownFlags = REMIXAPI_SCENE_CONVENTIONS_FLAG_CONVERT_WORLD | REMIXAPI_SCENE_CONVENTIONS_FLAG_FRONT_FACE_CCW |
                                      REMIXAPI_VNEXT_FLAG_STRICT_CHAIN;
@@ -6119,10 +6156,10 @@ extern "C"
       convertWorld ? (info->leftHanded != 0 ? "left-handed, scale " : "right-handed, scale ") : "",
       convertWorld ? std::to_string(scale) : std::string()));
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetSceneConventions")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DescribeInstances(
-      const remixapi_InstanceDescInfo* infos, uint32_t count) {
+      const remixapi_InstanceDescInfo* infos, uint32_t count) try {
     warnUnrecorded();
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -6159,9 +6196,25 @@ extern "C"
     }
 
     std::vector<dxvk::scene::SceneCommand> commands;
-    commands.reserve(size_t(count) * 2);
+    commands.reserve(size_t(count) * 3);
+    // What each description replaced. The undo runs backwards, because an id can be described twice.
+    struct Replaced {
+      uint64_t id;
+      bool live;
+      VNextInstance entry;
+    };
+    std::vector<Replaced> replaced;
+    replaced.reserve(count);
     std::lock_guard lock { s_mutex };
-    s_vnextContentMade = true;
+    dxvk::RollbackGuard undoDescriptions { [&replaced]() {
+      for (auto it = replaced.rbegin(); it != replaced.rend(); ++it) {
+        if (it->live) {
+          s_vnextInstances[it->id] = std::move(it->entry);
+        } else {
+          s_vnextInstances.erase(it->id);
+        }
+      }
+    } };
     for (uint32_t i = 0; i < count; ++i) {
       VNextDescription& d = described[i];
       const auto found = s_vnextInstances.find(d.id);
@@ -6171,6 +6224,8 @@ extern "C"
                                (d.engineObject != found->second.engineObject || d.generation != found->second.generation);
       VNextInstance& entry = live ? found->second : s_vnextInstances[d.id];
       const bool wasVisible = entry.visible;
+      // The move leaves the entry's handle, identity and visibility readable. The description is replaced below.
+      replaced.push_back({ d.id, live, std::move(entry) });
       if (!live || (otherObject && !d.inheritHistory)) {
         if (live) {
           commands.push_back(sceneDestroy(entry.handle));
@@ -6196,11 +6251,13 @@ extern "C"
       entry.stream = d.stream;
     }
     pushSceneCommands(remixDevice, std::move(commands));
+    undoDescriptions.commit();
+    s_vnextContentMade = true;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DescribeInstances")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_UpdateInstances(
-      const remixapi_InstanceUpdate* updates, uint32_t count) {
+      const remixapi_InstanceUpdate* updates, uint32_t count) try {
     warnUnrecorded();
     if (count == 0) {
       return REMIXAPI_ERROR_CODE_SUCCESS;
@@ -6310,18 +6367,19 @@ extern "C"
         }
       }
     }
+    if (!commands.empty()) {
+      pushSceneCommands(remixDevice, std::move(commands));
+    }
+    // The commands are queued first, so a failure leaves the entries as the scene has them.
     for (auto& [id, s] : staged) {
       VNextInstance& entry = s_vnextInstances[id];
       entry.desc = std::move(s.desc);
       entry.visible = s.visible;
     }
-    if (!commands.empty()) {
-      pushSceneCommands(remixDevice, std::move(commands));
-    }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("UpdateInstances")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyInstances(const uint64_t* ids, uint32_t count) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DestroyInstances(const uint64_t* ids, uint32_t count) try {
     warnUnrecorded();
     dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
     if (!remixDevice) {
@@ -6335,8 +6393,15 @@ extern "C"
     }
     std::vector<dxvk::scene::SceneCommand> commands;
     commands.reserve(count);
+    std::vector<decltype(s_vnextInstances)::node_type> removed;
+    removed.reserve(count);
     bool unknown = false;
     std::lock_guard lock { s_mutex };
+    dxvk::RollbackGuard undoRemoval { [&removed]() {
+      for (auto& node : removed) {
+        s_vnextInstances.insert(std::move(node));
+      }
+    } };
     for (uint32_t i = 0; i < count; ++i) {
       const auto found = s_vnextInstances.find(ids[i]);
       if (found == s_vnextInstances.end()) {
@@ -6345,16 +6410,17 @@ extern "C"
         continue;
       }
       commands.push_back(sceneDestroy(found->second.handle));
-      s_vnextInstances.erase(found);
+      removed.push_back(s_vnextInstances.extract(found));
     }
     if (!commands.empty()) {
       pushSceneCommands(remixDevice, std::move(commands));
     }
+    undoRemoval.commit();
     return unknown ? REMIXAPI_ERROR_CODE_UNKNOWN_OBJECT : REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("DestroyInstances")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_InitializeLibrary(const remixapi_InitializeLibraryInfo* info,
-                                                                       remixapi_Interface* out_result) {
+                                                                       remixapi_Interface* out_result) try {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_INITIALIZE_LIBRARY_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -6428,7 +6494,7 @@ extern "C"
     // Older clients allocate a shorter interface, so only the prefix they know is written.
     std::memcpy(out_result, &interf, remixapi_version::clientInterfaceSize(info->version));
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("InitializeLibrary")
 
 }
 
@@ -6437,6 +6503,26 @@ namespace dxvk {
 
     RemixApiDevice* registeredDevice() {
       return tryAsDxvk();
+    }
+
+    remixapi_ErrorCode reportFailedCall(const char* function) noexcept {
+      // Writing the log line allocates, which can fail as well when the host is out of memory.
+      try {
+        std::string reason = "unknown exception";
+        try {
+          throw;
+        } catch (const DxvkError& e) {
+          reason = e.message();
+        } catch (const std::bad_alloc&) {
+          reason = "out of memory";
+        } catch (const std::exception& e) {
+          reason = e.what();
+        } catch (...) {
+        }
+        Logger::err(str::format("[RemixAPI] ", function, " failed: ", reason));
+      } catch (...) {
+      }
+      return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
 
     void registerDevice(std::unique_ptr<RemixApiDevice> device, uint32_t outputWidth, uint32_t outputHeight) {

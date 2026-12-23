@@ -24,6 +24,7 @@
 #include "rtx_texture_update.h"           // TextureRegion, validateTexturePatch, textureMipBlit
 
 #include "../../util/util_once.h"         // ONCE
+#include "../../util/util_rollback.h"     // RollbackGuard
 #include "../../util/xxHash/xxhash.h"     // XXH64_hash_t
 
 #include <remix/remix_c.h>                // remixapi_ErrorCode, REMIXAPI_ERROR_CODE_*
@@ -670,13 +671,25 @@ namespace fork_hooks {
 
     // A create without the replace flag over a live hash keeps the live image (addTexture), so the entry stays too.
     const bool replaces = hostImport && (hostImport->flags & REMIXAPI_TEXTURE_HOST_IMPORT_FLAG_REPLACE) != 0;
+    std::optional<ApiTexture> previous;
     {
       std::lock_guard lock { s_apiTexturesMutex };
       auto [entry, isNew] = s_apiTextures.try_emplace(info->hash, apiTexture);
+      if (!isNew) {
+        previous = entry->second;
+      }
       if (!isNew && replaces) {
         entry->second = apiTexture;
       }
     }
+    RollbackGuard undoRegistration { [&previous, hash = info->hash]() {
+      std::lock_guard lock { s_apiTexturesMutex };
+      if (previous) {
+        s_apiTextures[hash] = *previous;
+      } else {
+        s_apiTextures.erase(hash);
+      }
+    } };
 
     remixDevice->EmitCs([
       cHash          = info->hash,
@@ -744,6 +757,7 @@ namespace fork_hooks {
       // Flag 1 (kTextureFlagsDefault) lets the texture be assigned to categories in the UI.
       ctx->getCommonObjects()->getImgui().AddTexture(cHash, cImageView, 1);
     });
+    undoRegistration.commit();
 
     *out_handle = handle;
     return REMIXAPI_ERROR_CODE_SUCCESS;

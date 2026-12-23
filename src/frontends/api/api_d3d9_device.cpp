@@ -39,6 +39,7 @@
 #include "../../d3d9/d3d9_texture.h"
 #include "../../dxvk/rtx_render/rtx_fork_api_recorder.h"
 #include "../../dxvk/rtx_render/rtx_remix_api_device.h"
+#include "../../dxvk/rtx_render/rtx_remix_api_guard.h"
 
 namespace dxvk {
   HRESULT CreateD3D9(
@@ -261,7 +262,7 @@ namespace {
   // HdRemix has editorModeEnabled=true
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_CreateD3D9_legacy(
     remixapi_Bool editorModeEnabled,
-    IDirect3D9Ex** out_pD3D9) {
+    IDirect3D9Ex** out_pD3D9) try {
     REMIX_FORK_RECORD_DXVK(CreateD3D9, dxvk_CreateD3D9_legacy, editorModeEnabled, out_pD3D9);
     auto i = remixapi_StartupInfo {};
     {
@@ -273,10 +274,10 @@ namespace {
       static_assert(sizeof(remixapi_StartupInfo) == 40, "If changing, also set defaults here");
     }
     return createD3D9(i, out_pD3D9);
-  }
+  } REMIXAPI_CATCH("dxvk_CreateD3D9_legacy")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_RegisterD3D9Device(
-    IDirect3DDevice9Ex* d3d9Device) {
+    IDirect3DDevice9Ex* d3d9Device) try {
     if (!d3d9Device) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -305,12 +306,12 @@ namespace {
     const bool hostOwned = dxvkInterface != nullptr && dxvkInterface->IsCreatedByRemixApi();
     remix_api::registerDevice(std::make_unique<ApiD3D9Device>(dxvkDevice, dxvkD3d9Ex, hostOwned), width, height);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("dxvk_RegisterD3D9Device")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_GetExternalSwapchain(
     uint64_t* out_vkImage,
     uint64_t* out_vkSemaphoreRenderingDone,
-    uint64_t* out_vkSemaphoreResumeSemaphore) {
+    uint64_t* out_vkSemaphoreResumeSemaphore) try {
     REMIX_FORK_RECORD_DXVK(GetExternalSwapchain, dxvk_GetExternalSwapchain, out_vkImage, out_vkSemaphoreRenderingDone, out_vkSemaphoreResumeSemaphore);
     ApiD3D9Device* host = registeredD3D9();
     if (!host) {
@@ -326,11 +327,11 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-  }
+  } REMIXAPI_CATCH("dxvk_GetExternalSwapchain")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_GetVkImage(
     IDirect3DSurface9* source,
-    uint64_t* out_vkImage) {
+    uint64_t* out_vkImage) try {
     REMIX_FORK_RECORD_DXVK(GetVkImage, dxvk_GetVkImage, source, out_vkImage);
     if (!remix_api::registeredDevice()) {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
@@ -346,11 +347,11 @@ namespace {
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-  }
+  } REMIXAPI_CATCH("dxvk_GetVkImage")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_CopyRenderingOutput(
     IDirect3DSurface9* destination,
-    remixapi_dxvk_CopyRenderingOutputType type) {
+    remixapi_dxvk_CopyRenderingOutputType type) try {
     REMIX_FORK_RECORD_DXVK(CopyRenderingOutput, dxvk_CopyRenderingOutput, destination, type);
     ApiD3D9Device* host = registeredD3D9();
     if (!host) {
@@ -373,11 +374,11 @@ namespace {
       }
       return static_cast<D3D9Surface*>(backBuffer.ptr())->GetCommonTexture()->GetImage();
     });
-  }
+  } REMIXAPI_CATCH("dxvk_CopyRenderingOutput")
 
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_GetTextureHash(
     IDirect3DTexture9* texture,
-    uint64_t* out_hash) {
+    uint64_t* out_hash) try {
     REMIX_FORK_RECORD_DXVK(GetTextureHash, dxvk_GetTextureHash, texture, out_hash);
     if (!texture || !out_hash) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -396,7 +397,7 @@ namespace {
 
     *out_hash = image->getHash();
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("dxvk_GetTextureHash")
 
   // Whether Remix can sample the texture's own image for as long as the host does not write it. The GPU writes render
   // targets and generated mips, and an image outside SHADER_READ_ONLY_OPTIMAL does not match the bindless table.
@@ -490,7 +491,7 @@ namespace {
   remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_GetSharedD3D11TextureHandle(
     void** out_sharedHandle,
     uint32_t* out_width,
-    uint32_t* out_height) {
+    uint32_t* out_height) try {
     REMIX_FORK_RECORD_DXVK(GetSharedD3D11TextureHandle, dxvk_GetSharedD3D11TextureHandle, out_sharedHandle, out_width, out_height);
     if (!remix_api::registeredDevice()) {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
@@ -499,9 +500,9 @@ namespace {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-  }
+  } REMIXAPI_CATCH("dxvk_GetSharedD3D11TextureHandle")
 
-  remixapi_ErrorCode REMIXAPI_CALL remixapi_Startup(const remixapi_StartupInfo* info) {
+  remixapi_ErrorCode REMIXAPI_CALL remixapi_Startup(const remixapi_StartupInfo* info) try {
     if (!info || info->sType != REMIXAPI_STRUCT_TYPE_STARTUP_INFO) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
@@ -574,7 +575,7 @@ namespace {
       assert(registeredD3D9());
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("Startup")
 
 } // anonymous namespace
 
@@ -586,11 +587,11 @@ extern "C" {
     uint32_t                encoding,
     uint32_t                flags,
     uint64_t*               out_hash,
-    remixapi_TextureHandle* out_handle) {
+    remixapi_TextureHandle* out_handle) try {
     return importD3D9Texture(d3d9Texture, hash, encoding, flags, out_hash, out_handle);
-  }
+  } REMIXAPI_CATCH("ImportD3D9TextureVNext")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ConfigureExternalFrame(remixapi_ExternalFrameEXT* frame) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ConfigureExternalFrame(remixapi_ExternalFrameEXT* frame) try {
     using namespace dxvk;
     ApiD3D9Device* host = registeredD3D9();
     if (!host) {
@@ -646,7 +647,7 @@ extern "C" {
     frame->readySemaphore = handles.ready;
     frame->releasedSemaphore = handles.released;
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("ConfigureExternalFrame")
 
 }
 

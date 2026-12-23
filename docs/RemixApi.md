@@ -154,6 +154,19 @@ read. Both functions may be called from any thread. They are not recorded by
 `rtx.apiRecord`, since they change nothing. Callers that pass a version
 before 1.1 do not get these slots.
 
+### When a call fails
+
+No C++ exception leaves the runtime. A call that fails inside, mostly because
+memory ran out, returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE`, writes one
+`[RemixAPI] <function> failed` line to the log and changes nothing:
+
+- A create that failed has made no object. Its handle is not live, so the same
+  create can be sent again, and there is nothing to destroy.
+- An update that failed leaves the object as it was.
+- When memory ran out, release what the game no longer shows, and wait a second
+  or so before the next try. `remixapi_GetMemoryPressure` says how much to
+  release.
+
 ### `Startup` / `Shutdown`
 
 ```c

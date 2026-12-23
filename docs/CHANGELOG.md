@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-23
 
+### Fix: a Remix API call that runs out of memory returns an error instead of ending the game
+Allocations in the runtime throw when they fail, and only a few API functions caught that, so a failed mesh, texture or material create ended the host's process. Every exported API function now catches it, logs it and returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE`. A create that failed leaves nothing registered: a material, mesh, texture, buffer, config layer or instance is live only after its command is queued, so the host can send the same create again.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_util_rollback.cpp`.
+- Docs: [RemixApi.md](RemixApi.md#when-a-call-fails)
+
 ### Fix: maps made from game textures no longer stay in video memory for the whole session
 The D3D9 path makes its own maps from some game textures: repacked gloss maps, glow maps and second views of normal maps. They stayed after the game had released the texture, and two of the three tables were emptied all at once when they were full. Now the game's texture goes as soon as the game releases it, and the map made from it stays for another 30 seconds in case the game loads the same texture again. Maps of textures that are only out of view stay, and go only when video memory is low or the table is full: the longest unused first, at most 8 every half second, and never one used in the last 10 seconds. When maps are needed again within a minute after they went, these times grow up to 8 times. Game textures that were released right after their first draw, or brought back by a kept material, now leave the texture cache as well.
 - Options: none. A `[DerivedTextures]` log line counts the maps that went and those that were made again within a minute.
