@@ -434,7 +434,7 @@ exe = executable('test_usd_detail_layers', files('test_usd_detail_layers.cpp'),
 test('test_usd_detail_layers', exe, env: test_env)
 tests += exe
 
-# The numbers and colors of the ray views (self-contained, no runtime link).
+# The numbers, colors and boxes of the ray views (self-contained, no runtime link).
 exe = executable('test_ray_views', files('test_ray_views.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_ray_views', exe, env: test_env)
 tests += exe

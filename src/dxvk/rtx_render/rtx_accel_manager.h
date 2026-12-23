@@ -33,7 +33,7 @@
 #include "rtx_gpu_crash_recorder.h"
 #include "rtx_staging.h"
 #include "rtx_point_instancer_system.h"
-#include "rtx_ray_view_data.h"
+#include "rtx_ray_scene_boxes.h"
 #include "../util/util_vector.h"
 #include "../util/util_matrix.h"
 #include "../util/util_struct_hash.h"
@@ -408,12 +408,18 @@ public:
   uint32_t getPointInstancerBatchCount() const { return uint32_t(m_pointInstancerBatches.size()); }
 
   // rtx.accelDirtyLogTopN: logs [AccelDirty] (top N meshes dirtying merged buckets since the
-  // last call) and [AccelSpatial] (merged bucket extent / overlap), then resets the tally.
+  // last call) and [AccelSpatial] (merged bucket extent and the boxes on the way of a camera ray), then resets the tally.
   void logDirtyAttribution(uint32_t topN, uint32_t frames, const std::vector<RtInstance*>& liveInstances);
 
   // Fills one entry of RAY_VIEW_SURFACE_* bits for each surface slot, for the ray views (rtx_ray_scene.cpp).
   // Valid from the preparation of the scene to the end of the frame.
   void describeSurfaceTrees(std::vector<uint32_t>& descriptions) const;
+
+  // Collects the box of every tree and placement in the TLASes of the last frame, and counts those on the way of a grid
+  // of rays from the main camera (rtx_ray_scene.cpp). After the end of a frame, instances may be gone that the buckets
+  // still name, so pass the live ones then.
+  RaySceneOverlap measureBoxesOnRays(const std::unordered_set<const RtInstance*>* liveInstances, RaySceneBoxes& boxes,
+                                     RaySceneCamera& camera) const;
 
 private:
   enum class DirtyReason : uint32_t { Move, Hide, Geometry, Omm, Relinked, KeyChange, Identity, Count };
@@ -595,6 +601,9 @@ private:
   uint32_t findCachedBucketOf(RtInstance* instance) const;
   // The bucket holding this (live) instance in either bookkeeping mode, or null (rtx_ray_scene.cpp).
   const CachedBucketState* findBucketOf(RtInstance* instance) const;
+  // Collects the boxes for measureBoxesOnRays. cameraPosition decides which placements are culled by their distance.
+  void collectRaySceneBoxes(const Vector3& cameraPosition, const std::unordered_set<const RtInstance*>* liveInstances,
+                            RaySceneBoxes& boxes) const;
   // The kind of tree that holds the instance, with the bucket from findBucketOf (rtx_ray_scene.cpp).
   RayTreeKind treeKindOf(const RtInstance& instance, const CachedBucketState* bucket) const;
   // Uids of m_cachedBuckets in the same order, so the per-instance lookup binary-searches a small

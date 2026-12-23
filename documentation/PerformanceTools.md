@@ -83,7 +83,26 @@ What to look for:
 
 - **Something that stands still has the moving color.** The game or a mod sends its vertices again all the time, so Remix has to treat it as moving. This costs time in every frame.
 - **Many copies of one thing are merged or have their own trees.** If each copy is a mesh with different vertices, Remix cannot see that they are the same. As a mod author, use one mesh and place it several times.
-- **A merged tree reaches across the whole place.** Then every ray that crosses it has to search it. The number of boxes on the way of a ray is a better measure of this than the color.
+- **A merged tree reaches across the whole place.** Then every ray that crosses it has to search it. [Count the boxes](#boxes-on-the-way-of-a-ray) to see how much this matters.
+
+### Boxes on the way of a ray
+
+This one is a number and a small picture in the menu instead of a view: open **Boxes on the Way of a Ray** below the ray views and press **Count the Boxes**.
+
+Every [tree](#kind-of-tree) has a box around it, and so has every place where a repeated tree stands. A ray has to look into each box on its way, even if it hits nothing in there. A scene is fast when few boxes lie behind each other, and slow when large boxes overlap. The menu names:
+
+- how many boxes lie on the way of a ray: the average, the number that 95 % of the rays stay below, and the most;
+- how many boxes the camera is inside of. Every ray starts in those and has to look into all of them;
+- the same numbers for each kind of tree. *Effects* are smoke, sparks and others that Remix draws without a fixed order. They have trees of their own;
+- a small picture of the scene as the camera saw it. The brighter a cell, the more boxes lie on its way.
+
+Remix counts once for each press, on 64 x 36 rays, so you can count, change something and count again. The numbers also go to the log as `[RayBoxes]`. They are an upper limit: the count includes the boxes behind a wall, which a real ray does not reach. Boxes of characters are those of their rest pose.
+
+What to do about high numbers:
+
+- **The camera is inside many merged boxes.** Merged trees reach too far. Set a smaller **Merged BLAS World Cell Size** (in the Rendering tab under Geometry, Acceleration Structure Tuning), or check that the game's scene scale is right, because the automatic size follows it.
+- **The camera is inside many boxes of single meshes.** Some meshes are much larger than what they show, for example one mesh that holds things from all over a level. Split them into parts that lie close together.
+- **Many repeated boxes lie behind each other.** Dense grass or plants are the usual reason. Put several plants into one mesh, so that there are fewer places.
 
 ## Lines in the log
 

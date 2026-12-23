@@ -51,6 +51,20 @@ namespace dxvk {
     rayViewColor(255, 250, 190),
   };
 
+  // Returns the color at a place on the heat scale, from 0 (cheap) to 1 (expensive).
+  constexpr uint32_t rayViewHeatColor(float amount) {
+    constexpr size_t kLast = sizeof(kRayViewHeatColors) / sizeof(kRayViewHeatColors[0]) - 1;
+    const float position = std::clamp(amount, 0.0f, 1.0f) * float(kLast);
+    const size_t index = std::min(size_t(position), kLast - 1);
+    const float share = position - float(index);
+    const auto blend = [&](uint32_t shift) {
+      const float from = float((kRayViewHeatColors[index] >> shift) & 0xFF);
+      const float to = float((kRayViewHeatColors[index + 1] >> shift) & 0xFF);
+      return uint32_t(from + (to - from) * share + 0.5f);
+    };
+    return rayViewColor(blend(0), blend(8), blend(16));
+  }
+
   // The cutout view: rays stop at cutouts with a micromap, or at ones without. Blue and orange stay apart without
   // full color vision.
   constexpr uint32_t kRayViewCutoutColors[] = {

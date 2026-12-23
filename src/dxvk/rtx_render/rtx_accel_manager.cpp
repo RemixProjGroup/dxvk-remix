@@ -733,25 +733,7 @@ namespace dxvk {
       world.maxPos = p;
       return world;
     }
-    for (uint32_t corner = 0; corner < 8; ++corner) {
-      const Vector3 c((corner & 1) ? box->maxPos.x : box->minPos.x,
-                      (corner & 2) ? box->maxPos.y : box->minPos.y,
-                      (corner & 4) ? box->maxPos.z : box->minPos.z);
-      const Vector3 w = (objectToWorld * Vector4(c, 1.0f)).xyz();
-      for (uint32_t a = 0; a < 3; ++a) {
-        world.minPos[a] = std::min(world.minPos[a], w[a]);
-        world.maxPos[a] = std::max(world.maxPos[a], w[a]);
-      }
-    }
-    return world;
-  }
-
-  static float aabbSurfaceArea(const AxisAlignedBoundingBox& box) {
-    if (!box.isValid()) {
-      return 0.f;
-    }
-    const Vector3 d = box.maxPos - box.minPos;
-    return 2.f * (d.x * d.y + d.y * d.z + d.z * d.x);
+    return box->getTransformedBox(objectToWorld);
   }
 
   // rtx.mergedBucketCellSize: the grid cell of an instance's bounding-box centre, hashed. originShift
@@ -827,10 +809,9 @@ namespace dxvk {
     }
     m_dirtyAttribution.clear();
 
-    // [AccelSpatial]: how much the merged buckets overlap in world space.
+    // [AccelSpatial]: how far the merged buckets reach, and how many boxes a camera ray passes through.
     std::unordered_set<const RtInstance*> live(liveInstances.begin(), liveInstances.end());
     AxisAlignedBoundingBox scene;
-    double sumArea = 0.0;
     std::vector<float> diagonals;
     diagonals.reserve(m_cachedBuckets.size());
     uint32_t measured = 0;
@@ -869,19 +850,22 @@ namespace dxvk {
       }
       measured++;
       scene.unionWith(box);
-      sumArea += aabbSurfaceArea(box);
       diagonals.push_back(length(box.maxPos - box.minPos));
     }
     if (measured == 0 || !scene.isValid()) {
       return;
     }
     std::sort(diagonals.begin(), diagonals.end());
-    const float sceneArea = std::max(aabbSurfaceArea(scene), 1e-6f);
+    RaySceneBoxes boxes;
+    RaySceneCamera camera;
+    const RaySceneOverlap overlap = measureBoxesOnRays(&live, boxes, camera);
     Logger::info(str::format("[AccelSpatial] ", measured, " merged buckets | bucket AABB diagonal median ", diagonals[diagonals.size() / 2],
       ", p90 ", diagonals[(diagonals.size() * 9) / 10], ", max ", diagonals.back(),
       " | scene diagonal ", length(scene.maxPos - scene.minPos),
-      " | overlap (sum of bucket surface areas / scene surface area) ", sumArea / sceneArea,
-      " (1 = disjoint, ", measured, " = every bucket spans the scene) | cell size ", RtxOptions::effectiveMergedBucketCellSize(),
+      " | boxes on the way of a camera ray, of all trees and placements: average ", overlap.average, " (merged ",
+      overlap.averageInGroup[size_t(RayTreeKind::Merged)], "), 95 % of rays at most ", overlap.nearlyAll, ", most ", overlap.most,
+      " | camera inside ", overlap.aroundCamera, " of ", overlap.boxes, " boxes, ", overlap.unknownBoxes, " more of unknown size",
+      " | cell size ", RtxOptions::effectiveMergedBucketCellSize(),
       " | buckets: ", bucketInstances, " instances (", sceneOwned, " scene-owned), single-instance ", singleInstance,
       ", preserve all/none/mixed ", allPreserve, "/", nonePreserve, "/", mixedPreserve,
       ", with OMM users ", ommBuckets, ", unordered ", unorderedBuckets));

@@ -208,6 +208,8 @@ The developer menu can replace the picture with colors that show where rays are 
 - Ray Cost: how long the graphics card works on the ray of each pixel, as a heat map with a scale. It needs `VK_KHR_shader_clock`, which the runtime now enables where the driver has it. On other cards the menu says that this view does not work there.
 - Cutout Stops: how often a ray has to stop at a cutout to look for a hole in its texture. Cutouts with an opacity micromap are blue, cutouts without one are orange, and the menu says what to do about them.
 - Kind of Tree: whether each mesh shares its acceleration structure with others, has its own, is placed several times, or counts as moving, each in its own color with its share of the picture.
+- Boxes on the Way of a Ray: a button that counts how many boxes of trees and placements the camera's rays pass through, and how many the camera is inside of, with a small picture and a `[RayBoxes]` log line. It counts once for each press.
+- The `[AccelSpatial]` log line names the same numbers. Its overlap number is gone: it compared the merged boxes with the size of the whole world, so it stayed low however much they overlapped around the camera.
 - Cost: nothing while off. A compute pass of its own traces the camera rays again, so no path tracing shader changed. Not measured or seen in a game yet.
 - Options: added `rtx.rayViews.view` (default 0, off) and `rtx.rayViews.bounce` (off). Neither is saved, and no graphics preset sets them.
 - Commits: the commit that adds this entry.

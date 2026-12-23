@@ -28,6 +28,8 @@
 #include "rtx_instance_manager.h"
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_options.h"
+#include "rtx_point_instancer_system.h"
+#include "rtx_scene_manager.h"
 #include "rtx/pass/ray_views/ray_view_args.h"
 
 namespace dxvk {
@@ -52,6 +54,58 @@ namespace dxvk {
       const XXH64_hash_t hash = OpacityMicromapManager::getOpacityMicromapHash(instance);
       return std::any_of(blas.boundOmms.begin(), blas.boundOmms.end(),
                          [hash](const PooledBlas::BoundOmm& omm) { return omm.hash == hash; });
+    }
+
+    // Returns a hash that names the mesh in every run of the game. It is the number that the [AccelDirty] line shows.
+    uint64_t hashOfMesh(const RasterGeometry& geometry) {
+      return geometry.externalMesh != nullptr
+        ? reinterpret_cast<uint64_t>(geometry.externalMesh)
+        : uint64_t(geometry.hashes[HashComponents::VertexPosition]);
+    }
+
+    void setBounds(RaySceneBox& box, const AxisAlignedBoundingBox& bounds) {
+      for (uint32_t axis = 0; axis < 3; ++axis) {
+        box.min[axis] = bounds.minPos[axis];
+        box.max[axis] = bounds.maxPos[axis];
+      }
+    }
+
+    // Returns the box of one placement of an instance's mesh.
+    RaySceneBox boxOfMesh(const RtInstance& instance, const Matrix4& objectToWorld) {
+      const BlasEntry& entry = *instance.getBlas();
+      const RasterGeometry& geometry = entry.input.getGeometryData();
+      RaySceneBox box;
+      if (geometry.boundingBox.isValid()) {
+        setBounds(box, geometry.boundingBox.getTransformedBox(objectToWorld));
+        const bool changesShape = entry.input.getSkinningState().numBones != 0 || entry.deforming;
+        box.bounds = changesShape ? RayBoxBounds::Approximate : RayBoxBounds::Exact;
+      } else {
+        const Vector3 position = objectToWorld[3].xyz();
+        setBounds(box, { position, position });
+      }
+      box.meshes = 1;
+      box.triangles = entry.modifiedGeometryData.calculatePrimitiveCount();
+      box.hash = hashOfMesh(geometry);
+      return box;
+    }
+
+    // Adds a mesh to the box of its merged tree.
+    void addMesh(RaySceneBox& tree, const RaySceneBox& mesh) {
+      if (mesh.bounds != RayBoxBounds::Unknown) {
+        for (uint32_t axis = 0; axis < 3; ++axis) {
+          const bool first = tree.bounds == RayBoxBounds::Unknown;
+          tree.min[axis] = first ? mesh.min[axis] : std::min(tree.min[axis], mesh.min[axis]);
+          tree.max[axis] = first ? mesh.max[axis] : std::max(tree.max[axis], mesh.max[axis]);
+        }
+        const bool exact = mesh.bounds == RayBoxBounds::Exact && (tree.meshes == 0 || tree.bounds == RayBoxBounds::Exact);
+        tree.bounds = exact ? RayBoxBounds::Exact : RayBoxBounds::Approximate;
+      } else if (tree.bounds == RayBoxBounds::Exact) {
+        // The tree is larger than its known meshes.
+        tree.bounds = RayBoxBounds::Approximate;
+      }
+      tree.meshes += 1;
+      tree.triangles += mesh.triangles;
+      tree.hash += XXH3_64bits(&mesh.hash, sizeof(mesh.hash));
     }
 
   }
@@ -112,6 +166,110 @@ namespace dxvk {
       }
       descriptions[slot] = description;
     }
+  }
+
+  void AccelManager::collectRaySceneBoxes(const Vector3& cameraPosition, const std::unordered_set<const RtInstance*>* liveInstances,
+                                          RaySceneBoxes& boxes) const {
+    const bool separateEffects = RtxOptions::enableSeparateUnorderedApproximations();
+    const auto isUsable = [liveInstances](const RtInstance* instance) {
+      return (liveInstances == nullptr || liveInstances->count(instance) != 0) && instance->getBlas() != nullptr;
+    };
+    const auto addTree = [&boxes](RaySceneBox& box) {
+      box.tree = uint32_t(boxes.trees.size());
+      boxes.trees.push_back(box);
+    };
+
+    for (const CachedBucketState& bucket : m_cachedBuckets) {
+      if (bucket.invalidated) {
+        continue;
+      }
+      RaySceneBox tree;
+      tree.kind = bucket.key.isVolatile ? RayTreeKind::Moving : RayTreeKind::Merged;
+      tree.isEffect = bucket.isUnordered && separateEffects;
+      for (const RtInstance* instance : bucket.instances) {
+        if (!isUsable(instance)) {
+          continue;
+        }
+        RaySceneBox mesh = boxOfMesh(*instance, instance->surface.objectToWorld);
+        mesh.kind = tree.kind;
+        mesh.isEffect = tree.isEffect;
+        mesh.tree = uint32_t(boxes.trees.size());
+        addMesh(tree, mesh);
+        boxes.mergedMeshes.push_back(mesh);
+      }
+      if (tree.meshes != 0) {
+        addTree(tree);
+      }
+    }
+
+    const bool cullPlacements = RtxPointInstancerSystem::enable();
+    const float cullingRadius = RtxPointInstancerSystem::cullingRadius();
+    for (size_t slot = 0; slot < m_reorderedSurfaces.size();) {
+      RtInstance* instance = m_reorderedSurfaces[slot];
+      // The placements of a repeated mesh are one instance with many slots.
+      const size_t firstSlot = slot;
+      while (slot < m_reorderedSurfaces.size() && m_reorderedSurfaces[slot] == instance) {
+        ++slot;
+      }
+      if (!isUsable(instance) || instance->getVkInstance().mask == 0 || instance->getBlas()->dynamicBlas == nullptr ||
+          findBucketOf(instance) != nullptr) {
+        continue;
+      }
+      const RtSurface& surface = instance->surface;
+      const RayTreeKind kind = treeKindOf(*instance, nullptr);
+      const bool isEffect = instance->usesUnorderedApproximations() && separateEffects;
+      const bool isRepeated = surface.instancesToObject != nullptr;
+      const bool cullable = cullPlacements && (!surface.instancesFromHost || RtxPointInstancerSystem::cullHostInstancers());
+      const size_t placements = isRepeated ? std::min(slot - firstSlot, surface.instancesToObject->size()) : 1;
+      for (size_t placement = 0; placement < placements; ++placement) {
+        const Matrix4 objectToWorld = isRepeated ? surface.objectToWorld * (*surface.instancesToObject)[placement] : surface.objectToWorld;
+        if (isRepeated && cullable && length(objectToWorld[3].xyz() - cameraPosition) > cullingRadius) {
+          continue;
+        }
+        RaySceneBox box = boxOfMesh(*instance, objectToWorld);
+        box.kind = kind;
+        box.isEffect = isEffect;
+        addTree(box);
+      }
+    }
+
+    // Billboards that turn to each ray are boxes without triangles. prepareSceneData appends them after the other effects.
+    const auto& effects = m_mergedInstances[Tlas::Unordered];
+    for (size_t i = m_mergedInstancesBaselineCount[Tlas::Unordered]; i < effects.size(); ++i) {
+      const float (&transform)[3][4] = effects[i].transform.matrix;
+      RaySceneBox box;
+      for (uint32_t axis = 0; axis < 3; ++axis) {
+        // The box reaches from -1 to 1 on each of its own axes.
+        const float extent = std::abs(transform[axis][0]) + std::abs(transform[axis][1]) + std::abs(transform[axis][2]);
+        box.min[axis] = transform[axis][3] - extent;
+        box.max[axis] = transform[axis][3] + extent;
+      }
+      box.kind = RayTreeKind::Moving;
+      box.bounds = RayBoxBounds::Exact;
+      box.isEffect = true;
+      box.meshes = 1;
+      addTree(box);
+    }
+  }
+
+  RaySceneOverlap AccelManager::measureBoxesOnRays(const std::unordered_set<const RtInstance*>* liveInstances, RaySceneBoxes& boxes,
+                                                   RaySceneCamera& camera) const {
+    const RtCamera& mainCamera = m_device->getCommon()->getSceneManager().getCamera();
+    const Vector3 position = mainCamera.getPosition();
+    const Vector3 forward = normalize(mainCamera.getDirection());
+    const Vector3 right = normalize(mainCamera.getRight());
+    const Vector3 up = normalize(mainCamera.getUp());
+    for (uint32_t axis = 0; axis < 3; ++axis) {
+      camera.position[axis] = position[axis];
+      camera.forward[axis] = forward[axis];
+      camera.right[axis] = right[axis];
+      camera.up[axis] = up[axis];
+    }
+    camera.tanHalfHeight = std::tan(mainCamera.getFov() * 0.5f);
+    camera.tanHalfWidth = camera.tanHalfHeight * mainCamera.getAspectRatio();
+
+    collectRaySceneBoxes(position, liveInstances, boxes);
+    return countBoxesOnRays(boxes.trees, camera);
   }
 
 }

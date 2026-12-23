@@ -421,6 +421,7 @@ dxvk_src = files([
   'rtx_render/rtx_ray_reconstruction.cpp',
   'rtx_render/rtx_ray_reconstruction.h',
   'rtx_render/rtx_ray_scene.cpp',
+  'rtx_render/rtx_ray_scene_boxes.h',
   'rtx_render/rtx_ray_view_data.h',
   'rtx_render/rtx_ray_views.cpp',
   'rtx_render/rtx_ray_views.h',

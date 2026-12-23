@@ -60,6 +60,17 @@ struct AxisAlignedBoundingBox {
     }
   }
 
+  // Returns the box around this box's transformed corners. The box must be valid.
+  AxisAlignedBoundingBox getTransformedBox(const Matrix4& transform) const {
+    AxisAlignedBoundingBox result;
+    for (uint32_t corner = 0; corner < 8; corner++) {
+      const Vector3 position((corner & 1) ? maxPos.x : minPos.x, (corner & 2) ? maxPos.y : minPos.y, (corner & 4) ? maxPos.z : minPos.z);
+      const Vector3 transformed = (transform * Vector4(position, 1.0f)).xyz();
+      result.unionWith({ transformed, transformed });
+    }
+    return result;
+  }
+
   const XXH64_hash_t calculateHash() const {
     return XXH3_64bits(this, sizeof(AxisAlignedBoundingBox));
   }

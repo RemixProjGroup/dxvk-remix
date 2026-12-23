@@ -1658,7 +1658,7 @@ namespace dxvk {
     RTX_OPTION("rtx", uint32_t, accelDirtyLogTopN, 0,
                "Diagnostic, with rtx.accelMemoryLogIntervalFrames: adds an [AccelDirty] log line naming the meshes that "
                "dirtied the most merged buckets, with the reasons, and an [AccelSpatial] line with the merged buckets' "
-               "extent and overlap. Costs CPU time while on. 0 = off, otherwise the number of meshes to list.");
+               "extent and the number of boxes on the way of a camera ray. Costs CPU time while on. 0 = off, otherwise the number of meshes to list.");
     RTX_OPTION("rtx", uint32_t, ownBlasForChronicallyDirtyFrames, 3,
                "Gives geometry its own BLAS when its instance changes on this many consecutive frames, such as a view "
                "model or small skinned geometry, so it stops rebuilding the merged bucket it shares every frame. It "

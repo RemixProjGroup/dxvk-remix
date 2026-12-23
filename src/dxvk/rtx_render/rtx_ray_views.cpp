@@ -259,6 +259,8 @@ namespace dxvk {
   }
 
   bool RtxRayViews::dispatch(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput, bool linearOutput) {
+    serveBoxRequests();
+
     const RayView current = view();
     if (current == RayView::Off || !isSupported(current)) {
       releaseResources();
@@ -311,6 +313,65 @@ namespace dxvk {
     ctx.bindResourceBuffer(RAY_VIEW_BINDING_STATISTICS, DxvkBufferSlice());
     ctx.bindResourceBuffer(RAY_VIEW_BINDING_SURFACE_TREES, DxvkBufferSlice());
     return true;
+  }
+
+  void RtxRayViews::serveBoxRequests() {
+    if (!m_boxCountRequested.exchange(false, std::memory_order_relaxed)) {
+      return;
+    }
+    RaySceneBoxes boxes;
+    RaySceneCamera camera;
+    const RaySceneOverlap overlap = m_device->getCommon()->getSceneManager().getAccelManager().measureBoxesOnRays(nullptr, boxes, camera);
+    Logger::info(str::format("[RayBoxes] boxes on the way of a camera ray: average ", overlap.average, ", 95 % of rays at most ",
+                             overlap.nearlyAll, ", most ", overlap.most, " | camera inside ", overlap.aroundCamera, " of ", overlap.boxes,
+                             " boxes, ", overlap.unknownBoxes, " more of unknown size"));
+    std::lock_guard<std::mutex> lock(m_resultsMutex);
+    m_boxCount = overlap;
+  }
+
+  void RtxRayViews::showBoxCount() {
+    ImGui::TextWrapped("Every tree has a box around it, and so has every place where a repeated tree stands. A ray has to look into "
+                       "each box on its way, so it is fastest where few boxes lie behind each other.");
+    if (ImGui::Button("Count the Boxes")) {
+      m_boxCountRequested.store(true, std::memory_order_relaxed);
+    }
+
+    std::optional<RaySceneOverlap> count;
+    {
+      std::lock_guard<std::mutex> lock(m_resultsMutex);
+      count = m_boxCount;
+    }
+    if (!count.has_value()) {
+      return;
+    }
+    ImGui::TextWrapped("On the way of a ray: %.1f boxes on average, %u or fewer for 95 %% of the rays, and %u at most.",
+                       count->average, count->nearlyAll, count->most);
+    ImGui::TextWrapped("The camera is inside %u boxes. Every ray has to look into those.", count->aroundCamera);
+    for (size_t group = 0; group < RaySceneOverlap::kGroups; ++group) {
+      static constexpr const char* kGroupNames[RaySceneOverlap::kGroups] = { "Merged", "Own", "Repeated", "Moving", "Effects" };
+      if (count->boxesInGroup[group] != 0) {
+        ImGui::Text("%s: %u boxes, %.1f on the way of a ray", kGroupNames[group], count->boxesInGroup[group], count->averageInGroup[group]);
+      }
+    }
+    if (count->unknownBoxes != 0) {
+      ImGui::TextWrapped("%u more trees came without the size of their mesh and are not counted. In D3D9 games, Always Calculate "
+                         "AABB gives every mesh one.", count->unknownBoxes);
+    }
+
+    // The picture as the camera saw it, from no box to the most boxes.
+    const float width = ImGui::GetContentRegionAvail().x;
+    const ImVec2 cell(width / float(RaySceneOverlap::kColumns), width / float(RaySceneOverlap::kColumns));
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList* drawList = ImGui::GetWindowDrawList();
+    for (uint32_t ray = 0; ray < RaySceneOverlap::kRays; ++ray) {
+      const ImVec2 corner(origin.x + cell.x * float(ray % RaySceneOverlap::kColumns), origin.y + cell.y * float(ray / RaySceneOverlap::kColumns));
+      const float amount = float(count->boxesOfRay[ray]) / float(std::max(count->most, 1u));
+      drawList->AddRectFilled(corner, ImVec2(corner.x + cell.x, corner.y + cell.y), toImColor(rayViewHeatColor(amount)));
+    }
+    ImGui::Dummy(ImVec2(width, cell.y * float(RaySceneOverlap::kRows)));
+    char mostText[32];
+    std::snprintf(mostText, sizeof(mostText), "%u boxes", count->most);
+    drawScale(kRayViewHeatColors, std::size(kRayViewHeatColors), "0 boxes", mostText);
   }
 
   RtxRayViews::Results RtxRayViews::results() {
@@ -371,14 +432,20 @@ namespace dxvk {
     if (shown == RayView::Off) {
       ImGui::TextWrapped("A ray view replaces the picture with colors that show where rays are expensive and why. It costs "
                          "frame rate while it is on, and nothing while it is off.");
-      return;
+    } else {
+      if (shown != RayView::TreeKind) {
+        RemixGui::Checkbox("Follow the Rays for One Bounce", &bounceObject());
+      }
+      explain(shown, true);
+      if (m_device->getCommon()->metaDebugView().isActive()) {
+        ImGui::TextWrapped("The Debug View is on and covers this view. Switch it off to see this one.");
+      }
     }
-    if (shown != RayView::TreeKind) {
-      RemixGui::Checkbox("Follow the Rays for One Bounce", &bounceObject());
-    }
-    explain(shown, true);
-    if (m_device->getCommon()->metaDebugView().isActive()) {
-      ImGui::TextWrapped("The Debug View is on and covers this view. Switch it off to see this one.");
+
+    if (RemixGui::CollapsingHeader("Boxes on the Way of a Ray", ImGuiTreeNodeFlags_CollapsingHeader)) {
+      ImGui::Indent();
+      showBoxCount();
+      ImGui::Unindent();
     }
   }
 

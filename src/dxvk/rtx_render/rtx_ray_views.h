@@ -21,14 +21,16 @@
 */
 #pragma once
 
+#include <atomic>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 #include "rtx_common_object.h"
 #include "rtx_option.h"
 #include "rtx_resources.h"
 #include "rtx_utils.h"
-#include "rtx_ray_view_data.h"
+#include "rtx_ray_scene_boxes.h"
 
 struct ImFont;
 
@@ -73,7 +75,7 @@ namespace dxvk {
     // Without a view it only releases the resources of an earlier one.
     bool dispatch(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput, bool linearOutput);
 
-    // Draws the choice of the view and its explanation.
+    // Draws the choice of the view and its explanation, and the box count.
     void showImguiSettings();
     // Draws the colors of the chosen view and their meaning over the picture, scaling font to fontSize pixels.
     // The insets keep it clear of a menu at the left or right edge of the picture.
@@ -102,6 +104,9 @@ namespace dxvk {
     void readStatistics(uint32_t frameId, RayView current);
     void explain(RayView shown, bool withAdvice);
     Results results();
+    // Counts the boxes on the way of the camera's rays if the menu asked for it.
+    void serveBoxRequests();
+    void showBoxCount();
 
     // Written by the render thread.
     Rc<DxvkBuffer> m_statistics;
@@ -112,8 +117,12 @@ namespace dxvk {
     RayView m_slotView[kMaxFramesInFlight] = {};
     float m_fullCycles = 0.0f;
 
+    // Set by the menu, cleared by the render thread.
+    std::atomic<bool> m_boxCountRequested = false;
+
     std::mutex m_resultsMutex;
     Results m_results;
+    std::optional<RaySceneOverlap> m_boxCount;
   };
 
 }
