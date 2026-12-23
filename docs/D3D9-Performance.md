@@ -493,11 +493,12 @@ minus 526 MiB free inside chunks, to release 0 MiB | dxvk allocated 1849 MiB, us
 ```
 
 **Read `demand`, not driver usage.** Demand is the process's GPU memory use minus free space inside Remix's memory
-blocks, which new allocations fill first. Driver usage overstates it, here by 526 MiB.
+blocks, which new allocations fill first. Driver usage overstates it, here by 526 MiB. With `rtx.memory.keepOutOfView`
+demand also leaves out what is only out of view, and the line says how much that is ("only kept").
 
 | Level | Starts at (`demand` / `budget`) | What Remix does |
 | :-- | :-- | :-- |
-| 0 | Below 90% | Drains sparse blocks, moves material textures out of them, drops mips nothing sampled for `rtx.vramBudget.idleMipFrames` and evicts micromaps unused for `rtx.vramBudget.idleMicromapFrames`. A dropped mip or micromap comes back on its next use. |
+| 0 | Below 90% | Drains sparse blocks, moves material textures out of them, drops mips nothing sampled for `rtx.vramBudget.idleMipFrames` and evicts micromaps unused for `rtx.vramBudget.idleMicromapFrames`. A dropped mip or micromap comes back on its next use. With `rtx.memory.keepOutOfView` both stay instead, and what was out of view the longest goes when driver usage minus free space reaches 90%. |
 | 1 Elevated | `rtx.vramBudget.elevatedPercent` (90) | Frees idle BLASes, scratch memory and empty blocks. OMM cache halved, replacement texture budget × 0.75. |
 | 2 High | `highPercent` (94) | OMM cache quartered, replacement texture budget × 0.5. |
 | 3 Critical | `criticalPercent` (97) | The highest level. |

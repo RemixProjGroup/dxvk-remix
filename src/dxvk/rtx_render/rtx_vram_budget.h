@@ -60,7 +60,7 @@ struct IUnknown;
 // chunks, a few per second (rtx.vramBudget.relocateDrainingTextures).
 //
 // While rtx.memory.keepOutOfView is on, what is only out of view is no demand: it goes first, above the Elevated threshold
-// (OutOfViewMemory). Micromaps are then not evicted for their age.
+// (OutOfViewMemory). Micromaps are then not evicted for their age, and idle mips are dropped only above that threshold.
 //
 // Two caches follow the scene at every level, so they do not stay at their high-water mark:
 // replacement-texture mips nothing sampled for rtx.vramBudget.idleMipFrames are dropped, and micromaps unused for
@@ -139,7 +139,8 @@ namespace dxvk {
                "Replacement textures drop the mips the frame has not sampled for this many frames, down to the largest "
                "mip it did sample in that time, and never below 256 pixels. Without this they keep the sharpest mips ever "
                "sampled until memory runs short. A dropped mip loads again from disk when it is sampled, so a surface seen "
-               "from up close after a long time can be blurry for a moment. Set by the graphics preset. 0 = never drop.");
+               "from up close after a long time can be blurry for a moment. Set by the graphics preset. While "
+               "rtx.memory.keepOutOfView is on, it takes effect only when memory runs short. 0 = never drop.");
     RTX_OPTION("rtx.vramBudget", uint32_t, idleMicromapFrames, 1800,
                "Evicts opacity micromaps no BLAS has used for this many traced frames, at any pressure level, so the "
                "cache follows the scene instead of filling to its limit. An evicted micromap bakes again when its geometry "

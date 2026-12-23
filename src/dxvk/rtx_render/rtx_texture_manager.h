@@ -33,6 +33,8 @@
 #include "../../util/sync/sync_signal.h"
 #include "rtx_sparse_unique_cache.h"
 #include "rtx_common_object.h"
+#include "rtx_derived_texture_cache.h"
+#include "rtx_out_of_view_rules.h"
 
 namespace dxvk {
   class DxvkContext;
@@ -127,6 +129,7 @@ namespace dxvk {
       * \brief Clears texture cache when scene is absent.
       * Textures are only demoted if VRAM usage exceeds budget, preventing
       * blur pop when returning from full-screen menus.
+      * With rtx.memory.keepOutOfView none is demoted here, since garbageCollection drops those that nothing uses.
       */
     void clear();
 
@@ -175,7 +178,8 @@ namespace dxvk {
     }
 
     // Ref counting for texture lifetime: increment when a surface material is bound to an instance,
-    // decrement when the instance is destroyed or its material changes. GC evicts textures at zero.
+    // decrement when the instance is destroyed or its material changes. GC evicts textures at zero,
+    // or with rtx.memory.keepOutOfView only when memory runs short.
     void retainTexture(uint32_t textureIndex);
     void releaseTexture(uint32_t textureIndex);
 
@@ -243,6 +247,14 @@ namespace dxvk {
     std::atomic<uint32_t> m_retainedCount { 0 }; // replacement textures (ManagedTexture) with m_refCount > 0
     // Instance material references per cache slot, for textures of every kind (retainTexture / releaseTexture).
     std::vector<uint32_t> m_slotRefs;
+
+    // rtx.memory.keepOutOfView: the replacement textures that keep their mips although no instance uses them.
+    LastUseList<ManagedTexture*> m_unusedTextures;
+    ReturnCounter<const ManagedTexture*> m_unusedReturns;
+    DerivedTextureClock m_useClock;  // advanced once per garbageCollection
+    void noteTextureUsed(ManagedTexture& texture);
+    void noteTextureUnused(ManagedTexture& texture);
+    void dropUnusedTextures();
 
     struct AppRelease {
       Rc<DxvkImage> image;

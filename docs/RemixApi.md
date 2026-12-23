@@ -2630,7 +2630,8 @@ remixapi_ErrorCode RequestTextureVramFree(void);
 Forces the texture manager to demote / clear textures not currently
 needed. Catches orphan cache entries whose owners died without a
 matching `DestroyTexture` / `DestroyMaterial`. Same firing cadence
-guidance as compaction.
+guidance as compaction. While `rtx.memory.keepOutOfView` is on, replacement
+textures that nothing uses keep their memory until it runs short.
 
 ---
 

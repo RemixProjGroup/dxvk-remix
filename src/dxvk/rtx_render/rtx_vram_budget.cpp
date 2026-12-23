@@ -748,6 +748,7 @@ namespace dxvk {
         s.level != prevLevel ? str::format(" changed from ", prevLevel) : std::string(),
         " | demand ", mib(demand), " / budget ", mib(budget), " (", uint32_t(frac * 1000.0) / 10.0, "%): driver usage ",
         mib(usage), " (", uint32_t(driverFrac * 1000.0) / 10.0, "%) minus ", mib(s.chunkFree), " free inside chunks",
+        keptBytes != 0 ? str::format(" and ", mib(keptBytes), " only kept") : std::string(),
         reclaim && s.level == 0 ? ", reclaiming" : "", ", to release ", mib(s_bytesToRelease.load()),
         " | dxvk allocated ", mib(allocated), ", used ", mib(used), ", slack ", mib(allocated > used ? allocated - used : 0),
         " (free inside chunks ", mib(chunkFree), ", ", emptyChunks, " empty chunks, dedicated ", mib(allocated > chunkBytes ? allocated - chunkBytes : 0), ")",
