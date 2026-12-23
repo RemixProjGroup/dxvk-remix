@@ -190,8 +190,9 @@ namespace dxvk {
             VkMemoryPropertyFlags memFlags,
             DxvkMemoryStats::Category category,
             // NV-DXVK start: add debug names to VkImage objects
-            const char *name);
+            const char *name,
             // NV-DXVK end
+            DxvkMemoryDemand demand = DxvkMemoryDemand::Required);
 
     /**
      * \brief Creates image object from existing image
@@ -375,6 +376,11 @@ namespace dxvk {
     // True when the image's memory lies in a chunk that is draining.
     bool isInDrainingChunk() const {
       return m_image.memory.isInDrainingChunk();
+    }
+
+    // True when the image lies in system memory because video memory was full.
+    bool isDisplaced() const {
+      return m_image.memory.isDisplaced();
     }
 
     // Counts the image in DxvkAppImageStats::heldAfterRelease until it is destroyed.

@@ -106,6 +106,24 @@ namespace dxvk {
   }
   
   
+  namespace {
+    // Ends the game with a message. The frame would otherwise wait forever for commands that never run.
+    [[noreturn]] void exitAfterException(const char* reason) {
+      try {
+        Logger::err("Exception on CS thread!");
+        Logger::err(reason);
+      } catch (...) {
+        // Without memory for the log line there is still the message below.
+      }
+
+      char buf[2048];
+      snprintf(buf, sizeof(buf), "Exception on CS thread: %s. The game will exit now.", reason);
+      messageBox(buf, "RTX Remix", MB_OK);
+      exit(1);
+    }
+  }
+
+
   DxvkCsThread::DxvkCsThread(
     const Rc<DxvkDevice>&   device,
     const Rc<DxvkContext>&  context)
@@ -210,15 +228,15 @@ namespace dxvk {
         }
       }
     } catch (const DxvkError& e) {
-      Logger::err("Exception on CS thread!");
-      Logger::err(e.message());
-
       // NV-DXVK start: notify user and kill process on exception in CS thread to avoid silent hangs
-      char buf[2048];
-      snprintf(buf, sizeof(buf), "Exception on CS thread: %s. The game will exit now.", e.message().c_str());
-      messageBox(buf, "RTX Remix", MB_OK);
-      exit(1);
+      exitAfterException(e.message().c_str());
       // NV-DXVK end
+    } catch (const std::bad_alloc&) {
+      exitAfterException("The system is out of memory");
+    } catch (const std::exception& e) {
+      exitAfterException(e.what());
+    } catch (...) {
+      exitAfterException("Unknown exception");
     }
   }
   

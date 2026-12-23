@@ -157,6 +157,7 @@ struct ReplacementInstance {
     // These bits indicate that something in the previous frame's update required the next frame to be dynamic.
     ParticleSystem,
     NewMeshRoot,
+    OutOfMemory,     // A mesh was left out, or kept its last vertices, for lack of memory.
   };
   using DirtyFlags = Flags<DirtyFlag>;
   inline static const DirtyFlags kLookupDriftMask{
@@ -168,6 +169,7 @@ struct ReplacementInstance {
   inline static const DirtyFlags kDynamicFeatureMask{
     DirtyFlag::ParticleSystem,
     DirtyFlag::NewMeshRoot,
+    DirtyFlag::OutOfMemory,
   };
   inline static const DirtyFlags kAllDirtyFlags = kLookupDriftMask | kDynamicFeatureMask;
 
@@ -822,6 +824,10 @@ struct BlasEntry {
   // rtx.retainedPinSteadyEntries: SceneManager's pin generation when a retained entry drawing
   // this geometry was pinned. A dynamic draw of pinned geometry wakes the pinned entries.
   uint64_t retainedPinGeneration = 0;
+
+  // Something would vanish from the picture without this geometry, so its memory cannot wait for room.
+  // Set once the geometry is in a BLAS, and for geometry that replaces that of an object on screen.
+  bool mustStayVisible = false;
 
   Rc<PooledBlas> dynamicBlas = nullptr;
   // rtx.rebuildParticleBlas: the per-geometry BLAS the previous build left, which takes the next full build once no

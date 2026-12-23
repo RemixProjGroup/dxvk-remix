@@ -232,12 +232,24 @@ namespace dxvk {
     uint64_t nextReportMs = 0;
     bool stalled = false;
 
+    // Waiting needs memory of its own in the driver. The wait is repeated when there was none.
+    constexpr uint32_t kMaxMemoryRetries = 20;
+    constexpr uint32_t kMemoryRetryDelayMs = 50;
+    uint32_t memoryRetries = 0;
+
     while (status == VK_TIMEOUT) {
       const uint32_t warnMs = perf::g_gpuStallWarnMs.load(std::memory_order_relaxed);
       const uint64_t sliceNs = warnMs != 0 ? std::min<uint64_t>(uint64_t(warnMs) * 1000000ull, 1'000'000'000ull) : 1'000'000'000ull;
       status = m_vkd->vkWaitForFences(
         m_vkd->device(), 1, &m_fence, VK_FALSE,
         sliceNs);
+
+      if (isOutOfMemoryResult(status) && memoryRetries < kMaxMemoryRetries) {
+        memoryRetries++;
+        Sleep(kMemoryRetryDelayMs);
+        status = VK_TIMEOUT;
+        continue;
+      }
 
       if (status != VK_TIMEOUT) {
         break;
@@ -368,7 +380,20 @@ namespace dxvk {
     submitInfo.signalSemaphoreCount = info.wakeCount;
     submitInfo.pSignalSemaphores    = info.wakeSync;
     
-    return m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+    // A submit that fails for lack of memory changes nothing, so it can be repeated.
+    // Command lists that finish meanwhile free the memory they used.
+    constexpr uint32_t kMaxRetries = 20;
+    constexpr uint32_t kRetryDelayMs = 50;
+    VkResult status = m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+    for (uint32_t i = 0; i < kMaxRetries && isOutOfMemoryResult(status); i++) {
+      if (i == 0) {
+        Logger::warn(str::format("DxvkCommandList: No memory for a queue submit (", status, "). Trying again."));
+      }
+      m_device->getCommon()->memoryManager().freeUnusedChunks();
+      Sleep(kRetryDelayMs);
+      status = m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+    }
+    return status;
   }
   
   void DxvkCommandList::cmdBeginDebugUtilsLabel(VkDebugUtilsLabelEXT *pLabelInfo) {

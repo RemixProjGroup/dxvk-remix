@@ -722,7 +722,8 @@ private:
   // Ends this frame's BLAS, TLAS and opacity micromap builds: releases (or keeps, with rtx.keepAccelScratchBuffer)
   // their scratch buffer, so the rest of the frame can reuse the memory.
   void releaseScratchMemory(const Rc<DxvkContext>& ctx);
-  Rc<PooledBlas> createPooledBlas(size_t bufferSize, const char* name) const;
+  // Returns null when there is no memory for the BLAS. What it holds then stays out of the TLAS for the frame.
+  Rc<PooledBlas> tryCreatePooledBlas(size_t bufferSize, DxvkMemoryDemand demand, const char* name) const;
 
   // The recorder currently lives here because it only captures acceleration
   // structure state. Move it higher if crash recording expands beyond AS data.
@@ -795,9 +796,10 @@ private:
   std::unordered_set<uint64_t> m_previousTlasBlasReferences;
   void processBlasCompaction(Rc<DxvkContext> ctx);
   VkBuildAccelerationStructureFlagsKHR compactionBuildFlag() const;
-  // rtx.vramBudget.drainSparseChunks: copies in-use BLASes whose memory lies in a draining
-  // allocator chunk into new memory, a bounded amount per frame, so the chunk can empty.
-  void relocateDrainingBlases(Rc<DxvkContext> ctx);
+  // Copies in-use BLASes into new memory, a bounded amount per frame.
+  // Those whose memory lies in a draining allocator chunk move so that the chunk can empty (rtx.vramBudget.drainSparseChunks).
+  // Those that went to system memory for lack of room move back once there is room.
+  void relocateBlases(Rc<DxvkContext> ctx);
 
   // rtx.incrementalSurfaceUpload: what the surface buffer holds on the GPU.
   std::vector<unsigned char> m_uploadedSurfaceData;

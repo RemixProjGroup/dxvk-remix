@@ -2323,20 +2323,20 @@ namespace dxvk {
       ommBufferInfo.access = VK_ACCESS_TRANSFER_WRITE_BIT;
       ommBufferInfo.requiredAlignmentOverride = 256;
       ommBufferInfo.size = triangleArrayBufferSize;
-      triangleArrayBuffer = device->createBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM triangle array buffer");
+      triangleArrayBuffer = device->tryCreateBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
+                                                    DxvkMemoryDemand::Optional, "OMM triangle array buffer");
       
       if (triangleArrayBuffer == nullptr) {
-        ONCE(Logger::warn(str::format("[RTX - Opacity Micromap] Failed to allocate triangle buffers due to m_device->createBuffer() failing to allocate a buffer for size: ", ommBufferInfo.size)));
         return OpacityMicromapManager::OmmResult::OutOfMemory;
       }
 
       ommBufferInfo.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
       
       ommBufferInfo.size = triangleIndexBufferSize;
-      triangleIndexBuffer = device->createBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM triangle index buffer");
+      triangleIndexBuffer = device->tryCreateBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
+                                                    DxvkMemoryDemand::Optional, "OMM triangle index buffer");
 
       if (triangleIndexBuffer == nullptr) {
-        ONCE(Logger::warn(str::format("[RTX - Opacity Micromap] Failed to allocate triangle buffers due to m_device->createBuffer() failing to allocate a buffer for size: ", ommBufferInfo.size)));
         return OpacityMicromapManager::OmmResult::OutOfMemory;
       }
     }
@@ -2612,10 +2612,10 @@ namespace dxvk {
       ommBufferInfo.access = VK_ACCESS_SHADER_WRITE_BIT;
       ommBufferInfo.size = opacityMicromapBufferSize;
       ommBufferInfo.requiredAlignmentOverride = 256;
-      ommCacheItem.ommArrayBuffer = m_device->createBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM micromap buffer");
+      ommCacheItem.ommArrayBuffer = m_device->tryCreateBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
+                                                              DxvkMemoryDemand::Optional, "OMM micromap buffer");
 
       if (ommCacheItem.ommArrayBuffer == nullptr) {
-        ONCE(Logger::warn(str::format("[RTX - Opacity Micromap] Failed to allocate OMM array buffer due to m_device->createBuffer() failing to allocate a buffer for size: ", ommBufferInfo.size)));
         return OmmResult::OutOfMemory;
       }
     }
@@ -2745,6 +2745,13 @@ namespace dxvk {
     if (!forceBuild && numMicroTriangles > maxMicroTrianglesToBuild)
       return OmmResult::OutOfBudget;
 
+    const uint8_t numOpacityMicromapBitsPerMicroTriangle = ommCacheItem.ommFormat == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT ? 1 : 2;
+    const uint32_t opacityMicromapPerTriangleBufferSize = dxvk::util::ceilDivide(numMicroTrianglesPerTriangle * numOpacityMicromapBitsPerMicroTriangle, 8);
+    if (ommCacheItem.isCompactPending) {
+      dispatchCompact(ctx, ommCacheItem, numTriangles, opacityMicromapPerTriangleBufferSize);
+      return ommCacheItem.isCompactPending ? OmmResult::OutOfMemory : OmmResult::DependenciesUnavailable;
+    }
+
     // The compact pass ran when baking finished; wait for its
     // mixed-triangle count, then build a micromap of the mixed triangles only (uniform ones use
     // special indices).
@@ -2759,8 +2766,6 @@ namespace dxvk {
     }
     const uint32_t numMicromapTriangles = compact ? std::max(numMixed, 1u) : numTriangles;
 
-    const uint8_t numOpacityMicromapBitsPerMicroTriangle = ommCacheItem.ommFormat == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT ? 1 : 2;
-    const uint32_t opacityMicromapPerTriangleBufferSize = dxvk::util::ceilDivide(numMicroTrianglesPerTriangle * numOpacityMicromapBitsPerMicroTriangle, 8);
     const uint32_t opacityMicromapBufferSize = numTriangles * opacityMicromapPerTriangleBufferSize;
     const VkIndexType triangleIndexType = (compact || numTriangles > UINT16_MAX) ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
     const uint32_t numBytesPerIndexElement = triangleIndexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
@@ -2781,6 +2786,12 @@ namespace dxvk {
     ommBuildInfo.sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT;
     VkMicromapBuildSizesInfoEXT sizeInfo = { VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT };
     calculateMicromapBuildInfo(ommUsageGroup, ommBuildInfo, sizeInfo);
+
+    // The largest buffer is checked first, so that a pause does not repeat the uploads into the smaller ones.
+    if (!m_device->getCommon()->memoryManager().mayTryAlloc(DxvkMemoryStats::Category::RTXOpacityMicromap, sizeInfo.micromapSize,
+                                                            DxvkMemoryDemand::Optional)) {
+      return OmmResult::OutOfMemory;
+    }
 
     // Initialize micromap triangle index buffers
     if (compact) {
@@ -2827,10 +2838,10 @@ namespace dxvk {
       ommBufferInfo.access = VK_ACCESS_MEMORY_WRITE_BIT;
       ommBufferInfo.size = sizeInfo.micromapSize;
       ommBufferInfo.requiredAlignmentOverride = 256;
-      ommCacheItem.blasOmmBuffers->opacityMicromapBuffer = m_device->createBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM micromap");
+      ommCacheItem.blasOmmBuffers->opacityMicromapBuffer = m_device->tryCreateBuffer(ommBufferInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        DxvkMemoryStats::Category::RTXOpacityMicromap, DxvkMemoryDemand::Optional, "OMM micromap");
 
       if (ommCacheItem.blasOmmBuffers->opacityMicromapBuffer == nullptr) {
-        ONCE(Logger::warn(str::format("[RTX - Opacity Micromap] Failed to build a micromap due to m_device->createBuffer() failing to allocate a buffer for size: ", ommBufferInfo.size)));
         return OmmResult::OutOfMemory;
       }
 
@@ -2843,7 +2854,11 @@ namespace dxvk {
       maCreateInfo.type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT;
       maCreateInfo.deviceAddress = 0ull;
 
-      if (vkFailed(m_device->vkd()->vkCreateMicromapEXT(m_device->vkd()->device(), &maCreateInfo, nullptr, &ommCacheItem.blasOmmBuffers->opacityMicromap))) {
+      const VkResult createResult = m_device->vkd()->vkCreateMicromapEXT(m_device->vkd()->device(), &maCreateInfo, nullptr, &ommCacheItem.blasOmmBuffers->opacityMicromap);
+      if (createResult == VK_ERROR_OUT_OF_HOST_MEMORY || createResult == VK_ERROR_OUT_OF_DEVICE_MEMORY) {
+        return OmmResult::OutOfMemory;
+      }
+      if (vkFailed(createResult)) {
         ONCE(Logger::warn("[RTX Opacity Micromap] Failed to build a micromap. Ignoring the build request."));
         return OmmResult::Failure;
       }
@@ -3475,10 +3490,11 @@ namespace dxvk {
     }
   }
 
-  bool OpacityMicromapManager::dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
+  void OpacityMicromapManager::dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
                                                uint32_t bytesPerTriangle) {
+    ommCacheItem.isCompactPending = false;
     if (ommCacheItem.ommArrayBuffer == nullptr || numTriangles == 0 || bytesPerTriangle == 0 || (bytesPerTriangle % 4) != 0) {
-      return false;
+      return;
     }
     DxvkBufferCreateInfo info;
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
@@ -3487,8 +3503,8 @@ namespace dxvk {
     info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     info.requiredAlignmentOverride = 256;
     info.size = VkDeviceSize(numTriangles) * sizeof(uint32_t);
-    Rc<DxvkBuffer> indexBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                                        DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM compact index buffer");
+    Rc<DxvkBuffer> indexBuffer = m_device->tryCreateBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
+                                                           DxvkMemoryDemand::Optional, "OMM compact index buffer");
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT |
       VK_BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT_EXT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     if (m_software) {
@@ -3496,17 +3512,21 @@ namespace dxvk {
       info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     }
     info.size = VkDeviceSize(numTriangles) * sizeof(VkMicromapTriangleEXT);
-    Rc<DxvkBuffer> triangleArray = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-                                                          DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM compact triangle array");
+    Rc<DxvkBuffer> triangleArray = m_device->tryCreateBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
+                                                             DxvkMemoryDemand::Optional, "OMM compact triangle array");
     DxvkBufferCreateInfo counterInfo;
     counterInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
     counterInfo.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     counterInfo.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     counterInfo.size = 16;
-    Rc<DxvkBuffer> counter = m_device->createBuffer(counterInfo, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                                    DxvkMemoryStats::Category::RTXOpacityMicromap, "OMM compact counter");
-    if (indexBuffer == nullptr || triangleArray == nullptr || counter == nullptr || counter->mapPtr(0) == nullptr) {
-      return false; // the full micromap is built instead
+    Rc<DxvkBuffer> counter = m_device->tryCreateBuffer(counterInfo, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                                       DxvkMemoryStats::Category::RTXOpacityMicromap, DxvkMemoryDemand::Optional, "OMM compact counter");
+    if (indexBuffer == nullptr || triangleArray == nullptr || counter == nullptr) {
+      ommCacheItem.isCompactPending = true;
+      return;
+    }
+    if (counter->mapPtr(0) == nullptr) {
+      return;
     }
     std::memset(counter->mapPtr(0), 0, 16);
     const uint32_t opaqueWord = ommCacheItem.ommFormat == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT ? 0xFFFFFFFFu : 0x55555555u;
@@ -3517,7 +3537,6 @@ namespace dxvk {
     ommCacheItem.compactTriangleArray = triangleArray;
     ommCacheItem.compactCounter = counter;
     ommCacheItem.compactDispatchFrame = m_device->getCurrentFrameId();
-    return true;
   }
 
   // rtx.alphaBake.census.
@@ -3762,6 +3781,13 @@ namespace dxvk {
 
   OpacityMicromapManager::OmmResult OpacityMicromapManager::buildSoftwareOmm(Rc<DxvkContext> ctx, XXH64_hash_t ommSrcHash,
                                                                              OpacityMicromapCacheItem& ommCacheItem) {
+    const uint32_t numTriangles = ommCacheItem.numTriangles;
+    const uint32_t bitsPerMicroTriangle = ommCacheItem.ommFormat == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT ? 1 : 2;
+    const uint32_t bytesPerTriangle = dxvk::util::ceilDivide(calculateNumMicroTriangles(ommCacheItem.subdivisionLevel) * bitsPerMicroTriangle, 8);
+    if (ommCacheItem.isCompactPending) {
+      dispatchCompact(ctx, ommCacheItem, numTriangles, bytesPerTriangle);
+      return ommCacheItem.isCompactPending ? OmmResult::OutOfMemory : OmmResult::DependenciesUnavailable;
+    }
     if (ommCacheItem.compactCounter == nullptr || ommCacheItem.compactIndexBuffer == nullptr ||
         ommCacheItem.compactTriangleArray == nullptr || ommCacheItem.ommArrayBuffer == nullptr) {
       return OmmResult::Failure; // the compaction pass could not run (e.g. a triangle is not a whole number of words)
@@ -3771,9 +3797,6 @@ namespace dxvk {
       return OmmResult::DependenciesUnavailable;
     }
 
-    const uint32_t numTriangles = ommCacheItem.numTriangles;
-    const uint32_t bitsPerMicroTriangle = ommCacheItem.ommFormat == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT ? 1 : 2;
-    const uint32_t bytesPerTriangle = dxvk::util::ceilDivide(calculateNumMicroTriangles(ommCacheItem.subdivisionLevel) * bitsPerMicroTriangle, 8);
     if (numTriangles == 0 || bytesPerTriangle == 0 || (bytesPerTriangle % 4) != 0) {
       return OmmResult::Failure;
     }
@@ -3790,10 +3813,9 @@ namespace dxvk {
     info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
     info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     info.size = totalWords * sizeof(uint32_t);
-    Rc<DxvkBuffer> store = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
-                                                  "Software OMM store");
+    Rc<DxvkBuffer> store = m_device->tryCreateBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXOpacityMicromap,
+                                                     DxvkMemoryDemand::Optional, "Software OMM store");
     if (store == nullptr) {
-      ONCE(Logger::warn(str::format("[SoftOmm] failed to allocate a store of ", info.size, " bytes.")));
       return OmmResult::OutOfMemory;
     }
 

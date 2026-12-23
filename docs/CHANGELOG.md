@@ -30,6 +30,16 @@ Entry format:
 
 ## 2026-12-23
 
+### Full video memory no longer ends or freezes the game where there is another way
+Every allocation that did not fit went to system memory without a word, which is slow, and threw when that was full too. Three kinds are told apart now. What is on screen still goes to system memory rather than disappear. What was never visible, such as a new mesh or texture, waits up to one second for room and then goes there too. What is only an improvement never goes there: sharper mips, opacity micromaps, compacted and moved acceleration structures are left out and tried again after a pause of 0.1 to 2 seconds. An object without memory for its new vertices keeps its last ones. A failed allocation also counts as critical memory pressure, so the caches make room at once, and material textures, scene geometry and acceleration structures move back to video memory when there is space again.
+A lack of system memory on the render thread used to freeze the game and now ends it with a message. A queue submit or fence wait that fails for lack of memory is repeated for a second, and is no longer reported as a graphics card crash when it still fails.
+- Options: none. `[Memory]` log lines report refused and moved allocations, at most every 5 seconds each.
+- Not covered: the scratch and instance buffers of acceleration structures, render targets, API mesh uploads and the game's own resources still end the game when video and system memory are both full. Render targets, API mesh buffers and the game's own resources do not move back from system memory.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_memory_shortage.cpp`.
+- Docs: [RemixApi.md](RemixApi.md#when-a-call-fails)
+
 ### Fix: a Remix API call that runs out of memory returns an error instead of ending the game
 Allocations in the runtime throw when they fail, and only a few API functions caught that, so a failed mesh, texture or material create ended the host's process. Every exported API function now catches it, logs it and returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE`. A create that failed leaves nothing registered: a material, mesh, texture, buffer, config layer or instance is live only after its command is queued, so the host can send the same create again.
 - Options: none.

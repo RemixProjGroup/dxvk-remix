@@ -48,6 +48,7 @@ namespace dxvk {
       std::atomic<uint64_t> s_usage { 0 };
       std::atomic<uint64_t> s_budget { 0 };
       std::atomic<uint64_t> s_bytesToRelease { 0 };
+      std::atomic<uint64_t> s_returnLimit { 0 };  // Demand up to which displaced resources move back.
       std::atomic<uint32_t> s_frame { 0 };
       std::atomic<uint64_t> s_importCapSkipped { 0 };
 
@@ -426,6 +427,15 @@ namespace dxvk {
       }
     }
 
+    bool mayReturnToVideoMemory(uint64_t bytes) {
+      // Without a budget only the allocator knows that there is no room, and it pauses after a refusal.
+      if (s_budget.load(std::memory_order_relaxed) == 0) {
+        return true;
+      }
+      return level() == 0 &&
+             s_usage.load(std::memory_order_relaxed) + bytes < s_returnLimit.load(std::memory_order_relaxed);
+    }
+
     void noteBlasRelocated(uint32_t count, uint64_t bytes) {
       s.blasRelocated += count;
       s.blasRelocatedBytes += bytes;
@@ -529,6 +539,11 @@ namespace dxvk {
           target = l;
         }
       }
+      // The driver's figures can leave room that an allocation did not get.
+      const bool isShort = allocator.isShortOfVideoMemory();
+      if (isShort) {
+        target = 3;
+      }
       target = std::min(target, maxLevel);
 
       const uint32_t prevLevel = s.level;
@@ -553,7 +568,7 @@ namespace dxvk {
       // Reclaiming has no visual cost, so it also runs while driver usage alone is above the
       // Elevated threshold. Above the High threshold draining chunks must empty, so allocations
       // that fit nowhere else make a new chunk instead of using one.
-      const bool reclaim = s.level >= 1 || driverFrac >= double(t[1]);
+      const bool reclaim = s.level >= 1 || driverFrac >= double(t[1]) || isShort;
       allocator.setDrainingBeforeNewChunk(driverFrac < double(t[2]));
       if (reclaim && VramBudget::freeIdleAccelMemory()) {
         s.pooled += accel.releaseIdlePooledBlas();
@@ -571,7 +586,7 @@ namespace dxvk {
 
       // In each chunk class whose free space reaches rtx.vramBudget.slackPercent of its chunks,
       // sparse chunks take no new allocations, so they empty as the resources in them are freed.
-      // BLASes in them are copied out (AccelManager::relocateDrainingBlases), and micromaps are
+      // BLASes in them are copied out (AccelManager::relocateBlases), and micromaps are
       // evicted faster so they bake again elsewhere.
       if (frame % 60 == 0) {
         const bool drain = VramBudget::drainSparseChunks();
@@ -649,6 +664,7 @@ namespace dxvk {
       s_usage = demand;
       s_budget = budget;
       s_bytesToRelease = double(demand) > releasePoint ? uint64_t(double(demand) - releasePoint) : 0;
+      s_returnLimit = uint64_t(releasePoint);
       s_frame = frame;
 
       // Post-load baseline: a world change (save load, worldspace, coc) schedules a snapshot once

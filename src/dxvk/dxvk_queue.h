@@ -424,6 +424,13 @@ namespace dxvk {
     // performs the handling; any other thread blocks here until the process is killed.
     void handleDeviceLost();
     // NV-DXVK end
+
+    // Ends the process after a submit or a fence wait that cannot be repeated failed.
+    void handleQueueError(VkResult status, const char* reason);
+    // Tells the user that memory ran out and terminates the process, without the traces of a GPU crash.
+    void handleOutOfMemory(const char* reason);
+    // Only the first thread that reports a fatal error returns. Any other one blocks until the process is killed.
+    static void enterFatalErrorHandling();
     
     // NV-DXVK start: DLFG integration
     DxvkFrameInterpolationInfo m_currentFrameInterpolationData;

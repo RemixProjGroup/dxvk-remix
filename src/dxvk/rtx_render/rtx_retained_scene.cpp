@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <unordered_set>
 
@@ -201,6 +202,24 @@ namespace dxvk {
       entry.queued = true;
       m_pending.push_back(entry.handle);
     }
+  }
+
+  void RetainedScene::queueBuildsOutOfMemory() {
+    // The allocator keeps the attempts apart. It lets sizes below the refused ones through at once, so this asks for
+    // the largest size.
+    constexpr VkDeviceSize kAnySize = std::numeric_limits<VkDeviceSize>::max();
+    if (m_outOfMemory.empty() ||
+        !m_scene.device()->getCommon()->memoryManager().mayTryAlloc(DxvkMemoryStats::Category::RTXSceneGeometry, kAnySize,
+                                                                    DxvkMemoryDemand::MayWait)) {
+      return;
+    }
+    for (const uint64_t handle : m_outOfMemory) {
+      const auto found = m_entries.find(handle);
+      if (found != m_entries.end() && found->second.isOutOfMemory) {
+        queueBuild(found->second);
+      }
+    }
+    m_outOfMemory.clear();
   }
 
   // ---- host commands --------------------------------------------------------------------------------------------
@@ -806,6 +825,7 @@ namespace dxvk {
 
   void RetainedScene::build(const Rc<DxvkContext>& ctx, Entry& entry, FrameStats& stats) {
     entry.queued = false;
+    entry.isOutOfMemory = false;
     if (!entry.hasDesc) {
       return;
     }
@@ -830,6 +850,9 @@ namespace dxvk {
       }
       sendToLegacy(entry);
       return;
+    }
+    if (entry.isOutOfMemory) {
+      m_outOfMemory.push_back(entry.handle);
     }
     entry.legacyReason = nullptr;
     if (entry.lane != Lane::Direct) {
@@ -991,8 +1014,10 @@ namespace dxvk {
       if (drawCall.getSkinningState().numBones > 0 || state.deforming) {
         key.owner = entry.handle;
       }
-      bool jumped = false;
-      sub.geometry = acquireGeometry(ctx, key, drawCall, &jumped);
+      const bool isOnScreen = i < previous.size() && previous[i].instance != nullptr;
+      AcquireNotes notes;
+      sub.geometry = acquireGeometry(ctx, key, drawCall, isOnScreen, notes);
+      entry.isOutOfMemory |= notes.isOutOfMemory;
       if (sub.geometry != nullptr && state.deforming) {
         // Deforming geometry gets its own BLAS at once (the accel manager's promotion for in-place rebuilt geometry).
         sub.geometry->blas.deforming = true;
@@ -1024,7 +1049,7 @@ namespace dxvk {
       } else {
         ++m_instancesMade;
       }
-      if (jumped) {
+      if (notes.jumped) {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
       }
       if (entry.mergedPass != nullptr && !hasParts) {
@@ -1164,7 +1189,9 @@ namespace dxvk {
       // The first build, or the mod changed: the old prims go, and every slot exists before a prim attaches.
       entry.replacement->setup({}, bucket->replacements.size(), bucket);
     }
+    entry.replacement->dirtyFlags.clr(ReplacementInstance::DirtyFlag::OutOfMemory);
     m_scene.drawReplacements(ctx, &replacementDrawCall, bucket, renderMaterialData, entry.replacement.get());
+    entry.isOutOfMemory = entry.replacement->dirtyFlags.test(ReplacementInstance::DirtyFlag::OutOfMemory);
     entry.bucket = bucket;
     entry.replacementInput = std::move(replacementDrawCall);
     entry.built = true;
@@ -1193,7 +1220,7 @@ namespace dxvk {
   // ---- geometry -------------------------------------------------------------------------------------------------
 
   RetainedScene::Geometry* RetainedScene::acquireGeometry(const Rc<DxvkContext>& ctx, const GeomKey& key, const SceneDraw& drawCall,
-                                                          bool* jumped) {
+                                                          bool isOnScreen, AcquireNotes& notes) {
     const uint32_t frame = m_scene.device()->getCurrentFrameId();
     Geometry* geometry = nullptr;
     auto found = m_geometry.find(key);
@@ -1244,8 +1271,14 @@ namespace dxvk {
           blas.frameLastUpdated = frame;
           m_scene.m_instanceManager.notifySceneChanged();
         }
-        blas.clearMaterialCache();
-        blas.input = drawCall;
+        if (result == SceneManager::ObjectCacheState::kOutOfMemory) {
+          // The input stays that of the vertices the geometry has, so the next build finds the difference again.
+          notes.isOutOfMemory = true;
+          blas.cacheMaterial(drawCall.getMaterialData());
+        } else {
+          blas.clearMaterialCache();
+          blas.input = drawCall;
+        }
         blas.frameLastTouched = frame;
         geometry->frameUpdated = frame;
         finishGeometry(ctx, drawCall, blas, result == SceneManager::ObjectCacheState::kUpdateBVH);
@@ -1255,6 +1288,10 @@ namespace dxvk {
         // (SceneManager::onSceneObjectUpdated, rebuildTopologyInPlace), so the instance keeps its BLAS entry and nothing
         // is reallocated per change.
         const SceneManager::ObjectCacheState result = m_scene.onSceneObjectUpdated(ctx, drawCall, &blas, true, jump.jumped);
+        if (result == SceneManager::ObjectCacheState::kOutOfMemory) {
+          notes.isOutOfMemory = true;
+          blas.cacheMaterial(drawCall.getMaterialData());
+        }
         if (result == SceneManager::ObjectCacheState::KBuildBVH && !jump.jumped) {
           // A draw that continues the geometry's last one with another topology (a level of detail, a batch with
           // another vertex count): its new positions are its previous ones, so its motion is its instance's only.
@@ -1271,7 +1308,29 @@ namespace dxvk {
                                              result == SceneManager::ObjectCacheState::KBuildBVH);
         settleLinked(blas);
       } else {
-        // A new topology under the same key: a new entry; the old one goes once nothing links it.
+        // A new topology under the same key: a new entry.
+        geometry = nullptr;
+      }
+    }
+    if (geometry == nullptr) {
+      auto created = std::make_unique<Geometry>(drawCall);
+      created->key = key;
+      BlasEntry& blas = created->blas;
+      blas.frameCreated = frame;
+      blas.mustStayVisible = isOnScreen;
+      if (m_scene.onSceneObjectAdded(ctx, drawCall, &blas) == SceneManager::ObjectCacheState::kOutOfMemory) {
+        notes.isOutOfMemory = true;
+        if (found == m_geometry.end()) {
+          return nullptr;
+        }
+        // The geometry with the last topology stays until there is room for the new one.
+        geometry = found->second.get();
+        geometry->blas.cacheMaterial(drawCall.getMaterialData());
+        ++geometry->users;
+        return geometry;
+      }
+      if (found != m_geometry.end()) {
+        // The old entry goes once nothing links it.
         if (key.owner != 0 && !jump.jumped) {
           ++m_history.resets;
         }
@@ -1284,16 +1343,8 @@ namespace dxvk {
         }
         old->retired = true;
         m_retiredGeometry.push_back(std::move(old));
-        geometry = nullptr;
       }
-    }
-    if (geometry == nullptr) {
-      auto created = std::make_unique<Geometry>(drawCall);
-      created->key = key;
       geometry = created.get();
-      BlasEntry& blas = geometry->blas;
-      blas.frameCreated = frame;
-      m_scene.onSceneObjectAdded(ctx, drawCall, &blas);
       blas.frameLastTouched = frame;
       geometry->frameUpdated = frame;
       finishGeometry(ctx, drawCall, blas, true);
@@ -1303,9 +1354,7 @@ namespace dxvk {
       geometry->placed = placed;
       geometry->placedOrigin = m_origin;
     }
-    if (jumped != nullptr) {
-      *jumped = jump.jumped;
-    }
+    notes.jumped = jump.jumped;
     ++geometry->users;
     return geometry;
   }
@@ -2047,6 +2096,7 @@ namespace dxvk {
       selfCheck(ctx);
     }
 
+    queueBuildsOutOfMemory();
     // Builds can queue nothing new for an entry already built this frame, so one pass suffices.
     std::vector<uint64_t> pending;
     pending.swap(m_pending);

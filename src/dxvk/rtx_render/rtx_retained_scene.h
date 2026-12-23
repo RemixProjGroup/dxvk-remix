@@ -224,6 +224,7 @@ namespace dxvk {
       bool built = false;          // direct: instances exist
       bool hiddenApplied = false;  // direct: instances hidden from the TLAS (rtx.retainedHiddenPolicy 2)
       bool queued = false;         // in m_pending
+      bool isOutOfMemory = false;  // the last build lacked memory for some geometry (in m_outOfMemory)
       bool frontend = false;       // described with ExternalDrawState::frontendResolved (frontendEntryCount)
       ExternalDrawState desc;      // host description; desc.drawCall's objectToWorld is the absolute transform
       std::vector<Submesh> subs;
@@ -266,6 +267,7 @@ namespace dxvk {
     std::vector<std::unique_ptr<Geometry>> m_clearedGeometry;   // SceneManager::clear: freed at the next frame
     std::vector<Geometry*> m_geometryFree;
     std::vector<uint64_t> m_pending;     // entries to build at the next frame
+    std::vector<uint64_t> m_outOfMemory; // entries to build again once memory may be there
     std::vector<RtInstance*> m_settle;   // instances to settle once (the frame after create / move / refresh)
     std::vector<RtInstance*> m_ommPending;
     std::vector<RtInstance*> m_billboardRefresh;  // unordered instances (not decals)
@@ -326,6 +328,7 @@ namespace dxvk {
     Matrix4 rebase(const Matrix4& absolute) const;
     Entry& entryFor(uint64_t handle);
     void queueBuild(Entry& entry);
+    void queueBuildsOutOfMemory();
     void build(const Rc<DxvkContext>& ctx, Entry& entry, FrameStats& stats);
     bool buildDirect(const Rc<DxvkContext>& ctx, Entry& entry);
     bool buildReplaced(const Rc<DxvkContext>& ctx, Entry& entry, const std::shared_ptr<const ReplacementBucket>& bucket,
@@ -349,10 +352,18 @@ namespace dxvk {
     void releaseDirect(Entry& entry);
     void unindexAssets(const Entry& entry);
     void indexAssets(const Entry& entry);
-    // The geometry for a draw under key, made, updated in place or shared. Entry-owned geometry whose draw does not
-    // continue its last draw (the jump test) is rebuilt without previous positions, and jumped is set, so the caller
-    // drops the instance's previous transform as well.
-    Geometry* acquireGeometry(const Rc<DxvkContext>& ctx, const GeomKey& key, const SceneDraw& drawCall, bool* jumped = nullptr);
+    struct AcquireNotes {
+      // Entry-owned geometry whose draw does not continue its last draw (the jump test) is rebuilt without previous
+      // positions. The caller drops the instance's previous transform as well.
+      bool jumped = false;
+      // There was no memory for this draw's geometry, so the draw has to be built again later.
+      bool isOutOfMemory = false;
+    };
+    // The geometry for a draw under key, made, updated in place or shared.
+    // Without memory, the geometry the key had before, or null when there is none.
+    // isOnScreen tells that an instance shows the draw already, so its geometry does not wait for room.
+    Geometry* acquireGeometry(const Rc<DxvkContext>& ctx, const GeomKey& key, const SceneDraw& drawCall, bool isOnScreen,
+                              AcquireNotes& notes);
     void releaseGeometry(Geometry* geometry);
     // Smooth normals and skinning after the geometry was built or its vertices / pose updated (result: build/update).
     void finishGeometry(const Rc<DxvkContext>& ctx, const SceneDraw& drawCall, BlasEntry& blas, bool rebuilt);

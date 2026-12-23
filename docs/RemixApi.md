@@ -167,6 +167,11 @@ memory ran out, returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE`, writes one
   or so before the next try. `remixapi_GetMemoryPressure` says how much to
   release.
 
+A call can also succeed and run short of video memory later, when the render
+thread builds the object. The host has nothing to do then: the runtime writes a
+`[Memory]` line to the log, keeps showing what was there before, and tries again
+until there is room. A new object can appear up to a second late.
+
 ### `Startup` / `Shutdown`
 
 ```c

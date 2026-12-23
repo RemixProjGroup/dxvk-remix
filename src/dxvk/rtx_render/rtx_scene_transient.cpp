@@ -217,6 +217,7 @@ namespace dxvk {
     entry.subs.assign(submeshes.size(), Submesh {});
     entry.cameraType = state.cameraType;
     entry.plainMain = state.cameraType == CameraType::Main || state.cameraType == CameraType::ViewModel;
+    bool isOutOfMemory = false;
 
     for (size_t i = 0; i < submeshes.size(); ++i) {
       std::shared_ptr<MaterialData> keepAlive;
@@ -232,9 +233,14 @@ namespace dxvk {
       key.submesh = uint32_t(i);
       key.material = drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash();
       key.owner = entry.skinned || state.deforming ? entry.id : 0;
-      bool jumped = false;
-      Geometry* geometry = m_retained.acquireGeometry(ctx, key, drawCall, &jumped);
+      const bool isOnScreen = i < previous.size() && previous[i].instance != nullptr;
+      RetainedScene::AcquireNotes notes;
+      Geometry* geometry = m_retained.acquireGeometry(ctx, key, drawCall, isOnScreen, notes);
       sub.geometry = geometry;
+      isOutOfMemory |= notes.isOutOfMemory;
+      if (geometry == nullptr) {
+        continue;
+      }
       if (state.deforming) {
         geometry->blas.deforming = true;
       }
@@ -256,7 +262,7 @@ namespace dxvk {
       if (instance == nullptr) {
         continue;
       }
-      if (jumped) {
+      if (notes.jumped) {
         instance->teleport(instance->surface.objectToWorld, instance->surface.objectToWorld);
       }
       instance->setSceneOwnedHandle(entry.id);
@@ -276,6 +282,10 @@ namespace dxvk {
       if (old.geometry != nullptr) {
         m_retained.releaseGeometry(static_cast<Geometry*>(old.geometry));
       }
+    }
+    if (isOutOfMemory) {
+      // No description matches this hash, so the next draw builds the entry again.
+      entry.descHash = kEmptyHash;
     }
     return true;
   }

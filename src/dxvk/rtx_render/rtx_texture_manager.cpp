@@ -340,9 +340,27 @@ namespace dxvk {
     }
 
 
-    Rc<DxvkImageView> allocDeviceImage(
+    // Tells how badly a load of mipCount mips needs its memory.
+    DxvkMemoryDemand calcLoadDemand(const ManagedTexture& tex, uint32_t mipCount) {
+      // Nothing requests a texture that never demotes a second time.
+      if (!tex.m_canDemote) {
+        return DxvkMemoryDemand::Required;
+      }
+      if (tex.m_currentMipView == nullptr) {
+        return DxvkMemoryDemand::MayWait;
+      }
+      // Going down to fewer mips frees the larger image, so it must not fail for lack of memory.
+      return mipCount < uint32_t(tex.m_currentMip_end - tex.m_currentMip_begin)
+        ? DxvkMemoryDemand::Required
+        : DxvkMemoryDemand::Optional;
+    }
+
+
+    // Returns null when there is no video memory for the image.
+    Rc<DxvkImageView> tryAllocDeviceImage(
       DxvkDevice* device,
       const Rc<AssetData>& asset,
+      DxvkMemoryDemand demand,
       DxvkImageCreateInfo desc,
       const uint32_t mipLevels_begin,
       const uint32_t mipLevels_end // non-inclusive
@@ -360,11 +378,15 @@ namespace dxvk {
       const char* debugName = "material texture";
 #endif
 
-      Rc<DxvkImage> imgAlloc = device->createImage(
+      Rc<DxvkImage> imgAlloc = device->tryCreateImage(
         desc,
         VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
         DxvkMemoryStats::Category::RTXMaterialTexture,
+        demand,
         debugName);
+      if (imgAlloc == nullptr) {
+        return nullptr;
+      }
 
       DxvkImageViewCreateInfo viewInfo{};
       {
@@ -823,15 +845,18 @@ namespace dxvk {
           /* .canRetry         = */ false,
         };
 
-        // Creating the image throws when no memory is left.
-        ready.canRetry = !tryLoadStep(*itemToProcess, [&] {
-          ready.rtxioDst = allocDeviceImage(m_device.ptr(),
-                                            itemToProcess->m_assetData,
-                                            itemToProcess->imageCreateInfo(),
-                                            ready.mip_begin,
-                                            ready.mip_end);
-          ready.failed = !loadTextureRtxIo(itemToProcess, ready.rtxioDst, ready.mip_begin, ready.mip_end, ready.completionSyncpt);
+        const bool isStepDone = tryLoadStep(*itemToProcess, [&] {
+          ready.rtxioDst = tryAllocDeviceImage(m_device.ptr(),
+                                               itemToProcess->m_assetData,
+                                               calcLoadDemand(*itemToProcess, mip_end - mip_begin),
+                                               itemToProcess->imageCreateInfo(),
+                                               ready.mip_begin,
+                                               ready.mip_end);
+          if (ready.rtxioDst != nullptr) {
+            ready.failed = !loadTextureRtxIo(itemToProcess, ready.rtxioDst, ready.mip_begin, ready.mip_end, ready.completionSyncpt);
+          }
         });
+        ready.canRetry = !isStepDone || ready.rtxioDst == nullptr;
 
         if (ready.failed && !ready.canRetry) {
           Logger::err(str::format("RTX IO failed to load texture: ", itemToProcess->m_assetData->info().filename));
@@ -1030,6 +1055,15 @@ namespace dxvk {
       }
     }
 
+    // While textures wait for video memory, the file is not read either.
+    if (texture->m_assetData != nullptr) {
+      const auto [mipBegin, mipEnd] = texture->calcRequiredMips_BeginEnd();
+      if (!m_device->getCommon()->memoryManager().mayTryAlloc(DxvkMemoryStats::Category::RTXMaterialTexture,
+            calcSizeForAsset(*texture->m_assetData, mipBegin, mipEnd), calcLoadDemand(*texture, mipEnd - mipBegin))) {
+        return;
+      }
+    }
+
     if (RtxOptions::alwaysWaitForAsyncTextures()) {
       async = false;
     }
@@ -1067,17 +1101,17 @@ namespace dxvk {
           continue;
         }
 
-        // Creating the image throws when no memory is left.
-        // The texture then keeps the mips it has, and the textures behind it still upload.
+        // Without memory for the image the texture keeps the mips it has, and the textures behind it still upload.
         Rc<DxvkImageView> newMipView;
-        const bool isAllocated = tryLoadStep(*tex, [&] {
-          newMipView = allocDeviceImage(m_device,
-                                        tex->m_assetData,
-                                        tex->imageCreateInfo(),
-                                        ready.mip_begin,
-                                        ready.mip_end);
+        tryLoadStep(*tex, [&] {
+          newMipView = tryAllocDeviceImage(m_device,
+                                           tex->m_assetData,
+                                           calcLoadDemand(*tex, ready.mip_end - ready.mip_begin),
+                                           tex->imageCreateInfo(),
+                                           ready.mip_begin,
+                                           ready.mip_end);
         });
-        if (!isAllocated) {
+        if (newMipView == nullptr) {
           if (ready.stagingbuf) {
             ready.stagingbuf->onSliceSubmitToCmd();
           }
@@ -1631,11 +1665,21 @@ namespace dxvk {
     // its old memory free. One texture every few frames, and each texture rarely, since it reads the file again.
     constexpr uint32_t kRelocationIntervalFrames = 8;
     constexpr uint32_t kMinFramesBetweenRelocations = 3600;
-    bool canRelocate = VramBudget::relocateDrainingTextures() && vram_budget::drainingActive() && curframe % kRelocationIntervalFrames == 0;
-    const auto relocateIfDraining = [&](ManagedTexture* tex) {
-      if (canRelocate && tex->m_state == ManagedTexture::State::kVidMem && tex->m_currentMipView != nullptr &&
-          tex->hasUploadedMips(tex->m_requestedMips, true) && tex->m_currentMipView->image()->isInDrainingChunk() &&
-          (tex->m_lastRelocationFrame == 0 || curframe - tex->m_lastRelocationFrame >= kMinFramesBetweenRelocations)) {
+    // A texture that went to system memory for lack of room goes back to video memory the same way.
+    const bool canLeaveDraining = VramBudget::relocateDrainingTextures() && vram_budget::drainingActive();
+    const bool canReturn = m_device->getCommon()->memoryManager().getDisplacedBytes(DxvkMemoryStats::Category::RTXMaterialTexture) != 0;
+    bool canRelocate = (canLeaveDraining || canReturn) && curframe % kRelocationIntervalFrames == 0;
+    const auto relocate = [&](ManagedTexture* tex) {
+      if (!canRelocate || tex->m_state != ManagedTexture::State::kVidMem || tex->m_currentMipView == nullptr ||
+          !tex->hasUploadedMips(tex->m_requestedMips, true)) {
+        return;
+      }
+      const DxvkImage& image = *tex->m_currentMipView->image();
+      const bool mustMove = image.isDisplaced()
+        ? vram_budget::mayReturnToVideoMemory(image.memSize())
+        : canLeaveDraining && image.isInDrainingChunk() &&
+          (tex->m_lastRelocationFrame == 0 || curframe - tex->m_lastRelocationFrame >= kMinFramesBetweenRelocations);
+      if (mustMove) {
         tex->m_lastRelocationFrame = curframe;
         constexpr bool forceReload = true;
         scheduleTextureLoad(tex, true, forceReload);
@@ -1696,7 +1740,7 @@ namespace dxvk {
         tex->requestMips(mips);
         scheduleTextureLoad(tex, true);
       }
-      relocateIfDraining(tex);
+      relocate(tex);
     }
 
     
@@ -1735,7 +1779,7 @@ namespace dxvk {
           tex->requestMips(mipc);
           scheduleTextureLoad(tex, true);
         }
-        relocateIfDraining(tex);
+        relocate(tex);
       }
       assert(usedBytes <= budgetBytes);
 

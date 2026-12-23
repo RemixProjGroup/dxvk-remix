@@ -343,6 +343,15 @@ namespace dxvk {
             const char* name);
             // NV-DXVK end
 
+    // Creates a buffer that the frame can do without. Returns null when there is no memory for it,
+    // or while its category pauses after such a refusal (DxvkMemoryAllocator::tryCreate).
+    Rc<DxvkBuffer> tryCreateBuffer(
+      const DxvkBufferCreateInfo& createInfo,
+            VkMemoryPropertyFlags memoryType,
+            DxvkMemoryStats::Category category,
+            DxvkMemoryDemand      demand,
+            const char* name);
+
      // NV-DXVK start: implement acceleration structures
     /**
      * \brief Creates a accel structure object
@@ -358,6 +367,14 @@ namespace dxvk {
             VkAccelerationStructureTypeKHR accelType,
       const char* name);
     // NV-DXVK end
+
+    // Returns null on a refusal, as tryCreateBuffer does.
+    Rc<DxvkAccelStructure> tryCreateAccelStructure(
+      const DxvkBufferCreateInfo& createInfo,
+            VkMemoryPropertyFlags memoryType,
+            VkAccelerationStructureTypeKHR accelType,
+            DxvkMemoryDemand      demand,
+      const char* name);
 
     /**
      * \brief Creates a buffer view
@@ -384,6 +401,14 @@ namespace dxvk {
             // NV-DXVK start: add debug names to VkImage objects
             const char *name);
             // NV-DXVK end
+
+    // Returns null on a refusal, as tryCreateBuffer does.
+    Rc<DxvkImage> tryCreateImage(
+      const DxvkImageCreateInfo&  createInfo,
+            VkMemoryPropertyFlags memoryType,
+            DxvkMemoryStats::Category category,
+            DxvkMemoryDemand      demand,
+            const char *name);
 
     /**
      * \brief Creates an image object for an existing VkImage

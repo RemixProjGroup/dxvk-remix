@@ -215,7 +215,8 @@ DxvkMemory::DxvkMemory() { }
     m_offset  (std::exchange(other.m_offset, 0)),
     m_length  (std::exchange(other.m_length, 0)),
     m_mapPtr  (std::exchange(other.m_mapPtr, nullptr)),
-    m_category (std::exchange(other.m_category, DxvkMemoryStats::Category::Invalid)) { }
+    m_category (std::exchange(other.m_category, DxvkMemoryStats::Category::Invalid)),
+    m_isDisplaced (std::exchange(other.m_isDisplaced, false)) { }
   
   
   DxvkMemory& DxvkMemory::operator = (DxvkMemory&& other) {
@@ -228,6 +229,7 @@ DxvkMemory::DxvkMemory() { }
     m_length  = std::exchange(other.m_length, 0);
     m_mapPtr  = std::exchange(other.m_mapPtr, nullptr);
     m_category = std::exchange(other.m_category, DxvkMemoryStats::Category::Invalid);
+    m_isDisplaced = std::exchange(other.m_isDisplaced, false);
     return *this;
   }
   
@@ -462,7 +464,8 @@ DxvkMemory::DxvkMemory() { }
     const VkMemoryDedicatedAllocateInfo&    dedAllocInfo,
           VkMemoryPropertyFlags             flags,
           DxvkMemoryFlags                   hints,
-          DxvkMemoryStats::Category         category) {
+          DxvkMemoryStats::Category         category,
+          DxvkMemoryDemand                  demand) {
     ScopedCpuProfileZone();
 
     // NV-DXVK start: Allocation mutex removal
@@ -470,6 +473,9 @@ DxvkMemory::DxvkMemory() { }
     // NV-DXVK end
 
     if (DxvkMemoryFaultInjection::shouldFail(category, req->size)) {
+      if (demand != DxvkMemoryDemand::Required) {
+        throw DxvkMemoryRefused(this->mayUseSystemMemory(category, demand));
+      }
       throw DxvkError("DxvkMemoryAllocator: Memory allocation failed (rtx.memory.faultInjection)");
     }
 
@@ -549,19 +555,32 @@ DxvkMemory::DxvkMemory() { }
       result = this->tryAlloc(req, dedAllocPtr, flags, hints, category);
     }
 
+    // Host-visible memory is left out, because its device-local heap is small on many systems
+    // and system memory is its usual place there.
+    const bool isVideoMemoryOnly = (flags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && !(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+    const bool mayUseSystemMemory = !isVideoMemoryOnly || result || this->mayUseSystemMemory(category, demand);
+
     // If that still didn't work, probe slower memory types as well
     VkMemoryPropertyFlags optFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
                                    | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
     VkMemoryPropertyFlags remFlags = 0;
     
-    while (!result && (flags & optFlags)) {
+    while (!result && mayUseSystemMemory && (flags & optFlags)) {
       remFlags |= optFlags & (0 - optFlags); // Note: 0 - x is a more well defined version of -x for unsigned values
       optFlags &= ~remFlags;
 
       result = this->tryAlloc(req, dedAllocPtr, flags & ~remFlags, hints, category);
     }
     
+    if (!result && demand != DxvkMemoryDemand::Required) {
+      throw DxvkMemoryRefused(mayUseSystemMemory);
+    }
+
     if (!result) {
+      if (isVideoMemoryOnly) {
+        this->noteFailure(category, req->size, true);
+      }
+
       DxvkAdapterMemoryInfo memHeapInfo = m_device->adapter()->getMemoryHeapInfo();
 
       Logger::err(str::format(
@@ -586,8 +605,103 @@ DxvkMemory::DxvkMemory() { }
 
       throw DxvkError("DxvkMemoryAllocator: Memory allocation failed");
     }
+
+    if (isVideoMemoryOnly) {
+      if (result.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+        this->noteVideoMemoryServed(category, req->size);
+      } else {
+        result.m_isDisplaced = true;
+        m_displacedBytes[category].fetch_add(result.m_length, std::memory_order_relaxed);
+        m_systemMemoryFallbackBytes[category].fetch_add(req->size, std::memory_order_relaxed);
+        this->noteSystemMemoryMove(category, req->size);
+      }
+    }
     
     return result;
+  }
+
+
+  double DxvkMemoryAllocator::shortageTime() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  }
+
+
+  bool DxvkMemoryAllocator::mayTryAlloc(DxvkMemoryStats::Category category, VkDeviceSize size, DxvkMemoryDemand demand) const {
+    if (!(m_shortageMask.load(std::memory_order_relaxed) & (1u << category))) {
+      return true;
+    }
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    return m_shortages[category].mayTry(demand, size, shortageTime());
+  }
+
+
+  bool DxvkMemoryAllocator::isShortOfVideoMemory() const {
+    constexpr double kRecentSeconds = 1.0;
+    return shortageTime() - m_lastShortageTime.load(std::memory_order_relaxed) < kRecentSeconds;
+  }
+
+
+  bool DxvkMemoryAllocator::mayUseSystemMemory(DxvkMemoryStats::Category category, DxvkMemoryDemand demand) const {
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    return m_shortages[category].mayUseSystemMemory(demand, shortageTime());
+  }
+
+
+  void DxvkMemoryAllocator::noteFailure(DxvkMemoryStats::Category category, VkDeviceSize size, bool isSystemMemoryFull) {
+    const double now = shortageTime();
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    m_shortages[category].noteFailure(size, now, isSystemMemoryFull);
+    m_shortageMask.fetch_or(1u << category, std::memory_order_relaxed);
+    m_lastShortageTime.store(now, std::memory_order_relaxed);
+  }
+
+
+  void DxvkMemoryAllocator::noteVideoMemoryServed(DxvkMemoryStats::Category category, VkDeviceSize size) {
+    if (!(m_shortageMask.load(std::memory_order_relaxed) & (1u << category))) {
+      return;
+    }
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    m_shortages[category].noteSuccess(size);
+    if (!m_shortages[category].isActive(shortageTime())) {
+      m_shortageMask.fetch_and(~(1u << category), std::memory_order_relaxed);
+    }
+  }
+
+
+  bool DxvkMemoryAllocator::shouldLog(ShortageLog& log, VkDeviceSize size, double now) {
+    constexpr double kLogIntervalSeconds = 5.0;
+    log.count++;
+    log.bytes += size;
+    return now - log.lastTime >= kLogIntervalSeconds;
+  }
+
+
+  void DxvkMemoryAllocator::noteRefusal(DxvkMemoryStats::Category category, VkDeviceSize size, bool isSystemMemoryFull, const char* reason) {
+    this->noteFailure(category, size, isSystemMemoryFull);
+    m_refusedCount[category].fetch_add(1, std::memory_order_relaxed);
+
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    const double now = shortageTime();
+    if (shouldLog(m_refusalLog, size, now)) {
+      Logger::warn(str::format("[Memory] ", reason != nullptr ? reason : isSystemMemoryFull ? "Video memory and system memory are full." : "Video memory is full.",
+        " Refused ", m_refusalLog.count, " allocation(s), ", m_refusalLog.bytes >> 20, " MiB, the last of kind '",
+        DxvkMemoryStats::categoryToString(category), "'. What needs them is left out for now and tried again."));
+      m_refusalLog = ShortageLog { now, 0, 0 };
+    }
+  }
+
+
+  void DxvkMemoryAllocator::noteSystemMemoryMove(DxvkMemoryStats::Category category, VkDeviceSize size) {
+    this->noteFailure(category, size, false);
+
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    const double now = shortageTime();
+    if (shouldLog(m_moveLog, size, now)) {
+      Logger::warn(str::format("[Memory] Video memory is full. Placed ", m_moveLog.count, " allocation(s), ", m_moveLog.bytes >> 20,
+        " MiB, in system memory, which the graphics card reads much more slowly. The last was of kind '",
+        DxvkMemoryStats::categoryToString(category), "'."));
+      m_moveLog = ShortageLog { now, 0, 0 };
+    }
   }
   
   //// NV-DXVK start: Free unused memory
@@ -1006,6 +1120,9 @@ DxvkMemory::DxvkMemory() { }
     std::lock_guard<dxvk::mutex> lock(memory.m_type->mutex);
     // NV-DXVK end
     memory.m_type->heap->stats.trackMemoryReleased(memory.m_category, memory.m_length);
+    if (memory.m_isDisplaced) {
+      m_displacedBytes[memory.m_category].fetch_sub(memory.m_length, std::memory_order_relaxed);
+    }
 
     if (memory.m_chunk != nullptr) {
       this->freeChunkMemory(

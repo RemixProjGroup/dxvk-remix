@@ -15,8 +15,9 @@ namespace dxvk {
           VkMemoryPropertyFlags memFlags,
           DxvkMemoryStats::Category category,
           // NV-DXVK start: add debug names to VkImage objects
-          const char *name)
+          const char *name,
           // NV-DXVK end
+          DxvkMemoryDemand      demand)
   : m_vkd(device->vkd()), m_device(device), m_info(createInfo), m_memFlags(memFlags), m_tracker(name, GpuMemoryTracker::Image, category, createInfo.extent, createInfo.format) {
 
     // Copy the compatible view formats to a persistent array
@@ -166,7 +167,7 @@ namespace dxvk {
     try {
       // Ask driver whether we should be using a dedicated allocation
       m_image.memory = memAlloc.alloc(&memReq.memoryRequirements,
-        dedicatedRequirements, dedMemoryAllocInfo, memFlags, hints, category);
+        dedicatedRequirements, dedMemoryAllocInfo, memFlags, hints, category, demand);
 
       // Try to bind the allocated memory slice to the image
       if (m_vkd->vkBindImageMemory(m_vkd->device(), m_image.image,

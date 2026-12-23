@@ -541,7 +541,9 @@ private:
     kUpdateInstance = 0,
     kUpdateBVH = 1,
     KBuildBVH = 2,
-    kInvalid = -1
+    kInvalid = -1,
+    // There was no memory for the geometry. The entry holds what it held before the call.
+    kOutOfMemory = -2
   };
   // Handles conversion of geometry data coming from a draw call, to the data used by the raytracing backend
   template<bool isNew>
@@ -630,6 +632,9 @@ private:
   // Acquire/update stable buffer-cache slots for all geometry buffers in geo.
   // Called on the dynamic path (KBuildBVH / kUpdateBVH / kUpdateInstance) only.
   void updateBufferCache(BlasEntry* pBlas);
+
+  // Moves geometry buffers that lie in system memory for lack of room back to video memory, a few per call.
+  void returnGeometryToVideoMemory(const Rc<DxvkContext>& ctx);
 
   // Propagate the BLAS's current geometry buffer indices/strides/formats to all
   // currently-linked instances.

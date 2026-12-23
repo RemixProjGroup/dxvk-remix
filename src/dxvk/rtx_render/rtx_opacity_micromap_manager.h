@@ -341,6 +341,7 @@ namespace dxvk {
     Rc<DxvkBuffer> compactTriangleArray;  // VkMicromapTriangleEXT per mixed triangle (upper bound: numTriangles)
     Rc<DxvkBuffer> compactCounter;
     uint32_t compactDispatchFrame = 0;
+    bool isCompactPending = false;        // There was no memory for the compact pass, so the build dispatches it.
 
     // rtx.alphaBake.softwareOmm. The software store: numTriangles index words (special
     // index or mixed slot) followed by wordsPerTriangle data words per mixed triangle, in one buffer with a slot in the
@@ -379,6 +380,7 @@ namespace dxvk {
     , compactTriangleArray(src.compactTriangleArray)
     , compactCounter(src.compactCounter)
     , compactDispatchFrame(src.compactDispatchFrame)
+    , isCompactPending(src.isCompactPending)
     , softStore(src.softStore)
     , softNumMixed(src.softNumMixed)
     , softBindlessIndex(src.softBindlessIndex)
@@ -956,7 +958,9 @@ namespace dxvk {
     };
     CompactStats m_compactStats;
     uint32_t m_compactLogFrame = 0;
-    bool dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
+    // Sets isCompactPending when there is no memory for the pass.
+    // Without the pass the full micromap is built.
+    void dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
                          uint32_t bytesPerTriangle);
 
     // rtx.alphaBake.softwareOmm.

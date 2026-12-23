@@ -289,6 +289,19 @@ namespace dxvk {
   }
 
 
+  Rc<DxvkBuffer> DxvkDevice::tryCreateBuffer(
+    const DxvkBufferCreateInfo& createInfo,
+          VkMemoryPropertyFlags memoryType,
+          DxvkMemoryStats::Category category,
+          DxvkMemoryDemand      demand,
+          const char* name) {
+    DxvkMemoryAllocator& memoryManager = m_objects.memoryManager();
+    return memoryManager.tryCreate(category, createInfo.size, demand, [&] {
+      return Rc<DxvkBuffer>(new DxvkBuffer(this, createInfo, memoryManager, memoryType, category, name, demand));
+    });
+  }
+
+
   // NV-DXVK start: implement acceleration structures
   Rc<DxvkAccelStructure> DxvkDevice::createAccelStructure(
       const DxvkBufferCreateInfo& createInfo,
@@ -298,6 +311,20 @@ namespace dxvk {
     return new DxvkAccelStructure(this, createInfo, m_objects.memoryManager(), memoryType, accelType, name);
   }
   // NV-DXVK end
+
+
+  Rc<DxvkAccelStructure> DxvkDevice::tryCreateAccelStructure(
+    const DxvkBufferCreateInfo& createInfo,
+          VkMemoryPropertyFlags memoryType,
+          VkAccelerationStructureTypeKHR accelType,
+          DxvkMemoryDemand      demand,
+          const char* name) {
+    DxvkMemoryAllocator& memoryManager = m_objects.memoryManager();
+    return memoryManager.tryCreate(DxvkMemoryStats::Category::RTXAccelerationStructure, createInfo.size, demand, [&] {
+      return Rc<DxvkAccelStructure>(new DxvkAccelStructure(this, createInfo, memoryManager, memoryType, accelType, name, demand));
+    });
+  }
+
   
   Rc<DxvkBufferView> DxvkDevice::createBufferView(
     const Rc<DxvkBuffer>&           buffer,
@@ -314,6 +341,26 @@ namespace dxvk {
           const char *name) {
     return new DxvkImage(this, createInfo, m_objects.memoryManager(), memoryType, category, name);
 // NV-DXVK end
+  }
+
+
+  Rc<DxvkImage> DxvkDevice::tryCreateImage(
+    const DxvkImageCreateInfo&  createInfo,
+          VkMemoryPropertyFlags memoryType,
+          DxvkMemoryStats::Category category,
+          DxvkMemoryDemand      demand,
+          const char *name) {
+    // The driver's size is only known once the image exists. The size of the pixels is close enough for the pause rule.
+    VkDeviceSize size = 0;
+    for (uint32_t mip = 0; mip < createInfo.mipLevels; mip++) {
+      size += util::computeImageDataSize(createInfo.format, util::computeMipLevelExtent(createInfo.extent, mip));
+    }
+    size *= createInfo.numLayers;
+
+    DxvkMemoryAllocator& memoryManager = m_objects.memoryManager();
+    return memoryManager.tryCreate(category, size, demand, [&] {
+      return Rc<DxvkImage>(new DxvkImage(this, createInfo, memoryManager, memoryType, category, name, demand));
+    });
   }
   
   

@@ -49,6 +49,10 @@ struct IUnknown;
 // The host sees the same level and demand (remixapi_GetMemoryPressure). From level
 // rtx.vramBudget.hostSignalLevel the host is asked to release far content.
 //
+// An allocation that video memory could not hold counts as Critical demand, whatever the
+// driver reports. What went to system memory for lack of room moves back at level 0
+// (mayReturnToVideoMemory).
+//
 // Free space inside chunks goes back to the driver only when a chunk empties. Sparse chunks
 // drain at any level (rtx.vramBudget.drainSparseChunks). While driver usage alone is above
 // the Elevated threshold, idle pooled BLASes, oversized scratch and spare empty chunks are
@@ -217,6 +221,10 @@ namespace dxvk {
     void setReleasedImportHandler(ReleasedImportHandler handler);
     // CS thread, once per frame.
     void processReleasedImports(DxvkContext* ctx);
+
+    // True when a resource of this size that lies in system memory may move back to video memory.
+    // Demand then stays below the point where pressure level 1 ends, so the move does not cause the next shortage.
+    bool mayReturnToVideoMemory(uint64_t bytes);
 
     // BLASes copied out of draining chunks (CS thread, for the log).
     void noteBlasRelocated(uint32_t count, uint64_t bytes);

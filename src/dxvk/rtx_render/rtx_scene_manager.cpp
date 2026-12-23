@@ -584,6 +584,15 @@ namespace dxvk {
 
     RaytraceGeometry& output = inOutGeometry;
 
+    // Puts back what identifies the cached vertices, so the next draw finds the same difference and tries again.
+    const auto rejectForMemory = [&output, lastHashes = output.hashes, lastBoneHash = output.lastBoneHash,
+                                  hadSmoothNormals = output.smoothNormalsApplied] {
+      output.hashes = lastHashes;
+      output.lastBoneHash = lastBoneHash;
+      output.smoothNormalsApplied = hadSmoothNormals;
+      return ObjectCacheState::kOutOfMemory;
+    };
+
     output.lastBoneHash = drawCallState.getSkinningState().boneHash;
 
     // Update draw parameters
@@ -649,16 +658,18 @@ namespace dxvk {
       }
     }
 
+    const auto tryCreateGeometryBuffer = [&](const DxvkBufferCreateInfo& bufferInfo, DxvkMemoryDemand demand, const char* name) {
+      return m_device->tryCreateBuffer(bufferInfo, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, demand, name);
+    };
+
     switch (result) {
       case ObjectCacheState::KBuildBVH: {
         // Set up the ideal vertex params, if input vertices are interleaved, it's safe to assume the positionBuffer stride is the vertex stride
-        output.vertexCount = input.vertexCount;
-
-        const size_t vertexBufferSize = output.vertexCount * vertexStride;
+        const size_t vertexBufferSize = input.vertexCount * vertexStride;
 
         // Set up the ideal index params
-        output.indexCount = input.isTopologyRaytraceReady() ? input.indexCount : RtxGeometryUtils::getOptimalTriangleListSize(input);
-        const VkIndexType indexBufferType = input.isTopologyRaytraceReady() ? input.indexBuffer.indexType() : RtxGeometryUtils::getOptimalIndexFormat(output.vertexCount);
+        const uint32_t indexCount = input.isTopologyRaytraceReady() ? input.indexCount : RtxGeometryUtils::getOptimalTriangleListSize(input);
+        const VkIndexType indexBufferType = input.isTopologyRaytraceReady() ? input.indexBuffer.indexType() : RtxGeometryUtils::getOptimalIndexFormat(input.vertexCount);
         const size_t indexStride = (indexBufferType == VK_INDEX_TYPE_UINT16) ? 2 : 4;
 
         // Make sure we're not stomping something else...
@@ -681,8 +692,10 @@ namespace dxvk {
           const bool aliasIndices = aliasVertices && ib != nullptr && isAliasableGeometryBuffer(*ib) &&
             input.isTopologyRaytraceReady() && indexBufferType == VK_INDEX_TYPE_UINT32 &&
             input.indexBuffer.offset() + input.indexBuffer.offsetFromSlice() == 0 &&
-            ib->info().size == align(output.indexCount * indexStride, CACHE_LINE_SIZE);
+            ib->info().size == align(indexCount * indexStride, CACHE_LINE_SIZE);
           if (aliasVertices && aliasIndices) {
+            output.vertexCount = input.vertexCount;
+            output.indexCount = indexCount;
             output.indexCacheBuffer = ib;
             output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(output.indexCacheBuffer), 0, indexStride, indexBufferType);
             output.historyBuffer[0] = vb;
@@ -697,8 +710,18 @@ namespace dxvk {
         info.stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR;
         info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
 
-        info.size = align(output.indexCount * indexStride, CACHE_LINE_SIZE);
-        output.indexCacheBuffer = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Index Cache Buffer");
+        const DxvkMemoryDemand demand = pBlas->mustStayVisible ? DxvkMemoryDemand::Required : DxvkMemoryDemand::MayWait;
+        info.size = align(indexCount * indexStride, CACHE_LINE_SIZE);
+        Rc<DxvkBuffer> indexBuffer = tryCreateGeometryBuffer(info, demand, "Index Cache Buffer");
+        info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
+        Rc<DxvkBuffer> vertexBuffer = indexBuffer != nullptr ? tryCreateGeometryBuffer(info, demand, "Geometry Buffer") : nullptr;
+        if (vertexBuffer == nullptr) {
+          return rejectForMemory();
+        }
+
+        output.vertexCount = input.vertexCount;
+        output.indexCount = indexCount;
+        output.indexCacheBuffer = std::move(indexBuffer);
 
         if (!RtxGeometryUtils::cacheIndexDataOnGPU(ctx, input, output)) {
           ONCE(Logger::err("processGeometryInfo: failed to cache index data on GPU"));
@@ -707,48 +730,58 @@ namespace dxvk {
 
         output.indexBuffer = RaytraceBuffer(DxvkBufferSlice(output.indexCacheBuffer), 0, indexStride, indexBufferType);
 
-        info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
-        output.historyBuffer[0] = m_device->createBuffer(info, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Geometry Buffer");
+        output.historyBuffer[0] = std::move(vertexBuffer);
 
         RtxGeometryUtils::cacheVertexDataOnGPU(ctx, input, output, forceNormals);
 
         break;
       }
       case ObjectCacheState::kUpdateBVH: {
-        bool invalidateHistory = false;
-
-        // New vertices mean a new SCCR shell cache key. The second time makes the geometry dynamic (plain SCCR).
-        SccrShellManager::onGeometryVerticesChanged(output);
-
         // Stride changed, so we must recreate the previous buffer and use identical data
-        if (output.historyBuffer[0]->info().size != align(vertexStride * input.vertexCount, CACHE_LINE_SIZE)) {
-          auto desc = output.historyBuffer[0]->info();
-          desc.usage &= ~kAliasableGeometryUsage;
-          desc.size = align(vertexStride * input.vertexCount, CACHE_LINE_SIZE);
-          output.historyBuffer[0] = m_device->createBuffer(desc, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Geometry Buffer");
-
-          // Invalidate the current buffer
-          output.historyBuffer[1] = nullptr;
-
-          // Mark this object for realignment
-          invalidateHistory = true;
-        }
+        const VkDeviceSize vertexBufferSize = align(vertexStride * input.vertexCount, CACHE_LINE_SIZE);
+        const bool invalidateHistory = output.historyBuffer[0]->info().size != vertexBufferSize;
 
         // A second update in the same frame writes the current buffer again, so the previous one keeps the last
         // frame's positions. Otherwise the last update's vertex data becomes the previous positions.
         const bool refreshThisFrame = !invalidateHistory && pBlas->frameLastUpdated == m_device->getCurrentFrameId();
+
+        // A buffer aliased from the API mesh (rtx.hostImport.deviceLocalStaticMeshes) is never
+        // written: it stays as history only, and a buffer of our own takes the write.
+        // On the first update there is no second buffer yet.
+        const Rc<DxvkBuffer>& target = output.historyBuffer[refreshThisFrame ? 0 : 1];
+        const bool needsWriteBuffer = invalidateHistory || target == nullptr || isAliasableGeometryBuffer(*target);
+
+        // All memory is allocated before the entry changes, so a lack of memory leaves it whole.
+        Rc<DxvkBuffer> resizedBuffer;
+        Rc<DxvkBuffer> writeBuffer;
+        if (needsWriteBuffer) {
+          DxvkBufferCreateInfo desc = (target != nullptr && !invalidateHistory ? target : output.historyBuffer[0])->info();
+          desc.usage &= ~kAliasableGeometryUsage;
+          desc.size = vertexBufferSize;
+          if (invalidateHistory) {
+            resizedBuffer = tryCreateGeometryBuffer(desc, DxvkMemoryDemand::Required, "Geometry Buffer");
+          }
+          if (!invalidateHistory || resizedBuffer != nullptr) {
+            writeBuffer = tryCreateGeometryBuffer(desc, DxvkMemoryDemand::Required, "Geometry Buffer");
+          }
+          if (writeBuffer == nullptr) {
+            return rejectForMemory();
+          }
+        }
+
+        // New vertices mean a new SCCR shell cache key. The second time makes the geometry dynamic (plain SCCR).
+        SccrShellManager::onGeometryVerticesChanged(output);
+
+        if (invalidateHistory) {
+          output.historyBuffer[0] = std::move(resizedBuffer);
+          output.historyBuffer[1] = nullptr;
+        }
         if (!refreshThisFrame) {
           std::swap(output.historyBuffer[0], output.historyBuffer[1]);
         }
 
-        // A buffer aliased from the API mesh (rtx.hostImport.deviceLocalStaticMeshes) is never
-        // written: it stays as history only, and a buffer of our own takes the write.
-        if (output.historyBuffer[0].ptr() == nullptr || isAliasableGeometryBuffer(*output.historyBuffer[0])) {
-          // First frame this object has been dynamic need to allocate a 2nd frame of data to preserve history.
-          const Rc<DxvkBuffer>& model = output.historyBuffer[0] != nullptr ? output.historyBuffer[0] : output.historyBuffer[1];
-          DxvkBufferCreateInfo desc = model->info();
-          desc.usage &= ~kAliasableGeometryUsage;
-          output.historyBuffer[0] = m_device->createBuffer(desc, memoryProperty, DxvkMemoryStats::Category::RTXSceneGeometry, "Geometry Buffer");
+        if (writeBuffer != nullptr) {
+          output.historyBuffer[0] = std::move(writeBuffer);
         }
 
         // rtx.deferVertexUploads: the write waits for flushVertexDataUploads (prepareSceneData).
@@ -912,6 +945,9 @@ namespace dxvk {
       }
     }
 
+    if (raytracedThisFrame) {
+      returnGeometryToVideoMemory(ctx);
+    }
     vram_budget::processReleasedImports(ctx.ptr());
     m_device->getCommon()->getTextureManager().releaseAppTextures(ctx.ptr());
     vram_budget::noteMaterialTexturesRefreshed(m_pReplacer->applyTextureRefreshes());
@@ -1918,6 +1954,80 @@ namespace dxvk {
     }
   }
 
+  void SceneManager::returnGeometryToVideoMemory(const Rc<DxvkContext>& ctx) {
+    constexpr uint32_t kIntervalFrames = 8;
+    constexpr VkDeviceSize kMaxBytesPerPass = VkDeviceSize(8) << 20;
+    constexpr DxvkMemoryStats::Category kCategory = DxvkMemoryStats::Category::RTXSceneGeometry;
+    const DxvkMemoryAllocator& allocator = m_device->getCommon()->memoryManager();
+    if (m_device->getCurrentFrameId() % kIntervalFrames != 0 || allocator.getDisplacedBytes(kCategory) == 0 ||
+        !allocator.mayTryAlloc(kCategory, kMaxBytesPerPass, DxvkMemoryDemand::Optional) ||
+        !vram_budget::mayReturnToVideoMemory(kMaxBytesPerPass)) {
+      return;
+    }
+    ScopedCpuProfileZone();
+
+    VkDeviceSize movedBytes = 0;
+    bool hasRoom = true;
+    // Returns true when the buffer moved, with every view and build description of the entry pointing at the copy.
+    const auto moveBuffer = [&](BlasEntry& blas, Rc<DxvkBuffer>& buffer) {
+      // A buffer aliased from an API mesh belongs to the mesh.
+      if (!hasRoom || movedBytes >= kMaxBytesPerPass || buffer == nullptr || !buffer->isDisplaced() ||
+          isAliasableGeometryBuffer(*buffer)) {
+        return false;
+      }
+      const VkDeviceSize size = buffer->info().size;
+      Rc<DxvkBuffer> copy = m_device->tryCreateBuffer(buffer->info(), VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, kCategory,
+                                                      DxvkMemoryDemand::Optional, "Geometry Buffer");
+      if (copy == nullptr) {
+        hasRoom = false;
+        return false;
+      }
+      // The copy command keeps the old buffer alive until the frames that read it are done.
+      ctx->copyBuffer(copy, 0, buffer, 0, size);
+
+      const VkDeviceAddress oldAddress = buffer->getDeviceAddress();
+      const VkDeviceAddress newAddress = copy->getDeviceAddress();
+      const auto moveAddress = [&](VkDeviceAddress& address) {
+        if (address >= oldAddress && address - oldAddress < size) {
+          address = newAddress + (address - oldAddress);
+        }
+      };
+      for (VkAccelerationStructureGeometryKHR& build : blas.buildGeometries) {
+        moveAddress(build.geometry.triangles.vertexData.deviceAddress);
+        moveAddress(build.geometry.triangles.indexData.deviceAddress);
+      }
+
+      RaytraceGeometry& geometry = blas.modifiedGeometryData;
+      for (RaytraceBuffer* view : { &geometry.indexBuffer, &geometry.positionBuffer, &geometry.previousPositionBuffer,
+                                    &geometry.normalBuffer, &geometry.texcoordBuffer, &geometry.color0Buffer }) {
+        if (view->defined() && view->buffer() == buffer) {
+          static_cast<DxvkBufferSlice&>(*view) = DxvkBufferSlice(copy, view->offset(), view->length());
+        }
+      }
+      buffer = std::move(copy);
+      movedBytes += size;
+      return true;
+    };
+    const auto moveGeometry = [&](BlasEntry& blas) {
+      RaytraceGeometry& geometry = blas.modifiedGeometryData;
+      bool isMoved = moveBuffer(blas, geometry.indexCacheBuffer);
+      for (Rc<DxvkBuffer>& history : geometry.historyBuffer) {
+        isMoved |= moveBuffer(blas, history);
+      }
+      if (isMoved) {
+        updateBufferCache(&blas);
+      }
+    };
+
+    for (auto& [hash, blas] : m_drawCallCache.getEntries()) {
+      moveGeometry(blas);
+    }
+    m_retainedScene->forEachGeometry(moveGeometry);
+    if (movedBytes != 0) {
+      m_instanceManager.notifySceneChanged();
+    }
+  }
+
   void SceneManager::syncLinkedInstances(BlasEntry* pBlas) {
     for (RtInstance* inst : pBlas->getLinkedInstances()) {
       inst->syncBufferIndicesFromBlas();
@@ -1940,8 +2050,13 @@ namespace dxvk {
         isAliasableGeometryBuffer(*geo.historyBuffer[1])) {
       DxvkBufferCreateInfo desc = geo.historyBuffer[0]->info();
       desc.usage &= ~kAliasableGeometryUsage;
-      geo.historyBuffer[1] = m_device->createBuffer(desc, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXSceneGeometry,
-                                                    "Geometry Buffer");
+      Rc<DxvkBuffer> history = m_device->tryCreateBuffer(desc, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+                                                         DxvkMemoryStats::Category::RTXSceneGeometry, DxvkMemoryDemand::Required,
+                                                         "Geometry Buffer");
+      if (history == nullptr) {
+        return false;
+      }
+      geo.historyBuffer[1] = std::move(history);
     }
     ctx->copyBuffer(geo.historyBuffer[1], 0, old.historyBuffer[0], 0, geo.historyBuffer[1]->info().size);
     geo.previousPositionBuffer = RaytraceBuffer(DxvkBufferSlice(geo.historyBuffer[1], 0, geo.positionBuffer.length()),
@@ -2133,7 +2248,7 @@ namespace dxvk {
   SceneManager::ObjectCacheState SceneManager::onSceneObjectAdded(Rc<DxvkContext> ctx, const SceneDraw& drawCallState, BlasEntry* pBlas) {
     // This is a new object.
     ObjectCacheState result = processGeometryInfo<true>(ctx, drawCallState, pBlas);
-    if (result == ObjectCacheState::kInvalid) {
+    if (result == ObjectCacheState::kInvalid || result == ObjectCacheState::kOutOfMemory) {
       return result;
     }
     
@@ -2181,8 +2296,21 @@ namespace dxvk {
         fresh.texcoordBufferIndex = geometry.texcoordBufferIndex;
         fresh.color0BufferIndex = geometry.color0BufferIndex;
         fresh.indexBufferIndex = geometry.indexBufferIndex;
+        RaytraceGeometry last = std::move(geometry);
         geometry = std::move(fresh);
         result = processGeometryInfo<true>(ctx, drawCallState, pBlas);
+        if (result == ObjectCacheState::kOutOfMemory) {
+          // The entry goes back to its last geometry, which registers its buffers again.
+          last.positionBufferIndex = geometry.positionBufferIndex;
+          last.previousPositionBufferIndex = geometry.previousPositionBufferIndex;
+          last.normalBufferIndex = geometry.normalBufferIndex;
+          last.texcoordBufferIndex = geometry.texcoordBufferIndex;
+          last.color0BufferIndex = geometry.color0BufferIndex;
+          last.indexBufferIndex = geometry.indexBufferIndex;
+          geometry = std::move(last);
+          updateBufferCache(pBlas);
+          return result;
+        }
         if (result == ObjectCacheState::kInvalid) {
           return result;
         }
@@ -2203,7 +2331,7 @@ namespace dxvk {
     // TODO: If mesh is static, no need to do any of the below, just use the existing modifiedGeometryData and set result to kInstanceUpdate.
     if (!rebuiltInPlace) {
       result = processGeometryInfo<false>(ctx, drawCallState, pBlas);
-      if (result == ObjectCacheState::kInvalid) {
+      if (result == ObjectCacheState::kInvalid || result == ObjectCacheState::kOutOfMemory) {
         return result;
       }
     }
@@ -2446,13 +2574,22 @@ namespace dxvk {
     if (cacheExisted) {
       result = onSceneObjectUpdated(ctx, drawCallState, pBlas);
     } else {
+      pBlas->mustStayVisible = existingInstance != nullptr;
       result = onSceneObjectAdded(ctx, drawCallState, pBlas);
     }
     
     assert(pBlas != nullptr);
 
-    if (result == ObjectCacheState::kInvalid) {
-      ONCE(Logger::err("[RTX] processDrawCallState: dropped a draw call with geometry that cannot be ray traced."));
+    if (result == ObjectCacheState::kOutOfMemory) {
+      // The next frame's draw tries again.
+      replacementInstance.dirtyFlags.set(ReplacementInstance::DirtyFlag::OutOfMemory);
+    }
+
+    // An entry without memory for its new vertices is drawn with the ones it has.
+    if (result == ObjectCacheState::kInvalid || (result == ObjectCacheState::kOutOfMemory && !cacheExisted)) {
+      if (result == ObjectCacheState::kInvalid) {
+        ONCE(Logger::err("[RTX] processDrawCallState: dropped a draw call with geometry that cannot be ray traced."));
+      }
 
       // Garbage collection never removes an entry that was never touched, so a new entry is erased here.
       if (!cacheExisted) {
