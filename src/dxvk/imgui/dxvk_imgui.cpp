@@ -2540,6 +2540,7 @@ namespace dxvk {
         }
         RemixGui::DragInt("Allocations Before the First Failure", &DxvkMemoryFaultInjection::failAfterCountObject(), 1.f, 0, 1000000);
         RemixGui::DragFloat("Share That Fails", &DxvkMemoryFaultInjection::failProbabilityObject(), 0.01f, 0.f, 1.f, "%.2f", sliderFlags);
+        RemixGui::Checkbox("Only Video Memory Is Full", &DxvkMemoryFaultInjection::systemMemoryHasRoomObject());
         RemixGui::DragInt("Use at Most This Much Video Memory (MB, 0 = no limit)", &DxvkMemoryFaultInjection::deviceLocalHeapLimitMBObject(), 64.f, 0, 65536);
         RemixGui::DragInt("Failed Attempts at Every 1000th Queue Submit (more than 20 ends the game)", &DxvkMemoryFaultInjection::failSubmitCountObject(), 1.f, 0, 100);
         ImGui::Unindent();

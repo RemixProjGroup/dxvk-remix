@@ -47,6 +47,9 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx.memory.faultInjection", float, failProbability, 1.0f,
                     "The share of the allocations of the selected kinds that fail, from 0 to 1.",
                     args.minValue = 0.0f, args.maxValue = 1.0f, args.flags = RtxOptionFlags::NoSave);
+    RTX_OPTION_FLAG("rtx.memory.faultInjection", bool, systemMemoryHasRoom, false, RtxOptionFlags::NoSave,
+                    "Lets the allocations that fail go to system memory where the runtime allows that, as when only video memory is full. "
+                    "When this is off, they fail as if both were full.");
     RTX_OPTION_FLAG("rtx.memory.faultInjection", uint32_t, deviceLocalHeapLimitMB, 0, RtxOptionFlags::NoSave,
                     "Uses at most this much video memory, in MB, to see how the runtime behaves on a graphics card with less. 0 turns the limit off. "
                     "Set it before the game starts, because memory that is already in use is not given back.");

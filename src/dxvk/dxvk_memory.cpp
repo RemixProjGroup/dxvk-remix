@@ -472,12 +472,21 @@ DxvkMemory::DxvkMemory() { }
     // Note: The mutex here in DXVK has been removed in favor of the per-memory type mutex in tryAllocFromType.
     // NV-DXVK end
 
+    VkMemoryRequirements systemMemoryReq = *req;
     if (DxvkMemoryFaultInjection::shouldFail(category, req->size)) {
-      if (demand != DxvkMemoryDemand::Required) {
+      if (DxvkMemoryFaultInjection::systemMemoryHasRoom()) {
+        for (uint32_t i = 0; i < m_memProps.memoryTypeCount; i++) {
+          if (m_memProps.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+            systemMemoryReq.memoryTypeBits &= ~(1u << i);
+          }
+        }
+        req = &systemMemoryReq;
+      } else if (demand != DxvkMemoryDemand::Required) {
         throw DxvkMemoryRefused(this->mayUseSystemMemory(category, demand));
+      } else {
+        throw DxvkMemoryExhausted(!(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT),
+                                  "DxvkMemoryAllocator: Memory allocation failed (rtx.memory.faultInjection)");
       }
-      throw DxvkMemoryExhausted(!(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT),
-                                "DxvkMemoryAllocator: Memory allocation failed (rtx.memory.faultInjection)");
     }
 
     // Keep small allocations together to avoid fragmenting
