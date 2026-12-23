@@ -29,6 +29,7 @@
 
 #include "dxvk_device.h"
 #include "dxvk_instance.h"
+#include "dxvk_memory_fault_injection.h"
 #include "../util/util_once.h"
 #include "../util/util_sentry.h"
 #include "../util/util_string.h"
@@ -117,6 +118,7 @@ namespace dxvk {
         info.heaps[i].memoryBudget    = memProps.memoryProperties.memoryHeaps[i].size;
         info.heaps[i].memoryAllocated = m_heapAlloc[i].load();
       }
+      info.heaps[i].memoryBudget = DxvkMemoryFaultInjection::limitBudget(info.heaps[i].memoryBudget, info.heaps[i].heapFlags);
     }
 
     return info;

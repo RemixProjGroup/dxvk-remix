@@ -172,6 +172,8 @@ dxvk_src = files([
   'dxvk_util.cpp',
   'dxvk_util.h',
 
+  'dxvk_memory_fault_injection.cpp',
+  'dxvk_memory_fault_injection.h',
   'dxvk_memory_tracker.cpp',
   'dxvk_memory_tracker.h',
 

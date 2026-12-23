@@ -96,6 +96,10 @@ The threads that load replacement textures, with and without RTX IO, ended at th
 - Options: none.
 - Commits: the commit that adds this entry, the first part ported from NVIDIA dxvk-remix f044dbafcd4.
 
+### A way to make video memory run out on purpose
+Settings that make allocations of chosen kinds fail, or limit how much video memory Remix uses, to test how the runtime handles a full graphics card. They are in the menu under Developer Options, "Video Memory Failure Test", and are never saved.
+- Options: added `rtx.memory.faultInjection.failCategoryMask`, `failAfterCount` and `deviceLocalHeapLimitMB` (default 0, which is off), and `failProbability` (default 1, only used with a mask).
+- Commits: the commit that adds this entry.
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).
