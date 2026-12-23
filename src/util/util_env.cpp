@@ -278,7 +278,8 @@ namespace dxvk::env {
     counters.cb = sizeof(counters);
     const BOOL res = GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters));
     if (res) {
-      usedSize = counters.PrivateUsage;
+      // Wine fills only PagefileUsage, and Windows 7 only PrivateUsage. Elsewhere they are equal.
+      usedSize = std::max(counters.PrivateUsage, counters.PagefileUsage);
     }
     return res != 0;
   }
