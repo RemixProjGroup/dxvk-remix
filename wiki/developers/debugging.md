@@ -47,6 +47,9 @@ property. Pick a view from the list, or set `rtx.debugView.debugViewIdx`. Exampl
 The display type below the list shows the value as a standard image, as BGR, in EV100 or as an HDR waveform. The view
 can also accumulate over frames, to show a noisy buffer without noise.
 
+The **ray views** are separate from these. They show where rays are expensive and why, for example cutouts without a
+micromap. See [PerformanceTools.md](../../documentation/PerformanceTools.md#the-ray-views).
+
 ## GPU printing
 
 GPU printing prints a value from a shader for one pixel to the log.

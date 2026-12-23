@@ -1,0 +1,101 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+#include <mutex>
+
+#include "rtx_common_object.h"
+#include "rtx_option.h"
+#include "rtx_resources.h"
+#include "rtx_utils.h"
+#include "rtx_ray_view_data.h"
+
+struct ImFont;
+
+namespace dxvk {
+
+  class RtxContext;
+
+  enum class RayView : int {
+    Off = 0,
+    RayCost,
+    Count
+  };
+
+  // Replaces the picture with colors that show what the camera ray of each pixel meets, so that an expensive area and
+  // its reason can be seen in the game (documentation/PerformanceTools.md, "The ray views").
+  // A compute pass of its own traces the camera rays again after the picture is finished. The path tracing shaders do
+  // not know about it, and a frame without a view has no pass and no resource of it.
+  class RtxRayViews : public CommonDeviceObject {
+  public:
+    RTX_OPTION_ARGS("rtx.rayViews", RayView, view, RayView::Off,
+                    "Replaces the picture with colors that show where rays are expensive and why. "
+                    "documentation/PerformanceTools.md explains how to read each view.\n"
+                    "0: Off.\n"
+                    "1: Ray cost, how long the graphics card works on the ray of each pixel. It needs a card that can read "
+                    "its clock in a shader (VK_KHR_shader_clock).",
+                    args.minValue = RayView::Off, args.maxValue = RayView(int(RayView::Count) - 1),
+                    args.flags = RtxOptionFlags::NoSave);
+    RTX_OPTION_ARGS("rtx.rayViews", bool, bounce, false,
+                    "Lets the ray views follow each camera ray for one more bounce, in a random direction that stays the same "
+                    "for each pixel. The views then include what reflected and indirect light rays meet.",
+                    args.flags = RtxOptionFlags::NoSave);
+
+    explicit RtxRayViews(DxvkDevice* device);
+
+    // Draws the chosen view over the final output, on the render thread. Returns whether it drew one.
+    // Without a view it only releases the resources of an earlier one.
+    bool dispatch(RtxContext& ctx, const Resources::RaytracingOutput& rtOutput, bool linearOutput);
+
+    // Draws the choice of the view and its explanation.
+    void showImguiSettings();
+    // Draws the colors of the chosen view and their meaning over the picture, scaling font to fontSize pixels.
+    // The insets keep it clear of a menu at the left or right edge of the picture.
+    void drawLegend(ImFont* font, float fontSize, float leftInset, float rightInset);
+
+  private:
+    struct Results {
+      RayView view = RayView::Off; // Off until the first statistics of the view arrive.
+      float averageCycles = 0.0f;
+      float fullCycles = 0.0f;     // The end of the heat scale.
+    };
+
+    bool isSupported(RayView wanted) const;
+    void createResources();
+    void releaseResources();
+    // Reads the statistics that the frame kMaxFramesInFlight ago left in the current slot.
+    void readStatistics(uint32_t frameId, RayView current);
+    void explain(RayView shown, bool withAdvice);
+    Results results();
+
+    // Written by the render thread.
+    Rc<DxvkBuffer> m_statistics;
+    Rc<DxvkBuffer> m_statisticsReadback;
+    uint32_t m_slotFrame[kMaxFramesInFlight] = {};
+    RayView m_slotView[kMaxFramesInFlight] = {};
+    float m_fullCycles = 0.0f;
+
+    std::mutex m_resultsMutex;
+    Results m_results;
+  };
+
+}

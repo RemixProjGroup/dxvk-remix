@@ -203,6 +203,15 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
 
+### Ray views
+The developer menu can replace the picture with colors that show where rays are expensive and why, for players who look for what costs frame rate and for mod authors who look for the mesh or texture behind it. The views are in the first section of the Rendering tab, with a legend over the picture, in D3D9 games and API games.
+- Ray Cost: how long the graphics card works on the ray of each pixel, as a heat map with a scale. It needs `VK_KHR_shader_clock`, which the runtime now enables where the driver has it. On other cards the menu says that this view does not work there.
+- Cost: nothing while off. A compute pass of its own traces the camera rays again, so no path tracing shader changed. Not measured or seen in a game yet.
+- Options: added `rtx.rayViews.view` (default 0, off) and `rtx.rayViews.bounce` (off). Neither is saved, and no graphics preset sets them.
+- Commits: the commit that adds this entry.
+- Docs: [PerformanceTools.md](../documentation/PerformanceTools.md)
+- Tests: `tests/rtx/unit/test_ray_views.cpp`.
+
 ## 2026-12-20
 
 ### Fix F.E.A.R. 2 running out of address space during level loading

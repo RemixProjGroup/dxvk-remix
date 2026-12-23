@@ -472,7 +472,7 @@ namespace dxvk {
 
     DxvkDeviceExtensions devExtensions;
 
-    std::array<DxvkExt*, 45> devExtensionList = {{
+    std::array<DxvkExt*, 46> devExtensionList = {{
       &devExtensions.amdMemoryOverallocationBehaviour,
       &devExtensions.amdShaderFragmentMask,
       &devExtensions.ext4444Formats,
@@ -520,6 +520,7 @@ namespace dxvk {
       &devExtensions.extShaderAtomicFloat,
       &devExtensions.extMutableDescriptorType,
       &devExtensions.khrShaderIntegerDotProduct,
+      &devExtensions.khrShaderClock,
     }};
 
     // Only enable Cuda interop extensions in 64-bit builds in
@@ -942,6 +943,12 @@ namespace dxvk {
       enabledFeatures.extOpacityMicromap.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT;
       enabledFeatures.extOpacityMicromap.pNext = std::exchange(enabledFeatures.core.pNext, &enabledFeatures.extOpacityMicromap);
       enabledFeatures.extOpacityMicromap.micromap = VK_TRUE;
+    }
+
+    if (devExtensions.khrShaderClock && m_deviceFeatures.khrShaderClock.shaderSubgroupClock) {
+      enabledFeatures.khrShaderClock.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR;
+      enabledFeatures.khrShaderClock.pNext = std::exchange(enabledFeatures.core.pNext, &enabledFeatures.khrShaderClock);
+      enabledFeatures.khrShaderClock.shaderSubgroupClock = VK_TRUE;
     }
 
     if (devExtensions.extMutableDescriptorType && m_deviceFeatures.extMutableDescriptorType.mutableDescriptorType) {
@@ -1716,6 +1723,11 @@ namespace dxvk {
     if (m_deviceExtensions.supports(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME)) {
       m_deviceFeatures.extOpacityMicromap.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT;
       m_deviceFeatures.extOpacityMicromap.pNext = std::exchange(m_deviceFeatures.core.pNext, &m_deviceFeatures.extOpacityMicromap);
+    }
+
+    if (m_deviceExtensions.supports(VK_KHR_SHADER_CLOCK_EXTENSION_NAME)) {
+      m_deviceFeatures.khrShaderClock.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CLOCK_FEATURES_KHR;
+      m_deviceFeatures.khrShaderClock.pNext = std::exchange(m_deviceFeatures.core.pNext, &m_deviceFeatures.khrShaderClock);
     }
 
     if (m_deviceExtensions.supports(VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME)) {

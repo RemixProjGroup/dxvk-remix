@@ -1224,6 +1224,7 @@ namespace dxvk {
     showShaderPrewarmScreen(ctx);
     updateGameInputHold(freeCamera);
 
+    showRayViewLegend();
     showHudMessages(ctx);
     showZoneOutlines(ctx);
 

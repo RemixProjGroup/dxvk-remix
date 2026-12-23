@@ -975,6 +975,10 @@ namespace dxvk {
           }
         }
 
+        if (m_common->metaRayViews().dispatch(*this, rtOutput, !performSRGBConversion)) {
+          recordGpuStageTiming("RayView");
+        }
+
         // Set up output src
         Rc<DxvkImage> srcImage = rtOutput.m_finalOutput.resource(Resources::AccessType::Read).image;
 

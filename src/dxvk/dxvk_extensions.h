@@ -348,6 +348,9 @@ namespace dxvk {
     DxvkExt extMutableDescriptorType          = { VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME,            DxvkExtMode::Optional };
     DxvkExt khrShaderIntegerDotProduct        = { VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME,         DxvkExtMode::Optional };
 
+    // The ray cost view times single rays with the shader clock.
+    DxvkExt khrShaderClock                    = { VK_KHR_SHADER_CLOCK_EXTENSION_NAME,                       DxvkExtMode::Optional };
+
     // NV-DXVK start: Integrate Reflex
     DxvkExt nvLowLatency                      = { "VK_NV_low_latency",                                      DxvkExtMode::Optional };
     // NV-DXVK end
