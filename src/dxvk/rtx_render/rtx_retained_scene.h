@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "rtx_out_of_view_memory.h"
 #include "rtx_scene_command_queue.h"
 #include "rtx_scene_interface.h"
 #include "rtx_scene_manager.h"
@@ -47,6 +48,9 @@ namespace dxvk {
   // Instance pointers stay valid because every way a direct instance can die is reported: the instance manager's
   // freed hook (onInstanceFreed) and SceneManager::clear (onSceneClear). Geometry is freed only once no instance
   // links it and it has been unused for rtx.numFramesToKeepGeometryData frames.
+  //
+  // With rtx.memory.keepOutOfView, instances that the host hides are released only when memory runs short, those that
+  // were hidden the longest first, and built again when they are shown.
   //
   // CS thread only, except the command queue's producers.
   class TransientLane;
@@ -157,6 +161,10 @@ namespace dxvk {
     // Runtime events.
     void onInstanceFreed(const RtInstance& instance);  // InstanceManager, before the memory is freed
     void onSceneClear();                               // top of SceneManager::clear
+    // The first implementation hid the instances of an entry on its lane, or shows them again.
+    void noteLegacyHidden(uint64_t handle, bool hidden);
+    // rtx.retainedHiddenPolicy as it applies now. With rtx.memory.keepOutOfView, 0 (release) hides like 2.
+    uint32_t hiddenPolicy() const;
     // What a mod hot reload changed (null: everything), for the asset epoch bump it made.
     void noteModsChanged(const AssetChanges* changes);
     // SceneManager::clear's buffer-slot check, and the accel memory log.
@@ -197,6 +205,10 @@ namespace dxvk {
       explicit Geometry(const SceneDraw& input) : blas(input) { }
       BlasEntry blas;
       uint32_t users = 0;          // direct submeshes pointing at it
+      uint32_t hiddenUsers = 0;    // those of them whose entry is out of view
+      std::optional<LastUseList<Geometry*>::Handle> outOfView;  // in m_outOfViewGeometry
+      bool isUseChanged = false;   // in m_changedUse
+      bool isDropped = false;      // released for its memory, so it goes without waiting
       uint32_t unusedSince = 0;    // frame users dropped to 0
       bool queuedForFree = false;
       bool retired = false;        // replaced under its key, owned by m_retiredGeometry
@@ -224,6 +236,10 @@ namespace dxvk {
       bool hasDesc = false;        // desc is valid (direct entries, and pending ones)
       bool built = false;          // direct: instances exist
       bool hiddenApplied = false;  // direct: instances hidden from the TLAS (rtx.retainedHiddenPolicy 2)
+      bool hasEffects = false;     // direct: it needs per-frame work, such as for a light, particles or a portal
+      bool isOutOfView = false;    // direct: hidden, and nothing of it shows, so it may be released for its memory
+      bool isDropped = false;      // released for its memory, and built again once it is shown
+      std::optional<LastUseList<uint64_t>::Handle> hiddenDraw;  // in m_hiddenDraws
       bool queued = false;         // in m_pending
       bool isOutOfMemory = false;  // the last build lacked memory for some geometry (in m_outOfMemory)
       bool frontend = false;       // described with ExternalDrawState::frontendResolved (frontendEntryCount)
@@ -326,6 +342,22 @@ namespace dxvk {
     uint32_t m_checkMismatches = 0;
     std::unordered_multimap<uint64_t, uint64_t> m_assetUsers;   // API mesh / material handle -> direct entry handle
 
+    // rtx.memory.keepOutOfView. Only hidden entries use the geometry in m_outOfViewGeometry. m_hiddenDraws has the hidden
+    // entries whose geometry is in the draw call cache: those with a mesh replacement, and those on the legacy lane.
+    LastUseList<Geometry*> m_outOfViewGeometry;
+    std::vector<Geometry*> m_changedUse;           // geometry whose users changed since trackChangedUse
+    LastUseList<uint64_t> m_hiddenDraws;
+    ReturnCounter<uint64_t> m_geometryReturns;     // by the hash of the geometry's key
+    ReturnCounter<uint64_t> m_hiddenDrawReturns;   // by handle
+    DerivedTextureClock m_useClock;                // advanced once per frame()
+    void setOutOfView(Entry& entry, bool isOutOfView);
+    void noteChangedUse(Geometry& geometry);
+    // Brings m_outOfViewGeometry up to date. Geometry that a rebuild let go and took again keeps its place in it.
+    void trackChangedUse();
+    void trackHiddenDraw(Entry& entry, bool isHidden);
+    void dropOutOfView();
+    void dropGeometry(Geometry& geometry);
+
     Matrix4 rebase(const Matrix4& absolute) const;
     Entry& entryFor(uint64_t handle);
     void queueBuild(Entry& entry);
@@ -365,7 +397,8 @@ namespace dxvk {
     // isOnScreen tells that an instance shows the draw already, so its geometry does not wait for room.
     Geometry* acquireGeometry(const Rc<DxvkContext>& ctx, const GeomKey& key, const SceneDraw& drawCall, bool isOnScreen,
                               AcquireNotes& notes);
-    void releaseGeometry(Geometry* geometry);
+    // wasOutOfView is Entry::isOutOfView of the entry that lets go of it.
+    void releaseGeometry(Geometry* geometry, bool wasOutOfView = false);
     // Smooth normals and skinning after the geometry was built or its vertices / pose updated (result: build/update).
     void finishGeometry(const Rc<DxvkContext>& ctx, const SceneDraw& drawCall, BlasEntry& blas, bool rebuilt);
     void settleLinked(const BlasEntry& blas);

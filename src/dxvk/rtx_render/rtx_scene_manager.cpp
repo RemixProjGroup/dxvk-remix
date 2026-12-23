@@ -4814,6 +4814,78 @@ namespace dxvk {
     removeRetainedExternalDrawLegacy(handle);
   }
 
+  uint64_t SceneManager::droppableBytes(const ReplacementInstance& object) {
+    if (object.activeReplacements != nullptr) {
+      for (const AssetReplacement& replacement : object.activeReplacements->replacements) {
+        if (replacement.type == AssetReplacement::eLight || replacement.type == AssetReplacement::eGraph) {
+          return 0;
+        }
+      }
+    }
+    // With more sharers than this, looking at them costs too much, and one of them is likely in view.
+    constexpr size_t kMaxSharers = 64;
+    uint64_t bytes = 0;
+    for (const PrimInstance& prim : object.prims) {
+      const RtInstance* instance = prim.getInstance();
+      const BlasEntry* blas = instance != nullptr ? instance->getBlas() : nullptr;
+      if (blas == nullptr) {
+        continue;
+      }
+      if (instance->getMaterialType() == MaterialDataType::RayPortal) {
+        return 0;
+      }
+      const auto& sharers = blas->getLinkedInstances();
+      if (sharers.empty() || sharers.size() > kMaxSharers ||
+          std::any_of(sharers.begin(), sharers.end(), [](const RtInstance* sharer) { return !sharer->isHidden(); })) {
+        continue;
+      }
+      bytes += blas->getMemorySize().total() / sharers.size();
+    }
+    return bytes;
+  }
+
+  void SceneManager::dropHiddenInstances(ReplacementInstance& object) {
+    for (const PrimInstance& prim : object.prims) {
+      const RtInstance* instance = prim.getInstance();
+      BlasEntry* blas = instance != nullptr ? instance->getBlas() : nullptr;
+      if (blas == nullptr) {
+        continue;
+      }
+      const auto& sharers = blas->getLinkedInstances();
+      if (std::all_of(sharers.begin(), sharers.end(), [](const RtInstance* sharer) { return sharer->isHidden(); })) {
+        // The next collection takes it as soon as nothing links it, whatever rtx.numFramesToKeepBLAS is.
+        blas->frameLastTouched = 0;
+      }
+    }
+    object.clear();
+  }
+
+  uint64_t SceneManager::hiddenExternalDrawBytesLegacy(uint64_t handle) {
+    const auto found = m_retainedExternalIndex.find(handle);
+    if (found == m_retainedExternalIndex.end() || !m_retainedExternalDraws[found->second].hasFullReplay) {
+      return 0;
+    }
+    const ReplacementInstance* object =
+      m_drawCallTracker.findReplacementInstanceByIdentity(m_retainedExternalDraws[found->second].identityHash);
+    return object != nullptr ? droppableBytes(*object) : 0;
+  }
+
+  void SceneManager::dropHiddenExternalDrawLegacy(uint64_t handle) {
+    const auto found = m_retainedExternalIndex.find(handle);
+    if (found == m_retainedExternalIndex.end()) {
+      return;
+    }
+    RetainedExternalDraw& entry = m_retainedExternalDraws[found->second];
+    unpinRetained(found->second);
+    if (entry.hasFullReplay) {
+      if (ReplacementInstance* object = m_drawCallTracker.findReplacementInstanceByIdentity(entry.identityHash)) {
+        dropHiddenInstances(*object);
+      }
+    }
+    entry.hasFullReplay = false;
+    entry.steadyRI = nullptr;
+  }
+
   // rtx.retainedPreciseInvalidation: drop the cached steady result (and the pin) of the entry with
   // this retained handle; with ri set, only if that is still the replacement instance it cached.
   void SceneManager::dropRetainedSteady(uint64_t handle, const ReplacementInstance* ri) {
@@ -4862,6 +4934,7 @@ namespace dxvk {
 
   void SceneManager::setRetainedExternalDrawHiddenFromTlas(RetainedExternalDraw& entry, bool hidden) {
     entry.hiddenFromTlas = hidden;
+    m_retainedScene->noteLegacyHidden(entry.handle, hidden);
     if (!entry.hasFullReplay) {
       return;
     }
@@ -5044,7 +5117,7 @@ namespace dxvk {
 
   void SceneManager::submitRetainedExternalDraws(const Rc<DxvkContext>& ctx, RetainedReplayStats* stats) {
     ScopedCpuProfileZone();
-    const uint32_t hiddenPolicy = RtxOptions::retainedHiddenPolicy();
+    const uint32_t hiddenPolicy = m_retainedScene->hiddenPolicy();
     const uint32_t currentFrameId = m_device->getCurrentFrameId();
 
     m_retainedPreserveOptionsOn = RtxOptions::enableRetainedPreservePath() && RtxOptions::enablePreservePath();

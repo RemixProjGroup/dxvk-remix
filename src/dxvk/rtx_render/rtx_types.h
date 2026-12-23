@@ -878,6 +878,14 @@ struct BlasEntry {
 
   const std::unordered_set<RtInstance*>& getLinkedInstances() const { return m_linkedInstances; }
 
+  // The memory that goes with this entry. The buffers of an API mesh stay with the mesh.
+  struct MemorySize {
+    uint64_t geometry = 0;
+    uint64_t acceleration = 0;
+    uint64_t total() const { return geometry + acceleration; }
+  };
+  MemorySize getMemorySize() const;
+
   void printDebugInfo(const char* name = "") const {
 #ifdef REMIX_DEVELOPMENT
     Logger::warn(str::format(

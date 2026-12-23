@@ -151,21 +151,9 @@ namespace dxvk {
       return;
     }
 
-    const RaytraceGeometry& geometry = entry.modifiedGeometryData;
-    uint64_t geometryBytes = geometry.indexCacheBuffer != nullptr ? geometry.indexCacheBuffer->info().size : 0;
-    for (const Rc<DxvkBuffer>& buffer : geometry.historyBuffer) {
-      // An API mesh's own buffer stays with the mesh.
-      if (buffer != nullptr && !isAliasableGeometryBuffer(*buffer)) {
-        geometryBytes += buffer->info().size;
-      }
-    }
-    sums.unused.add(geometryBytes);
-
-    for (const PooledBlas* blas : { entry.dynamicBlas.ptr(), entry.spareDynamicBlas.ptr() }) {
-      if (blas != nullptr && blas->accelStructure != nullptr) {
-        sums.accelerationBytes += blas->accelStructure->info().size;
-      }
-    }
+    const BlasEntry::MemorySize size = entry.getMemorySize();
+    sums.unused.add(size.geometry);
+    sums.accelerationBytes += size.acceleration;
   }
 
   bool RtxMemoryReport::runPhase(size_t& maxElements) {

@@ -172,6 +172,9 @@ possibly an opacity micromap bake, and it loses motion history.
 | 1 | Resident and still ray traced | Your host hides only for culling, never to remove an object. |
 | 0 | Freed, rebuilt when shown | VRAM is very tight. It can cause a VRAM spike and a hitch when objects return. |
 
+While `rtx.memory.keepOutOfView` is on, 0 acts like 2, and the runtime releases the instances that were hidden the
+longest when memory runs short. They are built again when you show them, so the host has nothing to do.
+
 The first toggle of an instance in a merged BLAS rebuilds the bucket it leaves. The geometry then keeps its own BLAS
 for `rtx.ownBlasForToggledInstancesFrames` (600), so later toggles only add or remove a TLAS instance. Toggling many
 objects for the first time in one frame is therefore a stutter source.

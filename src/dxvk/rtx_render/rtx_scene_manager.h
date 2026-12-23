@@ -1026,6 +1026,16 @@ private:
   // Removes the entry and its RT instances now (collected before this frame's TLAS), so another lane can take
   // the handle in the same frame without a duplicate or a gap.
   void dropRetainedExternalDrawNow(uint64_t handle);
+
+  // The memory that goes when a hidden object drawn through the draw call cache is dropped (RetainedScene::dropOutOfView).
+  // Returns 0 when nothing goes, because something in view uses the same geometry, and for an object that has to stay,
+  // because its lights, graphs or portals go on while it is hidden.
+  static uint64_t droppableBytes(const ReplacementInstance& object);
+  // Releases the instances of a hidden object, and their geometry once nothing links it.
+  static void dropHiddenInstances(ReplacementInstance& object);
+  uint64_t hiddenExternalDrawBytesLegacy(uint64_t handle);
+  // The entry stays, and its next replay builds it again.
+  void dropHiddenExternalDrawLegacy(uint64_t handle);
 };
 
 }  // namespace nvvk

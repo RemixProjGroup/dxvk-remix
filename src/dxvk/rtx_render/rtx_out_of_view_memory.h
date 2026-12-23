@@ -79,8 +79,8 @@ namespace dxvk {
     Counts counts() const;
 
     // Once per frame from the cache of this kind. nowMs is the clock of its list.
-    template<typename Key>
-    void note(OutOfViewBudget::Kind kind, const LastUseList<Key>& list, const ReturnCounter<Key>& returns, uint64_t nowMs) {
+    template<typename Item, typename Key>
+    void note(OutOfViewBudget::Kind kind, const LastUseList<Item>& list, const ReturnCounter<Key>& returns, uint64_t nowMs) {
       m_budget.setDue(kind, list.dueBytes(), list.oldestDueAgeMs(nowMs));
       m_counts[kind] = Counts { returns.drops(), returns.returns(), returns.returnedBytes() };
     }

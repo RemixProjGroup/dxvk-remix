@@ -402,6 +402,7 @@ namespace dxvk {
     } else if (entry.lane == Lane::Legacy) {
       --m_legacyCount;
     }
+    trackHiddenDraw(entry, false);
     if (entry.frontend) {
       --m_frontendEntries;
     }
@@ -723,18 +724,20 @@ namespace dxvk {
 
   void RetainedScene::applyVisibility(Entry& entry) {
     if (!entry.built) {
-      // Released while hidden (policy 0): shown again means built again.
+      // Released while hidden (policy 0, or for its memory): shown again means built again.
       if (entry.visible) {
         queueBuild(entry);
       }
       return;
     }
-    const uint32_t policy = RtxOptions::retainedHiddenPolicy();
+    const uint32_t policy = hiddenPolicy();
     if (!entry.visible && policy == 0) {
       releaseDirect(entry);
       return;
     }
     const bool hide = !entry.visible && policy == 2;
+    const bool hasGraphs = entry.expansion != nullptr && !entry.expansion->graphTemplates.empty();
+    setOutOfView(entry, hide && !entry.hasEffects && !hasGraphs);
     if (hide == entry.hiddenApplied) {
       return;
     }
@@ -757,6 +760,7 @@ namespace dxvk {
   }
 
   void RetainedScene::releaseDirect(Entry& entry) {
+    trackHiddenDraw(entry, false);
     releaseReplacement(entry);
     for (Submesh& sub : entry.subs) {
       if (sub.instance != nullptr) {
@@ -764,12 +768,13 @@ namespace dxvk {
         sub.instance->markForGarbageCollection();
       }
       if (sub.geometry != nullptr) {
-        releaseGeometry(sub.geometry);
+        releaseGeometry(sub.geometry, entry.isOutOfView);
       }
     }
     entry.subs.clear();
     entry.built = false;
     entry.hiddenApplied = false;
+    entry.isOutOfView = false;
     unindexAssets(entry);
   }
 
@@ -839,8 +844,13 @@ namespace dxvk {
       sendToLegacy(entry);
       return;
     }
-    if (!entry.visible && RtxOptions::retainedHiddenPolicy() == 0) {
-      // Hidden under "release": nothing is built until it is shown (setVisible queues the build then).
+    const uint32_t policy = hiddenPolicy();
+    if (entry.isDropped && entry.visible) {
+      entry.isDropped = false;
+      m_hiddenDrawReturns.noteMade(entry.handle, m_useClock.now());
+    }
+    if (!entry.visible && (policy == 0 || (policy == 2 && entry.isDropped))) {
+      // Hidden and released: nothing is built until it is shown (setVisible queues the build then).
       releaseDirect(entry);
     } else if (!buildDirect(ctx, entry)) {
       entry.legacyReason = m_buildFailure;
@@ -899,14 +909,17 @@ namespace dxvk {
       return buildReplaced(ctx, entry, bucket, submeshesRef);
     }
     // No (longer a) replacement: its replacement instance goes, the plain build below replaces it.
+    trackHiddenDraw(entry, false);
     releaseReplacement(entry);
     ++entry.serviceBuild;
 
     // Instances of the previous build are reused per submesh, so a re-describe updates them in place.
     std::vector<Submesh> previous = std::move(entry.subs);
+    const bool wasOutOfView = entry.isOutOfView;
     entry.subs.clear();
     unindexAssets(entry);
     entry.hiddenApplied = false;
+    entry.isOutOfView = false;
 
     const auto dropPrevious = [&](size_t from) {
       for (size_t i = from; i < previous.size(); ++i) {
@@ -915,7 +928,7 @@ namespace dxvk {
           previous[i].instance->markForGarbageCollection();
         }
         if (previous[i].geometry != nullptr) {
-          releaseGeometry(previous[i].geometry);
+          releaseGeometry(previous[i].geometry, wasOutOfView);
         }
       }
       previous.clear();
@@ -937,6 +950,7 @@ namespace dxvk {
 
     const float uiOffset = RtxOptions::worldSpaceUiBackgroundOffset();
     entry.stamped = false;
+    entry.hasEffects = false;
     const uint32_t frame = m_scene.device()->getCurrentFrameId();
     InstanceManager& instances = m_scene.m_instanceManager;
     const size_t count = submeshesRef->size();
@@ -1107,6 +1121,7 @@ namespace dxvk {
           material.getParticleSystemDesc() != nullptr || drawCall.getCategoryFlags().test(InstanceCategories::ParticleEmitter)) {
         service.flags |= kServiceParticles;
       }
+      entry.hasEffects |= service.flags != 0;
       if (service.flags != 0) {
         m_services.push_back(service);
       }
@@ -1131,7 +1146,7 @@ namespace dxvk {
         old.instance->markForGarbageCollection();
       }
       if (old.geometry != nullptr) {
-        releaseGeometry(old.geometry);
+        releaseGeometry(old.geometry, wasOutOfView);
       }
     }
     (void) frame;
@@ -1147,6 +1162,7 @@ namespace dxvk {
                                     const std::shared_ptr<const std::vector<RasterGeometry>>& submeshesRef) {
     // Every draw shows its instances again, so applyVisibility has to hide those of a hidden entry.
     entry.hiddenApplied = false;
+    entry.hasEffects = false;
 
     // A plain build of this entry goes first.
     for (Submesh& sub : entry.subs) {
@@ -1155,10 +1171,11 @@ namespace dxvk {
         sub.instance->markForGarbageCollection();
       }
       if (sub.geometry != nullptr) {
-        releaseGeometry(sub.geometry);
+        releaseGeometry(sub.geometry, entry.isOutOfView);
       }
     }
     entry.subs.clear();
+    entry.isOutOfView = false;
     unindexAssets(entry);
 
     ExternalDrawState state = entry.desc;
@@ -1318,6 +1335,7 @@ namespace dxvk {
     if (geometry == nullptr) {
       auto created = std::make_unique<Geometry>(drawCall);
       created->key = key;
+      m_geometryReturns.noteMade(GeomKeyHash()(key), m_useClock.now());
       BlasEntry& blas = created->blas;
       blas.frameCreated = frame;
       blas.mustStayVisible = isOnScreen;
@@ -1330,6 +1348,7 @@ namespace dxvk {
         geometry = found->second.get();
         geometry->blas.cacheMaterial(drawCall.getMaterialData());
         ++geometry->users;
+        noteChangedUse(*geometry);
         return geometry;
       }
       if (found != m_geometry.end()) {
@@ -1359,6 +1378,8 @@ namespace dxvk {
     }
     notes.jumped = jump.jumped;
     ++geometry->users;
+    geometry->isDropped = false;
+    noteChangedUse(*geometry);
     return geometry;
   }
 
@@ -1405,10 +1426,12 @@ namespace dxvk {
     }
   }
 
-  void RetainedScene::releaseGeometry(Geometry* geometry) {
+  void RetainedScene::releaseGeometry(Geometry* geometry, bool wasOutOfView) {
     if (geometry->users > 0) {
       --geometry->users;
+      geometry->hiddenUsers -= wasOutOfView ? 1 : 0;
     }
+    noteChangedUse(*geometry);
     if (geometry->users == 0 && !geometry->queuedForFree) {
       geometry->queuedForFree = true;
       geometry->unusedSince = m_scene.device()->getCurrentFrameId();
@@ -1438,7 +1461,7 @@ namespace dxvk {
         geometry->queuedForFree = false;
         continue;
       }
-      if (!geometry->blas.getLinkedInstances().empty() || frame - geometry->unusedSince < keepFrames) {
+      if (!geometry->blas.getLinkedInstances().empty() || (!geometry->isDropped && frame - geometry->unusedSince < keepFrames)) {
         m_geometryFree[kept++] = geometry;
         continue;
       }
@@ -1458,6 +1481,157 @@ namespace dxvk {
       }
     }
     m_geometryFree.resize(kept);
+  }
+
+  // ---- what is only out of view (rtx.memory.keepOutOfView) ------------------------------------------------------
+
+  uint32_t RetainedScene::hiddenPolicy() const {
+    const uint32_t policy = RtxOptions::retainedHiddenPolicy();
+    return policy == 0 && m_scene.device()->getCommon()->metaOutOfViewMemory().isActive() ? 2 : policy;
+  }
+
+  void RetainedScene::setOutOfView(Entry& entry, bool isOutOfView) {
+    trackHiddenDraw(entry, isOutOfView && entry.replacement != nullptr);
+    if (isOutOfView == entry.isOutOfView) {
+      return;
+    }
+    entry.isOutOfView = isOutOfView;
+    for (const Submesh& sub : entry.subs) {
+      if (sub.geometry != nullptr) {
+        sub.geometry->hiddenUsers += isOutOfView ? 1 : -1;
+        noteChangedUse(*sub.geometry);
+      }
+    }
+  }
+
+  void RetainedScene::noteChangedUse(Geometry& geometry) {
+    if (!geometry.isUseChanged) {
+      geometry.isUseChanged = true;
+      m_changedUse.push_back(&geometry);
+    }
+  }
+
+  void RetainedScene::trackChangedUse() {
+    for (Geometry* geometry : m_changedUse) {
+      geometry->isUseChanged = false;
+      const bool isOutOfView = geometry->users != 0 && geometry->hiddenUsers == geometry->users;
+      if (isOutOfView == geometry->outOfView.has_value()) {
+        continue;
+      }
+      if (isOutOfView) {
+        geometry->outOfView = m_outOfViewGeometry.add(geometry, m_useClock.now());
+      } else {
+        m_outOfViewGeometry.erase(*geometry->outOfView);
+        geometry->outOfView.reset();
+      }
+    }
+    m_changedUse.clear();
+  }
+
+  void RetainedScene::trackHiddenDraw(Entry& entry, bool isHidden) {
+    if (isHidden == entry.hiddenDraw.has_value()) {
+      return;
+    }
+    if (isHidden) {
+      entry.hiddenDraw = m_hiddenDraws.add(entry.handle, m_useClock.now());
+    } else {
+      m_hiddenDraws.erase(*entry.hiddenDraw);
+      entry.hiddenDraw.reset();
+    }
+  }
+
+  void RetainedScene::noteLegacyHidden(uint64_t handle, bool hidden) {
+    const auto found = m_entries.find(handle);
+    if (found == m_entries.end()) {
+      return;
+    }
+    trackHiddenDraw(found->second, hidden);
+    if (!hidden) {
+      m_hiddenDrawReturns.noteMade(handle, m_useClock.now());
+    }
+  }
+
+  void RetainedScene::dropOutOfView() {
+    constexpr uint32_t kMaxDropsPerFrame = 32;
+    OutOfViewMemory& outOfView = m_scene.device()->getCommon()->metaOutOfViewMemory();
+    if (!outOfView.isActive()) {
+      return;
+    }
+    OutOfViewBudget& budget = outOfView.budget();
+    const uint64_t nowMs = m_useClock.now();
+
+    m_outOfViewGeometry.update(nowMs, m_geometryReturns.waitMs(outOfView.isPressing()), [](const Geometry* geometry) {
+      return geometry->blas.getMemorySize().total();
+    });
+    outOfView.note(OutOfViewBudget::RetainedGeometry, m_outOfViewGeometry, m_geometryReturns, nowMs);
+    for (uint32_t i = 0; i < kMaxDropsPerFrame && m_outOfViewGeometry.hasDue(); i++) {
+      const auto oldest = m_outOfViewGeometry.begin();
+      if (!budget.mayDrop(OutOfViewBudget::RetainedGeometry, nowMs - oldest->lastUsedMs, oldest->bytes)) {
+        break;
+      }
+      Geometry& geometry = *oldest->key;
+      m_geometryReturns.noteDropped(GeomKeyHash()(geometry.key), oldest->bytes, nowMs);
+      dropGeometry(geometry);
+      trackChangedUse();
+      if (geometry.outOfView.has_value()) {
+        // An entry that uses it has no instance to be found by. The next geometry has its turn.
+        m_outOfViewGeometry.touch(*geometry.outOfView, nowMs);
+      }
+    }
+
+    const auto drawBytes = [this](uint64_t handle) {
+      const Entry& entry = m_entries.at(handle);
+      return entry.replacement != nullptr ? SceneManager::droppableBytes(*entry.replacement)
+                                          : m_scene.hiddenExternalDrawBytesLegacy(handle);
+    };
+    m_hiddenDraws.update(nowMs, m_hiddenDrawReturns.waitMs(outOfView.isPressing()), drawBytes);
+    outOfView.note(OutOfViewBudget::HiddenDraws, m_hiddenDraws, m_hiddenDrawReturns, nowMs);
+    for (uint32_t i = 0; i < kMaxDropsPerFrame && m_hiddenDraws.hasDue(); i++) {
+      const auto oldest = m_hiddenDraws.begin();
+      const uint64_t handle = oldest->key;
+      const uint64_t bytes = drawBytes(handle);
+      if (bytes == 0) {
+        // It would free nothing now, so it is looked at again later.
+        m_hiddenDraws.touch(oldest, nowMs);
+        continue;
+      }
+      if (!budget.mayDrop(OutOfViewBudget::HiddenDraws, nowMs - oldest->lastUsedMs, bytes)) {
+        break;
+      }
+      m_hiddenDrawReturns.noteDropped(handle, bytes, nowMs);
+      Entry& entry = m_entries.at(handle);
+      if (entry.replacement != nullptr) {
+        SceneManager::dropHiddenInstances(*entry.replacement);
+        releaseDirect(entry);
+        entry.isDropped = true;
+      } else {
+        trackHiddenDraw(entry, false);
+        m_scene.dropHiddenExternalDrawLegacy(handle);
+      }
+    }
+    trackChangedUse();
+  }
+
+  // Releases the hidden entries that use it. Their other geometry stays while something else uses it.
+  void RetainedScene::dropGeometry(Geometry& geometry) {
+    std::vector<uint64_t> handles;
+    handles.reserve(geometry.blas.getLinkedInstances().size());
+    for (const RtInstance* instance : geometry.blas.getLinkedInstances()) {
+      handles.push_back(instance->getSceneOwnedHandle());
+    }
+    for (const uint64_t handle : handles) {
+      const auto found = m_entries.find(handle);
+      if (found != m_entries.end() && found->second.isOutOfView) {
+        const std::vector<Submesh> released = found->second.subs;
+        releaseDirect(found->second);
+        found->second.isDropped = true;
+        for (const Submesh& sub : released) {
+          if (sub.geometry != nullptr) {
+            sub.geometry->isDropped = sub.geometry->users == 0;
+          }
+        }
+      }
+    }
   }
 
   // ---- asset index ----------------------------------------------------------------------------------------------
@@ -1525,7 +1699,7 @@ namespace dxvk {
         RtxOptionManager::isDrawcallTranslationInvalid()) {
       all = true;
     }
-    const uint32_t policy = RtxOptions::retainedHiddenPolicy();
+    const uint32_t policy = hiddenPolicy();
     const bool policyChanged = policy != m_hiddenPolicy && m_hiddenPolicy != ~0u;
     m_hiddenPolicy = policy;
 
@@ -1995,7 +2169,7 @@ namespace dxvk {
 
   void RetainedScene::selfCheck(const Rc<DxvkContext>& ctx) {
     const uint32_t frame = m_scene.device()->getCurrentFrameId();
-    const uint32_t policy = RtxOptions::retainedHiddenPolicy();
+    const uint32_t policy = hiddenPolicy();
 
     // runServices hides an emitter whose particle system sets hideEmitter, so those instances are expected hidden too.
     std::unordered_set<const RtInstance*> particleServiced;
@@ -2090,6 +2264,9 @@ namespace dxvk {
     stats.moved = m_moved;
     m_moved = 0;
 
+    m_useClock.advance(OutOfViewMemory::steadyMs());
+    trackChangedUse();
+    dropOutOfView();
     freeUnusedGeometry(ctx, frame);
     consumeInvalidations();
     applyOrigin(origin);
@@ -2216,6 +2393,9 @@ namespace dxvk {
     }
     m_retiredGeometry.clear();
     m_geometryFree.clear();
+    m_outOfViewGeometry.clear();
+    m_changedUse.clear();
+    m_hiddenDraws.clear();
     m_settle.clear();
     m_ommPending.clear();
     m_billboardRefresh.clear();
@@ -2231,6 +2411,8 @@ namespace dxvk {
       entry.subs.clear();
       entry.built = false;
       entry.hiddenApplied = false;
+      entry.isOutOfView = false;
+      entry.hiddenDraw.reset();
       if (entry.lane == Lane::Direct) {
         queueBuild(entry);
       }

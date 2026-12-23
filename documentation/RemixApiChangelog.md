@@ -55,6 +55,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a quick return while `rtx.memory.keepOutOfView` is on (default off), in
   `usageBytes`, `level`, `bytesToRelease` and `requestHostRelease`. The runtime
   frees that before it asks the host for anything. No interface change.
+- 2026-12-23: with the same option, the runtime releases the geometry of retained
+  instances that the host hid when memory runs short, those that were hidden the
+  longest first, and builds it again when the host shows them.
+  `rtx.retainedHiddenPolicy` 0 then acts like 2. No interface change.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent

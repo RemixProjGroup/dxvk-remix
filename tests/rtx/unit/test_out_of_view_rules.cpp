@@ -162,42 +162,42 @@ namespace {
   void testBudget() {
     OutOfViewBudget budget;
     budget.update(100, demandOf(8900 * kMB));
-    budget.setDue(OutOfViewBudget::Geometry, 1000 * kMB, 50000);
-    expect(!budget.isTight() && !budget.mayDrop(OutOfViewBudget::Geometry, 50000, kMB), "with room left nothing goes");
+    budget.setDue(OutOfViewBudget::RetainedGeometry, 1000 * kMB, 50000);
+    expect(!budget.isTight() && !budget.mayDrop(OutOfViewBudget::RetainedGeometry, 50000, kMB), "with room left nothing goes");
     budget.update(101, demandOf(9000 * kMB));
     expect(budget.isTight(), "dropping starts at the upper line");
     uint64_t dropped = 0;
-    while (budget.mayDrop(OutOfViewBudget::Geometry, 50000, 10 * kMB)) {
+    while (budget.mayDrop(OutOfViewBudget::RetainedGeometry, 50000, 10 * kMB)) {
       dropped += 10 * kMB;
     }
     expect(dropped == 400 * kMB, "it frees what lies above the lower line");
     budget.update(102, demandOf(9000 * kMB));
-    expect(!budget.mayDrop(OutOfViewBudget::Geometry, 50000, kMB), "it waits until the freed memory shows");
+    expect(!budget.mayDrop(OutOfViewBudget::RetainedGeometry, 50000, kMB), "it waits until the freed memory shows");
     budget.update(110, demandOf(8700 * kMB));
-    expect(budget.mayDrop(OutOfViewBudget::Geometry, 50000, kMB), "it goes on between the lines");
+    expect(budget.mayDrop(OutOfViewBudget::RetainedGeometry, 50000, kMB), "it goes on between the lines");
     budget.update(120, demandOf(8599 * kMB));
-    expect(!budget.isTight() && !budget.mayDrop(OutOfViewBudget::Geometry, 50000, kMB), "it stops below the lower line");
+    expect(!budget.isTight() && !budget.mayDrop(OutOfViewBudget::RetainedGeometry, 50000, kMB), "it stops below the lower line");
     budget.update(130, demandOf(8700 * kMB));
     expect(!budget.isTight(), "it does not start again between the lines");
 
     budget.update(140, demandOf(4000 * kMB, true));
-    expect(budget.mayDrop(OutOfViewBudget::Geometry, 50000, kMB), "an allocation that did not fit makes room");
+    expect(budget.mayDrop(OutOfViewBudget::RetainedGeometry, 50000, kMB), "an allocation that did not fit makes room");
   }
 
   void testOrderOfCaches() {
     OutOfViewBudget budget;
     budget.update(100, demandOf(9500 * kMB));
-    budget.setDue(OutOfViewBudget::Geometry, 100 * kMB, 20000);
+    budget.setDue(OutOfViewBudget::RetainedGeometry, 100 * kMB, 20000);
     budget.setDue(OutOfViewBudget::Textures, 100 * kMB, 60000);
-    expect(!budget.mayDrop(OutOfViewBudget::Geometry, 20000, kMB), "geometry waits for textures unused for longer");
+    expect(!budget.mayDrop(OutOfViewBudget::RetainedGeometry, 20000, kMB), "geometry waits for textures unused for longer");
     expect(budget.mayDrop(OutOfViewBudget::Textures, 60000, kMB), "which go first");
     budget.setDue(OutOfViewBudget::Textures, 99 * kMB, 21000);
-    expect(budget.mayDrop(OutOfViewBudget::Geometry, 20000, kMB), "caches of about the same age both go");
+    expect(budget.mayDrop(OutOfViewBudget::RetainedGeometry, 20000, kMB), "caches of about the same age both go");
     expect(budget.dueBytes() == 199 * kMB && budget.dueBytes(OutOfViewBudget::Textures) == 99 * kMB, "the figures add up");
     budget.setDue(OutOfViewBudget::Textures, 99 * kMB, 90000);
     budget.update(200, demandOf(9500 * kMB));
-    budget.setDue(OutOfViewBudget::Geometry, 99 * kMB, 25000);
-    expect(budget.mayDrop(OutOfViewBudget::Geometry, 25000, kMB), "a cache that no longer reports blocks nobody");
+    budget.setDue(OutOfViewBudget::RetainedGeometry, 99 * kMB, 25000);
+    expect(budget.mayDrop(OutOfViewBudget::RetainedGeometry, 25000, kMB), "a cache that no longer reports blocks nobody");
     expect(budget.dueBytes() == 99 * kMB, "and does not count");
   }
 
@@ -241,10 +241,10 @@ namespace {
       result.peak = std::max(result.peak, used);
       budget.update(frame, { used, startBytes, stopBytes, frame % 15 == 0, false });
       list.update(ms, returns.waitMs(used - list.dueBytes() >= pressingBytes), [&](uint32_t) { return kObjectBytes; });
-      budget.setDue(OutOfViewBudget::Geometry, list.dueBytes(), list.oldestDueAgeMs(ms));
+      budget.setDue(OutOfViewBudget::RetainedGeometry, list.dueBytes(), list.oldestDueAgeMs(ms));
       while (list.hasDue()) {
         const auto oldest = list.begin();
-        if (!budget.mayDrop(OutOfViewBudget::Geometry, ms - oldest->lastUsedMs, oldest->bytes)) {
+        if (!budget.mayDrop(OutOfViewBudget::RetainedGeometry, ms - oldest->lastUsedMs, oldest->bytes)) {
           break;
         }
         result.usedDrops += ms - oldest->lastUsedMs < kOutOfViewWaitMs ? 1 : 0;

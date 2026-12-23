@@ -1466,7 +1466,9 @@ namespace dxvk {
                "keeps casting shadows and appearing in reflections. Only correct if the host never hides objects it "
                "means to remove.\n"
                "2 = Keep resident, not ray traced: the instance, its BLAS and its geometry stay resident but are left "
-               "out of the scene until shown again, so showing it again costs no geometry copies or BLAS builds.");
+               "out of the scene until shown again, so showing it again costs no geometry copies or BLAS builds.\n"
+               "While rtx.memory.keepOutOfView is on, 0 acts like 2, and the instances that were hidden the longest are "
+               "released when memory runs short.");
 
     RTX_OPTION("rtx", bool, enableRetainedPreservePath, true,
                "Lets a Remix API retained instance that has not changed since the last frame (same description, "

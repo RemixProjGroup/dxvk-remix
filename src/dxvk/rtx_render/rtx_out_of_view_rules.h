@@ -210,8 +210,9 @@ namespace dxvk {
   public:
     enum Kind : uint32_t {
       Textures,
-      Geometry,
       Micromaps,
+      RetainedGeometry,  // Geometry of retained instances, RetainedScene::m_geometry.
+      HiddenDraws,       // Hidden retained instances drawn through the draw call cache.
       KindCount
     };
 
