@@ -722,9 +722,8 @@ namespace dxvk {
     void sweepDerivedTextures();
     // Removes an image that Remix made from a game texture from the texture cache.
     void releaseDerivedImage(const Rc<DxvkImageView>& view);
-    static uint64_t steadyClockMs();
-    // The clock at the end of the last frame, which every lookup of a derived texture takes as its time.
-    uint64_t m_derivedTextureTimeMs = steadyClockMs();
+    // Every lookup of a derived texture takes the time at the end of the last frame.
+    DerivedTextureClock m_derivedTextureClock;
     uint64_t m_lastDerivedTextureSweepMs = 0;
     uint64_t m_lastDerivedTextureLogMs = 0;
     uint64_t m_loggedDerivedTextureDrops = 0;

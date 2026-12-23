@@ -32,7 +32,9 @@ Entry format:
 
 ### Fix: maps made from game textures no longer stay in video memory for the whole session
 The D3D9 path makes its own maps from some game textures: repacked gloss maps, glow maps and second views of normal maps. They stayed after the game had released the texture, and two of the three tables were emptied all at once when they were full. Now the game's texture goes as soon as the game releases it, and the map made from it stays for another 30 seconds in case the game loads the same texture again. Maps of textures that are only out of view stay, and go only when video memory is low or the table is full: the longest unused first, at most 8 every half second, and never one used in the last 10 seconds. When maps are needed again within a minute after they went, these times grow up to 8 times. Game textures that were released right after their first draw, or brought back by a kept material, now leave the texture cache as well.
-- Options: none. A `[DerivedTextures]` log line counts the maps that went and those that were made again within a minute.
+
+Displacement maps follow the same rules, at most 2 every half second because each one is large. One that comes back is read from the disk cache instead of being made again. A map is also made again when another texture gets the address of an old one or the same texture gets new content, where a surface could show the wrong relief before. Loading pauses do not count as time without use.
+- Options: none. A `[DerivedTextures]` and an `[SCCR] Unused cone maps` log line count the maps that went and those that were made again within a minute.
 - Measured: not yet.
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_derived_texture_cache.cpp`.

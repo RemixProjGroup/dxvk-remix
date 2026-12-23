@@ -4498,7 +4498,7 @@ namespace dxvk {
     if (key == kEmptyHash) {
       return nullptr;
     }
-    if (const Rc<DxvkImageView>* pRepacked = m_specGlossRepacked.find(key, source, m_derivedTextureTimeMs)) {
+    if (const Rc<DxvkImageView>* pRepacked = m_specGlossRepacked.find(key, source, m_derivedTextureClock.now())) {
       return *pRepacked;
     }
 
@@ -4535,7 +4535,7 @@ namespace dxvk {
       ctx->changeImageLayout(cImage, VK_IMAGE_LAYOUT_GENERAL);
       ctx->getCommonObjects()->metaImageUtils().specGlossRepack(Rc<DxvkContext>(ctx), cSource, cRepacked);
     });
-    return m_specGlossRepacked.insert(key, source, repacked, m_derivedTextureTimeMs);
+    return m_specGlossRepacked.insert(key, source, repacked, m_derivedTextureClock.now());
   }
 
   void D3D9Rtx::applyGlow() {
@@ -4546,7 +4546,7 @@ namespace dxvk {
       return;
     }
     const XXH64_hash_t key = color.getImageHash();
-    GlowTexture* pGlow = m_glowTextures.find(key, pColor, m_derivedTextureTimeMs);
+    GlowTexture* pGlow = m_glowTextures.find(key, pColor, m_derivedTextureClock.now());
     RtxImageUtils::GlowShape shape;
     shape.threshold = Glow::threshold();
     shape.softness = Glow::softness();
@@ -4588,7 +4588,7 @@ namespace dxvk {
       GlowTexture glow;
       glow.view = device->createImageView(image, viewInfo);
       glow.shape = shape;
-      pGlow = &m_glowTextures.insert(key, pColor, std::move(glow), m_derivedTextureTimeMs);
+      pGlow = &m_glowTextures.insert(key, pColor, std::move(glow), m_derivedTextureClock.now());
 
       m_parent->EmitCs([cSource = Rc<DxvkImageView>(pColor), cGlow = pGlow->view, cImage = image, shape](DxvkContext* ctx) {
         ctx->changeImageLayout(cImage, VK_IMAGE_LAYOUT_GENERAL);
@@ -4607,10 +4607,6 @@ namespace dxvk {
     return policy;
   }
 
-  uint64_t D3D9Rtx::steadyClockMs() {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
-
   void D3D9Rtx::releaseDerivedImage(const Rc<DxvkImageView>& view) {
     view->image()->markHeldAfterAppRelease();
     m_parent->GetDXVKDevice()->getCommon()->getTextureManager().noteAppTextureReleased(view->image());
@@ -4619,8 +4615,8 @@ namespace dxvk {
   void D3D9Rtx::sweepDerivedTextures() {
     constexpr uint64_t kSweepIntervalMs = 500;
     constexpr uint64_t kLogIntervalMs = 60000;
-    const uint64_t nowMs = steadyClockMs();
-    m_derivedTextureTimeMs = nowMs;
+    const uint64_t nowMs = m_derivedTextureClock.advance(std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
     if (nowMs - m_lastDerivedTextureSweepMs < kSweepIntervalMs) {
       return;
     }
@@ -4760,7 +4756,7 @@ namespace dxvk {
     if (WorldSpaceCapture::normalMapLayout() != 1 || view == nullptr) {
       return view;
     }
-    if (const Rc<DxvkImageView>* pSwizzled = m_swizzledNormalViews.find(view.ptr(), view, m_derivedTextureTimeMs)) {
+    if (const Rc<DxvkImageView>* pSwizzled = m_swizzledNormalViews.find(view.ptr(), view, m_derivedTextureClock.now())) {
       return *pSwizzled;
     }
 
@@ -4775,7 +4771,7 @@ namespace dxvk {
     info.swizzle.b = VK_COMPONENT_SWIZZLE_ZERO;
     info.swizzle.a = VK_COMPONENT_SWIZZLE_ONE;
     Rc<DxvkImageView> swizzled = m_parent->GetDXVKDevice()->createImageView(view->image(), info);
-    return m_swizzledNormalViews.insert(view.ptr(), view, swizzled, m_derivedTextureTimeMs);
+    return m_swizzledNormalViews.insert(view.ptr(), view, swizzled, m_derivedTextureClock.now());
   }
 
   D3D9Rtx::ShaderProjection D3D9Rtx::vertexShaderProjection() const {

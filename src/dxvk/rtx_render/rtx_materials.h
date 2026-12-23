@@ -1089,10 +1089,13 @@ struct RtOpaqueSurfaceMaterial {
     return m_heightTextureIndex;
   }
 
-  // The height texture is a derived height+cone texture (PomConeMapManager). Not hashed: only a derived texture's index
-  // can carry it, so it follows from the height texture index.
+  // The height texture is a derived height+cone texture (PomConeMapManager). The hash covers it, because another
+  // texture can get the index of a derived one that went.
   void setPomConeAvailable(bool pomConeAvailable) {
-    m_pomConeAvailable = pomConeAvailable;
+    if (m_pomConeAvailable != pomConeAvailable) {
+      m_pomConeAvailable = pomConeAvailable;
+      updateCachedHash();
+    }
   }
 
   uint32_t getRoughnessTextureIndex() const {
@@ -1283,6 +1286,9 @@ private:
       &HashStruct::hostEncodingFlags,
       &HashStruct::roughnessFloor,
       &HashStruct::specularMetalPacked>(hashData);
+    if (m_pomConeAvailable) {
+      m_cachedHash = XXH64(&m_cachedHash, sizeof(m_cachedHash), 1);
+    }
   }
 
   void updateCachedData() {

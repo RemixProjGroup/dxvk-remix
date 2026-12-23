@@ -202,6 +202,12 @@ namespace dxvk {
     // CS thread. Adds the images queued by noteAppTextureReleased that releaseAppTextures has not let go yet.
     void countPendingAppReleases(std::unordered_map<const DxvkImage*, uint32_t>& counts) const;
 
+    // CS thread. Whether the surface material of a live instance uses the entry of uniqueKey.
+    bool isTextureInUse(size_t uniqueKey) const;
+
+    // CS thread. Frees the entry of uniqueKey, which no live instance may use, and unbinds its view from ctx's resource slots.
+    void releaseUnusedTexture(DxvkContext& ctx, size_t uniqueKey);
+
     static constexpr uint32_t kAppReleaseDelayFrames = 4;
     // Entries a live instance still used are checked again after this many frames.
     static constexpr uint32_t kAppReleaseRetryFrames = 60;
