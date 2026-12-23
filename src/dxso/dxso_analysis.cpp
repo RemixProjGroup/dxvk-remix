@@ -2,7 +2,8 @@
 
 namespace dxvk {
 
-  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting) {
+  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting,
+                                 DxsoSamplerTexcoords* pSamplerTexcoords) {
     if (info.type() != DxsoProgramType::PixelShader || info.majorVersion() < 2 || info.majorVersion() > 3) {
       return {};
     }
@@ -39,6 +40,10 @@ namespace dxvk {
       if (reg.hasRelative || reg.modifier != DxsoRegModifier::None) { return Coord {}; }
       if (reg.id.type == DxsoRegisterType::Input && reg.id.num < texcoords.size()) {
         return Coord { texcoords[reg.id.num], reg.swizzle[lane] };
+      }
+      // Pixel shader 2.x reads texture coordinate n from register tn.
+      if (info.majorVersion() < 3 && reg.id.type == DxsoRegisterType::Texture && reg.id.num < 8) {
+        return Coord { int(reg.id.num), reg.swizzle[lane] };
       }
       if (reg.id.type == DxsoRegisterType::Temp && reg.id.num < coordinates.size()) {
         return coordinates[reg.id.num][reg.swizzle[lane]];
@@ -217,6 +222,14 @@ namespace dxvk {
       }
       *pDestination = next;
       if (ctx.dst.id.type == DxsoRegisterType::Temp) { coordinates[ctx.dst.id.num] = nextCoord; }
+    }
+    if (pSamplerTexcoords != nullptr) {
+      for (uint32_t sampler = 0; sampler < samplerCoords.size(); ++sampler) {
+        const auto& uv = samplerCoords[sampler];
+        if (uv[0].index >= 0 && uv[0].index == uv[1].index && uv[0].component < 4 && uv[1].component < 4) {
+          (*pSamplerTexcoords)[sampler] = { uv[0].index, uv[0].component | (uv[1].component << 2) };
+        }
+      }
     }
     // A clean textured primary output is the material.
     // Secondary targets only supply an unlit material when the primary output contains lighting, because G-buffer

@@ -30,6 +30,21 @@ Entry format:
 
 ## 2026-12-22
 
+### Ray views
+The developer menu can replace the picture with colors that show where rays are expensive and why, for players who look for what costs frame rate and for mod authors who look for the mesh or texture behind it. The views are in the first section of the Rendering tab, with a legend over the picture, in D3D9 games and API games.
+- Ray Cost: how long the graphics card works on the ray of each pixel, as a heat map with a scale. It needs `VK_KHR_shader_clock`, which the runtime now enables where the driver has it. On other cards the menu says that this view does not work there.
+- Cutout Stops: how often a ray has to stop at a cutout to look for a hole in its texture. Cutouts with an opacity micromap are blue, cutouts without one are orange, and the menu says what to do about them.
+- Kind of Tree: whether each mesh shares its acceleration structure with others, has its own, is placed several times, or counts as moving, each in its own color with its share of the picture.
+- Boxes on the Way of a Ray: a button that counts how many boxes of trees and placements the camera's rays pass through, and how many the camera is inside of, with a small picture and a `[RayBoxes]` log line. It counts once for each press.
+- Write the Boxes to a File: a table of every box with its place, kind, triangle count and mesh hash, as `remix-ray-boxes-<date>-<time>.csv` in the log folder, for comparing how meshes are grouped without a graphics card.
+- The `[AccelSpatial]` log line names the same numbers. Its overlap number is gone: it compared the merged boxes with the size of the whole world, so it stayed low however much they overlapped around the camera.
+- Slow Frames: a switch for the detailed performance log, which has a new `[SpikeRest]` line after each `[Spike]` line. It says where the time of a slow frame went that no measured part covers: building shaders, waiting for the graphics card, a present or a lock, taking in the game's draws, or the game's own work.
+- Cost: nothing while off. A compute pass of its own traces the camera rays again, so no path tracing shader changed. Not measured or seen in a game yet.
+- Options: added `rtx.rayViews.view` (default 0, off), `rtx.rayViews.bounce` (off) and `rtx.rayViews.boxListFrame` (0, off). None of them is saved, and no graphics preset sets them.
+- Commits: the commit that adds this entry.
+- Docs: [PerformanceTools.md](../documentation/PerformanceTools.md)
+- Tests: `tests/rtx/unit/test_ray_views.cpp`, `tests/rtx/unit/test_frame_time.cpp`.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.
@@ -122,6 +137,12 @@ A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones`
 - Commits: the commits of branch `feat/20261215-zones-1a`.
 - Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
 
+### World-space capture: guide and template for a proxy
+World-space capture finds textures, and more reliably the camera, by the constant names in a game's shaders, and some games ship shaders without them. A new guide explains when a game needs a small `d3d9.dll` of its own in front of Remix and how to find the names. `examples/world_space_capture_proxy` is the code to start from: it loads Remix behind itself, builds the missing constant tables from a text file and logs which shaders the game draws with. It keeps the game's shaders and is not a proxy that converts draws to fixed function. The runtime is unchanged. A unit test reads the template's tables with the runtime's own reader.
+- Options: none.
+- Commits: this commit.
+- Docs: [WorldSpaceCaptureProxyGuide.md](../documentation/WorldSpaceCaptureProxyGuide.md), [the template's README](../examples/world_space_capture_proxy/README.md)
+
 ### CI: the shader compile time check finishes when a change touches every shader
 A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
 - Options: none. `scripts/measure_shader_compile.py` takes `--time-limit-minutes` and `--jobs`.
@@ -203,20 +224,30 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
 
-### Ray views
-The developer menu can replace the picture with colors that show where rays are expensive and why, for players who look for what costs frame rate and for mod authors who look for the mesh or texture behind it. The views are in the first section of the Rendering tab, with a legend over the picture, in D3D9 games and API games.
-- Ray Cost: how long the graphics card works on the ray of each pixel, as a heat map with a scale. It needs `VK_KHR_shader_clock`, which the runtime now enables where the driver has it. On other cards the menu says that this view does not work there.
-- Cutout Stops: how often a ray has to stop at a cutout to look for a hole in its texture. Cutouts with an opacity micromap are blue, cutouts without one are orange, and the menu says what to do about them.
-- Kind of Tree: whether each mesh shares its acceleration structure with others, has its own, is placed several times, or counts as moving, each in its own color with its share of the picture.
-- Boxes on the Way of a Ray: a button that counts how many boxes of trees and placements the camera's rays pass through, and how many the camera is inside of, with a small picture and a `[RayBoxes]` log line. It counts once for each press.
-- Write the Boxes to a File: a table of every box with its place, kind, triangle count and mesh hash, as `remix-ray-boxes-<date>-<time>.csv` in the log folder, for comparing how meshes are grouped without a graphics card.
-- The `[AccelSpatial]` log line names the same numbers. Its overlap number is gone: it compared the merged boxes with the size of the whole world, so it stayed low however much they overlapped around the camera.
-- Slow Frames: a switch for the detailed performance log, which has a new `[SpikeRest]` line after each `[Spike]` line. It says where the time of a slow frame went that no measured part covers: building shaders, waiting for the graphics card, a present or a lock, taking in the game's draws, or the game's own work.
-- Cost: nothing while off. A compute pass of its own traces the camera rays again, so no path tracing shader changed. Not measured or seen in a game yet.
-- Options: added `rtx.rayViews.view` (default 0, off), `rtx.rayViews.bounce` (off) and `rtx.rayViews.boxListFrame` (0, off). None of them is saved, and no graphics preset sets them.
+### World-space capture of geometry placed relative to the camera
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
 - Commits: the commit that adds this entry.
-- Docs: [PerformanceTools.md](../documentation/PerformanceTools.md)
-- Tests: `tests/rtx/unit/test_ray_views.cpp`, `tests/rtx/unit/test_frame_time.cpp`.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
+
+### World-space capture: alpha tests follow the pixel shader
+D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+
+### World-space capture: leaves no longer stretch
+The capture takes texture coordinates from the vertex shader when the mesh's own have a format ray tracing cannot read, as packed foliage has. It then used TEXCOORD0 unless the color was a plain product of one texture, so trees whose shader keeps a light direction there showed stretched leaves. It now uses the coordinate the pixel shader reads the color texture with, also in shader model 2.
+- Behavior change: needs `rtx.worldSpaceCapture.autoDetect`. The affected draws get new geometry hashes, also those with `rtx.useVertexCapturedTexcoords` on whose coordinate was not recognized before, so replacement assets keyed on them need new hashes. Meshes with readable texture coordinates keep them while that option is off.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#unlit-material-products-and-linked-texture-coordinates)
+
+### World-space capture: objects no longer get another object's motion
+Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
 
 ## 2026-12-20
 

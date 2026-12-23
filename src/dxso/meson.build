@@ -9,6 +9,7 @@ dxso_src = files([
   'dxso_code.cpp',
   'dxso_tables.cpp',
   'dxso_decoder.cpp',
+  'dxso_alpha_output.cpp',
   'dxso_analysis.cpp',
   'dxso_shader_math.cpp',
   'dxso_output_constants.cpp',

@@ -29,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 
 #include "resource_stamp.h"
 #include "../../util/util_matrix.h"
@@ -122,8 +123,12 @@ namespace dxvk {
       XXH64_hash_t skinViewHash = 0;
       // A coarse-keyed draw's place for the instance matcher: the world position of its first vertex, or the world
       // translation when that cannot be read. A draw whose vertices are already in world space has an identity world
-      // matrix, so its translation does not tell its objects apart. Not part of any key.
+      // matrix, so its translation does not tell its objects apart: a world-space captured draw has the place its
+      // shader draws it at here, and every other draw that is not coarse-keyed its world translation. Not part of any key.
       Vector3 anchor;
+      // How far from its last place the draw can still be an object that stood still there (InstanceMatcher::Query::reach).
+      // Not part of any key.
+      float reach = std::numeric_limits<float>::infinity();
       // A kContent draw's size in world units: the diagonal of its vertices' box, or 0 when it is not known. Not part of
       // any key.
       float extent = 0.f;
