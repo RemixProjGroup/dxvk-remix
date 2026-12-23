@@ -101,6 +101,8 @@ namespace dxvk {
     void requestMips(uint32_t requiredMips);
     std::pair<uint16_t, uint16_t> calcRequiredMips_BeginEnd() const;
 
+    // Returns the format of the image, which is known from the file before any of it is loaded.
+    VkFormat imageFormat() const;
     DxvkImageCreateInfo imageCreateInfo() const;
   };
 
@@ -154,6 +156,15 @@ namespace dxvk {
         return m_managedTexture->m_currentMipView.ptr();
 
       return nullptr;
+    }
+
+    // Returns the format the texture is read with.
+    // Returns the format the image will get while a replacement texture is not loaded yet.
+    VkFormat getFormat() const {
+      if (const DxvkImageView* view = getImageView()) {
+        return view->info().format;
+      }
+      return m_managedTexture.ptr() != nullptr ? m_managedTexture->imageFormat() : VK_FORMAT_UNDEFINED;
     }
 
     XXH64_hash_t getImageHash() const {

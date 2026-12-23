@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-23
+
+### Fix: replaced surfaces in the first scene frame are no longer too dark
+A replacement texture with an sRGB format could look far too dark, near and far, for as long as its object stayed in the scene. This affects any mod whose replaced surface is in the first scene frame, or first appears while its texture is still loading. For each material the runtime notes whether the texture hardware already converts the colour, and it read that from the loaded image. Without an image yet the note was wrong. An object that is kept from frame to frame is not built again when the image arrives, so its colour was converted twice from then on. The note now comes from the texture file's format, which is known before the image is loaded.
+- Affects: D3D9 games with such a mod, because the runtime always keeps unchanged D3D9 objects from frame to frame and no option turns that off, and Remix API hosts whose material textures come from files. Emissive textures, and transmittance textures that follow the albedo, had the same fault. Objects first drawn after their texture was loaded were right.
+- Options: none. `rtx.linearizeSrgbTextures = False` still leaves every conversion to the shader.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_texture_srgb_formats.cpp`.
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread

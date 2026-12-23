@@ -408,6 +408,12 @@ exe = executable('test_image_clipboard',  files('test_image_clipboard.cpp'),  de
 test('test_image_clipboard', exe, env: test_env)
 tests += exe
 
+# The format of a replacement texture before its image is loaded.
+exe = executable('test_texture_srgb_formats', files('test_texture_srgb_formats.cpp'),
+  include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_texture_srgb_formats', exe, env: test_env)
+tests += exe
+
 # Anti-culling with the free camera: the gate, the kept-cut rule and the lifetime policy against the game frustum.
 exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_frustum.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
