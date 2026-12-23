@@ -46,6 +46,12 @@ Every surface material that was ever built kept its place in the material table,
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_sparse_unique_cache.cpp`.
 
+### Fix: the texture list in the menu no longer keeps textures that the game released
+Every texture that the list had shown once stayed in video memory until the game was closed, also after the game had released it. Textures kept by "Preserve discarded textures" (`rtx.keepTexturesForTagging`) stayed as well after that was turned off. Now both go. While video memory is nearly full, the kept textures that were released longest ago go first, and the menu shows how many are kept and their size.
+- Options: none added. The description of `rtx.keepTexturesForTagging` says when the kept textures go.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
