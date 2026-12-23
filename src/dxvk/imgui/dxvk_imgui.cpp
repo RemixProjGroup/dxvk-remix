@@ -24,6 +24,8 @@
 #include <cassert>
 #include <cstdio>
 #include <ctime>
+#include <map>
+#include <mutex>
 #include <tuple>
 #include <string>
 #include <sstream>
@@ -193,11 +195,70 @@ namespace dxvk {
     Rc<DxvkImageView> imageView = VK_NULL_HANDLE;
     ImTextureID texID = VK_NULL_HANDLE;
     uint32_t textureFeatureFlags = 0;
+    // The texture's key in g_imguiKeptTextures, or 0 while the application has the texture.
+    uint64_t keptKey = 0;
   };
   std::unordered_map<XXH64_hash_t, ImGuiTexture> g_imguiTextureMap;
+  // The textures that the application released and rtx.keepTexturesForTagging keeps, oldest first.
+  std::map<uint64_t, XXH64_hash_t> g_imguiKeptTextures;
+  uint64_t g_imguiLastKeptKey = 0;
+  // The texture IDs of textures that left the list. Only the render thread may remove them, since it may be drawing one.
+  std::vector<ImTextureID> g_imguiRemovedTextureIds;
   // Textures are added and released on the game's thread (and on the thread of a Remix API texture import), while the
   // menu reads the list on the render thread. Recursive, because a menu loop may release a texture while it reads.
+  // Protects the lists above.
   std::recursive_mutex g_imguiTextureMapMutex;
+
+  namespace {
+    void removeListedTexture(const XXH64_hash_t hash) {
+      const auto it = g_imguiTextureMap.find(hash);
+      if (it == g_imguiTextureMap.end()) {
+        return;
+      }
+      if (it->second.texID != VK_NULL_HANDLE) {
+        g_imguiRemovedTextureIds.push_back(it->second.texID);
+      }
+      if (it->second.keptKey) {
+        g_imguiKeptTextures.erase(it->second.keptKey);
+      }
+      g_imguiTextureMap.erase(it);
+    }
+
+    // Lets go of the textures that nothing lists any more. Runs on the render thread, between two frames of the menu.
+    void releaseUnlistedTextures(const uint32_t frame) {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+
+      // Kept textures go once the option is off, and the oldest go a few at a time while video memory is nearly full.
+      constexpr uint32_t kHighPressure = 2;
+      constexpr uint32_t kIntervalFrames = 30;
+      constexpr size_t kMostPerInterval = 8;
+      const bool keep = RtxOptions::keepTexturesForTagging();
+      if (!keep || (vram_budget::level() >= kHighPressure && frame % kIntervalFrames == 0)) {
+        for (size_t left = keep ? kMostPerInterval : g_imguiKeptTextures.size(); left > 0 && !g_imguiKeptTextures.empty(); --left) {
+          removeListedTexture(g_imguiKeptTextures.begin()->second);
+        }
+      }
+
+      for (const ImTextureID id : g_imguiRemovedTextureIds) {
+        ImGui_ImplDxvk::RemoveTexture(id);
+      }
+      g_imguiRemovedTextureIds.clear();
+    }
+
+    void showKeptTextures() {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+      if (g_imguiKeptTextures.empty()) {
+        return;
+      }
+      VkDeviceSize bytes = 0;
+      for (const auto& [key, hash] : g_imguiKeptTextures) {
+        bytes += g_imguiTextureMap.at(hash).imageView->image()->memSize();
+      }
+      ImGui::TextWrapped("Released textures kept: %zu (%llu MB)", g_imguiKeptTextures.size(),
+                         static_cast<unsigned long long>(bytes >> 20));
+    }
+  }
+
   fast_unordered_cache<FogState> g_imguiFogMap;
   XXH64_hash_t g_usedFogStateHash;
   std::mutex g_imguiFogMapMutex; // protects g_imguiFogMap
@@ -732,6 +793,8 @@ namespace dxvk {
     {
       const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
       g_imguiTextureMap.clear();
+      g_imguiKeptTextures.clear();
+      g_imguiRemovedTextureIds.clear();
     }
 
     ImGui::SetCurrentContext(m_context);
@@ -763,6 +826,11 @@ namespace dxvk {
   
   void ImGUI::AddTexture(const XXH64_hash_t hash, const Rc<DxvkImageView>& imageView, uint32_t textureFeatureFlags) {
     const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+    const auto listed = g_imguiTextureMap.find(hash);
+    if (listed != g_imguiTextureMap.end() && listed->second.keptKey) {
+      // The application has the texture again, so its image takes the place of the kept one.
+      removeListedTexture(hash);
+    }
     if (g_imguiTextureMap.find(hash) == g_imguiTextureMap.end()) {
       ImGuiTexture texture;
       texture.imageView = imageView; // Hold a refcount
@@ -773,13 +841,16 @@ namespace dxvk {
   }
 
   void ImGUI::ReleaseTexture(const XXH64_hash_t hash) {
-    if (RtxOptions::keepTexturesForTagging()) {
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+    if (!RtxOptions::keepTexturesForTagging()) {
+      removeListedTexture(hash);
       return;
     }
-    
-    // Note: Erase will do nothing if the hash does not exist in the map, and erase it if it is.
-    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
-    g_imguiTextureMap.erase(hash);
+    const auto listed = g_imguiTextureMap.find(hash);
+    if (listed != g_imguiTextureMap.end() && !listed->second.keptKey) {
+      listed->second.keptKey = ++g_imguiLastKeptKey;
+      g_imguiKeptTextures[listed->second.keptKey] = hash;
+    }
   }
 
   void ImGUI::SetFogStates(const fast_unordered_cache<FogState>& fogStates, XXH64_hash_t usedFogHash) {
@@ -3515,6 +3586,7 @@ namespace dxvk {
     if (IMGUI_ADD_TOOLTIP(ImGui::BeginTabItem("Step 1: Categorize Textures", nullptr, tab_item_flags), "Select texture definitions for Remix")) {
       spacing();
       RemixGui::Checkbox("Preserve discarded textures", &RtxOptions::keepTexturesForTaggingObject());
+      showKeptTextures();
       separator();
 
       // set thumbnail size
@@ -5921,6 +5993,8 @@ namespace dxvk {
 
       m_init = true;
     }
+
+    releaseUnlistedTextures(m_device->getCurrentFrameId());
 
     ImGui_ImplDxvk::NewFrame();
     ImGui_ImplWin32_NewFrame(); 

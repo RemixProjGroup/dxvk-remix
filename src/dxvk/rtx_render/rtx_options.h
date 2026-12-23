@@ -349,7 +349,8 @@ namespace dxvk {
                    "Frame time delta in milliseconds to use for rendering.\n"
                    "Setting this to 0 will use actual frame time delta for a given frame. Non-zero value allows the actual time delta to be overridden and is primarily used for automation to ensure determinism run to run without variance due to frame time fluctuations.");
 
-    RTX_OPTION_FLAG("rtx", bool, keepTexturesForTagging, false, RtxOptionFlags::NoSave, "A flag to keep all textures in video memory, which can drastically increase VRAM consumption. Intended to assist with tagging textures that are only used for a short period of time (such as loading screens). Use only when necessary!");
+    RTX_OPTION_FLAG("rtx", bool, keepTexturesForTagging, false, RtxOptionFlags::NoSave, "Keeps the textures that the game has released in video memory, which can drastically increase VRAM consumption. Intended to assist with tagging textures that are only used for a short period of time (such as loading screens). Use only when necessary!\n"
+                    "The kept textures are released when this is turned off. While video memory is nearly full, the ones released longest ago go first.");
     RTX_OPTION_ARGS("rtx.gui", float, textureGridThumbnailScale, 1.f, 
                     "A float to set the scale of thumbnails while selecting textures.\n"
                     "This will be scaled by the default value of 120 pixels.\n"

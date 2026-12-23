@@ -427,6 +427,11 @@ exe = executable('test_derived_texture_cache',  files('test_derived_texture_cach
 test('test_derived_texture_cache', exe, env: test_env)
 tests += exe
 
+# The table that gives materials, textures and samplers their index (self-contained, no runtime link).
+exe = executable('test_sparse_unique_cache',  files('test_sparse_unique_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_sparse_unique_cache', exe, env: test_env)
+tests += exe
+
 # A replacement instance's lifetime: marked seen in the frame of its draw, anti-culling exemptions.
 exe = executable('test_replacement_instance_lifetime', files('test_replacement_instance_lifetime.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])

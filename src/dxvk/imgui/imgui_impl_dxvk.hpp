@@ -74,6 +74,8 @@ namespace ImGui_ImplDxvk {
   struct TextureHandle {
     Rc<DxvkImageView> view;
     Rc<DxvkSampler>   sampler;
+    // AddTexture calls that RemoveTexture has not taken back.
+    uint32_t          uses = 0;
   };
 
   struct FrameBuffers {
@@ -165,15 +167,27 @@ namespace ImGui_ImplDxvk {
 
   // Register a texture (image view + sampler). Returns an ImTextureID you can pass to ImGui::Image / ImageButton.
   // Slot 0 is used at draw time via bindResourceView(0, view) and bindResourceSampler(0, sampler).
+  // The view stays alive until RemoveTexture has been called as often as AddTexture.
   inline ImTextureID AddTexture(const Rc<DxvkSampler>& sampler,
                                 const Rc<DxvkImageView>& imageView) {
     IM_ASSERT(g != nullptr);
-    TextureHandle h { imageView, sampler };
 
     // Use the imageView pointer as a stable key for ImTextureID by default.
     ImTextureID id = reinterpret_cast<ImTextureID>(imageView.ptr());
-    g->textures[id] = h;
+    TextureHandle& h = g->textures[id];
+    h.view = imageView;
+    h.sampler = sampler;
+    ++h.uses;
     return id;
+  }
+
+  // Call it on the thread that draws, between two frames.
+  inline void RemoveTexture(ImTextureID id) {
+    IM_ASSERT(g != nullptr);
+    const auto it = g->textures.find(id);
+    if (it != g->textures.end() && --it->second.uses == 0) {
+      g->textures.erase(it);
+    }
   }
 
   // Optional helper to store the font texture id (if you create one yourself outside this backend)

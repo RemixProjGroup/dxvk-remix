@@ -587,6 +587,13 @@ private:
   std::unordered_set<uint64_t> m_liveMaterialsWithPatchedUsers;
   // The instances bound to each surface material slot.
   std::vector<uint32_t> m_surfaceMaterialUsers;
+  enum class SurfaceMaterialSlotState : uint8_t {
+    Used,
+    Idle,  // Nothing used it at the last sweep.
+    Free
+  };
+  std::vector<SurfaceMaterialSlotState> m_surfaceMaterialSlotStates;
+  uint64_t m_freedSurfaceMaterials = 0;
   // Set when a live slot is written in place. The material tables are then uploaded even in a frame whose scene is
   // unchanged. They are device-local buffers written on the command stream, so one upload reaches every later frame.
   bool m_liveMaterialUploadPending = false;
@@ -610,6 +617,11 @@ private:
     uint32_t slot = SURFACE_INDEX_INVALID;
     std::optional<RtSurfaceMaterial> pending;
   };
+  uint32_t trackSurfaceMaterial(const RtSurfaceMaterial& material);
+  // Frees the surface material slots that nothing has used since the sweep before, and the extension entries that no
+  // slot names any more. A material whose constants change in every frame leaves a slot behind each time.
+  // Call it at the end of a frame, when only instances and the camera medium name slots.
+  void releaseUnusedSurfaceMaterials();
   RtSurfaceMaterial buildSurfaceMaterial(const MaterialData& renderMaterialData, const SurfaceMaterialBuild& build,
                                          SurfaceExtensionPatch* extensionPatch);
   uint32_t trackSurfaceExtension(RtSurfaceMaterial extension, uint64_t liveKey, SurfaceExtensionPatch* patch);

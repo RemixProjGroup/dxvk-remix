@@ -162,6 +162,31 @@ namespace {
     expect(cache.size() == 100 && sweeps == 4, "the rest shrinks to the limit in steps");
   }
 
+  void loadingPauseAgesNothing() {
+    dxvk::DerivedTextureClock clock;
+    expect(clock.advance(5000000) == 0, "the clock starts at 0, whatever the time is");
+    expect(clock.advance(5000016) == 16, "a normal frame counts in full");
+    expect(clock.advance(5060016) == 116, "a minute without a frame counts as a tenth of a second");
+    expect(clock.advance(5060016) == 116 && clock.now() == 116, "two frames at the same time count once");
+
+    Cache cache;
+    Source source = texture(1);
+    cache.insert(1, source, "one", clock.now());
+    source->released = true;
+    expect(sweep(cache, clock.advance(5120016), false).empty(), "a level change that takes a minute keeps the values");
+    expect(cache.find(1, texture(1), clock.now()) != nullptr, "so the same texture of the next level finds its value");
+  }
+
+  void busyEntriesDoNotCountAsCandidates() {
+    dxvk::DerivedTexturePolicy policy;
+    policy.maxEntries = 2;
+    dxvk::DerivedTextureRules<int> rules(policy);
+    std::vector<dxvk::DerivedTextureRules<int>::Candidate> candidates = { { 7, 0, true }, { 8, 5, true } };
+    std::vector<int> dropped;
+    rules.sweep(20000, false, candidates, 3, [&](int key) { dropped.push_back(key); });
+    expect(dropped.size() == 1 && dropped[0] == 7, "entries that cannot go now still count towards the limit");
+  }
+
   void returnsKeepLonger() {
     Cache cache;
     uint64_t now = 0;
@@ -195,6 +220,8 @@ int main() {
   secondViewGoesWithItsSource();
   lowMemoryDropsLongestUnusedSlowly();
   tooManyIsNoCliff();
+  loadingPauseAgesNothing();
+  busyEntriesDoNotCountAsCandidates();
   returnsKeepLonger();
   if (g_failures == 0) {
     std::printf("All derived texture cache checks passed.\n");

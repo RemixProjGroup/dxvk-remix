@@ -31,7 +31,7 @@
 
 namespace dxvk {
 
-  // The rules by which DerivedTextureCache lets go of an entry. Times are in milliseconds.
+  // The rules by which DerivedTextureRules lets go of an entry. Times are in milliseconds.
   struct DerivedTexturePolicy {
     // Above this many entries, the longest unused ones go.
     size_t maxEntries = 1024;
@@ -51,18 +51,129 @@ namespace dxvk {
     uint32_t maxKeepScale = 8;
   };
 
-  // Holds what Remix makes out of the application's textures (repacked maps, second views), by key.
+  // The time by which unused entries age, in milliseconds. A long pause, such as a loading screen, counts as one short
+  // frame, so it does not make everything look unused.
+  class DerivedTextureClock {
+  public:
+    static constexpr uint64_t kLongestFrameMs = 100;
+
+    // Once per frame, with a clock that never goes back.
+    uint64_t advance(const uint64_t steadyMs) {
+      if (m_started && steadyMs > m_steadyMs) {
+        m_nowMs += std::min(steadyMs - m_steadyMs, kLongestFrameMs);
+      }
+      m_started = true;
+      m_steadyMs = steadyMs;
+      return m_nowMs;
+    }
+
+    uint64_t now() const { return m_nowMs; }
+
+  private:
+    uint64_t m_nowMs = 0;
+    uint64_t m_steadyMs = 0;
+    bool m_started = false;
+  };
+
+  // Decides which of the textures that Remix made out of the application's textures go.
   //
   // An entry that is only out of view stays: its source still exists and it can come back at any moment. An entry whose
-  // source the application released gives up the source at once and stays itself for a while. The rest goes only when
-  // there are too many entries or memory is low, the longest unused first and a few at a time.
+  // source the application released stays for a while without it. The rest goes only when there are too many entries or
+  // memory is low, the longest unused first and a few at a time.
+  template<typename Key>
+  class DerivedTextureRules {
+  public:
+    struct Candidate {
+      Key key;
+      uint64_t lastUsedMs;
+      bool hasSource;
+    };
+
+    explicit DerivedTextureRules(const DerivedTexturePolicy& policy)
+      : m_policy(policy) { }
+
+    // The entry of key was made.
+    void noteMade(const Key& key, const uint64_t nowMs) {
+      const auto dropped = m_dropped.find(key);
+      if (dropped == m_dropped.end()) {
+        return;
+      }
+      if (nowMs - dropped->second <= m_policy.returnWindowMs) {
+        ++m_returns;
+        m_keepScale = std::min(m_keepScale * 2, m_policy.maxKeepScale);
+      }
+      m_dropped.erase(dropped);
+    }
+
+    // The entry of key went because its source went, which is no reason to expect it back.
+    void noteGoneWithSource() {
+      ++m_drops;
+    }
+
+    // Calls drop(key) for each entry that goes. entries lists the ones that may go now and is sorted by this.
+    // totalEntries also counts the others.
+    template<typename Drop>
+    void sweep(const uint64_t nowMs, const bool lowMemory, std::vector<Candidate>& entries, size_t totalEntries, const Drop& drop) {
+      for (auto it = m_dropped.begin(); it != m_dropped.end(); ) {
+        it = nowMs - it->second > m_policy.returnWindowMs ? m_dropped.erase(it) : std::next(it);
+      }
+
+      const uint64_t minIdleMs = m_policy.minIdleMs * m_keepScale;
+      const uint64_t keepMs = lowMemory ? minIdleMs : m_policy.keepAfterReleaseMs * m_keepScale;
+      size_t withoutSource = 0;
+      for (const Candidate& entry : entries) {
+        withoutSource += entry.hasSource ? 0 : 1;
+      }
+
+      // Entries without a source go first, then the longest unused.
+      std::sort(entries.begin(), entries.end(), [](const Candidate& a, const Candidate& b) {
+        return a.hasSource != b.hasSource ? !a.hasSource : a.lastUsedMs < b.lastUsedMs;
+      });
+      size_t left = m_policy.maxDropsPerSweep;
+      for (const Candidate& entry : entries) {
+        const uint64_t idleMs = nowMs - entry.lastUsedMs;
+        if (entry.hasSource) {
+          const bool wanted = totalEntries > m_policy.maxEntries || (lowMemory && m_policy.ownsMemory);
+          if (left == 0 || idleMs < minIdleMs || !wanted) {
+            break;
+          }
+          --left;
+        } else {
+          if (idleMs < keepMs && withoutSource <= m_policy.maxWithoutSource) {
+            continue;
+          }
+          --withoutSource;
+        }
+        ++m_drops;
+        --totalEntries;
+        m_dropped[entry.key] = nowMs;
+        drop(entry.key);
+      }
+    }
+
+    const DerivedTexturePolicy& policy() const { return m_policy; }
+    // Entries dropped so far, and how many of them were made again soon after. Returns that keep rising mean thrashing.
+    uint64_t drops() const { return m_drops; }
+    uint64_t returns() const { return m_returns; }
+    uint32_t keepScale() const { return m_keepScale; }
+
+  private:
+    DerivedTexturePolicy m_policy;
+    std::unordered_map<Key, uint64_t> m_dropped;  // When a key was dropped, for returnWindowMs.
+    uint64_t m_drops = 0;
+    uint64_t m_returns = 0;
+    uint32_t m_keepScale = 1;
+  };
+
+  // Holds what Remix makes out of the application's textures (repacked maps, second views), by key, and lets go of it by
+  // DerivedTextureRules. A source the application released is let go at once.
   //
   // Not thread safe. Source is a reference that keeps the application's texture alive, and Source() holds nothing.
   template<typename Key, typename Source, typename Value>
   class DerivedTextureCache {
   public:
     explicit DerivedTextureCache(const DerivedTexturePolicy& policy = DerivedTexturePolicy())
-      : m_policy(policy) { }
+      : m_rules(policy) { }
 
     // The value of key, or null. source replaces the entry's source, which may be gone.
     Value* find(const Key& key, const Source& source, const uint64_t nowMs) {
@@ -78,14 +189,7 @@ namespace dxvk {
 
     // Adds or replaces the value of key.
     Value& insert(const Key& key, const Source& source, Value value, const uint64_t nowMs) {
-      const auto dropped = m_dropped.find(key);
-      if (dropped != m_dropped.end()) {
-        if (nowMs - dropped->second <= m_policy.returnWindowMs) {
-          ++m_returns;
-          m_keepScale = std::min(m_keepScale * 2, m_policy.maxKeepScale);
-        }
-        m_dropped.erase(dropped);
-      }
+      m_rules.noteMade(key, nowMs);
       Entry& entry = m_entries[key];
       entry.source = source;
       entry.hasSource = true;
@@ -98,19 +202,12 @@ namespace dxvk {
     // onDrop(value) runs for every value that leaves the cache.
     template<typename IsGone, typename OnDrop>
     void sweep(const uint64_t nowMs, const bool lowMemory, const IsGone& isGone, const OnDrop& onDrop) {
-      for (auto it = m_dropped.begin(); it != m_dropped.end(); ) {
-        it = nowMs - it->second > m_policy.returnWindowMs ? m_dropped.erase(it) : std::next(it);
-      }
-
-      const uint64_t minIdleMs = m_policy.minIdleMs * m_keepScale;
-      const uint64_t keepMs = lowMemory ? minIdleMs : m_policy.keepAfterReleaseMs * m_keepScale;
-      size_t withoutSource = 0;
       m_candidates.clear();
       for (auto it = m_entries.begin(); it != m_entries.end(); ) {
         Entry& entry = it->second;
         if (entry.hasSource && isGone(it->first, entry.source)) {
-          if (!m_policy.ownsMemory) {
-            ++m_drops;
+          if (!m_rules.policy().ownsMemory) {
+            m_rules.noteGoneWithSource();
             onDrop(entry.value);
             it = m_entries.erase(it);
             continue;
@@ -118,43 +215,20 @@ namespace dxvk {
           entry.source = Source();
           entry.hasSource = false;
         }
-        withoutSource += entry.hasSource ? 0 : 1;
-        if (!entry.hasSource || nowMs - entry.lastUsedMs >= minIdleMs) {
-          m_candidates.push_back({ entry.lastUsedMs, entry.hasSource, it->first });
-        }
+        m_candidates.push_back({ it->first, entry.lastUsedMs, entry.hasSource });
         ++it;
       }
-
-      // Entries without a source go first, then the longest unused.
-      std::sort(m_candidates.begin(), m_candidates.end(), [](const Candidate& a, const Candidate& b) {
-        return a.hasSource != b.hasSource ? !a.hasSource : a.lastUsedMs < b.lastUsedMs;
-      });
-      size_t left = m_policy.maxDropsPerSweep;
-      for (const Candidate& candidate : m_candidates) {
-        if (candidate.hasSource) {
-          if (left == 0 || (m_entries.size() <= m_policy.maxEntries && !(lowMemory && m_policy.ownsMemory))) {
-            break;
-          }
-          --left;
-        } else {
-          if (nowMs - candidate.lastUsedMs < keepMs && withoutSource <= m_policy.maxWithoutSource) {
-            continue;
-          }
-          --withoutSource;
-        }
-        const auto entry = m_entries.find(candidate.key);
-        ++m_drops;
-        m_dropped[candidate.key] = nowMs;
+      m_rules.sweep(nowMs, lowMemory, m_candidates, m_entries.size(), [&](const Key& key) {
+        const auto entry = m_entries.find(key);
         onDrop(entry->second.value);
         m_entries.erase(entry);
-      }
+      });
     }
 
     size_t size() const { return m_entries.size(); }
-    // Entries dropped so far, and how many of them were made again soon after. Returns that keep rising mean thrashing.
-    uint64_t drops() const { return m_drops; }
-    uint64_t returns() const { return m_returns; }
-    uint32_t keepScale() const { return m_keepScale; }
+    uint64_t drops() const { return m_rules.drops(); }
+    uint64_t returns() const { return m_rules.returns(); }
+    uint32_t keepScale() const { return m_rules.keepScale(); }
 
   private:
     struct Entry {
@@ -164,19 +238,9 @@ namespace dxvk {
       uint64_t lastUsedMs = 0;
     };
 
-    struct Candidate {
-      uint64_t lastUsedMs;
-      bool hasSource;
-      Key key;
-    };
-
-    DerivedTexturePolicy m_policy;
+    DerivedTextureRules<Key> m_rules;
     std::unordered_map<Key, Entry> m_entries;
-    std::unordered_map<Key, uint64_t> m_dropped;  // When a key was dropped, for returnWindowMs.
-    std::vector<Candidate> m_candidates;
-    uint64_t m_drops = 0;
-    uint64_t m_returns = 0;
-    uint32_t m_keepScale = 1;
+    std::vector<typename DerivedTextureRules<Key>::Candidate> m_candidates;
   };
 
 }

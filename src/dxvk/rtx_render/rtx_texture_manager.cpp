@@ -1369,6 +1369,24 @@ namespace dxvk {
       m_appReleasedPending.end());
   }
 
+  bool RtxTextureManager::isTextureInUse(size_t uniqueKey) const {
+    uint32_t index = 0;
+    return m_textureCache.find(TextureRef::keyProbe(uniqueKey), index) && index < m_slotRefs.size() && m_slotRefs[index] > 0;
+  }
+
+  void RtxTextureManager::releaseUnusedTexture(DxvkContext& ctx, size_t uniqueKey) {
+    const TextureRef probe = TextureRef::keyProbe(uniqueKey);
+    uint32_t index = 0;
+    if (!m_textureCache.find(probe, index)) {
+      return;
+    }
+    assert(!isTextureInUse(uniqueKey));
+    if (const DxvkImageView* pView = m_textureCache.at(index).getImageView()) {
+      ctx.unbindImageViews({ pView->image().ptr() });
+    }
+    m_textureCache.free(probe);
+  }
+
   void RtxTextureManager::countPendingAppReleases(std::unordered_map<const DxvkImage*, uint32_t>& counts) const {
     for (const AppRelease& release : m_appReleasedPending) {
       counts[release.image.ptr()]++;

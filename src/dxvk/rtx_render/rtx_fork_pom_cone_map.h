@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "rtx_common_object.h"
+#include "rtx_derived_texture_cache.h"
 #include "rtx_option.h"
 #include "rtx_texture.h"
 #include "../../util/thread.h"
@@ -46,6 +47,8 @@ namespace dxvk {
   // power-of-two maps get coarse conservative cones (one per cell of 8x8 texels or more, pom_cone_coarse.comp.slang)
   // within a frame of their copy; generated tiles replace them as they finish. rtx.displacement.coneMap.quality =
   // CoarseOnly puts coarse cones back into every map, for comparison.
+  // A map that no instance uses stays while there is room (DerivedTextureRules), and its cones come back from the disk
+  // cache when it is made again.
   class PomConeMapManager : public CommonDeviceObject {
   public:
     explicit PomConeMapManager(DxvkDevice* device);
@@ -229,6 +232,13 @@ namespace dxvk {
     const Entry* findTwin(const Entry& entry, bool generating) const;
     void recordTwinCopy(RtxContext& ctx, Entry& entry, const Entry& twin) const;
     void finish(Entry& entry);
+    // Lets go of the maps that no instance uses, by m_rules, twice a second.
+    void releaseUnusedMaps(RtxContext& ctx);
+    void dropMap(RtxContext& ctx, size_t derivedKey);
+    // Another map with the same content waits for this one to be generated.
+    bool hasWaitingTwin(const Entry& entry) const;
+    static bool isTwin(const Entry& a, const Entry& b);
+    bool allConesConservative() const;
     std::string cacheDirectory() const;
     void startCacheLoad(Entry& entry) const;
     bool applyCachedCones(RtxContext& ctx, Entry& entry);
@@ -258,6 +268,14 @@ namespace dxvk {
     std::unordered_map<size_t, std::unique_ptr<Entry>> m_entries;
     std::deque<size_t> m_pending;
     size_t m_totalBytes = 0;
+    // The replacement height textures that resolveHeight pinned at their full size, by the derived texture's unique key.
+    std::unordered_map<size_t, Rc<ManagedTexture>> m_pinnedSources;
+    DerivedTextureClock m_clock;
+    DerivedTextureRules<size_t> m_rules;
+    std::vector<DerivedTextureRules<size_t>::Candidate> m_candidates;
+    uint64_t m_lastSweepMs = 0;
+    uint64_t m_lastDropLogMs = 0;
+    uint64_t m_loggedDrops = 0;
     uint32_t m_generatedSinceReport = 0;
     uint32_t m_loadedSinceReport = 0;
     uint32_t m_copiedSinceReport = 0;

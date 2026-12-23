@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <mutex>
 #include <unordered_map>
@@ -399,6 +400,7 @@ namespace dxvk {
     m_surfaceMaterialCache.clear();
     m_surfaceMaterialExtensionCache.clear();
     m_surfaceMaterialUsers.clear();
+    m_surfaceMaterialSlotStates.clear();
     m_liveMaterialSlots.clear();
     m_liveMaterialsWithPatchedUsers.clear();
     m_liveMaterialUploadPending = false;
@@ -992,6 +994,8 @@ namespace dxvk {
 
     // Not currently safe to cache these across frames (due to texture indices and rtx options potentially changing)
     m_preCreationSurfaceMaterialMap.clear();
+
+    releaseUnusedSurfaceMaterials();
 
     if (m_materialUpdateStats.dirty && m_device->getCurrentFrameId() % 300 == 0) {
       m_materialUpdateStats.dirty = false;
@@ -2933,7 +2937,7 @@ namespace dxvk {
     const RtSurfaceMaterial surfaceMaterial = buildSurfaceMaterial(renderMaterialData, build, nullptr);
 
     // Cache this
-    const uint32_t index = m_surfaceMaterialCache.track(surfaceMaterial);
+    const uint32_t index = trackSurfaceMaterial(surfaceMaterial);
     m_preCreationSurfaceMaterialMap[preCreationHash] = index;
     if (isLive) {
       noteLiveMaterialSlot(liveHandle, index, renderMaterialData.getHash(), build, surfaceMaterial);
@@ -2942,6 +2946,99 @@ namespace dxvk {
       *out_indexInCache = index;
     }
     return m_surfaceMaterialCache.at(index);
+  }
+
+  uint32_t SceneManager::trackSurfaceMaterial(const RtSurfaceMaterial& material) {
+    const uint32_t slot = m_surfaceMaterialCache.track(material);
+    if (slot >= m_surfaceMaterialSlotStates.size()) {
+      m_surfaceMaterialSlotStates.resize(m_surfaceMaterialCache.getTotalCount(), SurfaceMaterialSlotState::Used);
+    }
+    m_surfaceMaterialSlotStates[slot] = SurfaceMaterialSlotState::Used;
+    return slot;
+  }
+
+  void SceneManager::releaseUnusedSurfaceMaterials() {
+    constexpr uint32_t kIntervalFrames = 256;
+    constexpr uint32_t kLogIntervalFrames = 32 * kIntervalFrames;
+    const uint32_t frame = m_device->getCurrentFrameId();
+    if (frame % kIntervalFrames != 0) {
+      return;
+    }
+    ScopedCpuProfileZone();
+
+    // A change of the camera medium is found by comparing slots, so a remembered slot must keep its material.
+    const std::array<uint32_t, 3> mediumSlots {
+      m_externalStartInMediumMaterialIndex_inCache,
+      m_lastResolvedStartInMediumMaterialIndexInCache,
+      m_lastUploadedStartInMediumMaterialIndexInCache };
+
+    const auto& materials = m_surfaceMaterialCache.getObjectTable();
+    const uint32_t slotCount = uint32_t(m_surfaceMaterialSlotStates.size());
+    assert(slotCount == materials.size());
+    uint32_t freed = 0;
+    bool freedLive = false;
+    for (uint32_t slot = 0; slot < slotCount; ++slot) {
+      SurfaceMaterialSlotState& state = m_surfaceMaterialSlotStates[slot];
+      if (state == SurfaceMaterialSlotState::Free) {
+        continue;
+      }
+      if ((slot < m_surfaceMaterialUsers.size() && m_surfaceMaterialUsers[slot] > 0) ||
+          std::find(mediumSlots.begin(), mediumSlots.end(), slot) != mediumSlots.end()) {
+        state = SurfaceMaterialSlotState::Used;
+      } else if (state == SurfaceMaterialSlotState::Used) {
+        state = SurfaceMaterialSlotState::Idle;
+      } else {
+        freedLive |= materials[slot].isLive();
+        m_surfaceMaterialCache.freeAt(slot);
+        state = SurfaceMaterialSlotState::Free;
+        ++freed;
+      }
+    }
+    if (freed == 0) {
+      return;
+    }
+
+    // An API material whose slot went gets a new one with its next draw.
+    if (freedLive) {
+      for (auto it = m_liveMaterialSlots.begin(); it != m_liveMaterialSlots.end(); ) {
+        std::vector<LiveMaterialSlot>& slots = it->second;
+        slots.erase(std::remove_if(slots.begin(), slots.end(), [this](const LiveMaterialSlot& live) {
+          return m_surfaceMaterialSlotStates[live.slot] == SurfaceMaterialSlotState::Free;
+        }), slots.end());
+        it = slots.empty() ? m_liveMaterialSlots.erase(it) : std::next(it);
+      }
+    }
+
+    std::vector<uint8_t> namedExtensions(m_surfaceMaterialExtensionCache.getTotalCount(), 0);
+    const auto nameExtension = [&namedExtensions](uint32_t slot) {
+      if (slot < namedExtensions.size()) {
+        namedExtensions[slot] = 1;
+      }
+    };
+    for (uint32_t slot = 0; slot < slotCount; ++slot) {
+      if (m_surfaceMaterialSlotStates[slot] != SurfaceMaterialSlotState::Free &&
+          materials[slot].getType() == RtSurfaceMaterialType::Opaque) {
+        nameExtension(materials[slot].getOpaqueSurfaceMaterial().getSubsurfaceMaterialIndex());
+      }
+    }
+    // A live slot keeps its extension entry for a later update, also while its material names none.
+    for (const auto& item : m_liveMaterialSlots) {
+      for (const LiveMaterialSlot& live : item.second) {
+        nameExtension(live.extensionSlot);
+      }
+    }
+    for (uint32_t slot = 0; slot < namedExtensions.size(); ++slot) {
+      if (!namedExtensions[slot]) {
+        m_surfaceMaterialExtensionCache.freeAt(slot);
+      }
+    }
+
+    m_freedSurfaceMaterials += freed;
+    if (frame % kLogIntervalFrames == 0 || m_freedSurfaceMaterials == freed) {
+      Logger::info(str::format("[MaterialTables] ", m_freedSurfaceMaterials, " unused surface materials freed so far. In use: ",
+                               m_surfaceMaterialCache.getActiveCount(), " of ", slotCount, " slots, ",
+                               m_surfaceMaterialExtensionCache.getActiveCount(), " of ", namedExtensions.size(), " extension entries."));
+    }
   }
 
   uint32_t SceneManager::trackSurfaceExtension(RtSurfaceMaterial extension, uint64_t liveKey, SurfaceExtensionPatch* patch) {
@@ -3768,7 +3865,7 @@ namespace dxvk {
     const auto surfaceMaterial = RtSurfaceMaterial(
       createTranslucentSurfaceMaterial(translucentMaterial.getTranslucentMaterialData(), samplerIndex, true));
 
-    m_externalStartInMediumMaterialIndex_inCache = m_surfaceMaterialCache.track(surfaceMaterial);
+    m_externalStartInMediumMaterialIndex_inCache = trackSurfaceMaterial(surfaceMaterial);
   }
 
   void SceneManager::clearExternalStartInMediumMaterial() {
@@ -4149,7 +4246,7 @@ namespace dxvk {
         const auto samplerIndex = trackSampler(getOrCreateExternalSampler());
         const auto surfaceMaterial = RtSurfaceMaterial(
           createTranslucentSurfaceMaterial(m_persistentStartInMediumMaterial->getTranslucentMaterialData(), samplerIndex, true));
-        persistentStartInMediumMaterialIndexInCache = m_surfaceMaterialCache.track(surfaceMaterial);
+        persistentStartInMediumMaterialIndexInCache = trackSurfaceMaterial(surfaceMaterial);
       }
 
       m_startInMediumMaterialIndex_inCache = m_externalStartInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex
