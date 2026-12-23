@@ -137,8 +137,8 @@ namespace {
     returns.noteDropped(1, 100, 1000);
     expect(returns.noteMade(1, 61000), "within a minute it is one");
     expect(returns.returns() == 1 && returns.returnedBytes() == 100, "it is counted with its size");
-    expect(returns.waitMs(false) == 2 * kOutOfViewWaitMs, "a return doubles the wait");
-    expect(returns.waitMs(true) == kOutOfViewWaitMs, "the wait is short again while what is in use does not fit");
+    expect(returns.waitMs(61000, false) == 2 * kOutOfViewWaitMs, "a return doubles the wait");
+    expect(returns.waitMs(61000, true) == kOutOfViewWaitMs, "the wait is short again while what is in use does not fit");
     returns.noteDropped(1, 100, 70000);
     returns.noteDropped(2, 100, 140000);
     expect(!returns.noteMade(1, 140000), "after more than a minute it is no return");
@@ -146,7 +146,9 @@ namespace {
       returns.noteDropped(3, 1, 200000);
       returns.noteMade(3, 200001);
     }
-    expect(returns.waitMs(false) == 8 * kOutOfViewWaitMs, "the wait has a limit");
+    expect(returns.waitMs(200001, false) == 8 * kOutOfViewWaitMs, "the wait has a limit");
+    expect(returns.waitMs(200001 + 180000, false) == 4 * kOutOfViewWaitMs, "it is half as long after three minutes without a return");
+    expect(returns.waitMs(200001 + 540000, false) == kOutOfViewWaitMs, "and in the end as short as before");
     // Dropped twice: the first entry must not remove the second one when it expires.
     returns.noteDropped(4, 1, 300000);
     returns.noteMade(4, 300001);
@@ -240,7 +242,7 @@ namespace {
       const uint64_t used = objects.size() * kObjectBytes;
       result.peak = std::max(result.peak, used);
       budget.update(frame, { used, startBytes, stopBytes, frame % 15 == 0, false });
-      list.update(ms, returns.waitMs(used - list.dueBytes() >= pressingBytes), [&](uint32_t) { return kObjectBytes; });
+      list.update(ms, returns.waitMs(ms, used - list.dueBytes() >= pressingBytes), [&](uint32_t) { return kObjectBytes; });
       budget.setDue(OutOfViewBudget::RetainedGeometry, list.dueBytes(), list.oldestDueAgeMs(ms));
       while (list.hasDue()) {
         const auto oldest = list.begin();
@@ -261,11 +263,12 @@ namespace {
     expect(large.firstReturns + large.lastReturns == 0, "on a large card nothing is made twice");
 
     // Four views of 1000 MB, each out of view for 15 seconds. They fit, but only above the line where dropping starts.
-    const SwingResult small = swing(4300, 4, 5000, 20);
+    const SwingResult small = swing(4300, 4, 5000, 60);
     std::printf("small card: %llu returns in the first half, %llu in the second\n",
                 (unsigned long long) small.firstReturns, (unsigned long long) small.lastReturns);
     expect(small.firstReturns != 0, "on a small card something has to be made again");
-    expect(small.lastReturns == 0, "but not over and over");
+    // Half an hour shows 360 views of 100 objects.
+    expect(small.lastReturns < 360, "but less than one in a hundred, also after the wait became shorter again");
     expect(small.usedDrops == 0, "and nothing goes that was in use a moment ago");
 
     // The same views on a card that cannot hold them. What was seen a moment ago stays even then.

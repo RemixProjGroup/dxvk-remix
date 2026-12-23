@@ -1560,7 +1560,7 @@ namespace dxvk {
     OutOfViewBudget& budget = outOfView.budget();
     const uint64_t nowMs = m_useClock.now();
 
-    m_outOfViewGeometry.update(nowMs, m_geometryReturns.waitMs(outOfView.isPressing()), [](const Geometry* geometry) {
+    m_outOfViewGeometry.update(nowMs, m_geometryReturns.waitMs(nowMs, outOfView.isPressing()), [](const Geometry* geometry) {
       return geometry->blas.getMemorySize().total();
     });
     outOfView.note(OutOfViewBudget::RetainedGeometry, m_outOfViewGeometry, m_geometryReturns, nowMs);
@@ -1584,7 +1584,7 @@ namespace dxvk {
       return entry.replacement != nullptr ? SceneManager::droppableBytes(*entry.replacement)
                                           : m_scene.hiddenExternalDrawBytesLegacy(handle);
     };
-    m_hiddenDraws.update(nowMs, m_hiddenDrawReturns.waitMs(outOfView.isPressing()), drawBytes);
+    m_hiddenDraws.update(nowMs, m_hiddenDrawReturns.waitMs(nowMs, outOfView.isPressing()), drawBytes);
     outOfView.note(OutOfViewBudget::HiddenDraws, m_hiddenDraws, m_hiddenDrawReturns, nowMs);
     for (uint32_t i = 0; i < kMaxDropsPerFrame && m_hiddenDraws.hasDue(); i++) {
       const auto oldest = m_hiddenDraws.begin();

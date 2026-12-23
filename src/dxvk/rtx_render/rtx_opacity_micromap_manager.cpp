@@ -3206,7 +3206,7 @@ namespace dxvk {
     constexpr uint32_t kMaxDropsPerFrame = 32;
     OutOfViewMemory& outOfView = m_device->getCommon()->metaOutOfViewMemory();
     const uint64_t nowMs = m_useClock.now();
-    m_leastRecentlyUsedList.update(nowMs, m_returns.waitMs(outOfView.isPressing()), [this](XXH64_hash_t ommSrcHash) {
+    m_leastRecentlyUsedList.update(nowMs, m_returns.waitMs(nowMs, outOfView.isPressing()), [this](XXH64_hash_t ommSrcHash) {
       const auto found = m_ommCache.find(ommSrcHash);
       return found != m_ommCache.end() ? uint64_t(found->second.getDeviceSize()) : 0;
     });

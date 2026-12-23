@@ -196,19 +196,26 @@ namespace {
     now += 5000;
     expect(cache.find(1, texture(1), now) == nullptr, "it has to be made again");
     cache.insert(1, texture(1), "one", now);
-    expect(cache.returns() == 1 && cache.keepScale() == 2, "made again after 5 seconds counts as a return");
+    expect(cache.returns() == 1 && cache.keepScale(now) == 2, "made again after 5 seconds counts as a return");
     expect(sweep(cache, now + 19999, true).empty(), "after a return, values stay twice as long");
     expect(sweep(cache, now + 20000, true).size() == 1, "and then go");
     now += 20000 + 60001;
     cache.insert(1, texture(1), "one", now);
     expect(cache.returns() == 1, "made again after more than a minute is no return");
     for (int i = 0; i < 10; ++i) {
-      now += 10000 * cache.keepScale();
+      now += 10000 * cache.keepScale(now);
       sweep(cache, now, true);
       cache.insert(1, texture(1), "one", now + 1);
       ++now;
     }
-    expect(cache.keepScale() == 8, "the times grow to at most 8 times");
+    expect(cache.keepScale(now) == 8, "the times grow to at most 8 times");
+    expect(cache.keepScale(now + 179998) == 8, "they stay for three minutes");
+    expect(cache.keepScale(now + 180000) == 4 && cache.keepScale(now + 360000) == 2, "and halve every three minutes after that");
+    expect(cache.keepScale(now + 100000000) == 1, "down to the usual times");
+    now += 540000;
+    expect(sweep(cache, now, true).size() == 1, "an unused value goes by them again");
+    cache.insert(1, texture(1), "one", now + 1);
+    expect(cache.keepScale(now + 1) == 2, "the next return starts from there");
   }
 }
 

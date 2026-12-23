@@ -46,7 +46,8 @@ namespace dxvk {
     uint64_t minIdleMs = 10000;
     // The most entries with a source that one sweep drops, so a returning view does not make them again in one burst.
     size_t maxDropsPerSweep = 8;
-    // An entry made again this soon after it was dropped counts as a return, and doubles the times above.
+    // An entry made again this soon after it was dropped counts as a return, and doubles the times above
+    // (ReturnBackoff).
     uint64_t returnWindowMs = 60000;
     uint32_t maxKeepScale = 8;
   };
@@ -75,6 +76,32 @@ namespace dxvk {
     bool m_started = false;
   };
 
+  // How many times longer unused things stay, because some of those that went were needed again soon after.
+  // Every return doubles it, and every few minutes without one halve it again. Times are in milliseconds.
+  class ReturnBackoff {
+  public:
+    static constexpr uint64_t kCalmMs = 180000;
+
+    explicit ReturnBackoff(uint32_t maxScale)
+      : m_maxScale(maxScale) { }
+
+    void noteReturn(uint64_t nowMs) {
+      m_scale = std::min(scale(nowMs) * 2, m_maxScale);
+      m_lastReturnMs = nowMs;
+    }
+
+    // From 1 to maxScale.
+    uint32_t scale(uint64_t nowMs) const {
+      const uint64_t halvings = std::min<uint64_t>((nowMs - m_lastReturnMs) / kCalmMs, 31);
+      return std::max(m_scale >> halvings, 1u);
+    }
+
+  private:
+    uint32_t m_maxScale;
+    uint32_t m_scale = 1;
+    uint64_t m_lastReturnMs = 0;
+  };
+
   // Decides which of the textures that Remix made out of the application's textures go.
   //
   // An entry that is only out of view stays: its source still exists and it can come back at any moment. An entry whose
@@ -90,7 +117,8 @@ namespace dxvk {
     };
 
     explicit DerivedTextureRules(const DerivedTexturePolicy& policy)
-      : m_policy(policy) { }
+      : m_policy(policy)
+      , m_backoff(policy.maxKeepScale) { }
 
     // The entry of key was made.
     void noteMade(const Key& key, const uint64_t nowMs) {
@@ -100,7 +128,7 @@ namespace dxvk {
       }
       if (nowMs - dropped->second <= m_policy.returnWindowMs) {
         ++m_returns;
-        m_keepScale = std::min(m_keepScale * 2, m_policy.maxKeepScale);
+        m_backoff.noteReturn(nowMs);
       }
       m_dropped.erase(dropped);
     }
@@ -118,8 +146,8 @@ namespace dxvk {
         it = nowMs - it->second > m_policy.returnWindowMs ? m_dropped.erase(it) : std::next(it);
       }
 
-      const uint64_t minIdleMs = m_policy.minIdleMs * m_keepScale;
-      const uint64_t keepMs = lowMemory ? minIdleMs : m_policy.keepAfterReleaseMs * m_keepScale;
+      const uint64_t minIdleMs = m_policy.minIdleMs * m_backoff.scale(nowMs);
+      const uint64_t keepMs = lowMemory ? minIdleMs : m_policy.keepAfterReleaseMs * m_backoff.scale(nowMs);
       size_t withoutSource = 0;
       for (const Candidate& entry : entries) {
         withoutSource += entry.hasSource ? 0 : 1;
@@ -155,14 +183,14 @@ namespace dxvk {
     // Entries dropped so far, and how many of them were made again soon after. Returns that keep rising mean thrashing.
     uint64_t drops() const { return m_drops; }
     uint64_t returns() const { return m_returns; }
-    uint32_t keepScale() const { return m_keepScale; }
+    uint32_t keepScale(uint64_t nowMs) const { return m_backoff.scale(nowMs); }
 
   private:
     DerivedTexturePolicy m_policy;
+    ReturnBackoff m_backoff;
     std::unordered_map<Key, uint64_t> m_dropped;  // When a key was dropped, for returnWindowMs.
     uint64_t m_drops = 0;
     uint64_t m_returns = 0;
-    uint32_t m_keepScale = 1;
   };
 
   // Holds what Remix makes out of the application's textures (repacked maps, second views), by key, and lets go of it by
@@ -228,7 +256,7 @@ namespace dxvk {
     size_t size() const { return m_entries.size(); }
     uint64_t drops() const { return m_rules.drops(); }
     uint64_t returns() const { return m_rules.returns(); }
-    uint32_t keepScale() const { return m_rules.keepScale(); }
+    uint32_t keepScale(uint64_t nowMs) const { return m_rules.keepScale(nowMs); }
 
   private:
     struct Entry {

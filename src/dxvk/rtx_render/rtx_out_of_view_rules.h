@@ -30,6 +30,8 @@
 #include <unordered_map>
 #include <utility>
 
+#include "rtx_derived_texture_cache.h"
+
 // The rules of rtx.memory.keepOutOfView (rtx_out_of_view_memory.h). They have no runtime dependencies, so their unit
 // test runs without a device (tests/rtx/unit/test_out_of_view_rules.cpp). Times are in milliseconds.
 
@@ -139,7 +141,7 @@ namespace dxvk {
   };
 
   // Counts what was dropped and had to be made again soon after. Every return makes the cache wait longer before it
-  // drops something, so it cannot throw away and make the same things over and over.
+  // drops something (ReturnBackoff), so it cannot throw away and make the same things over and over.
   template<typename Key>
   class ReturnCounter {
   public:
@@ -163,7 +165,7 @@ namespace dxvk {
       if (isReturn) {
         m_returns++;
         m_returnedBytes += dropped->second.bytes;
-        m_waitScale = std::min(m_waitScale * 2, kMaxWaitScale);
+        m_backoff.noteReturn(nowMs);
       }
       m_dropped.erase(dropped);
       return isReturn;
@@ -175,7 +177,9 @@ namespace dxvk {
 
     // How long an unused object stays now. The wait is the shortest one while even what is in use hardly fits
     // (isPressing), so that nothing on screen pays much for what is only kept.
-    uint64_t waitMs(bool isPressing) const { return kOutOfViewWaitMs * (isPressing ? 1 : m_waitScale); }
+    uint64_t waitMs(uint64_t nowMs, bool isPressing) const {
+      return kOutOfViewWaitMs * (isPressing ? 1 : m_backoff.scale(nowMs));
+    }
 
   private:
     struct Drop {
@@ -199,7 +203,7 @@ namespace dxvk {
     uint64_t m_drops = 0;
     uint64_t m_returns = 0;
     uint64_t m_returnedBytes = 0;
-    uint32_t m_waitScale = 1;
+    ReturnBackoff m_backoff { kMaxWaitScale };
   };
 
   // Says when something that is only kept has to go, and how much of it.
