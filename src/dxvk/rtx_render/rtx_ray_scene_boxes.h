@@ -26,6 +26,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 #include "rtx_ray_view_data.h"
@@ -208,6 +210,38 @@ namespace dxvk {
     overlap.nearlyAll = sorted[(sorted.size() * 95) / 100];
     overlap.most = sorted.back();
     return overlap;
+  }
+
+  // Returns the boxes as CSV text: a comment line with the camera, the column names, a line for every tree or placement,
+  // and a line for every mesh inside a merged tree. So another grouping of the same meshes can be tried without the game.
+  inline std::string raySceneBoxesToCsv(const RaySceneBoxes& boxes, const RaySceneCamera& camera) {
+    char line[512];
+    std::snprintf(line, sizeof(line), "# camera position %.9g %.9g %.9g forward %.9g %.9g %.9g right %.9g %.9g %.9g up %.9g %.9g %.9g "
+                  "tangents of half the width and height %.9g %.9g\n",
+                  camera.position[0], camera.position[1], camera.position[2], camera.forward[0], camera.forward[1], camera.forward[2],
+                  camera.right[0], camera.right[1], camera.right[2], camera.up[0], camera.up[1], camera.up[2],
+                  camera.tanHalfWidth, camera.tanHalfHeight);
+    std::string csv = line;
+    csv += "level,tree,kind,scene,min_x,min_y,min_z,max_x,max_y,max_z,bounds,meshes,triangles,hash\n";
+    // About the length of a line.
+    csv.reserve(csv.size() + (boxes.trees.size() + boxes.mergedMeshes.size()) * 160);
+
+    const auto append = [&csv, &line](const char* level, const RaySceneBox& box) {
+      static constexpr const char* kKinds[size_t(RayTreeKind::Count)] = { "merged", "own", "repeated", "moving" };
+      static constexpr const char* kBounds[] = { "exact", "approximate", "unknown" };
+      std::snprintf(line, sizeof(line), "%s,%u,%s,%s,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%s,%u,%llu,0x%016llX\n",
+                    level, box.tree, kKinds[size_t(box.kind)], box.isEffect ? "effects" : "main",
+                    box.min[0], box.min[1], box.min[2], box.max[0], box.max[1], box.max[2], kBounds[size_t(box.bounds)],
+                    box.meshes, static_cast<unsigned long long>(box.triangles), static_cast<unsigned long long>(box.hash));
+      csv += line;
+    };
+    for (const RaySceneBox& box : boxes.trees) {
+      append("tree", box);
+    }
+    for (const RaySceneBox& box : boxes.mergedMeshes) {
+      append("mesh in tree", box);
+    }
+    return csv;
   }
 
 }

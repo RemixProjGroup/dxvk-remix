@@ -24,6 +24,7 @@
 #include <atomic>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "rtx_common_object.h"
@@ -68,6 +69,11 @@ namespace dxvk {
                     "Lets the ray views follow each camera ray for one more bounce, in a random direction that stays the same "
                     "for each pixel. The views then include what reflected and indirect light rays meet.",
                     args.flags = RtxOptionFlags::NoSave);
+    RTX_OPTION_ARGS("rtx.rayViews", uint32_t, boxListFrame, 0,
+                    "Writes the list of boxes in the ray tracing scene once, in this frame of the session or the first ray "
+                    "traced one after it. It is the file that the menu's Write the Boxes to a File makes, "
+                    "remix-ray-boxes-<time>.csv in the log folder. For test runs without anybody at the menu. 0 = off.",
+                    args.flags = RtxOptionFlags::NoSave);
 
     explicit RtxRayViews(DxvkDevice* device);
 
@@ -104,7 +110,7 @@ namespace dxvk {
     void readStatistics(uint32_t frameId, RayView current);
     void explain(RayView shown, bool withAdvice);
     Results results();
-    // Counts the boxes on the way of the camera's rays if the menu asked for it.
+    // Counts the boxes on the way of the camera's rays, and writes them to a file, if somebody asked for it.
     void serveBoxRequests();
     void showBoxCount();
 
@@ -119,10 +125,13 @@ namespace dxvk {
 
     // Set by the menu, cleared by the render thread.
     std::atomic<bool> m_boxCountRequested = false;
+    std::atomic<bool> m_boxListRequested = false;
+    uint32_t m_servedBoxListFrame = 0; // the last boxListFrame that got its list
 
     std::mutex m_resultsMutex;
     Results m_results;
     std::optional<RaySceneOverlap> m_boxCount;
+    std::string m_boxListMessage; // where the last list went
   };
 
 }

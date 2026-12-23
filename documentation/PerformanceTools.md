@@ -104,6 +104,21 @@ What to do about high numbers:
 - **The camera is inside many boxes of single meshes.** Some meshes are much larger than what they show, for example one mesh that holds things from all over a level. Split them into parts that lie close together.
 - **Many repeated boxes lie behind each other.** Dense grass or plants are the usual reason. Put several plants into one mesh, so that there are fewer places.
 
+**Write the Boxes to a File** makes a table of all boxes in the log folder, `remix-ray-boxes-<date>-<time>.csv`, which any spreadsheet program opens. Use it to find the mesh behind a large box, or to try another grouping without the game.
+
+| Column | What it holds |
+|---|---|
+| `level` | `tree` for a tree or one place of a repeated tree, `mesh in tree` for a mesh inside a merged tree. |
+| `tree` | The number of the tree. The meshes of a merged tree have the same number as their tree. |
+| `kind` | `merged`, `own`, `repeated` or `moving`, as in the [view](#kind-of-tree). |
+| `scene` | `main`, or `effects` for smoke, sparks and the like. |
+| `min_x` to `max_z` | Two opposite corners of the box, in the game's units. |
+| `bounds` | `exact`; `approximate` for skinned and changing meshes, whose box is that of their rest pose; or `unknown` if the mesh came without a size. |
+| `meshes`, `triangles` | How many meshes and triangles are inside. |
+| `hash` | The hash of the mesh's vertex positions, or the number that a Remix API plugin gave the mesh. For a merged tree it combines those of its meshes. |
+
+The first line holds the camera, so that the same rays can be counted again. For test runs, `rtx.rayViews.boxListFrame` writes the file once, in the frame it names.
+
 ## Lines in the log
 
 The log of a session holds the numbers behind these tools (`remix-dxvk.log`, see [logs and crash reports](../wiki/players/logs-and-crash-reports.md)).

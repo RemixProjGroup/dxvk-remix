@@ -21,6 +21,8 @@
 */
 #include <algorithm>
 #include <cstdio>
+#include <ctime>
+#include <filesystem>
 #include <iterator>
 
 #include "rtx_ray_views.h"
@@ -31,6 +33,8 @@
 #include "../dxvk_device.h"
 #include "../dxvk_scoped_annotation.h"
 #include "../imgui/imgui.h"
+#include "../../util/util_filesys.h"
+#include "../../util/util_string.h"
 #include "rtx/pass/common_binding_indices.h"
 #include "rtx/pass/ray_views/ray_view_args.h"
 
@@ -315,9 +319,37 @@ namespace dxvk {
     return true;
   }
 
+  // Writes the boxes to a new file in the log folder and returns a sentence that says where it is.
+  static std::string writeBoxList(const RaySceneBoxes& boxes, const RaySceneCamera& camera) {
+    const std::time_t now = std::time(nullptr);
+    std::tm local {};
+    localtime_s(&local, &now);
+    char name[64];
+    std::strftime(name, sizeof(name), "remix-ray-boxes-%Y%m%d-%H%M%S.csv", &local);
+    const std::filesystem::path path = util::RtxFileSys::path(util::RtxFileSys::Logs) / name;
+    const std::string pathText = str::fromws(path.wstring().c_str());
+
+    const std::string csv = raySceneBoxesToCsv(boxes, camera);
+    FILE* file = ::_wfopen(path.wstring().c_str(), L"wb");
+    const bool isWritten = file != nullptr && std::fwrite(csv.data(), 1, csv.size(), file) == csv.size();
+    const bool isClosed = file != nullptr && std::fclose(file) == 0;
+    if (!isWritten || !isClosed) {
+      Logger::warn(str::format("[RayBoxes] could not write ", pathText));
+      return "The file could not be written: " + pathText;
+    }
+    Logger::info(str::format("[RayBoxes] wrote ", boxes.trees.size(), " boxes and ", boxes.mergedMeshes.size(), " meshes in merged trees to ", pathText));
+    return str::format("Wrote ", boxes.trees.size(), " boxes to ", pathText);
+  }
+
   void RtxRayViews::serveBoxRequests() {
-    if (!m_boxCountRequested.exchange(false, std::memory_order_relaxed)) {
+    const uint32_t listFrame = boxListFrame();
+    const bool isListFrame = listFrame != 0 && listFrame != m_servedBoxListFrame && m_device->getCurrentFrameId() >= listFrame;
+    const bool wantsList = m_boxListRequested.exchange(false, std::memory_order_relaxed) || isListFrame;
+    if (!m_boxCountRequested.exchange(false, std::memory_order_relaxed) && !wantsList) {
       return;
+    }
+    if (isListFrame) {
+      m_servedBoxListFrame = listFrame;
     }
     RaySceneBoxes boxes;
     RaySceneCamera camera;
@@ -325,8 +357,10 @@ namespace dxvk {
     Logger::info(str::format("[RayBoxes] boxes on the way of a camera ray: average ", overlap.average, ", 95 % of rays at most ",
                              overlap.nearlyAll, ", most ", overlap.most, " | camera inside ", overlap.aroundCamera, " of ", overlap.boxes,
                              " boxes, ", overlap.unknownBoxes, " more of unknown size"));
+    const std::string listMessage = wantsList ? writeBoxList(boxes, camera) : std::string();
     std::lock_guard<std::mutex> lock(m_resultsMutex);
     m_boxCount = overlap;
+    m_boxListMessage = listMessage;
   }
 
   void RtxRayViews::showBoxCount() {
@@ -335,11 +369,22 @@ namespace dxvk {
     if (ImGui::Button("Count the Boxes")) {
       m_boxCountRequested.store(true, std::memory_order_relaxed);
     }
+    ImGui::SameLine();
+    if (ImGui::Button("Write the Boxes to a File")) {
+      m_boxListRequested.store(true, std::memory_order_relaxed);
+    }
+    RemixGui::SetTooltipToLastWidgetOnHover("Counts the boxes and writes each one to a table in the log folder: its place and size, its kind, "
+                                            "its number of triangles and the hash of its mesh. The game may stop for a moment.");
 
     std::optional<RaySceneOverlap> count;
+    std::string listMessage;
     {
       std::lock_guard<std::mutex> lock(m_resultsMutex);
       count = m_boxCount;
+      listMessage = m_boxListMessage;
+    }
+    if (!listMessage.empty()) {
+      ImGui::TextWrapped("%s", listMessage.c_str());
     }
     if (!count.has_value()) {
       return;
@@ -445,6 +490,8 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("Boxes on the Way of a Ray", ImGuiTreeNodeFlags_CollapsingHeader)) {
       ImGui::Indent();
       showBoxCount();
+      RemixGui::DragInt("Write the File at Frame", &boxListFrameObject(), 1.0f, 0, 1000000);
+      RemixGui::SetTooltipToLastWidgetOnHover("For test runs without anybody at the menu: writes the file once, in this frame of the session. 0 = never.");
       ImGui::Unindent();
     }
   }

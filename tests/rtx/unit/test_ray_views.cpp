@@ -3,13 +3,15 @@
 // - the heat scale ends at a round number that covers the picture, and stays put while the picture moves a little;
 // - the heat colors get brighter from cheap to expensive, so the scale reads without color vision;
 // - a box counts on exactly the camera rays that pass through it, whether it is in view, around the camera or behind it;
-// - boxes of unknown size are reported and not counted, and effects are counted apart from the kinds of tree.
+// - boxes of unknown size are reported and not counted, and effects are counted apart from the kinds of tree;
+// - the list of boxes has one line for each tree and each mesh in a merged tree, with every column filled.
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
 #include <random>
+#include <string>
 #include <vector>
 
 #include "../../../src/dxvk/rtx_render/rtx_ray_scene_boxes.h"
@@ -183,6 +185,33 @@ int main() {
       matches = matchesEveryRay(box, camera);
     }
     check(matches, "the limits from the corners of a box never change the count");
+  }
+  {
+    dxvk::RaySceneBoxes boxes;
+    boxes.trees = { makeBox(1, 2, 3, 0.5f), makeBox(0, 0, 0, 1) };
+    boxes.trees[0].meshes = 2;
+    boxes.trees[0].triangles = 5000000000ull;
+    boxes.trees[0].hash = 0xABCull;
+    boxes.trees[1].tree = 1;
+    boxes.trees[1].kind = RayTreeKind::Moving;
+    boxes.trees[1].isEffect = true;
+    boxes.trees[1].bounds = RayBoxBounds::Unknown;
+    boxes.mergedMeshes = { makeBox(1, 2, 3, 0.25f) };
+    const std::string csv = dxvk::raySceneBoxesToCsv(boxes, makeCamera());
+    std::vector<std::string> lines;
+    for (size_t start = 0; start < csv.size();) {
+      const size_t end = csv.find('\n', start);
+      lines.push_back(csv.substr(start, end - start));
+      start = end + 1;
+    }
+    check(lines.size() == 5 && lines[0].rfind("# camera position 0 0 0 forward 0 0 1", 0) == 0, "the list starts with the camera");
+    if (lines.size() == 5) {
+      check(lines[2] == "tree,0,merged,main,0.5,1.5,2.5,1.5,2.5,3.5,exact,2,5000000000,0x0000000000000ABC", "a tree has one line");
+      check(lines[3] == "tree,1,moving,effects,-1,-1,-1,1,1,1,unknown,0,0,0x0000000000000000", "an effect of unknown size is marked");
+      check(lines[4].rfind("mesh in tree,0,merged,main,0.75,", 0) == 0, "a mesh names the tree it is in");
+      const auto columns = [](const std::string& text) { return std::count(text.begin(), text.end(), ','); };
+      check(columns(lines[1]) == columns(lines[2]) && columns(lines[1]) == columns(lines[4]), "every line has every column");
+    }
   }
 
   check(dxvk::rayViewColorScaled(dxvk::rayViewColor(200, 100, 10), 0.5f) == dxvk::rayViewColor(100, 50, 5), "a dimmed color keeps its channels");
