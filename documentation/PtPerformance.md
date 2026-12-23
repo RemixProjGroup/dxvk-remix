@@ -268,7 +268,7 @@ Interactions with parts that assume every pixel is shaded:
 
 While performance mode is on, `cb.ptPerformanceCounters` is 1 and the SHARC query (`sharcOnResolvedVertex`) counts into
 `PT_PERFORMANCE_COUNTER_SLOTS` words of the LightSamplingStats buffer, after the software micromap counters
-(`rtx/pass/pt_performance_counters.h`), once per wave (`ptPerformanceCounterAdd`). It counts every indirect hit it runs at, and the
+(`rtx/pass/pt_performance_counters.h`, `ptPerformanceCounterAdd`). It counts every indirect hit it runs at, and the
 hits the cache supplied light for, separately for the first indirect hit and the later hits that the extra bounce
 reaches. At the first indirect hit it also counts why the cache supplied no light, at most one reason per query:
 the reject test refused the vertex (emission above `rtx.sharc.maxEmissiveLuminance`, or a non-diffuse arrival while

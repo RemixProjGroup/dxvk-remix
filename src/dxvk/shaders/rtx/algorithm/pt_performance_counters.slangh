@@ -21,22 +21,16 @@
 */
 #pragma once
 
-// Adds to performance mode's counters (rtx/pass/pt_performance_counters.h), aggregated per wave.
-// Needs common_bindings.slangh (cb and LightSamplingStats).
+// Adds to performance mode's counters (rtx/pass/pt_performance_counters.h).
+// Needs common_bindings.slangh (cb and LightSamplingStats). Uses no wave operations, see softOmmCountCandidate.
 
 #include "rtx/pass/pt_performance_counters.h"
 
-// Counts the lanes of the wave for which the condition holds.
+// Counts the threads for which the condition holds.
 void ptPerformanceCounterAdd(uint slot, bool condition)
 {
-  if (!cb.ptPerformanceCounters)
+  if (cb.ptPerformanceCounters && condition)
   {
-    return;
-  }
-
-  const uint count = WaveActiveCountBits(condition);
-  if (count != 0u && WaveIsFirstLane())
-  {
-    InterlockedAdd(LightSamplingStats[PT_PERFORMANCE_COUNTER_BASE + slot], count);
+    InterlockedAdd(LightSamplingStats[PT_PERFORMANCE_COUNTER_BASE + slot], 1u);
   }
 }

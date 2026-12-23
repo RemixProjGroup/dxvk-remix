@@ -258,7 +258,9 @@ namespace dxvk {
         const uint32_t* c = static_cast<const uint32_t*>(s.readback->mapPtr(0));
         const double pixels = std::max(1.0, double(c[0]));
         const double valid = std::max(1.0, double(c[1]));
-        const double waves = std::max(1.0, double(c[6]));
+        // Only the validation variants of the direct kernels count waves.
+        const std::string waveText = c[6] == 0u ? std::string() :
+          str::format(" wavesMixedSunLocalPct=", 100.0 * c[7] / double(c[6]), " wavesSameLightPct=", 100.0 * c[8] / double(c[6]));
         Logger::info(str::format("[LightSamplingStats] ", s.pendingConfig, " frames=", s.pendingFrames,
           " neePixelsPerFrame=", uint32_t(double(c[0]) / std::max(1u, s.pendingFrames)),
           " validPct=", 100.0 * c[1] / pixels,
@@ -269,8 +271,7 @@ namespace dxvk {
           " nonOpaqueCandidatesPerPixel=", double(c[5]) / pixels,
           " alphaCommitsPerPixel=", double(c[10]) / pixels,
           " partialHitsPerPixel=", double(c[11]) / pixels,
-          " wavesMixedSunLocalPct=", 100.0 * c[7] / waves,
-          " wavesSameLightPct=", 100.0 * c[8] / waves));
+          waveText));
       }
       s.pending = false;
     }

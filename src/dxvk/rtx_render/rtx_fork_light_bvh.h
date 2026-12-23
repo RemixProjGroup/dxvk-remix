@@ -98,9 +98,10 @@ namespace dxvk {
                "on blocked sun rays in shade and interiors.");
     RTX_OPTION("rtx.lightSampling", bool, logDirectStats, false,
                "Diagnostic: counts what the primary-surface shadow rays do (valid samples, sun or local light, "
-               "occluded, alpha-tested and translucent candidates, and wave coherence) and logs them as "
-               "[LightSamplingStats] every rtx.lightSampling.logDirectStatsIntervalFrames frames. The counters are the "
-               "same in every mode, for comparing RTXDI and LightBVH.");
+               "occluded, alpha-tested and translucent candidates) and logs them as [LightSamplingStats] every "
+               "rtx.lightSampling.logDirectStatsIntervalFrames frames. The counters are the same in every mode, for "
+               "comparing RTXDI and LightBVH. While rtx.frameFeatures.validate is on too, the line also says how many "
+               "waves mix the sun with local lights and how many sample a single light.");
     RTX_OPTION("rtx.lightSampling", uint32_t, logDirectStatsIntervalFrames, 60,
                "Frames per [LightSamplingStats] log line. Keep it at about 120 or less at 1280x800 and below that at "
                "higher resolutions, so the counters cannot overflow.");

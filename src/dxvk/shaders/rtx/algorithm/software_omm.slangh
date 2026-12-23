@@ -97,22 +97,18 @@ uint softOmmCandidateState(RayHitInfo rayHitInfo, float2 barycentrics, bool useP
   return softOmmState(surfaceIndex, rayHitInfo.primitiveIndex, barycentrics);
 }
 
-// Counts one candidate by state for this shader's pass in rtx.alphaBake.softwareOmmCounters, aggregated per wave.
+// Counts one candidate by state for this shader's pass in rtx.alphaBake.softwareOmmCounters.
+// Note: The counters here use no wave operations. A shader with one, even in a branch that never runs, gets waves of 64
+// threads from AMD's compilers, where most ray query shaders run faster in waves of 32.
 void softOmmCountCandidate(uint state)
 {
   if ((cb.softOmmFlags & SOFT_OMM_FLAG_COUNTERS) == 0u)
   {
     return;
   }
-  const uint base = SOFT_OMM_COUNTER_BASE + SOFT_OMM_COUNTER_PASS * SOFT_OMM_COUNTER_STATES;
-  [unroll]
-  for (uint s = 0u; s < SOFT_OMM_COUNTER_STATES; ++s)
+  if (state < SOFT_OMM_COUNTER_STATES)
   {
-    const uint count = WaveActiveCountBits(state == s);
-    if (count != 0u && WaveIsFirstLane())
-    {
-      InterlockedAdd(LightSamplingStats[base + s], count);
-    }
+    InterlockedAdd(LightSamplingStats[SOFT_OMM_COUNTER_BASE + SOFT_OMM_COUNTER_PASS * SOFT_OMM_COUNTER_STATES + state], 1u);
   }
 }
 
@@ -189,18 +185,14 @@ float softOmmNextRayT(float t)
   return asfloat(asuint(max(t, 0.0f)) + 1u);
 }
 
-// Counts one resolve skip event of a kind (SOFT_OMM_RESOLVE_COUNTER_*) for a pass, aggregated per wave.
+// Counts one resolve skip event of a kind (SOFT_OMM_RESOLVE_COUNTER_*) for a pass.
 void softOmmCountResolve(uint pass, uint kind)
 {
   if ((cb.softOmmFlags & SOFT_OMM_FLAG_COUNTERS) == 0u)
   {
     return;
   }
-  const uint count = WaveActiveCountBits(true);
-  if (WaveIsFirstLane())
-  {
-    InterlockedAdd(LightSamplingStats[SOFT_OMM_RESOLVE_COUNTER_BASE + pass * SOFT_OMM_RESOLVE_COUNTER_KINDS + kind], count);
-  }
+  InterlockedAdd(LightSamplingStats[SOFT_OMM_RESOLVE_COUNTER_BASE + pass * SOFT_OMM_RESOLVE_COUNTER_KINDS + kind], 1u);
 }
 
 // rtx.alphaBake.softwareOmmTraversal. A ray query resolve iteration of a traversal pass whose bit is set traces without
@@ -248,22 +240,16 @@ uint softOmmTraversalFlags(uint pass, uint flags, out uint mode)
   return flags;
 }
 
-// Counts one candidate of a kind (SOFT_OMM_TRAVERSAL_COUNTER_*) for a traversal pass, aggregated per wave and kind.
+// Counts one candidate of a kind (SOFT_OMM_TRAVERSAL_COUNTER_*) for a traversal pass.
 void softOmmCountTraversal(uint pass, uint kind)
 {
   if ((cb.softOmmFlags & SOFT_OMM_FLAG_COUNTERS) == 0u)
   {
     return;
   }
-  const uint base = SOFT_OMM_TRAVERSAL_COUNTER_BASE + pass * SOFT_OMM_TRAVERSAL_COUNTER_KINDS;
-  [unroll]
-  for (uint k = 0u; k < SOFT_OMM_TRAVERSAL_COUNTER_KINDS; ++k)
+  if (kind < SOFT_OMM_TRAVERSAL_COUNTER_KINDS)
   {
-    const uint count = WaveActiveCountBits(kind == k);
-    if (count != 0u && WaveIsFirstLane())
-    {
-      InterlockedAdd(LightSamplingStats[base + k], count);
-    }
+    InterlockedAdd(LightSamplingStats[SOFT_OMM_TRAVERSAL_COUNTER_BASE + pass * SOFT_OMM_TRAVERSAL_COUNTER_KINDS + kind], 1u);
   }
 }
 

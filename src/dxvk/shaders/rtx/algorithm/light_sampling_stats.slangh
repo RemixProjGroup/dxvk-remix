@@ -1,10 +1,13 @@
 /*
 * Light sampling statistics.
 *
-* Wave-aggregated counters for the primary-surface NEE in the direct integrator, identical for every
+* Counters for the primary-surface NEE in the direct integrator, identical for every
 * rtx.lightSampling.mode, so RTXDI and LightBVH frames can be compared on what the shadow rays actually do.
 * rtx.lightSampling.logDirectStats enables them, and lightSamplingStatsAfterDirect (rtx_fork_light_bvh.cpp)
 * reads them back and logs them as [LightSamplingStats]. The slot meanings must match that log line.
+*
+* Only the validation variants (rtx.frameFeatures.validate) count waves. The other variants use no wave operations, see
+* softOmmCountCandidate.
 */
 #pragma once
 
@@ -14,7 +17,7 @@ static const uint kLightSamplingStatDistant = 2;         // ... of which the lig
 static const uint kLightSamplingStatOccluded = 3;        // shadow rays with an opaque hit
 static const uint kLightSamplingStatOccludedDistant = 4; // ... of which distant
 static const uint kLightSamplingStatCandidates = 5;      // non-opaque ray-query candidates processed (alpha/translucent any-hit work)
-static const uint kLightSamplingStatWaves = 6;           // waves with at least one valid sample
+static const uint kLightSamplingStatWaves = 6;           // waves with at least one valid sample (validation variants only)
 static const uint kLightSamplingStatMixedWaves = 7;      // ... mixing distant and local lights
 static const uint kLightSamplingStatUniformWaves = 8;    // ... where every valid lane sampled the same light
 static const uint kLightSamplingStatLongRays = 9;        // shadow rays longer than 1000 world units
@@ -25,10 +28,9 @@ static const uint kLightSamplingStatCount = 12;
 
 void lightSamplingStatsAdd(uint slot, uint value)
 {
-  const uint waveTotal = WaveActiveSum(value);
-  if (WaveIsFirstLane() && waveTotal != 0u)
+  if (value != 0u)
   {
-    InterlockedAdd(LightSamplingStats[slot], waveTotal);
+    InterlockedAdd(LightSamplingStats[slot], value);
   }
 }
 
@@ -48,6 +50,7 @@ void lightSamplingStatsRecordPrimary(bool validSample, uint lightIdx, bool occlu
   lightSamplingStatsAdd(kLightSamplingStatCandidates, candidates);
   lightSamplingStatsAdd(kLightSamplingStatLongRays, (validSample && rayLength > 1000.0f) ? 1u : 0u);
 
+#ifdef FRAME_FEATURES_VALIDATE
   const bool anyValid = WaveActiveAnyTrue(validSample);
   const bool anyDistant = WaveActiveAnyTrue(distant);
   const bool anyLocal = WaveActiveAnyTrue(validSample && !distant);
@@ -65,4 +68,5 @@ void lightSamplingStatsRecordPrimary(bool validSample, uint lightIdx, bool occlu
       InterlockedAdd(LightSamplingStats[kLightSamplingStatUniformWaves], 1u);
     }
   }
+#endif
 }
