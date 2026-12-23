@@ -43,7 +43,7 @@ Kinds that follow the rule: replacement textures, opacity micromaps, geometry th
 - API: `remixapi_GetMemoryPressure` leaves out what is only kept, since the runtime frees it before it asks the host for anything.
 - Measured: not yet.
 - Commits: the commits that extend this entry.
-- Tests: `tests/rtx/unit/test_out_of_view_rules.cpp`, and the testhost case `--rooms 6` (with `--rooms-retained` for retained instances), which walks through rooms that do not all fit into the memory budget.
+- Tests: `tests/rtx/unit/test_out_of_view_rules.cpp`, and the testhost case `--rooms 6` (with `--rooms-retained` for retained instances), which walks through rooms that do not all fit into the memory budget. `tests/rtx/unit/test_changed_assets.cpp` checks the list of changed API meshes that tells the runtime which kept geometry has to go.
 - Docs: [RemixApi-Performance.md](RemixApi-Performance.md#9-vram)
 
 ### A memory report, and warnings about what only ever grows

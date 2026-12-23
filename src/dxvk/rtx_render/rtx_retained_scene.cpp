@@ -1777,9 +1777,6 @@ namespace dxvk {
         all = !first;
       }
       m_modChanges.reset();
-      // The list of changed meshes may be part of this change (AssetReplacer::noteChangedExternalAsset).
-      freeAllKept();
-      m_scene.dropKeptGeometryOfMeshes(ctx);
     }
     // The texture cache was cleared (VRAM pressure, import) or an option invalidated draw-call translation: every
     // draw takes the full path this frame on the other paths too.
@@ -1792,9 +1789,12 @@ namespace dxvk {
     const bool policyChanged = policy != m_hiddenPolicy && m_hiddenPolicy != ~0u;
     m_hiddenPolicy = policy;
 
-    // API meshes and materials registered, refreshed or destroyed: their users are rebuilt. The list is handed back
-    // for the first implementation's own use.
-    replacer.takeChangedExternalAssets(m_changedAssets);
+    // API meshes and materials registered, refreshed or destroyed: their users are rebuilt.
+    if (!replacer.changedExternalAssets().take(ChangedAssets::Reader::RetainedScene, m_changedAssets)) {
+      all = true;
+      freeAllKept();
+      m_scene.dropKeptGeometryOfMeshes(ctx);
+    }
     if (!all) {
       for (const uint64_t asset : m_changedAssets) {
         auto range = m_assetUsers.equal_range(asset);
@@ -1809,7 +1809,6 @@ namespace dxvk {
     for (const uint64_t asset : m_changedAssets) {
       freeKeptOfMesh(uintptr_t(asset));
       m_scene.dropKeptGeometryOfMesh(ctx, asset);
-      replacer.noteChangedExternalAsset(asset);
     }
     m_changedAssets.clear();
 

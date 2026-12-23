@@ -223,6 +223,7 @@ dxvk_src = files([
   'rtx_render/rtx_camera_path_editor.cpp',
   'rtx_render/rtx_camera_path_editor.h',
   'rtx_render/rtx_camera_shot.h',
+  'rtx_render/rtx_changed_assets.h',
   'rtx_render/rtx_composite.cpp',
   'rtx_render/rtx_composite.h',
   'rtx_render/rtx_context.cpp',

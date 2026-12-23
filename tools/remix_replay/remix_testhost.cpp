@@ -52,8 +52,9 @@
 // --rooms N: instead of the default scene, N rooms (at least 5) of 36 meshes with 97200 triangles each, of which the host
 // draws only one at a time, at 60 frames per second. It walks through all rooms, then sets a memory budget 5% below what
 // is in use, so rtx.memory.keepOutOfView has to drop rooms. Then it goes back to a room it left a few seconds ago, to the
-// room it left first, to and fro between two rooms, and twice through all rooms. It prints for every stay what the log's
-// last [VramBudget] line says and the longest frame after entering, and PASS or FAIL per check. Without
+// room it left first, to and fro between two rooms, three times through three rooms (which fit into the budget) and once
+// through all (which do not). It prints for every stay what the log's last [VramBudget] line says and the longest frame
+// after entering, and PASS or FAIL per check. Without
 // rtx.memory.keepOutOfView it prints only the figures. --vram-budget M then sets the budget, to compare the two at the
 // same one. --frames has no effect. With --rooms-retained the meshes are retained instances that the host hides and shows.
 //
@@ -1185,7 +1186,7 @@ int wmain(int argc, wchar_t** argv) {
       return out;
     };
 
-    enum class Check { None, SetBudget, Dropped, NotDropped, CameBack, ToAndFro, FirstRound, SecondRound };
+    enum class Check { None, SetBudget, Dropped, NotDropped, CameBack, ToAndFro, RoomsLoaded, RoomsThatFit, AllRooms };
     struct Stay {
       int room;
       double seconds;
@@ -1204,9 +1205,12 @@ int wmain(int argc, wchar_t** argv) {
     for (int i = 0; i < 16; ++i) {
       stays.push_back({ i & 1 ? 0 : last - 1, 1, i == 15 ? Check::ToAndFro : Check::None, "to and fro" });
     }
-    for (int i = 0; i < 2 * roomsCount; ++i) {
-      stays.push_back({ i % roomsCount, 3, i == last ? Check::FirstRound : i == 2 * roomsCount - 1 ? Check::SecondRound : Check::None,
-                        i < roomsCount ? "first round" : "second round" });
+    // Long enough in each room that the other two could go.
+    for (int i = 0; i < 9; ++i) {
+      stays.push_back({ 1 + i % 3, 6, i == 2 ? Check::RoomsLoaded : i == 8 ? Check::RoomsThatFit : Check::None, "round through three rooms" });
+    }
+    for (int room = 0; room < roomsCount; ++room) {
+      stays.push_back({ room, 3, room == last ? Check::AllRooms : Check::None, "round through all rooms" });
     }
 
     using Clock = std::chrono::steady_clock;
@@ -1219,7 +1223,6 @@ int wmain(int argc, wchar_t** argv) {
       failed |= !passed;
     };
     Memory mark;
-    long long firstRoundReturns = 0;
     int frame = 0;
     int drawnRoom = -1;
     for (const Stay& stay : stays) {
@@ -1320,12 +1323,11 @@ int wmain(int argc, wchar_t** argv) {
         case Check::ToAndFro:
           result(now.returned == mark.returned, "nothing is made again while the host goes to and fro between two rooms");
           break;
-        case Check::FirstRound:
-          firstRoundReturns = now.returned - mark.returned;
+        case Check::RoomsThatFit:
+          result(now.returned == mark.returned, "rooms that fit together stay while the host goes round them");
           break;
-        case Check::SecondRound:
-          std::printf("rooms: made again in the first round %lld, in the second %lld\n", firstRoundReturns, now.returned - mark.returned);
-          result(now.returned - mark.returned <= firstRoundReturns, "the second round makes no more again than the first");
+        case Check::AllRooms:
+          result(now.returned - mark.returned <= (long long) roomsCount * kMeshes, "nothing is made more than once per visit when the rooms do not fit");
           break;
         default:
           break;

@@ -5187,7 +5187,9 @@ namespace dxvk {
       }
       m_retainedInvalidationsConsumed = 0;
       std::vector<uint64_t>& changedAssets = m_retainedChangedAssetsScratch;
-      m_pReplacer->takeChangedExternalAssets(changedAssets);
+      if (!m_pReplacer->changedExternalAssets().take(ChangedAssets::Reader::RetainedReplay, changedAssets)) {
+        ++m_retainedSteadyAssetEpoch;
+      }
       if (m_retainedPreciseOn) {
         for (const uint64_t asset : changedAssets) {
           auto range = m_retainedSteadyByAsset.equal_range(asset);

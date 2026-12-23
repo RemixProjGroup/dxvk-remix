@@ -22,6 +22,7 @@
 #pragma once
 
 #include "rtx_asset_resolver.h"
+#include "rtx_changed_assets.h"
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -715,22 +716,11 @@ namespace dxvk {
     uint64_t getExternalAssetEpoch() const { return m_externalAssetEpoch; }
     // rtx.retainedPreciseInvalidation: the same changes split into those that can affect any
     // external draw (mods, reload, secret replacements, variants; this epoch) and those that affect
-    // only draws using a given API mesh or material handle (registered, refreshed or destroyed;
-    // collected until taken). Mesh and material handles are distinct objects, so one list holds both.
+    // only draws using a given API mesh or material handle (registered, refreshed or destroyed).
+    // Mesh and material handles are distinct objects, so one list holds both.
     uint64_t getExternalAssetGlobalEpoch() const { return m_externalAssetGlobalEpoch; }
-    void takeChangedExternalAssets(std::vector<uint64_t>& out) {
-      out.swap(m_changedExternalAssets);
-      m_changedExternalAssets.clear();
-    }
-    void noteChangedExternalAsset(uint64_t handle) {
-      // Nobody may be taking them (no retained replay): past this many, treat it as a global change.
-      if (m_changedExternalAssets.size() >= 65536) {
-        m_changedExternalAssets.clear();
-        ++m_externalAssetGlobalEpoch;
-        return;
-      }
-      m_changedExternalAssets.push_back(handle);
-    }
+    ChangedAssets& changedExternalAssets() { return m_changedExternalAssets; }
+    void noteChangedExternalAsset(uint64_t handle) { m_changedExternalAssets.note(handle); }
 
     void markVariantStatus(const XXH64_hash_t assetHash,
                            const size_t variantId,
@@ -834,7 +824,7 @@ namespace dxvk {
     fast_unordered_cache<VariantInfo> m_variantInfos;
     uint64_t m_externalAssetEpoch = 0;
     uint64_t m_externalAssetGlobalEpoch = 0;
-    std::vector<uint64_t> m_changedExternalAssets;
+    ChangedAssets m_changedExternalAssets;
     AssetResolver m_assetResolver;
     SecretReplacements m_secretReplacements;
 

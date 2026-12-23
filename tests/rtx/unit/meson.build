@@ -432,6 +432,11 @@ exe = executable('test_out_of_view_rules',  files('test_out_of_view_rules.cpp'),
 test('test_out_of_view_rules', exe, env: test_env)
 tests += exe
 
+# Each reader of the changed API assets sees every change once (self-contained, no runtime link).
+exe = executable('test_changed_assets',  files('test_changed_assets.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_changed_assets', exe, env: test_env)
+tests += exe
+
 # When Remix lets go of the textures it makes out of game textures (self-contained, no runtime link).
 exe = executable('test_derived_texture_cache',  files('test_derived_texture_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_derived_texture_cache', exe, env: test_env)
