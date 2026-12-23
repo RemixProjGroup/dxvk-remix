@@ -30,6 +30,14 @@ Entry format:
 
 ## 2026-12-22
 
+### Ray tracing shaders run in smaller groups on AMD GPUs
+AMD's compilers let a compute shader that traces rays run in groups of 32 threads, unless the shader works on whole groups. The diagnostic counters of the software micromaps, the light sampling statistics and performance mode did, so the G-buffer, direct light and indirect light shaders ran in groups of 64, although the counters are off. The counters now add for each thread, and both of AMD's compilers choose 32 for these shaders by themselves.
+- Measured: compiler statistics only, not yet run in a game. On RADV (RDNA2), the SHaRC query kernel goes from 900 to 107 spilled scalar registers and its estimated run time falls by 10 %. Over six ray tracing kernels the estimate falls by 10 to 14 %. AMD's own compiler (RX 9070) also changes from 64 to 32 in all six. NVIDIA GPUs always use 32.
+- Behavior change: the `wavesMixedSunLocalPct` and `wavesSameLightPct` numbers of the `[LightSamplingStats]` log line appear only while `rtx.frameFeatures.validate` is on too. All other numbers stay.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md)
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.
