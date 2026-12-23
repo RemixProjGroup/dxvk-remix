@@ -78,8 +78,32 @@ int main() {
 
     shortage.noteSuccess(kMiB);
     check(shortage.isActive(10.2), "a smaller success does not end the shortage");
+    shortage.noteFailure(8 * kMiB, 10.2, false);
+    check(!shortage.mayTry(DxvkMemoryDemand::Optional, 8 * kMiB, 10.25), "the next failure starts a new pause");
     shortage.noteSuccess(8 * kMiB);
-    check(!shortage.isActive(10.2), "a success of the refused size ends the shortage");
+    check(shortage.mayTry(DxvkMemoryDemand::Optional, 64 * kMiB, 10.25), "a success of the refused size ends the pause");
+    check(shortage.isActive(10.9), "a success alone does not end the shortage");
+    check(!shortage.isActive(10.2 + DxvkMemoryShortage::kLongestWait), "it ends when nothing failed for a while after it");
+    shortage.noteFailure(8 * kMiB, 12.0, false);
+    check(!shortage.mayTry(DxvkMemoryDemand::Optional, 8 * kMiB, 12.05), "the first pause is short again");
+    check(shortage.mayTry(DxvkMemoryDemand::Optional, 8 * kMiB, 12.0 + 1.1 * DxvkMemoryShortage::kFirstPause), "and ends soon");
+    check(!shortage.mayUseSystemMemory(DxvkMemoryDemand::MayWait, 12.5), "the next shortage starts a new wait");
+  }
+
+  // Objects come and go in every frame, so an allocation succeeds between two failures of an object that waits.
+  for (const double frameTime : { 1.0 / 240.0, 1.0 / 60.0, 1.0 / 5.0 }) {
+    DxvkMemoryShortage shortage;
+    double servedAt = -1.0;
+    for (double now = 0.0; now < 20.0 && servedAt < 0.0; now += frameTime) {
+      shortage.noteSuccess(4 * kMiB);
+      check(shortage.mayTry(DxvkMemoryDemand::MayWait, 4 * kMiB, now), "a success lets the waiting object try again");
+      if (shortage.mayUseSystemMemory(DxvkMemoryDemand::MayWait, now)) {
+        servedAt = now;
+      }
+      shortage.noteFailure(4 * kMiB, now, false);
+    }
+    check(servedAt >= DxvkMemoryShortage::kLongestWait && servedAt <= DxvkMemoryShortage::kLongestWait + 2.0 * frameTime,
+          "the successes of others do not prolong the wait");
   }
 
   {

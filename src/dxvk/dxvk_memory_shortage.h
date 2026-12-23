@@ -48,11 +48,12 @@ namespace dxvk {
     static constexpr double kFirstPause = 0.1;
     static constexpr double kLongestPause = 2.0;
     static constexpr double kLongestWait = 1.0;
-    // A shortage is over when no allocation failed for this long.
+    // A shortage is over when no allocation failed for this long,
+    // or for kLongestWait once an allocation of the refused size fits again.
     static constexpr double kForgetAfter = 5.0;
 
     bool isActive(double now) const {
-      return m_active && now - m_lastFailure < kForgetAfter;
+      return m_active && now - m_lastFailure < (m_fitsAgain ? kLongestWait : kForgetAfter);
     }
 
     // Returns false during the pause after a failure.
@@ -86,25 +87,31 @@ namespace dxvk {
         m_nextTry = now + m_pause;
         m_smallestFailure = size;
       } else if (now >= m_nextTry) {
-        m_pause = std::min(m_pause * 2.0, kLongestPause);
+        m_pause = std::clamp(m_pause * 2.0, kFirstPause, kLongestPause);
         m_nextTry = now + m_pause;
         m_smallestFailure = size;
       } else {
         m_smallestFailure = std::min(m_smallestFailure, size);
       }
       m_lastFailure = now;
+      m_fitsAgain = false;
       m_systemMemoryFull = isSystemMemoryFull;
     }
 
     // Video memory took an allocation of this size.
+    // This ends the pause but not the wait. Where objects come and go all the time, some allocations succeed between
+    // the failures, and an object that waits would otherwise start its wait again and again.
     void noteSuccess(uint64_t size) {
       if (m_active && size >= m_smallestFailure) {
-        m_active = false;
+        m_fitsAgain = true;
+        m_pause = 0.0;
+        m_nextTry = 0.0;
       }
     }
 
   private:
     bool m_active = false;
+    bool m_fitsAgain = false;
     bool m_systemMemoryFull = false;
     double m_start = 0.0;
     double m_lastFailure = 0.0;

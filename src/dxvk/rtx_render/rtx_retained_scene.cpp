@@ -213,12 +213,16 @@ namespace dxvk {
                                                                     DxvkMemoryDemand::MayWait)) {
       return;
     }
+    // They go before the new builds. Otherwise a stream of new objects could take all the memory that comes free.
+    std::vector<uint64_t> waiting;
     for (const uint64_t handle : m_outOfMemory) {
       const auto found = m_entries.find(handle);
-      if (found != m_entries.end() && found->second.isOutOfMemory) {
-        queueBuild(found->second);
+      if (found != m_entries.end() && found->second.isOutOfMemory && !found->second.queued) {
+        found->second.queued = true;
+        waiting.push_back(handle);
       }
     }
+    m_pending.insert(m_pending.begin(), waiting.begin(), waiting.end());
     m_outOfMemory.clear();
   }
 
