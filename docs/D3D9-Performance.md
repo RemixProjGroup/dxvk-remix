@@ -276,6 +276,11 @@ testing can cost at **5.6 ms with OMMs and 8.1 ms without**.
 - The budget is `rtx.opacityMicromap.cache.maxBudgetSizeMB` (1536) and `maxVidmemSizePercentage` (15%). The
   `[VramBudget]` line shows use against budget, such as `OMM 167 MiB / 1078 MiB`.
 - OMMs are built at a throttled pace, so a new scene can take several seconds to get them. Measure after it settles.
+  `rtx.opacityMicromap.building.maxMicroTrianglesToBakeMillionPerSecond` (300) sets that pace. When `[OmmCoverage]`
+  shows `framesBudgetSpent` close to its frame count and many `pending` triangles, the pace is what holds coverage
+  back. Raising it costs GPU time only while meshes wait (watch `OmmBakeAndBuild` in `[PerfGpu]`).
+- `rtx.opacityMicromap.cache.maxItemSizeMB` (16) gives meshes whose micromap would be larger a lower subdivision
+  level, so large foliage and combined meshes bake sooner and fit the budget. The image does not change.
 - `rtx.opacityMicromap.building.force2StateOpacityMicromaps` (off) exists, and no preset sets it. We have no measurement
   for it.
 
@@ -506,6 +511,20 @@ At levels 1 and above, your textures drop mips and your micromaps get evicted, s
 quality or speed. Lower your texture sizes first. `app textures` is the game's own, and `material textures` holds streamed material textures such as your replacements.
 
 `[OmmCache]` follows `[OmmChurn]` and says what fills the micromap budget: items by state and triangle count, reserved MiB against the buffers alive, the largest item, and how many items nothing used for 600 frames. A budget far above the buffers alive means big meshes are still baking, since a bake reserves the array and the micromap at once.
+
+`[OmmCoverage]` follows `[OmmCache]` and says how many alpha-tested triangles in the scene trace with a micromap, and why the others do not:
+
+- `alphaTris` and `covered` are the triangles of every instance with an alpha test, and the part whose micromap is built. Instanced geometry counts once per instance.
+- `tris/instances by stage` splits them by where their micromap is:
+  - `ready` is built and bound, and `readyNotBound` is built but not bound by a BLAS yet.
+  - `building` and `baking` are in work. A bake is spread over frames.
+  - `queued` waits for bake budget. `waitTexels` waits for its texel footprints, which only frames that draw the instance compute. `parked` is partly baked and has no instance at the moment.
+  - `filtered` has not passed the request filter yet (`buildRequests.minNumRequests`, `minNumFramesRequested`), and `notRequested` has no request yet.
+  - `blacklisted` failed or was rejected, and is not tried again.
+  - `notUser` is excluded, with the reason in `notUser tris`. Examples are `animated` for sprite-sheet animation while `buildRequests.enableAnimatedInstances` is off, and `scrolling` for a texture that scrolls.
+- `pending tris by mesh size` says whether the waiting triangles belong to small or large meshes.
+- `new meshes per level` gives the subdivision levels picked since the last line. `loweredForSize` counts the meshes `cache.maxItemSizeMB` lowered, and `heldAtTapFloor` those it stopped lowering because the mesh would have been rejected.
+- `bake:` gives the meshes and triangles baked since the last line, the share of the bake budget spent, how many frames spent all of it, and the share that went to the request that had waited longest. The queue is ordered by mesh size, and that share keeps new small meshes from holding a large one back.
 
 ### `[VramGrowth]`
 

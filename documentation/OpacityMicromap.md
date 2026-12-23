@@ -4,6 +4,13 @@ Opacity Micromap (OMM) optimizes ray tracing by skipping transparent surface ray
 
 OMMs are enabled by default in Remix and generated at runtime. This can be controlled via GUI or rtx.conf parameter [rtx.opacityMicromap.enable](../RtxOptions.md). OMMs are generated at runtime at a throttled pace so as to limit amount of GPU resources being used for them. It can take several seconds to generate OMMs for a scene. OMMs require enough free VRAM to get generated and, thus, their generation is dependant on enough VRAM being available. Disabling OMMs also releases the generated OMMs. Therefore, if you want to double check performance impact ON/OFF, it is advised to simply disable OMMs being bound via [rtx.opacityMicromap.enableBinding](../RtxOptions.md) so that they are not release in the process.
 
+How a mesh gets its OMM:
+- A mesh asks for an OMM once the request filter (`rtx.opacityMicromap.buildRequests`) has seen it on enough frames. Its texel footprints are computed on the frames that draw it, a budget of triangles per frame at a time.
+- With `rtx.opacityMicromap.building.adaptiveSubdivision` the subdivision level is the one at which micro-triangles are about one opacity texel across, up to `rtx.opacityMicromap.building.subdivisionLevel`.
+- A mesh whose 4-state OMM would be larger than `rtx.opacityMicromap.cache.maxItemSizeMB` gets a lower level. The level stays high enough that `conservativeEstimation.minValidOMMTrianglesInMeshPercentage` of its triangles need at most `conservativeEstimation.maxTexelTapsPerMicroTriangle` texel taps per micro-triangle, because a mesh below that is rejected. Only a mesh that the whole OMM budget could never hold at that level goes lower. These rules are in `src/dxvk/rtx_render/rtx_omm_coverage_rules.h`.
+- The bake queue is ordered by triangle count, smallest first. It spends `rtx.opacityMicromap.building.maxMicroTrianglesToBakeMillionPerSecond` per second, weighted by texel taps and texture size. The request that has waited longest (60 frames or more) gets half of each frame's budget first, so a large mesh finishes even while new small meshes keep arriving.
+- The `[OmmCoverage]` log line (with `rtx.profile.detailedLogging`) gives the alpha-tested triangles by stage, so a log shows which of these steps holds coverage back.
+
 To take the best advantage of OMMs, author your assets considering following:
 - Make transparent regions of assets resolve to opacity of 0 (i.e. fully transparent).
 - Reuse UVs across triangles so that a same OMM can apply to multiple triangles in a geometry. Repeating textures are your friend. This reduces OMM build times and runtime memory cost.

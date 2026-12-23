@@ -578,6 +578,7 @@ namespace dxvk {
     uint64_t tris = 0, alphaTris = 0, ommUserTris = 0, ommReadyTris = 0;
     uint32_t geomOpaque = 0, geomNonOpaque = 0, solidNonOpaque = 0;
     uint64_t solidNonOpaqueTris = 0;
+    OmmCoverageRules::Tally ommCoverage;
     for (const RtInstance* inst : accel.getOrderedInstances()) {
       if (inst == nullptr) {
         continue;
@@ -610,6 +611,9 @@ namespace dxvk {
             solidNonOpaqueTris += prims;
           }
         }
+      }
+      if (omm) {
+        omm->tallyCoverage(*inst, prims, ommCoverage);
       }
       if (omm && OpacityMicromapManager::usesOpacityMicromap(*inst)) {
         ommUsers++;
@@ -757,6 +761,7 @@ namespace dxvk {
         " foliageCullDiffuse=", RtxOptions::cullNonOpaqueOnDiffuseRays() ? 1 : 0,
         " foliageFastRayMode=", RtxOptions::fastRayMode()));
       omm->logCacheCensus();
+      const_cast<OpacityMicromapManager*>(omm)->logCoverage(ommCoverage);
     }
     D3d9Alpha::logStats(omm);
   }

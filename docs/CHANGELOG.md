@@ -30,6 +30,16 @@ Entry format:
 
 ## 2026-12-22
 
+### Large alpha-tested meshes get opacity micromaps, and the log says why triangles have none
+In a 16-minute session of an API host on an RTX 5080, 90-94% of the alpha-tested instances had a micromap, but only 15-21% of their triangles. Adaptive subdivision put every mesh at level 8 (65,536 micro-triangles and 16 KiB per triangle), so the bake budget finished about 2 triangles a frame. The queue bakes the smallest meshes first and never reached one above about 500 triangles, while most of the 1,536 MiB memory budget stayed unused.
+- The size cap now lowers large meshes to a level whose micromap fits 16 MiB, but not below the level at which the mesh would fail the texel-tap check and get no micromap. A mesh so large that the whole budget could never hold it at that level is still lowered and rejected.
+- The request that has waited longest (60 frames or more) gets half of each frame's bake budget, so a large mesh finishes while new small ones keep arriving.
+- A new `[OmmCoverage]` line (every 300 frames with `rtx.profile.detailedLogging`) gives the alpha-tested triangles by stage, the reasons for the excluded ones, the waiting triangles by mesh size, the levels picked and how much of the bake budget was spent.
+- Options: default changed `rtx.opacityMicromap.cache.maxItemSizeMB` 128 → 16. The graphics presets do not set it: it changes memory, bake time and ray cost, not the image.
+- Commits: the commit that adds this entry.
+- Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md), [D3D9-Performance.md](D3D9-Performance.md)
+- Tests: `tests/rtx/unit/test_omm_coverage_rules.cpp`.
+
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
 - Options: none.

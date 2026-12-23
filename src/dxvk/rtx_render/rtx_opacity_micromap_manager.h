@@ -29,6 +29,7 @@
 #include "rtx_option.h"
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
+#include "rtx_omm_coverage_rules.h"
 #include "rtx_omm_request_stats_purge.h"
 #include <vector>
 #include <list>
@@ -82,10 +83,14 @@ namespace dxvk {
                                                                          "If the min amount is not available, then the budget will be set to 0.");
       RTX_OPTION("rtx.opacityMicromap.cache", int, maxBudgetSizeMB, 1536, "Budget: Max Allowed Size [MB].");
       RTX_OPTION("rtx.opacityMicromap.cache", float, maxVidmemSizePercentage, 0.15, "Budget: Max Video Memory Size %.");
-      RTX_OPTION("rtx.opacityMicromap.cache", int, maxItemSizeMB, 128,
-                 "A 4-state micromap of one mesh that would reserve more than this gets a lower subdivision level.\n"
-                 "Each level less needs a quarter of the memory and bake work. Rays still alpha-test every micro-triangle\n"
-                 "the bake marks unknown, so the image does not change, but those rays cost more on that mesh. 0 = no limit.");
+      RTX_OPTION("rtx.opacityMicromap.cache", int, maxItemSizeMB, 16,
+                 "A 4-state micromap of one mesh that would reserve more than this gets a lower subdivision level, but not\n"
+                 "below the level at which too many of its triangles would need more texel taps per micro-triangle than\n"
+                 "rtx.opacityMicromap.building.conservativeEstimation.maxTexelTapsPerMicroTriangle (the mesh would get no micromap),\n"
+                 "unless the whole budget could never hold the mesh at that level.\n"
+                 "Each level less needs a quarter of the memory, so large meshes such as foliage and combined meshes bake sooner\n"
+                 "and more of them fit the budget. Rays still alpha-test every micro-triangle the bake marks unknown, so the image\n"
+                 "does not change, but those rays cost more on that mesh. 0 = no limit.");
       RTX_OPTION("rtx.opacityMicromap.cache", int, minUsageFrameAgeBeforeEviction, 60 * 15, 
                  "Min Opacity Micromap usage frame age before eviction.\n"
                  "Opacity Micromaps unused longer than this can be evicted when freeing up memory for new Opacity Micromaps.");
@@ -334,6 +339,8 @@ namespace dxvk {
     uint64_t bakeTexturePatch = 0;
     // Set when a BLAS first binds this micromap ([D3d9Alpha] builtNeverBound).
     bool everBound = false;
+    // The frame the item was last put in the bake queue (the oldest waiting item gets a share of the bake budget).
+    uint32_t queuedFrame = 0;
 
     // Opacity micromap compaction. Written by the compact pass when baking
     // finished; the build waits for the mixed-triangle count (compactCounter, host visible).
@@ -375,6 +382,7 @@ namespace dxvk {
     , bakedOpacityImageHash(src.bakedOpacityImageHash)
     , bakedSecondaryOpacityImageHash(src.bakedSecondaryOpacityImageHash)
     , everBound(src.everBound)
+    , queuedFrame(src.queuedFrame)
     , compactIndexBuffer(src.compactIndexBuffer)
     , compactTriangleArray(src.compactTriangleArray)
     , compactCounter(src.compactCounter)
@@ -452,6 +460,7 @@ namespace dxvk {
     bool usesOMM : 1;
     bool needsToCalculateNumTexelsPerMicroTriangle : 1;
     bool ommBuildRequested : 1;
+    OmmCoverageRules::NotUserReason notUserReason = OmmCoverageRules::NotUserReason::None;
   };
 
   // OpacityMicromapManager generates and manages Opacity Micromap data
@@ -546,7 +555,9 @@ namespace dxvk {
 
     static bool checkIsOpacityMicromapSupported(DxvkDevice& device);
 
-    static bool calculateInstanceUsesOpacityMicromap(const RtInstance& instance);
+    // Returns whether the instance can use a micromap.
+    // Returns the reason it cannot in pReason when that is not null.
+    static bool calculateInstanceUsesOpacityMicromap(const RtInstance& instance, OmmCoverageRules::NotUserReason* pReason = nullptr);
 
     // Must be called before a BLAS build is kicked off if an opacity micromap may have been bound for it
     // Should be called sparingly/once a frame after opacity micromaps have been bound to BLASes
@@ -580,6 +591,11 @@ namespace dxvk {
     uint32_t countBuiltNeverBound() const;
     // Logs the [OmmCache] line: what the cache's budget and buffers hold (walks the cache; logging only).
     void logCacheCensus() const;
+    // Adds an instance's triangles to the [OmmCoverage] tally under the stage its micromap is at.
+    // Instances without an alpha test are left out.
+    void tallyCoverage(const RtInstance& instance, uint32_t prims, OmmCoverageRules::Tally& tally) const;
+    // Logs the [OmmCoverage] line for the tally and the bake counters since the last call, then resets them.
+    void logCoverage(const OmmCoverageRules::Tally& tally);
 
     // Internal use only
     void onInstanceUnlinked(const RtInstance& instance);
@@ -730,8 +746,26 @@ namespace dxvk {
       static constexpr uint32_t kNumLevelBins = 13;
       uint32_t numTrianglesScanned = 0;
       double texelAreaPerLevel[kNumLevelBins] = {};
+      uint32_t trianglesPerLevel[kNumLevelBins] = {};
       uint16_t subdivisionLevel = UINT16_MAX;
+      bool levelResolved = false;  // the size cap and tap floor have been applied to subdivisionLevel
     };
+
+    // [OmmCoverage] counters since the last line.
+    struct CoverageCounters {
+      uint32_t meshesPerLevel[NumTexelsPerMicroTriangleCalculationData::kNumLevelBins] = {};
+      uint32_t loweredForSize = 0;      // meshes the size cap (cache.maxItemSizeMB) gave a lower level
+      uint32_t heldAtTapFloor = 0;      // meshes the size cap would have pushed below the texel-tap floor
+      uint32_t frames = 0;              // frames with bake work
+      uint32_t framesBudgetSpent = 0;   // frames that spent the whole bake budget
+      uint64_t budgetIssued = 0;        // bake budget units handed out
+      uint64_t budgetSpent = 0;
+      uint64_t oldestShareSpent = 0;    // units spent on the longest-waiting item
+      uint32_t meshesBaked = 0;
+      uint64_t trianglesBaked = 0;
+    };
+    CoverageCounters m_coverage;
+    std::vector<std::list<XXH64_hash_t>::iterator> m_bakeQueueScratch;
 
     static uint32_t calculateNumTexelsPerMicroTriangle(Vector2 triangleTexcoords[3], float rcpNumMicroTrianglesAlongEdge, Vector2 textureResolution);
     void calculateNumTexelsPerMicroTriangle(NumTexelsPerMicroTriangleCalculationData& numTexelsPerMicroTriangle, const RtInstance& instance, const uint32_t numTriangles);
