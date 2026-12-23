@@ -33,6 +33,11 @@ namespace dxvk {
   constexpr bool isOutOfMemoryResult(VkResult result) {
     return result == VK_ERROR_OUT_OF_HOST_MEMORY || result == VK_ERROR_OUT_OF_DEVICE_MEMORY;
   }
+
+  // The start of the message that the user sees before the game exits for lack of memory.
+  constexpr const char* describeOutOfMemory(bool isVideoMemory) {
+    return isVideoMemory ? "The graphics card is out of memory" : "The system is out of memory";
+  }
   
   /**
    * \brief Memory stats
@@ -430,6 +435,20 @@ namespace dxvk {
 
   private:
     bool m_isSystemMemoryFull;
+  };
+
+
+  // Thrown when an allocation that must succeed fits nowhere.
+  class DxvkMemoryExhausted : public DxvkError {
+  public:
+    DxvkMemoryExhausted(bool isVideoMemory, std::string&& message)
+    : DxvkError(std::move(message)), m_isVideoMemory(isVideoMemory) { }
+
+    // True when the allocation was meant for video memory. System memory is full as well then.
+    bool isVideoMemory() const { return m_isVideoMemory; }
+
+  private:
+    bool m_isVideoMemory;
   };
 
 

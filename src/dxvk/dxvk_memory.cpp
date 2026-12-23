@@ -476,7 +476,8 @@ DxvkMemory::DxvkMemory() { }
       if (demand != DxvkMemoryDemand::Required) {
         throw DxvkMemoryRefused(this->mayUseSystemMemory(category, demand));
       }
-      throw DxvkError("DxvkMemoryAllocator: Memory allocation failed (rtx.memory.faultInjection)");
+      throw DxvkMemoryExhausted(!(flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT),
+                                "DxvkMemoryAllocator: Memory allocation failed (rtx.memory.faultInjection)");
     }
 
     // Keep small allocations together to avoid fragmenting
@@ -603,7 +604,7 @@ DxvkMemory::DxvkMemory() { }
                 (m_memHeaps[i].properties.size        >> 20), " MB total")));
       }
 
-      throw DxvkError("DxvkMemoryAllocator: Memory allocation failed");
+      throw DxvkMemoryExhausted(isVideoMemoryOnly, "DxvkMemoryAllocator: Memory allocation failed");
     }
 
     if (isVideoMemoryOnly) {

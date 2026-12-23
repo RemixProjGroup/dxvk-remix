@@ -1970,6 +1970,8 @@ namespace dxvk {
     }
     ScopedCpuProfileZone();
 
+    RtxGeometryUtils& geometryUtils = m_device->getCommon()->metaGeometryUtils();
+    const uint64_t pendingSkinningBatch = geometryUtils.pendingSkinningBatch();
     VkDeviceSize movedBytes = 0;
     bool hasRoom = true;
     // Returns true when the buffer moved, with every view and build description of the entry pointing at the copy.
@@ -1986,6 +1988,8 @@ namespace dxvk {
         hasRoom = false;
         return false;
       }
+      // The copy reads the buffer, which may still wait for its upload.
+      geometryUtils.flushVertexDataUploads(ctx);
       // The copy command keeps the old buffer alive until the frames that read it are done.
       ctx->copyBuffer(copy, 0, buffer, 0, size);
 
@@ -2013,6 +2017,11 @@ namespace dxvk {
       return true;
     };
     const auto moveGeometry = [&](BlasEntry& blas) {
+      // Skinning has a command list of its own, which is submitted after this one when it is still pending.
+      // It would write its pose into the old buffer after the copy.
+      if (pendingSkinningBatch != 0 && blas.skinnedBatch == pendingSkinningBatch) {
+        return;
+      }
       RaytraceGeometry& geometry = blas.modifiedGeometryData;
       bool isMoved = moveBuffer(blas, geometry.indexCacheBuffer);
       for (Rc<DxvkBuffer>& history : geometry.historyBuffer) {

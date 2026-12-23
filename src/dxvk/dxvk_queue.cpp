@@ -986,8 +986,7 @@ namespace dxvk {
   void DxvkSubmissionQueue::handleOutOfMemory(const char* reason) {
     enterFatalErrorHandling();
 
-    const bool isVideoMemory = m_lastError == VK_ERROR_OUT_OF_DEVICE_MEMORY;
-    const char* what = isVideoMemory ? "The graphics card is out of memory" : "The system is out of memory";
+    const char* what = describeOutOfMemory(m_lastError == VK_ERROR_OUT_OF_DEVICE_MEMORY);
     Logger::err(str::format("[Memory] ", what, " (", reason, "). Exiting."));
     const DxvkAdapterMemoryInfo memory = m_device->adapter()->getMemoryHeapInfo();
     for (uint32_t i = 0; i < memory.heapCount; i++) {
