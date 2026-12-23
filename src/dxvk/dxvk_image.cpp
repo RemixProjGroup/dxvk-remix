@@ -179,7 +179,7 @@ namespace dxvk {
     }
 
     // NV-DXVK start: Implement memory profiler
-    m_tracker.finalize(m_image.memory.length(), (m_image.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (m_image.memory.propertyFlags() != memFlags));
+    m_tracker.finalize(m_image.memory.length(), (m_image.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (memFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0);
     // NV-DXVK end
 
     if (unlikely(AllocationTrace::active()) && category == DxvkMemoryStats::Category::AppTexture)

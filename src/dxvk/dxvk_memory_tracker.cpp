@@ -81,10 +81,10 @@ namespace dxvk {
   }
 
 
-  void GpuMemoryTracker::finalize(size_t size, bool isDeviceResident, bool wasDemoted) {
+  void GpuMemoryTracker::finalize(size_t size, bool isDeviceResident, bool wantsDeviceMemory) {
     m_stats.size = size;
     m_stats.isDeviceResident = isDeviceResident;
-    m_stats.wasDemoted = isDeviceResident && wasDemoted;
+    m_stats.wasDemoted = wantsDeviceMemory && !isDeviceResident;
   }
 
   void GpuMemoryTracker::updateSize(size_t size) {

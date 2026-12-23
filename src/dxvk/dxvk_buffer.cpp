@@ -78,7 +78,7 @@ namespace dxvk {
     m_lazyAlloc = m_physSliceCount > 1;
 
     // NV-DXVK start: Implement memory profiler
-    m_tracker.finalize(m_physSliceStride, (m_buffer.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (m_buffer.memory.propertyFlags() != memFlags));
+    m_tracker.finalize(m_physSliceStride, (m_buffer.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (memFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0);
 
     // NV-DXVK start: add debug names to buffer objects
     if (device->vkd()->vkSetDebugUtilsObjectNameEXT) {
