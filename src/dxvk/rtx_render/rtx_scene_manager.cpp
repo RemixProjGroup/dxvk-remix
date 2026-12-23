@@ -2086,6 +2086,7 @@ namespace dxvk {
     }
     m_retainedScene->forEachGeometry(moveGeometry);
     if (movedBytes != 0) {
+      vram_budget::noteGeometryReturned(movedBytes);
       m_instanceManager.notifySceneChanged();
     }
   }

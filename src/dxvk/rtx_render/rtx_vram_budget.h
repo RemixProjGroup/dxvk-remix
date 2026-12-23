@@ -236,6 +236,8 @@ namespace dxvk {
     // Replacement textures that dropped idle mips, and material textures moved out of draining chunks (CS thread, for the log).
     void noteIdleMipDrops(uint32_t count);
     void noteTextureRelocated();
+    // Scene geometry that moved back from system memory (CS thread, for the log).
+    void noteGeometryReturned(uint64_t bytes);
 
     struct HostInfo {
       uint32_t level;

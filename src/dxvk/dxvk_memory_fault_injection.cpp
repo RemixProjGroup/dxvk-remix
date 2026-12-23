@@ -33,6 +33,7 @@ namespace dxvk {
     // Allocations of the selected categories since the injection was turned on.
     std::atomic<uint32_t> s_candidates = { 0u };
     std::atomic<uint32_t> s_failures = { 0u };
+    std::atomic<uint32_t> s_submits = { 0u };
   }
 
   bool DxvkMemoryFaultInjection::shouldFail(DxvkMemoryStats::Category category, VkDeviceSize size) {
@@ -59,6 +60,15 @@ namespace dxvk {
                                failure == kMaxLoggedFailures ? ". Further refusals are not logged." : ""));
     }
     return true;
+  }
+
+  bool DxvkMemoryFaultInjection::shouldFailSubmit(uint32_t attempt) {
+    constexpr uint32_t kFailingSubmitInterval = 1000;
+    if (attempt >= failSubmitCount()) {
+      return false;
+    }
+    // Only a submit whose first attempt failed has later ones.
+    return attempt != 0 || s_submits.fetch_add(1u, std::memory_order_relaxed) % kFailingSubmitInterval == kFailingSubmitInterval - 1;
   }
 
   VkDeviceSize DxvkMemoryFaultInjection::limitBudget(VkDeviceSize budget, VkMemoryHeapFlags heapFlags) {

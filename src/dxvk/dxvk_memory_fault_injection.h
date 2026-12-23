@@ -31,6 +31,9 @@ namespace dxvk {
     // Returns true when an allocation of this category has to fail. Logs the first refusals.
     static bool shouldFail(DxvkMemoryStats::Category category, VkDeviceSize size);
 
+    // Returns true when this attempt of a queue submit has to fail for lack of memory. The first attempt is 0.
+    static bool shouldFailSubmit(uint32_t attempt);
+
     // Returns the budget of a heap, lowered to deviceLocalHeapLimitMB on a device-local heap.
     // A budget of 0 means that the heap has no limit.
     static VkDeviceSize limitBudget(VkDeviceSize budget, VkMemoryHeapFlags heapFlags);
@@ -47,6 +50,9 @@ namespace dxvk {
     RTX_OPTION_FLAG("rtx.memory.faultInjection", uint32_t, deviceLocalHeapLimitMB, 0, RtxOptionFlags::NoSave,
                     "Uses at most this much video memory, in MB, to see how the runtime behaves on a graphics card with less. 0 turns the limit off. "
                     "Set it before the game starts, because memory that is already in use is not given back.");
+    RTX_OPTION_FLAG("rtx.memory.faultInjection", uint32_t, failSubmitCount, 0, RtxOptionFlags::NoSave,
+                    "Makes every 1000th handover of work to the graphics card fail this many times in a row for lack of memory. "
+                    "Up to 20 the game stutters and goes on. With more it ends with a message that says that memory ran out. 0 turns it off.");
   };
 
 }

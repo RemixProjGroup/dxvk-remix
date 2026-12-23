@@ -1,5 +1,6 @@
 #include "dxvk_cmdlist.h"
 #include "dxvk_device.h"
+#include "dxvk_memory_fault_injection.h"
 #include "dxvk_scoped_annotation.h"
 #include "dxvk_perf_counters.h"
 
@@ -384,14 +385,24 @@ namespace dxvk {
     // Command lists that finish meanwhile free the memory they used.
     constexpr uint32_t kMaxRetries = 20;
     constexpr uint32_t kRetryDelayMs = 50;
-    VkResult status = m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
-    for (uint32_t i = 0; i < kMaxRetries && isOutOfMemoryResult(status); i++) {
-      if (i == 0) {
-        Logger::warn(str::format("DxvkCommandList: No memory for a queue submit (", status, "). Trying again."));
+    const auto submit = [&](uint32_t attempt) {
+      return DxvkMemoryFaultInjection::shouldFailSubmit(attempt)
+        ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+        : m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+    };
+    uint32_t retries = 0;
+    VkResult status = submit(0);
+    while (isOutOfMemoryResult(status) && retries < kMaxRetries) {
+      if (retries == 0) {
+        Logger::warn(str::format("[Memory] No memory for a queue submit (", status, "). Trying again."));
       }
       m_device->getCommon()->memoryManager().freeUnusedChunks();
       Sleep(kRetryDelayMs);
-      status = m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+      retries++;
+      status = submit(retries);
+    }
+    if (retries != 0 && status == VK_SUCCESS) {
+      Logger::warn(str::format("[Memory] The queue submit went through at retry ", retries, "."));
     }
     return status;
   }

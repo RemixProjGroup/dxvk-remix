@@ -86,6 +86,7 @@ namespace dxvk {
         uint64_t blasRelocatedBytes = 0, blasRelocatedBytesAtLog = 0;
         uint32_t idleMipDrops = 0, idleMipDropsAtLog = 0;
         uint32_t texturesRelocated = 0, texturesRelocatedAtLog = 0;
+        uint64_t geometryReturned = 0, geometryReturnedAtLog = 0;
       } s;
 
       constexpr uint32_t kSlackRefreshFrames = 15;
@@ -450,6 +451,10 @@ namespace dxvk {
       s.texturesRelocated++;
     }
 
+    void noteGeometryReturned(uint64_t bytes) {
+      s.geometryReturned += bytes;
+    }
+
     HostInfo hostInfo() {
       HostInfo info {};
       info.level = s_level.load(std::memory_order_relaxed);
@@ -736,6 +741,10 @@ namespace dxvk {
         appBuffers += stats.usedByCategory(DxvkMemoryStats::Category::AppBuffer);
         appTextures += stats.usedByCategory(DxvkMemoryStats::Category::AppTexture);
       }
+      uint64_t displaced = 0;
+      for (uint32_t c = DxvkMemoryStats::Category::First; c <= DxvkMemoryStats::Category::Last; c++) {
+        displaced += allocator.getDisplacedBytes(DxvkMemoryStats::Category(c));
+      }
       const uint64_t importSkipped = s_importCapSkipped.load(std::memory_order_relaxed);
       const DxvkMemoryAllocator::AllocTiming allocTiming = allocator.takeAllocTiming();
       const DxvkMemoryAllocator::AllocTotals allocTotals = allocator.getAllocTotals();
@@ -769,6 +778,7 @@ namespace dxvk {
         " | draining ", s_drainingActive.load() ? "on" : "off", ", ", mib(s.drainingBytes), " still in draining chunks, BLAS relocated ",
         s.blasRelocated - s.blasRelocatedAtLog, " (", mib(s.blasRelocatedBytes - s.blasRelocatedBytesAtLog), "), textures relocated ",
         s.texturesRelocated - s.texturesRelocatedAtLog, ", textures that dropped idle mips ", s.idleMipDrops - s.idleMipDropsAtLog,
+        " | in system memory for lack of room ", mib(displaced), ", scene geometry moved back ", mib(s.geometryReturned - s.geometryReturnedAtLog),
         " | vkAllocateMemory ", allocTiming.calls, " calls, ", uint32_t(allocTiming.totalMs * 10.0) / 10.0, " ms, longest ",
         uint32_t(allocTiming.maxMs * 100.0) / 100.0, " ms; chunks made ", allocTiming.chunksMade, ", freed ", allocTiming.chunksFreed,
         " | alloc totals: calls=", allocTotals.calls, " totalMs=", uint64_t(allocTotals.totalMs),
@@ -794,6 +804,7 @@ namespace dxvk {
       s.blasRelocatedBytesAtLog = s.blasRelocatedBytes;
       s.idleMipDropsAtLog = s.idleMipDrops;
       s.texturesRelocatedAtLog = s.texturesRelocated;
+      s.geometryReturnedAtLog = s.geometryReturned;
     }
   }
 }
