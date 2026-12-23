@@ -39,6 +39,13 @@ Displacement maps follow the same rules, at most 2 every half second because eac
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_derived_texture_cache.cpp`.
 
+### Fix: the material tables no longer grow for the whole session
+Every surface material that was ever built kept its place in the material table, and a material whose constants change in every frame took a new place each time. The table of extra material data grew with it and was uploaded whole in nearly every frame. Places that nothing has used for 256 to 512 frames are now freed and used again.
+- Options: none. A `[MaterialTables]` log line counts the freed materials and the places in use.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_sparse_unique_cache.cpp`.
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread

@@ -2493,6 +2493,10 @@ struct RtSurfaceMaterial {
     m_liveKey = liveKey;
   }
 
+  bool isLive() const {
+    return m_liveKey != 0;
+  }
+
   RtSurfaceMaterialType getType() const {
     return m_type;
   }
