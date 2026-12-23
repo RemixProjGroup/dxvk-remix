@@ -202,7 +202,7 @@ struct NEECacheUtils
       lightSample.radiance = sanitize(opaqueSurfaceMaterialInteraction.emissiveRadiance, 0.0);
 
       // Special handling for emissive particles with opaque material, see the opaque material branch in resolveVertex()
-      bool separateUnorderedApproximations = cb.enableSeparateUnorderedApproximations && cb.enableUnorderedResolveInIndirectRays;
+      bool separateUnorderedApproximations = INDIRECT_UNORDERED_RESOLVE && cb.enableSeparateUnorderedApproximations && cb.enableUnorderedResolveInIndirectRays;
       const uint8_t resolveMode =
         resolveModeEmissiveOpacityTransmissionApprox |
         (cb.enableTransmissionApproximationInIndirectRays ? resolveModeTranslucencyTransmissionApprox : 0) |

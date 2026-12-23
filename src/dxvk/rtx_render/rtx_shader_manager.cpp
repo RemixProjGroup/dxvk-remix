@@ -107,8 +107,8 @@ namespace dxvk {
     m_twinsEnabled[uint32_t(kind)].store(enabled, std::memory_order_relaxed);
   }
 
-  bool ShaderManager::findTwin(TwinKind kind, const char*& name, size_t& codeSize, const uint32_t*& staticCode) {
-    static constexpr const char* kSuffixes[] = { "relief", "layers" };
+  void ShaderManager::findTwin(TwinKind kind, const char*& name, size_t& codeSize, const uint32_t*& staticCode) {
+    static constexpr const char* kSuffixes[] = { "relief", "unordered", "layers" };
     static_assert(std::size(kSuffixes) == size_t(TwinKind::Count));
     const char* suffix = kSuffixes[uint32_t(kind)];
     for (const ShaderTwin& twin : kShaderTwins) {
@@ -116,10 +116,9 @@ namespace dxvk {
         name = twin.name;
         codeSize = twin.codeSize;
         staticCode = twin.code;
-        return true;
+        return;
       }
     }
-    return false;
   }
 
   ShaderManager* ShaderManager::getInstance() {

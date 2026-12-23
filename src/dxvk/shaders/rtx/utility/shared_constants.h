@@ -53,6 +53,13 @@ static const uint8_t surfaceMaterialTypeMask = uint8_t(0x3u);
 #define OPAQUE_MATERIAL_RELIEF_EXTRAS 1
 #endif
 
+// 1 compiles the particles and other unordered surfaces along indirect rays (rtx.enableUnorderedResolveInIndirectRays)
+// into an indirect kernel. A kernel with an `unordered` twin compiles them out (INDIRECT_UNORDERED_RESOLVE=0) and its twin
+// carries them. Every other kernel carries them.
+#ifndef INDIRECT_UNORDERED_RESOLVE
+#define INDIRECT_UNORDERED_RESOLVE 1
+#endif
+
 // The base reflectivity at and above which the grazing reflectance stays 1 when it follows the base reflectivity.
 // The standard dielectric F0 is 0.04; 0.039 absorbs the 16-bit float rounding of the stored base reflectivity.
 #define GRAZING_FOLLOWS_BASE_REFLECTIVITY_REFERENCE 0.039f

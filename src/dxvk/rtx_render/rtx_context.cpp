@@ -797,6 +797,7 @@ namespace dxvk {
         m_frameFeatures = computeFrameFeatures(*this, rtOutput.m_raytraceArgs);
         logFrameFeatures(m_frameFeatures);
         ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Relief, m_frameFeatures.reliefExtras());
+        ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Unordered, m_frameFeatures.indirectUnordered());
         ShaderManager::getInstance()->setTwinsEnabled(ShaderManager::TwinKind::Layers, m_frameFeatures.bsdfLayers());
         // The layer images, from the first frame with a material whose coat weight varies per pixel (kept: the flag is
         // sticky). Only the layers kernels use them, and that material selects those.

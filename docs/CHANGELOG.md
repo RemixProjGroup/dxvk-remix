@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-22
 
+### Smaller SHaRC kernels while indirect rays skip particles
+`rtx.enableUnorderedResolveInIndirectRays` is off at Medium and Low, but the SHaRC query and update kernels still carried the code that resolves particles along indirect rays. The ray query kernels, which AMD and Intel GPUs run, now compile it out, and an `unordered` twin with it is bound while the option is on. The image is the same. The idea comes from Matheus2250 (PR #163).
+- Options: none.
+- Measured: compiler statistics only, not yet run in a game. With AMD's own compiler (RX 9070, waves of 32), the query kernel without displacement needs 226 vector registers instead of 250, and the update kernel 228 instead of 255. On RADV (RDNA2) their spilled vector registers fall from 1710 to 611 and from 1389 to 478. The `unordered` twins compile to the same statistics as the kernels before.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md)
+
 ### Bounce hits follow `rtx.displacement.enableIndirectHit` on every GPU
 With the option off, the default, the rays of indirect light still marched the relief of the displaced surfaces they hit wherever the SHaRC passes run as ray query kernels: always on AMD and Intel, and in the inline SHaRC update on NVIDIA. Those hits now skip the march there too, as the ray tracing pipeline's hit shaders already did. The start of a path keeps its displacement, and with the option on nothing changes.
 - Options: none. `rtx.integrateIndirect.sharcUpdateSerWithPom` no longer changes how the update treats displaced hits.

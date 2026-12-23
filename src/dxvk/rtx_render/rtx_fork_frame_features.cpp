@@ -84,6 +84,7 @@ namespace dxvk {
       { RtFrameFeatures::kModeAtmosphereNee, "atmosphereNee" },
       { RtFrameFeatures::kModeReliefExtras, "reliefExtras" },
       { RtFrameFeatures::kModeDebugView, "debugView" },
+      { RtFrameFeatures::kModeIndirectUnordered, "indirectUnordered" },
     };
 
     template<typename Bit, size_t N>
@@ -114,6 +115,10 @@ namespace dxvk {
   bool reliefExtrasConfigured() {
     return SccrShellManager::active() ||
            (RtxOptions::Displacement::mode() == DisplacementMode::SCCR && RtxOptions::Displacement::wallProjection() > 0);
+  }
+
+  bool indirectUnorderedConfigured() {
+    return RtxOptions::enableSeparateUnorderedApproximations() && RtxOptions::enableUnorderedResolveInIndirectRays();
   }
 
   RtFrameFeatures computeFrameFeatures(RtxContext& ctx, const RaytraceArgs& args) {
@@ -221,6 +226,9 @@ namespace dxvk {
     mode |= args.pomMode == DisplacementMode::SCCR && (args.pomSccrShellMaxDistance > 0.0f || args.pomSccrWallProjection != 0)
       ? RtFrameFeatures::kModeReliefExtras : 0u;
     mode |= args.debugView != 0 ? RtFrameFeatures::kModeDebugView : 0u;
+    // The options, not args.enableSeparateUnorderedApproximations, which is also off while the scene has no unordered
+    // geometry. The kernels then stay the same from frame to frame.
+    mode |= indirectUnorderedConfigured() ? RtFrameFeatures::kModeIndirectUnordered : 0u;
     f.mode = mode;
 
     // With diffusion profiles on, the SSS extension (and so class 2) exists exactly when the SSS TLAS is built.

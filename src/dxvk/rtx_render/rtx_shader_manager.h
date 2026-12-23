@@ -246,19 +246,21 @@ namespace dxvk {
     // The kinds of shader twins (//!twin lines, shader_twins.h), in the order getShaderVariant looks them up.
     enum class TwinKind : uint32_t {
       Relief = 0, // `<name>_relief`, from RtFrameFeatures::reliefExtras
+      Unordered,  // `<name>_unordered`, from RtFrameFeatures::indirectUnordered
       Layers,     // `<name>_layers`, from RtFrameFeatures::bsdfLayers
       Count
     };
 
-    // While on, getShaderVariant returns the twin of this kind for every variant that has one. A variant with twins of
-    // several kinds gets the first kind that is on. RtxContext sets them once per frame, before the first pass.
+    // While on, getShaderVariant returns the twin of this kind for every variant that has one. Each kind is looked up on
+    // the result of the kinds before it, so a twin can have twins of the later kinds (`<name>_unordered_layers`).
+    // RtxContext sets them once per frame, before the first pass.
     void setTwinsEnabled(TwinKind kind, bool enabled);
 
     template<typename T>
     Rc<DxvkShader> getShaderVariant(VkShaderStageFlagBits stage, size_t codeSize, const uint32_t* staticCode, const char* name) {
       for (uint32_t kind = 0; kind < uint32_t(TwinKind::Count); kind++) {
-        if (m_twinsEnabled[kind].load(std::memory_order_relaxed) && findTwin(TwinKind(kind), name, codeSize, staticCode)) {
-          break;
+        if (m_twinsEnabled[kind].load(std::memory_order_relaxed)) {
+          findTwin(TwinKind(kind), name, codeSize, staticCode);
         }
       }
 
@@ -405,8 +407,8 @@ namespace dxvk {
 
     // See setTwinsEnabled. Read by the threads that prewarm pipelines too.
     std::atomic<bool> m_twinsEnabled[uint32_t(TwinKind::Count)] { };
-    // Replaces name, codeSize and staticCode with those of the variant's twin of this kind. Returns false if it has none.
-    static bool findTwin(TwinKind kind, const char*& name, size_t& codeSize, const uint32_t*& staticCode);
+    // Replaces name, codeSize and staticCode with those of the variant's twin of this kind, if it has one.
+    static void findTwin(TwinKind kind, const char*& name, size_t& codeSize, const uint32_t*& staticCode);
 
     // Runtime Shader Recompilation State
 

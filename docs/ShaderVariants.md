@@ -47,7 +47,7 @@ Each named variant (fnmatch patterns allowed; a name starting with `!` drops the
 
 A twin is built like any other variant: it has its own `.spv`, its own symbol in `rtx_shaders_data.obj` and its own header. Its cache key is its own compile command, which lacks the define its base gets, so a twin and its base never share a cache entry.
 
-A file can have several twin lines. They apply in order, so a later line also matches the twins of the earlier ones unless a `!` pattern leaves them out. A new kind of twin needs an entry in `ShaderManager::TwinKind`. When several kinds are on, a kernel gets the first kind it has a twin of, so the twins of an earlier kind have to carry the code of the later ones.
+A file can have several twin lines. They apply in order, so a later line also matches the twins of the earlier ones unless a `!` pattern leaves them out. A new kind of twin needs an entry in `ShaderManager::TwinKind`. The kinds are looked up in that order, each on the result of the ones before it. The twin lines have to use the same order. A twin of an earlier kind that the later line also names gets a twin of its own (`<name>_unordered_layers`). One that the later line leaves out has to carry the later kind's code (`<name>_relief` carries the layer code).
 
 ### The `layers` twins
 
@@ -60,6 +60,12 @@ Only the kernels the default settings bind have a twin: the direct integrator (t
 `OPAQUE_MATERIAL_RELIEF_EXTRAS` (default 1, `shared_constants.h`) holds two optional parts of SCCR displacement in the G-buffer: the shell march (`rtx.displacement.shell.enable`) and the wall projection (`rtx.displacement.wallProjection`). Both are off by default, and together they are almost half of a displaced G-buffer kernel. `RtFrameFeatures::reliefExtras()` binds the twins on frames with SCCR displacement while one of the two is on. The prewarm compiles them when the options are on at start-up or change (`reliefExtrasConfigured`).
 
 The SlimPom and LeanPom kernels of the default feature set (PSR prepare with stochastic alpha) have a `relief` twin: the primary pass, the compact PSR passes and the raster first hit. These twins carry the layer code too, because their twin line comes before the `layers` line. The other displaced kernels always carry both features.
+
+### The `unordered` twins
+
+`INDIRECT_UNORDERED_RESOLVE` (default 1, `shared_constants.h`) holds the particles, decals and other unordered surfaces along indirect rays. `rtx.enableUnorderedResolveInIndirectRays` is off at Medium and Low, and the kernels then never run this code. `RtFrameFeatures::indirectUnordered()` binds the twins while the option is on. It follows the options only, not the scene, so the kernels do not change from frame to frame, and the prewarm compiles the set the options need (`indirectUnorderedConfigured`).
+
+The ray query SHaRC kernels of the default settings (the query and the update with the deferred flush, with and without displacement) have an `unordered` twin, and each of those has a `layers` twin of its own. The ray tracing pipeline's SHaRC kernels and the kernels without SHaRC always carry the code.
 
 ## Slim variant tables
 
