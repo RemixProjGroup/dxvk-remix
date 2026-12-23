@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-23
+
+### The CPU cost of point instancers follows their number, not the number of copies
+Every copy of a point instancer has a slot in the surface table, and the render thread went through all of them several times a frame: to build and compare the surface, material, core material and opacity tables, to refresh the parts the GPU writes, and to copy the transforms. A scene of a million small rocks spent most of its frame there. The tables now keep one entry per instancer, compare whole ranges and upload only what changed, so a frame in which the instancers stay as they are does no work per copy. The data on the GPU is the same. Transforms from the Remix API are still compared once per frame, because the host sends a new list with every draw.
+- Options: none added. `rtx.incrementalSurfaceUpload`, `rtx.incrementalSurfaceMaterialUpload` and `rtx.pointInstancer.skipUnchangedUploads` turned off upload everything again each frame, and `rtx.accelIncrementalSelfCheckFrames` checks the new tables against ones built slot by slot.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
