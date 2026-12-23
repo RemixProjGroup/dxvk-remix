@@ -37,6 +37,14 @@ A replacement texture with an sRGB format could look far too dark, near and far,
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_texture_srgb_formats.cpp`.
 
+### Fix: baked terrain no longer converts sRGB replacement textures twice
+The terrain baker read a replacement texture with an sRGB format through the texture hardware's colour conversion and stored the result in the terrain textures, which the renderer converts again when a ray hits the terrain. Such a texture was baked too dark. Colour and emissive replacement textures are now baked without the first conversion, so they look the same as with a plain format.
+- Affects: terrain textures (`rtx.terrainTextures`) with a replacement material, while the terrain baker is on. Found by reading the code, not measured in a game.
+- Options: none. `rtx.linearizeSrgbTextures = False` keeps the old behaviour.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_texture_srgb_formats.cpp` covers the formats, not the bake.
+- Docs: [TerrainSystem.md](../documentation/TerrainSystem.md)
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread

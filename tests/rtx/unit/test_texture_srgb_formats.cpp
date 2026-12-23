@@ -89,6 +89,37 @@ namespace {
     }
     return true;
   }
+
+  // The terrain baker reads an sRGB texture through a view of toUNORM()'s format.
+  // Both conversions have to lead to each other, and a format without the decode has to stay as it is.
+  bool testFormatWithoutDecode() {
+    uint32_t srgbFormatCount = 0;
+    for (uint32_t i = VK_FORMAT_UNDEFINED; i <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK; ++i) {
+      const VkFormat format = VkFormat(i);
+      const VkFormat encoded = TextureUtils::toUNORM(format);
+      if (TextureUtils::isSRGB(encoded)) {
+        std::cerr << "format " << i << " still decodes" << std::endl;
+        return false;
+      }
+      if (TextureUtils::isSRGB(format)) {
+        ++srgbFormatCount;
+        if (encoded == format || TextureUtils::toSRGB(encoded) != format) {
+          std::cerr << "format " << i << " does not come back" << std::endl;
+          return false;
+        }
+      } else if (encoded != format) {
+        std::cerr << "format " << i << " changed" << std::endl;
+        return false;
+      }
+    }
+
+    // Seven uncompressed formats, and BC1 (with and without alpha), BC2, BC3 and BC7.
+    if (srgbFormatCount != 12) {
+      std::cerr << srgbFormatCount << " sRGB formats instead of 12" << std::endl;
+      return false;
+    }
+    return true;
+  }
 }
 
 int main() {
@@ -96,5 +127,10 @@ int main() {
     return -1;
   }
   std::cout << "A texture's format is known before its image is loaded" << std::endl;
+
+  if (!testFormatWithoutDecode()) {
+    return -1;
+  }
+  std::cout << "All sRGB formats have a view without the decode" << std::endl;
   return 0;
 }

@@ -15,6 +15,7 @@ Supported:
 - Replacement materials - AlbedoOpacity texture and secondary PBR textures: Normal, Tangent, Roughness, Metallic and Emissive texture
 
 Caveats/limitations:
+- The cascades hold gamma-encoded colour, which the renderer decodes at the hit. AlbedoOpacity and Emissive replacement textures with an sRGB format are therefore baked without the sampler's decode, so they show the same brightness as with a plain format ([rtx.linearizeSrgbTextures](../RtxOptions.md)).
 - If any terrain texture is replaced, all terrain textures must be replaced, and all must have the same types of replacement textures specified.
   - Material property constants [rtx.terrainBaker.material.properties.*](../RtxOptions.md) used by Terrain Baker are set for the material used for terrain rendering. These properties are not baked. If a replacement material for any of the input terrain texture layers replaces this constant (i.e. roughness, emissive, etc. ), then the shared constant will not be used. Therefore all materials tagged as terrain need to have the same types of replacement textures set. In the future this could be handled by baking the constant into a terrain texture if a replacement texture is specified for any of the active terrain meshes.
 - Using too high resolution replacement textures can have noticeable performance impact. Adjust [rtx.terrainBaker.material.maxResolutionToUseForReplacementMaterials](../RtxOptions.md) to balance quality vs performance cost of baking replacement textures.
