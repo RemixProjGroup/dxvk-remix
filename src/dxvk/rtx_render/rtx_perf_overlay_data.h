@@ -157,7 +157,7 @@ namespace dxvk {
         { "Numos", "Sky and clouds" },
         { "BlasBuild", "Ray scene updates" },
         { "TlasBuild", "Ray scene updates" },
-        { "OmmBakeAndBuild", "Cutout maps" },
+        { "OmmBakeAndBuild", "Cutout micromaps" },
         { "Scene", "Scene preparation" },
         { "FrameResource", "Scene preparation" },
         { "RaytraceArgs", "Scene preparation" },
