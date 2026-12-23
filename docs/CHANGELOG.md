@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-22
 
+### Fix: "Ignore Alpha Channel" makes cutouts solid
+The category on an instance or on a replacement mesh (`remix_category:ignore_alpha_channel`) only switched the object's opacity micromap off: the texture still cut holes, and rays read it on every hit. Textures in `rtx.ignoreAlphaOnTextures` looked solid but were traced as cutouts too. Both are fully opaque geometry now, for alpha-tested and for standard alpha-blended surfaces. Decals, particles and materials with an alpha state of their own are unchanged.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_alpha_state.cpp`.
+- Docs: [RemixApi-Plugin-Guide.md](../documentation/RemixApi-Plugin-Guide.md)
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

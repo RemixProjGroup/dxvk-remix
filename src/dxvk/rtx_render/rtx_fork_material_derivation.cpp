@@ -8,6 +8,25 @@
 
 namespace dxvk {
 
+  namespace {
+    // Whether an alpha of 1 passes the test.
+    bool fullAlphaPasses(AlphaTestType type, uint8_t referenceValue) {
+      switch (type) {
+      case AlphaTestType::kNever:
+      case AlphaTestType::kLess:
+        return false;
+      case AlphaTestType::kEqual:
+      case AlphaTestType::kLessOrEqual:
+        return referenceValue == 255;
+      case AlphaTestType::kGreater:
+      case AlphaTestType::kNotEqual:
+        return referenceValue != 255;
+      default:
+        return true;
+      }
+    }
+  }
+
   // The derivation InstanceManager::calculateAlphaState calls. categories.any(...) stands for drawCall.testCategoryFlags(...),
   // input.<field> for drawCall.getMaterialData().<field>, and material for materialData.
   AlphaStateDesc deriveAlphaState(const FixedFunctionAlphaInput& input, const MaterialData& material, const CategoryFlags& categories) {
@@ -191,6 +210,19 @@ namespace dxvk {
         drawMaterialData.textureAlphaArg2Source == RtTextureArgSource::TFactor &&
         (drawMaterialData.tFactor >> 24) == 0xff) {
       blendEnabled = false;
+    }
+
+    // An ignored alpha channel counts as 1. A cutout that passes everywhere and standard alpha blending are then solid,
+    // and rays do not have to read the texture. Decals and particles keep their blending, which their passes rely on. A
+    // material with an alpha state of its own keeps that state.
+    if (useLegacyAlphaState && !forceAlphaTest && categories.any(InstanceCategories::IgnoreAlphaChannel)) {
+      if (fullAlphaPasses(out.alphaTestType, out.alphaTestReferenceValue)) {
+        out.alphaTestType = AlphaTestType::kAlways;
+      }
+      if (blendType == BlendType::kAlpha && !invertedBlend &&
+          !categories.any(InstanceCategories::Particle) && !categories.any(DECAL_CATEGORY_FLAGS)) {
+        blendEnabled = false;
+      }
     }
 
     if (blendEnabled) {
