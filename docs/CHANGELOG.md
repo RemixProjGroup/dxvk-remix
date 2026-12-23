@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-23
 
+### Fix: a retained API instance notices every change of its mesh and material
+With `rtx.retainedPreciseInvalidation`, an instance on the replay path was told about the first change of its mesh, material or override material, but not about the next one. It then kept showing what it had before, for example after a mesh was refreshed in place a second time.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Fix: a hidden retained instance with a mesh replacement stays hidden when it is rebuilt
 An API instance that its host hid (`rtx.retainedHiddenPolicy` 2) became visible again at the next rebuild when a mod replaces its mesh, for example at a shift of the scene origin or after the texture cache was cleared. Instances without a mesh replacement were not affected.
 - Options: none.

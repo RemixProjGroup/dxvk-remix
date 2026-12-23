@@ -5183,6 +5183,9 @@ namespace dxvk {
         m_retainedPreciseOn = precise;
         m_retainedSteadyByRI.clear();
         m_retainedSteadyByAsset.clear();
+        for (RetainedExternalDraw& entry : m_retainedExternalDraws) {
+          entry.indexedMesh = entry.indexedMaterial = entry.indexedOverride = 0;
+        }
         ++m_retainedSteadyAssetEpoch; // every cached result was made under the other rule
       }
       m_retainedInvalidationsConsumed = 0;
@@ -5195,6 +5198,14 @@ namespace dxvk {
           auto range = m_retainedSteadyByAsset.equal_range(asset);
           for (auto it = range.first; it != range.second; ++it) {
             dropRetainedSteady(it->second, nullptr);
+            // The entry goes back into the index with its next full check, so it also notices the next change.
+            const auto found = m_retainedExternalIndex.find(it->second);
+            if (found != m_retainedExternalIndex.end()) {
+              RetainedExternalDraw& entry = m_retainedExternalDraws[found->second];
+              for (uint64_t* indexed : { &entry.indexedMesh, &entry.indexedMaterial, &entry.indexedOverride }) {
+                *indexed = *indexed == asset ? 0 : *indexed;
+              }
+            }
           }
           m_retainedSteadyByAsset.erase(range.first, range.second);
         }
