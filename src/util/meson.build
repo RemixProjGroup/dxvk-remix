@@ -57,6 +57,7 @@ util_src = files([
 
   'util_frame_pacer.h',
 
+  'util_reference_alarm.h',
   'util_rollback.h',
   'util_threadpool.h',
   'util_worker_scaling.h',

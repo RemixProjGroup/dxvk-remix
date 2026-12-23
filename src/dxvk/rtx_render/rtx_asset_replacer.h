@@ -648,6 +648,8 @@ namespace dxvk {
   };
 
   struct AssetReplacer {
+    friend class RtxMemoryReport; // Counts the API meshes and materials that nothing uses.
+
     // Host asset keys and aliases of API meshes and materials.
     AssetResolver& assetResolver() { return m_assetResolver; }
     const AssetResolver& assetResolver() const { return m_assetResolver; }
@@ -757,6 +759,47 @@ namespace dxvk {
     void noteTextureReplaced(const TextureRef& ref);
     // Returns the number of material texture refs re-pointed.
     uint32_t applyTextureRefreshes();
+
+    // Calls fn(TextureRef&) for every texture slot of the material, also for empty ones.
+    template<typename Fn> static void forEachTexture(MaterialData& material, const Fn& fn) {
+      switch (material.getType()) {
+      case MaterialDataType::Opaque: {
+        OpaqueMaterialData& m = material.getOpaqueMaterialData();
+        fn(m.getAlbedoOpacityTexture());
+        fn(m.getNormalTexture());
+        fn(m.getTangentTexture());
+        fn(m.getHeightTexture());
+        fn(m.getRoughnessTexture());
+        fn(m.getMetallicTexture());
+        fn(m.getEmissiveColorTexture());
+        fn(m.getSubsurfaceTransmittanceTexture());
+        fn(m.getSubsurfaceThicknessTexture());
+        fn(m.getSubsurfaceSingleScatteringAlbedoTexture());
+        fn(m.getSubsurfaceRadiusTexture());
+        fn(m.getSecondaryTexture());
+        fn(m.getCoatWeightTexture());
+        fn(m.getSpecularOcclusionTexture());
+        fn(m.getLayers().detailNormalTexture);
+        fn(m.getLayers().layerMaskTexture);
+        break;
+      }
+      case MaterialDataType::Translucent: {
+        TranslucentMaterialData& m = material.getTranslucentMaterialData();
+        fn(m.getNormalTexture());
+        fn(m.getTransmittanceTexture());
+        fn(m.getEmissiveColorTexture());
+        break;
+      }
+      case MaterialDataType::RayPortal: {
+        RayPortalMaterialData& m = material.getRayPortalMaterialData();
+        fn(m.getMaskTexture());
+        fn(m.getMaskTexture2());
+        break;
+      }
+      default:
+        break;
+      }
+    }
 
     // refreshGeometry: replace the geometry of an already-registered handle in place
     // (remixapi_MeshInfoRefreshGeometryEXT) instead of ignoring the repeated registration. The previous

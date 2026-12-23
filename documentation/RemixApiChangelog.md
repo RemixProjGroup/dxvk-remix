@@ -67,6 +67,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-23: version 1.20.0, the memory report. New optional named export
+  `remixapi_GetMemoryReport` with `remixapi_MemoryReport` (832 bytes, with
+  `structSize`), `remixapi_MemoryContent`, `remixapi_MemoryAmount` and the
+  indices `REMIXAPI_MEMORY_CONTENT_*`. It says how much memory each kind of
+  content takes, how much of that nothing in the scene uses, and counts what
+  still takes memory although the game or the host no longer uses it. That
+  includes game textures that were released and that an API material still names.
+  No interface slot added. The 32-bit bridge forwards it, and now also
+  `remixapi_GetMemoryPressure`. See `docs/RemixApi.md`, "Memory".
 - 2026-12-21: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
   `occlusionTexture` (`uint64_t` hash of a linear texture created via
   `remixapi_CreateTexture`, 0 = none), whose red channel multiplies

@@ -246,16 +246,15 @@ namespace dxvk {
     }
 
     void showKeptTextures() {
-      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
-      if (g_imguiKeptTextures.empty()) {
-        return;
-      }
+      size_t count = 0;
       VkDeviceSize bytes = 0;
-      for (const auto& [key, hash] : g_imguiKeptTextures) {
-        bytes += g_imguiTextureMap.at(hash).imageView->image()->memSize();
+      ImGUI::visitKeptTextures([&](const DxvkImage& image) {
+        count++;
+        bytes += image.memSize();
+      });
+      if (count) {
+        ImGui::TextWrapped("Released textures kept: %zu (%llu MB)", count, static_cast<unsigned long long>(bytes >> 20));
       }
-      ImGui::TextWrapped("Released textures kept: %zu (%llu MB)", g_imguiKeptTextures.size(),
-                         static_cast<unsigned long long>(bytes >> 20));
     }
   }
 
@@ -853,6 +852,13 @@ namespace dxvk {
     }
   }
 
+  void ImGUI::visitKeptTextures(const std::function<void(const DxvkImage&)>& visit) {
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+    for (const auto& [key, hash] : g_imguiKeptTextures) {
+      visit(*g_imguiTextureMap.at(hash).imageView->image());
+    }
+  }
+
   void ImGUI::SetFogStates(const fast_unordered_cache<FogState>& fogStates, XXH64_hash_t usedFogHash) {
     const std::lock_guard<std::mutex> lock(g_imguiFogMapMutex);
     g_imguiFogMap = fogStates;
@@ -930,6 +936,59 @@ namespace dxvk {
     ImGui::TextWrapped("%s dynamically uses available VRAM to maximize texture quality.", productName().c_str());
 
     ImGui::Dummy(ImVec2 { 4, 0 });
+  }
+
+  void ImGUI::showMemoryReport() const {
+    RtxMemoryReport& report = m_device->getCommon()->metaMemoryReport();
+    const RtxMemoryReport::Figures figures = report.figures();
+    const auto mb = [] (uint64_t bytes) { return (unsigned long long) ((bytes + (1u << 19)) >> 20); };
+
+    ImGui::Text("Video memory: %llu of %llu MB in use, %llu MB of that is free inside Remix's memory blocks",
+                mb(figures.videoMemoryUsedBytes), mb(figures.videoMemoryBudgetBytes), mb(figures.unusedBlockBytes));
+    ImGui::Text("System memory: this process uses %llu MB, %llu MB are free",
+                mb(figures.processSystemMemoryBytes), mb(figures.availableSystemMemoryBytes));
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit;
+    if (ImGui::BeginTable("##memoryContents", 5, flags)) {
+      const char* kHeaders[] = { "Content", "Video Memory", "Unused, Kept for Later", "In System Memory for Lack of Room", "Left Out for Lack of Room" };
+      for (const char* header : kHeaders) {
+        ImGui::TableSetupColumn(header);
+      }
+      ImGui::TableHeadersRow();
+      for (uint32_t c = DxvkMemoryStats::Category::First; c <= DxvkMemoryStats::Category::Last; c++) {
+        const RtxMemoryReport::Content& content = figures.contents[c];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(RtxMemoryReport::contentName(DxvkMemoryStats::Category(c)));
+        ImGui::TableNextColumn(); ImGui::Text("%llu MB", mb(content.videoMemoryBytes));
+        ImGui::TableNextColumn(); ImGui::Text("%llu MB", mb(content.keptBytes));
+        ImGui::TableNextColumn(); ImGui::Text("%llu MB", mb(content.displacedBytes));
+        ImGui::TableNextColumn(); ImGui::Text("%llu times", (unsigned long long) content.refusedCount);
+      }
+      ImGui::EndTable();
+    }
+
+    if (!figures.isComplete) {
+      ImGui::TextUnformatted("Counting what is still in use...");
+    }
+    const auto showAmount = [&] (const char* what, const RtxMemoryReport::Amount& amount) {
+      ImGui::BulletText("%s: %u (%llu MB)", what, amount.count, mb(amount.bytes));
+    };
+    ImGui::TextUnformatted("Released by the game, but still taking memory:");
+    showAmount("Textures", figures.releasedImages);
+    ImGui::Indent();
+    showAmount("Named by API materials", figures.releasedImagesInMaterials);
+    showAmount("Kept for tagging (Preserve discarded textures)", figures.releasedImagesForTagging);
+    ImGui::Unindent();
+    showAmount("D3D11 textures that only an import token keeps", figures.releasedImportTextures);
+    ImGui::TextUnformatted("Made through the Remix API and unused for 5 minutes:");
+    showAmount("Meshes", figures.unusedMeshes);
+    ImGui::BulletText("Materials: %u", figures.unusedMaterials.count);
+    showAmount("Textures", figures.unusedTextures);
+    ImGui::Text("Derived textures dropped: %llu, of which made again soon after: %llu",
+                (unsigned long long) figures.droppedCount, (unsigned long long) figures.returnedCount);
+    if (ImGui::Button("Write to Log##memoryReport")) {
+      report.requestLog();
+    }
   }
 
   void ImGUI::showAllocatorChunks() const {
@@ -5649,6 +5708,10 @@ namespace dxvk {
         ImGui::Text("Freed so far: pooled BLAS %llu MiB, scratch %llu MiB, empty chunks %llu MiB, import mips ~%llu MiB (%u level changes)",
                     (unsigned long long) (freed.pooledBlas >> 20), (unsigned long long) (freed.scratch >> 20),
                     (unsigned long long) (freed.emptyChunks >> 20), (unsigned long long) (freed.importCapSkipped >> 20), freed.levelChanges);
+      }
+      if (ImGui::TreeNode("Memory Report##vrambudget")) {
+        showMemoryReport();
+        ImGui::TreePop();
       }
       if (ImGui::TreeNode("Allocator Chunks##vrambudget")) {
         showAllocatorChunks();

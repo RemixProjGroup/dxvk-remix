@@ -8,6 +8,7 @@
 #include "d3d9_shared_res.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <sstream>
@@ -790,6 +791,21 @@ namespace dxvk {
 
   void D3D9CommonTexture::SetupForRtx() {
     SetupForRtxFrom(this);
+  }
+
+  void D3D9CommonTexture::WarnManyReferences(ULONG RefCount) const {
+    constexpr uint32_t kMostLines = 16;
+    static std::atomic<uint32_t> s_lines = { 0u };
+    if (s_lines.fetch_add(1, std::memory_order_relaxed) >= kMostLines)
+      return;
+
+    std::stringstream texture;
+    texture << m_desc.Width << "x" << m_desc.Height << ", format " << m_desc.Format;
+    if (m_image != nullptr)
+      texture << ", " << (m_image->memSize() >> 10) << " KB, hash 0x" << std::hex << m_image->getHash();
+    Logger::warn(str::format("[Memory] The game holds ", RefCount, " references to one texture (", texture.str(),
+      "). If this number keeps growing, the game or one of its mods takes references without releasing them, and the "
+      "texture can never leave memory. GetTexture, GetSurfaceLevel and similar calls add a reference that the caller has to release."));
   }
 
   void D3D9CommonTexture::ClearHash() {

@@ -5733,6 +5733,67 @@ extern "C"
     return REMIXAPI_ERROR_CODE_SUCCESS;
   } REMIXAPI_CATCH("GetMemoryPressure")
 
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetMemoryReport(remixapi_MemoryReport* out_report) try {
+    // The 32-bit bridge copies the struct between processes of different pointer sizes.
+    static_assert(sizeof(remixapi_MemoryReport) == 832);
+    if (!out_report || out_report->structSize < sizeof(remixapi_MemoryReport)) {
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+    }
+    dxvk::Rc<dxvk::DxvkDevice> device;
+    {
+      // The reference keeps the device while another thread shuts the API down.
+      std::lock_guard lock { s_mutex };
+      if (dxvk::RemixApiDevice* remixDevice = tryAsDxvk()) {
+        device = remixDevice->GetDXVKDevice();
+      }
+    }
+    if (device == nullptr) {
+      return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+    }
+    const auto figures = device->getCommon()->metaMemoryReport().figures();
+
+    remixapi_MemoryReport report = {};
+    report.structSize                 = sizeof(remixapi_MemoryReport);
+    report.frame                      = figures.frame;
+    report.videoMemoryBudgetBytes     = figures.videoMemoryBudgetBytes;
+    report.videoMemoryUsedBytes       = figures.videoMemoryUsedBytes;
+    report.unusedBlockBytes           = figures.unusedBlockBytes;
+    report.processSystemMemoryBytes   = figures.processSystemMemoryBytes;
+    report.availableSystemMemoryBytes = figures.availableSystemMemoryBytes;
+
+    using Category = dxvk::DxvkMemoryStats::Category;
+    constexpr std::pair<uint32_t, Category> kContents[] = {
+      { REMIXAPI_MEMORY_CONTENT_GAME_TEXTURES, Category::AppTexture },
+      { REMIXAPI_MEMORY_CONTENT_GAME_BUFFERS, Category::AppBuffer },
+      { REMIXAPI_MEMORY_CONTENT_MATERIAL_TEXTURES, Category::RTXMaterialTexture },
+      { REMIXAPI_MEMORY_CONTENT_MESHES, Category::RTXReplacementGeometry },
+      { REMIXAPI_MEMORY_CONTENT_SCENE_GEOMETRY, Category::RTXSceneGeometry },
+      { REMIXAPI_MEMORY_CONTENT_ACCELERATION_STRUCTURES, Category::RTXAccelerationStructure },
+      { REMIXAPI_MEMORY_CONTENT_OPACITY_MICROMAPS, Category::RTXOpacityMicromap },
+      { REMIXAPI_MEMORY_CONTENT_RENDER_TARGETS, Category::RTXRenderTarget },
+      { REMIXAPI_MEMORY_CONTENT_OTHER_BUFFERS, Category::RTXBuffer },
+    };
+    static_assert(std::size(kContents) == Category::Last - Category::First + 1, "Every category has a place in the report.");
+    for (const auto& [index, category] : kContents) {
+      const auto& content = figures.contents[category];
+      report.contents[index] = { content.videoMemoryBytes, content.keptBytes, content.displacedBytes, content.movedBytes, content.refusedCount };
+    }
+
+    const auto amount = [](const dxvk::RtxMemoryReport::Amount& value) { return remixapi_MemoryAmount { value.bytes, value.count, 0 }; };
+    report.releasedTextures            = amount(figures.releasedImages);
+    report.releasedTexturesInMaterials = amount(figures.releasedImagesInMaterials);
+    report.releasedTexturesForTagging  = amount(figures.releasedImagesForTagging);
+    report.releasedImportTextures      = amount(figures.releasedImportTextures);
+    report.unusedGeometry              = amount(figures.unusedGeometry);
+    report.unusedMeshes                = amount(figures.unusedMeshes);
+    report.unusedMaterials             = amount(figures.unusedMaterials);
+    report.unusedTextures              = amount(figures.unusedTextures);
+    report.droppedCount                = figures.droppedCount;
+    report.returnedCount               = figures.returnedCount;
+    *out_report = report;
+    return REMIXAPI_ERROR_CODE_SUCCESS;
+  } REMIXAPI_CATCH("GetMemoryReport")
+
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_QueryStructSupport(
       uint32_t function, remixapi_StructType sType, uint32_t* out_revision) try {
     if (!out_revision || !remixapi_discovery::isKnownFunction(function)) {

@@ -116,6 +116,8 @@ namespace {
                  "1.18 (reserved) appends no slot");
     testAccepted(REMIXAPI_VERSION_MAKE(1, 19, 0), offsetof(remixapi_Interface, DrawParticleBatch) + sizeof(void*),
                  "1.19 appends no slot");
+    testAccepted(REMIXAPI_VERSION_MAKE(1, 20, 0), offsetof(remixapi_Interface, DrawParticleBatch) + sizeof(void*),
+                 "1.20 appends no slot");
 
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR, REMIXAPI_VERSION_MINOR + 1, 0), "a client with a newer minor");
     testRejected(REMIXAPI_VERSION_MAKE(REMIXAPI_VERSION_MAJOR + 1, 0, 0), "a client with a newer major");

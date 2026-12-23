@@ -30,6 +30,16 @@ Entry format:
 
 ## 2026-12-23
 
+### A memory report, and warnings about what only ever grows
+Nobody could tell what filled the memory in a long session, or whether the game, a plugin or Remix kept it. The report lists each kind of content with its video memory, the part that nothing uses now and the part in system memory. It counts textures that the game released and that still take memory, among them those that an API material still names, and API meshes, materials and textures that nothing has used for 5 minutes. The menu shows it under "VRAM Budget" > "Memory Report", the log has it after two minutes, every ten minutes and when video memory runs short, and a plugin reads it with `remixapi_GetMemoryReport` (API 1.20). The report never frees anything.
+The log also warns when one of these counts grows for five minutes in a row, and once about settings that hold a lot of memory: `rtx.keepTexturesForTagging`, a high `rtx.numFramesToKeepBLAS` and a fixed texture budget above what the game may use. The D3D9 part and the 32-bit bridge client warn when the game holds 1000 references to one texture, and again each time that number doubles, which usually means that a mod or the game does not release what it asked for.
+- Options: none.
+- API: 1.20.0, `remixapi_GetMemoryReport`. The bridge forwards it and `remixapi_GetMemoryPressure`.
+- Cost: at most 128 cache entries are looked at per frame. Not measured yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_memory_watch.cpp`.
+- Docs: [RemixApi.md](RemixApi.md#remixapi_getmemoryreport-named-export-120)
+
 ### Full video memory no longer ends or freezes the game where there is another way
 Every allocation that did not fit went to system memory without a word, which is slow, and threw when that was full too. Three kinds are told apart now. What is on screen still goes to system memory rather than disappear. What was never visible, such as a new mesh or texture, waits up to one second for room and then goes there too. What is only an improvement never goes there: sharper mips, opacity micromaps, compacted and moved acceleration structures are left out and tried again after a pause of 0.1 to 2 seconds. An object without memory for its new vertices keeps its last ones. A failed allocation also counts as critical memory pressure, so the caches make room at once, and material textures, scene geometry and acceleration structures move back to video memory when there is space again.
 A lack of system memory on the render thread used to freeze the game and now ends it with a message. A queue submit or fence wait that fails for lack of memory is repeated for a second, and is no longer reported as a graphics card crash when it still fails.

@@ -92,6 +92,12 @@ namespace dxvk {
     };
     Progress progress();
 
+    // CS thread. Maps dropped because nothing used them, and how many of them were made again soon after.
+    void getDropCounts(uint64_t& drops, uint64_t& returns) const {
+      drops = m_rules.drops();
+      returns = m_rules.returns();
+    }
+
     // Bake now: the next update generates every queued map at bakeTexelsPerFrame until the queue is empty. Called by
     // the settings UI from any thread. Not an option write: see bakeNow.
     void requestBake() {

@@ -458,6 +458,7 @@ namespace dxvk {
 
   // OpacityMicromapManager generates and manages Opacity Micromap data
   class OpacityMicromapManager : public CommonDeviceObject {
+    friend class RtxMemoryReport; // Counts the micromaps that nothing uses.
   public:
     enum class OmmResult : uint8_t {
       Success,

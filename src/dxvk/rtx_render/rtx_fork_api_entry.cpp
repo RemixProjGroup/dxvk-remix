@@ -393,6 +393,11 @@ namespace fork_hooks {
     s_apiTextures[reinterpret_cast<uint64_t>(handle)].updateResult = REMIXAPI_ERROR_CODE_FEATURE_UNAVAILABLE;
   }
 
+  bool isApiTexture(uint64_t handle) {
+    std::lock_guard lock { s_apiTexturesMutex };
+    return s_apiTextures.count(handle) != 0;
+  }
+
   uint32_t updatableTextureElementSize(remixapi_TextureHandle handle) {
     std::lock_guard lock { s_apiTexturesMutex };
     auto found = s_apiTextures.find(reinterpret_cast<uint64_t>(handle));

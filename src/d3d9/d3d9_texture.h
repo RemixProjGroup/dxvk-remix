@@ -6,6 +6,7 @@
 #include "d3d9_util.h"
 
 #include "../dxvk/rtx_render/rtx_allocation_trace.h"
+#include "../util/util_reference_alarm.h"
 
 #include <vector>
 #include <list>
@@ -58,6 +59,13 @@ namespace dxvk {
         SubresourceType* subObj = this->GetSubresource(i);
         subObj->~SubresourceType();
       }
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() final {
+      const ULONG refCount = D3D9Resource<Base...>::AddRef();
+      if (unlikely(m_referenceAlarm.note(refCount)))
+        m_texture.WarnManyReferences(refCount);
+      return refCount;
     }
 
     DWORD STDMETHODCALLTYPE SetLOD(DWORD LODNew) final {
@@ -129,6 +137,8 @@ namespace dxvk {
     std::vector<SubresourceData> m_subresources;
 
     DWORD m_lod;
+
+    ReferenceAlarm m_referenceAlarm;
 
   };
 

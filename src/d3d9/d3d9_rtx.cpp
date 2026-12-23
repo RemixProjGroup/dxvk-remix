@@ -4636,6 +4636,8 @@ namespace dxvk {
       [](const Rc<DxvkImageView>&) { });
 
     const uint64_t drops = m_specGlossRepacked.drops() + m_glowTextures.drops() + m_swizzledNormalViews.drops();
+    m_parent->GetDXVKDevice()->getCommon()->metaMemoryReport().noteDerivedTextures(drops,
+      m_specGlossRepacked.returns() + m_glowTextures.returns() + m_swizzledNormalViews.returns());
     if (drops != m_loggedDerivedTextureDrops && nowMs - m_lastDerivedTextureLogMs >= kLogIntervalMs) {
       m_lastDerivedTextureLogMs = nowMs;
       m_loggedDerivedTextureDrops = drops;

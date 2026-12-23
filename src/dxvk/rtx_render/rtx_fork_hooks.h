@@ -262,6 +262,8 @@ namespace dxvk {
       uint32_t            count);
     // Marks a handle as a D3D11 import, which remixapi_UpdateTexture rejects.
     void noteImportedTexture(remixapi_TextureHandle handle);
+    // Any thread. Whether the host made or imported a texture with this handle and has not destroyed it.
+    bool isApiTexture(uint64_t handle);
     // The size of one texel of a texture remixapi_UpdateTexture can write, or 0.
     uint32_t updatableTextureElementSize(remixapi_TextureHandle handle);
     // A new device starts with no known textures.

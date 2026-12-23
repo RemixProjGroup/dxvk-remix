@@ -153,6 +153,13 @@ namespace dxvk::env {
   bool getAvailableSystemPhysicalMemory(uint64_t& availableSize);
 
   /**
+   * \brief Gets the system memory that this process uses (its private commit, whether or not it is paged out)
+   * \param usedSize Memory in bytes
+   * \returns true if the function succeeds
+   */
+  bool getProcessMemoryUsage(uint64_t& usedSize);
+
+  /**
    * \brief Gets full directory path to the current module
    */
   std::string getDllDirectory();

@@ -61,6 +61,7 @@ namespace dxvk {
   };
 
   class RtxTextureManager : public CommonDeviceObject {
+    friend class RtxMemoryReport; // Counts the streamed textures that nothing uses.
   public:
     explicit RtxTextureManager(DxvkDevice* device);
     ~RtxTextureManager();

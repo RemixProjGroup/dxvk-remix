@@ -54,6 +54,7 @@ namespace dxvk {
   class RetainedScene {
     friend class TransientLane;  // The transient lane builds from the same geometry table.
     friend class AllocationTrace; // Counts the textures its geometry and entries reference.
+    friend class RtxMemoryReport; // Counts the geometry that nothing uses.
   public:
     struct FrameStats {
       uint32_t direct = 0;      // direct entries

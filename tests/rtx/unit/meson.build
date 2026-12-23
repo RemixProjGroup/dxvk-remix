@@ -422,6 +422,11 @@ exe = executable('test_memory_shortage',  files('test_memory_shortage.cpp'),  de
 test('test_memory_shortage', exe, env: test_env)
 tests += exe
 
+# The rules of the memory report and of the reference count warning (self-contained, no runtime link).
+exe = executable('test_memory_watch',  files('test_memory_watch.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_memory_watch', exe, env: test_env)
+tests += exe
+
 # When Remix lets go of the textures it makes out of game textures (self-contained, no runtime link).
 exe = executable('test_derived_texture_cache',  files('test_derived_texture_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_derived_texture_cache', exe, env: test_env)

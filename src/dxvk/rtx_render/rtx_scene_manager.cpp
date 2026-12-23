@@ -959,6 +959,7 @@ namespace dxvk {
     // rtx.vramBudget: pressure level and its actions, after this frame's builds.
     vram_budget::update(m_device, m_accelManager, m_opacityMicromapManager.get(),
                         uint32_t(m_instanceManager.getInstanceTable().size()));
+    m_device->getCommon()->metaMemoryReport().update();
 
     m_cameraManager.onFrameEnd();
     m_instanceManager.onFrameEnd();
@@ -5632,6 +5633,9 @@ namespace dxvk {
     // A frontend-resolved description has no mesh replacement here: the frontend resolved it, and its `mesh` only keys
     // geometry sharing.
     auto pReplacements = state.frontendResolved ? nullptr : fork_hooks::externalDrawMeshReplacement(*m_pReplacer, meshHash);
+    if (pReplacements != nullptr) {
+      m_device->getCommon()->metaMemoryReport().noteReplacedMesh(reinterpret_cast<uint64_t>(state.mesh));
+    }
 
     // A plain draw owns one prim per submesh, and an instance without a slot is never collected.
     // Prims of a replacement or of another submesh count therefore go first.
