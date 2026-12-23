@@ -35,6 +35,12 @@ namespace dxvk {
     return red | (green << 8) | (blue << 16);
   }
 
+  // Returns a color with its gamma encoded channels multiplied by factor, which is at most 1.
+  constexpr uint32_t rayViewColorScaled(uint32_t color, float factor) {
+    return rayViewColor(uint32_t(float(color & 0xFF) * factor), uint32_t(float((color >> 8) & 0xFF) * factor),
+                        uint32_t(float((color >> 16) & 0xFF) * factor));
+  }
+
   // From cheap to expensive. The brightness rises along the scale, so it also reads without color vision.
   constexpr uint32_t kRayViewHeatColors[] = {
     rayViewColor(10, 12, 60),
@@ -44,6 +50,16 @@ namespace dxvk {
     rayViewColor(250, 160, 40),
     rayViewColor(255, 250, 190),
   };
+
+  // The cutout view: rays stop at cutouts with a micromap, or at ones without. Blue and orange stay apart without
+  // full color vision.
+  constexpr uint32_t kRayViewCutoutColors[] = {
+    rayViewColor(70, 160, 255),
+    rayViewColor(255, 140, 20),
+  };
+
+  // The stops of a ray at the bright end of the cutout view.
+  constexpr uint32_t kRayViewFullStops = 8;
 
   // The distribution of the cycles that rays took, in buckets of a power of two each split into bucketsPerOctave.
   class RayCostHistogram {

@@ -22,6 +22,7 @@
 #pragma once
 
 #include <mutex>
+#include <vector>
 
 #include "rtx_common_object.h"
 #include "rtx_option.h"
@@ -38,6 +39,7 @@ namespace dxvk {
   enum class RayView : int {
     Off = 0,
     RayCost,
+    CutoutStops,
     Count
   };
 
@@ -52,7 +54,9 @@ namespace dxvk {
                     "documentation/PerformanceTools.md explains how to read each view.\n"
                     "0: Off.\n"
                     "1: Ray cost, how long the graphics card works on the ray of each pixel. It needs a card that can read "
-                    "its clock in a shader (VK_KHR_shader_clock).",
+                    "its clock in a shader (VK_KHR_shader_clock).\n"
+                    "2: Cutout stops, how often a ray has to stop at a cutout to look for a hole in its texture. Blue "
+                    "cutouts have an opacity micromap, orange ones have none.",
                     args.minValue = RayView::Off, args.maxValue = RayView(int(RayView::Count) - 1),
                     args.flags = RtxOptionFlags::NoSave);
     RTX_OPTION_ARGS("rtx.rayViews", bool, bounce, false,
@@ -75,11 +79,18 @@ namespace dxvk {
   private:
     struct Results {
       RayView view = RayView::Off; // Off until the first statistics of the view arrive.
+      // Ray cost
       float averageCycles = 0.0f;
       float fullCycles = 0.0f;     // The end of the heat scale.
+      // Cutout stops, averages over all rays
+      float stops = 0.0f;
+      float stopsWithoutMicromap = 0.0f;
+      float raysWithoutMicromap = 0.0f; // The share of rays that stopped at a cutout without a micromap.
     };
 
     bool isSupported(RayView wanted) const;
+    // Uploads what the view needs to know about the tree of each surface.
+    void uploadSurfaceTrees(RtxContext& ctx);
     void createResources();
     void releaseResources();
     // Reads the statistics that the frame kMaxFramesInFlight ago left in the current slot.
@@ -90,6 +101,8 @@ namespace dxvk {
     // Written by the render thread.
     Rc<DxvkBuffer> m_statistics;
     Rc<DxvkBuffer> m_statisticsReadback;
+    Rc<DxvkBuffer> m_surfaceTrees;
+    std::vector<uint32_t> m_surfaceTreeData;
     uint32_t m_slotFrame[kMaxFramesInFlight] = {};
     RayView m_slotView[kMaxFramesInFlight] = {};
     float m_fullCycles = 0.0f;

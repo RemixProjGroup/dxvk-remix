@@ -38,6 +38,36 @@ Shows how long the graphics card works to find what the ray of each pixel hits. 
 
 The number of cycles depends on the graphics card, so only compare numbers from the same card. The view needs a card and driver that can read the card's clock (`VK_KHR_shader_clock`). If yours cannot, the menu says so, and the other views still work.
 
+### Cutout stops
+
+Shows how often each ray had to stop at a cutout. A cutout is a surface with holes or soft edges in its texture, such as leaves, a fence, a grate, hair or a decal. When a ray meets one, the graphics card has to stop and look up whether the texture has a hole at that place. An [opacity micromap](OpacityMicromap.md) stores in advance which parts of the surface are open and which are solid, so that rays only stop in the few parts that are both.
+
+- **Blue** means the rays stopped at cutouts that have a micromap.
+- **Orange** means they stopped at cutouts without one. If a ray met both, the color shows the kind with more stops.
+- The brighter the color, the more stops: from 1 to 8 or more.
+- Dark gray shapes are places where no ray had to stop.
+
+The box also names the average number of stops for each ray, and how much of the picture stops at a cutout without a micromap.
+
+What to do about an **orange** place, for example "this fence has no micromap":
+
+- Wait a few seconds. Remix makes the micromaps while you play, a few in each frame.
+- If everything is orange, micromaps are switched off or the graphics card has none. The menu says which, and what to switch on.
+- If one mesh stays orange, check these reasons:
+    - The mesh has no texture coordinates of its own, or its texture scrolls or is animated.
+    - Its material has no opacity texture.
+    - Its texture is tagged **Opacity Micromap Ignore Texture** or **Terrain Texture** in the [texture categories](../wiki/modders/texture-categories.md).
+    - The same mesh is placed several times with different opacity textures. Its copies share one tree, and a tree can only hold a micromap that fits all of them.
+    - Video memory is short, so there is no room for more micromaps. The [performance overlay](#the-performance-overlay) shows how much is free.
+- If the surface has no holes at all, its material uses transparency for nothing. Make the material opaque, or tag the texture with **Ignore Alpha Channel of Textures**.
+
+What to do about a **bright blue** place:
+
+- The pattern may be too fine for its triangles, so that nearly every part of the micromap is both open and solid. Split the triangles, as [the micromap page](OpacityMicromap.md) explains.
+- Many cutouts may stand behind each other, as in a dense bush. Use fewer and larger leaf cards, cut away the empty parts of each card, or model the leaves as real triangles without a cutout.
+
+Smoke, sparks and other effects that Remix draws without a fixed order are not counted here. Rays meet every one of them in any case. The ray cost view includes them.
+
 ## Lines in the log
 
 The log of a session holds the numbers behind these tools (`remix-dxvk.log`, see [logs and crash reports](../wiki/players/logs-and-crash-reports.md)).

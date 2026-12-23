@@ -410,6 +410,10 @@ public:
   // last call) and [AccelSpatial] (merged bucket extent / overlap), then resets the tally.
   void logDirtyAttribution(uint32_t topN, uint32_t frames, const std::vector<RtInstance*>& liveInstances);
 
+  // Fills one entry of RAY_VIEW_SURFACE_* bits for each surface slot, for the ray views (rtx_ray_scene.cpp).
+  // Valid from the preparation of the scene to the end of the frame.
+  void describeSurfaceTrees(std::vector<uint32_t>& descriptions) const;
+
 private:
   enum class DirtyReason : uint32_t { Move, Hide, Geometry, Omm, Relinked, KeyChange, Identity, Count };
   struct DirtyAttribution {
@@ -588,6 +592,8 @@ private:
   uint32_t findCachedBucketByUid(uint64_t uid) const;
   // Index in m_cachedBuckets of the bucket holding this (live) instance, or UINT32_MAX.
   uint32_t findCachedBucketOf(RtInstance* instance) const;
+  // The bucket holding this (live) instance in either bookkeeping mode, or null (rtx_ray_scene.cpp).
+  const CachedBucketState* findBucketOf(RtInstance* instance) const;
   // Uids of m_cachedBuckets in the same order, so the per-instance lookup binary-searches a small
   // dense array (L1-resident) instead of the large CachedBucketState records. Rebuilt whenever
   // m_cachedBuckets is replaced or cleared.

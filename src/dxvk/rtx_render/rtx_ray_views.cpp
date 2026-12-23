@@ -35,6 +35,7 @@
 #include "rtx/pass/ray_views/ray_view_args.h"
 
 #include <rtx_shaders/ray_view_cost.h>
+#include <rtx_shaders/ray_view_cutouts.h>
 
 namespace dxvk {
 
@@ -42,8 +43,7 @@ namespace dxvk {
 
     // The pipelines are not prewarmed, so nobody waits for them who does not open a view.
     class RayViewShader : public ManagedShader {
-      SHADER_SOURCE(RayViewShader, VK_SHADER_STAGE_COMPUTE_BIT, ray_view_cost)
-
+    public:
       // The rays read the opacity of the cutouts from the surfaces' textures.
       BINDLESS_ENABLED()
 
@@ -53,6 +53,7 @@ namespace dxvk {
         COMMON_RAYTRACING_BINDINGS
         RW_TEXTURE2D(RAY_VIEW_BINDING_OUTPUT)
         RW_STRUCTURED_BUFFER(RAY_VIEW_BINDING_STATISTICS)
+        STRUCTURED_BUFFER(RAY_VIEW_BINDING_SURFACE_TREES)
       END_PARAMETER()
     };
 
@@ -66,6 +67,14 @@ namespace dxvk {
 
     static_assert(std::size(kRayViewHeatColors) == RAY_VIEW_HEAT_COLORS);
     static_assert(sizeof(RayViewArgs::colors) >= sizeof(kRayViewHeatColors));
+    static_assert(sizeof(RayViewArgs::colors) >= sizeof(kRayViewCutoutColors));
+
+    Rc<DxvkShader> viewShader(RayView view) {
+      switch (view) {
+      case RayView::CutoutStops: return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, RayViewShader, ray_view_cutouts);
+      default: return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, RayViewShader, ray_view_cost);
+      }
+    }
 
     ImU32 toImColor(uint32_t color) {
       return color | IM_COL32_A_MASK;
@@ -77,6 +86,7 @@ namespace dxvk {
         RemixGui::ComboWithKey<RayView>::ComboEntries { {
           { RayView::Off, "Off" },
           { RayView::RayCost, "Ray Cost" },
+          { RayView::CutoutStops, "Cutout Stops" },
         } }
       };
       return s_combo;
@@ -85,27 +95,50 @@ namespace dxvk {
     const char* viewTitle(RayView view) {
       switch (view) {
       case RayView::RayCost: return "Ray cost";
+      case RayView::CutoutStops: return "Cutout stops";
       default: return "";
       }
     }
 
-    void drawHeatBar(const char* cheap, const char* expensive) {
+    // Draws a color scale with a text under each end.
+    void drawScale(const uint32_t* colors, size_t count, const char* low, const char* high) {
       const ImVec2 origin = ImGui::GetCursorScreenPos();
       const ImVec2 size(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize());
-      const float segment = size.x / float(RAY_VIEW_HEAT_COLORS - 1);
+      const float segment = size.x / float(count - 1);
       ImDrawList* drawList = ImGui::GetWindowDrawList();
-      for (uint32_t i = 0; i + 1 < RAY_VIEW_HEAT_COLORS; ++i) {
-        const ImU32 left = toImColor(kRayViewHeatColors[i]);
-        const ImU32 right = toImColor(kRayViewHeatColors[i + 1]);
+      for (size_t i = 0; i + 1 < count; ++i) {
+        const ImU32 left = toImColor(colors[i]);
+        const ImU32 right = toImColor(colors[i + 1]);
         drawList->AddRectFilledMultiColor(ImVec2(origin.x + segment * float(i), origin.y),
                                           ImVec2(origin.x + segment * float(i + 1), origin.y + size.y), left, right, right, left);
       }
       ImGui::Dummy(size);
-      ImGui::TextUnformatted(cheap);
-      ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + size.x - ImGui::CalcTextSize(expensive).x));
-      ImGui::TextUnformatted(expensive);
+      ImGui::TextUnformatted(low);
+      ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + size.x - ImGui::CalcTextSize(high).x));
+      ImGui::TextUnformatted(high);
     }
 
+    void drawStopsScale(uint32_t color, const char* what) {
+      const uint32_t colors[] = { rayViewColorScaled(color, RAY_VIEW_FEWEST_STOPS_BRIGHTNESS), color };
+      char most[32];
+      std::snprintf(most, sizeof(most), "%u or more", kRayViewFullStops);
+      drawScale(colors, std::size(colors), what, most);
+    }
+
+  }
+
+  // Says why the picture may be all orange, or what to do about the orange places.
+  static void explainMissingMicromaps(bool withAdvice) {
+    const SoftOmmSettings settings = RtxOptions::getSoftwareOmmSettings();
+    if (!settings.opacityMicromapEnabled) {
+      ImGui::TextWrapped("Micromaps are switched off, so all cutouts are orange. Switch on Opacity Micromap under Pathtracing to have them made.");
+    } else if (!settings.extensionSupported && !softOmmActive(settings)) {
+      ImGui::TextWrapped("This graphics card or its driver has no micromaps of its own, so all cutouts are orange. Remix can make "
+                         "its own: switch on Software Micromaps Without the Extension under Pathtracing, Opacity Micromap.");
+    } else if (withAdvice) {
+      ImGui::TextWrapped("Remix makes the micromaps while you play, so wait a few seconds first. If a mesh stays orange, "
+                         "documentation/PerformanceTools.md lists the reasons and what helps.");
+    }
   }
 
   RtxRayViews::RtxRayViews(DxvkDevice* device)
@@ -136,10 +169,30 @@ namespace dxvk {
     std::fill(std::begin(m_slotView), std::end(m_slotView), RayView::Off);
   }
 
+  void RtxRayViews::uploadSurfaceTrees(RtxContext& ctx) {
+    m_device->getCommon()->getSceneManager().getAccelManager().describeSurfaceTrees(m_surfaceTreeData);
+    if (m_surfaceTreeData.empty()) {
+      m_surfaceTreeData.push_back(0);
+    }
+    const VkDeviceSize size = m_surfaceTreeData.size() * sizeof(uint32_t);
+    if (m_surfaceTrees == nullptr || m_surfaceTrees->info().size < size) {
+      DxvkBufferCreateInfo info = {};
+      // Some room to grow, because the number of surfaces changes with the view.
+      info.size = size + size / 4;
+      info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+      info.stages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+      info.access = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      m_surfaceTrees = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "Ray View Surface Trees");
+    }
+    ctx.writeToBuffer(m_surfaceTrees, 0, size, m_surfaceTreeData.data());
+  }
+
   void RtxRayViews::releaseResources() {
     if (m_statistics == nullptr) {
       return;
     }
+    m_surfaceTrees = nullptr;
+    m_surfaceTreeData = std::vector<uint32_t>();
     m_statistics = nullptr;
     m_statisticsReadback = nullptr;
     m_fullCycles = 0.0f;
@@ -160,6 +213,11 @@ namespace dxvk {
       m_fullCycles = rayCostScaleEnd(m_fullCycles, histogram.percentile(kScaleShare));
       results.averageCycles = histogram.average();
       results.fullCycles = m_fullCycles;
+    } else if (current == RayView::CutoutStops) {
+      const float perRay = 1.0f / float(std::max(values[RAY_VIEW_CUTOUTS_RAYS], 1u));
+      results.stopsWithoutMicromap = float(values[RAY_VIEW_CUTOUTS_STOPS_WITHOUT_MICROMAP]) * perRay;
+      results.stops = float(values[RAY_VIEW_CUTOUTS_STOPS_WITH_MICROMAP]) * perRay + results.stopsWithoutMicromap;
+      results.raysWithoutMicromap = float(values[RAY_VIEW_CUTOUTS_RAYS_WITHOUT_MICROMAP]) * perRay;
     }
     std::lock_guard<std::mutex> lock(m_resultsMutex);
     m_results = results;
@@ -183,15 +241,23 @@ namespace dxvk {
     RayViewArgs args = {};
     args.outputSize = uvec2 { extent.width, extent.height };
     args.flags = (bounce() ? RAY_VIEW_FLAG_BOUNCE : 0u) | (linearOutput ? RAY_VIEW_FLAG_LINEAR_OUTPUT : 0u);
-    args.inverseFullCost = 1.0f / (m_fullCycles > 0.0f ? m_fullCycles : kFirstFullCycles);
-    std::copy(std::begin(kRayViewHeatColors), std::end(kRayViewHeatColors), &args.colors[0].x);
+    if (current == RayView::RayCost) {
+      args.inverseScaleEnd = 1.0f / (m_fullCycles > 0.0f ? m_fullCycles : kFirstFullCycles);
+      std::copy(std::begin(kRayViewHeatColors), std::end(kRayViewHeatColors), &args.colors[0].x);
+    } else if (current == RayView::CutoutStops) {
+      // The first stop is at the dark end.
+      args.inverseScaleEnd = 1.0f / float(kRayViewFullStops - 1);
+      std::copy(std::begin(kRayViewCutoutColors), std::end(kRayViewCutoutColors), &args.colors[0].x);
+      uploadSurfaceTrees(ctx);
+    }
 
     ctx.clearBuffer(m_statistics, 0, kStatisticsBytes, 0u);
     ctx.setPushConstantBank(DxvkPushConstantBank::RTX);
     ctx.bindCommonRayTracingResources(rtOutput);
     ctx.bindResourceView(RAY_VIEW_BINDING_OUTPUT, output.view, nullptr);
     ctx.bindResourceBuffer(RAY_VIEW_BINDING_STATISTICS, DxvkBufferSlice(m_statistics));
-    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, RayViewShader::getShader());
+    ctx.bindResourceBuffer(RAY_VIEW_BINDING_SURFACE_TREES, m_surfaceTrees != nullptr ? DxvkBufferSlice(m_surfaceTrees) : DxvkBufferSlice());
+    ctx.bindShader(VK_SHADER_STAGE_COMPUTE_BIT, viewShader(current));
     ctx.pushConstants(0, sizeof(args), &args);
     const VkExtent3D workgroups = util::computeBlockCount(extent, VkExtent3D { 8, 8, 1 });
     ctx.dispatch(workgroups.width, workgroups.height, workgroups.depth);
@@ -202,6 +268,10 @@ namespace dxvk {
                           VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_HOST_READ_BIT);
     m_slotFrame[slot] = frameId;
     m_slotView[slot] = current;
+
+    // Without the bindings, nothing keeps the buffers alive after the view is switched off.
+    ctx.bindResourceBuffer(RAY_VIEW_BINDING_STATISTICS, DxvkBufferSlice());
+    ctx.bindResourceBuffer(RAY_VIEW_BINDING_SURFACE_TREES, DxvkBufferSlice());
     return true;
   }
 
@@ -222,7 +292,7 @@ namespace dxvk {
       if (measured && current.fullCycles > 0.0f) {
         std::snprintf(fullText, sizeof(fullText), "Expensive: %.0f cycles or more", current.fullCycles);
       }
-      drawHeatBar("Cheap", fullText);
+      drawScale(kRayViewHeatColors, std::size(kRayViewHeatColors), "Cheap", fullText);
       ImGui::TextWrapped("The brighter a place, the longer the graphics card works to find what the ray hits there.");
       if (measured) {
         ImGui::Text("Average: %.0f cycles for each ray", current.averageCycles);
@@ -230,6 +300,16 @@ namespace dxvk {
       if (withAdvice) {
         ImGui::TextWrapped("Leaves, fences, hair and smoke are often the bright places. Cycles only compare on the same graphics card.");
       }
+    } else if (shown == RayView::CutoutStops) {
+      drawStopsScale(kRayViewCutoutColors[0], "Stops at cutouts with a micromap: 1");
+      drawStopsScale(kRayViewCutoutColors[1], "Stops at cutouts without a micromap: 1");
+      ImGui::TextWrapped("A ray has to stop at a cutout, such as leaves or a fence, to look for a hole in its texture. "
+                         "Every stop costs time. A micromap stores where the holes are, so most rays pass without a stop.");
+      if (measured) {
+        ImGui::Text("Average: %.2f stops for each ray, %.2f of them without a micromap", current.stops, current.stopsWithoutMicromap);
+        ImGui::Text("%.1f %% of the picture stops at a cutout without a micromap", current.raysWithoutMicromap * 100.0f);
+      }
+      explainMissingMicromaps(withAdvice);
     }
   }
 

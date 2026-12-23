@@ -66,6 +66,9 @@ int main() {
     check(brightness(dxvk::kRayViewHeatColors[i]) > brightness(dxvk::kRayViewHeatColors[i - 1]) * 1.2f, "each heat color is brighter than the one before");
   }
 
+  check(dxvk::rayViewColorScaled(dxvk::rayViewColor(200, 100, 10), 0.5f) == dxvk::rayViewColor(100, 50, 5), "a dimmed color keeps its channels");
+  check(dxvk::rayViewColorScaled(dxvk::rayViewColor(255, 255, 255), 1.0f) == 0xFFFFFF, "a color at full brightness is unchanged");
+
   if (g_failures == 0) {
     std::printf("All ray view checks passed\n");
   }

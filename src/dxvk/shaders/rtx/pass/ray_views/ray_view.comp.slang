@@ -28,6 +28,9 @@
 //!variant ray_view_cost.comp
 //!>       RAY_VIEW_COST
 
+//!variant ray_view_cutouts.comp
+//!>       RAY_VIEW_CUTOUTS
+
 //!end-variants
 
 #include "rtx/pass/common_bindings.slangh"
@@ -49,6 +52,14 @@ RWTexture2D<float4> Output;
 
 layout(binding = RAY_VIEW_BINDING_STATISTICS)
 RWStructuredBuffer<uint> Statistics;
+
+#ifdef RAY_VIEW_CUTOUTS
+layout(binding = RAY_VIEW_BINDING_SURFACE_TREES)
+StructuredBuffer<uint> SurfaceTrees;
+
+// How often the rays of this pixel stopped at cutouts with (x) and without (y) a micromap.
+static uint2 cutoutStops = uint2(0u, 0u);
+#endif
 
 layout(push_constant)
 ConstantBuffer<RayViewArgs> viewArgs;
@@ -77,6 +88,31 @@ bool isCandidateSolid(Ray ray, RayHitInfo candidate)
   return opaqueSurfaceMaterialInteractionCalcOpacity(material, surface, surfaceInteraction) > 0.5f;
 }
 
+#ifdef RAY_VIEW_CUTOUTS
+
+// Counts a candidate that the hardware could not decide, if the surface has holes or soft edges in its texture.
+void countCutoutStop(RayHitInfo candidate, uint micromapState)
+{
+  const uint surfaceIndex = calculateSurfaceIndex(candidate);
+  if (calculateMaterialType(candidate) != surfaceMaterialTypeOpaque || surfaces[surfaceIndex].isFullyOpaque)
+  {
+    return;
+  }
+  const bool hasMicromap = micromapState != SOFT_OMM_STATE_NONE || (SurfaceTrees[surfaceIndex] & RAY_VIEW_SURFACE_HAS_MICROMAP) != 0u;
+  cutoutStops += hasMicromap ? uint2(1u, 0u) : uint2(0u, 1u);
+}
+
+// Returns how directly the surface at a hit faces the ray, from 0 to 1.
+float facingOfHit(Ray ray, RayHitInfo hit)
+{
+  const RayInteraction rayInteraction = rayInteractionCreate(ray, hit);
+  const Surface surface = surfaces[uint(rayInteraction.surfaceIndex)];
+  const SurfaceInteraction surfaceInteraction = surfaceInteractionCreate<SurfaceIgnoreTangents>(surface, rayInteraction, ray, false);
+  return abs(dot(surfaceInteraction.geometryNormal, ray.direction));
+}
+
+#endif
+
 // Finds the nearest solid surface on a ray.
 RayHitInfo traceRay(RaytracingAccelerationStructure tlas, Ray ray, uint8_t rayMask, uint rayFlags)
 {
@@ -97,6 +133,9 @@ RayHitInfo traceRay(RaytracingAccelerationStructure tlas, Ray ray, uint8_t rayMa
     {
       micromapState = softOmmCandidateState(candidate, rayQuery.CandidateTriangleBarycentrics(), false);
     }
+#ifdef RAY_VIEW_CUTOUTS
+    countCutoutStop(candidate, micromapState);
+#endif
     if (micromapState == SOFT_OMM_STATE_TRANSPARENT)
     {
       continue;
@@ -209,9 +248,39 @@ void main(uint2 threadId : SV_DispatchThreadID)
   }
   cycles += (particleHit.hasHit && particleHit.hitDistance < 0.0f) ? 1u : 0u;
 
-  color = heatColor(float(cycles) * viewArgs.inverseFullCost);
+  color = heatColor(float(cycles) * viewArgs.inverseScaleEnd);
   const uint bucket = min(uint(log2(float(max(cycles, 1u))) * float(RAY_VIEW_COST_BUCKETS_PER_OCTAVE)), uint(RAY_VIEW_STATISTICS_SLOTS - 1));
   InterlockedAdd(Statistics[bucket], 1u);
+#endif
+
+#ifdef RAY_VIEW_CUTOUTS
+  const RayHitInfo hit = traceRay(topLevelAS, cameraRay, cameraMask, cameraFlags);
+  if (traceBounce && hit.hasHit)
+  {
+    traceRay(topLevelAS, createBounceRay(cameraRay, hit, threadId), uint8_t(OBJECT_MASK_ALL), bounceFlags);
+  }
+
+  const uint stops = min(cutoutStops.x + cutoutStops.y, uint(RAY_VIEW_MAX_COUNTED_STOPS));
+  if (stops != 0u)
+  {
+    // The kind with more stops gives the color, and the number of stops the brightness.
+    const vec3 fullColor = unpackColor(viewArgs.colors[0][cutoutStops.y >= cutoutStops.x ? 1 : 0]);
+    color = fullColor * lerp(RAY_VIEW_FEWEST_STOPS_BRIGHTNESS, 1.0f, saturate(float(stops - 1u) * viewArgs.inverseScaleEnd));
+  }
+  else if (hit.hasHit)
+  {
+    // Dim shapes, to find the way in the picture.
+    color = vec3(0.04f + 0.1f * facingOfHit(cameraRay, hit));
+  }
+
+  const uint stopsWithout = min(cutoutStops.y, stops);
+  InterlockedAdd(Statistics[RAY_VIEW_CUTOUTS_RAYS], 1u);
+  if (stops != 0u)
+  {
+    InterlockedAdd(Statistics[RAY_VIEW_CUTOUTS_STOPS_WITH_MICROMAP], stops - stopsWithout);
+    InterlockedAdd(Statistics[RAY_VIEW_CUTOUTS_STOPS_WITHOUT_MICROMAP], stopsWithout);
+    InterlockedAdd(Statistics[RAY_VIEW_CUTOUTS_RAYS_WITHOUT_MICROMAP], stopsWithout != 0u ? 1u : 0u);
+  }
 #endif
 
   if ((viewArgs.flags & RAY_VIEW_FLAG_LINEAR_OUTPUT) != 0u)
