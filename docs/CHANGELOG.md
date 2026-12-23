@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-23
 
+### Fix: a hidden retained instance with a mesh replacement stays hidden when it is rebuilt
+An API instance that its host hid (`rtx.retainedHiddenPolicy` 2) became visible again at the next rebuild when a mod replaces its mesh, for example at a shift of the scene origin or after the texture cache was cleared. Instances without a mesh replacement were not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+
 ### Option to keep what is only out of view
 Turning away from a place threw its micromaps away after some seconds, even with gigabytes free, and turning back made them again. With `rtx.memory.keepOutOfView` they stay while there is room. When memory use reaches `rtx.vramBudget.elevatedPercent`, what was out of view the longest goes first, until it is `rtx.vramBudget.hysteresisPercent` below that. What was in view in the last 10 seconds never goes. What is only kept counts as free memory in every budget, so it takes nothing from what is on screen. An object that is needed again within a minute after it went makes everything of its kind stay twice as long, up to 8 times, so nothing is thrown away and made again over and over.
 Kinds that follow the rule: opacity micromaps.

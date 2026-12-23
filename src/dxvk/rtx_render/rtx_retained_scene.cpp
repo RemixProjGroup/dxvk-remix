@@ -1145,6 +1145,9 @@ namespace dxvk {
   // own replacement instance, which no tracker knows; per frame the D3D9 preserve path keeps them alive.
   bool RetainedScene::buildReplaced(const Rc<DxvkContext>& ctx, Entry& entry, const std::shared_ptr<const ReplacementBucket>& bucket,
                                     const std::shared_ptr<const std::vector<RasterGeometry>>& submeshesRef) {
+    // Every draw shows its instances again, so applyVisibility has to hide those of a hidden entry.
+    entry.hiddenApplied = false;
+
     // A plain build of this entry goes first.
     for (Submesh& sub : entry.subs) {
       if (sub.instance != nullptr) {
