@@ -1119,8 +1119,16 @@ namespace dxvk {
     }
     const Rc<ManagedTexture>& tex = texRef.getManagedTexture();
     if (tex == nullptr) {
-      if (DxvkImageView* view = texRef.getImageView()) {
-        view->image()->markInTextureCache();
+      // Entries with a host's key leave with remixapi_DestroyTexture instead.
+      const DxvkImageView* pView = texRef.getImageView();
+      if (pView != nullptr && !pView->image()->isInTextureCache() &&
+          texRef.getUniqueKey() == handleOrUniqueKey(kInvalidTextureKey, pView->handle())) {
+        pView->image()->setInTextureCache(true);
+        // The application can release a texture before its first draw gets here,
+        // and a material that was kept elsewhere can bring a released texture back.
+        if (pView->image()->isHeldAfterAppRelease()) {
+          noteAppTextureReleased(pView->image());
+        }
       }
       return;
     }
@@ -1313,6 +1321,11 @@ namespace dxvk {
         released.insert(image);
       }
     }
+    for (const AppRelease& release : m_appReleasedPending) {
+      if (released.count(release.image.ptr()) != 0) {
+        release.image->setInTextureCache(false);
+      }
+    }
     if (ctx != nullptr) {
       ctx->unbindImageViews(released);
     }
@@ -1320,6 +1333,24 @@ namespace dxvk {
       std::remove_if(m_appReleasedPending.begin(), m_appReleasedPending.end(),
                      [&](const AppRelease& release) { return released.count(release.image.ptr()) != 0; }),
       m_appReleasedPending.end());
+  }
+
+  bool RtxTextureManager::isTextureInUse(size_t uniqueKey) const {
+    uint32_t index = 0;
+    return m_textureCache.find(TextureRef::keyProbe(uniqueKey), index) && index < m_slotRefs.size() && m_slotRefs[index] > 0;
+  }
+
+  void RtxTextureManager::releaseUnusedTexture(DxvkContext& ctx, size_t uniqueKey) {
+    const TextureRef probe = TextureRef::keyProbe(uniqueKey);
+    uint32_t index = 0;
+    if (!m_textureCache.find(probe, index)) {
+      return;
+    }
+    assert(!isTextureInUse(uniqueKey));
+    if (const DxvkImageView* pView = m_textureCache.at(index).getImageView()) {
+      ctx.unbindImageViews({ pView->image().ptr() });
+    }
+    m_textureCache.free(probe);
   }
 
   void RtxTextureManager::countPendingAppReleases(std::unordered_map<const DxvkImage*, uint32_t>& counts) const {

@@ -190,8 +190,8 @@ namespace dxvk {
     }
     // NV-DXVK end
 
-    // Any thread. The application released the texture that owns image. Its game texture entries leave
-    // the cache in releaseAppTextures, once no instance's material uses them.
+    // Any thread. The application released the texture that owns image, or Remix no longer needs an image it made from
+    // one. The image's entries leave the cache in releaseAppTextures, once no instance's material uses them.
     void noteAppTextureReleased(const Rc<DxvkImage>& image);
 
     // CS thread, once per frame. Frees the game texture entries of the images noteAppTextureReleased
@@ -201,6 +201,12 @@ namespace dxvk {
 
     // CS thread. Adds the images queued by noteAppTextureReleased that releaseAppTextures has not let go yet.
     void countPendingAppReleases(std::unordered_map<const DxvkImage*, uint32_t>& counts) const;
+
+    // CS thread. Whether the surface material of a live instance uses the entry of uniqueKey.
+    bool isTextureInUse(size_t uniqueKey) const;
+
+    // CS thread. Frees the entry of uniqueKey, which no live instance may use, and unbinds its view from ctx's resource slots.
+    void releaseUnusedTexture(DxvkContext& ctx, size_t uniqueKey);
 
     static constexpr uint32_t kAppReleaseDelayFrames = 4;
     // Entries a live instance still used are checked again after this many frames.

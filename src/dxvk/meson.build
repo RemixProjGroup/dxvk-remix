@@ -240,6 +240,7 @@ dxvk_src = files([
   'rtx_render/rtx_denoise.cpp',
   'rtx_render/rtx_denoise.h',
   'rtx_render/rtx_denoise_type.h',
+  'rtx_render/rtx_derived_texture_cache.h',
   'rtx_render/rtx_dlfg.cpp',
   'rtx_render/rtx_dlfg.h',
   'rtx_render/rtx_dlss.cpp', 
