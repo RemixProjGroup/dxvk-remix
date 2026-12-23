@@ -44,9 +44,10 @@ namespace dxvk {
                "Keeps textures, geometry, ray tracing structures and opacity micromaps in video memory while they are only "
                "out of view, so turning back to them costs no loading and no rebuilding. When memory use reaches "
                "rtx.vramBudget.elevatedPercent, the ones that were out of view the longest go, until it is "
-               "rtx.vramBudget.hysteresisPercent below that. Nothing that was in view in the last 10 seconds goes. Memory use "
-               "then stays close to that limit in a long session, which is no leak: the memory report in the menu shows how "
-               "much is only kept. Needs rtx.vramBudget.enable.");
+               "rtx.vramBudget.hysteresisPercent below that. Nothing that was in view in the last 10 seconds goes. Geometry that "
+               "changes all the time, such as animated characters and particles, is not kept. Memory use then stays close to "
+               "that limit in a long session, which is no leak: the memory report in the menu shows how much is only kept. "
+               "Needs rtx.vramBudget.enable.");
 
   public:
     explicit OutOfViewMemory(DxvkDevice* device)

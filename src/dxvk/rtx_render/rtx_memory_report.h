@@ -146,6 +146,7 @@ namespace dxvk {
     // The steps of a pass. Each sums up into its own Sums, so it can start over when its container is rehashed.
     enum class Phase : uint32_t {
       DrawnGeometry,     // Geometry of draws, SceneManager::m_drawCallCache.
+      KeptGeometry,      // DrawCallCache::getKept.
       RetainedGeometry,  // Geometry of retained instances, RetainedScene::m_geometry.
       RetainedEntries,   // The retained instances, whose meshes and materials are in use even while they are hidden.
       Micromaps,

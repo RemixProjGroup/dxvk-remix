@@ -22,6 +22,7 @@
 #pragma once
 
 #include <vector>
+#include <functional>
 #include <limits>
 #include <unordered_map>
 
@@ -30,6 +31,7 @@
 
 #include "rtx_types.h"
 #include "rtx_common_object.h"
+#include "rtx_out_of_view_rules.h"
 
 namespace dxvk 
 {
@@ -59,10 +61,30 @@ public:
   // Erase entries with erase(), which also drops them from the exact match index
   MultimapType::iterator erase(MultimapType::iterator iter);
 
+  // rtx.memory.keepOutOfView: entries that nothing draws now and that stay for a quick return.
+  // They are not in getEntries(). get() brings one back, at the same address, for a draw that matches it exactly.
+  // The key hashes what get() compares for that. The group is the API mesh the entry was drawn from.
+  using KeptEntries = KeptObjects<XXH64_hash_t, MultimapType::node_type, XXH64_hash_passthrough>;
+  // Called for an entry right before it goes.
+  using ReleaseFunction = std::function<void(BlasEntry&)>;
+
+  const KeptEntries::Map& getKept() const { return m_kept.objects(); }
+  // Returns true when no kept entry matches the same draws.
+  bool canKeep(const BlasEntry& entry) const;
+  // Moves an entry without buffer slots and instances out of getEntries(). Returns the entry after it.
+  MultimapType::iterator keep(MultimapType::iterator iter);
+  // Once per frame. Drops the longest unused of the kept entries while memory is short.
+  void dropKept(const ReleaseFunction& release);
+  // Drops the kept entries that were drawn from this API mesh.
+  void dropKeptOfMesh(uint64_t mesh, const ReleaseFunction& release);
+  // Drops the kept entries that were drawn from any API mesh.
+  void dropKeptOfMeshes(const ReleaseFunction& release);
+
   void clear() {
     m_entries.clear();
     m_exactMatchIndex.clear();
     m_exactMatchKeys.clear();
+    m_kept.clear();
   }
   
 private:
@@ -73,6 +95,10 @@ private:
   // The index key of each indexed entry, so erase() can drop its slot
   std::unordered_map<const BlasEntry*, XXH64_hash_t> m_exactMatchKeys;
 
+  KeptEntries m_kept;
+  ReturnCounter<XXH64_hash_t> m_keptReturns;
+
+  void index(BlasEntry* entry, XXH64_hash_t exactKey);
   void unindex(const BlasEntry* entry);
   CacheState findInBucket(const SceneDraw& drawCall, BlasEntry** out);
   BlasEntry* allocateEntry(XXH64_hash_t hash, const SceneDraw& drawCall);

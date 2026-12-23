@@ -175,6 +175,9 @@ namespace dxvk {
     case Phase::DrawnGeometry:
       return walk(scene.m_drawCallCache.getEntries(), [&](const auto& item) { addGeometry(item.second, sums); });
 
+    case Phase::KeptGeometry:
+      return walk(scene.m_drawCallCache.getKept(), [&](const auto& item) { addGeometry(item.second.object.mapped(), sums); });
+
     case Phase::RetainedGeometry:
       if (!walk(scene.m_retainedScene->m_geometry, [&](const auto& item) { addGeometry(item.second->blas, sums); })) {
         return false;
@@ -298,11 +301,11 @@ namespace dxvk {
     found.isComplete = true;
     found.frame = m_device->getCurrentFrameId();
 
-    const Amount drawn = sums(Phase::DrawnGeometry).unused;
-    const Amount retained = sums(Phase::RetainedGeometry).unused;
-    const uint64_t unusedBlasBytes = sums(Phase::DrawnGeometry).accelerationBytes + sums(Phase::RetainedGeometry).accelerationBytes;
-    found.unusedGeometry.add(drawn);
-    found.unusedGeometry.add(retained);
+    uint64_t unusedBlasBytes = 0;
+    for (const Phase phase : { Phase::DrawnGeometry, Phase::KeptGeometry, Phase::RetainedGeometry }) {
+      found.unusedGeometry.add(sums(phase).unused);
+      unusedBlasBytes += sums(phase).accelerationBytes;
+    }
     found.contents[DxvkMemoryStats::Category::RTXSceneGeometry].keptBytes = found.unusedGeometry.bytes;
     found.contents[DxvkMemoryStats::Category::RTXAccelerationStructure].keptBytes = acceleration.pooledIdleBytes + unusedBlasBytes;
     found.contents[DxvkMemoryStats::Category::RTXOpacityMicromap].keptBytes = sums(Phase::Micromaps).unused.bytes;
@@ -432,7 +435,8 @@ namespace dxvk {
     }
 
     constexpr uint32_t kManyFrames = 60;
-    if (!m_hintedGeometry && RtxOptions::numFramesToKeepBLAS() > kManyFrames && figures.unusedGeometry.bytes >= kManyBytes) {
+    if (!m_hintedGeometry && !figures.keepsOutOfView && RtxOptions::numFramesToKeepBLAS() > kManyFrames &&
+        figures.unusedGeometry.bytes >= kManyBytes) {
       m_hintedGeometry = true;
       Logger::warn(str::format("[Memory] rtx.numFramesToKeepBLAS is ", RtxOptions::numFramesToKeepBLAS(),
         ", so geometry that nothing uses any more stays for that many frames: ", describe(figures.unusedGeometry),

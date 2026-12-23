@@ -312,6 +312,13 @@ namespace dxvk {
     categories.clr(category);
   }
 
+  void SceneDraw::reduceToHashes() {
+    SceneDraw reduced;
+    reduced.geometryData.hashes = getGeometryData().hashes;
+    reduced.skinningData.boneHash = skinningData.boneHash;
+    *this = reduced;
+  }
+
   BlasEntry::BlasEntry(const SceneDraw& input_)
     : input(input_) {
     }

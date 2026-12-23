@@ -663,6 +663,10 @@ struct SceneDraw {
     overrides.cullMode = overriddenCullMode;
   }
 
+  // Lets go of every buffer, texture and mesh.
+  // Only the hashes stay that tell the geometry and its pose from others.
+  void reduceToHashes();
+
 protected:
   friend struct FrontendSceneSeam;
 
@@ -863,6 +867,13 @@ struct BlasEntry {
 
   void clearMaterialCache() {
     m_materials.clear();
+  }
+
+  // For geometry that stays although nothing draws it, so that nothing the game released stays with it.
+  // A draw that uses the entry again sets the input first.
+  void releaseInput() {
+    clearMaterialCache();
+    input.reduceToHashes();
   }
 
   // The materials of other draws of this geometry in the frame it was last touched, keyed by material hash.

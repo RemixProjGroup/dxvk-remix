@@ -25,8 +25,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <iterator>
 #include <list>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 
@@ -206,6 +208,99 @@ namespace dxvk {
     ReturnBackoff m_backoff { kMaxWaitScale };
   };
 
+  // Objects that a cache set aside because nothing uses them now, until something needs the same content again.
+  // The key says what the content is. The objects of one group can go together, for example when their source is gone.
+  //
+  // Not thread safe. A release function gets the object right before it goes.
+  template<typename Key, typename Object, typename KeyHash = std::hash<Key>>
+  class KeptObjects {
+  public:
+    struct Kept {
+      Object object;
+      uint64_t group = 0;
+      typename LastUseList<Key>::Handle lastUse;
+    };
+    using Map = std::unordered_map<Key, Kept, KeyHash>;
+
+    const Map& objects() const { return m_objects; }
+    LastUseList<Key>& order() { return m_order; }
+    bool contains(const Key& key) const { return m_objects.find(key) != m_objects.end(); }
+
+    // No object with this key may be kept yet. Group 0 is no group.
+    void keep(const Key& key, uint64_t group, Object&& object, uint64_t nowMs) {
+      m_objects.emplace(key, Kept { std::move(object), group, m_order.add(key, nowMs) });
+      if (group != 0) {
+        m_groups.emplace(group, key);
+      }
+    }
+
+    std::optional<Object> take(const Key& key) {
+      const auto kept = m_objects.find(key);
+      if (kept == m_objects.end()) {
+        return std::nullopt;
+      }
+      std::optional<Object> object = std::move(kept->second.object);
+      remove(kept);
+      return object;
+    }
+
+    template<typename Release>
+    void drop(const Key& key, const Release& release) {
+      const auto kept = m_objects.find(key);
+      if (kept != m_objects.end()) {
+        release(kept->second.object);
+        remove(kept);
+      }
+    }
+
+    template<typename Release>
+    void dropGroup(uint64_t group, const Release& release) {
+      for (auto member = m_groups.find(group); member != m_groups.end(); member = m_groups.find(group)) {
+        // A copy, because the member goes first.
+        const Key key = member->second;
+        drop(key, release);
+      }
+    }
+
+    template<typename Release>
+    void dropAllGroups(const Release& release) {
+      while (!m_groups.empty()) {
+        dropGroup(m_groups.begin()->first, release);
+      }
+    }
+
+    template<typename Release>
+    void dropAll(const Release& release) {
+      for (auto& [key, kept] : m_objects) {
+        release(kept.object);
+      }
+      clear();
+    }
+
+    void clear() {
+      m_objects.clear();
+      m_groups.clear();
+      m_order.clear();
+    }
+
+  private:
+    void remove(typename Map::iterator kept) {
+      const auto members = m_groups.equal_range(kept->second.group);
+      for (auto member = members.first; member != members.second; ++member) {
+        if (member->second == kept->first) {
+          m_groups.erase(member);
+          break;
+        }
+      }
+      m_order.erase(kept->second.lastUse);
+      m_objects.erase(kept);
+    }
+
+    Map m_objects;
+    std::unordered_multimap<uint64_t, Key> m_groups;
+    LastUseList<Key> m_order;
+  };
+
   // Says when something that is only kept has to go, and how much of it.
   //
   // Dropping starts when the memory in use reaches the upper line and stops below the lower one, so it does not swing
@@ -215,6 +310,7 @@ namespace dxvk {
     enum Kind : uint32_t {
       Textures,
       Micromaps,
+      DrawnGeometry,     // Geometry of draws, DrawCallCache::getKept.
       RetainedGeometry,  // Geometry of retained instances, RetainedScene::m_geometry.
       HiddenDraws,       // Hidden retained instances drawn through the draw call cache.
       KindCount

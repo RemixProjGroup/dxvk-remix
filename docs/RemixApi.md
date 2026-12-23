@@ -2585,7 +2585,7 @@ the game runs names what is never released:
 | `releasedTexturesInMaterials` | Those that an API material still names. The runtime keeps them, because it could not get them back. | `DestroyMaterial`, or `remixapi_UpdateMaterial` with other textures |
 | `releasedTexturesForTagging` | Those that `rtx.keepTexturesForTagging` keeps. | Turning that option off |
 | `releasedImportTextures` | D3D11 textures that the game released and that only a token of `remixapi_PrepareD3D11Texture` keeps. | `remixapi_ReleaseD3D11Texture` |
-| `unusedGeometry` | Scene geometry without an object in the scene, with its acceleration structures. | The runtime, after `rtx.numFramesToKeepBLAS` frames |
+| `unusedGeometry` | Scene geometry without an object in the scene, with its acceleration structures. | The runtime, after `rtx.numFramesToKeepBLAS` frames. While `rtx.memory.keepOutOfView` is on, when memory runs short or when you destroy the mesh |
 
 An unused object is not always a leak: a host that keeps meshes for a quick
 return has some all the time. `unusedTextures` knows only textures that a surface

@@ -486,9 +486,7 @@ namespace dxvk {
             auto range = entries.equal_range(candidate.first);
             for (auto it = range.first; it != range.second; ++it) {
               if (&it->second == candidate.second) {
-                unregisterGeometryBuffers(it->second.modifiedGeometryData);
-                m_accelManager.retireDynamicBlas(ctx, it->second);
-                m_drawCallCache.erase(it);
+                collectDrawnGeometry(ctx, it);
                 break;
               }
             }
@@ -498,15 +496,14 @@ namespace dxvk {
         for (auto iter = entries.begin(); iter != entries.end(); ) {
           if (iter->second.frameLastTouched < oldestFrame &&
               iter->second.getLinkedInstances().empty()) {
-            unregisterGeometryBuffers(iter->second.modifiedGeometryData);
-            m_accelManager.retireDynamicBlas(ctx, iter->second);
-            iter = m_drawCallCache.erase(iter);
+            iter = collectDrawnGeometry(ctx, iter);
           } else {
             ++iter;
           }
         }
       }
     }
+    m_drawCallCache.dropKept([&](BlasEntry& entry) { m_accelManager.retireDynamicBlas(ctx, entry); });
     gcPhase(kPrepNestedGcGeometry);
 
     // ReplacementInstance GC: marks owned instances/lights for GC
@@ -524,6 +521,53 @@ namespace dxvk {
     m_lightManager.garbageCollection(getCamera());
     m_rayPortalManager.garbageCollection();
     gcPhase(kPrepNestedGcInstancesAndRest);
+  }
+
+  DrawCallCache::MultimapType::iterator SceneManager::collectDrawnGeometry(const Rc<DxvkContext>& ctx,
+                                                                           DrawCallCache::MultimapType::iterator iter) {
+    BlasEntry& entry = iter->second;
+    unregisterGeometryBuffers(entry.modifiedGeometryData);
+    if (mayKeepGeometry(entry, entry.frameLastTouched) && m_drawCallCache.canKeep(entry)) {
+      return m_drawCallCache.keep(iter);
+    }
+    m_accelManager.retireDynamicBlas(ctx, entry);
+    return m_drawCallCache.erase(iter);
+  }
+
+  bool SceneManager::mayKeepGeometry(const BlasEntry& entry, uint32_t lastUseFrame) const {
+    // Geometry that changes all the time never comes back as it was, so only what stood still for about a second stays.
+    constexpr uint32_t kStillFrames = 60;
+    if (!m_device->getCommon()->metaOutOfViewMemory().isActive() || lastUseFrame < entry.frameLastUpdated + kStillFrames) {
+      return false;
+    }
+    const RaytraceGeometry& built = entry.modifiedGeometryData;
+    const auto isDisplaced = [](const Rc<DxvkBuffer>& buffer) { return buffer != nullptr && buffer->isDisplaced(); };
+    if (entry.getMemorySize().total() == 0 || isDisplaced(built.indexCacheBuffer) || isDisplaced(built.historyBuffer[0])) {
+      return false;
+    }
+    // Without rtx.ommHoldBoundMicromaps the micromaps of an unused structure can be gone when it returns.
+    const PooledBlas* blas = entry.dynamicBlas.ptr();
+    if (blas != nullptr && blas->opacityMicromapSourceHash != kEmptyHash && blas->boundOmms.empty()) {
+      return false;
+    }
+    const RasterGeometry& geometry = entry.input.getGeometryData();
+    if (geometry.externalMesh == nullptr) {
+      return true;
+    }
+    // What the host destroyed or changed does not come back.
+    const std::shared_ptr<const std::vector<RasterGeometry>> submeshes = m_pReplacer->accessExternalMesh(geometry.externalMesh);
+    const XXH64_hash_t hash = geometry.getHashForRule<rules::FullGeometryHash>();
+    return std::any_of(submeshes->begin(), submeshes->end(), [hash](const RasterGeometry& submesh) {
+      return submesh.getHashForRule<rules::FullGeometryHash>() == hash;
+    });
+  }
+
+  void SceneManager::dropKeptGeometryOfMesh(const Rc<DxvkContext>& ctx, uint64_t mesh) {
+    m_drawCallCache.dropKeptOfMesh(mesh, [&](BlasEntry& entry) { m_accelManager.retireDynamicBlas(ctx, entry); });
+  }
+
+  void SceneManager::dropKeptGeometryOfMeshes(const Rc<DxvkContext>& ctx) {
+    m_drawCallCache.dropKeptOfMeshes([&](BlasEntry& entry) { m_accelManager.retireDynamicBlas(ctx, entry); });
   }
 
   void SceneManager::onDestroy() {
@@ -2018,6 +2062,10 @@ namespace dxvk {
       return true;
     };
     const auto moveGeometry = [&](BlasEntry& blas) {
+      // What nothing uses moves once it is used again.
+      if (blas.getLinkedInstances().empty()) {
+        return;
+      }
       // Skinning has a command list of its own, which is submitted after this one when it is still pending.
       // It would write its pose into the old buffer after the copy.
       if (pendingSkinningBatch != 0 && blas.skinnedBatch == pendingSkinningBatch) {
@@ -6027,7 +6075,7 @@ namespace dxvk {
     uint32_t entries = 0, doubleBuffered = 0, shared = 0, unlinked = 0;
     size_t linkedInstances = 0;
     VkDeviceSize indexBytes = 0, vertexBytes = 0, historyBytes = 0;
-    for (auto& [hash, entry] : m_drawCallCache.getEntries()) {
+    const auto addEntry = [&](const BlasEntry& entry) {
       entries++;
       const RaytraceGeometry& geo = entry.modifiedGeometryData;
       indexBytes += geo.indexCacheBuffer != nullptr ? geo.indexCacheBuffer->info().size : 0;
@@ -6040,22 +6088,14 @@ namespace dxvk {
       linkedInstances += linked;
       shared += linked > 1 ? 1 : 0;
       unlinked += linked == 0 ? 1 : 0;
+    };
+    for (const auto& [hash, entry] : m_drawCallCache.getEntries()) {
+      addEntry(entry);
     }
-    // The retained scene's own geometry, counted the same way.
-    m_retainedScene->forEachGeometry([&](const BlasEntry& entry) {
-      entries++;
-      const RaytraceGeometry& geo = entry.modifiedGeometryData;
-      indexBytes += geo.indexCacheBuffer != nullptr ? geo.indexCacheBuffer->info().size : 0;
-      vertexBytes += geo.historyBuffer[0] != nullptr ? geo.historyBuffer[0]->info().size : 0;
-      if (geo.historyBuffer[1] != nullptr) {
-        doubleBuffered++;
-        historyBytes += geo.historyBuffer[1]->info().size;
-      }
-      const size_t linked = entry.getLinkedInstances().size();
-      linkedInstances += linked;
-      shared += linked > 1 ? 1 : 0;
-      unlinked += linked == 0 ? 1 : 0;
-    });
+    for (const auto& [hash, kept] : m_drawCallCache.getKept()) {
+      addEntry(kept.object.mapped());
+    }
+    m_retainedScene->forEachGeometry(addEntry);
 
     AccelManager::MemoryBreakdown as;
     m_accelManager.getMemoryBreakdown(as);

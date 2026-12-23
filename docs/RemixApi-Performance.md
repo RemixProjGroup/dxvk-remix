@@ -535,7 +535,9 @@ off while you play. A count that only rises names objects you never destroy. The
 
 **Expect a full card with `rtx.memory.keepOutOfView`.** The runtime then keeps what is only out of view until memory use
 reaches `rtx.vramBudget.elevatedPercent`, so the driver's figure climbs to that line and stays there. That is no leak.
-`usageBytes` leaves out what is only kept, and the memory report in the menu shows how much it is.
+`usageBytes` leaves out what is only kept, and the memory report in the menu shows how much it is. The geometry of an
+instance that you destroyed is part of that, and coming back to it costs no geometry copy or BLAS build. It goes at once
+when you destroy or change its mesh.
 
 **Never gate your loading on driver usage.** Allocated and usage figures include free space inside the allocator's
 chunks, which does not shrink when you free things. One host paused its resolves above 90% of allocated memory. With

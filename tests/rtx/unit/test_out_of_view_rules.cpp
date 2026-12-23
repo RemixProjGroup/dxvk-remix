@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "../../../src/dxvk/rtx_render/rtx_out_of_view_rules.h"
@@ -39,6 +41,7 @@ namespace {
     }
   }
 
+  using dxvk::KeptObjects;
   using dxvk::LastUseList;
   using dxvk::OutOfViewBudget;
   using dxvk::ReturnCounter;
@@ -203,6 +206,44 @@ namespace {
     expect(budget.dueBytes() == 99 * kMB, "and does not count");
   }
 
+  void testKeptObjects() {
+    using Object = std::unique_ptr<int>;
+    KeptObjects<uint32_t, Object> kept;
+    int released = 0;
+    const auto release = [&released](Object& object) { released += *object; };
+    constexpr uint64_t kMeshA = 7;
+    constexpr uint64_t kMeshB = 8;
+    kept.keep(1, kMeshA, std::make_unique<int>(1), 0);
+    kept.keep(2, kMeshA, std::make_unique<int>(10), 10);
+    kept.keep(3, kMeshB, std::make_unique<int>(100), 20);
+    kept.keep(4, 0, std::make_unique<int>(1000), 30);
+    kept.keep(5, 0, std::make_unique<int>(10000), 40);
+    kept.order().update(kOutOfViewWaitMs + 15, kOutOfViewWaitMs, [](uint32_t) { return 5; });
+    expect(kept.order().dueCount() == 2 && kept.order().begin()->key == 1, "the longest unused is due first");
+
+    const std::optional<Object> taken = kept.take(1);
+    expect(taken.has_value() && **taken == 1 && !kept.contains(1), "an object comes back whole");
+    expect(!kept.take(1).has_value(), "but only once");
+    expect(released == 0 && kept.order().dueCount() == 1 && kept.order().dueBytes() == 5, "and is no longer due");
+
+    kept.dropGroup(kMeshA, release);
+    expect(released == 10 && kept.objects().size() == 3, "a group goes together, without what came back");
+    kept.dropGroup(kMeshA, release);
+    kept.dropGroup(12345, release);
+    expect(released == 10, "a group that is gone does nothing");
+    kept.dropAllGroups(release);
+    expect(released == 110 && kept.contains(4) && kept.contains(5), "what has no group stays");
+    kept.drop(4, release);
+    kept.drop(4, release);
+    expect(released == 1110 && kept.order().size() == 1, "one object goes once");
+    kept.keep(4, kMeshA, std::make_unique<int>(2), 50);
+    kept.dropAll(release);
+    expect(released == 11112 && kept.objects().empty() && kept.order().size() == 0, "in the end all of them go");
+    kept.keep(4, kMeshA, std::make_unique<int>(3), 60);
+    kept.dropGroup(kMeshA, release);
+    expect(released == 11115, "and nothing of the earlier ones is left in a group");
+  }
+
   struct SwingResult {
     uint64_t firstReturns = 0;  // In the first half of the run.
     uint64_t lastReturns = 0;   // In the second half.
@@ -287,6 +328,7 @@ int main() {
   testList();
   testListRandom();
   testReturns();
+  testKeptObjects();
   testBudget();
   testOrderOfCaches();
   testSwingingCamera();

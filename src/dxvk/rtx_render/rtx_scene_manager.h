@@ -661,6 +661,15 @@ private:
   // Release all buffer-cache slots held by geo. Called when a BlasEntry is GC'd.
   void unregisterGeometryBuffers(RaytraceGeometry& geo);
 
+  // Erases geometry that nothing draws any more, or keeps it out of the way for a quick return
+  // (rtx.memory.keepOutOfView). Returns the entry after it.
+  DrawCallCache::MultimapType::iterator collectDrawnGeometry(const Rc<DxvkContext>& ctx, DrawCallCache::MultimapType::iterator iter);
+  // Returns true when geometry that nothing has used since lastUseFrame may stay for a quick return.
+  bool mayKeepGeometry(const BlasEntry& entry, uint32_t lastUseFrame) const;
+  // For API meshes that the host destroyed or changed.
+  void dropKeptGeometryOfMesh(const Rc<DxvkContext>& ctx, uint64_t mesh);
+  void dropKeptGeometryOfMeshes(const Rc<DxvkContext>& ctx);
+
   // Release every BlasEntry's buffer slots and assert the active count reaches zero.
   // Called from clear() to detect registration/release imbalances before wiping the table.
   void verifyAndReleaseBufferCache();

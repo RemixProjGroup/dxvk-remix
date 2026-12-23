@@ -1277,6 +1277,9 @@ namespace dxvk {
       if (input.getHashForRule<rules::FullGeometryHash>() == built.getHashForRule<rules::FullGeometryHash>() &&
           drawCall.getSkinningState().boneHash == blas.input.getSkinningState().boneHash) {
         // Same geometry: another instance of it, possibly with another material.
+        if (geometry->isStripped) {
+          useAgain(*geometry, drawCall);
+        }
         blas.cacheMaterial(drawCall.getMaterialData());
       } else if (input.sameTopology(built) && (geometry->frameUpdated != frame || key.owner != 0) && !jump.jumped) {
         // RefreshGeometry or a new pose: same topology, new vertex data or bones. Update in place (refit, history),
@@ -1341,7 +1344,7 @@ namespace dxvk {
       blas.mustStayVisible = isOnScreen;
       if (m_scene.onSceneObjectAdded(ctx, drawCall, &blas) == SceneManager::ObjectCacheState::kOutOfMemory) {
         notes.isOutOfMemory = true;
-        if (found == m_geometry.end()) {
+        if (found == m_geometry.end() || found->second->isStripped) {
           return nullptr;
         }
         // The geometry with the last topology stays until there is room for the new one.
@@ -1358,12 +1361,13 @@ namespace dxvk {
         }
         std::unique_ptr<Geometry> old = std::move(found->second);
         m_geometry.erase(found);
-        if (old->users == 0 && !old->queuedForFree) {
-          old->queuedForFree = true;
-          old->unusedSince = frame;
-          m_geometryFree.push_back(old.get());
-        }
         old->retired = true;
+        if (old->isStripped) {
+          freeKept(*old);
+        } else if (old->users == 0) {
+          queueForFree(*old);
+          noteChangedUse(*old);
+        }
         m_retiredGeometry.push_back(std::move(old));
       }
       geometry = created.get();
@@ -1432,10 +1436,16 @@ namespace dxvk {
       geometry->hiddenUsers -= wasOutOfView ? 1 : 0;
     }
     noteChangedUse(*geometry);
-    if (geometry->users == 0 && !geometry->queuedForFree) {
-      geometry->queuedForFree = true;
-      geometry->unusedSince = m_scene.device()->getCurrentFrameId();
-      m_geometryFree.push_back(geometry);
+    if (geometry->users == 0) {
+      queueForFree(*geometry);
+    }
+  }
+
+  void RetainedScene::queueForFree(Geometry& geometry) {
+    if (!geometry.queuedForFree) {
+      geometry.queuedForFree = true;
+      geometry.unusedSince = m_scene.device()->getCurrentFrameId();
+      m_geometryFree.push_back(&geometry);
     }
   }
 
@@ -1464,6 +1474,14 @@ namespace dxvk {
       if (!geometry->blas.getLinkedInstances().empty() || (!geometry->isDropped && frame - geometry->unusedSince < keepFrames)) {
         m_geometryFree[kept++] = geometry;
         continue;
+      }
+      if (mayKeep(*geometry)) {
+        geometry->queuedForFree = false;
+        keepUnused(*geometry);
+        continue;
+      }
+      if (geometry->outOfView.has_value()) {
+        m_outOfViewGeometry.erase(*geometry->outOfView);
       }
       m_scene.unregisterGeometryBuffers(geometry->blas.modifiedGeometryData);
       if (ctx != nullptr) {
@@ -1511,10 +1529,63 @@ namespace dxvk {
     }
   }
 
+  bool RetainedScene::mayKeep(const Geometry& geometry) const {
+    // Geometry that an entry owns has that entry's pose or shape.
+    return !geometry.isDropped && !geometry.retired && geometry.key.owner == 0 &&
+           m_scene.mayKeepGeometry(geometry.blas, geometry.unusedSince);
+  }
+
+  void RetainedScene::keepUnused(Geometry& geometry) {
+    m_scene.unregisterGeometryBuffers(geometry.blas.modifiedGeometryData);
+    geometry.blas.releaseInput();
+    geometry.isStripped = true;
+    m_keptByMesh.emplace(geometry.key.mesh, &geometry);
+    if (!geometry.outOfView.has_value()) {
+      geometry.outOfView = m_outOfViewGeometry.add(&geometry, m_useClock.now());
+    }
+  }
+
+  void RetainedScene::useAgain(Geometry& geometry, const SceneDraw& drawCall) {
+    forgetKept(geometry);
+    geometry.isStripped = false;
+    geometry.blas.input = drawCall;
+    m_scene.updateBufferCache(&geometry.blas);
+  }
+
+  // Does nothing after freeKept.
+  void RetainedScene::forgetKept(Geometry& geometry) {
+    const auto ofMesh = m_keptByMesh.equal_range(geometry.key.mesh);
+    for (auto it = ofMesh.first; it != ofMesh.second; ++it) {
+      if (it->second == &geometry) {
+        m_keptByMesh.erase(it);
+        break;
+      }
+    }
+  }
+
+  void RetainedScene::freeKept(Geometry& geometry) {
+    forgetKept(geometry);
+    geometry.isDropped = true;
+    noteChangedUse(geometry);
+    queueForFree(geometry);
+  }
+
+  void RetainedScene::freeKeptOfMesh(uintptr_t mesh) {
+    for (auto it = m_keptByMesh.find(mesh); it != m_keptByMesh.end(); it = m_keptByMesh.find(mesh)) {
+      freeKept(*it->second);
+    }
+  }
+
+  void RetainedScene::freeAllKept() {
+    while (!m_keptByMesh.empty()) {
+      freeKept(*m_keptByMesh.begin()->second);
+    }
+  }
+
   void RetainedScene::trackChangedUse() {
     for (Geometry* geometry : m_changedUse) {
       geometry->isUseChanged = false;
-      const bool isOutOfView = geometry->users != 0 && geometry->hiddenUsers == geometry->users;
+      const bool isOutOfView = geometry->users != 0 ? geometry->hiddenUsers == geometry->users : mayKeep(*geometry);
       if (isOutOfView == geometry->outOfView.has_value()) {
         continue;
       }
@@ -1555,6 +1626,8 @@ namespace dxvk {
     constexpr uint32_t kMaxDropsPerFrame = 32;
     OutOfViewMemory& outOfView = m_scene.device()->getCommon()->metaOutOfViewMemory();
     if (!outOfView.isActive()) {
+      freeAllKept();
+      trackChangedUse();
       return;
     }
     OutOfViewBudget& budget = outOfView.budget();
@@ -1614,6 +1687,15 @@ namespace dxvk {
 
   // Releases the hidden entries that use it. Their other geometry stays while something else uses it.
   void RetainedScene::dropGeometry(Geometry& geometry) {
+    if (geometry.isStripped) {
+      freeKept(geometry);
+      return;
+    }
+    if (geometry.users == 0) {
+      geometry.isDropped = true;
+      noteChangedUse(geometry);
+      return;
+    }
     std::vector<uint64_t> handles;
     handles.reserve(geometry.blas.getLinkedInstances().size());
     for (const RtInstance* instance : geometry.blas.getLinkedInstances()) {
@@ -1668,7 +1750,7 @@ namespace dxvk {
 
   // ---- frame ----------------------------------------------------------------------------------------------------
 
-  void RetainedScene::consumeInvalidations() {
+  void RetainedScene::consumeInvalidations(const Rc<DxvkContext>& ctx) {
     AssetReplacer& replacer = *m_scene.m_pReplacer;
     // Mods, reloads, variants: everything direct is rebuilt.
     bool all = false;
@@ -1691,6 +1773,9 @@ namespace dxvk {
         all = !first;
       }
       m_modChanges.reset();
+      // The list of changed meshes may be part of this change (AssetReplacer::noteChangedExternalAsset).
+      freeAllKept();
+      m_scene.dropKeptGeometryOfMeshes(ctx);
     }
     // The texture cache was cleared (VRAM pressure, import) or an option invalidated draw-call translation: every
     // draw takes the full path this frame on the other paths too.
@@ -1718,6 +1803,8 @@ namespace dxvk {
       }
     }
     for (const uint64_t asset : m_changedAssets) {
+      freeKeptOfMesh(uintptr_t(asset));
+      m_scene.dropKeptGeometryOfMesh(ctx, asset);
       replacer.noteChangedExternalAsset(asset);
     }
     m_changedAssets.clear();
@@ -2268,7 +2355,7 @@ namespace dxvk {
     trackChangedUse();
     dropOutOfView();
     freeUnusedGeometry(ctx, frame);
-    consumeInvalidations();
+    consumeInvalidations(ctx);
     applyOrigin(origin);
 
     const uint32_t checkFrames = scene::Options::selfCheckFrames();
@@ -2394,6 +2481,7 @@ namespace dxvk {
     m_retiredGeometry.clear();
     m_geometryFree.clear();
     m_outOfViewGeometry.clear();
+    m_keptByMesh.clear();
     m_changedUse.clear();
     m_hiddenDraws.clear();
     m_settle.clear();

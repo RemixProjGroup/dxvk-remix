@@ -864,7 +864,10 @@ namespace dxvk {
     RTX_OPTION("rtx", bool, adaptiveResolutionDenoising, true, "");
     RTX_OPTION_ENV("rtx", bool, adaptiveAccumulation, true, "DXVK_USE_ADAPTIVE_ACCUMULATION", "");
     RTX_OPTION("rtx", uint32_t, numFramesToKeepInstances, 1, "");
-    RTX_OPTION("rtx", uint32_t, numFramesToKeepBLAS, 1, "");
+    RTX_OPTION("rtx", uint32_t, numFramesToKeepBLAS, 1,
+               "Geometry and its ray tracing structures stay for this many frames after the last object that used them is "
+               "gone. A high value uses more video memory and avoids building them again when the object returns. While "
+               "rtx.memory.keepOutOfView is on, geometry that stood still stays longer than that, until memory runs short.");
     RTX_OPTION("rtx", uint32_t, numFramesToKeepLights, 100, ""); // NOTE: This was the default we've had for a while, can probably be reduced...
     RTX_OPTION("rtx", bool, clearSceneOnLastExternalMeshDestroyed, true,
                "When the last mesh created through the Remix API is destroyed, immediately clear the scene and"

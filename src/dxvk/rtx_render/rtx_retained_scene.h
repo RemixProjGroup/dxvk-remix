@@ -50,7 +50,8 @@ namespace dxvk {
   // links it and it has been unused for rtx.numFramesToKeepGeometryData frames.
   //
   // With rtx.memory.keepOutOfView, instances that the host hides are released only when memory runs short, those that
-  // were hidden the longest first, and built again when they are shown.
+  // were hidden the longest first, and built again when they are shown. Geometry without instances stays as long, unless
+  // the host destroys its mesh.
   //
   // CS thread only, except the command queue's producers.
   class TransientLane;
@@ -211,6 +212,7 @@ namespace dxvk {
       bool isDropped = false;      // released for its memory, so it goes without waiting
       uint32_t unusedSince = 0;    // frame users dropped to 0
       bool queuedForFree = false;
+      bool isStripped = false;     // without buffer slots and input, until a draw uses it again
       bool retired = false;        // replaced under its key, owned by m_retiredGeometry
       // The frame a draw last created or updated it. BlasEntry::frameLastTouched cannot say this: the preserve stamps
       // (settle, the transient lane's keep) set it too, before a draw of the same frame may update the geometry.
@@ -342,9 +344,11 @@ namespace dxvk {
     uint32_t m_checkMismatches = 0;
     std::unordered_multimap<uint64_t, uint64_t> m_assetUsers;   // API mesh / material handle -> direct entry handle
 
-    // rtx.memory.keepOutOfView. Only hidden entries use the geometry in m_outOfViewGeometry. m_hiddenDraws has the hidden
-    // entries whose geometry is in the draw call cache: those with a mesh replacement, and those on the legacy lane.
+    // rtx.memory.keepOutOfView. Only hidden entries, or none at all, use the geometry in m_outOfViewGeometry.
+    // m_hiddenDraws has the hidden entries whose geometry is in the draw call cache: those with a mesh replacement, and
+    // those on the legacy lane.
     LastUseList<Geometry*> m_outOfViewGeometry;
+    std::unordered_multimap<uintptr_t, Geometry*> m_keptByMesh;  // unused geometry that stays, by GeomKey::mesh
     std::vector<Geometry*> m_changedUse;           // geometry whose users changed since trackChangedUse
     LastUseList<uint64_t> m_hiddenDraws;
     ReturnCounter<uint64_t> m_geometryReturns;     // by the hash of the geometry's key
@@ -357,6 +361,15 @@ namespace dxvk {
     void trackHiddenDraw(Entry& entry, bool isHidden);
     void dropOutOfView();
     void dropGeometry(Geometry& geometry);
+    // Unused geometry that stays, in m_keptByMesh. It goes at the next freeUnusedGeometry after freeKept.
+    bool mayKeep(const Geometry& geometry) const;
+    void keepUnused(Geometry& geometry);
+    void useAgain(Geometry& geometry, const SceneDraw& drawCall);
+    void forgetKept(Geometry& geometry);
+    void freeKept(Geometry& geometry);
+    void freeKeptOfMesh(uintptr_t mesh);
+    void freeAllKept();
+    void queueForFree(Geometry& geometry);
 
     Matrix4 rebase(const Matrix4& absolute) const;
     Entry& entryFor(uint64_t handle);
@@ -404,7 +417,7 @@ namespace dxvk {
     void settleLinked(const BlasEntry& blas);
     void applyVisibility(Entry& entry);
     void applyOrigin(const Vector3& origin);
-    void consumeInvalidations();
+    void consumeInvalidations(const Rc<DxvkContext>& ctx);
     void recheckCategories(uint32_t frame);
     void settle(uint32_t frame, FrameStats& stats);
     void freeUnusedGeometry(const Rc<DxvkContext>& ctx, uint32_t frame);
