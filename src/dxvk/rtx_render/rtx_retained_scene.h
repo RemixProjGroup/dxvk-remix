@@ -130,6 +130,8 @@ namespace dxvk {
       // Rebuilds from a new topology of geometry whose draw did not jump, which keep their history
       // (SceneManager::inheritPreviousPositions from the new positions).
       uint32_t topologyRebuilds = 0;
+      // Updates whose vertices belong to other objects than the last ones (DrawCallState::otherVertices).
+      uint32_t otherVertices = 0;
     };
     HistoryStats takeHistoryStats() {
       const HistoryStats stats = m_history;

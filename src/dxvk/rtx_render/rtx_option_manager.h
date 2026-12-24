@@ -21,6 +21,7 @@
 */
 #pragma once
 
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <memory>
@@ -106,6 +107,14 @@ namespace dxvk {
     // Load environment variable overrides for all options
     static void loadAllEnvironmentVariables();
 
+    // Writes a value in .conf form to the User layer, or to the Derived layer for a NoSave option.
+    // A value written before the layers exist is kept and applied after the config files have loaded.
+    // May be called from any thread. Takes the option update mutex.
+    static void writeUserValue(RtxOptionImpl& option, const std::string& value);
+
+    // Applies the values that writeUserValue kept. Called once the system layers exist.
+    static void applyEarlyUserValues();
+
     // ============================================================================
     // Bulk operations on all options
     // ============================================================================
@@ -134,19 +143,22 @@ namespace dxvk {
     static void clearDrawcallTranslationInvalid();
 
     // Increments each time applyPendingValues changes the resolved value of at least one option.
-    // Call this only from the dxvk-cs thread.
-    static uint32_t valueChangeGeneration() { return s_valueChangeGeneration; }
+    // Any thread may call this.
+    static uint32_t valueChangeGeneration() { return s_valueChangeGeneration.load(std::memory_order_acquire); }
 
     // Returns the names of the options whose resolved value changed since the last call, for the log, and clears them.
-    // Call this only from the dxvk-cs thread.
+    // Any thread may call this.
     static std::string takeChangedOptionNames();
 
   private:
     static std::mutex s_layerMutex;
     static bool s_drawcallTranslationInvalid;
-    static uint32_t s_valueChangeGeneration;
+    static std::atomic<uint32_t> s_valueChangeGeneration;
+    // Both guarded by the option update mutex.
     static std::vector<std::string> s_changedOptionNames;
     static uint32_t s_changedOptionsUnnamed;
+    // Guarded by the option update mutex.
+    static std::vector<std::pair<RtxOptionImpl*, std::string>> s_earlyUserValues;
     
     // Remove a layer from the registry and all options (internal use only)
     static bool unregisterLayer(const RtxOptionLayer* layer);

@@ -162,6 +162,11 @@ namespace dxvk {
     ctx->blitImage(dstImage, swizzle, srcImage, swizzle, blitInfo, filter);
   }
 
+  void RtxContext::stretchCompositeToOutput(Rc<DxvkContext> ctx, const Resources::RaytracingOutput& rtOutput) {
+    blitImageHelper(ctx, rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
+                    rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image, VK_FILTER_LINEAR);
+  }
+
   RtxContext::RtxContext(const Rc<DxvkDevice>& device)
     : DxvkContext(device) {
     // Note: This may not be the best place to check for these features/properties, they ideally would be specified as
@@ -910,6 +915,9 @@ namespace dxvk {
           dispatchNIS(rtOutput);
         } else if (m_currentUpscaler == InternalUpscaler::TAAU){
           dispatchTemporalAA(rtOutput);
+        } else if (rtOutput.m_compositeOutputExtent != rtOutput.m_finalOutputExtent) {
+          // The selected upscaler set the render resolution but could not start in this frame.
+          stretchCompositeToOutput(this, rtOutput);
         } else {
           copyImage(
             rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,

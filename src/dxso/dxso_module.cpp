@@ -30,13 +30,19 @@ namespace dxvk {
     DxsoCaptureAnalysis capture;
     capture.textureModulationScale = analyzeTextureModulation(m_header.info(), m_code.iter());
     capture.samplerRoles = analyzeSamplerRoles(m_header.info(), m_code.iter());
-    capture.baseColor = analyzeBaseColor(m_header.info(), m_code.iter());
+    capture.baseColor = analyzeBaseColor(m_header.info(), m_code.iter(), false, &capture.samplerTexcoords);
     capture.litBaseColor = analyzeBaseColor(m_header.info(), m_code.iter(), true);
     capture.math = analyzeShaderMath(m_header.info(), m_code.iter());
     if (m_header.info().type() == DxsoProgramType::VertexShader) {
       capture.outputConstants = analyzeOutputConstants(m_header.info(), m_code.iter());
+    } else {
+      capture.alphaOutput = analyzeAlphaOutput();
     }
     return capture;
+  }
+
+  DxsoAlphaOutput DxsoModule::analyzeAlphaOutput(const float* pConstants, uint32_t constantCount) const {
+    return dxvk::analyzeAlphaOutput(m_header.info(), m_code.iter(), pConstants, constantCount);
   }
 
   DxsoPermutations DxsoModule::compile(

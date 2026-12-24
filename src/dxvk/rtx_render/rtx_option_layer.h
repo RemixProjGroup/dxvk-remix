@@ -230,7 +230,9 @@ namespace dxvk {
     // ============================================================================
     
     // Save this layer's current values to its config file
-    // Returns true if save was successful, false if layer has no file path
+    // The rest of the file stays as it is: comments, options of DXVK, unknown options and hand-written values of
+    // NoSave options. Values of NoSave options that were set at runtime are not written.
+    // Returns true if save was successful, false if layer has no file path or the file cannot be written
     bool save();
     
     // Reload this layer's values from its config file, discarding any unsaved changes

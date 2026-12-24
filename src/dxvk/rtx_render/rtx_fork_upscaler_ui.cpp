@@ -206,6 +206,27 @@ namespace dxvk {
       }
     }
 
+    void showUpscalerFailure(const Rc<DxvkContext>& ctx) {
+      const UpscalerFallback::Failure* failure = ctx->getCommonObjects()->metaFSR().upscalerFallback().replacedFailure();
+      if (failure == nullptr) {
+        return;
+      }
+
+      const char* replacementName = "TAA-U";
+      if (RtxOptions::upscalerType() == UpscalerType::FSR) {
+        replacementName = "FSR";
+      } else if (RtxOptions::upscalerType() == UpscalerType::XeSS) {
+        replacementName = "XeSS";
+      }
+
+      ImGui::PushStyleColor(ImGuiCol_Text, kStatusFault);
+      ImGui::TextWrapped("%s", describeUpscalerFailure(*failure, replacementName).c_str());
+      ImGui::PopStyleColor();
+
+      const std::string cause = describeUpscalerFailureCause(*failure);
+      ImGui::TextWrapped("%s %s", cause.empty() ? "The log has the reason." : cause.c_str(), describeUpscalerRetry(*failure).c_str());
+    }
+
     void showFsrUpscalerSettings(const Rc<DxvkContext>& ctx) {
       const DxvkFSR& fsr = ctx->getCommonObjects()->metaFSR();
 

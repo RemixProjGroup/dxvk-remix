@@ -86,6 +86,11 @@ namespace dxvk {
     }
   }
 
+  // Positive results are warnings, such as for an old driver, and the call did its work.
+  static bool isXessError(xess_result_t result) {
+    return result < XESS_RESULT_SUCCESS;
+  }
+
 
 
   // Constructor with device
@@ -117,6 +122,7 @@ namespace dxvk {
     // Check if XeSS is supported on this system (use stored device pointer)
     if (!validateXeSSSupport(device())) {
       Logger::warn("XeSS: System does not support XeSS - activation failed");
+      RtxOptions::replaceFailedUpscaler(device(), UpscalerType::XeSS, "XeSS", /* hadStarted */ false, /* outOfVideoMemory */ false);
       return false;
     }
     
@@ -194,7 +200,7 @@ namespace dxvk {
       &testContext
     );
     
-    if (result == XESS_RESULT_SUCCESS) {
+    if (!isXessError(result)) {
       // Clean up test context
       xessDestroyContext(testContext);
       return true;
@@ -293,17 +299,19 @@ namespace dxvk {
       destroyXeSSContext();
     }
 
+    // Kept after a failure as well, so a failed creation is not repeated every frame with the same settings.
     m_targetExtent = targetExtent;
     m_currentPreset = currentPreset;
+    m_initFlags = m_wantedInitFlags;
 
-    createXeSSContext(targetExtent);
+    m_createResult = createXeSSContext(targetExtent);
     m_initialized = true;
   }
 
-  void DxvkXeSS::createXeSSContext(const VkExtent3D& targetExtent) {
+  xess_result_t DxvkXeSS::createXeSSContext(const VkExtent3D& targetExtent) {
     if (!device()) {
       Logger::err("XeSS: Cannot create context - no device available");
-      return;
+      return XESS_RESULT_ERROR_DEVICE;
     }
     
     // Create XeSS context using real SDK
@@ -314,10 +322,10 @@ namespace dxvk {
       &m_xessContext
     );
     
-    if (result != XESS_RESULT_SUCCESS) {
+    if (isXessError(result)) {
       Logger::err(str::format("XeSS: Failed to create context: ", xessResultToString(result)));
       m_xessContext = nullptr;
-      return;
+      return result;
     }
     
     xess_quality_settings_t quality = presetToQuality(m_currentPreset);
@@ -371,16 +379,16 @@ namespace dxvk {
     initParams.pipelineCache = VK_NULL_HANDLE;
     
     result = xessVKInit(m_xessContext, &initParams);
-    if (result != XESS_RESULT_SUCCESS) {
+    if (isXessError(result)) {
       Logger::err(str::format("XeSS: Failed to initialize context: ", xessResultToString(result)));
       xessDestroyContext(m_xessContext);
       m_xessContext = nullptr;
-      return;
+      return result;
     }
-    m_initFlags = m_wantedInitFlags;
     Logger::info(str::format("[XeSS] context created: output=", targetExtent.width, "x", targetExtent.height,
       " invertedDepth=", (m_initFlags & XESS_INIT_FLAG_INVERTED_DEPTH) != 0,
       " responsiveMask=", (m_initFlags & XESS_INIT_FLAG_RESPONSIVE_PIXEL_MASK) != 0));
+    return result;
   }
 
   uint32_t DxvkXeSS::calcRecommendedJitterSequenceLength() const {
@@ -438,15 +446,7 @@ namespace dxvk {
     bool resetHistory) {
     
     if (!isActive()) {
-      // Fallback: just copy input to output
-      renderContext->copyImage(
-        rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
-        { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        { 0, 0, 0 },
-        rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
-        { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        { 0, 0, 0 },
-        rtOutput.m_compositeOutputExtent);
+      RtxContext::stretchCompositeToOutput(renderContext, rtOutput);
       return;
     }
 
@@ -499,15 +499,9 @@ namespace dxvk {
     }
 
     if (!m_initialized || !m_xessContext) {
-      // Fallback: just copy input to output
-      renderContext->copyImage(
-        rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
-        { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        { 0, 0, 0 },
-        rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
-        { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        { 0, 0, 0 },
-        rtOutput.m_compositeOutputExtent);
+      RtxOptions::replaceFailedUpscaler(device(), UpscalerType::XeSS, "XeSS", /* hadStarted */ false,
+                                        m_createResult == XESS_RESULT_ERROR_DEVICE_OUT_OF_MEMORY);
+      RtxContext::stretchCompositeToOutput(renderContext, rtOutput);
       return;
     }
     
@@ -678,22 +672,6 @@ namespace dxvk {
 
     barriers.recordCommands(renderContext->getCommandList());
 
-    if (result != XESS_RESULT_SUCCESS) {
-      Logger::warn(str::format("XeSS: Execute failed: ", xessResultToString(result)));
-      
-      // Fallback to simple copy on failure
-      renderContext->copyImage(
-        rtOutput.m_finalOutput.resource(Resources::AccessType::Write).image,
-        { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        { 0, 0, 0 },
-        rtOutput.m_compositeOutput.image(Resources::AccessType::Read),
-        { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-        { 0, 0, 0 },
-        rtOutput.m_compositeOutputExtent);
-    } else {
-      // XeSS execution successful - removed debug logging to avoid spam
-    }
-
     // Restore barriers for output texture
     for (auto output : outputs) {
       barriers.accessImage(
@@ -711,6 +689,14 @@ namespace dxvk {
     }
     
     barriers.recordCommands(renderContext->getCommandList());
+
+    // The stretch expects the output in its tracked layout, so it comes after the barriers above.
+    if (isXessError(result)) {
+      Logger::err(str::format("XeSS: Execute failed: ", xessResultToString(result)));
+      RtxOptions::replaceFailedUpscaler(device(), UpscalerType::XeSS, "XeSS", /* hadStarted */ true,
+                                        result == XESS_RESULT_ERROR_DEVICE_OUT_OF_MEMORY);
+      RtxContext::stretchCompositeToOutput(renderContext, rtOutput);
+    }
   }
 
   void DxvkXeSS::setSetting(const uint32_t displaySize[2], const XeSSPreset preset, uint32_t outRenderSize[2]) {

@@ -95,7 +95,8 @@ namespace dxvk {
   private:
     float calcUpscaleFactor() const;
     float getUpscaleFactor(xess_quality_settings_t quality) const;
-    void createXeSSContext(const VkExtent3D& targetExtent);
+    // Leaves m_xessContext null when the returned result is an error.
+    xess_result_t createXeSSContext(const VkExtent3D& targetExtent);
     void destroyXeSSContext();
     bool validateXeSSSupport(DxvkDevice* device);
     
@@ -121,9 +122,10 @@ namespace dxvk {
     bool m_recreate;
     float m_lastResolutionScale; // Track resolution scale changes for Custom preset
 
-    // The init flags of the current context, and the ones this frame's inputs need.
+    // The init flags the current context was last created with, or failed with, and the ones this frame's inputs need.
     uint32_t m_initFlags = 0;
     uint32_t m_wantedInitFlags = 0;
+    xess_result_t m_createResult = XESS_RESULT_SUCCESS;
 
     // Interval counters for the [XeSS] log line.
     uint64_t m_dispatches = 0;

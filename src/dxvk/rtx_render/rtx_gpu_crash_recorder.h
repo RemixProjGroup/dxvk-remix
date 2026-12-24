@@ -24,6 +24,7 @@
 #include <memory>
 #include <vector>
 
+#include "rtx_slot_ranges.h"
 #include "rtx_types.h"
 
 namespace dxvk {
@@ -52,6 +53,7 @@ public:
     uint32_t frameId,
     uint64_t sceneGeneration,
     const std::vector<RtInstance*>& instances,
+    const std::vector<slot_ranges::SlotRun>& surfaceRuns,
     const std::vector<Rc<PooledBlas>>& pooledBlases,
     const std::vector<Rc<PooledBlas>>& activeDynamicBlases);
 

@@ -26,10 +26,31 @@
 
 namespace remixapi {
   remixapi_Interface g_remix = {};
-  bool g_remix_initialized = false;
+  remixapi_ErrorCode g_initStatus = REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
   HMODULE g_remix_dll = nullptr;
   IDirect3DDevice9Ex* g_device = nullptr;
   std::mutex g_device_mutex;
+
+  namespace {
+    template<typename... Args>
+    remixapi_ErrorCode REMIXAPI_CALL notInitialized(Args...) {
+      return REMIXAPI_ERROR_CODE_NOT_INITIALIZED;
+    }
+  }
+
+  void setUnavailableInterface() {
+    g_remix = {};
+    g_remix.dxvk_RegisterD3D9Device = notInitialized;
+    g_remix.CreateMaterial = notInitialized;
+    g_remix.DestroyMaterial = notInitialized;
+    g_remix.CreateMesh = notInitialized;
+    g_remix.DestroyMesh = notInitialized;
+    g_remix.DrawInstance = notInitialized;
+    g_remix.CreateLight = notInitialized;
+    g_remix.DestroyLight = notInitialized;
+    g_remix.DrawLightInstance = notInitialized;
+    g_remix.SetConfigVariable = notInitialized;
+  }
 
   IDirect3DDevice9Ex* getDevice() {
     std::scoped_lock device_lock(g_device_mutex);

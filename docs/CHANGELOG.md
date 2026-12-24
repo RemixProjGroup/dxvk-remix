@@ -28,6 +28,35 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-23
+
+### Point instancers out of range cost nothing on the GPU
+The culling pass hides every copy of a point instancer beyond `rtx.pointInstancer.cullingRadius`, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with `rtx.pointInstancer.cullHostInstancers`.
+- Options: added `rtx.pointInstancer.skipFarInstancers` (default on).
+- Measured: a field of 1,079,750 copies in 1,234 instancers with a culling radius that leaves about a fifth of them: 1,079,756 → 218,756 surfaces, GPU 8.2 → 6.3 ms. The two pictures match (mean difference 0.11 of 255). One run each on an RTX 5080, with other programs running.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
+### Scenes with more than two million surfaces are safe
+A frame can have 2,097,150 surfaces, and every copy of a point instancer counts as one. Past that, surface numbers used to run over: ordinary objects placed after a large instancer took the number of another surface, or the one that means "none". Now ordinary objects come first, and the point instancers share what they leave. When not all fit, the farthest instancers are left out as a whole, and only an instancer that is too large on its own loses some of its copies. The log says how many copies are missing, and again when the number changes. The triangle numbers of the NEE cache stop at their own limit of 134 million instead of running over, so triangles past it are not cached as lights.
+- Options: none.
+- Measured: 3,208,400 copies in 1,234 instancers render without a device loss. The log names 1,128,400 copies as left out, and the render thread takes 4.7 ms per frame.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
+### The CPU cost of point instancers follows their number, not the number of copies
+Every copy of a point instancer has a slot in the surface table, and the render thread went through all of them several times a frame: to build and compare the surface, material, core material and opacity tables, to refresh the parts the GPU writes, and to copy the transforms. A scene of a million small rocks spent most of its frame there. The tables now keep one entry per instancer, compare whole ranges and upload only what changed, so a frame in which the instancers stay as they are does no work per copy. The data on the GPU is the same. Transforms from the Remix API are still compared once per frame, because the host sends a new list with every draw.
+- Options: none added. `rtx.incrementalSurfaceUpload`, `rtx.incrementalSurfaceMaterialUpload` and `rtx.pointInstancer.skipUnchangedUploads` turned off upload everything again each frame, and `rtx.accelIncrementalSelfCheckFrames` checks the new tables against ones built slot by slot.
+- Measured: 1,079,750 copies in 1,234 instancers, moving camera: render thread 158.7 → 3.6 ms per frame, GPU 11.3 → 8.2 ms. The self-checks found no difference. One run each on an RTX 5080, with other programs running.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_slot_ranges.cpp`.
+
+### Fix: a rare crash when options change while the game runs
+The presenting thread and the render thread both look for changed options, to prepare the shaders for them. Both took and cleared the list of changed names without a lock, while a third place filled it. A game or plugin that changes options all the time, such as those of the sky, could crash with a damaged heap. The list, its counter and the shader preparation now have a lock.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_rtx_option.cpp`.
+
 ## 2026-12-22
 
 ### Replacement meshes use less video memory
@@ -35,6 +64,63 @@ A static USD mesh with several materials is drawn as one part per material, and 
 - Options: none. The picture does not change, so it is always on.
 - Measured: not yet. A static mesh saves (parts − 1) × the size of its vertices. A skinned mesh saves its indices always, and its vertices while it is not in the scene.
 - Commits: the commit that adds this entry.
+
+### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
+The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
+- Options: none.
+- Measured: with one task at a time, 3 of 41 to 788 tasks were not started within a second before (Wine, 1 and 8 workers, idle and busy processor), 0 of 9.9 million after.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_util_threadpool.cpp`.
+
+### Fix: DLSS runs when only Ray Reconstruction is missing
+On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: a DLSS, Ray Reconstruction or XeSS that cannot start no longer leaves the picture unwritten
+A failed start of DLSS or DLSS Ray Reconstruction, which mostly happens when video memory is nearly full, was only written to the log: the runtime kept the empty context, so the final image stayed unwritten on every frame. Both now report a failed start and a failed frame, and the runtime switches once to FSR, then XeSS, then TAA-U, whichever works. The DLSS quality mode is not lowered. The frame that fails shows the rendered image stretched to the output size. There is no new attempt on every frame, because each failed start keeps memory inside NGX. DLSS starts again when the user changes the DLSS preset or restarts the game. The log and both menus say which feature failed, what runs instead, and whether video memory was nearly full. XeSS had the same gap: when it could not start or stopped working, the image was copied unscaled into a corner of the output on every frame. It now switches once to TAA-U in the same way. Port of part of upstream `f664a3e9fc8`; the XeSS part is ours.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_upscaler_fallback.cpp`.
+
+### Capture says when it cannot write to its folder
+When the capture folder is not writable, as in Program Files, a capture ended without files and without a reason. The Remix menu and the log now say so and name the folder.
+- Options: none.
+- Commits: the commit that adds this entry, after NVIDIA dxvk-remix 9db40d7d136.
+
+### Bridge: no crash when the runtime's API does not start
+With `exposeRemixApi` on, the 64-bit process crashed at device creation when the runtime had not initialized its API, for example with a bridge and a runtime from different releases. The game now runs without the API, and `remixapi_InitializeLibrary` returns the runtime's error instead of success.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 57bba448d.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Fewer ways for bad input or low video memory to break a session
+A light with a NaN value from a mod file or the Remix API is no longer rendered with it, which could turn the picture black. A mod's NaN takes the default of its attribute, and the API refuses the light. A buffer or image whose video memory cannot be allocated no longer leaves its Vulkan object behind, and a host that presents through an external swapchain can present before the first rendered frame.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### API lights: no crash with light replacements, no lost lights
+A light that a mod's light replacement hid, or that the host did not draw for a while, kept its old place in the light buffer. When it came back in a scene with fewer lights, the runtime wrote past the end of the light mapping and could crash. A light that the host destroyed and created again in one frame disappeared. It is now replaced and keeps its history.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### Saving settings from the menu keeps what you wrote into the file by hand
+The menu's save rewrote `rtx.conf` or `user.conf` from the runtime's own options. Comments, DXVK settings (`d3d9.*`, `dxgi.*`), sections for other executables, settings from another Remix version, and hand-written options that the runtime never saves by itself (such as `rtx.isReflexEnabled`) were deleted. Saving now only changes the lines of settings that changed, and says in the log when the file cannot be written. A bad entry in a texture hash list no longer stops the game from starting: it is skipped with a line in the log.
+- Options: none.
+- Commits: the commit that adds this entry. The part for options that are never saved follows NVIDIA dxvk-remix e26315c91.
+- Docs: [RemixConfig.md](../documentation/RemixConfig.md)
+
+### Remix API: `SetConfigVariable` rejects bad values and keeps early ones
+A malformed value set through the API could end the process or set the option to 0, and values set before start-up were dropped without an error. Bad values are now refused, early values are applied once the config files have loaded, and a value set from another thread is no longer lost when the render thread applies options at that moment.
+- Options: none.
+- Commits: the commit that adds this entry, partly after NVIDIA dxvk-remix 728699bcba5.
+- Docs: [RemixApi.md](RemixApi.md)
+
+### One texture that fails to load no longer stops all texture loading
+The threads that load replacement textures, with and without RTX IO, ended at the first exception, such as a file that could not be opened or an image that found no memory. Every texture after it stayed blurry or missing until the game was restarted. Now only the texture that failed is affected. It keeps the detail it already has, and is asked for again when the failure may be temporary. The same holds for textures that are uploaded on the render thread, where running out of memory threw out of the frame.
+- Options: none.
+- Commits: the commit that adds this entry, the first part ported from NVIDIA dxvk-remix f044dbafcd4.
 
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
@@ -77,6 +163,12 @@ A mod can mark out boxes and ellipsoids with a soft edge under `/RootNode/zones`
 - Options: added `rtx.zones.enable` (default off) and `rtx.zones.showOutlines` (default off, not saved). Preset-independent: zones are mod content, not a quality setting.
 - Commits: the commits of branch `feat/20261215-zones-1a`.
 - Docs: [RemixZones.md](../documentation/RemixZones.md), [RemixWorldAPI.md](../documentation/RemixWorldAPI.md)
+
+### World-space capture: guide and template for a proxy
+World-space capture finds textures, and more reliably the camera, by the constant names in a game's shaders, and some games ship shaders without them. A new guide explains when a game needs a small `d3d9.dll` of its own in front of Remix and how to find the names. `examples/world_space_capture_proxy` is the code to start from: it loads Remix behind itself, builds the missing constant tables from a text file and logs which shaders the game draws with. It keeps the game's shaders and is not a proxy that converts draws to fixed function. The runtime is unchanged. A unit test reads the template's tables with the runtime's own reader.
+- Options: none.
+- Commits: this commit.
+- Docs: [WorldSpaceCaptureProxyGuide.md](../documentation/WorldSpaceCaptureProxyGuide.md), [the template's README](../examples/world_space_capture_proxy/README.md)
 
 ### CI: the shader compile time check finishes when a change touches every shader
 A new field in a constant buffer that every shader includes changes over 600 shaders. The lavapipe job compiled each of them six times, ran into its 2 hour limit and gave no result. It now stops after 45 minutes and starts with the shaders most likely to be slower: those whose code grew the most, one per shader family at a time. Shaders that differ only in constants, offsets or names are left out. Each shader is compiled once for the base and once for the change, side by side, and three times when it is close to a limit. The report says how many were not reached, and the check fails when one of them has over 5 % more instructions. The GPU check still measures every shader.
@@ -158,6 +250,31 @@ The 32-bit bridge client kept one client version, the one from the last `remixap
 - Options: none.
 - Commits: this change.
 - Docs: [RemixApi-Migration.md](RemixApi-Migration.md)
+
+### World-space capture of geometry placed relative to the camera
+Trees, bushes and fences that a game draws relative to the camera can now be ray traced at their place in the world. Before, they stayed raster or followed the camera. They keep their identity while the camera moves, so their geometry is reused and not rebuilt. With automatic camera detection, the main camera then also follows a fast first step, a moved near plane and views in which no draw holds the whole camera. The option is off by default and needs `rtx.worldSpaceCapture.enable`; no graphics preset sets it, since it decides what is captured, not quality.
+- Options: added `rtx.worldSpaceCapture.relativeClipMatrices` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Camera-relative clip matrices" to "Identity of camera-relative draws"
+
+### World-space capture: alpha tests follow the pixel shader
+D3D9's alpha test compares the alpha the pixel shader writes, but captured draws were tested on the color texture's own alpha. Trees whose shader writes `1 - 2 * alpha` or `limit - alpha` kept their transparent texels and lost the leaves. The shader is now read and the test changed to match.
+- Options: added `rtx.worldSpaceCapture.alphaTestFromShader` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Alpha tests"
+
+### World-space capture: leaves no longer stretch
+The capture takes texture coordinates from the vertex shader when the mesh's own have a format ray tracing cannot read, as packed foliage has. It then used TEXCOORD0 unless the color was a plain product of one texture, so trees whose shader keeps a light direction there showed stretched leaves. It now uses the coordinate the pixel shader reads the color texture with, also in shader model 2.
+- Behavior change: needs `rtx.worldSpaceCapture.autoDetect`. The affected draws get new geometry hashes, also those with `rtx.useVertexCapturedTexcoords` on whose coordinate was not recognized before, so replacement assets keyed on them need new hashes. Meshes with readable texture coordinates keep them while that option is off.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md#unlit-material-products-and-linked-texture-coordinates)
+
+### World-space capture: objects no longer get another object's motion
+Copies of one mesh, such as trees, got each other's last positions when one of them left the view, and batches got them when their list of trees shifted, which showed as ghosting. Captured objects are now matched by the place their shader draws them at, a batch whose list changed takes its motion from the camera alone, and an object whose vertex shader changes in place keeps its history. Draws that are not captured in world space and the Remix API are not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [WorldSpaceShaderCapture.md](../documentation/WorldSpaceShaderCapture.md), "Motion of captured objects"
 
 ## 2026-12-20
 

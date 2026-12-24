@@ -188,8 +188,13 @@ namespace dxvk {
 
     bool hasParameters() const { return m_parameters != nullptr; }
 
+    // Returns true when the last failed call reported that video memory ran out.
+    bool ranOutOfVideoMemory() const { return m_outOfVideoMemory; }
+
   protected:
     explicit NGXFeatureContext(DxvkDevice* device);
+
+    bool m_outOfVideoMemory = false;
 
     DxvkDevice* m_device = nullptr;
     NVSDK_NGX_Parameter* m_parameters = nullptr;
@@ -226,8 +231,9 @@ namespace dxvk {
     // Returns false and leaves outSettings unchanged when the query fails.
     bool queryOptimalSettings(const uint32_t displaySize[2], NVSDK_NGX_PerfQuality_Value perfQuality, OptimalSettings& outSettings) const;
 
-    // initialize DLSS context, throws exception on failure
-    void initialize(
+    // Creates the DLSS feature.
+    // Returns false when NGX cannot create it.
+    bool initialize(
       Rc<DxvkContext> renderContext,
       uint32_t maxRenderSize[2],
       uint32_t displayOutSize[2],
@@ -246,9 +252,9 @@ namespace dxvk {
     */
     bool isDLSSInitialized() const { return m_initialized && m_featureDLSS != nullptr; }
 
-    /** Evaluate DLSS.
-    */
-    bool evaluateDLSS(Rc<DxvkContext> renderContext, const NGXBuffers& buffers, const NGXSettings& settings) const;
+    // Evaluates DLSS.
+    // Returns false when the output was not written.
+    bool evaluateDLSS(Rc<DxvkContext> renderContext, const NGXBuffers& buffers, const NGXSettings& settings);
 
     void setWorldToViewMatrix(const Matrix4& worldToView) {
       m_worldToViewMatrix = worldToView;
@@ -314,8 +320,9 @@ namespace dxvk {
     // Returns false and leaves outSettings unchanged when the query fails.
     bool queryOptimalSettings(const uint32_t displaySize[2], NVSDK_NGX_PerfQuality_Value perfQuality, QuerySettings& outSettings) const;
 
-    // initialize DLSS context, throws exception on failure
-    void initialize(
+    // Creates the DLSS-RR feature.
+    // Returns false when NGX cannot create it.
+    bool initialize(
       Rc<DxvkContext> renderContext,
       uint32_t maxRenderSize[2],
       uint32_t displayOutSize[2],
@@ -336,9 +343,9 @@ namespace dxvk {
       return m_initialized && m_featureRayReconstruction != nullptr;
     }
 
-    /** Evaluate DLSS-RR
-    */
-    bool evaluateRayReconstruction(Rc<DxvkContext> renderContext, const NGXBuffers& buffers, const NGXSettings& settings) const;
+    // Evaluates DLSS-RR.
+    // Returns false when the output was not written.
+    bool evaluateRayReconstruction(Rc<DxvkContext> renderContext, const NGXBuffers& buffers, const NGXSettings& settings);
 
     void setWorldToViewMatrix(const Matrix4& worldToView) {
       m_worldToViewMatrix = worldToView;
