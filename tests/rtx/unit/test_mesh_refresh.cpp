@@ -20,7 +20,8 @@
 * DEALINGS IN THE SOFTWARE.
 */
 // The decisions behind cheap per-frame geometry refreshes (rtx_mesh_refresh.h): which path a refreshed surface takes
-// under rtx.hostImport.refreshGeometryInPlace, and when rtx.rebuildParticleBlas rebuilds into the spare BLAS.
+// under rtx.hostImport.refreshGeometryInPlace, when rtx.rebuildParticleBlas rebuilds into the spare BLAS, and when
+// rtx.refitMergedBucketsInPlace refits a dirty merged bucket's own BLAS.
 
 #include <cstdint>
 #include <cstdio>
@@ -128,12 +129,89 @@ namespace {
     }
     expect(creations == 1, "after the first rebuild no BLAS is created again");
   }
+
+  BucketRefitInput refittableBucket() {
+    BucketRefitInput in;
+    in.optionOn = true;
+    in.haveBlas = true;
+    in.sameTopology = true;
+    in.samePrimitiveCounts = true;
+    in.updateCompatible = true;
+    in.fits = true;
+    return in;
+  }
+
+  void testBucketRefitInPlace() {
+    expect(bucketCanRefitInPlace(refittableBucket()), "a bucket that kept its members refits its own BLAS");
+    BucketRefitInput in = refittableBucket();
+    in.optionOn = false;
+    expect(!bucketCanRefitInPlace(in), "not with the option off");
+    in = refittableBucket();
+    in.haveBlas = false;
+    expect(!bucketCanRefitInPlace(in), "not for a bucket without a BLAS of last frame");
+    in = refittableBucket();
+    in.touchedThisFrame = true;
+    expect(!bucketCanRefitInPlace(in), "not into a BLAS another bucket took this frame (a split bucket)");
+    in = refittableBucket();
+    in.compacted = true;
+    expect(!bucketCanRefitInPlace(in), "a compacted BLAS is never refit");
+    in = refittableBucket();
+    in.builtWithOmm = true;
+    expect(!bucketCanRefitInPlace(in), "a BLAS built with opacity micromaps is never refit");
+    in = refittableBucket();
+    in.bucketHasOmm = true;
+    expect(!bucketCanRefitInPlace(in), "a bucket that binds opacity micromaps is never refit");
+    in = refittableBucket();
+    in.sameTopology = false;
+    expect(!bucketCanRefitInPlace(in), "a bucket whose members changed is rebuilt");
+    in = refittableBucket();
+    in.samePrimitiveCounts = false;
+    expect(!bucketCanRefitInPlace(in), "a bucket whose triangle counts changed is rebuilt");
+    in = refittableBucket();
+    in.updateCompatible = false;
+    expect(!bucketCanRefitInPlace(in), "a BLAS built without refit support (a static cluster) is rebuilt");
+    in = refittableBucket();
+    in.fits = false;
+    expect(!bucketCanRefitInPlace(in), "a BLAS too small for the build is not used");
+
+    // rtx.maxBlasRefitsBeforeRebuild: the refit that is due for a rebuild goes to the pool instead.
+    in = refittableBucket();
+    in.maxRefits = 30;
+    in.refitCount = 29;
+    expect(bucketCanRefitInPlace(in), "below the refit limit the bucket refits in place");
+    in.refitCount = 30;
+    expect(!bucketCanRefitInPlace(in), "at the refit limit the bucket is rebuilt into another BLAS");
+    in.maxRefits = 0;
+    in.refitCount = 100000;
+    expect(bucketCanRefitInPlace(in), "without a refit limit it keeps refitting");
+
+    // Small skinned geometry posed every other frame: the bucket is dirty on even frames only. With the limit of 30
+    // it refits 30 times, then is rebuilt, on every 31st dirty frame.
+    uint32_t refitCount = 0;
+    int rebuilds = 0;
+    int refits = 0;
+    for (uint32_t frame = 0; frame < 300; frame += 2) {
+      BucketRefitInput step = refittableBucket();
+      step.maxRefits = 30;
+      step.refitCount = refitCount;
+      if (bucketCanRefitInPlace(step)) {
+        ++refitCount;
+        ++refits;
+      } else {
+        refitCount = 0;
+        ++rebuilds;
+      }
+    }
+    expect(refits + rebuilds == 150, "every dirty frame either refits or rebuilds");
+    expect(rebuilds == 4, "150 dirty frames with a limit of 30 rebuild 4 times");
+  }
 }
 
 int main() {
   testSurfacePath();
   testParticleRebuild();
   testSpare();
+  testBucketRefitInPlace();
   if (g_failures != 0) {
     std::printf("test_mesh_refresh: %d failures\n", g_failures);
     return 1;

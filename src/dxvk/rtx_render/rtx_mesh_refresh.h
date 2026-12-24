@@ -28,7 +28,8 @@
 // (tests/rtx/unit/test_mesh_refresh.cpp):
 // - rtx.hostImport.refreshGeometryInPlace: which path a surface of remixapi_CreateMesh takes;
 // - rtx.rebuildParticleBlas: whether a per-geometry BLAS is rebuilt instead of refit, and whether the geometry's spare
-//   BLAS can take that build.
+//   BLAS can take that build;
+// - rtx.refitMergedBucketsInPlace: whether a dirty merged bucket refits the BLAS it already has.
 namespace dxvk::mesh_refresh {
 
   enum class SurfacePath : uint8_t {
@@ -79,6 +80,36 @@ namespace dxvk::mesh_refresh {
     }
     const uint32_t paddedLastTouched = lastTouched + 1u + previousTlasFrames;
     return paddedLastTouched <= currentFrame;
+  }
+
+  // rtx.refitMergedBucketsInPlace: what is known about a dirty merged bucket and the BLAS it held before this frame.
+  struct BucketRefitInput {
+    bool optionOn = false;
+    bool haveBlas = false;            // the bucket's first member was in a dirty cached bucket that held a BLAS
+    bool touchedThisFrame = false;    // another bucket already took or restored that BLAS this frame
+    bool compacted = false;
+    bool builtWithOmm = false;        // the BLAS was built with opacity micromaps (or still holds some)
+    bool bucketHasOmm = false;        // a member of the bucket binds an opacity micromap now
+    bool sameTopology = false;        // same geometries in the same order with the same indices
+    bool samePrimitiveCounts = false;
+    bool updateCompatible = false;    // AccelManager::validateUpdateMode: built with refit support and the same flags
+    bool fits = false;                // the BLAS is at least as large as this frame's build needs
+    uint32_t refitCount = 0;          // consecutive refits since the BLAS was last built
+    uint32_t maxRefits = 0;           // rtx.maxBlasRefitsBeforeRebuild, 0 = never rebuild
+  };
+
+  // Whether a dirty merged bucket refits the BLAS it already has instead of taking a BLAS from the pool.
+  // A refit leaves the tree valid at every point, so it may land in a BLAS that the previous frame's TLAS references,
+  // as per-geometry BLASes are refit. A full build never may, so a refit that is due for a rebuild
+  // (rtx.maxBlasRefitsBeforeRebuild) takes the pool path and builds into another BLAS.
+  inline bool bucketCanRefitInPlace(const BucketRefitInput& in) {
+    if (!in.optionOn || !in.haveBlas || in.touchedThisFrame || in.compacted || in.builtWithOmm || in.bucketHasOmm) {
+      return false;
+    }
+    if (!in.sameTopology || !in.samePrimitiveCounts || !in.updateCompatible || !in.fits) {
+      return false;
+    }
+    return in.maxRefits == 0 || in.refitCount < in.maxRefits;
   }
 
 }  // namespace dxvk::mesh_refresh

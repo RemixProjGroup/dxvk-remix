@@ -5740,6 +5740,18 @@ namespace dxvk {
       " | surface upload ", mib(bs.surfaceBytesUploaded), " of ", mib(bs.surfaceBytesTotal),
       " | instance upload ", mib(bs.instanceBytesUploaded), " of ", mib(bs.instanceBytesTotal)));
 
+    // Merged-bucket work caused by skinned geometry, and the in-place refits of rtx.refitMergedBucketsInPlace.
+    Logger::info(str::format(
+      "[AccelSkinned] over ", bs.frames, " frames | merged buckets holding skinned geometry: rebuilt ", bs.skinnedBucketsBuilt,
+      ", refit ", bs.skinnedBucketsRefit, " (in place ", bs.skinnedBucketsRefitInPlace, "), unchanged-skip ", bs.skinnedBucketsSkipped,
+      ", keyed static ", bs.skinnedInStaticBuckets,
+      " | skinned instances placed in merged buckets ", bs.skinnedMergedRouted, ", small skinned instances on their own BLAS ",
+      bs.smallSkinnedOwnBlas,
+      " | all merged buckets: refit in place ", bs.bucketsRefitInPlace, " of ", bs.bucketsRefit, " refits, refit-limit rebuilds ",
+      bs.bucketRefitLimitRebuilds,
+      " | refit in place ", RtxOptions::refitMergedBucketsInPlace() ? "on" : "off", ", rebuild after ",
+      RtxOptions::maxBlasRefitsBeforeRebuild(), " refits"));
+
     if (RtxOptions::accelDirtyLogTopN() != 0) {
       m_accelManager.logDirtyAttribution(RtxOptions::accelDirtyLogTopN(), bs.frames, m_instanceManager.getInstanceTable());
     }

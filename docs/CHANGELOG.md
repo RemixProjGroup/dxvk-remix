@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Merged buckets of small moving parts refit their own BLAS (off by default)
+Skinned meshes below `rtx.minPrimsInDynamicBLAS` share merged buckets, and a new pose dirties the bucket. The dirty bucket took another BLAS from the pool, because its own one is still in the previous frame's TLAS, and that BLAS was refit only when it happened to hold the same members, so most of these buckets were fully rebuilt. With `rtx.refitMergedBucketsInPlace`, a dirty bucket that kept its members refits the BLAS it already has, as per-geometry BLASes are refit, and is rebuilt into another BLAS only at `rtx.maxBlasRefitsBeforeRebuild`. Buckets with opacity micromaps never take part. A new `[AccelSkinned]` log line (with `rtx.accelMemoryLogIntervalFrames`) counts merged-bucket work caused by skinned geometry, and merged-bucket refit-limit rebuilds are no longer counted under per-geometry BLASes in `[AccelMem]`.
+- Options: added `rtx.refitMergedBucketsInPlace` (default off; set `rtx.maxBlasRefitsBeforeRebuild`, for example to 30, with it). No graphics preset sets it, because the picture stays the same.
+- Measured: not on dev yet. In a session of an API host (RTX 5080, standing still) about 200 small skinned parts of 12 to 958 triangles dirtied their buckets every other frame, which took about 1,000 rebuilds per 300 frames without the option.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md) ("Skinning, deforming geometry and particles")
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

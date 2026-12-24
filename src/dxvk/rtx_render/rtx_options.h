@@ -1726,6 +1726,14 @@ namespace dxvk {
                "moving, slowly loses trace performance, because a refit keeps the tree built for the first pose. With "
                "this set, the BLAS is rebuilt after this many consecutive refits. Costs one full build per this many "
                "frames per such BLAS. 0 = never.");
+    RTX_OPTION("rtx", bool, refitMergedBucketsInPlace, false,
+               "Refits the BLAS a merged bucket already has when the bucket is dirtied but keeps the same members in "
+               "the same order, as happens when small skinned geometry (below rtx.minPrimsInDynamicBLAS) is posed. "
+               "Otherwise the bucket takes another BLAS from the pool, which is fully rebuilt unless it happens to hold "
+               "the same members. Only buckets built with refit support take part (skinned, recently changed or recently "
+               "created geometry), never buckets with opacity micromaps. Each refit keeps the tree built for an earlier "
+               "pose, so set rtx.maxBlasRefitsBeforeRebuild with it: after that many refits the bucket is rebuilt into "
+               "another BLAS.");
     RTX_OPTION("rtx", bool, rebuildParticleBlas, false,
                "Rebuilds the BLAS of particle geometry (instances with the particle category) on every frame its "
                "vertices change, instead of refitting it. Particles keep respawning in new places, so a refit keeps a "

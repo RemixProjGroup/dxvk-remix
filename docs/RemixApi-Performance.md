@@ -370,6 +370,10 @@ same, as long as the draw matches its entry (see [Per-frame draws](#per-frame-dr
 - A BLAS refit every frame slowly loses trace quality. `rtx.maxBlasRefitsBeforeRebuild` (0 = never) rebuilds it every
   N refits, at the cost of one full build per N frames per skinned BLAS. Try it if long-lived characters get slower.
 - Small skinned meshes do not sit with static geometry, so they do not rebuild a merged bucket of static clutter.
+  They share merged buckets with other small skinned meshes, and each new pose dirties that bucket. With
+  `rtx.refitMergedBucketsInPlace` such a bucket refits its own BLAS instead of rebuilding one from the pool. Set
+  `rtx.maxBlasRefitsBeforeRebuild` with it. The `[AccelSkinned]` log line (with `rtx.accelMemoryLogIntervalFrames`)
+  counts this work.
 
 **CPU deformation:** Use the refresh extension in [Meshes](#3-meshes), for facial morphs and similar. Throttle it per
 object: a refresh rebuilds the entries that use the mesh.
