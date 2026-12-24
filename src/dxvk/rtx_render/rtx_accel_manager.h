@@ -162,6 +162,8 @@ class AccelManager : public CommonDeviceObject {
     // The PooledBlas assigned to this bucket by createBlasBuffersAndInstances.
     // Stored here so the per-bucket cache can capture it after buildBlases.
     PooledBlas* assignedBlas = nullptr;
+    // The BLAS of the dirty cached bucket the first member was in, which rtx.refitMergedBucketsInPlace refits.
+    PooledBlas* previousBlas = nullptr;
     
     // Tries to add a geometry instance to the bucket. The addition is successful if either:
     //   a) the bucket is empty,
@@ -361,10 +363,20 @@ public:
     uint32_t bucketsSplitByCap = 0;     // extra buckets opened by rtx.maxPrimsPerMergedBucket
     uint32_t clusterPulls = 0;          // clean buckets pulled into a rebuild of their key
     uint32_t clusterFolds = 0;          // aged young buckets folded into their cluster
+    uint32_t bucketsRefitInPlace = 0;   // rtx.refitMergedBucketsInPlace, counted within bucketsRefit
+    uint32_t bucketRefitLimitRebuilds = 0; // rtx.maxBlasRefitsBeforeRebuild, merged buckets
+    // Merged buckets holding skinned geometry ([AccelSkinned])
+    uint32_t skinnedBucketsBuilt = 0;
+    uint32_t skinnedBucketsRefit = 0;
+    uint32_t skinnedBucketsRefitInPlace = 0;
+    uint32_t skinnedBucketsSkipped = 0;   // content hash unchanged
+    uint32_t skinnedInStaticBuckets = 0;  // built buckets keyed static that hold skinned geometry
+    uint32_t skinnedMergedRouted = 0;     // skinned instances placed into a dirty or new merged bucket
+    uint32_t smallSkinnedOwnBlas = 0;     // skinned instances below rtx.minPrimsInDynamicBLAS routed to their own BLAS
     // Per-geometry (dynamic / shared) BLAS work
     uint32_t dynamicBuilt = 0;
     uint32_t dynamicRefit = 0;
-    uint32_t refitLimitRebuilds = 0;    // rtx.maxBlasRefitsBeforeRebuild
+    uint32_t refitLimitRebuilds = 0;    // rtx.maxBlasRefitsBeforeRebuild, per-geometry BLASes
     uint32_t particleRebuilds = 0;      // rtx.rebuildParticleBlas
     uint32_t particleSpareReuses = 0;   // ... of which went into the geometry's spare BLAS
     uint32_t ommBlasRefitsAvoided = 0;  // rtx.mergedBlasNoRefitOfOmmBlas

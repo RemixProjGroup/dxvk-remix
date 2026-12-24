@@ -1040,6 +1040,7 @@ namespace dxvk {
     const uint32_t optClusterFoldsPerFrame = std::max(RtxOptions::clusterFoldsPerFrame(), 1u);
     const bool optPreferFastTraceForStaticBlas = RtxOptions::preferFastTraceForStaticBlas();
     const uint32_t optMaxBlasRefitsBeforeRebuild = RtxOptions::maxBlasRefitsBeforeRebuild();
+    const bool optRefitBucketsInPlace = RtxOptions::refitMergedBucketsInPlace();
     const bool optRebuildParticleBlas = RtxOptions::rebuildParticleBlas();
     const uint32_t previousTlasFrames = RtxOptions::enablePreviousTLAS() ? 1u : 0u;
     const bool optSeparateUnordered = RtxOptions::enableSeparateUnorderedApproximations();
@@ -1820,7 +1821,11 @@ namespace dxvk {
                                     optForceMergeAllMeshes) &&                                          // Setting to force all meshes into the merged BLAS
                                       instance->surface.instancesToObject == nullptr;                              // Never merge point instancer geometry
 
+      const bool skinned = blasEntry->input.getSkinningState().numBones != 0;
       if ((requestDynamicBlas || promoteToOwnBlas) && !forceMergedBlas) {
+        if (skinned && blasPrims < minPrimsInDynamicBLAS) {
+          m_buildStats.smallSkinnedOwnBlas++;
+        }
         if (promoteToOwnBlas && !requestDynamicBlas) {
           if (promoteMoved) {
             m_buildStats.promotedMoved++;
@@ -1918,6 +1923,9 @@ namespace dxvk {
         if (!wasInCachedBucket) {
           m_buildStats.addedInstances++;
         }
+        if (skinned) {
+          m_buildStats.skinnedMergedRouted++;
+        }
 
         bucketKey.young = optClusterYoungFrames != 0 && !fullBucketRebuild &&
           instance->isCreatedWithinFrames(currentFrame, optClusterYoungFrames);
@@ -1945,6 +1953,25 @@ namespace dxvk {
         trackBlasBuildResources(ctx, execBarriers, blasEntry, true, !batchBarriers);
       }
     }
+
+    // rtx.refitMergedBucketsInPlace: the BLAS of the dirty cached bucket an instance was in. The cached buckets are
+    // replaced only after the build, so the instance's bucket uid (or index) still names its bucket of last frame.
+    const auto previousBucketBlas = [&](RtInstance* instance) -> PooledBlas* {
+      uint32_t bi = UINT32_MAX;
+      if (incrementalBookkeeping) {
+        bi = findCachedBucketOf(instance);
+      } else {
+        const auto found = m_instanceBucketIndex.find(instance);
+        if (found != m_instanceBucketIndex.end()) {
+          bi = found->second;
+        }
+      }
+      // A clean bucket is restored with its BLAS this frame, so only a dirty one gives its BLAS up.
+      if (bi >= m_cachedBuckets.size() || bi >= bucketDirty.size() || !bucketDirty[bi]) {
+        return nullptr;
+      }
+      return m_cachedBuckets[bi].assignedBlas.ptr();
+    };
 
     // Fill the buckets of every key routed this frame in (key, instance
     // id) order, so the result is a function of the key's members only (same cap split as above).
@@ -1977,6 +2004,9 @@ namespace dxvk {
           assert(merged);
           newBucket->isStaticGeometry = optSplitByVolatility && !pending.key.isVolatile && !pending.key.young;
           newBucket->clusterKey = pending.key;
+          if (optRefitBucketsInPlace) {
+            newBucket->previousBlas = previousBucketBlas(instance);
+          }
           bucket = newBucket.get();
           bucketMap[pending.key] = newBucket.get();
           blasBuckets.push_back(std::move(newBucket));
@@ -3329,18 +3359,6 @@ namespace dxvk {
       m_device->vkd()->vkGetAccelerationStructureBuildSizesKHR(m_device->handle(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
                                                                &buildInfo, bucket->primitiveCounts.data(), &sizeInfo);
 
-      // Try to find an existing BLAS that is minimally sufficient to fit this bucket of geometries
-      PooledBlas* selectedBlas = nullptr;
-      for (const auto& blas : m_blasPool) {
-        size_t bufferSize = blas->accelStructure->info().size;
-        uint32_t paddedLastTouched = blas->frameLastTouched + 1 + previousTlasFrames; /* note: +2 because frameLastTouched is unsigned and init'd with UINT32_MAX, and keep the BLAS'es for one extra frame for previous TLAS access */
-        if (bufferSize >= sizeInfo.accelerationStructureSize &&
-            (!selectedBlas || bufferSize < selectedBlas->accelStructure->info().size) &&
-            paddedLastTouched <= currentFrame) {
-          selectedBlas = blas.ptr();
-        }
-      }
-
       struct TopologyHashData {
         XXH64_hash_t previousHash;
         XXH64_hash_t indexHash;
@@ -3364,13 +3382,52 @@ namespace dxvk {
             &TopologyHashData::firstVertex>(topologyHashData);
       }
 
+      // rtx.refitMergedBucketsInPlace: a bucket that kept its members refits the BLAS it had last frame.
+      PooledBlas* selectedBlas = nullptr;
+      bool refitInPlace = false;
+      if (bucket->previousBlas != nullptr) {
+        const PooledBlas& previous = *bucket->previousBlas;
+        mesh_refresh::BucketRefitInput refitInput;
+        refitInput.optionOn = true;
+        refitInput.haveBlas = true;
+        refitInput.touchedThisFrame = previous.frameLastTouched == currentFrame;
+        refitInput.compacted = previous.isCompacted();
+        refitInput.builtWithOmm = previous.hasOmm || !previous.boundOmms.empty();
+        refitInput.bucketHasOmm = bucket->hasOmmInstances;
+        refitInput.sameTopology = previous.topologyHash == newTopologyHash;
+        refitInput.samePrimitiveCounts = previous.primitiveCounts == bucket->primitiveCounts;
+        refitInput.updateCompatible = validateUpdateMode(previous.buildInfo, buildInfo);
+        refitInput.fits = previous.accelStructure->info().size >= sizeInfo.accelerationStructureSize;
+        refitInput.refitCount = previous.refitCount;
+        refitInput.maxRefits = maxRefits;
+        refitInPlace = mesh_refresh::bucketCanRefitInPlace(refitInput);
+        if (refitInPlace) {
+          selectedBlas = bucket->previousBlas;
+          buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
+        }
+      }
+
+      // Try to find an existing BLAS that is minimally sufficient to fit this bucket of geometries
+      for (const auto& blas : m_blasPool) {
+        if (refitInPlace) {
+          break;
+        }
+        size_t bufferSize = blas->accelStructure->info().size;
+        uint32_t paddedLastTouched = blas->frameLastTouched + 1 + previousTlasFrames; /* note: +2 because frameLastTouched is unsigned and init'd with UINT32_MAX, and keep the BLAS'es for one extra frame for previous TLAS access */
+        if (bufferSize >= sizeInfo.accelerationStructureSize &&
+            (!selectedBlas || bufferSize < selectedBlas->accelStructure->info().size) &&
+            paddedLastTouched <= currentFrame) {
+          selectedBlas = blas.ptr();
+        }
+      }
+
       // Must ensure that if we are updating an existing blas, rather than rebuilding, the blas is compatible with our new build info
       // Cannot update a blas that contains OMM instances, this leads to sporadic device lost errors
       // rtx.mergedBlasNoRefitOfOmmBlas: nor one that was BUILT with OMMs (the same bucket before its
       // micromaps were evicted, or before an OMM manager reset): the refit would drop micromaps the
       // BLAS still references.
       const bool selectedBuiltWithOmm = selectedBlas && (selectedBlas->hasOmm || !selectedBlas->boundOmms.empty());
-      if (!bucket->hasOmmInstances && selectedBlas &&
+      if (!refitInPlace && !bucket->hasOmmInstances && selectedBlas &&
           selectedBlas->topologyHash == newTopologyHash &&
           validateUpdateMode(selectedBlas->buildInfo, buildInfo) &&
           selectedBlas->primitiveCounts == bucket->primitiveCounts) {
@@ -3464,21 +3521,40 @@ namespace dxvk {
       if (!canSkipBuild && buildInfo.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR &&
           maxRefits != 0 && selectedBlas->refitCount >= maxRefits) {
         buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-        m_buildStats.refitLimitRebuilds++;
+        m_buildStats.bucketRefitLimitRebuilds++;
+      }
+
+      bool hasSkinned = false;
+      for (const RtInstance* inst : bucket->originalInstances) {
+        if (inst->getBlas()->input.getSkinningState().numBones != 0) {
+          hasSkinned = true;
+          break;
+        }
+      }
+      if (hasSkinned && !bucket->clusterKey.isVolatile) {
+        m_buildStats.skinnedInStaticBuckets++;
       }
 
       if (canSkipBuild) {
         m_buildStats.bucketsBuildSkipped++;
+        m_buildStats.skinnedBucketsSkipped += hasSkinned ? 1u : 0u;
       } else {
         if (buildInfo.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR) {
           selectedBlas->refitCount++;
           m_buildStats.bucketsRefit++;
+          m_buildStats.bucketsRefitInPlace += refitInPlace ? 1u : 0u;
+          m_buildStats.skinnedBucketsRefit += hasSkinned ? 1u : 0u;
+          m_buildStats.skinnedBucketsRefitInPlace += hasSkinned && refitInPlace ? 1u : 0u;
         } else {
           selectedBlas->refitCount = 0;
           m_buildStats.bucketsBuilt++;
+          m_buildStats.skinnedBucketsBuilt += hasSkinned ? 1u : 0u;
         }
         m_buildStats.bucketPrimsBuilt += bucket->totalPrimitives;
       }
+
+      // A full build must never land in the BLAS the previous frame's TLAS references (see the self-check above).
+      assert(!refitInPlace || canSkipBuild || buildInfo.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR);
 
       if (!canSkipBuild) {
         selectedBlas->builtPose = bucketSkinnedPose(bucket->originalInstances);
