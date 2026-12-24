@@ -2052,7 +2052,8 @@ namespace dxvk {
 
       RaytraceGeometry& geometry = blas.modifiedGeometryData;
       for (RaytraceBuffer* view : { &geometry.indexBuffer, &geometry.positionBuffer, &geometry.previousPositionBuffer,
-                                    &geometry.normalBuffer, &geometry.texcoordBuffer, &geometry.color0Buffer }) {
+                                    &geometry.normalBuffer, &geometry.texcoordBuffer, &geometry.texcoord1Buffer,
+                                    &geometry.color0Buffer }) {
         if (view->defined() && view->buffer() == buffer) {
           static_cast<DxvkBufferSlice&>(*view) = DxvkBufferSlice(copy, view->offset(), view->length());
         }

@@ -417,6 +417,7 @@ tests += exe
 # A scope that throws takes back what it registered (self-contained, no runtime link).
 exe = executable('test_util_rollback',  files('test_util_rollback.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_util_rollback', exe, env: test_env)
+tests += exe
 
 exe = executable('test_memory_shortage',  files('test_memory_shortage.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_memory_shortage', exe, env: test_env)

@@ -701,6 +701,17 @@ DxvkMemory::DxvkMemory() { }
   }
 
 
+  void DxvkMemoryAllocator::noteCreationError(DxvkMemoryStats::Category category, VkDeviceSize size, const char* reason) {
+    std::lock_guard<dxvk::mutex> lock(m_shortageMutex);
+    const double now = shortageTime();
+    if (shouldLog(m_creationErrorLog, size, now)) {
+      Logger::err(str::format("[Memory] A resource of kind '", DxvkMemoryStats::categoryToString(category), "' cannot be made and is left out. ",
+        m_creationErrorLog.count, " attempt(s) since the last message. ", reason));
+      m_creationErrorLog = ShortageLog { now, 0, 0 };
+    }
+  }
+
+
   void DxvkMemoryAllocator::noteSystemMemoryMove(DxvkMemoryStats::Category category, VkDeviceSize size) {
     this->noteFailure(category, size, false);
 

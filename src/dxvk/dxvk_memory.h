@@ -503,6 +503,7 @@ namespace dxvk {
 
     // Returns the resource that create makes with an allocation of this category and size.
     // Returns null when there is no memory for it, or while the category pauses after such a refusal.
+    // Also returns null for a resource that the driver cannot make at all, for example an image larger than its limit.
     // The caller leaves the object out and may ask again every frame.
     template<typename Create>
     auto tryCreate(DxvkMemoryStats::Category category, VkDeviceSize size, DxvkMemoryDemand demand, const Create& create) -> decltype(create()) {
@@ -513,8 +514,10 @@ namespace dxvk {
         return create();
       } catch (const DxvkMemoryRefused& e) {
         this->noteRefusal(category, size, e.isSystemMemoryFull(), nullptr);
-      } catch (const DxvkError& e) {
+      } catch (const DxvkMemoryExhausted& e) {
         this->noteRefusal(category, size, true, e.message().c_str());
+      } catch (const DxvkError& e) {
+        this->noteCreationError(category, size, e.message().c_str());
       }
       return nullptr;
     }
@@ -686,6 +689,7 @@ namespace dxvk {
     std::array<DxvkMemoryShortage, DxvkMemoryStats::Category::Count> m_shortages;
     ShortageLog           m_refusalLog;
     ShortageLog           m_moveLog;
+    ShortageLog           m_creationErrorLog;
     // One bit per category that is short of memory, so allocations take no lock while there is enough.
     std::atomic<uint32_t> m_shortageMask = { 0u };
     std::atomic<double>   m_lastShortageTime = { -1.0e9 };
@@ -694,6 +698,8 @@ namespace dxvk {
     bool mayUseSystemMemory(DxvkMemoryStats::Category category, DxvkMemoryDemand demand) const;
     void noteFailure(DxvkMemoryStats::Category category, VkDeviceSize size, bool isSystemMemoryFull);
     void noteRefusal(DxvkMemoryStats::Category category, VkDeviceSize size, bool isSystemMemoryFull, const char* reason);
+    // Logs a resource that could not be made although there is memory. It does not count as a shortage.
+    void noteCreationError(DxvkMemoryStats::Category category, VkDeviceSize size, const char* reason);
     void noteVideoMemoryServed(DxvkMemoryStats::Category category, VkDeviceSize size);
     void noteSystemMemoryMove(DxvkMemoryStats::Category category, VkDeviceSize size);
     static bool shouldLog(ShortageLog& log, VkDeviceSize size, double now);
