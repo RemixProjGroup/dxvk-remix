@@ -488,12 +488,14 @@ namespace dxvk {
 
       float dstPosition[3];
       float dstNormal[3];
+      // An octahedral normal is one packed value, and other vertex data follows it.
+      const size_t normalSize = params.useOctahedralNormals ? sizeof(uint32_t) : sizeof(dstNormal);
 
       for (uint32_t idx = 0; idx < params.numVertices; idx++) {
         skinning(idx, &dstPosition[0], &dstNormal[0], srcPosition, srcBlendWeight, srcBlendIndices, srcNormal, params);
 
         ctx->writeToBuffer(geo.positionBuffer.buffer(), geo.positionBuffer.offsetFromSlice() + idx * geo.positionBuffer.stride(), sizeof(dstPosition), &dstPosition[0]);
-        ctx->writeToBuffer(geo.normalBuffer.buffer(), geo.normalBuffer.offsetFromSlice() + idx * geo.normalBuffer.stride(), sizeof(dstNormal), &dstNormal[0]);
+        ctx->writeToBuffer(geo.normalBuffer.buffer(), geo.normalBuffer.offsetFromSlice() + idx * geo.normalBuffer.stride(), normalSize, &dstNormal[0]);
       }
     }
   }

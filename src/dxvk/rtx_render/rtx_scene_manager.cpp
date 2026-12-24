@@ -718,10 +718,11 @@ namespace dxvk {
 
         info.size = align(vertexBufferSize, CACHE_LINE_SIZE);
 
-        // The parts of a static mesh share one copy of its vertices. Smooth normals and skinning would write to it.
+        // The parts of a static mesh share one copy of its vertices. Smooth normals, skinning and the perspective
+        // correction of a view model (RtxGeometryUtils::dispatchViewModelCorrection) would write to it.
         // Wind does not write on a build, and the update paths replace an aliasable buffer before they write.
         if (!DEBUG_GEOMETRY_MEMORY && input.sharedVertexCopy != nullptr && !needsSmoothNormals &&
-            input.numBonesPerVertex == 0 && drawCallState.getSkinningState().numBones == 0 &&
+            drawCallState.cameraType != CameraType::ViewModel && input.numBonesPerVertex == 0 && drawCallState.getSkinningState().numBones == 0 &&
             input.isVertexDataInterleaved() && input.areFormatsGpuFriendly()) {
           output.sharedVertexCopy = RtxGeometryUtils::acquireSharedVertexCopy(ctx, input);
           output.historyBuffer[0] = *output.sharedVertexCopy;
