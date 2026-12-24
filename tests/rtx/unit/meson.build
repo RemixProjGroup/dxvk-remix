@@ -464,4 +464,9 @@ exe = executable('test_frame_time', files('test_frame_time.cpp'), win_subsystem 
 test('test_frame_time', exe, env: test_env)
 tests += exe
 
+# The surface tables kept per run of slots, against tables with one entry per slot (self-contained, no runtime link).
+exe = executable('test_slot_ranges', files('test_slot_ranges.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_slot_ranges', exe, env: test_env)
+tests += exe
+
 alias_target('unit_tests', tests)

@@ -2014,6 +2014,44 @@ namespace rtx_option_test {
     std::cout << "    PASSED" << std::endl;
   }
 
+  void test_changedOptionNamesFromAnotherThread() {
+    std::cout << "  Running test_changedOptionNamesFromAnotherThread..." << std::endl;
+
+    // One thread takes the names while this one changes the option, as the presenting thread does.
+    Config emptyConfig;
+    const RtxOptionLayer* testLayer = RtxOptionManager::acquireLayer("", kTestLayerMidKey, 1.0f, 0.1f, false, &emptyConfig);
+    TEST_ASSERT(testLayer != nullptr, "Failed to create test layer");
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    RtxOptionManager::takeChangedOptionNames();
+
+    constexpr int kRounds = 20000;
+    const std::string name = TestOptions::testIntObject().getFullName();
+    std::atomic<bool> done { false };
+    int wrongNames = 0;
+    std::thread reader([&] {
+      while (!done.load()) {
+        const std::string names = RtxOptionManager::takeChangedOptionNames();
+        wrongNames += names.empty() || names == name ? 0 : 1;
+      }
+    });
+
+    const uint32_t firstGeneration = RtxOptionManager::valueChangeGeneration();
+    for (int round = 1; round <= kRounds; ++round) {
+      TestOptions::testInt.setDeferred(1000 + round, testLayer);
+      RtxOptionManager::applyPendingValues(nullptr, false);
+    }
+    const uint32_t generations = RtxOptionManager::valueChangeGeneration() - firstGeneration;
+    done.store(true);
+    reader.join();
+    RtxOptionManager::releaseLayer(testLayer);
+    RtxOptionManager::applyPendingValues(nullptr, false);
+    TEST_ASSERT(wrongNames == 0, "Damaged names were read: " << wrongNames);
+    TEST_ASSERT(generations == kRounds, "Value changes were not counted: " << generations);
+    verifyOptionsAtDefaults();
+
+    std::cout << "    PASSED" << std::endl;
+  }
+
   // ============================================================================
   // Test: HashSetLayer Direct Operations
   // Tests HashSetLayer class operations directly
@@ -3238,6 +3276,7 @@ namespace rtx_option_test {
     test_saveKeepsHandWrittenText();
     test_unreadableValues();
     test_userValuesFromAnotherThread();
+    test_changedOptionNamesFromAnotherThread();
     test_configParsing();
     test_configScalarToVectorPromotion();
     

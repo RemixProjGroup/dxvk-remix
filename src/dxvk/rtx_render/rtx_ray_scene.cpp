@@ -147,12 +147,12 @@ namespace dxvk {
   }
 
   void AccelManager::describeSurfaceTrees(std::vector<uint32_t>& descriptions) const {
-    descriptions.resize(m_reorderedSurfaces.size());
+    descriptions.resize(m_surfaceTable.slotCount());
     const RtInstance* previous = nullptr;
     uint32_t description = 0;
-    for (size_t slot = 0; slot < m_reorderedSurfaces.size(); ++slot) {
-      RtInstance* instance = m_reorderedSurfaces[slot];
-      // The placements of a repeated mesh are one instance with many slots.
+    for (size_t r = 0; r < m_surfaceTable.runCount(); ++r) {
+      RtInstance* instance = m_surfaceTable.instances[r];
+      // The parts of a split mesh are one instance with a run for each part.
       if (instance != previous) {
         previous = instance;
         const CachedBucketState* bucket = findBucketOf(instance);
@@ -164,7 +164,8 @@ namespace dxvk {
           description |= hasBoundMicromap(*blas, bucket != nullptr, *instance) ? RAY_VIEW_SURFACE_HAS_MICROMAP : 0u;
         }
       }
-      descriptions[slot] = description;
+      const slot_ranges::SlotRun& run = m_surfaceTable.runs()[r];
+      std::fill_n(descriptions.begin() + run.first, run.count, description);
     }
   }
 
@@ -202,14 +203,12 @@ namespace dxvk {
       }
     }
 
-    const bool cullPlacements = RtxPointInstancerSystem::enable();
-    const float cullingRadius = RtxPointInstancerSystem::cullingRadius();
-    for (size_t slot = 0; slot < m_reorderedSurfaces.size();) {
-      RtInstance* instance = m_reorderedSurfaces[slot];
-      // The placements of a repeated mesh are one instance with many slots.
-      const size_t firstSlot = slot;
-      while (slot < m_reorderedSurfaces.size() && m_reorderedSurfaces[slot] == instance) {
-        ++slot;
+    const float cullingRadius = RtxPointInstancerSystem::getCullingRadius();
+    for (size_t r = 0; r < m_surfaceTable.runCount(); ++r) {
+      RtInstance* instance = m_surfaceTable.instances[r];
+      // The parts of a split mesh are one instance with a run for each part.
+      if (r != 0 && m_surfaceTable.instances[r - 1] == instance) {
+        continue;
       }
       if (!isUsable(instance) || instance->getVkInstance().mask == 0 || instance->getBlas()->dynamicBlas == nullptr ||
           findBucketOf(instance) != nullptr) {
@@ -219,8 +218,9 @@ namespace dxvk {
       const RayTreeKind kind = treeKindOf(*instance, nullptr);
       const bool isEffect = instance->usesUnorderedApproximations() && separateEffects;
       const bool isRepeated = surface.instancesToObject != nullptr;
-      const bool cullable = cullPlacements && (!surface.instancesFromHost || RtxPointInstancerSystem::cullHostInstancers());
-      const size_t placements = isRepeated ? std::min(slot - firstSlot, surface.instancesToObject->size()) : 1;
+      const bool cullable = RtxPointInstancerSystem::enable() && RtxPointInstancerSystem::isCullable(surface.instancesFromHost);
+      // The placements of a repeated mesh share one run. It is shorter than their list when the surface table is full.
+      const size_t placements = isRepeated ? std::min<size_t>(m_surfaceTable.runs()[r].count, surface.instancesToObject->size()) : 1;
       for (size_t placement = 0; placement < placements; ++placement) {
         const Matrix4 objectToWorld = isRepeated ? surface.objectToWorld * (*surface.instancesToObject)[placement] : surface.objectToWorld;
         if (isRepeated && cullable && length(objectToWorld[3].xyz() - cameraPosition) > cullingRadius) {
