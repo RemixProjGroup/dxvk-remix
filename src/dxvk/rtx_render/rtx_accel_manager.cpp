@@ -1485,8 +1485,7 @@ namespace dxvk {
     info.size = align(instances.size() * sizeof(VkTransformMatrixKHR), kBufferAlignment);
 
     if (m_transformBuffer == nullptr || info.size > m_transformBuffer->info().size) {
-      // Grow with headroom, since the instance count rises a little every frame while a scene streams in.
-      info.size = align(info.size + info.size / 4, kBufferAlignment);
+      info.size = bufferSizeWithHeadroom(info.size);
       m_transformBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Transform Buffer");
       Logger::debug("DxvkRaytrace: Vulkan Transform Buffer Realloc");
     }
@@ -3686,9 +3685,7 @@ namespace dxvk {
     info.size = align(info.size * sizeof(VkAccelerationStructureInstanceKHR), kBufferAlignment);
 
     if ((m_vkInstanceBuffer == nullptr || info.size > m_vkInstanceBuffer->info().size) && info.size != 0) {
-      // Headroom, as for the transform buffer: avoids a reallocation per frame while the
-      // instance count climbs.
-      info.size = align(info.size + info.size / 4, kBufferAlignment);
+      info.size = bufferSizeWithHeadroom(info.size);
       m_vkInstanceBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Instance Buffer");
       Logger::debug("DxvkRaytrace: Vulkan AS Instance Realloc");
     }
@@ -3713,6 +3710,7 @@ namespace dxvk {
     if (numActiveBillboards) {
       info.size = align(numActiveBillboards * sizeof(MemoryBillboard), kBufferAlignment);
       if (info.size > 0 && (m_billboardsBuffer == nullptr || info.size > m_billboardsBuffer->info().size)) {
+        info.size = bufferSizeWithHeadroom(info.size);
         m_billboardsBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Billboards Buffer");
       }
 
@@ -3963,11 +3961,13 @@ namespace dxvk {
     const auto ensureSize = [&](PrimitiveIdPrefixSum& prefixSum, uint32_t elementCount) {
       info.size = VkDeviceSize(elementCount) * sizeof(uint32_t);
       if (prefixSum.buffer == nullptr || info.size > prefixSum.buffer->info().size) {
+        info.size = bufferSizeWithHeadroom(info.size);
         prefixSum.buffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Prefixsum Buffer");
         prefixSum.table.forget();
       }
     };
     const uint32_t elementCount = m_surfaceTable.slotCount() + 1;
+    current.surfaceCount = m_surfaceTable.slotCount();
     ensureSize(current, elementCount);
     // The NEE cache binds the previous frame's buffer on the first frame too.
     ensureSize(previous, 1);
@@ -4230,6 +4230,7 @@ namespace dxvk {
     info.access = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
     info.size = align(size_t(surfaceCount) * kSurfaceGPUSize, kBufferAlignment);
     if (m_surfaceBuffer == nullptr || info.size > m_surfaceBuffer->info().size) {
+      info.size = bufferSizeWithHeadroom(info.size);
       m_surfaceBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Buffer");
     }
 
@@ -4276,6 +4277,7 @@ namespace dxvk {
     info.access = VK_ACCESS_TRANSFER_WRITE_BIT;
     info.size = align(size_t(mappingSize) * sizeof(uint32_t), kBufferAlignment);
     if (m_surfaceMappingBuffer == nullptr || info.size > m_surfaceMappingBuffer->info().size) {
+      info.size = bufferSizeWithHeadroom(info.size);
       m_surfaceMappingBuffer = m_device->createBuffer(info, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXAccelerationStructure, "Surface Mapping Buffer");
       m_surfaceMappingTable.forget();
     }

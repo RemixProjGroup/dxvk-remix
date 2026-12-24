@@ -1966,6 +1966,7 @@ namespace dxvk {
 
     m_common->metaNeeCache().setRaytraceArgs(constants, m_resetHistory);
     constants.surfaceCount = getSceneManager().getAccelManager().getSurfaceCount();
+    constants.neeCacheArgs.previousSurfaceCount = getSceneManager().getAccelManager().getLastFramePrimitiveIDPrefixSumSurfaceCount();
 
     m_common->metaSparseRendering().setSparseRenderingArgs(*this, constants.sparseRenderingArgs);
     constants.ptPerformanceCounters = PtPerformance::active();

@@ -43,6 +43,13 @@ namespace dxvk
 {
 // 64kb is the size of a physical GPU memory page, aligning buffers to this size will eliminate redundant allocs
 static constexpr size_t kBufferAlignment = 64 * 1024;
+
+// Returns the size to create a buffer with whose content grows with the scene.
+// The extra quarter keeps a count that rises every frame from recreating the buffer every frame.
+inline VkDeviceSize bufferSizeWithHeadroom(VkDeviceSize requiredSize) {
+  return align(requiredSize + requiredSize / 4, kBufferAlignment);
+}
+
 static constexpr float kPi = 3.141592653589793f;
 static constexpr float kDegreesToRadians = kPi / 180.0f;
 static constexpr float kRadiansToDegrees = 180.0f / kPi;

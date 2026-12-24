@@ -4175,6 +4175,7 @@ namespace dxvk {
 
         matInfo.size = align(surfaceMaterialsGPUSize, kBufferAlignment);
         if (m_surfaceMaterialBuffer == nullptr || matInfo.size > m_surfaceMaterialBuffer->info().size) {
+          matInfo.size = bufferSizeWithHeadroom(matInfo.size);
           m_surfaceMaterialBuffer = m_device->createBuffer(matInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, DxvkMemoryStats::Category::RTXBuffer, "Surface Material Buffer");
         }
 
