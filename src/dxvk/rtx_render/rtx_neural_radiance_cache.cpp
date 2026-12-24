@@ -20,6 +20,9 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <algorithm>
+#include <cmath>
+
 #include "rtx_pre_exposure.h"
 #include "rtx_neural_radiance_cache.h"
 #include "dxvk_device.h"
@@ -700,10 +703,20 @@ namespace dxvk {
         m_initSceneBounds = true;
       }
 
+      // The bounds are in cache space (rtx_render_origin.h), so they hold when the render origin moves.
+      const SceneManager& sceneManager = ctx->getCommonObjects()->getSceneManager();
+      const Vector3 cameraPos = sceneManager.getCamera().getCachePosition();
+      if (sceneManager.renderOrigin().renderToCacheOffset() != Vector3d(0.0)) {
+        // A host that moves its origin has a large world, and the camera would leave the bounds for good.
+        const Vector3 fromCenter = cameraPos - (m_sceneBoundsMin + m_sceneBoundsMax) * 0.5f;
+        const float limit = (m_sceneBoundsMax.x - m_sceneBoundsMin.x) * 0.25f;
+        if (std::max({ std::abs(fromCenter.x), std::abs(fromCenter.y), std::abs(fromCenter.z) }) > limit) {
+          m_initSceneBounds = true;
+        }
+      }
+
       // Note: this is set around initial camera for now, REMIX-3186 will generalize this 
       if (m_initSceneBounds) {
-        // The bounds are in cache space (rtx_render_origin.h), so they hold when the render origin moves.
-        const Vector3 cameraPos = ctx->getCommonObjects()->getSceneManager().getCamera().getCachePosition();
         AxisAlignedBoundingBox sceneAabb;
 
         // Note, the maximum span is doubled, i.e. added around the camera 

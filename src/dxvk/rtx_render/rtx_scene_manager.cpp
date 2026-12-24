@@ -835,6 +835,13 @@ namespace dxvk {
                            RenderOrigin::Source::ShiftEvent);
   }
 
+  void SceneManager::ignoreWorldOrigin() {
+    if (m_hasWorldOrigin) {
+      m_hasWorldOrigin = false;
+      m_renderOrigin.forget();
+    }
+  }
+
   void SceneManager::declareRetainedOrigin(const Vector3d& origin) {
     if (!m_retainedScene->hasAbsoluteTransforms() && origin == Vector3d(0.0)) {
       // A host that never passes an origin sends its retained transforms relative to the render origin.
@@ -843,7 +850,8 @@ namespace dxvk {
     }
     if (m_drewRetainedWithoutOrigin && !m_renderOrigin.known() && m_renderOrigin.renderToCacheOffset() == Vector3d(0.0)) {
       // The host's origin was zero so far, so this one is a move away from there.
-      declareRenderOrigin(Vector3d(0.0), RenderOrigin::Source::RetainedDraw);
+      // Declaring zero would use up the frame's one origin.
+      m_renderOrigin.adopt(Vector3d(0.0));
     }
     m_drewRetainedWithoutOrigin = false;
     declareRenderOrigin(origin, RenderOrigin::Source::RetainedDraw);

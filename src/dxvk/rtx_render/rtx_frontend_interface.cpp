@@ -496,6 +496,8 @@ namespace dxvk {
       // A move of the render origin moves everything kept, before this camera's update turns its last view into history.
       if (camera.worldOrigin.has_value()) {
         sceneManager.declareRenderOrigin(*camera.worldOrigin, RenderOrigin::Source::GameValue);
+      } else if (!WorldOrigin::enable()) {
+        sceneManager.ignoreWorldOrigin();
       }
       if (camera.events & kFrameEventOriginShift) {
         sceneManager.declareRenderOriginShift(Vector3d { camera.originShift });

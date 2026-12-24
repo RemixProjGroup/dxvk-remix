@@ -277,6 +277,8 @@ public:
   void declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source);
   // The ORIGIN_SHIFT frame event: new render position = old render position + renderDelta.
   void declareRenderOriginShift(const Vector3d& renderDelta);
+  // rtx.worldOrigin.enable is off, so moves told by the game values are not seen.
+  void ignoreWorldOrigin();
   // The scene origin of DrawRetainedInstances, zero when the host passes none.
   void declareRetainedOrigin(const Vector3d& origin);
   // The render origin while rtx.worldOrigin.enable is on and the host publishes its game values, else unset.

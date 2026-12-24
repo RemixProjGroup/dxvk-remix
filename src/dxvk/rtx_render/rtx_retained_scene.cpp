@@ -1768,7 +1768,7 @@ namespace dxvk {
   }
 
   void RetainedScene::setAbsoluteOrigin(const Vector3d& origin) {
-    if (m_absoluteTransforms && sameBits(origin, m_absoluteOrigin)) {
+    if (m_absoluteTransforms && sameBits(origin, m_absoluteOrigin) && sameBits(origin, m_origin)) {
       return;
     }
     m_absoluteOrigin = origin;

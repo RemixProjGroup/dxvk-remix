@@ -139,9 +139,8 @@ wrong for at least one frame, so a new feature that keeps a render position has 
   that never moves: render position plus `RenderOrigin::renderToCacheOffset()`, in shaders `renderToCachePosition()`
   (`render_origin.slangh`). Upscalers and frame generation get their camera in the same space.
 
-Two patterns do not follow yet and jump when the origin moves: the banks of the v3 haze's rolling fog
-(`rtx.atmosphere.hazeRollPatchiness`, off by default), which the NUMOS sky module ties to render positions, and the noise
-that fades geometry out at the view distance (`rtx.viewDistance.distanceMode` 2, off by default).
+One pattern does not follow yet and jumps when the origin moves: the banks of the v3 haze's rolling fog
+(`rtx.atmosphere.hazeRollPatchiness`, off by default), which the NUMOS sky module ties to render positions.
 
 Three mistakes show up again and again:
 

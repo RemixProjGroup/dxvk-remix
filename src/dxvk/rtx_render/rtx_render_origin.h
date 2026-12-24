@@ -61,6 +61,9 @@ namespace dxvk {
     Result declareShift(const Vector3d& renderDelta, uint32_t frame);
     // Names the origin that the host's positions are relative to now, without a move. Only the first call has an effect.
     void adopt(const Vector3d& origin);
+    // For a host whose origin was not followed for a while. The next one it tells is adopted, because what it sent
+    // meanwhile is relative to that one.
+    void forget() { m_known = false; }
 
     const Vector3d& origin() const { return m_origin; }
     // True once the host told an origin. After shift events alone, origin() is only relative to the first frame.

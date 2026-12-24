@@ -186,6 +186,11 @@ namespace {
     expect(origin.lastShiftDelta() == Vector3d(-4096.0, 0.0, 0.0), "from the adopted one");
     origin.adopt(Vector3d(1.0));
     expect(origin.origin() == Vector3d(4096.0, 0.0, 0.0), "a known origin is not adopted again");
+    // An origin after a time without one is adopted, and cache space stays relative to the positions of now.
+    const Vector3d offset = origin.renderToCacheOffset();
+    origin.forget();
+    expect(origin.declare(Vector3d(9000.0, 0.0, 0.0), Source::GameValue, 9, false) == Result::None &&
+           origin.renderToCacheOffset() == offset, "an origin after a forgotten one moves nothing");
     // The frame's origin after its shift event only names it.
     RenderOrigin afterEvent;
     afterEvent.declareShift(Vector3d(4096.0, 0.0, 0.0), 5);
