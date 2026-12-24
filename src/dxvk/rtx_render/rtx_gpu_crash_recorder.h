@@ -55,6 +55,7 @@ public:
     const std::vector<RtInstance*>& instances,
     const std::vector<slot_ranges::SlotRun>& surfaceRuns,
     const std::vector<Rc<PooledBlas>>& pooledBlases,
+    const std::vector<Rc<PooledBlas>>& spareBlases,
     const std::vector<Rc<PooledBlas>>& activeDynamicBlases);
 
   void recordBlasBuilds(

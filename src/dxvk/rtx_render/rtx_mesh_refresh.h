@@ -27,8 +27,8 @@
 // The decisions behind cheap per-frame geometry refreshes, kept free of device code so they can be unit tested
 // (tests/rtx/unit/test_mesh_refresh.cpp):
 // - rtx.hostImport.refreshGeometryInPlace: which path a surface of remixapi_CreateMesh takes;
-// - rtx.rebuildParticleBlas: whether a per-geometry BLAS is rebuilt instead of refit, and whether the geometry's spare
-//   BLAS can take that build.
+// - rtx.rebuildParticleBlas: whether a per-geometry BLAS is rebuilt instead of refit;
+// - the spare BLAS of a geometry that is rebuilt every frame: whether it can take the build, and when it is given back.
 namespace dxvk::mesh_refresh {
 
   enum class SurfacePath : uint8_t {
@@ -79,6 +79,14 @@ namespace dxvk::mesh_refresh {
     }
     const uint32_t paddedLastTouched = lastTouched + 1u + previousTlasFrames;
     return paddedLastTouched <= currentFrame;
+  }
+
+  // Frames a geometry keeps its spare BLAS after the last rebuild that used it.
+  inline constexpr uint32_t kSpareKeepFrames = 60;
+
+  // Whether the memory of a geometry's spare BLAS is released, because the geometry has stopped being rebuilt.
+  inline bool spareIsIdle(uint32_t lastTouched, uint32_t currentFrame, uint32_t keepFrames = kSpareKeepFrames) {
+    return lastTouched + keepFrames < currentFrame;
   }
 
 }  // namespace dxvk::mesh_refresh

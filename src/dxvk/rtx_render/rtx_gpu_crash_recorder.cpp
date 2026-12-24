@@ -763,6 +763,7 @@ void RtxGpuCrashRecorder::recordScene(
   const std::vector<RtInstance*>& instances,
   const std::vector<slot_ranges::SlotRun>& surfaceRuns,
   const std::vector<Rc<PooledBlas>>& pooledBlases,
+  const std::vector<Rc<PooledBlas>>& spareBlases,
   const std::vector<Rc<PooledBlas>>& activeDynamicBlases) {
   if (m_state == nullptr || m_state->dumpStarted.load()) {
     return;
@@ -813,6 +814,10 @@ void RtxGpuCrashRecorder::recordScene(
 
   // Record the complete BLAS pool first, then mark its active dynamic subset.
   for (const Rc<PooledBlas>& blas : pooledBlases) {
+    addAccelerationStructure(*scene, blas, false);
+  }
+  // The previous frame's TLAS may still reference a geometry's spare.
+  for (const Rc<PooledBlas>& blas : spareBlases) {
     addAccelerationStructure(*scene, blas, false);
   }
   for (const Rc<PooledBlas>& blas : activeDynamicBlases) {

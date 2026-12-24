@@ -285,8 +285,13 @@ because of this difference.
 **Particle BLASes.** With `rtx.rebuildParticleBlas` (off by default), the BLAS of geometry with the particle category
 is rebuilt on every frame its vertices change instead of refit. Particles respawn in new places all the time, so a
 refit keeps the tree of the frame the BLAS was built and rays through the cloud test large, overlapping boxes. The
-rebuild alternates between the geometry's BLAS and a spare one, so it allocates nothing per frame. The `[AccelMem]` line
-counts `particle rebuilds` and how many went into the spare.
+rebuild alternates between the geometry's BLAS and a spare one, so it allocates nothing per frame.
+
+**Moving geometry with cutouts.** A BLAS with an opacity micromap must not be refit, so skinned or refreshed geometry with
+one (hair, clothes with holes) is built in full on every frame it changes. Like particles, it alternates between its BLAS
+and a spare one. The memory of the spare is released 60 frames after the last such build, also when the geometry is
+hidden, and after 2 to 3 frames when little video memory is left. The `[AccelMem]` line counts `micromap rebuilds` and
+`particle rebuilds`, and how many of both went into a spare. Its pool numbers include the spares.
 
 **Keep surfaces few.** Each surface of a mesh becomes its own instance in the scene. The legacy lane's preserve path
 applies only to single-surface draws. Merge surfaces that share a material before you send them.

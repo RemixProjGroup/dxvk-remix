@@ -30,6 +30,14 @@ Entry format:
 
 ## 2026-12-24
 
+### Moving geometry with cutouts no longer allocates a structure per frame
+A structure with an opacity micromap must not be refit, so skinned geometry with one, such as hair or clothes with holes, is built in full on every frame it moves. Each of these builds created a new buffer and acceleration structure, and the old ones waited in a pool for `rtx.numFramesToKeepMergedBlas` frames. The geometry now alternates between two structures, as particles do with `rtx.rebuildParticleBlas`. The second one is released 60 frames after the geometry stops moving or is hidden, and sooner when little video memory is left. The picture is the same.
+- Options: none. It is always on, because it only avoids allocations.
+- Logs: `[AccelMem]` counts `micromap rebuilds`, and how many micromap and particle rebuilds went into a spare. Its pool numbers now include the spares, and so does the GPU crash record.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_mesh_refresh.cpp`.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md)
+
 ### Shader compile times can be measured on a busy PC
 `scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
 - Options: none.

@@ -313,7 +313,7 @@ public:
   // What the acceleration-structure side holds, for the rtx.accelMemoryLogIntervalFrames
   // breakdown. Sizes are buffer sizes as created (what the allocator was asked for).
   struct MemoryBreakdown {
-    uint32_t pooledCount = 0;           // all pooled BLASes (merged buckets + retired dynamic)
+    uint32_t pooledCount = 0;           // all pooled BLASes (merged buckets + retired dynamic) and the geometries' spares
     VkDeviceSize pooledBytes = 0;
     VkDeviceSize pooledIdleBytes = 0;   // pooled BLASes not used by the current TLAS
     uint32_t bucketCount = 0;           // merged buckets in the current TLAS
@@ -365,8 +365,9 @@ public:
     uint32_t dynamicBuilt = 0;
     uint32_t dynamicRefit = 0;
     uint32_t refitLimitRebuilds = 0;    // rtx.maxBlasRefitsBeforeRebuild
+    uint32_t micromapRebuilds = 0;      // changed geometry built instead of refit because of its micromap
     uint32_t particleRebuilds = 0;      // rtx.rebuildParticleBlas
-    uint32_t particleSpareReuses = 0;   // ... of which went into the geometry's spare BLAS
+    uint32_t spareReuses = 0;           // of the two above, builds that went into the geometry's spare BLAS
     uint32_t ommBlasRefitsAvoided = 0;  // rtx.mergedBlasNoRefitOfOmmBlas
     uint32_t promotedMoved = 0;         // instances given their own BLAS because they moved
     uint32_t promotedToggled = 0;       // ... because they were hidden/shown
@@ -550,6 +551,9 @@ private:
   std::vector<VkAccelerationStructureInstanceKHR> m_mergedInstances[Tlas::Count];
   AccelSizeCache m_tlasSizeCache[Tlas::Count];
   std::vector<Rc<PooledBlas>> m_blasPool;
+  // The spare BLASes of all geometries (BlasEntry::spareDynamicBlas), also of the hidden ones.
+  // PooledBlas::spareIndex is the position in this list.
+  std::vector<Rc<PooledBlas>> m_spareBlases;
 
   // GPU-driven PointInstancer culling batches, recorded per frame in mergeInstancesIntoBlas
   std::vector<PointInstancerBatch> m_pointInstancerBatches;
@@ -654,6 +658,10 @@ private:
   void retireActiveDynamicBlas(const Rc<DxvkContext>& ctx, const Rc<PooledBlas>& blas);
   void retireBoundOmms(const Rc<DxvkContext>& ctx, const PooledBlas& blas);
   void queueBoundOmmsForRetirement(const PooledBlas& blas);
+  void addSpareBlas(const Rc<PooledBlas>& blas);
+  void removeSpareBlas(PooledBlas& blas);
+  // Releases the memory of the spares that no TLAS has used for more than keepFrames frames, and returns its size.
+  VkDeviceSize releaseIdleSpareBlases(uint32_t keepFrames);
 
   // Refills m_bucketCacheBlases with the BLASes of the cached buckets, sorted for lookup.
   void collectBucketCacheBlases();
