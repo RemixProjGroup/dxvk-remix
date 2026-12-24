@@ -43,18 +43,21 @@ vec3 skyProviderRadiance(vec3 directionWorld, uvec2 pixelCoordinate, bool isPrim
 
 // Returns the sky radiance a secondary ray that left the scene at originWorld sees through the v3 haze
 // between that point and the sky (numosHazeSegment). The sky radiance already holds the air's column,
-// so only the fog is added. `nodes` (1 or 2) sets how many points light the fog.
-// Returns the sky radiance unchanged while v3 haze is off or the camera is submerged.
-vec3 skyProviderHazeSky(vec3 skyRadiance, vec3 originWorld, vec3 directionWorld, uint nodes)
+// so only the fog is added. `nodes` (1 or 2) sets how many points light the fog. `weight` blends from the
+// unfogged sky (0) to the fogged sky (1). It must be uniform across the dispatch (a constant), so the branch
+// that skips the fog never diverges.
+// Returns the sky radiance unchanged while v3 haze is off, the camera is submerged or the weight is 0.
+vec3 skyProviderHazeSky(vec3 skyRadiance, vec3 originWorld, vec3 directionWorld, uint nodes, float weight)
 {
-  if (cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID)
+  if (!(weight > 0.0f) || cb.startInMediumMaterialIndex != SURFACE_INDEX_INVALID)
   {
     return skyRadiance;
   }
   vec3 transmittance;
   const vec3 inScatter = numosHazeSegment(skyArgs, originWorld, directionWorld, floatMax, nodes,
                                           /*includeAir=*/ false, transmittance);
-  return skyRadiance * transmittance + inScatter * cb.skyRadianceUnscale;
+  const vec3 hazed = skyRadiance * transmittance + inScatter * cb.skyRadianceUnscale;
+  return weight >= 1.0f ? hazed : lerp(skyRadiance, hazed, weight);
 }
 
 // Returns the transmittance of the clouds and of the v3 haze's fog between a surface and a light the sky provider marked

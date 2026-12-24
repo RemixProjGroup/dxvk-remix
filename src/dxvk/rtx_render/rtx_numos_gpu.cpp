@@ -1,8 +1,14 @@
 #include "rtx_numos_gpu.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_set>
 
+#include "rtx_context.h"
+#include "rtx_perf_log.h"
 #include "../dxvk_device.h"
 #include "../dxvk_shader.h"
 #include "../../util/log/log.h"
@@ -20,6 +26,31 @@ namespace dxvk {
     constexpr size_t kBufferTailPad = 256;
     constexpr size_t kConstantsRingBytes = 1 << 20;
     constexpr size_t kPlaceholderBufferBytes = 65536;
+
+    // Returns the [PerfGpu] label of a NUMOS zone (rtx.profile.splitAtmosphereStages): "Numos", then the zone's name
+    // without a leading "Atmosphere ", in CamelCase, letters and digits only, so the log's key=value format holds.
+    // The perf log and the dev menu keep label pointers for the whole session, so labels are never freed.
+    const char* atmosphereStageLabel(const char* zone) {
+      std::string label = "Numos";
+      const char* p = zone;
+      if (std::strncmp(p, "Atmosphere ", 11) == 0) {
+        p += 11;
+      }
+      bool upper = true;
+      for (; *p != '\0'; ++p) {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        if (!std::isalnum(c)) {
+          upper = true;
+          continue;
+        }
+        label.push_back(upper ? char(std::toupper(c)) : char(c));
+        upper = false;
+      }
+      static std::mutex s_mutex;
+      static std::unordered_set<std::string> s_labels;
+      std::lock_guard<std::mutex> lock(s_mutex);
+      return s_labels.insert(std::move(label)).first->c_str();
+    }
 
     VkFormat toVkFormat(numos::Format format) {
       switch (format) {
@@ -590,8 +621,19 @@ namespace dxvk {
     return true;
   }
 
+  // With rtx.profile.splitAtmosphereStages, every zone boundary is a [PerfGpu] stamp: the stamp at a zone's start closes
+  // the time of the zone around it (or NumosOther outside any zone), and the stamp at its end closes the zone's own time.
+  // A zone's stage therefore excludes the zones inside it.
+  void NumosGpu::stampStage(const char* label) {
+    if (RtxPerfLog::splitAtmosphereStages() && m_ctx != nullptr) {
+      static_cast<RtxContext*>(m_ctx.ptr())->recordGpuStageTiming(label);
+    }
+  }
+
   void NumosGpu::beginZone(const char* name) {
+    stampStage(m_zoneLabels.empty() ? "NumosOther" : m_zoneLabels.back());
     m_zones.emplace_back(name ? name : "NUMOS");
+    m_zoneLabels.push_back(RtxPerfLog::splitAtmosphereStages() ? atmosphereStageLabel(m_zones.back().c_str()) : "NumosOther");
     VkDebugUtilsLabelEXT label = { VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT };
     label.pLabelName = m_zones.back().c_str();
     m_ctx->beginDebugLabel(&label);
@@ -599,7 +641,9 @@ namespace dxvk {
 
   void NumosGpu::endZone() {
     if (!m_zones.empty()) {
+      stampStage(m_zoneLabels.back());
       m_zones.pop_back();
+      m_zoneLabels.pop_back();
       m_ctx->endDebugLabel();
     }
   }

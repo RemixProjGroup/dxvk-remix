@@ -28,6 +28,20 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Bounce rays can skip thin fog (the default keeps the picture)
+Every indirect ray that reached the NUMOS sky ran the whole v3 haze fog segment, which lights the fog at one point. In a player's log from an API host (RTX 3080, performance mode at 540p, clear weather) the indirect pass had grown from 12.4 ms to 23.7 ms since an older release, and this was the largest suspect. `rtx.skyProvider.indirectHaze` now chooses how much of that fog the indirect sky light sees: Off skips it, Automatic fades it out while the fog's vertical optical depth from the ground is below `rtx.skyProvider.indirectHazeMinFogDepth` (fully in from twice that), and Full keeps today's picture. The choice is one value per frame, never per ray. Reflections in mirrors, glass and water and the camera's own view always keep the full fog, and Automatic keeps it in interiors.
+- Options: added `rtx.skyProvider.indirectHaze` (default 2, Full), `rtx.skyProvider.indirectHazeMinFogDepth` (default 0.05). No graphics preset sets them, because Automatic changes the light a little in thin fog, so a game chooses it in its `rtx.conf`.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+
+### GPU times per sky and haze pass, and a count of bounce rays that reach the sky
+`rtx.profile.splitAtmosphereStages` splits the `AtmosphereFinish` and `CloudScreen` `[PerfGpu]` stages into one stage per NUMOS pass, each without the passes inside it, plus `NumosOther` and `NumosShapingBake`. `rtx.profile.countIndirectMisses` counts the indirect ray segments that leave the scene, in every indirect mode, and logs them in `[SceneStats]` as `indirectSkyMissesPerFrame`, with `indirectHazeWeight` and `hazeFogDepth`. A sampled frame now holds up to 192 GPU timestamps (was 80), and a warning says when a frame needs more.
+- Options: added `rtx.profile.splitAtmosphereStages` (default off), `rtx.profile.countIndirectMisses` (default off).
+- Commits: the commit that adds this entry.
+- Docs: [D3D9-Performance.md](D3D9-Performance.md), [PtPerformance.md](../documentation/PtPerformance.md) ("Counters")
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

@@ -2053,6 +2053,8 @@ namespace dxvk {
       RemixGui::DragInt("GPU Timestamp Sample Every N Frames", &RtxPerfLog::detailedGpuSamplePeriodObject(), 1.f, 1, 120);
       RemixGui::Checkbox("Serialize GPU Stage Timestamps (exact attribution)", &RtxPerfLog::serializeGpuStageTimestampsObject());
       RemixGui::Checkbox("Split GBuffer Stage (sub-pass timings)", &RtxPerfLog::splitGBufferStagesObject());
+      RemixGui::Checkbox("Split Sky and Haze Stages (per-pass timings)", &RtxPerfLog::splitAtmosphereStagesObject());
+      RemixGui::Checkbox("Count Indirect Rays That Reach the Sky", &RtxPerfLog::countIndirectMissesObject());
       RemixGui::DragFloat("Spike Threshold (ms)", &RtxPerfLog::spikeThresholdMsObject(), 1.f, 1.f, 10000.f, "%.0f");
       RemixGui::DragFloat("Spike x Rolling Median (0 = off)", &RtxPerfLog::spikeMedianMultiplierObject(), 0.1f, 0.f, 20.f, "%.1f");
       RemixGui::DragInt("Max Spike Lines per Interval", &RtxPerfLog::spikeMaxPerIntervalObject(), 1.f, 0, 1000);

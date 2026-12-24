@@ -422,6 +422,9 @@ void integratePathVertex(
     // Note: True misses going out into infinity will have no hit in the ray interaction and the continue resolving flag set to false. This is in contrast to misses
     // which may require further resolving which may be needed in cases of skipping specific pieces of geometry while still wishing to continue traversal.
 
+    // rtx.profile.countIndirectMisses
+    ptPerformanceCounterAdd(PT_PERFORMANCE_COUNTER_INDIRECT_MISSES, true);
+
     // NRD reads a hit distance of 0 as a skipped lobe, so a sky seen by the first bounce reports a very distant hit instead.
     if (pathState.bounceIteration == 1 && cb.enableDenoiserMissHitDistance)
     {
@@ -443,7 +446,7 @@ void integratePathVertex(
                                         /*isPrimaryRay=*/ false,
                                         /*applySkyIndirectScale=*/ pathState.skyGatherEligible,
                                         NUMOS_SKY_DISKS_NONE);
-      skyRadiance = skyProviderHazeSky(skyRadiance, pathState.origin, pathState.direction, 1u);
+      skyRadiance = skyProviderHazeSky(skyRadiance, pathState.origin, pathState.direction, 1u, cb.indirectHazeWeight);
     }
     else
     {

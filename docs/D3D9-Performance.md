@@ -73,6 +73,8 @@ Set these in `rtx.conf`, or in the developer menu's Performance Logging section 
 | :-- | :-- | :-- |
 | `rtx.profile.detailedLogging` | Off | Every `rtx.profile.detailedLogIntervalFrames` (300) ray traced frames: `[PerfFrame]`, `[PerfGpu]` (all GPU stages with percentiles), `[PerfCpu]` and `[SceneStats]`, plus `[Spike]` breakdowns of slow frames. |
 | `rtx.profile.splitGBufferStages` | Off | Splits `GBuffer` in `[PerfGpu]` into `GBufferPrimaryRays`, `GBufferDecals`, `GBufferPSRPrepare`, `GBufferReflectionPSR` and `GBufferTransmissionPSR`. `GBuffer` then reads about 0. It costs a few timestamps on sampled frames. |
+| `rtx.profile.splitAtmosphereStages` | Off | Splits `AtmosphereFinish` and `CloudScreen` in `[PerfGpu]` into one stage per NUMOS pass, such as `NumosAPFroxelLighting` or `NumosCloudRenderNubisCubed`. The two then read about 0. It costs about two timestamps per pass on sampled frames. |
+| `rtx.profile.countIndirectMisses` | Off | Adds `indirectSkyMissesPerFrame=` to `[SceneStats]`: how many bounce ray segments reach the sky per frame. It also turns on performance mode's cache counters outside performance mode. |
 | `rtx.d3d9v2.log` | Off | `[D3D9v2]` lines every 300 frames that count what the game's draws did. See [Game behaviors](#6-game-behaviors-that-hurt). |
 
 Detailed logging takes GPU timestamps, so compare whole-frame times with it on in both runs or off in both.

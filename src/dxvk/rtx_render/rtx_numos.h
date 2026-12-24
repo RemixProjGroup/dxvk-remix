@@ -25,6 +25,7 @@
 #include "rtx_resources.h"
 
 namespace numos {
+  struct AtmosphereArgs;
   struct FrameInputs;
   struct FrameOutputs;
   struct Settings;
@@ -40,6 +41,13 @@ namespace dxvk {
   class RtxContext;
   class NumosGpu;
 
+  // How much of the v3 haze's fog the indirect rays that reach the sky see (rtx.skyProvider.indirectHaze).
+  enum class IndirectHaze : int {
+    Off = 0,
+    Automatic,
+    Full,
+  };
+
   class RtxNumos : public CommonDeviceObject {
   public:
     RTX_OPTION_FLAG("rtx.skyProvider", bool, argsProbe, false, RtxOptionFlags::NoSave,
@@ -51,6 +59,18 @@ namespace dxvk {
       "provider then discards what it measured about the old world (NUMOS's automatic ground level), and the VRAM "
       "budget releases GPU memory the old world held (see rtx.vramBudget.enable). A teleport "
       "that moves the camera far (rtx.atmosphere.cloudAnchorCutKm) is detected without it.");
+    RTX_OPTION("rtx.skyProvider", IndirectHaze, indirectHaze, IndirectHaze::Full,
+      "How much of the v3 haze's fog the sky light gathered by indirect rays passes through. 0: Off, the indirect "
+      "rays see the sky without fog. 1: Automatic, the fog fades out of the indirect sky light while the fog is thin "
+      "(its vertical optical depth from the ground below rtx.skyProvider.indirectHazeMinFogDepth) and is fully in "
+      "from twice that depth. 2: Full, every indirect ray that reaches the sky is fogged. Off and thin fog in "
+      "Automatic skip the fog's cost on every indirect sky ray, which is large where much of the sky is visible. "
+      "Reflections in mirrors, glass and water, and the camera's view of the sky, always keep the full fog.");
+    RTX_OPTION_ARGS("rtx.skyProvider", float, indirectHazeMinFogDepth, 0.05f,
+      "Automatic indirect haze (rtx.skyProvider.indirectHaze 1): the fog's vertical optical depth from the ground "
+      "up, below which the indirect sky light skips the fog. The fog is fully in from twice this depth. A clear "
+      "day's thin ground fog is about 0.02. 0 keeps the fog whenever there is any.",
+      args.minValue = 0.0f, args.maxValue = 10.0f);
     RTX_OPTION("rtx.numos", bool, cloudMotionVectors, true,
       "Gives pixels where the clouds hide the surface behind them the clouds' own depth and screen-space motion "
       "vectors, which the upscalers, ray reconstruction and frame generation read. Without it they move the clouds "
@@ -103,6 +123,10 @@ namespace dxvk {
     bool writesCloudMotionVectors() const;
     NumosGpu& gpu();
     const Rc<DxvkBuffer>& argsBuffer() const { return m_argsBuffer; }
+    // The weight of the v3 haze's fog on the indirect sky light this frame (rtx.skyProvider.indirectHaze), and the fog's
+    // vertical optical depth it was taken from.
+    float indirectHazeWeight() const { return m_indirectHazeWeight; }
+    float indirectHazeFogDepth() const { return m_indirectHazeFogDepth; }
     numos::Renderer& renderer();
 
   private:
@@ -116,6 +140,8 @@ namespace dxvk {
     // Switches off, in this frame's settings, the optional passes whose pipelines are still compiling.
     void holdBackUncompiledPasses(RtxContext& ctx, numos::Settings& settings);
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
+    // Sets m_indirectHazeWeight from rtx.skyProvider.indirectHaze and this frame's fog.
+    void updateIndirectHazeWeight(const numos::AtmosphereArgs& args);
     void dropLights();
     void gatherLocalLights(RtxContext& ctx);
     // Bakes the gobos of the lights gatherLocalLights gave a layer into the haze's light shaping atlas.
@@ -137,6 +163,8 @@ namespace dxvk {
     bool m_hostSkyOverride = false;
     bool m_postDepthDone = false;  // dispatchPostDepth ran since this frame's beginFrame
     bool m_argsCleared = false;    // the args buffer was zeroed once (it is read even while NUMOS is off)
+    float m_indirectHazeWeight = 1.0f;
+    float m_indirectHazeFogDepth = 0.0f;
   };
 
 }

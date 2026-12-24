@@ -274,7 +274,8 @@ namespace dxvk {
     void beginGpuStageTiming();
     void endGpuStageTiming();
     // The most GPU stage timestamps one frame records. The readback arrays use the same size.
-    static constexpr size_t kMaxGpuStageStamps = 80;
+    // rtx.profile.splitAtmosphereStages adds about two per NUMOS pass.
+    static constexpr size_t kMaxGpuStageStamps = 192;
     struct GpuStageFrame {
       std::array<Rc<DxvkGpuQuery>, kMaxGpuStageStamps> queries;
       std::array<const char*, kMaxGpuStageStamps> labels = {};

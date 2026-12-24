@@ -45,6 +45,17 @@ namespace dxvk {
                "Splits the GBuffer [PerfGpu] stage into its sub-passes: GBufferPrimaryRays, GBufferDecals, "
                "GBufferPSRPrepare, GBufferReflectionPSR and GBufferTransmissionPSR. The GBuffer stage then reads about "
                "0. Costs a few timestamps on sampled frames.");
+    RTX_OPTION("rtx.profile", bool, splitAtmosphereStages, false,
+               "Splits the sky provider's [PerfGpu] stages (AtmosphereFinish and CloudScreen) into one stage per NUMOS "
+               "pass, named Numos followed by the pass, such as NumosAPFroxelLighting, NumosHazeV3LitMedium or "
+               "NumosCloudRenderNubisCubed. A pass's own time excludes the passes inside it. NumosOther holds the NUMOS "
+               "work outside any named pass, and AtmosphereFinish and CloudScreen then read about 0. Costs about two "
+               "timestamps per pass on sampled frames.");
+    RTX_OPTION("rtx.profile", bool, countIndirectMisses, false,
+               "Counts the indirect ray segments that leave the scene (sky misses, every bounce, the cache update's "
+               "paths included) and logs them per frame in the [SceneStats] line as indirectSkyMissesPerFrame, with "
+               "the weight of the fog on the indirect sky light (rtx.skyProvider.indirectHaze). Also turns on the "
+               "performance mode cache counters outside performance mode. Costs a few atomic adds per wave.");
     RTX_OPTION("rtx.profile", float, spikeThresholdMs, 50.f,
                "A frame is logged as a [Spike] when it takes longer than this, in ms, and longer than "
                "rtx.profile.spikeMedianMultiplier times the median of the last 60 frames. At low frame rates the median "

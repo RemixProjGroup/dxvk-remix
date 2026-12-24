@@ -19,6 +19,7 @@
 #include "rtx_raster_first_hit.h"
 #include "rtx_sparse_rendering.h"
 #include "rtx_pathtracer_integrate_indirect.h"
+#include "rtx_numos.h"
 #include "rtx_options.h"
 #include "../dxvk_device.h"
 #include "../dxvk_cs.h"
@@ -725,6 +726,11 @@ namespace dxvk {
       " cacheUpdate=", ctx.getCommonObjects()->metaSharc().getUpdateTileSize(), "/",
       ctx.getCommonObjects()->metaSharc().getUpdateInterval(),
       " countedFrames=", ptPerformanceCounters.frames,
+      " indirectSkyMissesPerFrame=", ptPerformanceCounters.frames
+        ? f2(double(rc[PT_PERFORMANCE_COUNTER_INDIRECT_MISSES]) / double(ptPerformanceCounters.frames))
+        : std::string("-"),
+      " indirectHazeWeight=", f3(ctx.getCommonObjects()->metaNumos().indirectHazeWeight()),
+      " hazeFogDepth=", f3(ctx.getCommonObjects()->metaNumos().indirectHazeFogDepth()),
       " | render=", last.cpu.renderW, "x", last.cpu.renderH, " output=", last.cpu.outputW, "x", last.cpu.outputH,
       " upscaler=", int(RtxOptions::upscalerType()), " rayReconstruction=", RtxOptions::isRayReconstructionEnabled() ? 1 : 0,
       " dlssProfile=", int(RtxOptions::qualityDLSS()), " dlssNR=", last.cpu.dlssNr ? 1 : 0,
