@@ -87,7 +87,8 @@ namespace dxvk {
                     "How the particles a game draws itself (rtx.particleTextures) are drawn. Works for Direct3D 9 games.\n"
                     "0: Path traced. 1: Automatic, which rasterizes ordinary blended particles such as smoke, dust and steam, "
                     "and path traces those that add light, such as fire and sparks. 2: All rasterized.\n"
-                    "Rasterized particles cost much less, but light nothing and cast no shadows. "
+                    "Rasterized particles cost much less, but light nothing and cast no shadows. They are missing from USD "
+                    "scene captures and cannot be picked in the menu, so use 0 for both. "
                     "rtx.rasterParticleTextures and rtx.pathTracedParticleTextures choose for single textures. "
                     "Does not need rtx.rasterParticles.enable.",
                     args.minValue = 0, args.maxValue = 2);

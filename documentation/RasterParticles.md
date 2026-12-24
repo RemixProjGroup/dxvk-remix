@@ -215,6 +215,13 @@ first draw: until the render thread's answer arrives, the original mesh is path 
 reflected, refracted and indirect rays see, as described in Particles in reflections. It brings back the cost of building the
 particles' acceleration structures every frame and of the rays that cross them. Only camera rays are spared.
 
+### Captures and picking
+
+A USD scene capture writes the objects of the ray traced scene, and picking an object in the menu reads what the camera rays
+hit. A rasterized draw is in neither, so it is missing from the capture and a click goes through it. Set
+`rtx.rasterParticles.taggedParticles` to 0, and take textures off `rtx.rasterParticleTextures`, before a capture or to pick
+such a particle. With `rtx.rasterParticles.taggedParticlesInReflections` on, the capture has the copy, but a click still misses it.
+
 ## Host particle batches
 
 A host that simulates its own particles can draw them in this pass instead of submitting them as scene geometry,
