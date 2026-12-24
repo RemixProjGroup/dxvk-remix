@@ -2,7 +2,8 @@
 """Measures the cold driver compile time of every compute and ray tracing shader of a build, and compares two builds.
 
 For each .spv in the shader output directory it creates the pipeline with an empty VkPipelineCache and the
-driver's disk cache turned off, in a fresh process per run, and keeps the median of --runs runs. It also
+driver's disk cache turned off, in a fresh process per run, and keeps the median of --runs runs. A run counts
+the wall time or the processor time of the compile, whichever is shorter, so a busy PC skews it less. It also
 records the SPIR-V size and instruction count after spirv-opt (the .spv) and before it (the build's
 <name>.slangc.bin, when the build kept one). Vertex and fragment shaders are skipped: their pipelines
 need render state, and the runtime compiles them per draw state anyway.
@@ -339,8 +340,16 @@ def rawStruct(sType, nextPointer, size=2048):
     return buffer
 
 
+def timed(create):
+    """Returns the result of create() with its wall time and its processor time in seconds."""
+    wall = time.perf_counter()
+    processor = time.process_time()
+    result = create()
+    return result, time.perf_counter() - wall, time.process_time() - processor
+
+
 def probe(spvPath, timeoutPayload):
-    """Creates the pipeline once and prints a JSON line with the time in seconds and the device."""
+    """Creates the pipeline once and prints a JSON line with the times in seconds and the device."""
     words = readWords(spvPath)
     stage, sets, push = reflect(words)
     vk = loadVulkan()
@@ -449,9 +458,8 @@ def probe(spvPath, timeoutPayload):
     pipeline = Handle()
     if stage == 'comp':
         pipelineInfo = ComputePipelineCreateInfo(sType=29, stage=stageInfo, layout=pipelineLayout, basePipelineIndex=-1)
-        start = time.perf_counter()
-        result = vk.vkCreateComputePipelines(device, None, 1, ctypes.byref(pipelineInfo), None, ctypes.byref(pipeline))
-        elapsed = time.perf_counter() - start
+        result, wall, processor = timed(lambda: vk.vkCreateComputePipelines(
+            device, None, 1, ctypes.byref(pipelineInfo), None, ctypes.byref(pipeline)))
     else:
         unused = 0xffffffff
         if stage in ('rgen', 'rmiss', 'rcall'):
@@ -470,12 +478,13 @@ def probe(spvPath, timeoutPayload):
             maxPipelineRayRecursionDepth=1, pLibraryInterface=ctypes.pointer(interface) if library else None,
             layout=pipelineLayout, basePipelineIndex=-1)
         createRayTracingPipelines = deviceFunction('vkCreateRayTracingPipelinesKHR')
-        start = time.perf_counter()
-        result = createRayTracingPipelines(device, None, None, 1, ctypes.addressof(pipelineInfo), None,
-                                           ctypes.addressof(pipeline), None)
-        elapsed = time.perf_counter() - start
+        result, wall, processor = timed(lambda: createRayTracingPipelines(
+            device, None, None, 1, ctypes.addressof(pipelineInfo), None, ctypes.addressof(pipeline), None))
     check(result, 'pipeline creation')
-    print(json.dumps({'seconds': elapsed, 'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}), flush=True)
+    # On a busy PC the driver waits for its turn, which only the wall time counts.
+    # On a quiet one, threads of the driver that run side by side can make the processor time the longer one.
+    print(json.dumps({'seconds': min(wall, processor), 'wallSeconds': wall, 'processorSeconds': processor,
+                      'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}), flush=True)
     # The NVIDIA driver keeps threads busy after it returns a ray generation pipeline, and its cleanup at a normal
     # exit crashes while they run.
     os._exit(0)
@@ -532,6 +541,7 @@ def probeEnvironment(icd, cacheDir):
 
 def measureOne(path, runs, timeout, icd, payload):
     times = []
+    wallTimes = []
     info = {}
     error = None
     unsupported = None
@@ -553,8 +563,10 @@ def measureOne(path, runs, timeout, icd, payload):
             break
         info = json.loads(out.stdout.strip().splitlines()[-1])
         times.append(info['seconds'])
+        wallTimes.append(info['wallSeconds'])
     return {
         'runs': times,
+        'wallRuns': wallTimes,
         'median': statistics.median(times) if times else None,
         'error': error,
         'unsupported': unsupported,
@@ -583,6 +595,7 @@ def measurePair(base, new, args):
         more = both(args.runs - 1)
     for a, b in zip(first, more):
         a['runs'] += b['runs']
+        a['wallRuns'] += b['wallRuns']
         a['median'] = statistics.median(a['runs'])
         a['error'] = b['error']
     return first
