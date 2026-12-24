@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const int FROM_PONG = 0;
+layout(set = 0, binding = 5, std430) writeonly buffer Output { uint pixels[]; };
+layout(set = 0, binding = 7,  rgba8)   uniform readonly image2D inAlbedo;
+layout(set = 0, binding = 8,  rgba16f) uniform readonly image2D inBase;
+layout(set = 0, binding = 14, rgba16f) uniform readonly image2D ping;
+layout(set = 0, binding = 15, rgba16f) uniform readonly image2D pong;
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(p, ivec2(F.size.xy)))) return;
+  vec3 a = imageLoad(inAlbedo, p).rgb; a *= a;
+  vec3 light = FROM_PONG != 0 ? imageLoad(pong, p).rgb : imageLoad(ping, p).rgb;
+  vec3 c = (light * a + imageLoad(inBase, p).rgb) * F.params.x;
+  // Luminance roll-off above 0.6, so mid-tones keep the game's own contrast.
+  float peak = max(c.r, max(c.g, c.b));
+  if (peak > 0.6) { float t = 0.6 + 0.4 * (1.0 - exp(-(peak - 0.6) / 0.4)); vec3 s = c * (t / peak); c = mix(s, vec3(t), clamp((peak - 1.0) * 0.05, 0.0, 0.6)); }
+  c = mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0031308)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+  seedRng(uvec2(p), 7u);
+  c += (rnd() - 0.5) / 255.0;
+  pixels[p.y * int(F.size.x) + p.x] = packUnorm4x8(vec4(clamp(c, 0.0, 1.0), 1.0));
+}

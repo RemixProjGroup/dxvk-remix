@@ -1,0 +1,50 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 6,  rgba16f) uniform readonly image2D inLight;
+layout(set = 0, binding = 9,  rgba16f) uniform readonly image2D inNormal;
+layout(set = 0, binding = 10, rgba16f) uniform readonly image2D prevNormal;
+layout(set = 0, binding = 11, rgba16f) uniform readonly image2D inMotion;
+layout(set = 0, binding = 12, rgba16f) uniform readonly image2D prevHistory;
+layout(set = 0, binding = 13, rgba16f) uniform writeonly image2D outHistory;   // rgb, frames accumulated
+layout(set = 0, binding = 14, rgba16f) uniform writeonly image2D outPing;
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = ivec2(F.size.xy);
+  if (any(greaterThanEqual(p, size))) return;
+  vec4 n = imageLoad(inNormal, p);
+  if (n.w <= 0.0) { imageStore(outHistory, p, vec4(0.0)); imageStore(outPing, p, vec4(0.0)); return; }
+  vec3 cur = imageLoad(inLight, p).rgb;
+  vec4 motion = imageLoad(inMotion, p);
+  vec4 history = vec4(0.0); float weight = 0.0;
+  if ((F.counts.w & FLAG_RESET) == 0u) {
+    vec2 q = vec2(p) + motion.xy; ivec2 q0 = ivec2(floor(q)); vec2 f = q - vec2(q0);
+    for (int i = 0; i < 4; ++i) {
+      ivec2 o = ivec2(i & 1, i >> 1), s = q0 + o;
+      if (any(lessThan(s, ivec2(0))) || any(greaterThanEqual(s, size))) continue;
+      vec4 pn = imageLoad(prevNormal, s);
+      if (pn.w <= 0.0 || abs(pn.w - motion.z) > 0.05 * motion.z + 1e-4) continue;
+      float w = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+      history += imageLoad(prevHistory, s) * w; weight += w;
+    }
+  }
+  float count = 1.0; vec3 result = cur;
+  if (weight > 0.01) {
+    history /= weight;
+    count = min(history.w + 1.0, F.params.z);          // the runtime lowers params.z when lights change
+    result = mix(history.rgb, cur, 1.0 / count);
+  } else {                                            // disoccluded: borrow from the neighbourhood
+    vec3 sum = cur; float wsum = 1.0;
+    for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+      ivec2 s = p + ivec2(x, y);
+      if ((x == 0 && y == 0) || any(lessThan(s, ivec2(0))) || any(greaterThanEqual(s, size))) continue;
+      vec4 sn = imageLoad(inNormal, s);
+      if (sn.w <= 0.0 || abs(sn.w - n.w) > 0.05 * n.w || dot(sn.xyz, n.xyz) < 0.9) continue;
+      sum += imageLoad(inLight, s).rgb; wsum += 1.0;
+    }
+    result = sum / wsum;
+  }
+  imageStore(outHistory, p, vec4(result, count));
+  imageStore(outPing, p, vec4(result, count));
+}

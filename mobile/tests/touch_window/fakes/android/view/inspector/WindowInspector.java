@@ -1,0 +1,1 @@
+package android.view.inspector; public final class WindowInspector { public static java.util.List<android.view.View> getGlobalWindowViews() { return new java.util.ArrayList<>(android.view.FakeWindows.get().views); } }

@@ -1,0 +1,305 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_ray_query : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 1) uniform accelerationStructureEXT tlas;
+layout(set = 0, binding = 6,  rgba16f) uniform writeonly image2D outLight;    // light divided by albedo
+layout(set = 0, binding = 7,  rgba8)   uniform writeonly image2D outAlbedo;   // sqrt-encoded
+layout(set = 0, binding = 8,  rgba16f) uniform writeonly image2D outBase;     // emission and sky, never denoised
+layout(set = 0, binding = 9,  rgba16f) uniform writeonly image2D outNormal;   // normal, clip w (0 = no surface)
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D outMotion;   // pixels to the previous position, previous clip w
+layout(set = 0, binding = 16) uniform sampler samplers[8];                    // bit 0 clamp u, bit 1 clamp v, bit 2 nearest
+layout(set = 0, binding = 17) uniform texture2D textures[];
+
+// 32 bytes: position, packed normal, texcoord, color, pad
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer VertexRef { float px, py, pz; uint normal; float u, v; uint color; uint pad; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer IndexRef { uint a, b, c; };
+
+struct Hit {
+  vec3 pos, prevPos, geoNormal, normal, albedo, emission;
+  float t, roughness, metallic, alpha;
+};
+
+vec2 transformUv(Material m, vec2 uv) { return vec2(dot(m.uvRow0.xyz, vec3(uv, 1.0)), dot(m.uvRow1.xyz, vec3(uv, 1.0))); }
+uint samplerOf(Material m) { return ((m.flags & MAT_CLAMP_U) != 0u ? 1u : 0u) | ((m.flags & MAT_CLAMP_V) != 0u ? 2u : 0u) | ((m.flags & MAT_NEAREST) != 0u ? 4u : 0u); }
+vec4 sampleTexture(uint tex, uint samp, vec2 uv, float lod) {
+  // lod is log2 of the texcoord footprint; the texture's own size turns it into a mip level.
+  vec2 size = vec2(textureSize(textures[nonuniformEXT(tex)], 0));
+  return textureLod(sampler2D(textures[nonuniformEXT(tex)], samplers[nonuniformEXT(samp)]), uv, max(0.0, lod + 0.5 * log2(size.x * size.y)));
+}
+vec4 baseColor(Material m, vec2 uv, uint color, float lod) {
+  vec4 c = m.albedo;
+  if (m.texAlbedo != NO_TEXTURE) {
+    c = sampleTexture(m.texAlbedo, samplerOf(m), uv, lod);
+    c.rgb = (m.flags & MAT_ALBEDO_LINEAR) != 0u ? c.rgb * toLinear(clamp(m.tint.rgb, 0.0, 1.0)) : toLinear(clamp(c.rgb * m.tint.rgb, 0.0, 1.0));
+    c.a *= m.albedo.a;
+  }
+  vec4 v = unpackUnorm4x8(color).bgra;   // D3DCOLOR byte order
+  c.rgb *= mix(vec3(1.0), toLinear(v.rgb), m.vertexColor);
+  c.a *= v.a;
+  return c;
+}
+void fetch(uint s, uint prim, out VertexRef a, out VertexRef b, out VertexRef c) {
+  IndexRef i = IndexRef(uaddCarryAdd(surfaces[s].indices, prim * 12u));
+  a = VertexRef(uaddCarryAdd(surfaces[s].vertices, i.a * 32u));
+  b = VertexRef(uaddCarryAdd(surfaces[s].vertices, i.b * 32u));
+  c = VertexRef(uaddCarryAdd(surfaces[s].vertices, i.c * 32u));
+}
+vec4 candidateColor(uint s, uint prim, vec2 bary, out Material m) {
+  m = materials[surfaces[s].material];
+  VertexRef a, b, c; fetch(s, prim, a, b, c);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec2 uv = vec2(a.u, a.v) * w.x + vec2(b.u, b.v) * w.y + vec2(c.u, c.v) * w.z;
+  vec4 v = unpackUnorm4x8(a.color) * w.x + unpackUnorm4x8(b.color) * w.y + unpackUnorm4x8(c.color) * w.z;
+  return baseColor(m, transformUv(m, uv), packUnorm4x8(v), -8.0);
+}
+bool alphaPass(uint s, uint prim, vec2 bary) {
+  Material m;
+  float a = candidateColor(s, prim, bary, m).a;
+  return (m.flags & MAT_ALPHA_MASK) == ALPHA_TEST ? a >= m.alphaRef : rnd() < a;
+}
+
+bool occluded(vec3 o, vec3 d, float tmax) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, tlas, gl_RayFlagsTerminateOnFirstHitEXT, MASK_WORLD, o, 0.0, d, tmax);
+  while (rayQueryProceedEXT(q))
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+        alphaPass(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false),
+                  rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  return rayQueryGetIntersectionTypeEXT(q, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
+bool traceSurface(vec3 o, vec3 d, uint mask, uint rayFlags, float coneWidth, out Hit h) {
+  rayQueryEXT q;
+  rayQueryInitializeEXT(q, tlas, rayFlags, mask, o, 0.0, d, 1e30);
+  while (rayQueryProceedEXT(q))
+    if (rayQueryGetIntersectionTypeEXT(q, false) == gl_RayQueryCandidateIntersectionTriangleEXT &&
+        alphaPass(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false),
+                  rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false)))
+      rayQueryConfirmIntersectionEXT(q);
+  if (rayQueryGetIntersectionTypeEXT(q, true) == gl_RayQueryCommittedIntersectionNoneEXT) return false;
+
+  uint s = rayQueryGetIntersectionInstanceCustomIndexEXT(q, true) + rayQueryGetIntersectionGeometryIndexEXT(q, true);
+  uint prim = rayQueryGetIntersectionPrimitiveIndexEXT(q, true);
+  vec2 bary = rayQueryGetIntersectionBarycentricsEXT(q, true);
+  mat4x3 toWorld = rayQueryGetIntersectionObjectToWorldEXT(q, true);
+  mat4x3 toObject = rayQueryGetIntersectionWorldToObjectEXT(q, true);
+  h.t = rayQueryGetIntersectionTEXT(q, true);
+
+  VertexRef a, b, c; fetch(s, prim, a, b, c);
+  vec3 w = vec3(1.0 - bary.x - bary.y, bary);
+  vec3 pa = vec3(a.px, a.py, a.pz), pb = vec3(b.px, b.py, b.pz), pc = vec3(c.px, c.py, c.pz);
+  vec3 op = pa * w.x + pb * w.y + pc * w.z;
+  h.pos = toWorld * vec4(op, 1.0);
+  Surface surf = surfaces[s];
+  h.prevPos = vec3(dot(surf.prev0, vec4(op, 1.0)), dot(surf.prev1, vec4(op, 1.0)), dot(surf.prev2, vec4(op, 1.0)));
+
+  vec3 e1 = mat3(toWorld) * (pb - pa), e2 = mat3(toWorld) * (pc - pa);
+  vec3 ng = cross(e1, e2);
+  float area2 = length(ng);
+  ng = area2 > 0.0 ? ng / area2 : -d;
+  if (dot(ng, d) > 0.0) ng = -ng;
+  vec3 no = unpackSnorm4x8(a.normal).xyz * w.x + unpackSnorm4x8(b.normal).xyz * w.y + unpackSnorm4x8(c.normal).xyz * w.z;
+  vec3 ns = ng;
+  if (dot(no, no) > 0.01) {
+    ns = normalize(no * mat3(toObject));
+    if (dot(ns, ng) < 0.0) ns = -ns;
+    if (dot(ns, d) > -0.02) ns = normalize(ns - d * (dot(ns, d) + 0.02));
+  }
+  h.geoNormal = ng; h.normal = ns;
+
+  vec2 ua = vec2(a.u, a.v), ub = vec2(b.u, b.v), uc = vec2(c.u, c.v);
+  Material m = materials[surf.material];
+  vec2 uv = transformUv(m, ua * w.x + ub * w.y + uc * w.z);
+  vec2 d1 = ub - ua, d2 = uc - ua;
+  float uvArea = abs((d1.x * d2.y - d1.y * d2.x) * (m.uvRow0.x * m.uvRow1.y - m.uvRow0.y * m.uvRow1.x));
+  float lod = 0.5 * log2(max(uvArea, 1e-12) / max(area2, 1e-12)) + log2(max(coneWidth * h.t / max(abs(dot(ng, d)), 0.1), 1e-12));
+
+  vec4 v = unpackUnorm4x8(a.color) * w.x + unpackUnorm4x8(b.color) * w.y + unpackUnorm4x8(c.color) * w.z;
+  vec4 base = baseColor(m, uv, packUnorm4x8(v), lod);
+  h.albedo = min(base.rgb, vec3(0.95)); h.alpha = base.a;
+  uint samp = samplerOf(m);
+  h.roughness = clamp(m.texRoughness != NO_TEXTURE ? sampleTexture(m.texRoughness, samp, uv, lod).r : m.roughness, 0.05, 1.0);
+  h.metallic = m.texMetallic != NO_TEXTURE ? sampleTexture(m.texMetallic, samp, uv, lod).r : m.metallic;
+  h.emission = m.emissive.rgb * m.emissive.w * F.params.w;
+  if (m.texEmissive != NO_TEXTURE) h.emission = toLinear(sampleTexture(m.texEmissive, samp, uv, lod).rgb) * m.emissive.w * F.params.w;
+  return true;
+}
+
+vec3 sky(vec3 d) {
+  if ((F.counts.w & FLAG_HAS_SKY) != 0u) {
+    Hit h;
+    if (traceSurface(F.camToWorld[3].xyz, d, MASK_SKY, gl_RayFlagsNoneEXT, 2.0 * F.camera.y, h)) return h.albedo * F.params.y;
+  }
+  float up = dot(d, F.worldUp.xyz);
+  vec3 ground = F.skyHorizon.rgb * 0.25;
+  return up >= 0.0 ? mix(F.skyHorizon.rgb, F.skyZenith.rgb, sqrt(up)) : mix(F.skyHorizon.rgb, ground, min(1.0, -up * 6.0));
+}
+
+float schlick(float c) { float k = clamp(1.0 - c, 0.0, 1.0); return k * k * k * k * k; }
+float ggxG1(float nx, float a2) { return 2.0 * nx / (nx + sqrt(a2 + (1.0 - a2) * nx * nx)); }
+// BRDF times the cosine.
+vec3 shade(Hit h, vec3 v, vec3 l) {
+  float nl = dot(h.normal, l), nv = max(dot(h.normal, v), 1e-3);
+  if (nl <= 0.0 || dot(h.geoNormal, l) <= 0.0) return vec3(0.0);
+  vec3 hv = normalize(v + l);
+  float nh = max(dot(h.normal, hv), 0.0), vh = max(dot(v, hv), 0.0);
+  float a = h.roughness * h.roughness, a2 = a * a, dd = nh * nh * (a2 - 1.0) + 1.0;
+  vec3 f0 = mix(vec3(0.04), h.albedo, h.metallic);
+  vec3 f = f0 + (1.0 - f0) * schlick(vh);
+  vec3 spec = f * (a2 / (PI * dd * dd)) * ggxG1(nl, a2) * ggxG1(nv, a2) / (4.0 * nl * nv);
+  return (h.albedo * (1.0 - h.metallic) * (1.0 - f) / PI + spec) * nl;
+}
+
+vec3 offsetOrigin(Hit h) {
+  float scale = max(max(abs(h.pos.x), abs(h.pos.y)), max(abs(h.pos.z), h.t));
+  return h.pos + h.geoNormal * max(scale * 2e-5, 1e-5);
+}
+
+vec3 distantLight(Hit h, vec3 v, vec3 o) {
+  uint n = F.counts.y; if (n == 0u) return vec3(0.0);
+  Light L = lights[F.counts.x + min(uint(rnd() * float(n)), n - 1u)];
+  vec3 axis = -L.dir.xyz, t, b; basis(axis, t, b);
+  vec2 r = rnd2();
+  float cosT = 1.0 - r.x * (1.0 - L.dir.w), sinT = sqrt(max(0.0, 1.0 - cosT * cosT)), phi = 2.0 * PI * r.y;
+  vec3 l = normalize(t * cos(phi) * sinT + b * sin(phi) * sinT + axis * cosT);
+  vec3 f = shade(h, v, l);
+  if (f == vec3(0.0) || occluded(o, l, 1e30)) return vec3(0.0);
+  return f * L.radianceType.rgb * PI * float(n);   // Remix: irradiance is pi * radiance whatever the angular size
+}
+vec3 localLight(Hit h, vec3 v, vec3 o) {
+  uint n = F.counts.x; if (n == 0u) return vec3(0.0);
+  Light L = lights[min(uint(rnd() * float(n)), n - 1u)];
+  vec2 r = rnd2();
+  vec3 l; float dist, weight;
+  if (L.radianceType.w < 0.5) {                      // sphere, sampled by the solid angle it covers
+    vec3 dc = L.posRadius.xyz - h.pos;
+    float d2 = dot(dc, dc), r2 = L.posRadius.w * L.posRadius.w;
+    if (d2 <= r2 * 1.0001) return vec3(0.0);
+    float cosMax = sqrt(1.0 - r2 / d2), cosT = 1.0 - r.x * (1.0 - cosMax), sinT = sqrt(max(0.0, 1.0 - cosT * cosT)), phi = 2.0 * PI * r.y;
+    vec3 axis = dc / sqrt(d2), t, b; basis(axis, t, b);
+    l = normalize(t * cos(phi) * sinT + b * sin(phi) * sinT + axis * cosT);
+    dist = sqrt(d2) * cosT - sqrt(max(0.0, r2 - d2 * sinT * sinT));
+    weight = 2.0 * PI * (r2 / d2) / (1.0 + cosMax);  // 1 - cosMax without the cancellation
+  } else {                                           // rectangle (1) and disk (2), one-sided, sampled by area
+    vec2 p; float area;
+    if (L.radianceType.w < 1.5) { p = r * 2.0 - 1.0; area = 4.0 * L.xAxis.w * L.yAxis.w; }
+    else { float rr = sqrt(r.x); p = rr * vec2(cos(2.0 * PI * r.y), sin(2.0 * PI * r.y)); area = PI * L.xAxis.w * L.yAxis.w; }
+    vec3 q = L.posRadius.xyz + L.xAxis.xyz * p.x * L.xAxis.w + L.yAxis.xyz * p.y * L.yAxis.w - h.pos;
+    float d2 = dot(q, q); dist = sqrt(d2); l = q / dist;
+    float cosL = -dot(l, L.dir.xyz); if (cosL <= 0.0) return vec3(0.0);
+    weight = area * cosL / d2;
+  }
+  if (L.shapeDir.w > -1.0) {                         // cone: L.dir.w is the softness
+    float c = -dot(l, L.shapeDir.xyz);
+    weight *= smoothstep(L.shapeDir.w, min(1.0, L.shapeDir.w + max(L.dir.w, 1e-4)), c);
+    if (weight <= 0.0) return vec3(0.0);
+  }
+  vec3 f = shade(h, v, l);
+  if (f == vec3(0.0) || occluded(o, l, dist * 0.999)) return vec3(0.0);
+  return f * L.radianceType.rgb * weight * float(n);
+}
+
+// Continues the path. Returns false when it ends.
+bool scatter(Hit h, vec3 v, out vec3 l, inout vec3 throughput) {
+  vec3 f0 = mix(vec3(0.04), h.albedo, h.metallic);
+  float nv = max(dot(h.normal, v), 1e-3);
+  vec3 fv = f0 + (1.0 - f0) * schlick(nv);
+  float wd = luminance(h.albedo) * (1.0 - h.metallic), ws = luminance(fv);
+  float ps = clamp(ws / max(wd + ws, 1e-4), 0.1, h.metallic > 0.99 ? 1.0 : 0.9);
+  vec3 t, b; basis(h.normal, t, b);
+  float pick = rnd(); vec2 r = rnd2();
+  if (pick < ps) {                                   // GGX visible normals
+    float a = h.roughness * h.roughness;
+    vec3 ve = normalize(vec3(a * dot(v, t), a * dot(v, b), nv));
+    float len = dot(ve.xy, ve.xy);
+    vec3 t1 = len > 0.0 ? vec3(-ve.y, ve.x, 0.0) / sqrt(len) : vec3(1, 0, 0), t2 = cross(ve, t1);
+    float rr = sqrt(r.x), p1 = rr * cos(2.0 * PI * r.y), p2 = rr * sin(2.0 * PI * r.y), s = 0.5 * (1.0 + ve.z);
+    p2 = (1.0 - s) * sqrt(max(0.0, 1.0 - p1 * p1)) + s * p2;
+    vec3 n = p1 * t1 + p2 * t2 + sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2)) * ve;
+    n = normalize(vec3(a * n.x, a * n.y, max(1e-6, n.z)));
+    vec3 hv = t * n.x + b * n.y + h.normal * n.z;
+    l = reflect(-v, hv);
+    float nl = dot(h.normal, l);
+    if (nl <= 0.0 || dot(h.geoNormal, l) <= 0.0) return false;
+    throughput *= (f0 + (1.0 - f0) * schlick(dot(v, hv))) * ggxG1(nl, a * a) / ps;
+  } else {
+    float rr = sqrt(r.x);
+    l = normalize(t * rr * cos(2.0 * PI * r.y) + b * rr * sin(2.0 * PI * r.y) + h.normal * sqrt(max(0.0, 1.0 - r.x)));
+    if (dot(h.geoNormal, l) <= 0.0) return false;
+    throughput *= h.albedo * (1.0 - h.metallic) * (1.0 - fv) / (1.0 - ps);
+  }
+  return true;
+}
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+  if (any(greaterThanEqual(p, ivec2(F.size.xy)))) return;
+  seedRng(uvec2(p), F.counts.z);
+
+  // Row 0 is the top of the picture. clip = view * projection with clip.w = camera.x * view.z.
+  vec2 ndc = (vec2(p) + 0.5) / vec2(F.size.xy) * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+  float vz = F.camera.x;
+  vec3 viewDir = vec3((ndc.x - F.projXY.z * vz) / F.projXY.x, (ndc.y - F.projXY.w * vz) / F.projXY.y, vz);
+  vec3 o = F.camToWorld[3].xyz, d = normalize(mat3(F.camToWorld) * viewDir);
+  float viewLen = length(viewDir), cone = 2.0 * F.camera.y;
+
+  Hit h;
+  vec3 base = vec3(0.0);
+  bool hit = traceSurface(o, d, MASK_WORLD, gl_RayFlagsCullBackFacingTrianglesEXT, cone, h);
+
+  if ((F.counts.w & FLAG_HAS_ADDITIVE) != 0u) {      // additive glows and particles in front of the surface
+    rayQueryEXT q;
+    rayQueryInitializeEXT(q, tlas, gl_RayFlagsNoOpaqueEXT, MASK_ADDITIVE, o, 0.0, d, hit ? h.t : 1e30);
+    while (rayQueryProceedEXT(q)) {
+      Material m;
+      vec4 c = candidateColor(rayQueryGetIntersectionInstanceCustomIndexEXT(q, false) + rayQueryGetIntersectionGeometryIndexEXT(q, false),
+                              rayQueryGetIntersectionPrimitiveIndexEXT(q, false), rayQueryGetIntersectionBarycentricsEXT(q, false), m);
+      base += c.rgb * c.a * F.params.w;
+    }
+  }
+
+  if (!hit) {
+    imageStore(outLight, p, vec4(0.0)); imageStore(outAlbedo, p, vec4(0.0));
+    imageStore(outBase, p, vec4(min(base + sky(d), vec3(1000.0)), 0.0));
+    imageStore(outNormal, p, vec4(0.0)); imageStore(outMotion, p, vec4(0.0));
+    return;
+  }
+
+  base += h.emission;
+  vec3 demod = max(h.albedo, vec3(0.02));
+  vec3 total = vec3(0.0);
+  for (uint s = 0u; s < F.size.w; ++s) {
+    Hit cur = h; vec3 rayDir = d, throughput = vec3(1.0), sum = vec3(0.0);
+    for (uint bounce = 0u; ; ++bounce) {
+      vec3 v = -rayDir, org = offsetOrigin(cur);
+      vec3 direct = distantLight(cur, v, org) + localLight(cur, v, org);
+      sum += bounce == 0u ? direct : min(throughput * direct, vec3(20.0));
+      vec3 l;
+      if (bounce >= F.size.z) {                        // no bounces at all: one ray asks for the sky, so shade is not black
+        if (F.size.z == 0u && scatter(cur, v, l, throughput)) sum += min(throughput * (occluded(org, l, 1e30) ? 0.15 * F.skyHorizon.rgb : sky(l)), vec3(20.0));
+        break;
+      }
+      if (!scatter(cur, v, l, throughput)) break;
+      if (bounce > 0u) { float q = clamp(max(throughput.r, max(throughput.g, throughput.b)), 0.05, 1.0); if (rnd() > q) break; throughput /= q; }
+      if (!traceSurface(org, l, MASK_WORLD, gl_RayFlagsNoneEXT, 0.05, cur)) { sum += min(throughput * sky(l), vec3(20.0)); break; }
+      sum += min(throughput * cur.emission, vec3(20.0));
+      rayDir = l;
+    }
+    total += sum;
+  }
+  total /= float(max(F.size.w, 1u));
+  if (any(isnan(total)) || any(isinf(total))) total = vec3(0.0);
+
+  vec4 prevClip = F.prevViewProj * vec4(h.prevPos, 1.0);
+  vec2 motion = vec2(1e4);
+  if (prevClip.w > 0.0) motion = (prevClip.xy / prevClip.w * vec2(0.5, -0.5) + 0.5) * vec2(F.size.xy) - (vec2(p) + 0.5);
+  imageStore(outLight, p, vec4(min(total / demod, vec3(1000.0)), 1.0));
+  imageStore(outAlbedo, p, vec4(sqrt(demod), 1.0));
+  imageStore(outBase, p, vec4(min(base, vec3(1000.0)), 1.0));
+  imageStore(outNormal, p, vec4(h.normal, h.t / viewLen));
+  imageStore(outMotion, p, vec4(clamp(motion, vec2(-1e4), vec2(1e4)), prevClip.w, 0.0));
+}

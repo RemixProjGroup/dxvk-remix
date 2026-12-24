@@ -1,0 +1,90 @@
+# Remix Plus Mobile
+
+Path tracing for Android games through the Remix Plus API. It lives in this folder and builds on its own; the desktop runtime does not change. One library,
+`libRemixPlusMobile.so`, holds two parts:
+
+- **The runtime** implements the Remix Plus C API on Vulkan ray query, with its own path tracer and denoiser. API reference: [docs/MobileApi.md](docs/MobileApi.md).
+- **The wrapper** is an Android OpenGL ES layer. It watches a game's draw calls, rebuilds the 3D scene through that API, and draws the traced picture under the game's UI.
+
+![The same program without and with the wrapper](docs/compare.png)
+
+Status: 0.1, not yet run on a phone. It was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
+
+## What it needs
+
+- A phone GPU with `VK_KHR_ray_query`, for example Adreno 740, Immortalis-G715, Xclipse 920 or newer. Without it the game renders as usual and the log says why.
+- Android 13 or later is the safe choice. The layer interface exists since Android 10, but the Vulkan loader has to offer version 1.2.
+- A game that renders with OpenGL ES 2 or 3. **Vulkan games are not covered.** Many Unity and Unreal games use Vulkan; a build of your own can be switched to GLES.
+- A debuggable build of the game, or a rooted device. Android refuses layers for other apps.
+
+Use it on your own games, open-source games, or builds you have the right to modify. Online games may treat an injected layer as cheating.
+
+## The menu
+
+Tap the tab on the screen edge to slide the Remix menu in. Drag the tab to move it, also to the other side. Settings apply while the game runs.
+
+![The touch menu](docs/menu.png)
+
+- **Ray tracing switch:** compare with the plain game at any time.
+- **Quality:** Fast, Balanced and High presets, resolution, bounces, rays, noise filter.
+- **Light:** exposure, sun, sky and glow.
+- **Textures:** tap a texture and mark it as World, UI, Sky or Ignore, like texture tagging on the desktop.
+- **Stats:** frame rate, ray tracing time, and which draws were left out and why.
+
+**Undo** and **Save** appear once something changed. Save writes to `remix_mobile.conf` on the phone and keeps your comments.
+Touches outside the menu still go to the game. The touch part needs Android 12 or later. `mobile.menu = False` removes the tab.
+
+## Build and install (Windows)
+
+Run these in the `mobile` folder.
+
+```powershell
+.\tools\Build-Android.ps1                        # dist\arm64-v8a\libRemixPlusMobile.so
+.\tools\Install-Layer.ps1 com.example.game       # installs and restarts the game; keeps settings saved in the menu
+.\tools\Install-Layer.ps1 com.example.game -Log
+.\tools\Install-Layer.ps1 com.example.game -Pull # copies settings saved in the menu to this folder
+.\tools\Install-Layer.ps1 com.example.game -Remove
+```
+
+GitHub builds all ABIs as well, on every push that touches this folder (`.github/workflows/mobile-android.yml`); download the library from the run's artifacts. In your own game you can instead put the
+library in `lib/arm64-v8a/` of the APK and only set the `gpu_debug_*` settings.
+
+## When a game looks wrong
+
+Set `mobile.logDraws = True` in `remix_mobile.conf` and follow the log.
+
+| What you see | What to do |
+| :-- | :-- |
+| No change, `ray tracing is off` | The next words name what the GPU lacks. |
+| No change, no log at all | The game uses Vulkan, or is not debuggable. |
+| `matrices none by name` | Put the uniform names from the log into `mobile.matrix.*`. Unity, Three.js, Cocos, libGDX and the common `uMVPMatrix` styles are recognised. |
+| Wrong picture on surfaces | Name the right sampler in `mobile.albedoSamplers`. |
+| UI missing or inside the scene | The UI uses a perspective camera. Mark its textures as UI on the menu's Textures page. |
+| Sky blocks the sun | Mark its texture as Sky in the menu. |
+| The tab is there but does not react | The log says why. It needs Android 12. |
+| Sideways light | `rtx.zUp = True`. |
+| Too slow | Lower `rtx.resolutionScale`, then `rtx.pathMaxBounces = 0`, then try `mobile.skipRaster = True`. |
+
+Every 300 frames the log counts the draws that were left out, by reason.
+
+## Limits of 0.1
+
+- Instanced draws, compute or GPU-written vertex buffers, `glVertexAttribFormat` and indirect draws are not captured.
+- The traced picture goes through CPU memory once per frame. Sharing it as an `AHardwareBuffer` would remove that copy.
+- Skinned characters cost a GPU wait per frame, because their posed vertices are read back.
+- No normal maps, translucency, volumetrics or asset replacement.
+- A game that only sends a combined matrix gets its world frame from its largest unstretched object. If that object moves, the light moves with it.
+
+## Desktop test
+
+On Linux, in the `mobile` folder:
+
+```sh
+cmake -S . -B build -G Ninja && cmake --build build
+tests/run_desktop.sh build out      # writes out/*-raster.ppm and out/*-traced.ppm
+tests/touch_window/run.sh           # the Android touch window against stand-in classes; needs a JDK
+```
+
+## Licenses
+
+`public/include/remix/remix_c.h` is NVIDIA's and the Remix Plus authors' work under the MIT license in its header. `third_party/imgui` is Dear ImGui 1.91.9b (MIT, see its `LICENSE.txt`). `src/menu/roboto.inc` is a subset of Roboto Medium (Google, Apache License 2.0, see `third_party/Roboto-LICENSE.txt`). The rest was written for this project and contains no Remix Plus source. Not affiliated with NVIDIA or the Remix Plus project.

@@ -27,6 +27,9 @@ code is under two licenses, and each file's header says which applies:
   unmodified from the `submodules/sharc` submodule and compiled into the runtime under the NVIDIA
   RTX SDKs license (`submodules/sharc/License.md`, reproduced in `ThirdPartyLicenses.txt`), which
   requires the notice "This software contains source code provided by NVIDIA Corporation."
+- **Remix Plus Mobile** (`mobile/`): its own code, plus Dear ImGui 1.91.9b, unmodified (MIT,
+  `mobile/third_party/imgui/LICENSE.txt`), and a subset of the Roboto Medium font (Apache License 2.0,
+  `mobile/third_party/Roboto-LICENSE.txt`). Both are in `ThirdPartyLicenses.txt`.
 
 What that means for releases:
 

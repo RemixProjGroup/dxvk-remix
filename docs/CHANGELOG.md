@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Remix Plus Mobile: the Remix API and a game wrapper for Android
+`mobile/` is a separate library for Android. It implements the core of the Remix C API 1.13 with its own Vulkan ray query path tracer, and it wraps OpenGL ES games: it reads their draw calls, traces the scene and shows the result under the game's UI, with a touch menu that opens from the screen edge. The desktop runtime and `remix_c.h` are unchanged. Tested on Linux with a software Vulkan driver, not yet on a phone.
+- Options: none in the desktop runtime. The mobile settings are in `mobile/remix_mobile.conf`.
+- Commits: the commit that adds this entry.
+- Docs: [mobile/README.md](../mobile/README.md), [mobile/docs/MobileApi.md](../mobile/docs/MobileApi.md)
+
 ## 2026-12-11
 
 ### Fix: no picture after turning on DLSS frame generation

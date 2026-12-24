@@ -1,0 +1,34 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const int PASS = 0;           // even: ping to pong, odd: pong to ping
+layout(set = 0, binding = 9,  rgba16f) uniform readonly image2D inNormal;
+layout(set = 0, binding = 14, rgba16f) uniform image2D ping;
+layout(set = 0, binding = 15, rgba16f) uniform image2D pong;
+vec4 load(ivec2 p) { return (PASS & 1) == 0 ? imageLoad(ping, p) : imageLoad(pong, p); }
+void store(ivec2 p, vec4 v) { if ((PASS & 1) == 0) imageStore(pong, p, v); else imageStore(ping, p, v); }
+
+void main() {
+  ivec2 p = ivec2(gl_GlobalInvocationID.xy), size = ivec2(F.size.xy);
+  if (any(greaterThanEqual(p, size))) return;
+  vec4 n = imageLoad(inNormal, p), c = load(p);
+  if (n.w <= 0.0) { store(p, c); return; }
+  int stride = 1 << PASS;
+  // Young history is noisy, so it blurs across larger luminance steps than settled history.
+  float lum = luminance(c.rgb), sigma = (0.15 + 3.0 / max(c.w, 1.0)) * max(lum, 0.05);
+  const float k[2] = float[](1.0, 0.5);
+  vec3 sum = c.rgb; float wsum = 1.0;
+  for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+    if (x == 0 && y == 0) continue;
+    ivec2 s = p + ivec2(x, y) * stride;
+    if (any(lessThan(s, ivec2(0))) || any(greaterThanEqual(s, size))) continue;
+    vec4 sn = imageLoad(inNormal, s);
+    if (sn.w <= 0.0) continue;
+    vec3 sc = load(s).rgb;
+    float w = k[abs(x)] * k[abs(y)] * pow(max(dot(sn.xyz, n.xyz), 0.0), 64.0)
+            * exp(-abs(sn.w - n.w) / (0.01 * n.w * float(stride) + 1e-6)) * exp(-abs(luminance(sc) - lum) / sigma);
+    sum += sc * w; wsum += w;
+  }
+  store(p, vec4(sum / wsum, c.w));
+}
