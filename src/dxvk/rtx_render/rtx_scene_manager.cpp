@@ -164,6 +164,50 @@ namespace dxvk {
         &ExternalDrawIdentityHashData::textureTransform>(data);
   }
 
+  XXH64_hash_t ExternalDrawState::computeDescriptionHash() const {
+    const DrawCallTransforms& transforms = drawCall.getTransformData();
+    const LegacyMaterialData& legacyMaterial = drawCall.getMaterialData();
+
+    struct {
+      XXH64_hash_t legacyMaterial;
+      // The blend state, the texture stages and the texture factor, which also carries a tint.
+      XXH64_hash_t legacyMaterialState;
+      XXH64_hash_t instancing;
+      XXH64_hash_t instanceWind;
+      XXH64_hash_t textureTransform;
+      Vector4 clipPlane;
+      uint32_t texgenMode;
+      uint16_t sortOrder;  // 0x100 when unset
+      uint8_t clipPlaneEnabled;
+      uint8_t alphaTestEnabled;
+      uint8_t doubleSided;
+      uint8_t secondaryRaysOnly;
+      uint8_t raytracedRenderTarget;
+      uint8_t padding[5];
+    } data {};
+    static_assert(sizeof(data) == 72, "The hash covers every byte, so the struct must have no implicit padding.");
+
+    data.legacyMaterial = legacyMaterial.getHash();
+    data.legacyMaterialState = legacyMaterial.computeIdentityHash();
+    if (!gpuInstancingTransforms.empty()) {
+      data.instancing = XXH3_64bits(gpuInstancingTransforms.data(), gpuInstancingTransforms.size() * sizeof(Matrix4));
+    }
+    // rtx.windDeform.instanceShear: the wind changes every frame, and only a full update carries it to the instance.
+    if (transforms.instanceWind.has_value()) {
+      data.instanceWind = XXH3_64bits(&*transforms.instanceWind, sizeof(PointInstancerWind));
+    }
+    data.textureTransform = XXH3_64bits(&transforms.textureTransform, sizeof(transforms.textureTransform));
+    data.clipPlane = transforms.enableClipPlane ? transforms.clipPlane : Vector4(0.f);
+    data.texgenMode = static_cast<uint32_t>(transforms.texgenMode);
+    data.sortOrder = sortOrder.has_value() ? uint16_t(*sortOrder) : uint16_t(0x100);
+    data.clipPlaneEnabled = transforms.enableClipPlane ? 1u : 0u;
+    data.alphaTestEnabled = legacyMaterial.alphaTestEnabled ? 1u : 0u;
+    data.doubleSided = doubleSided ? 1u : 0u;
+    data.secondaryRaysOnly = drawCall.secondaryRaysOnly ? 1u : 0u;
+    data.raytracedRenderTarget = drawCall.isUsingRaytracedRenderTarget ? 1u : 0u;
+    return XXH3_64bits(&data, sizeof(data));
+  }
+
   SceneManager::SceneManager(DxvkDevice* device)
     : CommonDeviceObject(device)
     , m_instanceManager(device, this)

@@ -51,8 +51,7 @@ namespace dxvk {
     struct Stats {
       uint32_t kept = 0, moved = 0, posed = 0, built = 0, unseenKept = 0, collected = 0, declined = 0;
       // built, by reason: new entry, moved but not a plain main-camera instance (full update), description changed
-      // (material / picking / instancing list / texture transform), assets changed (mesh refreshed or material),
-      // blocked frame (texture cache, translation, mods).
+      // (descriptionHash), assets changed (mesh refreshed or material), blocked frame (texture cache, translation, mods).
       uint32_t builtNew = 0, builtMovedFull = 0, builtDescription = 0, builtAssets = 0, builtBlocked = 0;
     };
 
@@ -106,6 +105,7 @@ namespace dxvk {
     Stats m_stats;
 
     static XXH64_hash_t matchKey(const ExternalDrawState& state, size_t submeshCount);
+    // Everything of a draw that decides its instances besides the key, the assets, the transform and the bones.
     static XXH64_hash_t descriptionHash(const ExternalDrawState& state);
     bool accepts(const ExternalDrawState& state, const std::vector<RasterGeometry>& submeshes) const;
     Entry* match(XXH64_hash_t key, const Matrix4& objectToWorld, uint32_t frame);
