@@ -55,7 +55,7 @@ namespace dxvk {
                "Counts the indirect ray segments that leave the scene (sky misses, every bounce, the cache update's "
                "paths included) and logs them per frame in the [SceneStats] line as indirectSkyMissesPerFrame, with "
                "the weight of the fog on the indirect sky light (rtx.skyProvider.indirectHaze). Also turns on the "
-               "performance mode cache counters outside performance mode. Costs a few atomic adds per wave.");
+               "performance mode cache counters outside performance mode. Costs at most a few atomic adds per ray.");
     RTX_OPTION("rtx.profile", float, spikeThresholdMs, 50.f,
                "A frame is logged as a [Spike] when it takes longer than this, in ms, and longer than "
                "rtx.profile.spikeMedianMultiplier times the median of the last 60 frames. At low frame rates the median "
