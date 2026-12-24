@@ -12,7 +12,7 @@ A shader change is not done until its compile time is measured and as low as it 
 
 1. Build both trees (rtx-build skill). Keep the generated .spv files (`<build dir>/src/dxvk/rtx_shaders`).
 2. Run `python scripts/measure_shader_compile.py --base <base build dir> --new <your build dir>`. For every compute and ray tracing pipeline it:
-   - creates the pipeline with an empty VkPipelineCache and the driver's disk cache off, in a fresh process, 3 times, and takes the median;
+   - creates the pipeline with an empty VkPipelineCache and the driver's disk cache off, in a fresh process, 3 times, and takes the median. A changed pipeline is compiled side by side with its base. A run counts the wall time or the processor time of the compile, whichever is shorter. The JSON also has the wall times (`wallRuns`);
    - records the SPIR-V size and instruction count after spirv-opt, and before it when the build kept `<name>.slangc.bin`;
    - prints a table with base, new and the change, sorted by the worst pipeline, and writes the same data as JSON;
    - exits 1 when a budget below is breached, 2 on a usage or driver error, and 0 otherwise.
@@ -42,7 +42,7 @@ A shader change is not done until its compile time is measured and as low as it 
 
 A driver without shader execution reordering or opacity micromaps, such as lavapipe, cannot compile the shaders that need them. The report counts them, and one with over 5 % more instructions than its base fails the check. Measure those on an RTX GPU.
 
-Run it with no game or other GPU-heavy job running, so the times are not skewed. On Linux the script needs the system Vulkan loader. Do not run it inside a sandbox that hides the GPU.
+Run it with no game or other GPU-heavy job running, so the times are not skewed. The processor time leaves out the wait for a busy processor, but its runs still lie a few seconds apart for a long pipeline. Compare the runs of base and new in pairs: each round compiles one of each at the same time, and both lists have the same order. On Linux the script needs the system Vulkan loader. Do not run it inside a sandbox that hides the GPU.
 
 ## Budgets
 

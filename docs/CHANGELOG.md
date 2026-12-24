@@ -40,6 +40,13 @@ With `rtx.windDeform.enable`, leaves with holes had a micromap baked that their 
 - Docs: [D3D9-Performance.md](D3D9-Performance.md)
 - Tests: `tests/rtx/unit/test_omm_coverage_rules.cpp`.
 
+### Shader compile times can be measured on a busy PC
+`scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
+- Options: none.
+- Measured: four runs of `composite_sky_provider` on an RTX 5080 beside builds and renders: wall time 33.8 to 51.7 s, counted 25.6 to 33.9 s.
+- Commits: the commit that adds this entry.
+- Docs: `.agents/skills/shader-compile-time/SKILL.md`
+
 ## 2026-12-23
 
 ### Opacity micromaps: waiting requests are no longer thrown away
