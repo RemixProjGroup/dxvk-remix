@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### A mod sets the culling distance per point instancer
+`rtx.pointInstancer.cullingRadius` held for every point instancer, so a mod had to choose one distance for its pebbles and its trees. A `PointInstancer` prim can now set its own with `remix:cullingRadius` (0: never culled) and `remix:fadeStartRadius`. An instancer without them follows the options as before, and `rtx.pointInstancer.skipFarInstancers` uses the instancer's own distance too.
+- Options: none added.
+- Commits: the commit that adds this entry.
+- Docs: [PointInstancers.md](../documentation/PointInstancers.md).
+- Tests: `tests/rtx/unit/test_point_instancer_distances.cpp`.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

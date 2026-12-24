@@ -512,6 +512,7 @@ dxvk_src = files([
   'rtx_render/rtx_particle_system.h',
   'rtx_render/rtx_particle_system_key.h',
 
+  'rtx_render/rtx_point_instancer_distances.h',
   'rtx_render/rtx_point_instancer_system.cpp',
   'rtx_render/rtx_point_instancer_system.h',
 

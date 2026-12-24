@@ -34,6 +34,7 @@
 #include "rtx_mod_manager.h"
 #include "rtx_utils.h"
 #include "rtx_lights_data.h"
+#include "rtx_point_instancer_distances.h"
 #include "rtx_zone.h"
 
 namespace dxvk {
@@ -84,6 +85,7 @@ namespace dxvk {
     // Stored as shared_ptr so downstream consumers (DrawCallTransforms, RtSurface,
     // PointInstancerBatch) can safely reference the data across frame boundaries.
     std::shared_ptr<std::vector<Matrix4>> instancesToObject;
+    PointInstancerDistances instancerDistances;
     // If this replacement represents a single instance from a pointInstancer, then this will 
     // contain the index of the instance in the pointInstancer.
     uint32_t pointInstanceIndex = kInvalidPointInstanceIndex; 

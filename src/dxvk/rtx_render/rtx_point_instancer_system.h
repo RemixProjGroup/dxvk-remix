@@ -28,6 +28,7 @@
 #include "../dxvk_format.h"
 #include "../dxvk_include.h"
 
+#include "rtx_point_instancer_distances.h"
 #include "rtx_resources.h"
 #include "rtx_slot_ranges.h"
 #include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
@@ -79,6 +80,7 @@ namespace dxvk {
     uint32_t tlasType;                             // Tlas::Type (Opaque, Unordered, SSS)
     uint32_t instanceBufferByteOffset;             // Absolute byte offset in m_vkInstanceBuffer (resolved before dispatch)
     bool fromHost;                                 // Host (Remix API) instancing rather than a USD PointInstancer
+    PointInstancerDistances distances;             // The instancer's own distances
     std::optional<PointInstancerWind> wind;        // rtx.windDeform.instanceShear: leans each placement
   };
 
@@ -114,10 +116,9 @@ namespace dxvk {
     // -- Accessors for culling parameters (used by AccelManager) --
 
     static bool isEnabled()   { return enable(); }
-    static float getCullingRadius()    { return cullingRadius(); }
-    static float getFadeStartRadius()  { return fadeStartRadius(); }
-    // Whether the distance culling applies to an instancer of this origin.
-    static bool isCullable(bool fromHost) { return !fromHost || cullHostInstancers(); }
+    static PointInstancerCulling getCulling(const PointInstancerDistances& own, bool fromHost) {
+      return calcPointInstancerCulling(own, fromHost, { enable(), cullHostInstancers(), cullingRadius(), fadeStartRadius() });
+    }
     static bool skipsFarInstancers()   { return enable() && skipFarInstancers(); }
 
   private:
@@ -142,7 +143,8 @@ namespace dxvk {
     RTX_OPTION_ARGS("rtx.pointInstancer", float, cullingRadius, 5000.f,
       "Maximum distance (in world units) from the camera beyond which "
       "PointInstancer instances are culled. Instances farther than this "
-      "distance are not included in the TLAS.",
+      "distance are not included in the TLAS. "
+      "A PointInstancer prim can set its own distance with the attribute remix:cullingRadius, where 0 means that it is never culled.",
       args.minValue = 0.f;
       args.onChangeCallback = onCullingRadiusChanged);
 
@@ -150,13 +152,15 @@ namespace dxvk {
       "Distance (in world units) from the camera at which instances begin "
       "to be stochastically removed to create a smooth density falloff. "
       "Set to 0 to disable the fade region (hard culling boundary only). "
-      "Must be less than cullingRadius.",
+      "Must be less than cullingRadius. "
+      "A PointInstancer prim can set its own distance with the attribute remix:fadeStartRadius.",
       args.minValue = 0.f;
       args.onChangeCallback = onFadeStartRadiusChanged);
 
     RTX_OPTION("rtx.pointInstancer", bool, cullHostInstancers, false,
       "Applies the distance culling above to instancing from the host through the Remix API (GPU-instanced draws) too, "
-      "not only to USD PointInstancer replacements. Culled instances disappear from the primary view, reflections and "
+      "not only to USD PointInstancer replacements. A PointInstancer replacement that sets its own remix:cullingRadius follows it "
+      "in either case. Culled instances disappear from the primary view, reflections and "
       "shadows alike, and the TLAS time saved is small.");
 
     RTX_OPTION("rtx.pointInstancer", bool, skipFarInstancers, true,

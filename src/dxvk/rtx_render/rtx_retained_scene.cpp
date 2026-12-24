@@ -517,6 +517,7 @@ namespace dxvk {
         part.meshReplacement = true;
         if (replacement.instancesToObject != nullptr && !replacement.instancesToObject->empty()) {
           part.instancesToObject = replacement.instancesToObject;
+          part.instancerDistances = replacement.instancerDistances;
         }
         out.primSlots[prim] = { PrimInstance::Type::Instance, uint32_t(submeshes.size()) };
         RasterGeometry geometry = replacement.geometry->data;
@@ -938,6 +939,7 @@ namespace dxvk {
           transforms.texgenMode = TexGenMode::None;
           transforms.instancesToObject = part->instancesToObject;
           transforms.instancesFromHost = false;
+          transforms.instancerDistances = part->instancerDistances;
         }
         state.drawCall.modifyCategoryFlags() = part->categories;
         if (part->material != nullptr) {

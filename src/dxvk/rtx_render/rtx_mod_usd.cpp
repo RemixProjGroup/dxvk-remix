@@ -22,6 +22,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -1181,8 +1182,33 @@ std::optional<RtxParticleSystemDesc> UsdMod::Impl::processParticleSystem(Args& a
   return particleInfo;
 }
 
+namespace {
+  // Reads a distance in world units that a PointInstancer prim sets for its own copies.
+  // Returns a negative value, which stands for the option, when there is no usable one.
+  float readInstancerDistance(const pxr::UsdPrim& prim, const char* name) {
+    const pxr::UsdAttribute attribute = prim.GetAttribute(pxr::TfToken(name));
+    pxr::VtValue value;
+    if (!attribute.IsValid() || !attribute.Get(&value)) {
+      return -1.f;
+    }
+    // The cast returns an empty value when the number does not fit into a float.
+    const pxr::VtValue asFloat = pxr::VtValue::Cast<float>(value);
+    if (asFloat.IsHolding<float>()) {
+      const float distance = asFloat.UncheckedGet<float>();
+      if (std::isfinite(distance) && distance >= 0.f) {
+        return distance;
+      }
+    }
+    Logger::warn(str::format("The attribute ", name, " of the prim ", prim.GetPath().GetString(), " must be a number that is not negative. It is ignored."));
+    return -1.f;
+  }
+}
+
 void UsdMod::Impl::processPointInstancer(Args& args, const pxr::UsdPrim& prim) {
   const pxr::UsdGeomPointInstancer instancer(prim);
+  PointInstancerDistances distances;
+  distances.cullingRadius = readInstancerDistance(prim, "remix:cullingRadius");
+  distances.fadeStartRadius = readInstancerDistance(prim, "remix:fadeStartRadius");
   // caching rootPrim, since we need to treat each prototype as having a different rootprim.
   const pxr::UsdPrim rootPrim = args.rootPrim;
   const bool useFastPathForPointInstancerMeshes = RtxOptions::enableReplacementInstancerMeshRendering();
@@ -1288,6 +1314,7 @@ void UsdMod::Impl::processPointInstancer(Args& args, const pxr::UsdPrim& prim) {
           
           // Copy the transform vector to this mesh
           args.meshes[meshInd].instancesToObject = std::make_shared<std::vector<Matrix4>>(instanceToObjectTransforms);
+          args.meshes[meshInd].instancerDistances = distances;
           auto& instancesToObject = *args.meshes[meshInd].instancesToObject;
           // Append the meshToProtoRoot transform
           for (size_t instanceInd = 0; instanceInd < instancesToObject.size(); ++instanceInd) {

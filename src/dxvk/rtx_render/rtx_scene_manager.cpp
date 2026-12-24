@@ -1443,6 +1443,7 @@ namespace dxvk {
         transforms.instancesToObject = composeHostInstancesForReplacement(
           input.getTransformData().instancesToObject, replacement, owner, index, frameId);
         transforms.instancesFromHost = true;
+        transforms.instancerDistances = replacement.instancerDistances;
         // rtx.windDeform.instanceShear: the weights are in the original mesh's space, the vertices in the replacement's.
         if (transforms.instanceWind.has_value()) {
           if (replacement.instancesToObject && !replacement.instancesToObject->empty()) {
@@ -1463,6 +1464,7 @@ namespace dxvk {
           transforms.instancesToObject = nullptr;
         }
         transforms.instancesFromHost = false;
+        transforms.instancerDistances = replacement.instancerDistances;
         transforms.instanceWind.reset();
       }
       // Mesh replacements don't support these.

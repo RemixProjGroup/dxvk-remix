@@ -151,6 +151,7 @@ nav:
       - Toolkits: modders/toolkits.md
       - Captures and replacements: modders/captures-and-replacements.md
       - Decals in mesh replacements: documentation/MeshReplacementDecals.md
+      - Point instancers: documentation/PointInstancers.md
       - Mod order: documentation/RemixModOrder.md
       - Packaging mods: documentation/RemixModPackaging.md
       - Materials:
