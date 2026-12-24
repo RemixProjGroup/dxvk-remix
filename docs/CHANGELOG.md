@@ -28,6 +28,12 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Fix: copies of point instancers no longer use up the NEE cache's triangle numbers
+The NEE cache samples glowing triangles by a number, and there are 134,217,727 of them. Every copy of a point instancer took numbers for all its triangles, so a large field of plants could leave lamps and signs elsewhere in the scene without any, and their light got noisier. Copies whose material emits no light take no numbers now.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

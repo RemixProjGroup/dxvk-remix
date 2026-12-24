@@ -544,7 +544,8 @@ private:
   bool validateUpdateMode(const VkAccelerationStructureBuildGeometryInfoKHR& oldInfo, const VkAccelerationStructureBuildGeometryInfoKHR& newInfo);
 
   SurfaceTable m_surfaceTable;
-  // The primitive count of each surface of a run, gathered by the first uploadSurfaceData after the table was rebuilt.
+  // The number of primitive IDs each surface of a run takes (countNumberedPrimitives). Gathered by the first
+  // uploadSurfaceData after the table was rebuilt, and for point instancers by every one.
   std::vector<uint32_t> m_primitiveCounts;
   bool m_primitiveCountsStale = true;
   std::vector<VkAccelerationStructureInstanceKHR> m_mergedInstances[Tlas::Count];
