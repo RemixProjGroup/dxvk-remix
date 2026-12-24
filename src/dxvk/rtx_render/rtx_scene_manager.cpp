@@ -3176,11 +3176,10 @@ namespace dxvk {
             followTextureIndex != kSurfaceMaterialInvalidTextureIndex &&
             followTextureIndex == albedoOpacityTextureIndex) {
           transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_TINT;
-          const DxvkImageView* followView = isSubsurfaceScatteringDiffusionProfile ?
-            opaqueMaterialData.getSubsurfaceTransmittanceTexture().getImageView() :
-            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture().getImageView();
-          if (RtxOptions::linearizeSrgbTextures() && followView != nullptr &&
-              TextureUtils::isSRGB(followView->info().format)) {
+          const TextureRef& followTexture = isSubsurfaceScatteringDiffusionProfile ?
+            opaqueMaterialData.getSubsurfaceTransmittanceTexture() :
+            opaqueMaterialData.getSubsurfaceSingleScatteringAlbedoTexture();
+          if (RtxOptions::linearizeSrgbTextures() && TextureUtils::isSRGB(followTexture.getFormat())) {
             transmittanceFlags |= SURFACE_MATERIAL_EXTENSION_FLAG_TRANSMITTANCE_SRGB;
           }
         }
@@ -3257,16 +3256,11 @@ namespace dxvk {
       // Detect whether the albedo/emissive source textures use an sRGB VkFormat. If so, the sampler hardware
       // linearizes them on read, so the shader must skip its own gammaToLinear() to avoid double linearization.
       // With linearizeSrgbTextures() off the flags stay clear and the shader always applies the software
-      // conversion. The resolved image-view format is available whenever the texture is loaded. An unloaded
-      // texture reports isImageEmpty(), which feeds the material cache key, so the material is rebuilt with
-      // the right flag once the texture resolves.
+      // conversion. The flags must not depend on whether the image is loaded yet, because an object that is
+      // kept from frame to frame is not built again when the image arrives (see TextureRef::getFormat).
       const bool srgbLinearizeEnabled = RtxOptions::linearizeSrgbTextures();
       auto textureUsesSrgbFormat = [srgbLinearizeEnabled](const TextureRef& tex) -> bool {
-        if (!srgbLinearizeEnabled) {
-          return false;
-        }
-        const DxvkImageView* view = tex.getImageView();
-        return view != nullptr && TextureUtils::isSRGB(view->info().format);
+        return srgbLinearizeEnabled && TextureUtils::isSRGB(tex.getFormat());
       };
       const bool albedoTextureIsSrgb = textureUsesSrgbFormat(opaqueMaterialData.getAlbedoOpacityTexture());
       const bool emissiveTextureIsSrgb = textureUsesSrgbFormat(opaqueMaterialData.getEmissiveColorTexture());

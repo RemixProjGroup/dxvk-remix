@@ -28,6 +28,7 @@
 #include "../util/util_struct_hash.h"
 
 #include <functional>
+#include <unordered_map>
 
 namespace dxvk {
   namespace frontend {
@@ -201,6 +202,15 @@ namespace dxvk {
     };
 
     fast_unordered_cache<Resources::Resource> m_stagingTextureCache;
+
+    // Views that read sRGB replacement textures without the sampler's decode, by the cookie of the texture's own view.
+    // The cascades hold gamma-encoded colour, which the renderer decodes at the hit.
+    struct EncodedTexture {
+      TextureRef texture;
+      uint32_t lastFrame = 0;
+    };
+    std::unordered_map<uint64_t, EncodedTexture> m_encodedTextures;
+    TextureRef& encodedTexture(const Rc<RtxContext>& ctx, TextureRef& texture);
 
     VkFormat m_terrainRtColorFormat = VK_FORMAT_UNDEFINED;
 

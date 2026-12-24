@@ -202,9 +202,11 @@ namespace dxvk {
         return;
       }
 
+      TextureRef& source = textureType == ReplacementMaterialTextureType::Emissive ? encodedTexture(ctx, texture) : texture;
+
       RtxGeometryUtils::TextureConversionInfo& conversionInfo = replacementTextures.emplace_back();
       conversionInfo.type = textureType;
-      conversionInfo.sourceTexture = &texture;
+      conversionInfo.sourceTexture = &source;
       
       if (textureType == ReplacementMaterialTextureType::Height) {
         // Normalize the displaceIn and displaceOut to the previous frame's displacement range.
@@ -219,7 +221,7 @@ namespace dxvk {
       }
 
       if (isPSReplacementSupportEnabled(info)) {
-        conversionInfo.targetTexture = TextureRef(texture.getImageView());
+        conversionInfo.targetTexture = TextureRef(source.getImageView());
       } else {
         const DxvkImageCreateInfo& imageInfo = texture.getImageView()->imageInfo();
         const VkExtent3D& extent = imageInfo.extent;
@@ -280,7 +282,7 @@ namespace dxvk {
     RtxGeometryUtils::TextureConversionInfo& conversionInfo = replacementTextures.emplace_back();
     conversionInfo.type = ReplacementMaterialTextureType::AlbedoOpacity;
     conversionInfo.sourceTexture = nullptr;
-    conversionInfo.targetTexture = replacementMaterial->getAlbedoOpacityTexture();
+    conversionInfo.targetTexture = encodedTexture(ctx, replacementMaterial->getAlbedoOpacityTexture());
 
     // Move albedo opacity to the front of the baking queue as the baking aborts if baking of albedo opacity texture fails
     if (replacementTextures.size() > 1) {
@@ -288,6 +290,22 @@ namespace dxvk {
     }
 
     return true;
+  }
+
+  TextureRef& TerrainBaker::encodedTexture(const Rc<RtxContext>& ctx, TextureRef& texture) {
+    const DxvkImageView* view = texture.getImageView();
+    if (!RtxOptions::linearizeSrgbTextures() || view == nullptr || !TextureUtils::isSRGB(view->info().format) ||
+        (view->imageInfo().flags & VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT) == 0) {
+      return texture;
+    }
+    EncodedTexture& encoded = m_encodedTextures[view->cookie()];
+    if (!encoded.texture.isValid()) {
+      DxvkImageViewCreateInfo viewInfo = view->info();
+      viewInfo.format = TextureUtils::toUNORM(viewInfo.format);
+      encoded.texture = TextureRef(ctx->getDevice()->createImageView(view->image(), viewInfo));
+    }
+    encoded.lastFrame = ctx->getDevice()->getCurrentFrameId();
+    return encoded.texture;
   }
 
   bool TerrainBaker::bakeDrawCall(Rc<RtxContext> ctx,
@@ -777,6 +795,11 @@ namespace dxvk {
 
     for (BakedTexture& texture : m_materialTextures) {
       texture.onFrameEnd(ctx);
+    }
+    // A view keeps its image alive, even after the texture streamer replaced the image.
+    constexpr uint32_t kFramesToKeepEncodedTexture = 60;
+    for (auto it = m_encodedTextures.begin(); it != m_encodedTextures.end();) {
+      it = currentFrameIndex - it->second.lastFrame > kFramesToKeepEncodedTexture ? m_encodedTextures.erase(it) : std::next(it);
     }
 
     if (m_calculatingDisplaceInFactor) {
