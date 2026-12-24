@@ -39,6 +39,7 @@
 
 #include "../translator/draw_key.h"
 #include "../translator/fog_order.h"
+#include "../translator/place_history.h"
 #include "../translator/camera_classifier.h"
 #include "../translator/change_test.h"
 
@@ -117,6 +118,9 @@ namespace dxvk {
         bool hasSkinningView = false;
         bool skinningViewThisFrame = false;  // the camera was set this frame, not the last
         Matrix4 skinningWorldToView;
+        // A batch holds other objects at some index than in its last draw (translator::PlaceHistory), so its last
+        // vertices are no motion history for this draw's.
+        bool otherPlaces = false;
       };
 
       class D3D9FrontendApp;
@@ -158,7 +162,9 @@ namespace dxvk {
 
         // One draw committed to ray tracing. camera: the draw's camera inputs, which the frontend classifies.
         // prepared: what the preparation derived, stored for later skips; null when not collected.
-        Decision decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared = nullptr);
+        // places: the world places the draw reads from its constants, empty when it has none.
+        Decision decide(const translator::DrawInputs& inputs, const translator::CameraInputs& camera, const PreparedState* prepared = nullptr,
+                        const translator::PlaceList& places = translator::PlaceList());
 
         // True while the [D3D9v2] counters are collected (the caller times the pre-key only then).
         bool statsActive() const;

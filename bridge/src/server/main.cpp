@@ -4433,6 +4433,13 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_GetInitializationStatus:
+      {
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(remixapi::g_initStatus));
+        break;
+      }
+
       case RemixApi_CreateD3D9:
       {
         Logger::err("[RemixApi_CreateD3D9] Not yet supported. Device used by Remix API defaults to "
@@ -4655,10 +4662,11 @@ bool InitializeD3D() {
     // Initialize remixApi
     if (GlobalOptions::getExposeRemixApi()) {
       remixapi_ErrorCode status = remixapi_lib_loadRemixDllAndInitialize(L"d3d9.dll", &remixapi::g_remix, &remixapi::g_remix_dll);
+      remixapi::g_initStatus = status;
       if (status != REMIXAPI_ERROR_CODE_SUCCESS) {
+        remixapi::setUnavailableInterface();
         Logger::err(format_string("[RemixApi] RemixApi initialization failed: %d\n", status));
       } else {
-        remixapi::g_remix_initialized = true;
         Logger::info("[RemixApi] Initialized RemixApi.");
       }
     }

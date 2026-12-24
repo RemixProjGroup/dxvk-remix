@@ -319,6 +319,19 @@ namespace {
     moved.worldToView[3].x += 0.1f;
     nearby.resolve(&moved, previous, false);
     require(nearby.current, "Near-camera bootstrap evidence was rejected.");
+    // A fast camera steps further than the default reach in one frame. The caller widens the reach from the camera's last
+    // step, while an object's matrix far from the camera stays out.
+    moved = previous;
+    moved.worldToView[3].x += 1.5f;
+    ShaderCameraReference fastDefault;
+    fastDefault.resolve(&moved, previous, false);
+    require(!fastDefault.current, "A step past the default reach was taken without a wider reach.");
+    ShaderCameraReference fast;
+    fast.resolve(&moved, previous, false, 2.f * 1.4f, 0.99f);
+    require(fast.current && fast.camera.worldToView == moved.worldToView, "A camera moving at its last speed was rejected.");
+    ShaderCameraReference fastObject;
+    fastObject.resolve(&object, previous, false, 2.f * 1.4f, 0.99f);
+    require(!fastObject.current, "An object's matrix was taken for a fast camera.");
     ShaderCameraReference secondary;
     moved.viewToProjection[1].y *= 2.f;
     secondary.resolve(&moved, previous, true);

@@ -1660,8 +1660,10 @@ namespace dxvk {
     RTX_OPTION("rtx", uint32_t, accelIncrementalSelfCheckFrames, 0,
                "Diagnostic for the incremental acceleration-structure options (rtx.incrementalBucketBookkeeping, "
                "rtx.parallelDynamicBlasPass, rtx.ommHoldBoundMicromaps and others): every this many frames, rebuilds "
-               "their state from scratch and compares it with the incremental state. Mismatches are logged as "
-               "[AccelIncCheck], [DynamicEmitCheck] or [OmmBindingCheck]. 0 = off.");
+               "their state from scratch and compares it with the incremental state, including the surface, material and "
+               "point instancer tables on the GPU. This keeps a second copy of those tables, so it is slow with many "
+               "instances. Mismatches are logged as [AccelIncCheck], [DynamicEmitCheck], [OmmBindingCheck], "
+               "[SurfaceUploadCheck], [SurfaceMaterialCheck], [PointInstancerCheck] or [PointInstancerUploadCheck]. 0 = off.");
     RTX_OPTION("rtx", uint32_t, accelDirtyLogTopN, 0,
                "Diagnostic, with rtx.accelMemoryLogIntervalFrames: adds an [AccelDirty] log line naming the meshes that "
                "dirtied the most merged buckets, with the reasons, and an [AccelSpatial] line with the merged buckets' "
@@ -1678,8 +1680,8 @@ namespace dxvk {
                "Reduces CPU cost: only BLASes that are built or refit this frame register their input buffers for "
                "lifetime tracking, instead of every BLAS every frame. Needs rtx.batchBlasInputBarriers.");
     RTX_OPTION("rtx", bool, parallelSurfaceUpload, true,
-               "Reduces CPU cost: builds and compares the per-frame surface table on worker threads in one pass, and "
-               "uploads only what changed. The uploaded data is the same.");
+               "Reduces CPU cost: builds and compares the per-frame surface table on worker threads. The uploaded data "
+               "is the same.");
     RTX_OPTION("rtx", bool, incrementalSurfaceMaterialUpload, true,
                "Reduces CPU cost and upload bandwidth: keeps the per-surface material table across frames, fills it on "
                "worker threads and uploads only the parts that changed, as rtx.incrementalSurfaceUpload does for "
@@ -1756,8 +1758,8 @@ namespace dxvk {
                "How many frames a BLAS must go without a build or refit before rtx.compactStableBlas compacts it.");
     RTX_OPTION("rtx", bool, incrementalSurfaceUpload, true,
                "Uploads only the parts of the per-surface GPU buffer (256 bytes per surface) that changed since the "
-               "last upload, instead of the whole buffer every frame. Falls back to a full upload when the buffer is "
-               "reallocated or GPU point-instancer culling writes it. The data on the GPU is the same.");
+               "last upload, instead of the whole buffer every frame. A new buffer is always uploaded in full. The data "
+               "on the GPU is the same.");
 
     // Store the computed value separately from the user preference.  This enables changing it immediately when needed,
     // and lets us store the final value to be used by the game.
@@ -2156,9 +2158,14 @@ namespace dxvk {
     // When FSR was picked here and then cannot start, replaces it with XeSS, then TAA-U. An FSR the user picked stays.
     static void replaceUnsupportedUpscaler(DxvkDevice* device);
 
-    // Replaces DLSS (or DLSS-RR) after it failed at runtime, with FSR, then XeSS, then TAA-U, as for an unsupported DLSS.
-    // failedName names the upscaler in the log line.
-    static void replaceFailedDlss(DxvkDevice* device, const char* failedName);
+    // Replaces an upscaler that failed at runtime.
+    // DLSS (or DLSS-RR) is replaced with FSR, then XeSS, then TAA-U, as for an unsupported DLSS. XeSS is replaced with TAA-U.
+    // The replacement runs from the next frame, and the menu and the log say why.
+    // failed must be DLSS or XeSS.
+    // failedName must be a string literal. It is the name the user reads.
+    // hadStarted is false when the feature could not start, and true when it stopped working later.
+    // outOfVideoMemory is true when the upscaler's library itself reported that as the cause.
+    static void replaceFailedUpscaler(DxvkDevice* device, UpscalerType failed, const char* failedName, bool hadStarted, bool outOfVideoMemory);
 
     // The layer that runtime fallbacks write to: the Quality layer, which no menu saves. It outranks the user's
     // settings, and an edit in the user menu clears it there, so the user can select the failed feature again.

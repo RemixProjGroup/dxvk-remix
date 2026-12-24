@@ -70,6 +70,18 @@ test('test_shader_math', exe, env: test_env, args: [join_paths(global_src_root_n
   join_paths(global_src_root_norm, 'tools', 'shader_lab', 'shaders', 'scene_vs.hlsl')])
 tests += exe
 
+exe = executable('test_alpha_output', files('test_alpha_output.cpp',
+  '../../../src/dxso/dxso_alpha_output.cpp', '../../../src/dxso/dxso_tables.cpp', '../../../src/dxso/dxso_decoder.cpp',
+  '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_alpha_output', exe, env: test_env)
+tests += exe
+
+exe = executable('test_place_history', files('test_place_history.cpp', '../../../src/frontends/translator/instance_matcher.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_place_history', exe, env: test_env)
+tests += exe
+
 exe = executable('test_output_constants', files('test_output_constants.cpp',
   '../../../src/dxso/dxso_output_constants.cpp', '../../../src/dxso/dxso_tables.cpp', '../../../src/dxso/dxso_decoder.cpp',
   '../../../src/dxso/dxso_code.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
@@ -80,6 +92,14 @@ tests += exe
 exe = executable('test_dxso_ctab', files('test_dxso_ctab.cpp', '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
   include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_dxso_ctab', exe, env: test_env)
+tests += exe
+
+# The template's own sources, so that it keeps compiling and the runtime keeps reading the tables it writes.
+exe = executable('test_capture_proxy_template', files('test_capture_proxy_template.cpp',
+  '../../../examples/world_space_capture_proxy/src/constant_table.cpp', '../../../examples/world_space_capture_proxy/src/shader_names.cpp',
+  '../../../src/dxso/dxso_ctab.cpp', '../../../src/dxso/dxso_reader.cpp'),
+  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_capture_proxy_template', exe, env: test_env)
 tests += exe
 
 exe = executable('test_external_effect_manifest', files('test_external_effect_manifest.cpp'), include_directories : test_include_path, dependencies : [ test_unit_deps, d3d9_dep ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
@@ -437,6 +457,11 @@ tests += exe
 exe = executable('test_usd_detail_layers', files('test_usd_detail_layers.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_usd_detail_layers', exe, env: test_env)
+tests += exe
+
+# The surface tables kept per run of slots, against tables with one entry per slot (self-contained, no runtime link).
+exe = executable('test_slot_ranges', files('test_slot_ranges.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_slot_ranges', exe, env: test_env)
 tests += exe
 
 alias_target('unit_tests', tests)

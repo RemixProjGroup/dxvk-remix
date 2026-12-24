@@ -96,6 +96,15 @@ namespace dxvk {
   }
 
 
+  DxsoAlphaOutput D3D9CommonShader::AnalyzeAlphaOutput(const float* pConstants, uint32_t constantCount) const {
+    if (m_bytecode.empty()) {
+      return {};
+    }
+    DxsoReader reader(reinterpret_cast<const char*>(m_bytecode.data()));
+    return DxsoModule(reader).analyzeAlphaOutput(pConstants, constantCount);
+  }
+
+
   const std::vector<DxsoCtab::Constant>& D3D9CommonShader::GetCtabConstants() const {
     const D3D9ShaderCaptureInfo& info = GetCaptureInfo();
     return m_vertexShader && D3D9Rtx::WorldSpaceCapture::autoDetect() ? info.tracedCtab : info.ctab;

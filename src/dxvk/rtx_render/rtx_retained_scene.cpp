@@ -71,7 +71,7 @@ namespace dxvk {
         center = sum / float(skin.numBones - skin.minBoneIndex);
         half = Vector3(length(half));
       }
-      const Matrix4& objectToWorld = draw.getTransformData().objectToWorld;
+      const Matrix4 objectToWorld = draw.getTransformData().objectToWorld * draw.vertexPlacement;
       for (uint32_t corner = 0; corner < 8; ++corner) {
         const Vector3 p(center.x + ((corner & 1) ? half.x : -half.x), center.y + ((corner & 2) ? half.y : -half.y),
                         center.z + ((corner & 4) ? half.z : -half.z));
@@ -1237,6 +1237,10 @@ namespace dxvk {
         // the last frame's positions as its previous positions (processGeometryInfo).
         const SceneManager::ObjectCacheState result = m_scene.processGeometryInfo<false>(ctx, drawCall, &blas);
         if (result == SceneManager::ObjectCacheState::kUpdateBVH) {
+          if (drawCall.otherVertices) {
+            m_scene.inheritPreviousPositions(ctx, blas, blas);
+            ++m_history.otherVertices;
+          }
           blas.frameLastUpdated = frame;
           m_scene.m_instanceManager.notifySceneChanged();
         }

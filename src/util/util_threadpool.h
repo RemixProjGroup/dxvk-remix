@@ -464,6 +464,10 @@ namespace dxvk {
       // Capture task lambda
       task.capture<F, R>(std::forward<F>(f));
 
+      // Counted before the wake-up below. A worker woken first would find a count of 0 and sleep again, and the task
+      // would stay in the queue until another one is scheduled.
+      ++m_numTasks;
+
       // Place task into queue
       m_workerTasks[thread]->push(std::move(taskId));
 
@@ -477,8 +481,6 @@ namespace dxvk {
           m_condOnAdd.notify_all();
         }
       }
-
-      ++m_numTasks;
 
       return Future<R>(task);
     }
