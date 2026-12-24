@@ -343,13 +343,20 @@ namespace dxvk {
 
   void RtxRayViews::serveBoxRequests() {
     const uint32_t listFrame = boxListFrame();
-    const bool isListFrame = listFrame != 0 && listFrame != m_servedBoxListFrame && m_device->getCurrentFrameId() >= listFrame;
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    if (m_lastBoxListFrame != listFrame) {
+      // A frame from the config file is served as soon as there is a scene.
+      // One that is set later has to lie ahead, because dragging the value in the menu passes many frames.
+      m_isBoxListPending = listFrame != 0 && (!m_lastBoxListFrame.has_value() || listFrame > currentFrame);
+      m_lastBoxListFrame = listFrame;
+    }
+    const bool isListFrame = m_isBoxListPending && currentFrame >= listFrame;
     const bool wantsList = m_boxListRequested.exchange(false, std::memory_order_relaxed) || isListFrame;
     if (!m_boxCountRequested.exchange(false, std::memory_order_relaxed) && !wantsList) {
       return;
     }
     if (isListFrame) {
-      m_servedBoxListFrame = listFrame;
+      m_isBoxListPending = false;
     }
     RaySceneBoxes boxes;
     RaySceneCamera camera;

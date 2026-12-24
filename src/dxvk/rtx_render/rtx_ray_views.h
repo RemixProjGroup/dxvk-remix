@@ -126,7 +126,8 @@ namespace dxvk {
     // Set by the menu, cleared by the render thread.
     std::atomic<bool> m_boxCountRequested = false;
     std::atomic<bool> m_boxListRequested = false;
-    uint32_t m_servedBoxListFrame = 0; // the last boxListFrame that got its list
+    std::optional<uint32_t> m_lastBoxListFrame; // the value of boxListFrame at the last look
+    bool m_isBoxListPending = false; // the list for m_lastBoxListFrame is still to be written
 
     std::mutex m_resultsMutex;
     Results m_results;
