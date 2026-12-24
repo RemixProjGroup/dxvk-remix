@@ -56,6 +56,9 @@ namespace dxvk {
      */
     DxsoCaptureAnalysis analyzeCapture() const;
 
+    // Reads oC0.a with the draw's values for the float constants the shader does not define (dxso_alpha_output.h).
+    DxsoAlphaOutput analyzeAlphaOutput(const float* pConstants = nullptr, uint32_t constantCount = 0) const;
+
     const DxsoIsgn& isgn() {
       return m_isgn;
     }
