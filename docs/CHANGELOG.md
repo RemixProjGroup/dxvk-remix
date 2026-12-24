@@ -28,7 +28,7 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
-## 2026-12-22
+## 2026-12-23
 
 ### Opacity micromaps: waiting requests are no longer thrown away
 The idle trim deleted micromap requests that had only waited too long for their bake, and most of the surfaces that wanted them never asked again. In four logs of an API host, each run lost 3,700 to 5,100 requests this way while about 500 micromaps were baked. The picture does not change. More foliage gets a micromap over time.
@@ -50,6 +50,21 @@ In a 16-minute session of an API host on an RTX 5080, 90-94% of the alpha-tested
 - Commits: the commit that adds this entry.
 - Docs: [OpacityMicromap.md](../documentation/OpacityMicromap.md), [D3D9-Performance.md](D3D9-Performance.md)
 - Tests: `tests/rtx/unit/test_omm_coverage_rules.cpp`.
+
+### Fix: a rare crash when options change while the game runs
+The presenting thread and the render thread both look for changed options, to prepare the shaders for them. Both took and cleared the list of changed names without a lock, while a third place filled it. A game or plugin that changes options all the time, such as those of the sky, could crash with a damaged heap. The list, its counter and the shader preparation now have a lock.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_rtx_option.cpp`.
+
+## 2026-12-22
+
+### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
+The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
+- Options: none.
+- Measured: with one task at a time, 3 of 41 to 788 tasks were not started within a second before (Wine, 1 and 8 workers, idle and busy processor), 0 of 9.9 million after.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_util_threadpool.cpp`.
 
 ### Fix: DLSS runs when only Ray Reconstruction is missing
 On a system that supports DLSS but not DLSS Ray Reconstruction, for example without `nvngx_dlssd.dll`, no upscaler ran while `rtx.enableRayReconstruction` was on, until the user opened the upscaler settings. The runtime now turns Ray Reconstruction off for the session, so DLSS upscales and NRD denoises with its own lighting settings. The log says so, and the saved user settings stay as they are.
