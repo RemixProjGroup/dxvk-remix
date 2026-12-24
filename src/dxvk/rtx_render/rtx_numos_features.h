@@ -181,7 +181,7 @@ namespace dxvk {
       Count
     };
 
-    // The variant that draws what the settings ask for. The plain one draws the same haze at a higher cost.
+    // The variant that draws what the settings ask for.
     inline CompositeHaze compositeHaze(const numos::Settings& s) {
       if (s.hazeMode == 0) {
         return CompositeHaze::Legacy;
@@ -191,6 +191,21 @@ namespace dxvk {
       }
       const bool lookups = isOn(Feature::FogLightTable, s) || isOn(Feature::RollNoise, s) || isOn(Feature::SkyFogLut, s);
       return lookups ? CompositeHaze::Lookups : CompositeHaze::Plain;
+    }
+
+    // The variant that draws while the wanted one compiles, given which ones are compiled. Every variant but the Legacy
+    // one holds both hazes, so each of them can stand in for any other.
+    // Returns Count when none can.
+    inline CompositeHaze compositeStandIn(CompositeHaze wanted, const bool (&ready)[uint32_t(CompositeHaze::Count)]) {
+      if (ready[uint32_t(wanted)]) {
+        return wanted;
+      }
+      for (const CompositeHaze haze : { CompositeHaze::Plain, CompositeHaze::Lookups, CompositeHaze::LookupsCloudFog }) {
+        if (ready[uint32_t(haze)]) {
+          return haze;
+        }
+      }
+      return CompositeHaze::Count;
     }
 
     // Whether the feature does nothing until the composite runs its variant.

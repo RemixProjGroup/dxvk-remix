@@ -6,6 +6,7 @@
 //   also while the table is not ready;
 // - switching a feature off leaves no pass of it needed and changes nothing else;
 // - the sky composite takes the variant that reads the haze lookups an option asks for, and the plain one otherwise;
+// - while that variant compiles, only a compiled variant with both hazes draws in its place;
 // - the Low quality level takes the fast cloud march variants.
 
 #include <cstdio>
@@ -198,6 +199,30 @@ namespace {
     }
   }
 
+  void compositeStandIns() {
+    constexpr uint32_t kCount = uint32_t(CompositeHaze::Count);
+    for (uint32_t mask = 0; mask < (1u << kCount); ++mask) {
+      bool ready[kCount];
+      bool hasFullVariant = false;
+      for (uint32_t i = 0; i < kCount; ++i) {
+        ready[i] = (mask & (1u << i)) != 0u;
+        hasFullVariant = hasFullVariant || (ready[i] && CompositeHaze(i) != CompositeHaze::Legacy);
+      }
+      for (uint32_t i = 0; i < kCount; ++i) {
+        const CompositeHaze wanted = CompositeHaze(i);
+        const CompositeHaze drawn = compositeStandIn(wanted, ready);
+        if (ready[i]) {
+          check(drawn == wanted, "a compiled variant draws itself");
+        } else if (hasFullVariant) {
+          check(drawn != CompositeHaze::Count && drawn != CompositeHaze::Legacy && ready[uint32_t(drawn)],
+                "a compiled variant with both hazes stands in");
+        } else {
+          check(drawn == CompositeHaze::Count, "the Legacy variant stands in for nothing");
+        }
+      }
+    }
+  }
+
   void cloudVariants() {
     numos::Settings s;
     check(!usesFastCloudMarch(s), "the default clouds take the full march");
@@ -221,6 +246,7 @@ int main() {
   litMediumVariants();
   legacyHaze();
   compositeVariants();
+  compositeStandIns();
   cloudVariants();
   if (g_failures != 0) {
     std::printf("%d checks failed\n", g_failures);

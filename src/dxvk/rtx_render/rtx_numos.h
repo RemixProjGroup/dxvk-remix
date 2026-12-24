@@ -94,8 +94,8 @@ namespace dxvk {
     void bindCompositeResources(RtxContext& ctx, uint32_t& skyProviderActive, float& skyWorldUnitsPerKm,
                                 float& skyRadianceScale, uint32_t& skyHostSkyOverride, uint32_t& skyCloudsValid);
 
-    // The haze code this frame's sky composite runs with: the variant the settings ask for, or the plain one until that
-    // is compiled.
+    // The haze code this frame's sky composite runs with: the variant the settings ask for, or a stand-in until that is
+    // compiled (numos_features::compositeStandIn).
     numos_features::CompositeHaze compositeHaze() const { return m_compositeHaze; }
     // The variant the resolved settings ask for (CompositePass's shader prewarm).
     static numos_features::CompositeHaze configuredCompositeHaze();
@@ -120,7 +120,9 @@ namespace dxvk {
     void loadNightSky();
     // Whether the pass's pipeline has compiled. Never waits for the compile.
     bool pipelineReady(RtxContext& ctx, numos::PassId pass);
-    // Whether every pass NUMOS cannot render without has its pipeline compiled.
+    // Whether the composite's variant has its pipeline compiled. Asking queues it for compilation.
+    bool compositeReady(RtxContext& ctx, numos_features::CompositeHaze haze);
+    // Whether every pass NUMOS cannot render without, and the composite that draws it, have their pipelines compiled.
     bool corePipelinesReady(RtxContext& ctx);
     // Switches off, in this frame's settings, the optional passes and features whose pipelines are still compiling, and
     // chooses the composite's variant (compositeHaze).

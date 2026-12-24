@@ -137,6 +137,7 @@ namespace dxvk {
     bool coreWaitLogged = false;
     bool cloudRenderHeldBack = false;
     bool secondaryLutHeldBack = false;
+    bool hazeModeHeldBack = false;
     bool featureHeldBack[numos_features::kFeatureCount] = {};
     // Per variant, whether the composite's pipeline was found compiled.
     bool compositeReady[uint32_t(numos_features::CompositeHaze::Count)] = {};
@@ -193,8 +194,7 @@ namespace dxvk {
   }
 
   numos_features::CompositeHaze RtxNumos::configuredCompositeHaze() {
-    return RtxOptions::skyMode() == SkyMode::Numos ? numos_features::compositeHaze(NumosSettings::resolved())
-                                                   : numos_features::CompositeHaze::Plain;
+    return numos_features::compositeHaze(NumosSettings::resolved());
   }
 
   void RtxNumos::prewarmShaders() {
@@ -220,12 +220,19 @@ namespace dxvk {
     return m_impl->passPipelineReady[index];
   }
 
+  bool RtxNumos::compositeReady(RtxContext& ctx, numos_features::CompositeHaze haze) {
+    bool& ready = m_impl->compositeReady[uint32_t(haze)];
+    ready = ready || CompositePass::skyVariantReady(ctx, haze);
+    return ready;
+  }
+
   bool RtxNumos::corePipelinesReady(RtxContext& ctx) {
     if (m_impl->corePipelinesReady) {
       return true;
     }
     // Every core pass is asked, so that each one's shader is created and queued for compilation.
-    bool ready = true;
+    // From here on one variant of the composite is always compiled (holdBackUncompiledPasses).
+    bool ready = compositeReady(ctx, configuredCompositeHaze());
     for (uint32_t pass = 0; pass < numos::passCount(); ++pass) {
       if (!isOptionalPass(numos::PassId(pass))) {
         ready = pipelineReady(ctx, numos::PassId(pass)) && ready;
@@ -282,9 +289,20 @@ namespace dxvk {
 
     // The composite's variant is asked for before the features below, so that it compiles beside their passes.
     const numos_features::CompositeHaze compositeHaze = numos_features::compositeHaze(settings);
-    bool& compositeReady = m_impl->compositeReady[uint32_t(compositeHaze)];
-    compositeReady = compositeReady || CompositePass::skyVariantReady(ctx, compositeHaze);
-    m_compositeHaze = compositeReady ? compositeHaze : numos_features::CompositeHaze::Plain;
+    const bool isCompositeReady = compositeReady(ctx, compositeHaze);
+    m_compositeHaze = numos_features::compositeStandIn(compositeHaze, m_impl->compositeReady);
+    // Without a stand-in only the Legacy variant is compiled, so the haze stays Legacy.
+    const bool hazeModeHeldBack = m_compositeHaze == numos_features::CompositeHaze::Count;
+    if (hazeModeHeldBack) {
+      settings.hazeMode = 0;
+      m_compositeHaze = numos_features::CompositeHaze::Legacy;
+    }
+    if (hazeModeHeldBack != m_impl->hazeModeHeldBack) {
+      m_impl->hazeModeHeldBack = hazeModeHeldBack;
+      Logger::info(hazeModeHeldBack
+        ? "[NUMOS] rtx.atmosphere.hazeMode: its shader is compiling in the background. Until it is ready, the haze stays Legacy."
+        : "[NUMOS] rtx.atmosphere.hazeMode: its shader is compiled, and the haze uses it from this frame on.");
+    }
 
     // The features that are off by default. Without its passes a feature stays off, and NUMOS renders at the full cost.
     for (uint32_t i = 0; i < numos_features::kFeatureCount; ++i) {
@@ -294,7 +312,7 @@ namespace dxvk {
         continue;
       }
       // Every pass is asked, so that all of them are queued for compilation together.
-      bool ready = compositeReady || !numos_features::needsCompositeVariant(feature);
+      bool ready = isCompositeReady || !numos_features::needsCompositeVariant(feature);
       numos_features::forEachPass(feature, settings, [&](numos::PassId pass) { ready = pipelineReady(ctx, pass) && ready; });
       const bool heldBack = !ready;
       if (heldBack) {

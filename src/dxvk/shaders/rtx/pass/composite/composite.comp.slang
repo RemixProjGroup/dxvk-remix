@@ -25,11 +25,11 @@
 // The base variant leaves that code out, because it raises the register count of the whole pass.
 // The haze check variant adds the haze check debug views (applyHazeCheckViews), which evaluate the haze
 // several more times. Only those views use it, so the startup prewarm does not compile it.
-// The Legacy variant leaves the v3 haze out, whose code and registers Legacy would pay for without using them. The plain
-// variant holds both and draws until the Legacy one is compiled.
+// The Legacy variant leaves the v3 haze out, whose code and registers Legacy would pay for without using them.
 // The haze lookups variants read what NUMOS works out ahead for the v3 haze (the fog light table, the stored rolling fog
-// noise and the sky fog table), and the second one also takes the sky's fog for clouds far above the fog. They run only
-// while an option asks for one of these (numos_features::compositeHaze), and only then are they compiled.
+// noise and the sky fog table), and the second one also takes the sky's fog for clouds far above the fog.
+// The options pick the variant (numos_features::compositeHaze), and only that one is compiled. Another one that is
+// already compiled stands in for it meanwhile, which works because all but the Legacy one hold both hazes.
 
 //!variant composite.comp
 //!>       COMPOSITE_SKY_PROVIDER=0

@@ -196,9 +196,22 @@ namespace dxvk {
       BACKGROUND_COMPILE()
     };
 
-    // The sky provider variants are used only while a sky provider renders, the Legacy variant only with the Legacy
-    // haze, the haze check variant only while a haze check debug view is shown, and the haze lookups variants only while
-    // an option asks for them, see composite.comp.slang.
+    // The haze check variant is used only while a haze check debug view is shown. Which of the others draws follows from
+    // the haze options, see composite.comp.slang. T decides whether frames wait for a variant that is created here.
+    template<typename T>
+    Rc<DxvkShader> getSkyVariant(CompositeHaze haze) {
+      switch (haze) {
+      case CompositeHaze::Legacy:
+        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, T, composite_sky_provider_legacy);
+      case CompositeHaze::Lookups:
+        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, T, composite_sky_provider_haze_lookups);
+      case CompositeHaze::LookupsCloudFog:
+        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, T, composite_sky_provider_haze_lookups_cloud_fog);
+      default:
+        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, T, composite_sky_provider);
+      }
+    }
+
     Rc<DxvkShader> getCompositeShader(bool skyProviderActive, uint32_t debugView, CompositeHaze haze) {
       if (!skyProviderActive) {
         return CompositeShader::getShader();
@@ -206,33 +219,21 @@ namespace dxvk {
       if (debugView >= DEBUG_VIEW_HAZE_GATE && debugView <= DEBUG_VIEW_HAZE_FULL_IDENTITY) {
         return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider_haze_check);
       }
-      switch (haze) {
-      case CompositeHaze::Legacy:
-        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, BackgroundCompositeShader, composite_sky_provider_legacy);
-      case CompositeHaze::Lookups:
-        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, BackgroundCompositeShader, composite_sky_provider_haze_lookups);
-      case CompositeHaze::LookupsCloudFog:
-        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, BackgroundCompositeShader, composite_sky_provider_haze_lookups_cloud_fog);
-      default:
-        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider);
-      }
+      return getSkyVariant<BackgroundCompositeShader>(haze);
     }
+  }
 
-    struct CompositeShaderVariantPrewarmer {
-      CompositeShaderVariantPrewarmer() {
-        // The plain variant draws until the others are compiled.
-        AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] {
-          return getCompositeShader(true, DEBUG_VIEW_DISABLED, CompositeHaze::Plain);
-        });
-        // The variant the configured options run with. It is the plain one while the sky module does not run, or draws
-        // its v3 haze without lookups.
-        AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] {
-          return getCompositeShader(true, DEBUG_VIEW_DISABLED, RtxNumos::configuredCompositeHaze());
-        });
-      }
-    };
-
-    CompositeShaderVariantPrewarmer s_compositeShaderVariantPrewarmer;
+  void CompositePass::prewarmShaders(bool inBackground) {
+    if (RtxOptions::skyMode() != SkyMode::Numos) {
+      return;
+    }
+    // The full haze variants take long to compile, so only the one the options ask for is queued.
+    const CompositeHaze haze = RtxNumos::configuredCompositeHaze();
+    if (inBackground) {
+      getSkyVariant<BackgroundCompositeShader>(haze);
+    } else {
+      getSkyVariant<CompositeShader>(haze);
+    }
   }
 
   bool CompositePass::skyVariantReady(RtxContext& ctx, CompositeHaze haze) {

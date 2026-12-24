@@ -30,16 +30,24 @@ Entry format:
 
 ## 2026-12-24
 
+### The first start compiles only the sky composite it needs
+Every host compiled `composite_sky_provider` at its first start, the slowest shader of the sky module, also with Legacy haze or without the sky module. The startup prewarm now compiles the one variant the haze options ask for, and none while `rtx.skyMode` is not NUMOS.
+- Changing the haze options in the menu compiles the new variant in the background. A variant that is already compiled draws until then. From Legacy to the v3 haze only the Legacy one exists, so the haze stays Legacy until the v3 one is ready, and the log says so. Remix's own volumetrics are already off in that time.
+- Choosing NUMOS in the menu no longer stops the picture: the sky changes once the composite and the NUMOS passes are compiled.
+- Options: none.
+- Presets: nothing to set, because the picture does not change.
+- Measured per pipeline (RTX 5080, cold, median of 3 on a busy PC): the full variants take about 40 s each, the Legacy one 2 s. A first start with Legacy haze or without the sky module therefore saves the full variant, and one with haze lookups compiles one of them instead of two.
+- Commits: the commit that adds this entry.
+
 ### Legacy haze has a sky composite of its own
 The sky composite held the code of both hazes, so `rtx.atmosphere.hazeMode` Legacy paid for the v3 haze's registers without using them. `composite_sky_provider_legacy` leaves the v3 haze out. The picture is the same.
-- The plain variant draws until the Legacy one is compiled in the background, so a Legacy host compiles one more pipeline at its first start and no frame waits for it. A host without the sky module compiles nothing more than before.
 - Options: none.
 - Presets: nothing to set, because the picture does not change.
 - Commits: the commit that adds this entry.
 
 ### v3 haze: the sky composite reads the haze lookups
 The sky composite takes its fog from `rtx.atmosphere.hazeFogLightTable` and its wisps from `rtx.atmosphere.hazeRollNoiseTexture` while they are on, and two more options now take effect: `hazeSkyFogLut` looks the fog in front of the sky up in a table made once a frame, and `hazeCloudFogShortcut` gives a cloud far above the fog the sky's fog, so a pixel does not work it out twice.
-- The code sits in two composite variants, `composite_sky_provider_haze_lookups` and `composite_sky_provider_haze_lookups_cloud_fog`. A host that uses none of the four options compiles neither, and its composite is the same as before. The variant the configured options need is compiled in the background, from the start or from when an option is turned on. The plain one draws until it is ready, so no frame waits for it.
+- The code sits in two composite variants, `composite_sky_provider_haze_lookups` and `composite_sky_provider_haze_lookups_cloud_fog`. A host that uses none of the four options compiles neither, and its composite is the same as before. When an option is turned on in the menu, its variant compiles in the background and no frame waits for it.
 - Ray traced surfaces and raster particles keep the full calculation. The table is within 0.5 % of it.
 - Options: `rtx.atmosphere.hazeSkyFogLut`, `hazeSkyFogLutSize` (512), `hazeSkyFogLutCheck` and `hazeCloudFogShortcut` take effect. All are off by default and in the developer menu under Atmosphere > Haze > Haze renderer > Speed and smoothness.
 - Presets: not set, for the reasons of the entry on the haze and cloud speed options below.
