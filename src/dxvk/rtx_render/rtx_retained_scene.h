@@ -142,13 +142,31 @@ namespace dxvk {
     // graph manager dropped them.
     void markDrawn(const Rc<DxvkContext>& ctx, uint64_t handle);
     // Runs frame() unless it already ran this frame (a host's DrawRetainedInstances), so a frontend's descriptions are
-    // built in frames without one. An unset origin keeps the current one.
-    void frontendFrame(const Rc<DxvkContext>& ctx, const std::optional<Vector3>& origin);
-    const Vector3& origin() const { return m_origin; }
+    // built in frames without one.
+    void frontendFrame(const Rc<DxvkContext>& ctx);
 
-    // DrawRetainedInstances: origin, invalidations, pending builds and the settle / OMM-pending lists. The first
+    // The render origin (rtx_render_origin.h) that the entries are placed around.
+    const Vector3d& origin() const { return m_origin; }
+    // A host that tells an origin with DrawRetainedInstances sends absolute transforms. Otherwise each transform is
+    // relative to the render origin of the frame it was sent in.
+    bool hasAbsoluteTransforms() const { return m_absoluteTransforms; }
+    // Tells the origin of absolute transforms. An origin equal to the last one told changes nothing, even when the
+    // render origin moved since.
+    void setAbsoluteOrigin(const Vector3d& origin);
+    // Follows a shift of the render origin. The caller moved every instance by it already.
+    void shiftOrigin(const Vector3d& delta);
+    // The origin got its first name, which is correction away from the one assumed so far. Nothing moves.
+    void adoptOrigin(const Vector3d& correction);
+    // The base of a transform that is sent now.
+    render_origin::Base sendBase() const;
+    // Returns the render-space transform of a kept host transform.
+    Matrix4 rebase(const Matrix4& transform, const render_origin::Base& base) const;
+    // Changes whenever rebase() may return another transform for the same input.
+    uint64_t placementEpoch() const { return m_placementEpoch; }
+
+    // DrawRetainedInstances: invalidations, pending builds and the settle / OMM-pending lists. The first
     // implementation replays the legacy entries afterwards.
-    void frame(const Rc<DxvkContext>& ctx, const Vector3& origin, FrameStats& stats);
+    void frame(const Rc<DxvkContext>& ctx, FrameStats& stats);
 
     // Lock-free transport of host commands, drained by RtxContext::drainSceneCommands.
     scene::SceneCommandQueue& queue() { return m_queue; }
@@ -203,9 +221,9 @@ namespace dxvk {
       // (settle, the transient lane's keep) set it too, before a draw of the same frame may update the geometry.
       uint32_t frameUpdated = kInvalidFrameIndex;
       GeomKey key;
-      // Owned geometry: where its last draw lay (placedBounds in the .cpp), and the scene origin of that draw.
+      // Owned geometry: where its last draw lay (placedBounds in the .cpp), and the render origin of that draw.
       AxisAlignedBoundingBox placed;
-      Vector3 placedOrigin { 0.f, 0.f, 0.f };
+      Vector3d placedOrigin { 0.0, 0.0, 0.0 };
     };
 
     struct Submesh {
@@ -225,7 +243,8 @@ namespace dxvk {
       bool hiddenApplied = false;  // direct: instances hidden from the TLAS (rtx.retainedHiddenPolicy 2)
       bool queued = false;         // in m_pending
       bool frontend = false;       // described with ExternalDrawState::frontendResolved (frontendEntryCount)
-      ExternalDrawState desc;      // host description; desc.drawCall's objectToWorld is the absolute transform
+      ExternalDrawState desc;      // host description; desc.drawCall's objectToWorld is the host's transform
+      render_origin::Base base;    // what the host's transform is relative to, unless the transforms are absolute
       std::vector<Submesh> subs;
       const char* legacyReason = nullptr;  // why it is on the legacy lane ([SceneRetained] breakdown)
       bool stamped = false;                // stamped per frame; moves rebuild
@@ -305,7 +324,10 @@ namespace dxvk {
     };
     void resolveParticleSource(const Entry& entry, const RtInstance& instance, uint32_t submesh, ParticleSource& source) const;
     std::vector<uint64_t> m_changedAssets;
-    Vector3 m_origin { 0.f, 0.f, 0.f };
+    Vector3d m_origin { 0.0, 0.0, 0.0 };
+    Vector3d m_absoluteOrigin { 0.0, 0.0, 0.0 };  // the last setAbsoluteOrigin
+    bool m_absoluteTransforms = false;
+    uint64_t m_placementEpoch = 0;
     uint32_t m_hiddenPolicy = ~0u;
     uint64_t m_assetGlobalEpoch = ~0ull;
     uint64_t m_optionGeneration = 0;      // g_rtxOptionResolveGeneration last seen
@@ -323,7 +345,7 @@ namespace dxvk {
     uint32_t m_checkMismatches = 0;
     std::unordered_multimap<uint64_t, uint64_t> m_assetUsers;   // API mesh / material handle -> direct entry handle
 
-    Matrix4 rebase(const Matrix4& absolute) const;
+    Matrix4 rebase(const Entry& entry) const;
     Entry& entryFor(uint64_t handle);
     void queueBuild(Entry& entry);
     void build(const Rc<DxvkContext>& ctx, Entry& entry, FrameStats& stats);
@@ -358,7 +380,7 @@ namespace dxvk {
     void finishGeometry(const Rc<DxvkContext>& ctx, const SceneDraw& drawCall, BlasEntry& blas, bool rebuilt);
     void settleLinked(const BlasEntry& blas);
     void applyVisibility(Entry& entry);
-    void applyOrigin(const Vector3& origin);
+    void placeEntries();
     void consumeInvalidations();
     void recheckCategories(uint32_t frame);
     void settle(uint32_t frame, FrameStats& stats);

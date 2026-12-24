@@ -94,6 +94,10 @@ public:
 
   void clear();
 
+  // Moves the instances kept from earlier frames by a shift of the render origin (rtx_render_origin.h), so this frame's
+  // draws find them again. Instances that were drawn in this frame are around the new origin already.
+  void shiftOrigin(const Vector3d& delta);
+
   // Rebuild all spatial maps with a new cell size.
   // Call when uniqueObjectDistance changes.
   void rebuildSpatialMaps(float cellSize);

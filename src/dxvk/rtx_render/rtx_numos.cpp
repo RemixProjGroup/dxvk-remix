@@ -536,8 +536,10 @@ namespace dxvk {
 
     in.zUp = RtxOptions::zUp();
     in.hostUnitsPerMeter = RtxOptions::getMeterToWorldUnitScale();
-    in.hasWorldOrigin = WorldOrigin::enable() && cameraManager.hasWorldOrigin();
-    in.worldOrigin = in.hasWorldOrigin ? toNumos(cameraManager.getWorldOrigin()) : numos::Vector3();
+    // The clouds stay in place when the render origin moves, also for a host that never tells its absolute origin.
+    const Vector3d renderToWorld = scene.worldOrigin().value_or(scene.renderOrigin().renderToCacheOffset());
+    in.hasWorldOrigin = !(renderToWorld == Vector3d(0.0));
+    in.worldOrigin = toNumos(Vector3 { renderToWorld });
 
     const VkExtent3D renderExtent = resources.getDownscaleDimensions();
     in.renderWidth = renderExtent.width;

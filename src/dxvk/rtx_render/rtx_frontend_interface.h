@@ -322,7 +322,7 @@ namespace dxvk {
       // worldToView in double precision, when the frontend has it. Used while rtx.worldOrigin.preciseCamera is on.
       std::optional<Matrix4d> preciseWorldToView;
       // The frontend's render origin for this camera (render position + origin = world position), when it publishes one.
-      std::optional<Vector3> worldOrigin;
+      std::optional<Vector3d> worldOrigin;
       // FrameEventBits. The camera cut and history events act on the Main camera only.
       uint32_t events = 0;
       // The translation of a kFrameEventOriginShift event.

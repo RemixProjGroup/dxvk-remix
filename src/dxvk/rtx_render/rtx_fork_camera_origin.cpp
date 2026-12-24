@@ -6,7 +6,7 @@
 #include "rtx_imgui.h"
 
 #include <cctype>
-#include <cerrno>
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -19,12 +19,12 @@ namespace dxvk {
 
   namespace fork_camera_origin {
 
-    bool tryParseWorldOriginComponent(const std::string& raw, float& outValue) {
+    bool tryParseWorldOriginComponent(const std::string& raw, double& outValue) {
       const char* const begin = raw.c_str();
       char* end = nullptr;
-      errno = 0;
-      const float parsed = std::strtof(begin, &end);
-      if (end == begin || errno == ERANGE) {
+      const double parsed = std::strtod(begin, &end);
+      // The scene is placed in float, so a value beyond its range is none.
+      if (end == begin || !std::isfinite(float(parsed))) {
         return false;
       }
 
@@ -39,7 +39,7 @@ namespace dxvk {
       return true;
     }
 
-    bool tryReadWorldOriginOffsetFromGameState(Vector3& outOrigin) {
+    bool tryReadWorldOriginOffsetFromGameState(Vector3d& outOrigin) {
       std::string rawX;
       std::string rawY;
       std::string rawZ;
@@ -50,28 +50,17 @@ namespace dxvk {
         return false;
       }
 
-      float x = 0.0f;
-      float y = 0.0f;
-      float z = 0.0f;
+      double x = 0.0;
+      double y = 0.0;
+      double z = 0.0;
       if (!tryParseWorldOriginComponent(rawX, x)
           || !tryParseWorldOriginComponent(rawY, y)
           || !tryParseWorldOriginComponent(rawZ, z)) {
         return false;
       }
 
-      outOrigin = Vector3(x, y, z);
+      outOrigin = Vector3d(x, y, z);
       return true;
-    }
-
-    Vector3 calculatePreviousCameraHistoryOffset(
-      bool hasPreviousOrigin,
-      const Vector3& previousOrigin,
-      const Vector3& currentOrigin) {
-      if (!hasPreviousOrigin) {
-        return Vector3(0.0f);
-      }
-
-      return previousOrigin - currentOrigin;
     }
 
   } // namespace fork_camera_origin

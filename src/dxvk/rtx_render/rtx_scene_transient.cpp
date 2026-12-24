@@ -31,6 +31,7 @@
 #include "rtx_game_capturer.h"
 #include "rtx_option_manager.h"
 #include "rtx_options.h"
+#include "rtx_render_origin.h"
 #include "rtx_retained_scene.h"
 #include "rtx_texture_manager.h"
 #include "translator/rtx_translator_lifetime.h"
@@ -445,6 +446,15 @@ namespace dxvk {
     }
     entry->frameLastSeen = frame;
     return true;
+  }
+
+  void TransientLane::shiftOrigin(const Vector3d& delta) {
+    const uint32_t frame = m_scene.device()->getCurrentFrameId();
+    for (auto& [id, entry] : m_entries) {
+      if (entry.frameLastSeen != frame) {
+        entry.objectToWorld = render_origin::shift(entry.objectToWorld, delta);
+      }
+    }
   }
 
   void TransientLane::collect(RtCamera& camera, bool antiCullingSupported) {

@@ -295,7 +295,7 @@ public:
 
   void removeInstanceFromBucketCache(RtInstance* instance);
   // rtx.accel.originTranslation: the scene was translated by delta (render-space positions += delta).
-  void onOriginShift(const Vector3& delta);
+  void onOriginShift(const Vector3d& delta);
   // rtx.incrementalBucketBookkeeping: every RtInstance deallocation (InstanceManager hook).
   void onInstanceFreed(RtInstance* instance);
   // Counts and logs [AccelGuard] instances the dirty scan skipped.

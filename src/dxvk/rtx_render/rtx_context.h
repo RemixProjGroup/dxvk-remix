@@ -120,7 +120,7 @@ namespace dxvk {
     void bakeTerrain(const frontend::RasterDrawInfo& info, const std::function<void(const frontend::RasterPass&)>& draw,
                      frontend::RasterResult& result);
     void commitExternalGeometryToRT(std::unique_ptr<ExternalDrawState> state);
-    void commitRetainedExternalGeometry(const Vector3& sceneOrigin);
+    void commitRetainedExternalGeometry();
     // Applies every retained command queued by the API threads, in order; a frame marker
     // among them runs commitRetainedExternalGeometry. CS thread.
     // Applies the retained commands queued up to `bound`, a SceneCommandQueue::issued() value taken on the API thread

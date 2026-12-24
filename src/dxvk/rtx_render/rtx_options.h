@@ -1519,10 +1519,10 @@ namespace dxvk {
                "within this many frames stay in buckets of their own, "
                "so streaming does not rebuild their cell's cluster every frame. 0 = off.");
     RTX_OPTION("rtx.accel", bool, originTranslation, false,
-               "With rtx.scene.originShiftEvent: when the scene origin shifts, moves the scene's instances without "
-               "rebuilding their BLASes, and moves cached merged BLASes through their TLAS instance. This avoids "
-               "rebuilding every merged bucket in one frame on each origin shift. Merged-bucket cells "
-               "(rtx.mergedBucketCellSize) use absolute coordinates, so clusters keep their keys across shifts.");
+               "When the host moves its render origin, moves the scene's instances without rebuilding their BLASes, and "
+               "moves cached merged BLASes through their TLAS instance. This avoids rebuilding every merged bucket in one "
+               "frame on each move of the origin. Merged-bucket cells (rtx.mergedBucketCellSize) use absolute "
+               "coordinates, so clusters keep their keys across moves.");
     RTX_OPTION("rtx.accel", uint32_t, clusterFoldsPerFrame, 2,
                "The most cluster keys per frame whose young buckets join their cluster. "
                "Limits the rebuild cost per frame.");

@@ -285,6 +285,8 @@ dxvk_src = files([
   'rtx_render/rtx_fork_fsr_framegen.h',
   'rtx_render/rtx_fork_camera_origin.cpp',
   'rtx_render/rtx_fork_camera_origin.h',
+  'rtx_render/rtx_render_origin.cpp',
+  'rtx_render/rtx_render_origin.h',
   'rtx_render/rtx_fork_game_state.h',
   'rtx_render/rtx_fork_hooks.h',
   'rtx_render/rtx_fork_light.cpp',

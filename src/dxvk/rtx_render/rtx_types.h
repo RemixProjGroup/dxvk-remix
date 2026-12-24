@@ -214,6 +214,8 @@ struct ReplacementInstance {
   // rtx.retainedSteadyFastPath: a retained entry caches a pointer to this instance. Its
   // destruction or re-keying then bumps DrawCallTracker::getRetainedSteadyEpoch().
   bool retainedSteady = false;
+  // The identity hash of a retained draw holds its handle instead of its transform.
+  bool identityHashHasTransform = true;
   XXH64_hash_t spatialCacheTransformHash = kEmptyHash;
 
   // The replacement data this RI was set up with. Used to detect when replacements
@@ -285,6 +287,10 @@ struct ReplacementInstance {
 
   // Unlinks every placement light, marks it for garbage collection and resets the placement state.
   void releasePlacementLights();
+
+  // Moves the render positions kept here by a shift of the render origin (rtx_render_origin.h).
+  // The prims move on their own, with the instances and lights of the scene.
+  void shiftOrigin(const Vector3d& delta);
 
   // Cached copies of the texture-coordinate projection fields from the last
   // submission's LookupKey. Compared against the current key in computeDirtyFlags

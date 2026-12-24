@@ -50,6 +50,7 @@
 #include "rtx_instance_manager.h"
 #include "rtx_accel_manager.h"
 #include "rtx_ray_portal_manager.h"
+#include "rtx_render_origin.h"
 #include "rtx_bindless_resource_manager.h"
 #include "rtx_objectpicking.h"
 #include "rtx_mod_manager.h"
@@ -269,18 +270,20 @@ public:
   };
   void submitRetainedExternalDraws(const Rc<DxvkContext>& ctx, RetainedReplayStats* stats = nullptr);
   size_t retainedExternalDrawCount() const { return m_retainedExternalDraws.size(); }
-  // Registered transforms are absolute; the replay subtracts this, so the
-  // host keeps stable coordinates while the scene stays near the origin.
-  // The host must rebase its camera and lights by the same amount.
-  void setRetainedSceneOrigin(const Vector3& origin) { m_retainedSceneOrigin = origin; }
-  // rtx.worldOrigin.enable: the host's render origin for the frame whose Main camera is being set up.
-  // When it moved, every instance's current and previous transforms are re-expressed around the new origin
-  // (render position + origin = world position), so this frame's draws move them from there and motion
-  // vectors see no jump. Called before the Main camera update, ahead of the frame's draws.
-  void applyWorldOrigin(const Vector3& origin);
-  // The render origin the host draws relative to (render position + origin = world position): the one of
-  // rtx.worldOrigin.enable while the host publishes it, else the retained scene origin, 0 without either.
-  Vector3 hostRenderOrigin() const { return m_worldOriginValid ? m_worldOrigin : m_retainedSceneOrigin; }
+
+  // The host's render origin (rtx_render_origin.h), zero until the host tells or moves one. Each of the three functions
+  // below is one way a host tells it. When it moved, they move everything the runtime keeps (applyRenderOriginShift).
+  const RenderOrigin& renderOrigin() const { return m_renderOrigin; }
+  void declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source);
+  // The ORIGIN_SHIFT frame event: new render position = old render position + renderDelta.
+  void declareRenderOriginShift(const Vector3d& renderDelta);
+  // The scene origin of DrawRetainedInstances, zero when the host passes none.
+  void declareRetainedOrigin(const Vector3d& origin);
+  // The render origin while rtx.worldOrigin.enable is on and the host publishes its game values, else unset.
+  // These are absolute world positions, which zones and clouds need.
+  std::optional<Vector3d> worldOrigin() const;
+  // Returns true and the sum of the shifts since the last call, for the pass that moves the history on the GPU.
+  bool takeOriginShiftHistory(Vector3d& delta);
 
   // The scene owns the retained instances (rtx_retained_scene.h), so the retained commands above go to it.
   // It keeps what needs per-frame work on the legacy lane (the *Legacy functions).
@@ -856,12 +859,13 @@ private:
 
   DrawCallTracker m_drawCallTracker;
 
-  // The absolute transform is kept apart from the state because the replay
+  // The host's transform is kept apart from the state because the replay
   // rebases a copy of the state in place.
   struct RetainedExternalDraw {
     uint64_t handle = 0;
     ExternalDrawState state {};
-    Matrix4 absoluteObjectToWorld;
+    Matrix4 hostObjectToWorld;
+    render_origin::Base base;   // RetainedScene::Entry::base
     bool visible = true;
     bool described = true;   // description replaced since the last replay
 
@@ -905,9 +909,16 @@ private:
   bool m_retainedPreserveOptionsOn = false; // set per replay in submitRetainedExternalDraws
   std::vector<RetainedExternalDraw> m_retainedExternalDraws;
   std::unordered_map<uint64_t, size_t> m_retainedExternalIndex;
-  Vector3 m_retainedSceneOrigin { 0.f, 0.f, 0.f };
-  Vector3 m_worldOrigin { 0.f, 0.f, 0.f };
-  bool m_worldOriginValid = false;
+  RenderOrigin m_renderOrigin;
+  bool m_hasWorldOrigin = false;            // the host published the rtx.worldOrigin game values
+  bool m_drewRetainedWithoutOrigin = false;
+  uint32_t m_renderOriginLogs = 0;
+  Vector3d m_originShiftHistoryDelta { 0.0, 0.0, 0.0 };
+  bool m_originShiftHistoryPending = false;
+  void noteRenderOriginResult(RenderOrigin::Result result, RenderOrigin::Source source);
+  // Moves everything the runtime keeps in render space by delta (previous origin - new origin), so the shift is neither
+  // motion nor a camera cut. What the host already sent in this frame is around the new origin.
+  void applyRenderOriginShift(const Vector3d& delta);
 
   // Identity hash computed by the most recent submitExternalDraw (0 when it bailed
   // out before computing one); the retained replay records it per entry.
@@ -932,7 +943,7 @@ private:
     uint64_t trackerEpoch = ~0ull;
     uint64_t assetEpoch = ~0ull;
     uint64_t textureCacheGeneration = ~0ull;
-    Vector3 sceneOrigin { 0.f, 0.f, 0.f };
+    uint64_t placementEpoch = 0;   // RetainedScene::placementEpoch
     uint32_t hiddenPolicy = ~0u;
   } m_retainedPinInputs;
   uint32_t m_retainedPinMismatches = 0;
@@ -998,8 +1009,8 @@ private:
   std::unique_ptr<RetainedScene> m_retainedScene;
   std::unique_ptr<GameLights> m_gameLights;
   SceneInputStats m_sceneInput;
-  void setRetainedExternalDrawLegacy(uint64_t handle, ExternalDrawState&& state);
-  void setRetainedExternalDrawTransformLegacy(uint64_t handle, const Matrix4& objectToWorld);
+  void setRetainedExternalDrawLegacy(uint64_t handle, ExternalDrawState&& state, const render_origin::Base& base);
+  void setRetainedExternalDrawTransformLegacy(uint64_t handle, const Matrix4& objectToWorld, const render_origin::Base& base);
   void setRetainedExternalDrawVisibleLegacy(uint64_t handle, bool visible);
   void removeRetainedExternalDrawLegacy(uint64_t handle);
   // Removes the entry and its RT instances now (collected before this frame's TLAS), so another lane can take

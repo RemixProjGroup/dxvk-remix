@@ -25,6 +25,7 @@
 #include "translator/rtx_translator_lifetime.h"
 #include "rtx_options.h"
 #include "rtx_ray_portal_manager.h"
+#include "rtx_render_origin.h"
 #include "rtx_intersection_test.h"
 #include "dxvk_device.h"
 #include "dxvk_perf_counters.h"
@@ -470,6 +471,36 @@ namespace dxvk {
     m_identityHashMap.clear();
     m_assetSpatialMaps.clear();
     m_replacementInstances.clear();
+  }
+
+  void DrawCallTracker::shiftOrigin(const Vector3d& delta) {
+    const uint32_t currentFrameId = frameId();
+    for (const auto& owned : m_replacementInstances) {
+      ReplacementInstance* replacementInstance = owned.get();
+      if (replacementInstance->frameLastSeen == currentFrameId) {
+        continue;
+      }
+      replacementInstance->shiftOrigin(delta);
+      const auto spatialMap = m_assetSpatialMaps.find(replacementInstance->spatialMapHash);
+      if (spatialMap != m_assetSpatialMaps.end()) {
+        replacementInstance->spatialCacheTransformHash = spatialMap->second.move(
+            replacementInstance->spatialCacheTransformHash, replacementInstance->centroid,
+            replacementInstance->objectToWorld, replacementInstance);
+      }
+      if (!replacementInstance->identityHashHasTransform) {
+        continue;
+      }
+      // The identity hash holds the transform before the shift. An equal object that now stands where this one stood
+      // would find this instance by it, so the instance gets a hash no draw has. The spatial search then finds it.
+      noteRekeyOrDestroy(replacementInstance);
+      const auto identity = m_identityHashMap.find(replacementInstance->identityHash);
+      if (identity != m_identityHashMap.end() && identity->second == replacementInstance) {
+        m_identityHashMap.erase(identity);
+      }
+      replacementInstance->identityHash = XXH3_64bits_withSeed(&replacementInstance->identityHash, sizeof(XXH64_hash_t),
+                                                               replacementInstance->id);
+      m_identityHashMap[replacementInstance->identityHash] = replacementInstance;
+    }
   }
 
   void DrawCallTracker::rebuildSpatialMaps(float cellSize) {

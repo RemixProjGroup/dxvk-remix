@@ -46,8 +46,8 @@ namespace dxvk {
       return std::memcmp(&a, &b, sizeof(Matrix4)) == 0;
     }
 
-    bool sameBits(const Vector3& a, const Vector3& b) {
-      return std::memcmp(&a, &b, sizeof(Vector3)) == 0;
+    bool sameBits(const Vector3d& a, const Vector3d& b) {
+      return std::memcmp(&a, &b, sizeof(Vector3d)) == 0;
     }
 
     // The render-space box a draw's geometry covers, from its object-space bounds.
@@ -182,12 +182,16 @@ namespace dxvk {
   RetainedScene::~RetainedScene() {
   }
 
-  Matrix4 RetainedScene::rebase(const Matrix4& absolute) const {
-    Matrix4 result = absolute;
-    result[3].x -= m_origin.x;
-    result[3].y -= m_origin.y;
-    result[3].z -= m_origin.z;
-    return result;
+  render_origin::Base RetainedScene::sendBase() const {
+    return render_origin::Base { m_origin, m_scene.device()->getCurrentFrameId() };
+  }
+
+  Matrix4 RetainedScene::rebase(const Matrix4& transform, const render_origin::Base& base) const {
+    return render_origin::rebase(transform, m_absoluteTransforms ? Vector3d(0.0) : base.origin, m_origin);
+  }
+
+  Matrix4 RetainedScene::rebase(const Entry& entry) const {
+    return rebase(entry.desc.drawCall.getTransformData().objectToWorld, entry.base);
   }
 
   RetainedScene::Entry& RetainedScene::entryFor(uint64_t handle) {
@@ -212,28 +216,32 @@ namespace dxvk {
       m_frontendEntries = entry.frontend ? m_frontendEntries + 1 : m_frontendEntries - 1;
     }
     entry.desc = std::move(state);
+    entry.base = sendBase();
     entry.hasDesc = true;
     queueBuild(entry);
   }
 
-  void RetainedScene::setTransform(uint64_t handle, const Matrix4& absolute, bool lightsFollow) {
+  void RetainedScene::setTransform(uint64_t handle, const Matrix4& transform, bool lightsFollow) {
     const auto found = m_entries.find(handle);
     if (found == m_entries.end()) {
       return;
     }
     Entry& entry = found->second;
+    const render_origin::Base base = sendBase();
     if (entry.hasDesc) {
       // An identical transform changes nothing, so the instances stay on the preserve path.
-      if (sameBits(entry.desc.drawCall.getTransformData().objectToWorld, absolute)) {
+      const bool sameBase = m_absoluteTransforms || sameBits(entry.base.origin, base.origin);
+      entry.base = base;
+      if (sameBase && sameBits(entry.desc.drawCall.getTransformData().objectToWorld, transform)) {
         return;
       }
-      entry.desc.drawCall.modifyTransformData().objectToWorld = absolute;
+      entry.desc.drawCall.modifyTransformData().objectToWorld = transform;
     }
     if (lightsFollow && entry.expansion != nullptr && entry.expansion->lightsCreated) {
       moveExpansionLights(entry, *entry.expansion);
     }
     if (entry.lane == Lane::Legacy) {
-      m_scene.setRetainedExternalDrawTransformLegacy(handle, absolute);
+      m_scene.setRetainedExternalDrawTransformLegacy(handle, transform, base);
       return;
     }
     if (entry.lane != Lane::Direct || !entry.built || entry.queued) {
@@ -244,7 +252,7 @@ namespace dxvk {
       queueBuild(entry);
       return;
     }
-    const Matrix4 target = rebase(absolute);
+    const Matrix4 target = rebase(entry);
     const float uiOffset = RtxOptions::worldSpaceUiBackgroundOffset();
     InstanceManager& instances = m_scene.m_instanceManager;
     Rc<GameCapturer> capturer = m_scene.device()->getCommon()->capturer();
@@ -587,7 +595,7 @@ namespace dxvk {
     if (!adopted.lightsCreated) {
       // As SceneManager::processReplacementLights places them: at the object's transform.
       LightManager& lightManager = m_scene.getLightManager();
-      const Matrix4& objectToWorld = entry.desc.drawCall.getTransformData().objectToWorld;
+      const Matrix4 objectToWorld = rebase(entry);
       for (const RtLight& objectSpace : adopted.lightTemplates) {
         RtLight light = objectSpace;
         light.applyTransform(objectToWorld);
@@ -602,7 +610,7 @@ namespace dxvk {
 
   void RetainedScene::moveExpansionLights(const Entry& entry, Entry::Expansion& expansion) {
     LightManager& lightManager = m_scene.getLightManager();
-    const Matrix4& objectToWorld = entry.desc.drawCall.getTransformData().objectToWorld;
+    const Matrix4 objectToWorld = rebase(entry);
     for (size_t i = 0; i < expansion.lights.size() && i < expansion.lightTemplates.size(); ++i) {
       RtLight light = expansion.lightTemplates[i];
       light.applyTransform(objectToWorld);
@@ -692,12 +700,12 @@ namespace dxvk {
     return events;
   }
 
-  void RetainedScene::frontendFrame(const Rc<DxvkContext>& ctx, const std::optional<Vector3>& origin) {
+  void RetainedScene::frontendFrame(const Rc<DxvkContext>& ctx) {
     if (m_lastFrameRun == m_scene.device()->getCurrentFrameId()) {
       return;
     }
     FrameStats stats;
-    frame(ctx, origin.value_or(m_origin), stats);
+    frame(ctx, stats);
   }
 
   // ---- lanes ----------------------------------------------------------------------------------------------------
@@ -765,7 +773,7 @@ namespace dxvk {
     entry.lane = Lane::Legacy;
     // The legacy lane replays it later this frame, so the released instances (collected before the TLAS is built)
     // leave no gap.
-    m_scene.setRetainedExternalDrawLegacy(entry.handle, std::move(entry.desc));
+    m_scene.setRetainedExternalDrawLegacy(entry.handle, std::move(entry.desc), entry.base);
     m_scene.setRetainedExternalDrawVisibleLegacy(entry.handle, entry.visible);
     entry.inLegacy = true;
     entry.hasDesc = false;
@@ -909,7 +917,7 @@ namespace dxvk {
 
     // The registered description stays as it is; the build works on a copy, as the replay did.
     ExternalDrawState state = entry.desc;
-    state.drawCall.modifyTransformData().objectToWorld = rebase(entry.desc.drawCall.getTransformData().objectToWorld);
+    state.drawCall.modifyTransformData().objectToWorld = rebase(entry);
     m_scene.prepareExternalDrawCall(state);
 
     const float uiOffset = RtxOptions::worldSpaceUiBackgroundOffset();
@@ -1134,7 +1142,7 @@ namespace dxvk {
     unindexAssets(entry);
 
     ExternalDrawState state = entry.desc;
-    state.drawCall.modifyTransformData().objectToWorld = rebase(entry.desc.drawCall.getTransformData().objectToWorld);
+    state.drawCall.modifyTransformData().objectToWorld = rebase(entry);
     m_scene.prepareExternalDrawCall(state);
     const std::vector<RasterGeometry>& submeshes = *submeshesRef;
 
@@ -1633,8 +1641,7 @@ namespace dxvk {
         // rtx.playerModel.backwardOffset each frame. An instance that is stamped, not rebuilt, still carries last frame's
         // offset, so it goes back to its entry's transform first, history included, as a rebuild would put it.
         if (instance->isPlayerModelInstance() && owner->second.hasDesc) {
-          const Matrix4 base = submeshTransform(owner->second.desc, service.submesh,
-                                                rebase(owner->second.desc.drawCall.getTransformData().objectToWorld));
+          const Matrix4 base = submeshTransform(owner->second.desc, service.submesh, rebase(owner->second));
           if (std::memcmp(&base, &instance->surface.objectToWorld, sizeof(Matrix4)) != 0) {
             instance->teleportWithHistory(base * inverse(instance->surface.objectToWorld));
           }
@@ -1760,70 +1767,77 @@ namespace dxvk {
     }
   }
 
-  void RetainedScene::applyOrigin(const Vector3& origin) {
-    if (sameBits(origin, m_origin)) {
+  void RetainedScene::setAbsoluteOrigin(const Vector3d& origin) {
+    if (m_absoluteTransforms && sameBits(origin, m_absoluteOrigin)) {
       return;
     }
-    const Vector3 delta = m_origin - origin;
-    m_origin = origin;
-    const bool asEvent = scene::Options::originShiftEvent();
-    const float uiOffset = RtxOptions::worldSpaceUiBackgroundOffset();
-    InstanceManager& instances = m_scene.m_instanceManager;
-    bool changed = false;
-    // rtx.accel.originTranslation: the merged BLASes follow through their TLAS instance, so shifted instances keep a
-    // clean BLAS. Registered before any instance moves, in the same frame.
-    const bool translate = asEvent && RtxOptions::originTranslation();
-    if (translate) {
-      m_scene.m_accelManager.onOriginShift(delta);
+    m_absoluteOrigin = origin;
+    // An entry whose place changes is built again, as after a change by the host. Its transform had another meaning
+    // before, or this origin is not the render origin that the other doors tell.
+    const bool sameOrigin = render_origin::isSameWithinRounding(origin, m_origin, origin);
+    for (auto& [handle, entry] : m_entries) {
+      const bool sameMeaning = m_absoluteTransforms || entry.base.origin == Vector3d(0.0);
+      if (entry.lane == Lane::Direct && entry.built && !(sameOrigin && sameMeaning)) {
+        queueBuild(entry);
+      }
     }
+    m_absoluteTransforms = true;
+    m_origin = origin;
+    ++m_placementEpoch;
+    placeEntries();
+  }
+
+  void RetainedScene::shiftOrigin(const Vector3d& delta) {
+    const uint32_t frame = m_scene.device()->getCurrentFrameId();
+    m_origin = m_origin - delta;
+    ++m_placementEpoch;
+    for (auto& [handle, entry] : m_entries) {
+      entry.base.onShift(m_origin, frame);
+      if (entry.replacement != nullptr) {
+        entry.replacement->shiftOrigin(delta);
+      }
+    }
+    placeEntries();
+    m_transient->shiftOrigin(delta);
+  }
+
+  void RetainedScene::adoptOrigin(const Vector3d& correction) {
+    if (m_absoluteTransforms) {
+      return;
+    }
+    m_origin += correction;
+    ++m_placementEpoch;
+    for (auto& [handle, entry] : m_entries) {
+      entry.base.origin += correction;
+    }
+  }
+
+  // Sets the exact transforms of the built entries, so that repeated shifts of the origin add no rounding. The instances
+  // are there already except for that rounding, so this is no motion.
+  void RetainedScene::placeEntries() {
+    const float uiOffset = RtxOptions::worldSpaceUiBackgroundOffset();
     for (auto& [handle, entry] : m_entries) {
       if (entry.lane != Lane::Direct || !entry.built || entry.queued) {
-        continue;
+        continue;  // The pending build places it.
       }
-      const Matrix4 target = rebase(entry.desc.drawCall.getTransformData().objectToWorld);
-      if ((entry.stamped && !asEvent) || entry.replacement != nullptr) {
-        queueBuild(entry);
+      const Matrix4 target = rebase(entry);
+      if (entry.replacement != nullptr) {
+        entry.replacement->objectToWorld = target;
+        entry.replacementInput.modifyTransformData().objectToWorld = target;
         continue;
       }
       for (size_t i = 0; i < entry.subs.size(); ++i) {
-        const Submesh& sub = entry.subs[i];
-        if (sub.instance == nullptr) {
+        RtInstance* instance = entry.subs[i].instance;
+        // These two have an offset on top of the entry's transform.
+        if (instance == nullptr || instance->isPlayerModelInstance() ||
+            (uiOffset != 0.f && instance->testCategoryFlags(InstanceCategories::WorldMatte))) {
           continue;
         }
         const Matrix4 subTarget = submeshTransform(entry.desc, i, target);  // Per-part transform
-        if (asEvent) {
-          // One translation for the whole scene: current and previous transforms both move, so it is neither
-          // motion nor a change that demotes the geometry to its own BLAS. The current transform is set exactly
-          // (host transform minus the origin), so repeated shifts accumulate no rounding.
-          Matrix4 previous = sub.instance->surface.prevObjectToWorld;
-          previous[3].x += delta.x;
-          previous[3].y += delta.y;
-          previous[3].z += delta.z;
-          if (translate) {
-            sub.instance->shiftOrigin(subTarget, previous);
-          } else {
-            sub.instance->teleport(subTarget, previous);
-          }
-          changed = true;
-          continue;
-        }
-        if (sameBits(sub.instance->surface.objectToWorld, subTarget)) {
-          continue;
-        }
-        bool moved = false;
-        if (!instances.relocateExternally(*sub.instance, subTarget, CameraType::Main, uiOffset, false, &moved)) {
-          queueBuild(entry);
-          break;
-        }
-        if (moved) {
-          changed = true;
-          ++m_moved;
-          m_settle.push_back(sub.instance);
-        }
+        const Matrix4& previous = instance->surface.prevObjectToWorld;
+        const bool still = sameBits(previous, instance->surface.objectToWorld);
+        instance->shiftOrigin(subTarget, still ? subTarget : Matrix4(previous));
       }
-    }
-    if (changed) {
-      instances.notifySceneChanged();
     }
   }
 
@@ -1972,7 +1986,7 @@ namespace dxvk {
       if (entry.lane != Lane::Direct || !entry.built || entry.queued || entry.replacement != nullptr) {
         continue;
       }
-      const Matrix4 target = rebase(entry.desc.drawCall.getTransformData().objectToWorld);
+      const Matrix4 target = rebase(entry);
       const char* what = nullptr;
       auto submeshes = m_scene.externalSubmeshes(entry.desc);
       if (submeshes != nullptr && submeshes->size() != entry.subs.size()) {
@@ -2031,7 +2045,7 @@ namespace dxvk {
     (void) ctx;
   }
 
-  void RetainedScene::frame(const Rc<DxvkContext>& ctx, const Vector3& origin, FrameStats& stats) {
+  void RetainedScene::frame(const Rc<DxvkContext>& ctx, FrameStats& stats) {
     ScopedCpuProfileZone();
     const uint32_t frame = m_scene.device()->getCurrentFrameId();
     m_lastFrameRun = frame;
@@ -2040,7 +2054,6 @@ namespace dxvk {
 
     freeUnusedGeometry(ctx, frame);
     consumeInvalidations();
-    applyOrigin(origin);
 
     const uint32_t checkFrames = scene::Options::selfCheckFrames();
     if (checkFrames != 0 && frame % checkFrames == 0) {

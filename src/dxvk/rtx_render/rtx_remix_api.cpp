@@ -2943,7 +2943,7 @@ namespace {
     dxvk::frontend::CameraSetup camera = convert::toCameraSetup(*info);
     // rtx.worldOrigin.enable (rtx_fork_camera_origin.h): the host's render origin is read here, on the host's thread,
     // so it travels with this camera through the command stream in order with the host's draws.
-    dxvk::Vector3 worldOrigin { 0.f, 0.f, 0.f };
+    dxvk::Vector3d worldOrigin { 0.0, 0.0, 0.0 };
     if (dxvk::WorldOrigin::enable() && dxvk::fork_camera_origin::tryReadWorldOriginOffsetFromGameState(worldOrigin)) {
       camera.worldOrigin = worldOrigin;
     }
