@@ -578,6 +578,7 @@ namespace dxvk {
     uint64_t tris = 0, alphaTris = 0, ommUserTris = 0, ommReadyTris = 0;
     uint32_t geomOpaque = 0, geomNonOpaque = 0, solidNonOpaque = 0;
     uint64_t solidNonOpaqueTris = 0;
+    OmmCoverageRules::Tally ommCoverage;
     const SurfaceTable& surfaceTable = accel.getSurfaceTable();
     for (size_t r = 0; r < surfaceTable.runCount(); ++r) {
       const RtInstance* inst = surfaceTable.instances[r];
@@ -614,6 +615,9 @@ namespace dxvk {
             solidNonOpaqueTris += prims;
           }
         }
+      }
+      if (omm) {
+        omm->tallyCoverage(*inst, prims, ommCoverage);
       }
       if (omm && OpacityMicromapManager::usesOpacityMicromap(*inst)) {
         ommUsers += slots;
@@ -745,7 +749,8 @@ namespace dxvk {
       const OpacityMicromapManager::ChurnStats churn = const_cast<OpacityMicromapManager*>(omm)->takeChurnStats();
       Logger::info(str::format("[OmmChurn] textureChangeRebakes=", churn.textureChangeRebakes,
         " (kept: slotReused=", churn.slotReusedSkips, " sameSize=", churn.sameExtentSkips, ")",
-        " lostRerequests=", churn.lostRerequests, " evictions=", churn.evictions,
+        " lostRerequests=", churn.lostRerequests, " (dropped while queued ", churn.droppedRerequests, ")",
+        " requestsDropped=", churn.requestsDropped, " bakesRestarted=", churn.bakesRestarted, " evictions=", churn.evictions,
         " (younger than minUsageFrameAge ", churn.evictedYoungerThan900, ")",
         " mergedInUseRefreshes=", churn.mergedTouches,
         // The request filter's table: hashes waiting in it now against its cap, entries dropped as stale, and
@@ -761,6 +766,7 @@ namespace dxvk {
         " foliageCullDiffuse=", RtxOptions::cullNonOpaqueOnDiffuseRays() ? 1 : 0,
         " foliageFastRayMode=", RtxOptions::fastRayMode()));
       omm->logCacheCensus();
+      const_cast<OpacityMicromapManager*>(omm)->logCoverage(ommCoverage);
     }
     D3d9Alpha::logStats(omm);
   }

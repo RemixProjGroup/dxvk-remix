@@ -1873,6 +1873,10 @@ namespace dxvk {
     }
     m_settle.resize(kept);
 
+    if (omm != nullptr) {
+      omm->takeRerequestedInstances([&](RtInstance* instance) { m_ommPending.push_back(instance); });
+    }
+
     kept = 0;
     for (size_t i = 0; i < m_ommPending.size(); ++i) {
       RtInstance* instance = m_ommPending[i];
