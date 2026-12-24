@@ -23,12 +23,17 @@
 
 #include "../../util/rc/util_rc.h"
 #include "../../util/rc/util_rc_ptr.h"
+#include "../rtx_render/rtx_imgui.h"
 #include "imgui.h"
 
 namespace dxvk {
 
   class ImGuiFirstUseGuide : public RcObject {
   public:
+    RTX_OPTION("rtx.gui", RemixGui::WindowAnchorMode, firstUseGuideAnchor, RemixGui::WindowAnchorMode::Center,
+               "Where the welcome window appears on the screen at the first launch. Move it when it covers a start-up logo or a menu of the game.\n"
+               "0: Center, 1: Top, 2: Top Right, 3: Right, 4: Bottom Right, 5: Bottom, 6: Bottom Left, 7: Left, 8: Top Left.");
+
     ImGuiFirstUseGuide() { }
 
     ImGuiFirstUseGuide(const ImGuiFirstUseGuide& other) = delete;

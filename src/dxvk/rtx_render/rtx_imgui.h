@@ -457,4 +457,20 @@ namespace RemixGui {
     const char* m_widgetName;
     std::unordered_map<T /*key*/, int /*comboIdx*/> m_keyToComboIdx;
   };
+
+  // Where a window sits on the screen.
+  enum class WindowAnchorMode {
+    Center = 0,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+    TopLeft
+  };
+
+  // Returns the anchor as a fraction of the viewport, which is also the window's pivot.
+  IMGUI_API ImVec2 GetWindowAnchor(WindowAnchorMode anchorMode);
 }

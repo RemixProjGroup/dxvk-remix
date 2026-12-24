@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### The welcome window can be moved
+The window that greets a player at the first launch always sat in the middle of the screen, where it can cover a start-up logo or the game's own menu. A mod can now choose one of nine places for it. It also stays above the start-up messages and never gets wider than the screen.
+- Options: added `rtx.gui.firstUseGuideAnchor` (default 0, the centre as before). Presets do not set it, because it costs nothing.
+- Commits: the commit that adds this entry, a port of upstream's `74674a8a49d`.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU
