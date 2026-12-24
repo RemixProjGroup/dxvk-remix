@@ -578,19 +578,23 @@ namespace dxvk {
     uint64_t tris = 0, alphaTris = 0, ommUserTris = 0, ommReadyTris = 0;
     uint32_t geomOpaque = 0, geomNonOpaque = 0, solidNonOpaque = 0;
     uint64_t solidNonOpaqueTris = 0;
-    for (const RtInstance* inst : accel.getOrderedInstances()) {
+    const SurfaceTable& surfaceTable = accel.getSurfaceTable();
+    for (size_t r = 0; r < surfaceTable.runCount(); ++r) {
+      const RtInstance* inst = surfaceTable.instances[r];
       if (inst == nullptr) {
         continue;
       }
-      instances++;
+      // Every slot counts, so a point instancer counts once per placement.
+      const uint32_t slots = surfaceTable.runs()[r].count;
+      instances += slots;
       if (inst->isHidden()) {
-        hidden++;
+        hidden += slots;
       }
       const BlasEntry* blas = inst->getBlas();
-      const uint32_t prims = blas ? blas->modifiedGeometryData.calculatePrimitiveCount() : 0;
+      const uint64_t prims = blas ? uint64_t(blas->modifiedGeometryData.calculatePrimitiveCount()) * slots : 0;
       tris += prims;
       if (!inst->isOpaque()) {
-        alphaTested++;
+        alphaTested += slots;
         alphaTris += prims;
       }
       // Geometry opacity audit. BLAS geometry flags are per member (merged
@@ -602,24 +606,24 @@ namespace dxvk {
         const bool opaqueGeom = (inst->getGeometryFlags() & VK_GEOMETRY_OPAQUE_BIT_KHR) != 0 &&
                                 (inst->getVkInstance().flags & VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR) == 0;
         if (opaqueGeom) {
-          geomOpaque++;
+          geomOpaque += slots;
         } else {
-          geomNonOpaque++;
+          geomNonOpaque += slots;
           if (inst->surface.alphaState.isFullyOpaque && inst->getMaterialType() == MaterialDataType::Opaque) {
-            solidNonOpaque++;
+            solidNonOpaque += slots;
             solidNonOpaqueTris += prims;
           }
         }
       }
       if (omm && OpacityMicromapManager::usesOpacityMicromap(*inst)) {
-        ommUsers++;
+        ommUsers += slots;
         ommUserTris += prims;
         const int readiness = omm->getOmmReadiness(*inst);
         if (readiness == 2) {
-          ommReady++;
+          ommReady += slots;
           ommReadyTris += prims;
         } else if (readiness == 1) {
-          ommPending++;
+          ommPending += slots;
         }
       }
     }

@@ -111,6 +111,8 @@ public:
     test_laggingConsumer();
     cout << "Begin stress slot reuse test" << endl;
     test_stressSlotReuse();
+    cout << "Begin sleeping worker test" << endl;
+    test_sleepingWorkersStartEveryTask();
     cout << "WorkerThreadPool successfully smoke tested" << endl;
   }
 
@@ -477,6 +479,25 @@ private:
 
     runByCaller = threadPool.tasksRunByCaller();
     return mismatches.load();
+  }
+
+  // Workers that sleep between tasks must start a task even when no other one follows it.
+  static void test_sleepingWorkersStartEveryTask() {
+    constexpr uint32_t numTasks = 20000;
+    WorkerThreadPool<64, true, false> threadPool(4, "sleeping-worker-test");
+    std::atomic<uint32_t> started = 0;
+
+    const auto begin = steady_clock::now();
+    for (uint32_t i = 0; i < numTasks && steady_clock::now() - begin < seconds(5); i++) {
+      auto future = threadPool.Schedule([&started]() { ++started; });
+      check(future.valid(), "a pool with one task at a time has a free slot");
+      const auto scheduled = steady_clock::now();
+      while (started.load() <= i) {
+        check(steady_clock::now() - scheduled < seconds(10), "a sleeping worker starts the only task in the queue");
+        std::this_thread::yield();
+      }
+      future.get();
+    }
   }
 };
 
