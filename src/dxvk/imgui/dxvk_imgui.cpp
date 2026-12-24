@@ -5333,6 +5333,7 @@ namespace dxvk {
         ImGui::BeginDisabled(!RtxOptions::wboitEnabled());
         RemixGui::SliderFloat("Energy Compensation", &RtxOptions::wboitEnergyLossCompensationObject(), 1.f, 10.f);
         RemixGui::SliderFloat("Depth Weight Tuning", &RtxOptions::wboitDepthWeightTuningObject(), 0.01f, 10.f);
+        RemixGui::Checkbox("Additive Blending", &RtxOptions::wboitAdditiveBlendingObject());
         ImGui::EndDisabled();
       }
       common->metaComposite().showStochasticAlphaBlendImguiSettings();

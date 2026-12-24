@@ -2208,6 +2208,7 @@ namespace dxvk {
     constants.wboitEnergyLossCompensation = RtxOptions::wboitEnergyLossCompensation();
     constants.wboitDepthWeightTuning = RtxOptions::wboitDepthWeightTuning();
     constants.wboitEnabled = RtxOptions::wboitEnabled();
+    constants.wboitAdditiveBlending = RtxOptions::wboitEnabled() && RtxOptions::wboitAdditiveBlending();
     constants.unorderedSkipHitOpacity = RtxOptions::skipTransparentHits()
       ? std::max(RtxOptions::skipOpacityThreshold(), 0.0f)
       : -1.0f;

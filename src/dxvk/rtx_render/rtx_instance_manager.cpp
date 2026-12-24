@@ -1092,6 +1092,7 @@ namespace dxvk {
           currentInstance.m_materialType == MaterialDataType::RayPortal || currentInstance.surface.spriteSheetEmissiveOnly;
 
         currentInstance.surface.blendModeState = drawCall.getMaterialData().blendMode;
+        currentInstance.surface.isAdditiveBlend = deriveAdditiveBlend(alphaState, currentInstance.surface.blendModeState, *materialData);
 
         materialData->getSpriteSheetData(currentInstance.surface.spriteSheetRows, currentInstance.surface.spriteSheetCols, currentInstance.surface.spriteSheetFPS);
         currentInstance.m_isAnimated = currentInstance.surface.spriteSheetFPS != 0 || currentInstance.surface.isTextureScrolling();
