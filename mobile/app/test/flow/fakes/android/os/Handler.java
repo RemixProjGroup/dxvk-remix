@@ -1,0 +1,2 @@
+package android.os; public class Handler { public static final java.util.concurrent.LinkedBlockingQueue<Runnable> queue = new java.util.concurrent.LinkedBlockingQueue<>(); public Handler(Looper l) { } public boolean post(Runnable r) { return queue.add(r); }
+  public boolean postDelayed(final Runnable r, final long ms) { new Thread(() -> { try { Thread.sleep(ms); } catch (InterruptedException e) { } queue.add(r); }).start(); return true; } }

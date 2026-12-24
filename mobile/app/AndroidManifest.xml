@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="remixplus.mobile.app" android:versionCode="1" android:versionName="0.1">
+  <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+
+  <!-- Finds the games on the phone. -->
+  <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+  <!-- Replaces a game with its patched copy. Android asks each time. -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+  <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+  <!-- Restarts a game so that it loads the wrapper. -->
+  <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+  <!-- Turns the wrapper on for one game. Only adb or root can grant it. -->
+  <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+  <application android:label="Remix Plus Mobile" android:icon="@mipmap/icon" android:theme="@android:style/Theme.DeviceDefault.NoActionBar" android:allowBackup="false" android:hardwareAccelerated="true">
+    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+    </activity>
+    <receiver android:name=".InstallReceiver" android:exported="false" />
+  </application>
+</manifest>

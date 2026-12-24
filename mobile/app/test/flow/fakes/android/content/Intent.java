@@ -1,0 +1,4 @@
+package android.content;
+public class Intent { public static final String ACTION_UNINSTALL_PACKAGE = "uninstall", EXTRA_RETURN_RESULT = "r", EXTRA_INTENT = "android.intent.extra.INTENT"; public String action; public android.net.Uri data; public Class<?> target; public final java.util.Map<String, Object> extras = new java.util.HashMap<>();
+  public Intent(String a) { action = a; } public Intent(String a, android.net.Uri u) { action = a; data = u; } public Intent setClass(Context c, Class<?> k) { target = k; return this; } public Intent putExtra(String k, String v) { extras.put(k, v); return this; } public Intent putExtra(String k, boolean v) { extras.put(k, v); return this; }
+  public int getIntExtra(String k, int d) { return (Integer) extras.getOrDefault(k, d); } public String getStringExtra(String k) { return (String) extras.get(k); } @SuppressWarnings("unchecked") public <T> T getParcelableExtra(String k) { return (T) extras.get(k); } }

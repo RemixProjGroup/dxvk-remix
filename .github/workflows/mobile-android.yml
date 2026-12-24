@@ -29,6 +29,28 @@ jobs:
           name: RemixPlusMobile-${{ matrix.abi }}
           path: mobile/build/libRemixPlusMobile.so
 
+  app:
+    needs: android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: mobile/libraries
+          pattern: RemixPlusMobile-arm*
+      - run: sudo apt-get update && sudo apt-get install -y libandroid-json-java
+      - run: |
+          mkdir -p libraries/arm64-v8a libraries/armeabi-v7a
+          for abi in arm64-v8a armeabi-v7a; do mv libraries/RemixPlusMobile-$abi/libRemixPlusMobile.so libraries/$abi/; done
+          export PATH="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1):$PATH"
+          export ANDROID_JAR="$(ls -d "$ANDROID_HOME"/platforms/android-[0-9]* | sort -V | tail -1)/android.jar"
+          app/test/run_tests.sh libraries/arm64-v8a/libRemixPlusMobile.so
+          app/build_apk.sh libraries throwaway.p12 throwaway RemixPlusMobile.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RemixPlusMobile-app
+          path: mobile/RemixPlusMobile.apk
+
   desktop-tests:
     runs-on: ubuntu-24.04
     steps:

@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remix Plus Mobile</title>
+<style>
+:root { --bg: #13151a; --row: #242831; --line: #3a404d; --text: #f0f2f6; --dim: #a8afbd; --accent: #ffb04a; --on: #1e1406; --bad: #ff8f7d; --good: #7fd8a4; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 Roboto, system-ui, sans-serif; user-select: none; }
+main { max-width: 640px; margin: 0 auto; padding: 16px 16px 48px; }
+h1 { font-size: 22px; line-height: 1.2; margin: 12px 0 4px; }
+h2 { font-size: 15px; margin: 28px 0 4px; }
+p { margin: 0; }
+.dim { color: var(--dim); }
+.small { font-size: 14px; }
+button { font: inherit; font-weight: 500; min-height: 48px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--row); color: var(--text); }
+button.main { background: var(--accent); color: var(--on); }
+button:active { filter: brightness(1.2); }
+button:disabled { opacity: .45; }
+button:focus-visible, summary:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.box { background: var(--row); border-radius: 12px; padding: 16px; margin-top: 16px; }
+.box button { background: #323844; }
+.box button.main { background: var(--accent); }
+.box h2 { margin: 0 0 4px; font-size: 16px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.buttons button { flex: 1 1 auto; }
+code { display: block; margin-top: 12px; padding: 12px; border-radius: 8px; background: var(--bg); font: 13px/1.5 monospace; overflow-wrap: anywhere; user-select: text; }
+.game { display: grid; grid-template-columns: 48px 1fr auto; gap: 14px; align-items: center; width: 100%; padding: 10px 0; min-height: 68px; border-radius: 0; background: none; text-align: left; border-bottom: 1px solid var(--row); font-weight: 400; }
+.game img, .game .blank { width: 48px; height: 48px; border-radius: 10px; }
+.game .blank { background: var(--row); }
+.game .name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game > span:nth-child(2) { min-width: 0; }
+.sub { font-size: 14px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.go { color: var(--accent); font-weight: 500; padding-left: 8px; }
+.bad { color: var(--bad); }
+.good { color: var(--good); }
+progress { width: 100%; height: 6px; margin-top: 14px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--bg); }
+progress::-webkit-progress-bar { background: var(--bg); }
+progress::-webkit-progress-value { background: var(--accent); }
+#shade { position: fixed; inset: 0; background: rgb(0 0 0 / .6); display: none; }
+#sheet { position: fixed; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; max-height: 88vh; overflow-y: auto; background: #1b1e25; border-radius: 18px 18px 0 0; padding: 20px 20px 24px; transform: translateY(105%); visibility: hidden; transition: transform .2s ease-out, visibility 0s .2s; }
+.open #shade { display: block; }
+.open #sheet { transform: none; visibility: visible; transition: transform .2s ease-out; }
+#sheet h2 { font-size: 19px; margin: 0; }
+#sheet ul { margin: 14px 0 0; padding-left: 20px; }
+#sheet li { margin-bottom: 8px; }
+label.check { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: center; min-height: 48px; margin-top: 10px; }
+label.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { #sheet, .open #sheet { transition: none; } }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<div id="shade"></div>
+<section id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></section>
+<script>
+'use strict';
+const act = (what, a, b) => phone.act(what, a || '', b || '');
+const main = document.getElementById('main'), sheet = document.getElementById('sheet'), icons = new Map();
+let state = {}, shown = null, drawn = '';
+
+// el('p.dim', 'text' or children, { onclick })
+function el(tag, content, props) {
+  const [name, ...classes] = tag.split('.'), e = document.createElement(name);
+  e.className = classes.join(' ');
+  if (Array.isArray(content)) e.append(...content.filter(c => c)); else if (content != null) e.textContent = content;
+  return Object.assign(e, props || {});
+}
+const button = (text, onclick, primary, disabled) => el(primary ? 'button.main' : 'button', text, { onclick, disabled: !!disabled });
+const box = (...content) => el('div.box', content);
+const buttons = (...content) => el('div.buttons', content);
+const size = bytes => bytes >= 1 << 30 ? (bytes / 2 ** 30).toFixed(1) + ' GB' : Math.max(1, Math.round(bytes / 2 ** 20)) + ' MB';
+const sameName = (a, b) => a.name.localeCompare(b.name);
+const waiting = () => !!(state.busy || state.task);
+
+function icon(p) {
+  if (!icons.has(p)) icons.set(p, phone.icon(p));
+  const source = icons.get(p);
+  return source ? el('img', null, { src: source, alt: '' }) : el('span.blank');
+}
+
+function refresh() {
+  const text = phone.state();
+  if (text === drawn) return;
+  drawn = text;
+  state = JSON.parse(text);
+  draw();
+  if (shown && !document.activeElement?.closest?.('label.check')) openGame(shown, true);
+}
+
+function draw() {
+  const out = [el('h1', 'Remix Plus Mobile')], games = state.games || [];
+  if (state.gpuLacks == null) out.push(el('p.dim', 'Checking this phone…'));
+  else if (state.gpuLacks) out.push(el('p.bad', `This phone cannot ray trace. ${state.gpu || 'Its GPU'} lacks ${state.gpuLacks}. Games would look the same as before.`));
+  else out.push(el('p.dim', `${state.gpu} can ray trace.`));
+
+  if (state.message) out.push(box(el(state.messageIsError ? 'p.bad' : 'p', state.message)));
+  if (state.busy) {
+    const bar = el('progress', null, { max: 100 });
+    if (state.percent >= 0) bar.value = state.percent;
+    out.push(box(el('h2', state.busy), el('p.dim.small', 'Keep this app open.'), bar));
+  } else if (state.task) out.push(taskBox(state.task));
+
+  if (!state.canTurnOn) {
+    out.push(box(el('h2', 'One setup step on a PC'), el('p.dim.small', 'Android lets only a PC allow this app to turn the wrapper on. Connect the phone with USB debugging on, run this once, then come back here.'), el('code', state.command),
+      buttons(button('Copy', () => act('copy', state.command)), state.root && button('Use root instead', () => act('root')))));
+  }
+  if (!state.canInstall) out.push(box(el('h2', 'Allow installing games'), el('p.dim.small', 'Android needs your permission before this app can install a game.'), buttons(button('Open settings', () => act('allowInstalls'), true))));
+
+  const group = (title, status, note) => {
+    const list = games.filter(g => g.status === status).sort(sameName);
+    if (!list.length) return;
+    out.push(el('h2', `${title} (${list.length})`));
+    if (note) out.push(el('p.dim.small', note));
+    out.push(...list.map(row));
+  };
+  group('With Remix Plus', 'installed');
+  group('Can get Remix Plus', 'ready', 'No known anti-cheat was found in these. Tap one to install.');
+  group('Blocked: anti-cheat or tamper protection', 'blocked', 'Changing these could get your account banned, so they cannot be selected.');
+  group('Not supported', 'unsupported');
+  if (state.kept?.length) {
+    out.push(el('h2', 'Originals kept here'), el('p.dim.small', 'These games were uninstalled. Their original files are still in this app.'));
+    for (const p of state.kept) out.push(box(el('p', p), buttons(button('Install the original', () => act('restore', p, p), false, waiting()), button('Delete the files', () => act('forget', p), false, waiting()))));
+  }
+  if (state.scanning) out.push(el('p.dim', games.length ? 'Still looking for games…' : 'Looking for games…', { style: 'margin-top:24px' }));
+  else if (!games.length) out.push(el('p.dim', 'No games were found on this phone.', { style: 'margin-top:24px' }));
+  if (!state.scanning) out.push(buttons(button('Look again', () => act('scan'))));
+  main.replaceChildren(...out);
+}
+
+function taskBox(t) {
+  const removed = t.step === 'install';
+  if (!removed) {
+    return box(el('h2', t.restore ? `Put the original ${t.name} back` : `${t.name} is ready`), el('p.dim.small', 'Next, Android asks you to uninstall the installed copy, then to install the new one. The uninstall deletes the game\'s data on this phone.'),
+      buttons(button('Continue', () => act('next'), true), button('Cancel', () => act('cancel'))));
+  }
+  return box(el('h2', `Finish installing ${t.name}`), el('p.dim.small', 'The old copy is uninstalled. The new one is stored in this app and still has to be installed.'),
+    buttons(button('Continue', () => act('next'), true), !t.restore && button('Install the original', () => act('original'))));
+}
+
+function row(g) {
+  const about = [g.engine, size(g.bytes)].filter(Boolean).join(', ');
+  const sub = g.status === 'blocked' ? el('span.sub.bad', g.findings.map(f => f.product).join(', ')) : el('span.sub', g.status === 'unsupported' ? g.reason : about);
+  sub.style.display = 'block';
+  const name = el('span.name', g.name); name.style.display = 'block';
+  return el('button.game', [icon(g.package), el('span', [name, sub]), el('span.go', { ready: 'Install', installed: 'Play' }[g.status] || '')], { onclick: () => openGame(g.package) });
+}
+
+function openGame(p, update) {
+  const g = (state.games || []).find(x => x.package === p);
+  if (!g) { close(); return; }
+  const agreed = update && sheet.querySelector('#agree')?.checked;
+  shown = p;
+  const out = [el('h2', g.name, { id: 'sheet-title' }), el('p.dim.small', [g.version && 'Version ' + g.version, g.engine, size(g.bytes)].filter(Boolean).join(', '))];
+  const points = (...lines) => el('ul', lines.filter(Boolean).map(l => el('li', l)));
+  if (g.status === 'blocked') {
+    out.push(points(...g.findings.map(f => `${f.product}, found by: ${f.evidence}`)), el('p.dim', 'This game stays as it is.'), buttons(button('Close', close)));
+  } else if (g.status === 'unsupported') {
+    out.push(el('p', g.reason, { style: 'margin-top:14px' }), buttons(button('Close', close)));
+  } else if (g.status === 'installed') {
+    if (g.engine === 'Unity') out.push(el('p.dim', 'The game is asked to use OpenGL, which the wrapper needs.', { style: 'margin-top:14px' }));
+    out.push(el('p.dim', 'Start it from here. Started from the home screen, it may run without Remix Plus.', { style: 'margin-top:14px' }));
+    if (!state.canTurnOn) out.push(el('p.bad', 'Do the setup step on a PC first.', { style: 'margin-top:8px' }));
+    out.push(buttons(button('Play with Remix Plus', () => act('play', p, g.engine), true, !state.canTurnOn || waiting())));
+    if (g.original) out.push(buttons(button('Put the original back', () => askRestore(g), false, waiting())));
+  } else {
+    out.push(points('The installed game is uninstalled and replaced with a copy that has Remix Plus inside.', 'Its saves and settings on this phone are deleted. Only saves stored online by the game come back.', 'The Play Store no longer updates it, and purchases inside the game may stop working.',
+      'Some games refuse to start when they were changed. You can put the original back at any time, as long as you keep this app.', g.engine === 'Unreal' && 'Unreal games often use Vulkan. The wrapper only works with OpenGL, so this one may look unchanged.'));
+    out.push(el('p.dim', 'No known anti-cheat was found, but the check cannot prove there is none. Do not use the copy for online matches.', { style: 'margin-top:6px' }));
+    const agree = el('input', null, { type: 'checkbox', id: 'agree', checked: !!agreed }), go = button('Install Remix Plus', () => { close(); act('install', p); }, true);
+    const update = () => { go.disabled = !agree.checked || waiting() || !state.canInstall; };
+    agree.onchange = update; update();
+    const label = el('label.check', [agree, el('span', 'I understand that this deletes the game\'s data on this phone.')]);
+    out.push(label);
+    if (!state.canInstall) out.push(el('p.bad.small', 'Allow installing games first. The button is on the main page.'));
+    out.push(buttons(go, button('Close', close)));
+  }
+  sheet.replaceChildren(...out);
+  document.body.classList.add('open');
+}
+
+function askRestore(g) {
+  sheet.replaceChildren(el('h2', `Put the original ${g.name} back?`, { id: 'sheet-title' }), el('p', 'The copy with Remix Plus is uninstalled, and its saves and settings on this phone are deleted.', { style: 'margin-top:14px' }),
+    buttons(button('Put the original back', () => { close(); act('restore', g.package, g.name); }, true), button('Keep Remix Plus', close)));
+  shown = null;
+}
+
+function close() { shown = null; document.body.classList.remove('open'); }
+// Called by the phone's back button. Returns whether there was something to close.
+function back() { const open = document.body.classList.contains('open'); close(); return open; }
+document.getElementById('shade').onclick = close;
+</script>
+</body>
+</html>

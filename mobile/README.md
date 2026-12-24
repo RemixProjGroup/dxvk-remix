@@ -1,23 +1,42 @@
 # Remix Plus Mobile
 
 Path tracing for Android games through the Remix Plus API. It lives in this folder and builds on its own; the desktop runtime does not change. One library,
-`libRemixPlusMobile.so`, holds two parts:
+`libRemixPlusMobile.so`, does the work, and an app installs it into games:
 
 - **The runtime** implements the Remix Plus C API on Vulkan ray query, with its own path tracer and denoiser. API reference: [docs/MobileApi.md](docs/MobileApi.md).
 - **The wrapper** is an Android OpenGL ES layer. It watches a game's draw calls, rebuilds the 3D scene through that API, and draws the traced picture under the game's UI.
 
+- **The app** (`app/`) finds the games on the phone, blocks those with anti-cheat, and puts the wrapper into one you choose.
+
 ![The same program without and with the wrapper](docs/compare.png)
 
-Status: 0.1, not yet run on a phone. It was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
+Status: 0.1, not yet run on a phone. The app was tested with stand-in Android classes. It was tested on Linux, where Mesa drew the games and a software Vulkan driver traced them, through the same layer entry points Android calls.
 
 ## What it needs
 
 - A phone GPU with `VK_KHR_ray_query`, for example Adreno 740, Immortalis-G715, Xclipse 920 or newer. Without it the game renders as usual and the log says why.
 - Android 13 or later is the safe choice. The layer interface exists since Android 10, but the Vulkan loader has to offer version 1.2.
 - A game that renders with OpenGL ES 2 or 3. **Vulkan games are not covered.** Many Unity and Unreal games use Vulkan; a build of your own can be switched to GLES.
-- A debuggable build of the game, or a rooted device. Android refuses layers for other apps.
+- A game that lets Android load the wrapper. The app takes care of that by installing a changed copy. A debuggable build of your own works without a change, see "Without the app".
 
-Use it on your own games, open-source games, or builds you have the right to modify. Online games may treat an injected layer as cheating.
+Change only games you are allowed to change, and keep changed copies away from online matches.
+
+## The app
+
+![The app](docs/app.png)
+
+1. Install `RemixPlusMobile.apk`. Play Protect may warn, since the app comes from outside the Play Store and installs other apps.
+2. Allow it to turn the wrapper on. This is needed once, from a PC with USB debugging:
+   `adb shell pm grant remixplus.mobile.app android.permission.WRITE_SECURE_SETTINGS`
+   Xiaomi phones also need "USB debugging (Security settings)". On a rooted phone the app can do this step itself.
+3. Tap a game under "Can get Remix Plus", read what will happen, and install.
+4. Start the game from the app with **Play with Remix Plus**.
+
+**What installing does.** The app keeps the game's original files, makes a copy with the wrapper and one manifest flag, signs it with a key made on the phone, and asks Android to swap the two. Android does not update an app to another signature, so the game is uninstalled first. **That deletes its saves and settings on the phone.** "Put the original back" reverses it, with the same loss. Uninstalling the app deletes the stored originals.
+
+**What it blocks.** A game cannot be selected when its files or its name match a known anti-cheat or tamper protection product (`AntiCheat.java`), or when its files cannot be read. The check knows products by the files they ship. It can miss a new one, so it is not a guarantee.
+
+**What can go wrong.** Games that check their own signature, Play licensing or Play Integrity may refuse to start. Purchases may stop working. The Play Store no longer updates the copy. Unity games are asked to use OpenGL when started from the app. Games that only have Vulkan look the same as before.
 
 ## The menu
 
@@ -34,7 +53,7 @@ Tap the tab on the screen edge to slide the Remix menu in. Drag the tab to move 
 **Undo** and **Save** appear once something changed. Save writes to `remix_mobile.conf` on the phone and keeps your comments.
 Touches outside the menu still go to the game. The touch part needs Android 12 or later. `mobile.menu = False` removes the tab.
 
-## Build and install (Windows)
+## Without the app (Windows, debuggable games)
 
 Run these in the `mobile` folder.
 
@@ -82,8 +101,14 @@ On Linux, in the `mobile` folder:
 ```sh
 cmake -S . -B build -G Ninja && cmake --build build
 tests/run_desktop.sh build out      # writes out/*-raster.ppm and out/*-traced.ppm
+app/test/run_tests.sh LIBRARY.so     # the app: detection, patching, install and restore; needs aapt, zipalign, apksigner
 tests/touch_window/run.sh           # the Android touch window against stand-in classes; needs a JDK
 ```
+
+## Building the app
+
+`app/build_apk.sh LIBRARIES KEYSTORE PASSWORD OUTPUT.apk` builds and signs it on Linux, from the libraries of both ABIs. Use the same key for every update, or Android refuses it.
+The "Remix Plus Mobile" workflow builds it too, signed with a throwaway key.
 
 ## Licenses
 

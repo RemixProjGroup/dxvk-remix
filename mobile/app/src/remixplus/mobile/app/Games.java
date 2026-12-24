@@ -1,0 +1,153 @@
+package remixplus.mobile.app;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.util.Base64;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Finds the installed games and decides what can be done with each. */
+final class Games {
+  /** Raise this when the detection changes, so that stored results are made again. */
+  private static final int RULES = 1;
+
+  private final Context context;
+  private final PackageManager packages;
+  private final SharedPreferences cache;
+
+  Games(Context context) {
+    this.context = context;
+    packages = context.getPackageManager();
+    cache = context.getSharedPreferences("games", Context.MODE_PRIVATE);
+  }
+
+  interface Found {
+    void game(JSONObject game);
+  }
+
+  static List<File> apks(ApplicationInfo app) {
+    List<File> files = new ArrayList<>();
+    files.add(new File(app.publicSourceDir));
+    if (app.splitPublicSourceDirs != null) {
+      for (String s : app.splitPublicSourceDirs) {
+        files.add(new File(s));
+      }
+    }
+    return files;
+  }
+
+  void scan(Found found) throws JSONException {
+    for (PackageInfo p : packages.getInstalledPackages(0)) {
+      ApplicationInfo app = p.applicationInfo;
+      if (app == null || app.packageName.equals(context.getPackageName()) || (app.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
+        continue;
+      }
+      JSONObject g = read(p);
+      if (g.getBoolean("game")) {
+        found.game(g);
+      }
+    }
+  }
+
+  /** The stored result, as long as the game has not changed since. */
+  JSONObject read(PackageInfo p) throws JSONException {
+    String stamp = RULES + ":" + p.lastUpdateTime + ":" + p.versionName;
+    String stored = cache.getString(p.packageName, null);
+    if (stored != null) {
+      JSONObject g = new JSONObject(stored);
+      if (stamp.equals(g.optString("stamp"))) {
+        return g;
+      }
+    }
+    JSONObject g = inspect(p);
+    g.put("stamp", stamp);
+    cache.edit().putString(p.packageName, g.toString()).apply();
+    return g;
+  }
+
+  /** Reads the game's files. A game that cannot be read is never offered for installing. */
+  JSONObject inspect(PackageInfo p) throws JSONException {
+    ApplicationInfo app = p.applicationInfo;
+    List<File> files = apks(app);
+    JSONObject g = new JSONObject();
+    JSONArray findings = new JSONArray();
+    long bytes = 0;
+    for (File f : files) {
+      bytes += f.length();
+    }
+    g.put("package", p.packageName).put("name", packages.getApplicationLabel(app).toString()).put("version", p.versionName == null ? "" : p.versionName).put("bytes", bytes).put("findings", findings).put("reason", "").put("engine", "");
+    boolean game = declaresGame(app);
+    try {
+      GameFiles own = GameFiles.read(files);
+      g.put("engine", own.engine);
+      game |= !own.engine.isEmpty();
+      g.put("game", game);
+      if (!game) {
+        return g.put("status", "other");
+      }
+      if (own.hasWrapper) {
+        return g.put("status", "installed");
+      }
+      for (AntiCheat.Finding f : AntiCheat.scan(p.packageName, files)) {
+        findings.put(new JSONObject().put("product", f.product).put("evidence", f.evidence));
+      }
+      if (findings.length() > 0) {
+        return g.put("status", "blocked");
+      }
+      if (own.abi == null) {
+        return g.put("status", "unsupported").put("reason", "It has no ARM version.");
+      }
+      return g.put("status", "ready");
+    } catch (Exception e) {
+      return g.put("game", game).put("status", "unsupported").put("reason", "Its files could not be checked for anti-cheat, so it stays untouched. (" + e.getMessage() + ")");
+    }
+  }
+
+  private static boolean declaresGame(ApplicationInfo app) {
+    if ((app.flags & 0x02000000) != 0) {                  // FLAG_IS_GAME
+      return true;
+    }
+    try {
+      return Build.VERSION.SDK_INT >= 26 && ApplicationInfo.class.getField("category").getInt(app) == 0;   // CATEGORY_GAME
+    } catch (ReflectiveOperationException e) {
+      return false;
+    }
+  }
+
+  PackageInfo info(String packageName) {
+    try {
+      return packages.getPackageInfo(packageName, 0);
+    } catch (PackageManager.NameNotFoundException e) {
+      return null;
+    }
+  }
+
+  String icon(String packageName) {
+    try {
+      Drawable d = packages.getApplicationIcon(packageName);
+      Bitmap b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+      d.setBounds(0, 0, 96, 96);
+      d.draw(new Canvas(b));
+      ByteArrayOutputStream o = new ByteArrayOutputStream();
+      b.compress(Bitmap.CompressFormat.PNG, 100, o);
+      b.recycle();
+      return "data:image/png;base64," + Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
+    } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+      return "";
+    }
+  }
+}
