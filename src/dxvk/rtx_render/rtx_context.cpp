@@ -602,7 +602,7 @@ namespace dxvk {
     // so a frame that would need them skips ray tracing while they compile instead of waiting for them.
     common->getRtxInitializer().refreshPrewarm();
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
-    const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
+    bool asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
 
     // Whether a ray-traced scene is actually being rendered this frame.
     const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
@@ -652,7 +652,10 @@ namespace dxvk {
     if (isRaytracingEnabled && isCameraValid && !asyncShaderCompilationActive) {
       common->metaNGXContext().waitForStart();
     }
-    common->getRtxInitializer().checkDlssExpectation();
+    if (common->getRtxInitializer().checkDlssExpectation()) {
+      // The next frame registers the shaders that this one would have to wait for.
+      asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation();
+    }
     RtxOptions::replaceUnsupportedUpscaler(m_device.ptr());
 
     common->metaFrameGenerationStatus().update();

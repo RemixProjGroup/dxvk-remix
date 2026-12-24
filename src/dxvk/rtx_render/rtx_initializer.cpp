@@ -300,15 +300,15 @@ namespace dxvk {
     return progress;
   }
 
-  void RtxInitializer::checkDlssExpectation() {
+  bool RtxInitializer::checkDlssExpectation() {
     const NGXContext& ngxContext = m_device->getCommon()->metaNGXContext();
     if (m_dlssExpectationChecked || !ngxContext.isStartFinished()) {
-      return;
+      return false;
     }
     m_dlssExpectationChecked = true;
 
     if (!ngxContext.wasExpectationWrong()) {
-      return;
+      return false;
     }
 
     Logger::warn("[DLSS] This GPU and the installed files looked like DLSS would work, but NGX does not support all of it here. "
@@ -325,6 +325,7 @@ namespace dxvk {
 
     // Makes refreshPrewarm register the shaders again, because some of them depend on Ray Reconstruction.
     m_prewarmOptionGeneration = RtxOptionManager::valueChangeGeneration() - 1;
+    return true;
   }
 
   void RtxInitializer::refreshPrewarm() {

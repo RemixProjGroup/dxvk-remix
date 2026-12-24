@@ -547,6 +547,7 @@ namespace dxvk {
         m_ctx.getSceneManager().sceneInput().add(SceneInput::Camera);
         return;
       }
+      m_ctx.finishScreenResolutionReset();
       m_ctx.getSceneManager().getCameraManager().applyFrameCamera(toCameraType(view), worldToView, viewToProjection);
     }
 

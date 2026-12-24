@@ -71,7 +71,8 @@ namespace dxvk {
 
     // Called on the render thread before each frame picks its upscaler.
     // Undoes what initialize() decided for DLSS when NGX has started since and does not support it after all.
-    void checkDlssExpectation();
+    // Returns true in that frame. Its shaders are not registered yet, so it must not ray trace.
+    bool checkDlssExpectation();
 
     // Called once per ray traced frame on the render thread.
     // Logs the pipelines compiled in the first kFirstFramesReportSeconds of ray traced frames.
