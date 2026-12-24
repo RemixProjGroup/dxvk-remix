@@ -123,6 +123,26 @@ bool directIsThinOpaqueSubsurface(OpaqueSurfaceMaterialInteraction opaqueSurface
 #endif
 }
 
+// Evaluates the lobes of the integration surface towards a light.
+// View-model surfaces are lit in the view-model camera's world, see ViewModelArgs.
+// The shaded surface's own flag decides, as in sssDistanceScale.
+SurfaceMaterialInteractionSplitWeight evalPrimaryLobes(
+  ivec2 pixelCoordinate,
+  GeometryFlags geometryFlags,
+  MinimalRayInteraction minimalRayInteraction,
+  OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteraction,
+  vec3 lightDirection)
+{
+  if (geometryFlags.isViewModel && surfaces[uint(SharedSurfaceIndex[pixelCoordinate])].isViewModel)
+  {
+    opaqueSurfaceMaterialInteraction.shadingNormal = normalize(mul(opaqueSurfaceMaterialInteraction.shadingNormal, cb.viewModelArgs.viewModelToWorld));
+    minimalRayInteraction.viewDirection = normalize(mul(cb.viewModelArgs.worldToViewModel, minimalRayInteraction.viewDirection));
+    lightDirection = normalize(mul(cb.viewModelArgs.worldToViewModel, lightDirection));
+  }
+
+  return opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, minimalRayInteraction, lightDirection);
+}
+
 void evalNEEPrimary(
   vec3 throughput,
   ivec2 pixelCoordinate,
@@ -176,7 +196,7 @@ void evalNEEPrimary(
     const vec3 lightDirection = safeNormalize(lightSample.position - minimalSurfaceInteraction.position, vec3(0.0f, 0.0f, 1.0f));
 
     SurfaceMaterialInteractionSplitWeight splitWeight =
-      opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, minimalRayInteraction, lightDirection);
+      evalPrimaryLobes(pixelCoordinate, geometryFlags, minimalRayInteraction, opaqueSurfaceMaterialInteraction, lightDirection);
 
     if (cb.shadowTerminatorArgs.soften)
     {
@@ -275,7 +295,7 @@ void evalNEEPrimary(
 
   SurfaceMaterialInteractionSplitWeight splitWeight =
     !hasNonSssOpaqueHit ?
-    opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, minimalRayInteraction, visibility.rayDirection) :
+    evalPrimaryLobes(pixelCoordinate, geometryFlags, minimalRayInteraction, opaqueSurfaceMaterialInteraction, visibility.rayDirection) :
     emptyWeight;
 
   const float lightSampleThroughput = isValidLightSample ? invSelectionPdf / lightSample.solidAnglePdf : 0.0f;
@@ -372,7 +392,7 @@ void evalDedicatedSunPrimary(
   }
 
   SurfaceMaterialInteractionSplitWeight splitWeight =
-    opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, minimalRayInteraction, visibility.rayDirection);
+    evalPrimaryLobes(pixelCoordinate, geometryFlags, minimalRayInteraction, opaqueSurfaceMaterialInteraction, visibility.rayDirection);
 
   if (cb.shadowTerminatorArgs.soften)
   {
@@ -1150,7 +1170,7 @@ void integrateDirectShadePath(
       const vec3 lightDirection = safeNormalize(lightSample.position - primarySurfaceInteraction.position, vec3(0.0f, 0.0f, 1.0f));
 
       SurfaceMaterialInteractionSplitWeight splitWeight =
-        opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, primaryMinimalRayInteraction, lightDirection);
+        evalPrimaryLobes(pixelCoordinate, geometryFlags, primaryMinimalRayInteraction, opaqueSurfaceMaterialInteraction, lightDirection);
 
       if (cb.shadowTerminatorArgs.soften)
       {
@@ -1205,7 +1225,7 @@ void integrateDirectShadePath(
         // evalDedicatedSunPrimary's BSDF terms, with the direction its visibility ray will report.
         const vec3 sunDirection = safeNormalize(sunSample.position - primarySurfaceInteraction.position, vec3(0.0f, 0.0f, 1.0f));
         SurfaceMaterialInteractionSplitWeight sunWeight =
-          opaqueSurfaceMaterialInteractionCalcProjectedWeight(opaqueSurfaceMaterialInteraction, primaryMinimalRayInteraction, sunDirection);
+          evalPrimaryLobes(pixelCoordinate, geometryFlags, primaryMinimalRayInteraction, opaqueSurfaceMaterialInteraction, sunDirection);
 
         if (cb.shadowTerminatorArgs.soften)
         {

@@ -503,6 +503,10 @@ public:
   // Mean linear scale of this frame's view-model perspective correction (1 without one).
   float getViewModelDistanceScale() const { return m_viewModelDistanceScale; }
 
+  // The linear part of this frame's view-model perspective correction and its inverse (identity without one).
+  const Matrix3& getViewModelToWorld() const { return m_viewModelToWorld; }
+  const Matrix3& getWorldToViewModel() const { return m_worldToViewModel; }
+
   void createPlayerModelVirtualInstances(Rc<DxvkContext> ctx, const CameraManager& cameraManager, const RayPortalManager& rayPortalManager);
 
   void findPortalForVirtualInstances(const CameraManager& cameraManager, const RayPortalManager& rayPortalManager);
@@ -529,6 +533,9 @@ private:
   uint32_t m_viewModelCandidatesFrameId = kInvalidFrameIndex;
   // Mean linear scale of this frame's view-model perspective correction (1 without one).
   float m_viewModelDistanceScale = 1.0f;
+  // The linear part of this frame's view-model perspective correction and its inverse (identity without one).
+  Matrix3 m_viewModelToWorld;
+  Matrix3 m_worldToViewModel;
   std::vector<RtInstance*> m_playerModelInstances;
   uint32_t m_playerModelInstancesFrameId = kInvalidFrameIndex;
   std::vector<IntersectionBillboard> m_billboards;

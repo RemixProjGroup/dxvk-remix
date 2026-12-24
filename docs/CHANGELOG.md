@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Fix: first-person weapons and hands are lit in their real shape
+Many games draw the weapon with a field of view of its own. Remix stretches it to fit the world's camera (`rtx.viewModel.perspectiveCorrection`), and the light was calculated on the stretched shape, so its surfaces were lit as if they faced another way. Direct light, the light under the skin and normal maps now use the shape as the game's own weapon camera sees it. A game that uses one field of view for both looks the same as before. Which light a pixel picks, bounce light and shadows still use the stretched shape.
+- Options: none.
+- Commits: the commit that adds this entry, a port of upstream's `8fe16f92ad3`.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

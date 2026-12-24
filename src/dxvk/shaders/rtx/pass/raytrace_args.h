@@ -135,6 +135,17 @@ struct EyeArgs {
   uint  pad0;
 };
 
+// The linear part of the view-model perspective correction and its inverse (rtx.viewModel.perspectiveCorrection).
+// The correction stretches view-model geometry in the main camera's world, and its normals with it.
+// View-model surfaces are therefore lit in the view-model camera's world, which has no stretch:
+// a normal goes there with mul(normal, viewModelToWorld) and a direction with mul(worldToViewModel, direction).
+struct ViewModelArgs {
+  mat3 viewModelToWorld;
+  mat3 worldToViewModel;
+  // Keeps the size a multiple of 16 bytes, which C++ aligns the camera that follows to.
+  vec2 pad0;
+};
+
 struct ShadowTerminatorArgs
 {
   uint  enableOffset;
@@ -184,6 +195,7 @@ struct RaytraceArgs {
   SharcArgs sharcArgs;
   SssArgs sssArgs;
   EyeArgs eyeArgs;
+  ViewModelArgs viewModelArgs;
   ShadowTerminatorArgs shadowTerminatorArgs;
 
   Camera renderTargetCamera;
