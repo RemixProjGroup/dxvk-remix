@@ -74,6 +74,17 @@ struct SpawnSample
   float  randSeed;
 };
 
+// Applies the axis locks and the speed limit that evolve (particle_system_evolve.comp.slang) applies to a moving particle.
+float3 limitSpawnVelocity(const GpuParticleSystem particleSystem, float3 velocity)
+{
+  velocity = select(bool3(particleSystem.desc.restrictVelocityX, particleSystem.desc.restrictVelocityY, particleSystem.desc.restrictVelocityZ), 0..xxx, velocity);
+
+  // The life of a particle counts down from 1.
+  const float maxVelocityRow = (float(ParticleAnimationDataRows::MaxVelocity) + 0.5f) / float(ParticleAnimationDataRows::Count);
+  const float3 maxVelocity = animationDataTex.SampleLevel(float2(1.f, maxVelocityRow), 0).xyz * particleCb.sceneScale;
+  return select(maxVelocity > 0.f, clamp(velocity, -maxVelocity, maxVelocity), velocity);
+}
+
 SpawnSample sampleSpawnPoint(const GpuSpawnContext spawnCtx, const GpuParticleSystem particleSystem, uint seedBase)
 {
   // Get random triangle
@@ -170,7 +181,7 @@ SpawnSample sampleSpawnPoint(const GpuSpawnContext spawnCtx, const GpuParticleSy
   if (particleSystem.desc.spawnBurstDuration <= 0.f)
   {
     // It has also travelled since then, which keeps a fast stream even at low frame rates. A burst spawns all at once.
-    result.spawnPosition += result.initialVelocity * (spawnTimeFraction * particleCb.deltaTimeSecs);
+    result.spawnPosition += limitSpawnVelocity(particleSystem, result.initialVelocity) * (spawnTimeFraction * particleCb.deltaTimeSecs);
   }
 
   result.uvMinMax = uvMinMax;

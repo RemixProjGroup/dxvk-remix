@@ -47,7 +47,7 @@ With `rtx.eye.enable` the shader builds the normal of a sphere for the eye. Its 
 - Commits: ported from NVIDIA dxvk-remix b1f1618b0.
 
 ### Particles: every random property is random on its own
-One random number per particle set its lifetime, rotation, rotation speed, colour, size, sprite frame, texture flip and spawn time, so all of them moved together: big particles always lived long and had the same colour. Each now has its own number, derived from the seed the particle already stores. A continuous emitter's particles also start as far along their path as their spawn time within the frame says, so fast streams no longer come out in one clump per frame at low frame rates. Bursts still spawn at one moment. Existing effects keep their ranges and rates but look slightly different.
+One random number per particle set its lifetime, rotation, rotation speed, colour, size, sprite frame, texture flip and spawn time, so all of them moved together: big particles always lived long and had the same colour. Each now has its own number, derived from the seed the particle already stores. A continuous emitter's particles also start as far along their path as their spawn time within the frame says, so fast streams no longer come out in one clump per frame at low frame rates. That start respects locked axes and the speed limit. Bursts still spawn at one moment. Existing effects keep their ranges and rates but look slightly different.
 - Options: none.
 - Commits: ported from NVIDIA dxvk-remix 6a14cd21bb1.
 
