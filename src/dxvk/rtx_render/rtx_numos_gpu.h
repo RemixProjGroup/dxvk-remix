@@ -106,6 +106,8 @@ namespace dxvk {
     numos::GpuHandle add(Resource&& resource);
     Rc<DxvkImageView> viewFor(Texture& texture, uint32_t mip, uint32_t mipCount, numos::BindingDim dim, bool storage);
     Rc<DxvkImageView> placeholder(numos::BindingDim dim, bool storage, uint32_t spirvFormat);
+    // Records a [PerfGpu] stamp while rtx.profile.splitAtmosphereStages is on.
+    void stampStage(const char* label);
 
     DxvkDevice* m_device;
     std::string m_spirvDirectory;
@@ -132,6 +134,8 @@ namespace dxvk {
     Rc<DxvkSampler> m_defaultSampler;
 
     std::vector<std::string> m_zones;
+    // The [PerfGpu] label of each open zone, parallel to m_zones.
+    std::vector<const char*> m_zoneLabels;
   };
 
 }

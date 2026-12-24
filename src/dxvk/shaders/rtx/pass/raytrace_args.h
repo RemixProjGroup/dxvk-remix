@@ -634,6 +634,10 @@ struct RaytraceArgs {
   // authored at the original size, such as subsurface radii.
   float viewModelDistanceScale;
 
+  // The weight of the v3 haze's fog on the sky light of indirect rays (rtx.skyProvider.indirectHaze), see
+  // skyProviderHazeSky (sky_provider.slangh). 0 skips the fog, 1 is the full fog.
+  float indirectHazeWeight;
+
   // rtx.unorderedResolve.skipTransparentHits: an unordered (particle) hit whose opacity times soft-particle fade is at or
   // below this value is skipped before its material is fully evaluated (resolve.slangh, unorderedHitIsTransparent).
   // Negative = off.

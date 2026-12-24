@@ -5,6 +5,8 @@
 #include "rtx_numos_game_fog.h"
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -18,6 +20,7 @@
 #include "rtx_numos_settings.h"
 #include "rtx_numos_weather.h"
 #include "rtx_options.h"
+#include "rtx_perf_log.h"
 #include "rtx_global_volumetrics.h"
 #include "rtx_debug_view.h"
 #include "rtx_light_manager.h"
@@ -443,6 +446,7 @@ namespace dxvk {
   void RtxNumos::beginFrame(RtxContext& ctx, RaytraceArgs& constants) {
     constants.skyRadianceUnscale = 1.0f;
     constants.skyArgsProbe = 0u;
+    constants.indirectHazeWeight = 1.0f;
     if (!m_argsCleared) {
       ctx.clearBuffer(m_argsBuffer, 0, m_argsBuffer->info().size, 0);
       m_argsCleared = true;
@@ -606,8 +610,44 @@ namespace dxvk {
     const float radianceScale = out.radianceScale > 0.0f ? out.radianceScale : 1.0f;
     constants.skyRadianceUnscale = PreExposure::get() / radianceScale;
     constants.skyArgsProbe = argsProbe() ? (out.args.cloudRenderFrameIdx | 0x80000000u) : 0u;
+    updateIndirectHazeWeight(out.args);
+    constants.indirectHazeWeight = m_indirectHazeWeight;
     m_rendering = true;
     LightBvh::setSkyProviderRendering(true);
+  }
+
+  // The fog's vertical optical depth is its column from the ground up: fogExtinctionPerKm x fogScaleHeightKm, times the
+  // fog's density at the ground over its density at the fog base. A camera above the ground sees less fog than that,
+  // so the weight errs towards keeping the fog. An interior's fog is even through the room (scale height 1e4 km), and a
+  // test medium is not a height fog, so both keep the full fog in Automatic.
+  void RtxNumos::updateIndirectHazeWeight(const numos::AtmosphereArgs& args) {
+    const float scaleHeightKm = std::max(args.fogScaleHeightKm, 1e-4f);
+    const float groundOverBase = std::exp(std::min(args.fogBaseAltitudeKm / scaleHeightKm, 10.0f));
+    const float depth = std::max(args.fogExtinctionPerKm, 0.0f) * scaleHeightKm * groundOverBase;
+    m_indirectHazeFogDepth = std::isfinite(depth) ? depth : FLT_MAX;
+    switch (indirectHaze()) {
+    case IndirectHaze::Off:
+      m_indirectHazeWeight = 0.0f;
+      break;
+    case IndirectHaze::Automatic: {
+      if (args.hazeInterior || args.hazeTestMedium) {
+        m_indirectHazeWeight = 1.0f;
+        break;
+      }
+      const float minDepth = std::max(indirectHazeMinFogDepth(), 0.0f);
+      if (minDepth <= 0.0f) {
+        m_indirectHazeWeight = m_indirectHazeFogDepth > 0.0f ? 1.0f : 0.0f;
+        break;
+      }
+      const float t = std::clamp((m_indirectHazeFogDepth - minDepth) / minDepth, 0.0f, 1.0f);
+      m_indirectHazeWeight = t * t * (3.0f - 2.0f * t);
+      break;
+    }
+    case IndirectHaze::Full:
+    default:
+      m_indirectHazeWeight = 1.0f;
+      break;
+    }
   }
 
   void RtxNumos::dropLights() {
@@ -714,6 +754,9 @@ namespace dxvk {
     const numos::GpuHandle linearViewZ = m_impl->gpu.setExternalView(kLinearViewZView, rtOutput.m_primaryLinearViewZ.view);
     // The gobos of this frame's shaped lights, before the haze reads them.
     bakeShapingAtlas(ctx, rtOutput);
+    if (RtxPerfLog::splitAtmosphereStages()) {
+      ctx.recordGpuStageTiming("NumosShapingBake");
+    }
     m_impl->renderer.dispatchPostDepth(m_impl->gpu, linearViewZ, m_missLinearViewZ);
     m_postDepthDone = true;
     // NUMOS republishes its args after the cloud pass (whether it ran, its history state): the

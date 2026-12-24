@@ -43,6 +43,16 @@ namespace dxvk {
     const NumosWeather::Preset* g_weatherPreset = nullptr;
     const numos::Settings* g_shownSettings = nullptr;
     const numos::FrameOutputs* g_numosOutputs = nullptr;  // this frame's, or null while NUMOS is off
+    const RtxNumos* g_numos = nullptr;
+
+    RemixGui::ComboWithKey<IndirectHaze> g_indirectHazeCombo {
+      "Fog in Bounced Sky Light###rtx.skyProvider.indirectHaze",
+      RemixGui::ComboWithKey<IndirectHaze>::ComboEntries { {
+        { IndirectHaze::Off, "Off" },
+        { IndirectHaze::Automatic, "Only in thicker fog" },
+        { IndirectHaze::Full, "Always" },
+      } }
+    };
 
     // Opens the Weather Presets window (defined with the window below).
     void openPresetWindow();
@@ -52,6 +62,7 @@ namespace dxvk {
       g_weatherPreset = weather.find(weather.activePreset());
       g_shownSettings = &weather.current();
       g_numosOutputs = ctx->getCommonObjects()->metaNumos().outputs();
+      g_numos = &ctx->getCommonObjects()->metaNumos();
     }
 
     // ------------------------------------------------------------------------------------------
@@ -694,6 +705,22 @@ namespace dxvk {
         setting("fogMultipleScattering", "Fog Multiple Scattering");
         setting("fogAnisotropy", "Fog Anisotropy", 0.01f, -0.95f, 0.95f, "%.2f");
         setting("fogNearFadeMeters", "Fog Near Clear Zone", 1.0f, 0.0f, 1000.0f, "%.0f m");
+        g_indirectHazeCombo.getKey(&RtxNumos::indirectHazeObject());
+        ImGui::BeginDisabled(RtxNumos::indirectHaze() != IndirectHaze::Automatic);
+        RemixGui::DragFloat("Fog Depth for Bounced Sky Light###rtx.skyProvider.indirectHazeMinFogDepth",
+                            &RtxNumos::indirectHazeMinFogDepthObject(), 0.005f, 0.0f, 10.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::EndDisabled();
+        if (g_numos != nullptr && g_numosOutputs != nullptr) {
+          const float weight = g_numos->indirectHazeWeight();
+          const float depth = g_numos->indirectHazeFogDepth();
+          if (weight <= 0.0f) {
+            ImGui::TextWrapped("Bounced sky light skips the fog now (fog depth %.3f). This saves GPU time where much of the sky is visible.", depth);
+          } else if (weight >= 1.0f) {
+            ImGui::TextWrapped("Bounced sky light passes through the full fog now (fog depth %.3f).", depth);
+          } else {
+            ImGui::TextWrapped("Bounced sky light passes through %.0f%% of the fog now (fog depth %.3f).", weight * 100.0f, depth);
+          }
+        }
         ImGui::TreePop();
       }
 

@@ -2940,7 +2940,7 @@ void geometryPSRResolverVertex(
       skyRadiance = skyProviderRadiance(ray.direction, geometryPSRResolverState.pixelCoordinate,
                                         /*isPrimaryRay=*/ false, /*applySkyIndirectScale=*/ false,
                                         NUMOS_SKY_DISKS_ALL);
-      skyRadiance = skyProviderHazeSky(skyRadiance, ray.origin, ray.direction, 2u);
+      skyRadiance = skyProviderHazeSky(skyRadiance, ray.origin, ray.direction, 2u, /*weight=*/ 1.0f);
     }
     else
     {

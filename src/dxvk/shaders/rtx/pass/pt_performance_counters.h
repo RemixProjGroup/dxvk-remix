@@ -23,7 +23,7 @@
 
 // Performance mode's cache counters (documentation/PtPerformance.md, section "Counters"). They are words of the
 // LightSamplingStats buffer, which every ray tracing pass binds, after the software micromap counters.
-// The SHARC query adds to them while RaytraceArgs::ptPerformanceCounters is 1.
+// The SHARC query and the indirect integrator's miss add to them while RaytraceArgs::ptPerformanceCounters is 1.
 
 #include "rtx/pass/opacity_micromap/software_omm_shared.h"
 
@@ -38,5 +38,7 @@
 #define PT_PERFORMANCE_COUNTER_MISS_NO_ENTRY   7u // the cell has no entry in the hash grid
 #define PT_PERFORMANCE_COUNTER_MISS_UNFILLED   8u // the cell has an entry but no resolved samples yet
 #define PT_PERFORMANCE_COUNTER_SKY             9u // first indirect rays that left the scene, which no query counts
-#define PT_PERFORMANCE_COUNTER_SLOTS           10u
+// Indirect ray segments of any bounce that left the scene, in every indirect mode (rtx.profile.countIndirectMisses).
+#define PT_PERFORMANCE_COUNTER_INDIRECT_MISSES 10u
+#define PT_PERFORMANCE_COUNTER_SLOTS           11u
 #define PT_PERFORMANCE_COUNTER_BASE            (SOFT_OMM_TRAVERSAL_COUNTER_BASE + SOFT_OMM_TRAVERSAL_COUNTER_SLOTS)

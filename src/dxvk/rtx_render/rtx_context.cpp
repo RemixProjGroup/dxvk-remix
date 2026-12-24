@@ -1968,7 +1968,7 @@ namespace dxvk {
     constants.surfaceCount = getSceneManager().getAccelManager().getSurfaceCount();
 
     m_common->metaSparseRendering().setSparseRenderingArgs(*this, constants.sparseRenderingArgs);
-    constants.ptPerformanceCounters = PtPerformance::active();
+    constants.ptPerformanceCounters = PtPerformance::active() || RtxPerfLog::countIndirectMisses();
 
     // The cheaper rays after the primary hit, set by performance mode's indirect options.
     uint32_t secondaryRayFlags = 0;
@@ -2541,6 +2541,8 @@ namespace dxvk {
     }
     auto& frame = m_gpuStageFrames[m_gpuStageSlot];
     if (frame.count >= frame.queries.size()) {
+      ONCE(Logger::warn(str::format("[PerfGpu] A sampled frame took more than ", kMaxGpuStageStamps,
+                                    " GPU stage timestamps; such frames are not timed.")));
       m_gpuStageSlot = -1;
       return;
     }
