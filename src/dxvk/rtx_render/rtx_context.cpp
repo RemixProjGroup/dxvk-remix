@@ -2402,7 +2402,8 @@ namespace dxvk {
     const bool sweepOn = sweep.isMeasuring();
     RtxRasterFirstHit& rasterFirstHit = m_common->metaRasterFirstHit();
     const bool firstHitAutoOn = rasterFirstHit.autoMeasuring();
-    if (!(gpuStages() || perfWindowOn || perfLogOn || liveTraceOn || sweepOn || firstHitAutoOn) || !m_device->adapter()->deviceProperties().limits.timestampComputeAndGraphics) {
+    const bool overlayOn = RtxPerfOverlay::enable() && RtxPerfOverlay::showPasses();
+    if (!(gpuStages() || perfWindowOn || perfLogOn || liveTraceOn || sweepOn || firstHitAutoOn || overlayOn) || !m_device->adapter()->deviceProperties().limits.timestampComputeAndGraphics) {
       return;
     }
     for (auto& frame : m_gpuStageFrames) {
@@ -2457,7 +2458,7 @@ namespace dxvk {
           presentGateGapMs += double(data[i].timestamp.time - data[i - 1].timestamp.time) * scale;
         }
       }
-      if ((perfLogOn || liveTraceOn || sweepOn) && frame.count > 1) {
+      if ((perfLogOn || liveTraceOn || sweepOn || overlayOn) && frame.count > 1) {
         std::array<double, kMaxGpuStageStamps> stageMs;
         for (uint32_t i = 1; i < frame.count; ++i) {
           stageMs[i] = double(data[i].timestamp.time - data[i - 1].timestamp.time) * scale;
@@ -2471,6 +2472,9 @@ namespace dxvk {
         }
         if (sweepOn) {
           sweep.onGpuSample(frame.frameId, measuredMs);
+        }
+        if (overlayOn) {
+          m_common->metaPerfOverlay().onGpuSample(frame.labels.data() + 1, stageMs.data() + 1, frame.count - 1);
         }
       }
       for (uint32_t i = 1; i < frame.count; ++i) {
@@ -3345,6 +3349,9 @@ namespace dxvk {
       dlfgInfo.frameTimeMs = GlobalTime::get().realDeltaTimeMs();
     }
     m_device->setupFrameInterpolation(dlfgInfo);
+    if (RtxPerfOverlay::enable() && dlfgInfo.valid()) {
+      m_common->metaPerfOverlay().onFramesGenerated(dlfgInfo.interpolatedFrameCount);
+    }
   }
 
   // rtx.present.midFrameFlushes. Same submit path as flushCommandList, minus the

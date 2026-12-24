@@ -786,6 +786,9 @@ namespace dxvk {
       sectionHeader("Game Settings");
       host_settings::showUserMenuSettings();
     }
+    sectionHeader("Performance Overlay");
+    RtxPerfOverlay::showImguiSettings();
+
     sectionHeader("Screenshots");
 
     common->metaScreenshot().showButtons();
@@ -966,7 +969,8 @@ namespace dxvk {
     bullet("The << or >> button at the end of the developer menu's tab row moves it to the other side of the screen.");
 
     sectionHeader("Developer Menu Tabs");
-    bullet("Rendering: almost every renderer setting, in sections you open by clicking their headers. General has "
+    bullet("Rendering: almost every renderer setting, in sections you open by clicking their headers. The first one, "
+           "Performance Overlay and Ray Views, shows how fast the game runs and what makes it slow. General has "
            "upscaling, frame generation and DLSS 3D-Guided Neural Generation. Pathtracing, Lighting, RTX Volumetrics "
            "and Denoising control how light is traced and cleaned up. Post-Processing has tone mapping, auto exposure, "
            "bloom, motion blur and the order the effects run in.");

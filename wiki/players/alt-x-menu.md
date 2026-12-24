@@ -9,6 +9,7 @@ A tour of the player menu, the **Graphics Settings** window: every section and s
 - The menu opens centered at about half the screen's width. You can move and resize it, and its text scales with the
   output resolution.
 - **Alt+Delete** shows or hides the mouse cursor if it is missing.
+- **Alt+F** shows or hides the [performance overlay](../../documentation/PerformanceTools.md#the-performance-overlay).
 - **Alt+H** shows or hides the DXVK HUD (`rtx.dxvkHudToggleKeyBinds`).
 - Hover over any setting to see what it does. Ctrl+click a slider or number to type an exact value.
 
@@ -67,6 +68,12 @@ supported. The presets never turn it on.
 ### Game Settings
 
 Settings a game's plugin adds to this menu. Only shown when there are any.
+
+### Performance Overlay
+
+**Show Performance Overlay** shows the frame rate, a graph of the frame times, the graphics card's time and the video
+memory on top of the game. Below it are its list of the most expensive passes, its corner, its size and its key. See
+[the performance overlay](../../documentation/PerformanceTools.md#the-performance-overlay).
 
 ### Screenshots
 

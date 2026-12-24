@@ -108,6 +108,8 @@ symbolized stack for every thread, faulting thread first, and ends the game.
 - **RenderDoc and Nsight Graphics** can capture a Remix frame. The developer menu has an **Nsight Graphics Capture**
   section (the `rtx.nsight.graphicsCapture*` options) that starts a capture from inside the game, including one on
   launch. It works only in x64 builds. RemixFX effects show up in captures as labeled regions.
+- **The performance overlay** shows the frame rate, frame times, GPU time and video memory on top of the game (Alt+F), and
+  the ray views show where rays are expensive. See [PerformanceTools.md](../../documentation/PerformanceTools.md).
 - **The DXVK HUD** shows frame times and memory on screen: Alt+H, **Show DXVK HUD (Alt+H)** in the menu,
   `rtx.showDxvkHud`, or the `DXVK_HUD` environment variable.
 - **Tracy** gives CPU and GPU timelines. Build with `-EnableTracy` (see

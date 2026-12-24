@@ -59,6 +59,14 @@ The presenting thread and the render thread both look for changed options, to pr
 
 ## 2026-12-22
 
+### Performance overlay
+An overlay on top of the game shows the frame rate, a graph of the last 10 seconds with the slowest frame, the graphics card's time per frame and the video memory in use and free, without an open menu. With frame generation on, it names the rendered and the shown frame rate. A longer version lists the most expensive GPU passes under plain names. It works for D3D9 games and API games, on every card. Alt + F or a checkbox shows it, in the new first section of the Rendering tab and on the General tab of the player menu.
+- Cost: nothing while off. The pass list uses the timestamps that the runtime already takes in every 30th frame for the `[Perf]` line, so the overlay adds no GPU timer. Not measured in a game yet.
+- Options: added `rtx.perfOverlay.enable` (default off), `rtx.perfOverlay.hotkey` (Alt + F), `rtx.perfOverlay.corner` (top left), `rtx.perfOverlay.scale` (1) and `rtx.perfOverlay.showPasses` (off). No graphics preset sets them, because they do not change the picture.
+- Commits: the commit that adds this entry.
+- Docs: [PerformanceTools.md](../documentation/PerformanceTools.md)
+- Tests: `tests/rtx/unit/test_perf_overlay.cpp`.
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

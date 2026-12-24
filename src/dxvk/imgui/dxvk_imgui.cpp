@@ -1073,6 +1073,8 @@ namespace dxvk {
       RtxOptions::showDxvkHud.setDeferred(!RtxOptions::showDxvkHud());
     }
 
+    RtxPerfOverlay::processHotkeys();
+
     m_device->getCommon()->metaScreenshot().processHotkeys();
 
     // Toggle ImGUI mouse cursor. Alt-Del
@@ -1226,6 +1228,7 @@ namespace dxvk {
 
     showHudMessages(ctx);
     showZoneOutlines(ctx);
+    showPerfOverlay();
 
     // The notice draws in the user menu's font, at the size the menu would pick for this output.
     const float noticeScale = std::max(1.0f, ImGui::GetMainViewport()->Size.y / 1080.0f);
@@ -4797,6 +4800,8 @@ namespace dxvk {
     showMemoryStats();
 
     RemixGui::Separator();
+
+    showPerformanceTools(ctx);
 
     if (RemixGui::CollapsingHeader("General", collapsingHeaderFlags)) {
       auto& dlss = common->metaDLSS();
