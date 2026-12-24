@@ -132,6 +132,7 @@ namespace {
     expect(!spareIsIdle(100, 101), "a spare in use stays");
     expect(!spareIsIdle(100, 100 + kSpareKeepFrames), "a pause of the kept frames is no reason to release it");
     expect(spareIsIdle(100, 101 + kSpareKeepFrames), "after that it goes back");
+    expect(!spareIsIdle(100, 103, 3) && spareIsIdle(100, 104, 3), "with little memory left it goes back sooner");
   }
 }
 

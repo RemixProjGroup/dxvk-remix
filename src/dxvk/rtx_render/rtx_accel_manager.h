@@ -313,7 +313,7 @@ public:
   // What the acceleration-structure side holds, for the rtx.accelMemoryLogIntervalFrames
   // breakdown. Sizes are buffer sizes as created (what the allocator was asked for).
   struct MemoryBreakdown {
-    uint32_t pooledCount = 0;           // all pooled BLASes (merged buckets + retired dynamic)
+    uint32_t pooledCount = 0;           // all pooled BLASes (merged buckets + retired dynamic) and the geometries' spares
     VkDeviceSize pooledBytes = 0;
     VkDeviceSize pooledIdleBytes = 0;   // pooled BLASes not used by the current TLAS
     uint32_t bucketCount = 0;           // merged buckets in the current TLAS
@@ -551,6 +551,9 @@ private:
   std::vector<VkAccelerationStructureInstanceKHR> m_mergedInstances[Tlas::Count];
   AccelSizeCache m_tlasSizeCache[Tlas::Count];
   std::vector<Rc<PooledBlas>> m_blasPool;
+  // The spare BLASes of all geometries (BlasEntry::spareDynamicBlas), also of the hidden ones.
+  // PooledBlas::spareIndex is the position in this list.
+  std::vector<Rc<PooledBlas>> m_spareBlases;
 
   // GPU-driven PointInstancer culling batches, recorded per frame in mergeInstancesIntoBlas
   std::vector<PointInstancerBatch> m_pointInstancerBatches;
@@ -655,6 +658,10 @@ private:
   void retireActiveDynamicBlas(const Rc<DxvkContext>& ctx, const Rc<PooledBlas>& blas);
   void retireBoundOmms(const Rc<DxvkContext>& ctx, const PooledBlas& blas);
   void queueBoundOmmsForRetirement(const PooledBlas& blas);
+  void addSpareBlas(const Rc<PooledBlas>& blas);
+  void removeSpareBlas(PooledBlas& blas);
+  // Releases the memory of the spares that no TLAS has used for more than keepFrames frames, and returns its size.
+  VkDeviceSize releaseIdleSpareBlases(uint32_t keepFrames);
 
   // Refills m_bucketCacheBlases with the BLASes of the cached buckets, sorted for lookup.
   void collectBucketCacheBlases();

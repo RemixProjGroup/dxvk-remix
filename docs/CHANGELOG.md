@@ -31,9 +31,9 @@ Entry format:
 ## 2026-12-24
 
 ### Moving geometry with cutouts no longer allocates a structure per frame
-A structure with an opacity micromap must not be refit, so skinned geometry with one, such as hair or clothes with holes, is built in full on every frame it moves. Each of these builds created a new buffer and acceleration structure, and the old ones waited in a pool for `rtx.numFramesToKeepMergedBlas` frames. The geometry now alternates between two structures, as particles do with `rtx.rebuildParticleBlas`, and gives the second one back 60 frames after it stops moving. The picture is the same.
+A structure with an opacity micromap must not be refit, so skinned geometry with one, such as hair or clothes with holes, is built in full on every frame it moves. Each of these builds created a new buffer and acceleration structure, and the old ones waited in a pool for `rtx.numFramesToKeepMergedBlas` frames. The geometry now alternates between two structures, as particles do with `rtx.rebuildParticleBlas`. The second one is released 60 frames after the geometry stops moving or is hidden, and sooner when little video memory is left. The picture is the same.
 - Options: none. It is always on, because it only avoids allocations.
-- Logs: `[AccelMem]` counts `micromap rebuilds`, and how many micromap and particle rebuilds went into a spare.
+- Logs: `[AccelMem]` counts `micromap rebuilds`, and how many micromap and particle rebuilds went into a spare. Its pool numbers now include the spares, and so does the GPU crash record.
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_mesh_refresh.cpp`.
 - Docs: [RemixApi-Performance.md](RemixApi-Performance.md)

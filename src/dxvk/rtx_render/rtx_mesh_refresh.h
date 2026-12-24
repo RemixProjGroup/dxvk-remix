@@ -84,9 +84,9 @@ namespace dxvk::mesh_refresh {
   // Frames a geometry keeps its spare BLAS after the last rebuild that used it.
   inline constexpr uint32_t kSpareKeepFrames = 60;
 
-  // Whether a geometry gives its spare BLAS back, because it has stopped being rebuilt.
-  inline bool spareIsIdle(uint32_t lastTouched, uint32_t currentFrame) {
-    return lastTouched + kSpareKeepFrames < currentFrame;
+  // Whether the memory of a geometry's spare BLAS is released, because the geometry has stopped being rebuilt.
+  inline bool spareIsIdle(uint32_t lastTouched, uint32_t currentFrame, uint32_t keepFrames = kSpareKeepFrames) {
+    return lastTouched + keepFrames < currentFrame;
   }
 
 }  // namespace dxvk::mesh_refresh

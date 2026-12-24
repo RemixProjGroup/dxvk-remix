@@ -100,6 +100,13 @@ namespace dxvk {
       queueBoundOmmsForRetirement(*blas);
     }
     m_blasPool.clear();
+    while (!m_spareBlases.empty()) {
+      const Rc<PooledBlas> blas = m_spareBlases.back();
+      queueBoundOmmsForRetirement(*blas);
+      blas->boundOmms.clear();
+      blas->accelStructure = nullptr;
+      removeSpareBlas(*blas);
+    }
     // Pending compaction queries refer to BLASes that are gone now; their slots are reset
     // before reuse, so dropping them is enough.
     for (const auto& query : m_compactionQueries) {
@@ -183,6 +190,9 @@ namespace dxvk {
     for (auto&& blas : m_blasPool) {
       ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
     }
+    for (auto&& blas : m_spareBlases) {
+      ctx->getCommandList()->trackResource<DxvkAccess::Read>(blas->accelStructure);
+    }
   }
 
   void AccelManager::resetUniqueDynamicBlasGroups() {
@@ -216,6 +226,46 @@ namespace dxvk {
     for (const PooledBlas::BoundOmm& omm : blas.boundOmms) {
       m_boundOmmsToRetire.push_back(omm.buffers);
     }
+  }
+
+  void AccelManager::addSpareBlas(const Rc<PooledBlas>& blas) {
+    assert(blas->spareIndex == PooledBlas::kNotASpare);
+    blas->spareIndex = uint32_t(m_spareBlases.size());
+    m_spareBlases.push_back(blas);
+  }
+
+  // The caller holds a reference of its own, because the list may have the last other one.
+  void AccelManager::removeSpareBlas(PooledBlas& blas) {
+    const uint32_t index = blas.spareIndex;
+    if (index == PooledBlas::kNotASpare) {
+      return;
+    }
+    assert(index < m_spareBlases.size() && m_spareBlases[index].ptr() == &blas);
+    blas.spareIndex = PooledBlas::kNotASpare;
+    if (index + 1 != m_spareBlases.size()) {
+      m_spareBlases[index] = m_spareBlases.back();
+      m_spareBlases[index]->spareIndex = index;
+    }
+    m_spareBlases.pop_back();
+  }
+
+  VkDeviceSize AccelManager::releaseIdleSpareBlases(uint32_t keepFrames) {
+    const uint32_t currentFrame = m_device->getCurrentFrameId();
+    VkDeviceSize released = 0;
+    for (size_t i = 0; i < m_spareBlases.size();) {
+      const Rc<PooledBlas> blas = m_spareBlases[i];
+      if (!mesh_refresh::spareIsIdle(blas->frameLastTouched, currentFrame, keepFrames)) {
+        ++i;
+        continue;
+      }
+      // The geometry keeps the empty PooledBlas until its next build.
+      released += blas->accelStructure->info().size;
+      queueBoundOmmsForRetirement(*blas);
+      blas->boundOmms.clear();
+      blas->accelStructure = nullptr;
+      removeSpareBlas(*blas);
+    }
+    return released;
   }
 
   void AccelManager::syncCachedBucketUids() {
@@ -347,6 +397,8 @@ namespace dxvk {
       }
       ++i;
     }
+
+    releaseIdleSpareBlases(mesh_refresh::kSpareKeepFrames);
   }
 
   void AccelManager::retireDynamicBlas(const Rc<DxvkContext>& ctx, BlasEntry& blasEntry) {
@@ -357,6 +409,7 @@ namespace dxvk {
     // The spare was the geometry's BLAS a frame ago, so the previous TLAS may still use it.
     if (blasEntry.spareDynamicBlas != nullptr) {
       retireActiveDynamicBlas(ctx, blasEntry.spareDynamicBlas);
+      removeSpareBlas(*blasEntry.spareDynamicBlas);
       blasEntry.spareDynamicBlas = nullptr;
     }
   }
@@ -380,6 +433,7 @@ namespace dxvk {
       }
       ++i;
     }
+    released += releaseIdleSpareBlases(keepFrames);
     return released;
   }
 
@@ -1878,7 +1932,10 @@ namespace dxvk {
           blasEntry->dynamicBlas = nullptr;
         }
         if (blasEntry->spareDynamicBlas != nullptr) {
-          m_blasPool.push_back(std::move(blasEntry->spareDynamicBlas));
+          removeSpareBlas(*blasEntry->spareDynamicBlas);
+          if (blasEntry->spareDynamicBlas->accelStructure != nullptr) {
+            m_blasPool.push_back(std::move(blasEntry->spareDynamicBlas));
+          }
           blasEntry->spareDynamicBlas = nullptr;
         }
 
@@ -2215,9 +2272,7 @@ namespace dxvk {
             (selectedBlas->isCompacted() ? selectedBlas->uncompactedSize : selectedBlas->accelStructure->info().size);
           const bool build = forceRebuild || selectedBlas == nullptr || selectedBuildSize != sizeInfo.accelerationStructureSize;
           const bool update = blasEntry->frameLastUpdated == currentFrame;
-          const bool releaseSpare = blasEntry->spareDynamicBlas != nullptr &&
-            mesh_refresh::spareIsIdle(blasEntry->spareDynamicBlas->frameLastTouched, currentFrame);
-          if (!build && !update && !releaseSpare) {
+          if (!build && !update) {
             // What the serial loop does for such a BLAS, besides the list / tracking below.
             selectedBlas->frameLastTouched = currentFrame;
             selectedBlas->opacityMicromapSourceHash = boundOpacityMicromapHash;
@@ -2375,35 +2430,39 @@ namespace dxvk {
       // There is no such BLAS - create one
       if (build) {
         Rc<PooledBlas>& spare = blasEntry->spareDynamicBlas;
-        const bool spareFree = rebuildIntoSpare && spare.ptr() != nullptr &&
+        const bool haveSpare = spare.ptr() != nullptr && spare->accelStructure != nullptr;
+        // A spare in a chunk that is being emptied is given up, so that the geometry leaves the chunk.
+        const bool spareFree = rebuildIntoSpare && haveSpare &&
           mesh_refresh::spareCanTakeBuild(true, spare->frameLastTouched, currentFrame, previousTlasFrames,
                                           spare->accelStructure->info().size, sizeInfo.accelerationStructureSize,
-                                          spare->isCompacted());
+                                          spare->isCompacted()) &&
+          !spare->accelStructure->getBufferHandle().memory.isInDrainingChunk();
         if (spareFree) {
           // The current BLAS is still in the previous frame's TLAS: it becomes the spare.
+          removeSpareBlas(*spare);
           std::swap(selectedBlas, spare);
+          if (spare.ptr() != nullptr) {
+            addSpareBlas(spare);
+          }
           m_buildStats.spareReuses++;
         } else {
-          if (spare.ptr() != nullptr) {
+          if (haveSpare) {
+            removeSpareBlas(*spare);
             m_blasPool.push_back(std::move(spare));
-            spare = nullptr;
           }
+          spare = nullptr;
           if (selectedBlas.ptr()) {
             // Geometry that is built on every change keeps the current BLAS as the spare for the next build. Otherwise
             // it moves to the common pool, which also keeps it tracked for the previous TLAS that still uses it.
             if (rebuildIntoSpare && !selectedBlas->isCompacted()) {
               spare = std::move(selectedBlas);
+              addSpareBlas(spare);
             } else {
               m_blasPool.push_back(std::move(selectedBlas));
             }
           }
           selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
         }
-      } else if (blasEntry->spareDynamicBlas != nullptr &&
-                 mesh_refresh::spareIsIdle(blasEntry->spareDynamicBlas->frameLastTouched, currentFrame)) {
-        // The common pool reuses or frees it.
-        m_blasPool.push_back(std::move(blasEntry->spareDynamicBlas));
-        blasEntry->spareDynamicBlas = nullptr;
       }
 
       assert(selectedBlas.ptr());
@@ -4476,6 +4535,7 @@ namespace dxvk {
       m_surfaceTable.instances,
       m_surfaceTable.runs(),
       m_blasPool,
+      m_spareBlases,
       m_activeDynamicBlases);
 
     ScopedGpuProfileZone(ctx, "buildTLAS");
@@ -5245,12 +5305,14 @@ namespace dxvk {
       return buffer != nullptr ? buffer->info().size : 0;
     };
 
-    for (const auto& blas : m_blasPool) {
-      const VkDeviceSize size = asSize(blas->accelStructure);
-      out.pooledCount++;
-      out.pooledBytes += size;
-      if (blas->frameLastTouched + 1 < currentFrame || blas->frameLastTouched == kInvalidFrameIndex) {
-        out.pooledIdleBytes += size;
+    for (const auto* pBlases : { &m_blasPool, &m_spareBlases }) {
+      for (const auto& blas : *pBlases) {
+        const VkDeviceSize size = asSize(blas->accelStructure);
+        out.pooledCount++;
+        out.pooledBytes += size;
+        if (blas->frameLastTouched + 1 < currentFrame || blas->frameLastTouched == kInvalidFrameIndex) {
+          out.pooledIdleBytes += size;
+        }
       }
     }
 

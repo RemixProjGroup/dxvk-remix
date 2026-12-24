@@ -289,8 +289,9 @@ rebuild alternates between the geometry's BLAS and a spare one, so it allocates 
 
 **Moving geometry with cutouts.** A BLAS with an opacity micromap must not be refit, so skinned or refreshed geometry with
 one (hair, clothes with holes) is built in full on every frame it changes. Like particles, it alternates between its BLAS
-and a spare one, and gives the spare back 60 frames after the last such build. The `[AccelMem]` line counts
-`micromap rebuilds` and `particle rebuilds`, and how many of both went into a spare.
+and a spare one. The memory of the spare is released 60 frames after the last such build, also when the geometry is
+hidden, and after 2 to 3 frames when little video memory is left. The `[AccelMem]` line counts `micromap rebuilds` and
+`particle rebuilds`, and how many of both went into a spare. Its pool numbers include the spares.
 
 **Keep surfaces few.** Each surface of a mesh becomes its own instance in the scene. The legacy lane's preserve path
 applies only to single-surface draws. Merge surfaces that share a material before you send them.

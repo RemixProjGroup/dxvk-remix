@@ -744,6 +744,10 @@ struct PooledBlas : public RcObject {
   bool compactionDone = false;                        // queried since the last build (compacted or not worth it)
   bool hasOmm = false;                                // merged bucket built with OMM instances
 
+  // The position in AccelManager's list of spares while this is a geometry's spare BLAS (BlasEntry::spareDynamicBlas).
+  static constexpr uint32_t kNotASpare = UINT32_MAX;
+  uint32_t spareIndex = kNotASpare;
+
   bool isCompacted() const { return uncompactedSize != 0; }
   void noteBuilt(uint32_t frame) {
     frameLastBuilt = frame;
@@ -827,6 +831,7 @@ struct BlasEntry {
   // The per-geometry BLAS the previous build left, which takes the next full build once no TLAS still in use can
   // reference it. Geometry that is rebuilt on every change alternates between the two: moving geometry with an opacity
   // micromap, and particles with rtx.rebuildParticleBlas.
+  // It has no acceleration structure any more after AccelManager released an idle one.
   Rc<PooledBlas> spareDynamicBlas = nullptr;
 
   std::vector<VkAccelerationStructureGeometryKHR> buildGeometries;
