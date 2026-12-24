@@ -28,6 +28,15 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Fix: the lighting no longer flashes when a host moves its render origin
+A host with a large world keeps its coordinates small by moving its render origin now and then. It can tell Remix so with the `__mcrtx.world_origin.*` game values, with the `ORIGIN_SHIFT` camera event or with the origin of `DrawRetainedInstances`. Each of the three moved only a part of what Remix keeps between frames, so the lighting flashed and had to build up again. There is one render origin now, all three set it, and everything kept from earlier frames moves with it once: the history of all cameras, instances with their previous positions, lights and their history, ray portals, the ReSTIR GI samples, the previous primary positions and all particles. SHaRC, the NEE cache and the neural radiance cache are kept in a space that never moves, and DLSS, Ray Reconstruction and frame generation get their camera in that space. The neural radiance cache starts again around the camera when it has travelled half the way to the edge of its bounds. What a host sends in the frame of a move stays where it is. Objects from D3D9 draws keep their place when the host also passes an origin to `DrawRetainedInstances`; they stood one origin away before. Two different origins in one frame give a warning in the log, and the first one counts. Nothing changes for games and hosts that never move an origin.
+- Options: removed `rtx.scene.originShiftEvent`, because the instances always keep their history now. A config that still sets it loads as before. `rtx.accel.originTranslation` works without it (default off).
+- Commits: the commits of the pull request that adds this entry.
+- Tests: `tests/rtx/unit/test_render_origin.cpp`. `remix_testhost` has `--far-world`, `--origin-door`, `--origin-grid`, `--origin-step` and `--fly` to move the origin in each of the three ways.
+- Docs: [LargeWorldPrecision.md](LargeWorldPrecision.md), [RemixApi.md](RemixApi.md).
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

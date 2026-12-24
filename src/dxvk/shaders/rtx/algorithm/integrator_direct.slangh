@@ -25,6 +25,7 @@
 #include "rtx/utility/noise.slangh"
 #include "rtx/utility/color.slangh"
 #include "rtx/utility/packing.slangh"
+#include "rtx/utility/render_origin.slangh"
 #include "rtx/utility/debug_view_helpers.slangh"
 #include "rtx/utility/gbuffer_helpers.slangh"
 #include "rtx/concept/ray/ray.slangh"
@@ -671,7 +672,9 @@ void integrateDirectPathStoreOutputs(
     if (surfaceMediumIndex != SURFACE_INDEX_INVALID)
     {
       const float3 p = surfacePosition;
-      const float2 wp0 = (cb.isZUp != 0 ? p.xy : p.xz) * (cb.underwaterMetersPerUnit * cb.underwaterCausticScale);
+      // The pattern stays in place in the world when the render origin moves.
+      const float3 cachePosition = renderToCachePosition(surfacePosition);
+      const float2 wp0 = (cb.isZUp != 0 ? cachePosition.xy : cachePosition.xz) * (cb.underwaterMetersPerUnit * cb.underwaterCausticScale);
       const float t = cb.timeSinceStartSeconds * cb.underwaterCausticSpeed;
       float caustic = 0.0f;
       [unroll] for (int oct = 0; oct < 2; ++oct)

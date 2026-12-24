@@ -810,37 +810,125 @@ namespace dxvk {
   }
 
 
-  void SceneManager::applyWorldOrigin(const Vector3& origin) {
-    if (m_worldOriginValid && !(origin == m_worldOrigin)) {
-      // Old render position + old origin = new render position + new origin.
-      const Vector3 d = m_worldOrigin - origin;
-      uint32_t shifted = 0;
-      for (RtInstance* instance : m_instanceManager.getInstanceTable()) {
-        if (instance == nullptr) {
-          continue;
-        }
-        Matrix4 current = instance->surface.objectToWorld;
-        Matrix4 previous = instance->surface.prevObjectToWorld;
-        current[3].x += d.x;
-        current[3].y += d.y;
-        current[3].z += d.z;
-        previous[3].x += d.x;
-        previous[3].y += d.y;
-        previous[3].z += d.z;
-        instance->teleport(current, previous);
-        ++shifted;
-      }
-      if (shifted != 0) {
-        m_instanceManager.notifySceneChanged();
-      }
-      static uint32_t s_logs = 0;
-      if (s_logs++ < 32) {
-        Logger::info(str::format("[WorldOrigin] origin moved by (", -d.x, ", ", -d.y, ", ", -d.z,
-                                 ") render units; ", shifted, " instances re-expressed around the new origin"));
+  RenderOrigin::Result SceneManager::declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source) {
+    const uint32_t frame = m_device->getCurrentFrameId();
+    const bool mainCameraUpdated = getCamera().getLastUpdateFrame() == frame;
+    const bool wasKnown = m_renderOrigin.known();
+    const Vector3d before = m_renderOrigin.origin();
+    const RenderOrigin::Result result = m_renderOrigin.declare(origin, source, frame, mainCameraUpdated);
+    if (source == RenderOrigin::Source::GameValue && m_renderOrigin.known()) {
+      m_hasWorldOrigin = true;
+    }
+    if (!wasKnown && m_renderOrigin.known()) {
+      // What the host sent so far was relative to this origin, so nothing moves.
+      const Vector3d correction = m_renderOrigin.origin() - before;
+      m_retainedScene->adoptOrigin(correction);
+      for (RetainedExternalDraw& draw : m_retainedExternalDraws) {
+        draw.base.origin += correction;
       }
     }
-    m_worldOrigin = origin;
-    m_worldOriginValid = true;
+    noteRenderOriginResult(result, source);
+    return result;
+  }
+
+  void SceneManager::declareRenderOriginShift(const Vector3d& renderDelta) {
+    noteRenderOriginResult(m_renderOrigin.declareShift(renderDelta, m_device->getCurrentFrameId()),
+                           RenderOrigin::Source::ShiftEvent);
+  }
+
+  void SceneManager::ignoreWorldOrigin() {
+    if (m_hasWorldOrigin) {
+      m_hasWorldOrigin = false;
+      m_renderOrigin.forget();
+    }
+  }
+
+  void SceneManager::declareRetainedOrigin(const Vector3d& origin) {
+    if (!m_retainedScene->hasAbsoluteTransforms() && origin == Vector3d(0.0)) {
+      // A host that never passes an origin sends its retained transforms relative to the render origin.
+      m_drewRetainedWithoutOrigin = true;
+      return;
+    }
+    if (m_drewRetainedWithoutOrigin && !m_renderOrigin.known() && m_renderOrigin.renderToCacheOffset() == Vector3d(0.0)) {
+      // The host's origin was zero so far, so this one is a move away from there.
+      // Declaring zero would use up the frame's one origin.
+      m_renderOrigin.adopt(Vector3d(0.0));
+    }
+    m_drewRetainedWithoutOrigin = false;
+    // A retained frame that waited for the next device frame (RtxContext::drainSceneCommands) may still name the last
+    // origin. Absolute transforms are right around any origin, so they take the one the frame has.
+    const bool isConflict = declareRenderOrigin(origin, RenderOrigin::Source::RetainedDraw) == RenderOrigin::Result::Conflict;
+    m_retainedScene->setAbsoluteOrigin(isConflict ? m_renderOrigin.origin() : origin);
+  }
+
+  std::optional<Vector3d> SceneManager::worldOrigin() const {
+    return m_hasWorldOrigin && WorldOrigin::enable() ? std::make_optional(m_renderOrigin.origin()) : std::nullopt;
+  }
+
+  bool SceneManager::takeOriginShiftHistory(Vector3d& delta) {
+    if (!m_originShiftHistoryPending) {
+      return false;
+    }
+    delta = m_originShiftHistoryDelta;
+    m_originShiftHistoryDelta = Vector3d(0.0);
+    m_originShiftHistoryPending = false;
+    return true;
+  }
+
+  void SceneManager::noteRenderOriginResult(RenderOrigin::Result result, RenderOrigin::Source source) {
+    if (result == RenderOrigin::Result::Conflict) {
+      ONCE(Logger::warn("[RenderOrigin] The host told two different render origins in one frame. The first one counts. "
+                        "Further cases are not logged."));
+    } else if (result == RenderOrigin::Result::Shift) {
+      const Vector3d delta = m_renderOrigin.lastShiftDelta();
+      applyRenderOriginShift(delta);
+      constexpr uint32_t kMaxLogs = 32;
+      if (m_renderOriginLogs < kMaxLogs) {
+        ++m_renderOriginLogs;
+        static constexpr const char* kSources[] = { "game values", "DrawRetainedInstances", "ORIGIN_SHIFT event" };
+        const Vector3d& origin = m_renderOrigin.origin();
+        Logger::info(str::format("[RenderOrigin] frame ", m_device->getCurrentFrameId(), ": origin moved by (", -delta.x, ", ",
+                                 -delta.y, ", ", -delta.z, ") to (", origin.x, ", ", origin.y, ", ", origin.z, "), told by the ",
+                                 kSources[uint32_t(source)],
+                                 m_renderOriginLogs == kMaxLogs ? ". Further moves are not logged." : ""));
+      }
+    }
+    m_cameraManager.setRenderOrigin(m_renderOrigin);
+  }
+
+  void SceneManager::applyRenderOriginShift(const Vector3d& delta) {
+    ScopedCpuProfileZone();
+    const uint32_t frame = m_device->getCurrentFrameId();
+    m_cameraManager.shiftOrigin(delta);
+    m_pendingCutFrom = render_origin::shift(m_pendingCutFrom, delta);
+
+    // rtx.accel.originTranslation: the merged BLASes follow through their TLAS instance.
+    const bool translateMergedBlas = RtxOptions::originTranslation();
+    if (translateMergedBlas) {
+      m_accelManager.onOriginShift(delta);
+    }
+    for (RtInstance* instance : m_instanceManager.getInstanceTable()) {
+      if (instance == nullptr) {
+        continue;
+      }
+      // A draw of this frame placed its instance around the new origin. The retained scene stamps its instances without
+      // a draw, so those always move.
+      const uint64_t owner = instance->getSceneOwnedHandle();
+      const bool isDrawnEachFrame = owner == 0 || (owner & TransientLane::kIdBit) != 0;
+      instance->shiftOrigin(delta, isDrawnEachFrame && instance->getFrameLastUpdated() == frame, translateMergedBlas);
+    }
+    m_instanceManager.notifySceneChanged();
+    m_drawCallTracker.shiftOrigin(delta);
+    m_retainedScene->shiftOrigin(delta);
+    m_lightManager.shiftOrigin(delta);
+    m_gameLights->shiftOrigin(delta);
+    m_rayPortalManager.shiftOrigin(delta);
+    for (RetainedExternalDraw& draw : m_retainedExternalDraws) {
+      draw.base.onShift(m_retainedScene->origin(), frame);
+    }
+
+    m_originShiftHistoryDelta += delta;
+    m_originShiftHistoryPending = true;
   }
 
   void SceneManager::onFrameEnd(Rc<DxvkContext> ctx, bool raytracedThisFrame) {
@@ -3880,10 +3968,8 @@ namespace dxvk {
     m_terrainBaker->prepareSceneData(ctx);
 
     {
-      const Vector3 origin = m_cameraManager.getWorldOrigin();
-      const Vector3d originD(origin.x, origin.y, origin.z);
-      const bool hasOrigin = WorldOrigin::enable() && m_cameraManager.hasWorldOrigin();
-      m_zoneManager.update(*m_pReplacer, hasOrigin ? &originD : nullptr, getCamera().getPosition(/*freecam=*/true));
+      const std::optional<Vector3d> origin = worldOrigin();
+      m_zoneManager.update(*m_pReplacer, origin.has_value() ? &*origin : nullptr, getCamera().getPosition(/*freecam=*/true));
     }
 
     // Binds every instance's mesh to its cached SCCR shell buffer and builds the missing ones. This runs after garbage
@@ -4387,19 +4473,21 @@ namespace dxvk {
     m_retainedScene->describe(handle, std::move(state));
   }
 
-  void SceneManager::setRetainedExternalDrawLegacy(uint64_t handle, ExternalDrawState&& state) {
-    const Matrix4 absolute = state.drawCall.getTransformData().objectToWorld;
+  void SceneManager::setRetainedExternalDrawLegacy(uint64_t handle, ExternalDrawState&& state,
+                                                   const render_origin::Base& base) {
+    const Matrix4 objectToWorld = state.drawCall.getTransformData().objectToWorld;
     const auto found = m_retainedExternalIndex.find(handle);
     if (found != m_retainedExternalIndex.end()) {
       auto& entry = m_retainedExternalDraws[found->second];
-      entry.absoluteObjectToWorld = absolute;
+      entry.hostObjectToWorld = objectToWorld;
+      entry.base = base;
       entry.state = std::move(state);
       entry.described = true;
       unpinRetained(found->second);
       return;
     }
     m_retainedExternalIndex.emplace(handle, m_retainedExternalDraws.size());
-    m_retainedExternalDraws.push_back(RetainedExternalDraw { handle, std::move(state), absolute, true, true });
+    m_retainedExternalDraws.push_back(RetainedExternalDraw { handle, std::move(state), objectToWorld, base, true, true });
     if (m_retainedPins.size() + 1 == m_retainedExternalDraws.size()) {
       m_retainedPins.push_back(RetainedPin {});
     }
@@ -4409,14 +4497,16 @@ namespace dxvk {
     m_retainedScene->setTransform(handle, objectToWorld);
   }
 
-  void SceneManager::setRetainedExternalDrawTransformLegacy(uint64_t handle, const Matrix4& objectToWorld) {
+  void SceneManager::setRetainedExternalDrawTransformLegacy(uint64_t handle, const Matrix4& objectToWorld,
+                                                            const render_origin::Base& base) {
     const auto found = m_retainedExternalIndex.find(handle);
     if (found != m_retainedExternalIndex.end()) {
-      Matrix4& current = m_retainedExternalDraws[found->second].absoluteObjectToWorld;
-      if (!(current == objectToWorld)) {
+      RetainedExternalDraw& entry = m_retainedExternalDraws[found->second];
+      if (!(entry.hostObjectToWorld == objectToWorld) || !(entry.base.origin == base.origin)) {
         unpinRetained(found->second);
       }
-      current = objectToWorld;
+      entry.hostObjectToWorld = objectToWorld;
+      entry.base = base;
     }
   }
 
@@ -4774,13 +4864,13 @@ namespace dxvk {
       inputs.assetEpoch = m_retainedSteadyAssetEpoch;
       const uint64_t textureGeneration = m_device->getCommon()->getTextureManager().getTextureCacheGeneration();
       inputs.textureCacheGeneration = textureGeneration;
-      inputs.sceneOrigin = m_retainedSceneOrigin;
+      inputs.placementEpoch = m_retainedScene->placementEpoch();
       inputs.hiddenPolicy = hiddenPolicy;
       const bool changed =
         inputs.trackerEpoch != m_retainedPinInputs.trackerEpoch ||
         inputs.assetEpoch != m_retainedPinInputs.assetEpoch ||
         inputs.textureCacheGeneration != m_retainedPinInputs.textureCacheGeneration ||
-        !(inputs.sceneOrigin == m_retainedPinInputs.sceneOrigin) ||
+        inputs.placementEpoch != m_retainedPinInputs.placementEpoch ||
         inputs.hiddenPolicy != m_retainedPinInputs.hiddenPolicy;
       // The steady path itself rejects every entry while these hold, so no entry may stay pinned.
       const bool preserveBlocked = RtxOptionManager::isDrawcallTranslationInvalid() ||
@@ -4813,9 +4903,9 @@ namespace dxvk {
         if (!entry.hiddenFromTlas) {
           setRetainedExternalDrawHiddenFromTlas(entry, true);
         }
-        // Keep the instance, its BLAS and geometry alive without replaying it. Its
-        // transform may go stale (scene origin moves) while hidden; the full replay on
-        // return corrects it before it re-enters the TLAS.
+        // Keep the instance, its BLAS and geometry alive without replaying it. An origin
+        // shift moves it with the rest of the scene, and the full replay on return sets its
+        // exact transform before it re-enters the TLAS.
         if (entry.hasFullReplay) {
           if (ReplacementInstance* replacementInstance =
                 m_drawCallTracker.findReplacementInstanceByIdentity(entry.identityHash)) {
@@ -4835,10 +4925,7 @@ namespace dxvk {
         return;
       }
 
-      Matrix4 objectToWorld = entry.absoluteObjectToWorld;
-      objectToWorld[3].x -= m_retainedSceneOrigin.x;
-      objectToWorld[3].y -= m_retainedSceneOrigin.y;
-      objectToWorld[3].z -= m_retainedSceneOrigin.z;
+      const Matrix4 objectToWorld = m_retainedScene->rebase(entry.hostObjectToWorld, entry.base);
 
       bool tookSteady = false;
       if (tryPreserveRetainedExternalDraw(entry, objectToWorld, steadyOn, verifySteady, &tookSteady)) {
@@ -5294,6 +5381,7 @@ namespace dxvk {
 
     const ReplacementInstance::LookupKey externalKey { identityHash, spatialMapHash, matHash, vertexPositionHash, worldPos, xform };
     ReplacementInstance* replacementInstance = m_drawCallTracker.findOrCreateReplacementInstance(externalKey);
+    replacementInstance->identityHashHasTransform = !retainedOwnMap;
 
     // A frontend-resolved description has no mesh replacement here: the frontend resolved it, and its `mesh` only keys
     // geometry sharing.

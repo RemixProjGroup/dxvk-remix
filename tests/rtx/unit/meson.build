@@ -459,4 +459,10 @@ exe = executable('test_slot_ranges', files('test_slot_ranges.cpp'), win_subsyste
 test('test_slot_ranges', exe, env: test_env)
 tests += exe
 
+# The render origin's declarations, shifts and rebasing (self-contained, no runtime link).
+exe = executable('test_render_origin', files('test_render_origin.cpp', '../../../src/dxvk/rtx_render/rtx_render_origin.cpp'),
+  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_render_origin', exe, env: test_env)
+tests += exe
+
 alias_target('unit_tests', tests)

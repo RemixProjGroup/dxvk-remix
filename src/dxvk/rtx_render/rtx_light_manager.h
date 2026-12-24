@@ -225,6 +225,11 @@ public:
   // A camera cut kept the scene. Sleeping static lights last touched
   // before it are collected like awake ones, as a clear would have removed them.
   void setKeptCutFrame(uint32_t frame) { m_keptCutFrame = frame; }
+  // The render origin moved (rtx_render_origin.h): every kept light moves by delta and keeps its identity and buffer slot.
+  // A light sent in this frame is already around the new origin and stays.
+  void shiftOrigin(const Vector3d& delta);
+  // Moves the lights in the light buffer, which prepareSceneData turns into last frame's buffer. Called before it.
+  void shiftUploadedLights(const Rc<DxvkContext>& ctx, const Vector3d& delta);
 
   void dynamicLightMatching();
 

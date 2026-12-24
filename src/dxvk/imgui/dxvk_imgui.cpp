@@ -4390,7 +4390,6 @@ namespace dxvk {
         ImGui::TreePop();
       }
       if (ImGui::TreeNode("Scene Interface")) {
-        RemixGui::Checkbox("Scene: Origin Shift as One Event", &scene::Options::originShiftEventObject());
         RemixGui::Checkbox("Scene: Origin Shift Translates Merged BLAS (no rebuild)", &RtxOptions::originTranslationObject());
         RemixGui::Checkbox("API: External Preserve Path", &RtxOptions::enableExternalPreservePathObject());
         ImGui::TreePop();

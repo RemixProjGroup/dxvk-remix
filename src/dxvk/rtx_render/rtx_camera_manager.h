@@ -24,6 +24,7 @@
 #include "rtx_camera.h"
 #include "rtx_free_camera.h"
 #include "rtx_option.h"
+#include "rtx_render_origin.h"
 #include "rtx_types.h"
 #include "rtx_common_object.h"
 #include "rtx_matrix_helpers.h"
@@ -62,16 +63,10 @@ namespace dxvk {
     // the Main camera's cut registration and the last-set camera type.
     void applyFrameCamera(CameraType::Enum cameraType, const Matrix4& worldToView, const Matrix4& viewToProjection);
     void processExternalCamera(CameraType::Enum type, const Matrix4& worldToView, const Matrix4& viewToProjection);
-    // rtx.worldOrigin.enable: worldOrigin is the host's render origin for this camera (render units,
-    // render position + origin = world position), or null. When it moved since this camera's last update, the
-    // camera's history is re-expressed around the new origin first (see rtx_fork_camera_origin.h).
     // preciseWorldToView (rtx.worldOrigin.preciseCamera): the host camera's world-to-view in double; replaces the
     // float matrix, whose translation is otherwise rounded at world magnitude every frame.
     void processExternalCamera(CameraType::Enum type, const Matrix4& worldToView, const Matrix4& viewToProjection,
-                               const Vector3* worldOrigin, const Matrix4d* preciseWorldToView = nullptr);
-    // The Main camera's current host world origin (zero when none has been published).
-    const Vector3& getWorldOrigin() const { return m_externalCameraOrigins[CameraType::Main]; }
-    bool hasWorldOrigin() const { return m_externalCameraOriginValid[CameraType::Main]; }
+                               const Matrix4d* preciseWorldToView);
 
     uint32_t getLastCameraCutFrameId() const { return m_lastCameraCutFrameId; }
     bool isCameraCutThisFrame() const;
@@ -79,9 +74,11 @@ namespace dxvk {
     // Scene interface (remixapi_CameraInfoFrameEventsEXT): a cut the host stated. Restarts temporal history this
     // frame; unlike a detected cut it never clears the scene.
     void signalCameraCut();
-    // ...ORIGIN_SHIFT: re-expresses the camera's history after the host moved its render origin by offset (new
-    // render position = old + offset). Before the camera's update this frame; a second call in a frame is ignored.
-    void shiftCameraHistory(CameraType::Enum type, const Vector3& offset);
+
+    // Moves every camera's kept views, and the free camera, by a shift of the render origin (rtx_render_origin.h), so
+    // the shift is neither motion nor a camera cut. Views that were set in this frame are around the new origin already.
+    void shiftOrigin(const Vector3d& delta);
+    void setRenderOrigin(const RenderOrigin& origin);
 
   private:
     template<
@@ -107,13 +104,8 @@ namespace dxvk {
     uint32_t m_lastCameraCutFrameId = -1;
     uint32_t m_lastCameraViewHistoryInvalidationFrameId = -1;
     fast_unordered_cache<DecomposeProjectionParams> m_decompositionCache;
-    std::array<Vector3, CameraType::Count> m_externalCameraOrigins {};
-    std::array<bool, CameraType::Count> m_externalCameraOriginValid {};
 
     DecomposeProjectionParams getOrDecomposeProjection(const Matrix4& viewToProjection);
-    void shiftCameraOrigin(CameraType::Enum type, const Vector3& offset);
-    void updateExternalCamera(CameraType::Enum type, const Matrix4& worldToView, const Matrix4& viewToProjection,
-                              const Matrix4d* preciseWorldToView);
 
     RTX_OPTION("rtx", bool, rayPortalEnabled, false, "Enables ray portal support. Note this requires portal texture hashes to be set for the ray portal geometries in rtx.rayPortalModelTextureHashes.");
   };

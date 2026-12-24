@@ -458,7 +458,10 @@ namespace dxvk {
 
     void SceneInterface::drawRetainedInstances(const FrameInfo& frame) {
       applyFog(m_ctx.getSceneManager(), frame.fog);
-      m_ctx.commitRetainedExternalGeometry(frame.sceneOrigin.value_or(m_ctx.getSceneManager().retainedScene().origin()));
+      if (frame.sceneOrigin.has_value()) {
+        m_ctx.getSceneManager().declareRetainedOrigin(Vector3d { *frame.sceneOrigin });
+      }
+      m_ctx.commitRetainedExternalGeometry();
     }
 
     void SceneInterface::beginFrame() {
@@ -475,7 +478,10 @@ namespace dxvk {
 
     void SceneInterface::endFrame(const FrameInfo& frame) {
       applyFog(m_ctx.getSceneManager(), frame.fog);
-      m_ctx.getSceneManager().retainedScene().frontendFrame(&m_ctx, frame.sceneOrigin);
+      if (frame.sceneOrigin.has_value()) {
+        m_ctx.getSceneManager().declareRetainedOrigin(Vector3d { *frame.sceneOrigin });
+      }
+      m_ctx.getSceneManager().retainedScene().frontendFrame(&m_ctx);
     }
 
     void SceneInterface::setupCamera(const CameraSetup& camera) {
@@ -487,17 +493,19 @@ namespace dxvk {
       }
       CameraManager& cameras = sceneManager.getCameraManager();
       const CameraType::Enum type = toCameraType(camera.view);
-      const Vector3* worldOrigin = camera.worldOrigin.has_value() ? &*camera.worldOrigin : nullptr;
-      if (worldOrigin != nullptr && type == CameraType::Main) {
-        sceneManager.applyWorldOrigin(*worldOrigin);
+      // A move of the render origin moves everything kept, before this camera's update turns its last view into history.
+      if (camera.worldOrigin.has_value()) {
+        sceneManager.declareRenderOrigin(*camera.worldOrigin, RenderOrigin::Source::GameValue);
+      } else if (!WorldOrigin::enable()) {
+        sceneManager.ignoreWorldOrigin();
       }
       if (camera.events & kFrameEventOriginShift) {
-        cameras.shiftCameraHistory(type, camera.originShift);
+        sceneManager.declareRenderOriginShift(Vector3d { camera.originShift });
       }
       // rtx.worldOrigin.preciseCamera keeps the camera's position in double. The float world-to-view translation is
       // rounded at world magnitude differently every frame as the camera turns, which a view model at arm's length shows.
       const bool precise = camera.preciseWorldToView.has_value() && WorldOrigin::preciseCamera();
-      cameras.processExternalCamera(type, camera.worldToView, camera.viewToProjection, worldOrigin,
+      cameras.processExternalCamera(type, camera.worldToView, camera.viewToProjection,
                                     precise ? &*camera.preciseWorldToView : nullptr);
       if ((camera.events & (kFrameEventCameraCut | kFrameEventHistoryInvalid)) && type == CameraType::Main) {
         cameras.signalCameraCut();

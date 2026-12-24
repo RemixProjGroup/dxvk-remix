@@ -647,6 +647,10 @@ struct RaytraceArgs {
   // (viewModelEmissiveReferenceExposure / exposure), see resolve.slangh. 0 = off.
   float viewModelEmissiveExposureScale;
 
+  // Render position + this offset = position in cache space, which does not move when the render origin does
+  // (render_origin.slangh). Zero until the host moves the origin.
+  vec3 renderToCacheOffset;
+
   // NOTE: Add structs to the top section of RaytraceArgs, not the bottom.
   // NOTE: bool does not work in debug builds, use uint instead.
 };

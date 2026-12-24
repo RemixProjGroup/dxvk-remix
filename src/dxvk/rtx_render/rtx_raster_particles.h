@@ -102,6 +102,10 @@ namespace dxvk {
       float skyLight = 0.0f;
     };
 
+    // The render origin moved (rtx_render_origin.h). Returns the buffer of last frame's particles (RasterParticle), which
+    // the caller moves on the GPU, or null while there are none.
+    const Rc<DxvkBuffer>& shiftOrigin(const Vector3d& delta);
+
     // Queues a host batch for this frame's draw, which takes every batch queued since the last one.
     // Runs on the render thread, in order with the frame's instances.
     void queueHostBatch(RtxContext& ctx, HostBatch&& batch);

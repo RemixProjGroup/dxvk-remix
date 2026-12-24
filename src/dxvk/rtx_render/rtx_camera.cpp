@@ -41,6 +41,19 @@ namespace dxvk
     return Vector3{ getViewToWorld(freecam)[3].xyz() };
   }
 
+  Vector3 RtCamera::getCachePosition(bool freecam) const {
+    return Vector3{ getViewToWorld(freecam)[3].xyz() + m_renderToCacheOffset };
+  }
+
+  Matrix4d RtCamera::getCacheWorldToView(bool freecam) const {
+    // worldToView * translate(-offset) only changes the translation column.
+    Matrix4d result = getWorldToView(freecam);
+    if (m_renderToCacheOffset != Vector3d(0.0)) {
+      result[3] = result * Vector4d(-m_renderToCacheOffset, 1.0);
+    }
+    return result;
+  }
+
   Vector3 RtCamera::getDirection(bool freecam) const {
     // Note: To get a "forward" direction in world space, the basis vector mapping world to view space's Z axis
     // is used, but unlike the up/right vectors we must consider which direction the projection matrix is treating as
@@ -427,9 +440,33 @@ namespace dxvk
     m_artificalWorldOffset += worldOffset;
   }
 
-  void RtCamera::shiftFreeCameraHistory(const Vector3& worldOffset) {
-    m_matCache[MatrixType::FreeCamViewToWorld][3].xyz() += Vector3d{ worldOffset };
-    m_matCache[MatrixType::FreeCamWorldToView] = inverse(m_matCache[MatrixType::FreeCamViewToWorld]);
+  void RtCamera::shiftOrigin(const Vector3d& delta, bool historyOnly, bool freeViewMoved) {
+    if (m_firstUpdate) {
+      return;
+    }
+    const auto shiftView = [&](MatrixType viewToWorld, MatrixType worldToView) {
+      m_matCache[viewToWorld][3].xyz() += delta;
+      m_matCache[worldToView] = inverse(m_matCache[viewToWorld]);
+    };
+    if (!historyOnly) {
+      shiftView(MatrixType::ViewToWorld, MatrixType::WorldToView);
+      m_matCachef[MatrixType::WorldToView] = m_matCache[MatrixType::WorldToView];
+    }
+    if (!historyOnly || !freeViewMoved) {
+      shiftView(MatrixType::FreeCamViewToWorld, MatrixType::FreeCamWorldToView);
+      m_matCachef[MatrixType::FreeCamWorldToView] = m_matCache[MatrixType::FreeCamWorldToView];
+    }
+    if (historyOnly && m_type == CameraType::Main && isFreeCameraEnabled()) {
+      // Only one of the two views moved.
+      m_matCache[MatrixType::ViewToWorldToFreeCamViewToWorld] =
+        m_matCache[MatrixType::WorldToView] * m_matCache[MatrixType::FreeCamViewToWorld];
+    }
+    shiftView(MatrixType::PreviousViewToWorld, MatrixType::PreviousWorldToView);
+    shiftView(MatrixType::PreviousPreviousViewToWorld, MatrixType::PreviousPreviousWorldToView);
+    m_matCache[MatrixType::UncorrectedPreviousViewToWorld][3].xyz() += delta;
+    shiftView(MatrixType::FreeCamPreviousViewToWorld, MatrixType::FreeCamPreviousWorldToView);
+    shiftView(MatrixType::FreeCamPreviousPreviousViewToWorld, MatrixType::FreeCamPreviousPreviousWorldToView);
+    // The translated world matrices hold no position.
   }
 
   RtCamera::RtCameraSetting RtCamera::getRecordableSetting() const {

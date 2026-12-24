@@ -249,6 +249,9 @@ namespace dxvk
     Vector3 m_artificalWorldOffset = Vector3(0.f);
     Vector3 m_previousArtificalWorldOffset = Vector3(0.f);
 
+    // Render position + this offset = the position in the cache space of the render origin (rtx_render_origin.h).
+    Vector3d m_renderToCacheOffset = Vector3d(0.0);
+
     uint32_t m_lastViewHistoryInvalidationFrameId = kInvalidFrameIndex;
 
     // Note: Start the camera off as invalid until it is set properly.
@@ -313,8 +316,11 @@ namespace dxvk
     void applyArtificialWorldOffset(const Vector3& worldOffset);
     const Vector3& getArtificialWorldOffset() const { return m_artificalWorldOffset; }
     const Vector3& getPreviousArtificialWorldOffset() const { return m_previousArtificalWorldOffset; }
-    // Moves the free camera's last view by an offset, before update() turns it into the previous one.
-    void shiftFreeCameraHistory(const Vector3& worldOffset);
+    // Moves everything the camera keeps by a shift of the render origin (rtx_render_origin.h).
+    // historyOnly: this frame's view is already set around the new origin, so only the earlier views move.
+    // freeViewMoved: this frame's free view was placed beside the game's camera, so it is around the new origin, too.
+    void shiftOrigin(const Vector3d& delta, bool historyOnly, bool freeViewMoved);
+    void setRenderToCacheOffset(const Vector3d& offset) { m_renderToCacheOffset = offset; }
 
     bool isValid(const uint32_t frameIdx) const { return m_frameLastTouched == frameIdx; }
     uint32_t getLastUpdateFrame() const { return m_frameLastTouched; }
@@ -325,6 +331,11 @@ namespace dxvk
     Vector3 getRight(bool freecam = true) const;
 
     Vector3 getPreviousPosition(bool freecam = true) const;
+
+    // The camera in cache space, for history that keeps its own record of the camera. A shift of the render origin is
+    // no camera move there. The same as the plain getters for a host whose origin never moved.
+    Vector3 getCachePosition(bool freecam = true) const;
+    Matrix4d getCacheWorldToView(bool freecam = true) const;
 
     // Note: getNearPlane() / getFarPlane() return values
     // corresponding to the viewToProjection matrix passed into update(..),

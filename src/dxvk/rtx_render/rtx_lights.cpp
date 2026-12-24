@@ -29,6 +29,7 @@
 #include "rtx_light_utils.h"
 #include "rtx_global_volumetrics.h"
 #include "rtx_options.h"
+#include "rtx_render_origin.h"
 #include "../../util/util_global_time.h"
 #include "rtx_host_calibration.h"
 
@@ -547,6 +548,18 @@ bool RtSphereLight::validateParameters(
   return true;
 }
 
+void RtSphereLight::shiftOrigin(const Vector3d& delta) {
+  const XXH64_hash_t keptHash = m_cachedHash;
+  updateCachedHash();
+  const bool isForcedHash = m_cachedHash != keptHash;
+  m_position = render_origin::shift(m_position, delta);
+  if (isForcedHash) {
+    m_cachedHash = keptHash;
+  } else {
+    updateCachedHash();
+  }
+}
+
 void RtSphereLight::updateCachedHash() {
   XXH64_hash_t h = (XXH64_hash_t)RtLightType::Sphere;
 
@@ -722,6 +735,11 @@ bool RtRectLight::validateParameters(
   return true;
 }
 
+void RtRectLight::shiftOrigin(const Vector3d& delta) {
+  m_position = render_origin::shift(m_position, delta);
+  updateCachedHash();
+}
+
 void RtRectLight::updateCachedHash() {
   XXH64_hash_t h = (XXH64_hash_t)RtLightType::Rect;
 
@@ -895,6 +913,11 @@ bool RtDiskLight::validateParameters(
   return true;
 }
 
+void RtDiskLight::shiftOrigin(const Vector3d& delta) {
+  m_position = render_origin::shift(m_position, delta);
+  updateCachedHash();
+}
+
 void RtDiskLight::updateCachedHash() {
   XXH64_hash_t h = (XXH64_hash_t)RtLightType::Disk;
 
@@ -1032,6 +1055,11 @@ bool RtCylinderLight::validateParameters(
   }
 
   return true;
+}
+
+void RtCylinderLight::shiftOrigin(const Vector3d& delta) {
+  m_position = render_origin::shift(m_position, delta);
+  updateCachedHash();
 }
 
 void RtCylinderLight::updateCachedHash() {
@@ -1359,6 +1387,36 @@ void RtLight::applyTransform(const Matrix4& lightToWorld) {
 
   if (m_gobo != nullptr) {
     m_goboUp = safeNormalize(Matrix3(lightToWorld) * m_goboUp, Vector3(0.0f, 1.0f, 0.0f));
+  }
+}
+
+void RtLight::shiftOrigin(const Vector3d& delta) {
+  switch (m_type) {
+  case RtLightType::Sphere:
+    m_sphereLight.shiftOrigin(delta);
+    break;
+  case RtLightType::Rect:
+    m_rectLight.shiftOrigin(delta);
+    break;
+  case RtLightType::Disk:
+    m_diskLight.shiftOrigin(delta);
+    break;
+  case RtLightType::Cylinder:
+    m_cylinderLight.shiftOrigin(delta);
+    break;
+  case RtLightType::Distant:
+    break;
+  }
+
+  switch (m_anticullingType) {
+  case RtLightAntiCullingType::MeshReplacement:
+    m_originalMeshTransform = render_origin::shift(m_originalMeshTransform, delta);
+    break;
+  case RtLightAntiCullingType::GameLight:
+    m_originalPosition = render_origin::shift(m_originalPosition, delta);
+    break;
+  case RtLightAntiCullingType::Ignore:
+    break;
   }
 }
 

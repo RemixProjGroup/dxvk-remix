@@ -124,6 +124,10 @@ public:
   // rtx.accel.originTranslation: the whole scene was translated (origin shift). Same as teleport(objectToWorld,
   // prevObjectToWorld) but the BLAS is not marked dirty: AccelManager translates the merged BLAS holding it.
   void shiftOrigin(const Matrix4& objectToWorld, const Matrix4& prevObjectToWorld);
+  // Moves the instance by a shift of the render origin (rtx_render_origin.h), which is no motion.
+  // historyOnly: this frame's draw already placed the instance around the new origin, so only its history moves.
+  // translateMergedBlas (rtx.accel.originTranslation): AccelManager moves the merged BLAS that holds the instance.
+  void shiftOrigin(const Vector3d& delta, bool historyOnly, bool translateMergedBlas);
   
   // Move to the new transform and retain previous transforms as history (call the first time a transform changes per frame)
   bool move(const Matrix4& objectToWorld);

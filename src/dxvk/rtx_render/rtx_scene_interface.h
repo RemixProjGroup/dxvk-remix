@@ -40,9 +40,6 @@ namespace dxvk {
 
     class Options {
     public:
-      RTX_OPTION("rtx.scene", bool, originShiftEvent, false,
-                 "A scene-origin change shifts the scene's instances as one event, which "
-                 "keeps their history, instead of moving each one. The moved instances keep their merged BLAS.");
       RTX_OPTION("rtx.scene", uint32_t, selfCheckFrames, 0,
                  "Diagnostic for the retained scene: every this many frames, compares every instance the scene "
                  "owns with the host's description (transform, hidden state and material). Mismatches are logged as "

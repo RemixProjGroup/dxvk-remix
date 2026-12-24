@@ -181,9 +181,12 @@ namespace dxvk {
     View update(const Matrix4d& gameViewToWorld, bool isLHS, float gameFieldOfView);
 
     // Moves the camera with the host's render origin.
-    void shiftOrigin(const Vector3& offset);
+    // gameCameraMoved: this frame's view of the game was already around the new origin.
+    void shiftOrigin(const Vector3d& shift, bool gameCameraMoved);
+    // Whether the last update put the camera beside the game's camera.
+    bool isPlacedByGameCamera() const { return m_isPlacedByGameCamera; }
     // Tells where the host's render origin is in the world. A host that only reports its moves starts at zero.
-    void setWorldOrigin(const Vector3& origin) { m_worldOrigin = Vector3d { origin }; }
+    void setWorldOrigin(const Vector3d& origin) { m_worldOrigin = origin; }
 
     // Returns the lens for the depth of field effect.
     // Returns nothing while the effect keeps its own settings.
@@ -344,6 +347,7 @@ namespace dxvk {
     double m_lastStepSeconds = 0.0;
     // Where the host's render origin is in the world.
     Vector3d m_worldOrigin { 0.0, 0.0, 0.0 };
+    bool m_isPlacedByGameCamera = false;
 
     // A glide to another place. The places are in the world.
     struct Glide {

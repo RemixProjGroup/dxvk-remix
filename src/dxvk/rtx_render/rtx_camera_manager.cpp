@@ -22,7 +22,6 @@
 #include "rtx_camera_manager.h"
 
 #include "dxvk_device.h"
-#include "rtx_fork_camera_origin.h"
 
 namespace dxvk {
 
@@ -97,64 +96,31 @@ namespace dxvk {
     getMainCamera().invalidateViewHistory(m_device->getCurrentFrameId());
   }
 
-  void CameraManager::shiftCameraHistory(CameraType::Enum type, const Vector3& offset) {
-    if (type >= CameraType::Count) {
-      return;
+  void CameraManager::shiftOrigin(const Vector3d& delta) {
+    const uint32_t frameId = m_device->getCurrentFrameId();
+    for (RtCamera& camera : m_cameras) {
+      camera.shiftOrigin(delta, camera.getLastUpdateFrame() == frameId, m_freeCamera.isPlacedByGameCamera());
     }
-    RtCamera& camera = getCamera(type);
-    if (camera.getLastUpdateFrame() != m_device->getCurrentFrameId() && offset != Vector3(0.0f)) {
-      shiftCameraOrigin(type, offset);
-    }
+    m_freeCamera.shiftOrigin(delta, getMainCamera().getLastUpdateFrame() == frameId);
   }
 
-  void CameraManager::shiftCameraOrigin(CameraType::Enum type, const Vector3& offset) {
-    RtCamera& camera = getCamera(type);
-    // A camera updated in this frame is already placed around the new origin. The free camera would then follow the
-    // game's camera by the origin move and be moved by it a second time here.
-    assert(camera.getLastUpdateFrame() != m_device->getCurrentFrameId());
-    camera.applyArtificialWorldOffset(offset);
-    if (type == CameraType::Main) {
-      camera.shiftFreeCameraHistory(offset);
-      m_freeCamera.shiftOrigin(offset);
+  void CameraManager::setRenderOrigin(const RenderOrigin& origin) {
+    for (RtCamera& camera : m_cameras) {
+      camera.setRenderToCacheOffset(origin.renderToCacheOffset());
     }
-  }
-
-  void CameraManager::processExternalCamera(CameraType::Enum type,
-                                            const Matrix4& worldToView,
-                                            const Matrix4& viewToProjection,
-                                            const Vector3* worldOrigin,
-                                            const Matrix4d* preciseWorldToView) {
-    if (worldOrigin != nullptr && type < CameraType::Count) {
-      // Ported from BetaRT (sambow23/dxvk-remix-gmod, commit 11761453a). Shift last frame's camera
-      // into this frame's render origin before update() turns it into the previous camera, so an origin move is
-      // neither motion nor a camera cut. Only once per frame: update() ignores a second call in the same frame.
-      RtCamera& camera = getCamera(type);
-      if (camera.getLastUpdateFrame() != m_device->getCurrentFrameId()) {
-        const Vector3 previousHistoryOffset = fork_camera_origin::calculatePreviousCameraHistoryOffset(
-          m_externalCameraOriginValid[type], m_externalCameraOrigins[type], *worldOrigin);
-        if (previousHistoryOffset != Vector3(0.0f)) {
-          shiftCameraOrigin(type, previousHistoryOffset);
-        }
-        m_externalCameraOrigins[type] = *worldOrigin;
-        m_externalCameraOriginValid[type] = true;
-        if (type == CameraType::Main) {
-          m_freeCamera.setWorldOrigin(*worldOrigin);
-        }
-      }
-    }
-    updateExternalCamera(type, worldToView, viewToProjection, preciseWorldToView);
+    m_freeCamera.setWorldOrigin(origin.origin());
   }
 
   void CameraManager::processExternalCamera(CameraType::Enum type,
                                             const Matrix4& worldToView,
                                             const Matrix4& viewToProjection) {
-    updateExternalCamera(type, worldToView, viewToProjection, nullptr);
+    processExternalCamera(type, worldToView, viewToProjection, nullptr);
   }
 
-  void CameraManager::updateExternalCamera(CameraType::Enum type,
-                                           const Matrix4& worldToView,
-                                           const Matrix4& viewToProjection,
-                                           const Matrix4d* preciseWorldToView) {
+  void CameraManager::processExternalCamera(CameraType::Enum type,
+                                            const Matrix4& worldToView,
+                                            const Matrix4& viewToProjection,
+                                            const Matrix4d* preciseWorldToView) {
     DecomposeProjectionParams decomposeProjectionParams = getOrDecomposeProjection(viewToProjection);
 
     getCamera(type).update(

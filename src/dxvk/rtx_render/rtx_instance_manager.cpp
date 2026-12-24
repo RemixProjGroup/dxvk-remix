@@ -35,6 +35,7 @@
 #include "rtx_options.h"
 #include "rtx_materials.h"
 #include "rtx_ray_portal_manager.h"
+#include "rtx_render_origin.h"
 #include "rtx_terrain_baker.h"
 
 #include "../../util/util_global_time.h"
@@ -348,6 +349,27 @@ namespace dxvk {
     surface.normalObjectToWorld = transpose(inverse(Matrix3(surface.objectToWorld)));
     surface.prevObjectToWorld = prevObjectToWorld;
     onTransformChanged();
+  }
+
+  void RtInstance::shiftOrigin(const Vector3d& delta, bool historyOnly, bool translateMergedBlas) {
+    const Matrix4 previous = render_origin::shift(surface.prevObjectToWorld, delta);
+    if (historyOnly) {
+      // The merged BLAS is not translated with the shift, since this instance stays in place.
+      if (teleport(surface.objectToWorld, previous)) {
+        surface.isStatic = false;
+      }
+      return;
+    }
+    const Matrix4 current = render_origin::shift(surface.objectToWorld, delta);
+    if (translateMergedBlas) {
+      shiftOrigin(current, previous);
+    } else {
+      teleport(current, previous);
+    }
+    if (surface.eyeParams) {
+      // eyeParams are baked in render space (see RtEyeParams).
+      surface.eyeParams->eyeballOrigin = render_origin::shift(surface.eyeParams->eyeballOrigin, delta);
+    }
   }
 
   void RtInstance::teleportWithHistory(const Matrix4& oldToNew) {

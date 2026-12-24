@@ -60,6 +60,9 @@ namespace dxvk {
     DxvkReSTIRGIRayQuery(DxvkDevice* device);
     ~DxvkReSTIRGIRayQuery() = default;
 
+    // Every page of the reservoirs. Null while there are none.
+    const Rc<DxvkBuffer>& getReservoirBuffer() const { return m_restirGIReservoirBuffer; }
+
     void dispatch(RtxContext* ctx, const Resources::RaytracingOutput& rtOutput);
 
     void prewarmShaders(DxvkPipelineManager& pipelineManager) const;

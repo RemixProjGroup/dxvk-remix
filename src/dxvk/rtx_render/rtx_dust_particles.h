@@ -57,6 +57,9 @@ namespace dxvk {
   public:
     RtxDustParticles(DxvkDevice* device);
     ~RtxDustParticles() = default;
+
+    // The particles (GpuDustParticle). Null while there are none.
+    const Rc<DxvkBuffer>& getParticleBuffer() const { return m_particles; }
     
     void showImguiSettings();
 

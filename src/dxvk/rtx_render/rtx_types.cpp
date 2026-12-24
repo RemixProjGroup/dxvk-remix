@@ -23,6 +23,7 @@
 
 #include "rtx_types.h"
 #include "rtx_asset_replacer.h"
+#include "rtx_render_origin.h"
 #include "rtx_options.h"
 #include "rtx_instance_manager.h"
 #include "rtx_light_manager.h"
@@ -148,6 +149,13 @@ namespace dxvk {
     placementLightSource.reset();
     placementLightsCapped = false;
     placementLightBoundingBox.invalidate();
+  }
+
+  void ReplacementInstance::shiftOrigin(const Vector3d& delta) {
+    centroid = render_origin::shift(centroid, delta);
+    objectToWorld = render_origin::shift(objectToWorld, delta);
+    placementLightObjectToWorld = render_origin::shift(placementLightObjectToWorld, delta);
+    placementLightCameraPos = render_origin::shift(placementLightCameraPos, delta);
   }
 
   ReplacementInstance::ReplacementInstance(const LookupKey& key, uint32_t newId, uint32_t frameId)

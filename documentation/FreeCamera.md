@@ -245,7 +245,7 @@ The free camera's projection is the game's projection with its x and y scale cha
 
 When the free camera starts, the last frames of the game's camera become its history, so the picture does not reset. A jump of the view restarts the temporal effects. A glide back does not, since it ends exactly at the game's view.
 
-When the host moves its render origin, the pose moves with it, so the camera keeps its place in the world. `CameraManager` moves it before the Main camera is updated for the frame. Afterwards, a camera that follows the game's camera would already have followed it into the new origin, and the move would count twice.
+When the host moves its render origin, the pose moves with it, so the camera keeps its place in the world. `CameraManager` moves it once, together with the cameras, also when the host tells the move after the frame's main camera.
 
 ### Files
 
@@ -278,7 +278,7 @@ key 8    -79460 89695 7942  0 0 0.6088 0.7934  45  cut 1  name="End"
 
 A key starts with its time in seconds. After the view come the way from the key before (`smooth`, `straight` or `cut`) and how far the camera slows down there, from 0 to 1. Keys are sorted by time. The menu says when a path was saved in a game with another up direction, handedness or scene scale.
 
-Places are in the world: the place in the host's coordinates plus its render origin. A host that publishes its origin (`rtx.worldOrigin.enable`) gets the same places after a restart. A host that only reports how its origin moves starts at zero in every session, so its files only fit while the origin starts at the same place.
+Places are in the world: the place in the host's coordinates plus its render origin. A host that publishes its origin (`rtx.worldOrigin.enable`, or the origin of `DrawRetainedInstances`) gets the same places after a restart. A host that only reports how its origin moves starts at zero in every session, so its files only fit while the origin starts at the same place.
 
 The code is in `rtx_camera_shot.h`, which needs no device, and `rtx_camera_files.cpp`. `tests/rtx/unit/test_camera_path.cpp` covers the format.
 

@@ -334,9 +334,12 @@ to guess. `flags` takes `REMIXAPI_CAMERA_FRAME_EVENT_*`:
 | Flag | Effect |
 | :-- | :-- |
 | `CAMERA_CUT`, `HISTORY_INVALID` | Temporal history (denoiser, upscaler, ReSTIR) restarts this frame. The scene is not cleared. |
-| `ORIGIN_SHIFT` | Every render-space position moved by `originShift` this frame (new = old + `originShift`). The camera history moves with it, so the shift is neither camera motion nor a cut. |
+| `ORIGIN_SHIFT` | Every render-space position moved by `originShift` this frame (new = old + `originShift`). Everything the runtime keeps from earlier frames moves with it, so the shift is neither camera motion nor a cut. |
 
-Retained instances follow the origin given to `DrawRetainedInstances`.
+What the host sends in the frame of a shift is already relative to the
+new origin and stays. Retained instances follow the origin given to
+`DrawRetainedInstances`, or the shift when none is given. See
+[LargeWorldPrecision.md](LargeWorldPrecision.md), section 4.
 A runtime that predates the struct ignores it.
 
 ### `SetCameraMediumMaterial`
@@ -1267,10 +1270,9 @@ amp = f * ampHalf + ampMin
 F'  = F + direction * amp * (g.x, g.y, g.z, c)    (each row r of F gets direction[r] * ...)
 ```
 
-`o` is the origin the host publishes as `__mcrtx.world_origin.x/y/z` while
-`rtx.worldOrigin.enable` is on, else the scene origin of the last
-`DrawRetainedInstances`, else 0 ([LargeWorldPrecision.md](LargeWorldPrecision.md),
-section 4). The runtime adds it in double precision. A vertex at `p` in mesh
+`o` is the origin the host told, in any of the ways of
+[LargeWorldPrecision.md](LargeWorldPrecision.md), section 4, else 0. The
+runtime adds it in double precision. A vertex at `p` in mesh
 space moves by `direction * amp * (c + g.p)` in world space. From the game's
 constants: `time` and `timePrev` are the grass wind timer of this and the
 previous frame (`Wind.w`, `Wind.z`; send the same value twice while the game

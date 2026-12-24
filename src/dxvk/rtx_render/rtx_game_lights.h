@@ -50,6 +50,9 @@ namespace dxvk {
     void add(const frontend::FixedFunctionLight* lights, uint32_t count);
     // Ages out the replaced lights the game stopped setting. Later calls in the same frame do nothing.
     void collect();
+    // The render origin moved (rtx_render_origin.h): the entries not seen this frame move by delta and are keyed by their
+    // new position, so a light that is set again finds its replacement lights. LightManager moves the lights themselves.
+    void shiftOrigin(const Vector3d& delta);
     // Returns the counters since the last call.
     frontend::GameLightStats takeStats();
 
@@ -59,6 +62,8 @@ namespace dxvk {
       std::vector<RtLight*> lights;     // one per light replacement, in bucket order (null = not created)
       Matrix4 transform;                // LightUtils::getLightTransform of the game light
       AxisAlignedBoundingBox lightBounds;
+      Vector3 position;                 // The key hashes the position and the asset hash of the game light.
+      XXH64_hash_t assetHash = 0;
       uint32_t frameCreated = 0;
       uint32_t frameLastSeen = 0;
       XXH64_hash_t lastLightHash = 0;   // ConvertedLight key of the game light last applied this frame
@@ -70,16 +75,21 @@ namespace dxvk {
     struct ConvertedLight {
       std::optional<RtLight> rtLight;   // empty if the light could not be converted
       XXH64_hash_t key = 0;             // Entry key: the light's hash and position
+      Vector3 position;
+      XXH64_hash_t assetHash = 0;
       std::shared_ptr<const ReplacementBucket> bucket;
     };
     const ConvertedLight& convert(const frontend::FixedFunctionLight& light, XXH64_hash_t lightHash);
 
+    // Returns the key of the moved entry that the light belongs to. After a shift the light can round differently.
+    XXH64_hash_t findShiftedKey(const ConvertedLight& light) const;
     static void destroy(Entry& entry);
 
     SceneManager& m_scene;
     std::unordered_map<XXH64_hash_t, Entry> m_entries;
     fast_unordered_cache<ConvertedLight> m_converted;
     uint32_t m_convertedFrame = ~0u;
+    uint32_t m_shiftFrame = ~0u;
     uint32_t m_collectFrame = ~0u;
     uint64_t m_clearEpoch = ~0ull;
     frontend::GameLightStats m_stats;

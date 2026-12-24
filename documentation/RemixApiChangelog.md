@@ -45,6 +45,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface or header change. See `docs/RemixApi.md`, "Object picking values".
 
 ### Changed
+- 2026-12-24: the render origin. Everything the runtime keeps from earlier
+  frames (cameras, instances, lights, ray portals, particles, temporal history)
+  now moves with it, whichever way the host tells the move: the
+  `__mcrtx.world_origin.*` game values with `rtx.worldOrigin.enable`,
+  `REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT`, or the origin of
+  `DrawRetainedInstances`. Before, the event moved only the camera history, and
+  the origin of `DrawRetainedInstances` only the retained instances. A light
+  that is not sent again after a move now stays at its place in the world.
+  Lights and draws sent in the frame of the move are taken as relative to the
+  new origin. The game values are read in double precision. The option
+  `rtx.scene.originShiftEvent` is gone, so `SetConfigVariable` returns an error
+  for it. No interface change. See `docs/LargeWorldPrecision.md`, section 4.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent

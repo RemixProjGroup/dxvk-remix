@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cassert>
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 #include "rtx_fork_hooks.h"
@@ -33,6 +34,7 @@
 #include "rtx_lights_data.h"
 #include "rtx_scene_manager.h"
 #include "rtx_options.h"
+#include "rtx_render_origin.h"
 #include "rtx_utils.h"
 
 #include "rtx/pass/common_binding_indices.h"
@@ -756,6 +758,68 @@ namespace dxvk {
     }
   }
 
+  void LightManager::shiftOrigin(const Vector3d& delta) {
+    ScopedCpuProfileZone();
+    const uint32_t frame = m_device->getCurrentFrameId();
+    const auto move = [&](RtLight& light) {
+      if (light.getFrameLastTouched() != frame) {
+        light.shiftOrigin(delta);
+      }
+    };
+    for (auto& [handle, light] : m_externalLights) {
+      move(light);
+    }
+    for (auto& [handle, replacement] : m_externalLightReplacements) {
+      for (RtLight& light : replacement.lights) {
+        move(light);
+      }
+    }
+    for (auto& [id, light] : m_externallyTrackedLights) {
+      move(light);
+    }
+
+    // The game lights are keyed by their hash, which follows the position. The map nodes move as a whole, so pointers to
+    // the lights stay valid. addLight matches a light that is sent again with other rounding by its distance.
+    std::vector<decltype(m_lights)::node_type> nodes;
+    nodes.reserve(m_lights.size());
+    while (!m_lights.empty()) {
+      nodes.push_back(m_lights.extract(m_lights.begin()));
+    }
+    for (auto& node : nodes) {
+      move(node.mapped());
+      XXH64_hash_t key = node.mapped().getTransformedHash();
+      // Two lights that round to the same place get different keys. Only the lookup by the exact hash misses the second.
+      while (m_lights.find(key) != m_lights.end()) {
+        key = XXH64(&key, sizeof(key), 0);
+      }
+      node.key() = key;
+      m_lights.insert(std::move(node));
+    }
+  }
+
+  void LightManager::shiftUploadedLights(const Rc<DxvkContext>& ctx, const Vector3d& delta) {
+    // m_lightsGPUData still holds what the light buffer was last filled with.
+    if (m_lightBuffer == nullptr || m_lightsGPUData.empty()) {
+      return;
+    }
+    std::vector<unsigned char> shifted(m_lightsGPUData);
+    for (size_t offset = 0; offset < shifted.size(); offset += kLightGPUSize) {
+      uint32_t flags;
+      std::memcpy(&flags, shifted.data() + offset + kLightGPUSize - sizeof(flags), sizeof(flags));
+      if ((flags >> 29) == lightTypeDistant) {
+        continue;
+      }
+      // Every other type starts with its position.
+      Vector3 position;
+      std::memcpy(&position, shifted.data() + offset, sizeof(position));
+      position = render_origin::shift(position, delta);
+      std::memcpy(shifted.data() + offset, &position, sizeof(position));
+    }
+    ctx->writeToBuffer(m_lightBuffer, 0, shifted.size(), shifted.data());
+    // The buffer no longer matches the CPU copy, so the next two uploads write every slot.
+    std::fill(m_lightSlotChangedSerial.begin(), m_lightSlotChangedSerial.end(), m_lightPrepSerial + 1);
+  }
+
   void LightManager::updateLight(const RtLight& in, RtLight& out) {
     // This is somewhat of a blank slate currently to allow for future improvement.
     out.isStaticCount = 0; // This light is not static anymore.
@@ -912,6 +976,7 @@ namespace dxvk {
     assert(addedSuccessfully);
     RtLight* newLight = &newLightIt->second;
     newLight->setExternallyTrackedLightId(m_nextExternallyTrackedLightId);
+    newLight->setFrameLastTouched(m_device->getCurrentFrameId());
     m_nextExternallyTrackedLightId++;
     return newLight;
   }

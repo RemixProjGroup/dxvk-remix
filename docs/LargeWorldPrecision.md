@@ -72,11 +72,13 @@ On the host side:
 
 ## 4. Telling Remix about the origin
 
-Remix needs to know when the origin moves. Otherwise a shift looks like the whole world teleporting, and temporal
-history (denoiser, upscaler, ReSTIR, caches) breaks for that frame. Three mechanisms exist; use whichever fits the host.
+Remix needs to know when the origin moves. Otherwise a shift looks like the whole world teleporting, and the lighting
+flashes while the temporal history (denoiser, upscaler, ReSTIR, caches) builds up again. There are three ways to tell
+it. Use whichever fits the host. All three move the same origin, and everything Remix keeps from earlier frames moves
+with it: cameras, instances, lights, ray portals, particles and the temporal history. The caches stay valid.
 
 **Game values.** With `rtx.worldOrigin.enable` on, publish the origin in render units before each `SetupCamera`. The
-runtime moves the camera and instance history with it. See section 4.9 of
+values are read in double precision, so print them with all their digits (`%.17g`). See section 4.9 of
 [RemixApi-Migration.md](RemixApi-Migration.md).
 
 ```c
@@ -87,42 +89,66 @@ remix.SetupCamera(&camera);
 ```
 
 **The origin shift frame event.** Chain `remixapi_CameraInfoFrameEventsEXT` on the main camera with
-`REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT` and the shift in `originShift` (new = old + `originShift`). The runtime
-then treats the move as neither camera motion nor a camera cut. See section 4.10 of the same guide.
+`REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT` and the shift in `originShift` (new = old + `originShift`). It tells how far
+the origin moved, not where it is. See section 4.10 of the same guide.
 
 **Retained instances.** `DrawRetainedInstances(sceneOrigin)` subtracts the origin from every retained transform at
-replay, so retained transforms can stay absolute while everything else is sent relative to the origin. Rebase the
-camera and lights to match. See "Origin shifts" in [RemixApi-Performance.md](RemixApi-Performance.md).
+replay, so retained transforms can stay absolute while everything else is sent relative to the origin. Send the camera
+and lights relative to the same origin. A null origin says nothing about it. Objects from D3D9 draws are not subtracted,
+they are relative to the origin already. See "Origin shifts" in [RemixApi-Performance.md](RemixApi-Performance.md).
+
+What Remix does with it:
+
+- **The first origin moves nothing.** Your positions were relative to it before Remix knew it. One exception: a host
+  that drew its retained instances without an origin and passes one later has moved it, from zero to there.
+- **Everything sent in a frame is relative to that frame's origin**, also what you sent before you told the new one.
+  Lights and draws of the current frame stay where you put them. Everything older moves, so you don't have to send a
+  light again because the origin moved.
+- **One move per frame.** The same origin told twice, or in two ways, moves once. If a frame has two different
+  origins, the first one counts and the log has a warning.
+- **Game values belong to the camera.** `SetupCamera` reads them. Values set after the frame's main camera count from
+  the next one on.
+
+The log has a line that starts with `[RenderOrigin]` for each of the first 32 moves.
 
 Rules that avoid most problems:
 
-- Declare the origin before the main camera of the frame.
+- Tell the origin before or with the main camera of the frame.
 - Send the same origin through every mechanism you use. Two different origins in one frame are a bug.
-- Don't move the origin every frame. Move it in grid steps, as in section 3.
+- Don't move the origin every frame. Move it in grid steps, as in section 3. Every move costs a pass over the scene on
+  the CPU and a small pass over the history on the GPU.
 - Check the extremes. Walk to the far edge of the map, and fast travel across it and back. Nothing should jump,
   swim or flicker when the origin moves.
 
 ## 5. In the runtime: what has to follow a shift
 
-This section is for work on the runtime itself. When the origin moves, everything the runtime keeps between frames
-has to be re-expressed around the new origin, or it is wrong for at least one frame:
+This section is for work on the runtime itself. `RenderOrigin` (`rtx_render_origin.h`) holds the origin. When it moves,
+`SceneManager::applyRenderOriginShift` moves everything the runtime keeps between frames. Whatever is missing there is
+wrong for at least one frame, so a new feature that keeps a render position has to add itself:
 
 - **Camera history:** the previous, and previous-previous, view matrices of every camera type, not only the main
-  camera. Also any free camera's history.
-- **The previous frame's light buffer.** Temporal light sampling reads it, so a light that moved by the shift gives a
-  wrong previous sample.
-- **Retained instances and lights.** Anything the host doesn't send again after a shift.
-- **Acceleration structures.** Rebuilding every BLAS on a shift is slow. Anchor merged BLASes to fixed points in
-  world space and move only their TLAS instance. Vertices baked far from their anchor lose precision, so give the ray
-  offset a floor that follows the coordinate step.
-- **Caches in world space** (radiance caches, hash grids). Give them their own space, anchored where the session
-  started, so a shift doesn't invalidate them.
+  camera. Also any free camera's history. The froxel grid and the denoiser are reprojected with these matrices, so
+  they follow by themselves.
+- **Instances and lights**, with their previous transforms and with the tables that find them again by position.
+- **Acceleration structures.** Rebuilding every BLAS on a shift is slow. With `rtx.accel.originTranslation`, merged
+  BLASes stay as they are and only their TLAS instance moves.
+- **What the GPU keeps in render positions:** the previous frame's light buffer, the previous primary positions, the
+  ReSTIR GI reservoirs and the particles. `RtxContext::dispatchOriginShiftHistory` moves them at the start of the next
+  frame that is ray traced, before anything reads them.
+- **Caches in world space** (SHaRC, the NEE cache, the neural radiance cache). They are keyed in a space of their own
+  that never moves: render position plus `RenderOrigin::renderToCacheOffset()`, in shaders `renderToCachePosition()`
+  (`render_origin.slangh`). Upscalers and frame generation get their camera in the same space.
+
+One pattern does not follow yet and jumps when the origin moves: the banks of the v3 haze's rolling fog
+(`rtx.atmosphere.hazeRollPatchiness`, off by default), which the NUMOS sky module ties to render positions.
 
 Three mistakes show up again and again:
 
 1. **Chaining float shifts.** Shifting a stored float position by each delta rounds once per shift, and the error
    builds up over a long session. Keep the source value, for example the original position and the origin it was sent
-   around, and recompute from it on every shift. Then every shift rounds exactly once.
+   around, and recompute from it on every shift. Then every shift rounds exactly once. Retained instances do this.
+   Lights that the host never sends again are shifted by each delta, which adds at most half a float step per shift,
+   and nothing on a power-of-two grid near the camera.
 2. **Keying by render position.** A hash of a render-space position changes on every shift, so whatever it keys (light
    identity, replacements, history) is destroyed and created again. Key by something stable: an asset id, a handle,
    or the absolute position.

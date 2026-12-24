@@ -370,6 +370,7 @@ namespace dxvk {
   void RtFreeCamera::setShot(const free_camera::CameraShot& shot) {
     m_pose = shot.pose;
     m_pose.position -= m_worldOrigin;
+    m_isPlacedByGameCamera = false;
     setLens(shot.lens);
   }
 
@@ -430,6 +431,7 @@ namespace dxvk {
 
   void RtFreeCamera::jumpTo(const Matrix4d& gameViewToWorld) {
     m_pose = free_camera::poseFromViewToWorld(gameViewToWorld, m_convention);
+    m_isPlacedByGameCamera = true;
     m_startUp = Vector3d { gameViewToWorld[1].xyz() };
     free_camera::levelHorizon(m_pose, getWorldUp(), m_convention);
     stopMotion();
@@ -508,6 +510,7 @@ namespace dxvk {
 
   RtFreeCamera::View RtFreeCamera::update(const Matrix4d& gameViewToWorld, bool isLHS, float gameFieldOfView) {
     m_framesWithoutView = 0;
+    m_isPlacedByGameCamera = false;
 
     View view;
     const bool enabled = RtCamera::enableFreeCamera();
@@ -554,6 +557,7 @@ namespace dxvk {
       stopMotion();
     } else if (followGameCamera()) {
       m_pose.position += m_gameMovement.movedTo(gamePosition);
+      m_isPlacedByGameCamera = true;
     }
     m_gameMovement.lastPosition = gamePosition;
 
@@ -597,12 +601,14 @@ namespace dxvk {
     return view;
   }
 
-  void RtFreeCamera::shiftOrigin(const Vector3& offset) {
-    const Vector3d shift { offset };
-    m_worldOrigin -= shift;
-    m_pose.position += shift;
+  void RtFreeCamera::shiftOrigin(const Vector3d& shift, bool gameCameraMoved) {
+    if (!gameCameraMoved || !m_isPlacedByGameCamera) {
+      m_pose.position += shift;
+    }
     m_blendStart.position += shift;
-    m_gameMovement.lastPosition += shift;
+    if (!gameCameraMoved) {
+      m_gameMovement.lastPosition += shift;
+    }
   }
 
   std::optional<DofLens> RtFreeCamera::getDofLens() const {

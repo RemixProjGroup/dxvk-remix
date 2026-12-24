@@ -792,9 +792,9 @@ namespace dxvk {
     return h == 0 ? 1u : h; // 0 means "no partitioning"
   }
 
-  void AccelManager::onOriginShift(const Vector3& delta) {
+  void AccelManager::onOriginShift(const Vector3d& delta) {
     for (uint32_t a = 0; a < 3; ++a) {
-      m_originShift[a] += double(delta[a]);
+      m_originShift[a] += delta[a];
     }
   }
 
@@ -1426,8 +1426,8 @@ namespace dxvk {
     m_ommRebindHashes.clear();
     m_ommRebindPrecise = false;
 
-    // rtx.accel.originTranslation: a clean bucket holding an instance the scene does not own was not moved by the
-    // shift (the host places it in render space), so it cannot be translated; rebuild it.
+    // rtx.accel.originTranslation: a clean bucket holding an instance the scene does not own is rebuilt, since the host
+    // draws that instance again each frame and its new transform may round differently than the shifted one.
     if (hasValidBucketCache && !fullBucketRebuild) {
       for (uint32_t bi = 0; bi < m_cachedBuckets.size() && bi < bucketDirty.size(); ++bi) {
         const CachedBucketState& cached = m_cachedBuckets[bi];
@@ -3765,8 +3765,8 @@ namespace dxvk {
     const Vector3 cameraPos = cameraManager.getMainCamera().getPosition();
 
     // rtx.windDeform.instanceShear: the grass phase reads absolute positions (render position + render origin).
-    const Vector3 origin = m_device->getCommon()->getSceneManager().hostRenderOrigin();
-    const double renderOriginSum = double(origin.x) + double(origin.y);
+    const Vector3d& origin = m_device->getCommon()->getSceneManager().renderOrigin().origin();
+    const double renderOriginSum = origin.x + origin.y;
     system.dispatchCulling(ctx, m_vkInstanceBuffer, m_surfaceBuffer, surfaceMaterialBuffer, m_pointInstancerBatches, cameraPos,
                            renderOriginSum);
   }

@@ -752,6 +752,8 @@ namespace dxvk {
       // Update all the GPU buffers needed to describe the scene
       {
         const auto scenePrepStart = std::chrono::steady_clock::now();
+        // Before the scene data, because that uploads the lights and simulates the particles.
+        dispatchOriginShiftHistory();
         getSceneManager().prepareSceneData(this, m_execBarriers);
         frameTimingScenePrepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scenePrepStart).count();
       }
@@ -1240,13 +1242,13 @@ namespace dxvk {
     }
   }
 
-  void RtxContext::commitRetainedExternalGeometry(const Vector3& sceneOrigin) {
+  void RtxContext::commitRetainedExternalGeometry() {
     const auto start = std::chrono::steady_clock::now();
     SceneManager& sceneManager = getSceneManager();
     SceneManager::RetainedReplayStats stats;
     // The scene's direct lane first, then the legacy lane replays what it kept.
     RetainedScene::FrameStats direct;
-    sceneManager.retainedScene().frame(this, sceneOrigin, direct);
+    sceneManager.retainedScene().frame(this, direct);
     m_perfCpu.sceneDirect += direct.direct;
     m_perfCpu.sceneLegacy += direct.legacy;
     m_perfCpu.sceneCreated += direct.created;
@@ -1254,7 +1256,6 @@ namespace dxvk {
     m_perfCpu.sceneOmmPending += direct.ommPending;
     m_perfCpu.sceneServiced += direct.serviced;
     m_perfCpu.retainedMoved += direct.moved;
-    sceneManager.setRetainedSceneOrigin(sceneOrigin);
     sceneManager.submitRetainedExternalDraws(this, m_perfCpuActive ? &stats : nullptr);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (m_perfWindow.started) {
@@ -1661,6 +1662,7 @@ namespace dxvk {
     const uint32_t frameIdx = m_device->getCurrentFrameId();
 
     constants.camera = camera.getShaderConstants();
+    constants.renderToCacheOffset = Vector3 { getSceneManager().renderOrigin().renderToCacheOffset() };
 
     // Set the Raytraced Render Target camera matrices
     auto const& renderTargetCamera { getSceneManager().getCameraManager().getCamera(CameraType::RenderToTexture) };

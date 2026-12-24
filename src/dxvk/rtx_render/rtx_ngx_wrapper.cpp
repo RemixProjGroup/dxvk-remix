@@ -1225,7 +1225,8 @@ namespace dxvk
     camera.getJittering(consts.jitterOffset);
     toNGX(consts.mvecScale, motionVectorScale);
     toNGX(consts.cameraPinholeOffset, Vector2(0.0, 0.0));
-    toNGX(consts.cameraPos, camera.getPosition());
+    // In cache space, a move of the render origin is no camera move (rtx_render_origin.h).
+    toNGX(consts.cameraPos, camera.getCachePosition());
     toNGX(consts.cameraUp, camera.getUp());
     toNGX(consts.cameraRight, camera.getRight());
     toNGX(consts.cameraFwd, camera.getDirection());

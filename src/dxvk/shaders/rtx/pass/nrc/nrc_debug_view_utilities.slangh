@@ -25,6 +25,7 @@
 
 #include "rtx/utility/debug_view_indices.h"
 #include "rtx/utility/debug_view_helpers.slangh"
+#include "rtx/utility/render_origin.slangh"
 
 namespace Nrc
 {
@@ -99,8 +100,9 @@ void debugRegisterNrcPathSegment(
   {
     if (debugViewIndex == DEBUG_VIEW_NRC_IS_OUTSIDE_SCENE_AABB)
     {
-      bool isOutsideAabb = any(position < cb.nrcArgs.sceneBoundsMin)
-                        || any(position > cb.nrcArgs.sceneBoundsMax); 
+      const vec3 cachePosition = renderToCachePosition(position);
+      bool isOutsideAabb = any(cachePosition < cb.nrcArgs.sceneBoundsMin)
+                        || any(cachePosition > cb.nrcArgs.sceneBoundsMax);
       accumulateInDebugViewMax(pixelCoordinate, vec4(isOutsideAabb, 0, 0, 0));
     }
 

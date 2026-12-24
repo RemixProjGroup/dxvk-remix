@@ -67,6 +67,9 @@ namespace dxvk {
 
     void onInstanceFreed(const RtInstance& instance);
     void onSceneClear();
+    // Moves the entries that were not drawn yet in this frame by a shift of the render origin (rtx_render_origin.h), so
+    // this frame's draws match them.
+    void shiftOrigin(const Vector3d& delta);
 
     Stats takeStats() { Stats s = m_stats; m_stats = Stats {}; return s; }
     size_t size() const { return m_entries.size(); }

@@ -22,6 +22,7 @@
 #pragma once
 
 #include "rtx/utility/noise.slangh"
+#include "rtx/utility/render_origin.slangh"
 #include "rtx/concept/camera/camera.slangh"
 #include "rtx/pass/view_distance_args.h"
 
@@ -81,7 +82,8 @@ bool evalViewDistance(ViewDistanceArgs viewDistanceArgs, bool isZUp, Camera came
       return false;
     }
 
-    const float coherentNoise = simplexNoise3D(worldPosition * viewDistanceArgs.noiseScale) * 0.5f + 0.5f;
+    // The pattern stays in place in the world when the render origin moves.
+    const float coherentNoise = simplexNoise3D(renderToCachePosition(worldPosition) * viewDistanceArgs.noiseScale) * 0.5f + 0.5f;
 
     // Note: Will return true always when t is 0 to ensure no noise holes appear in objects under the minimum fade distance.
     return coherentNoise >= t;

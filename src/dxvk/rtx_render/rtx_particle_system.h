@@ -283,6 +283,14 @@ namespace dxvk {
     RtxParticleSystemManager(DxvkDevice* device);
     ~RtxParticleSystemManager() = default;
 
+    // Calls callback(const Rc<DxvkBuffer>&) with the particle buffer (GpuParticle) of every particle system.
+    template<typename Callback>
+    void forEachParticleBuffer(Callback&& callback) const {
+      for (const auto& [hash, particleSystem] : m_particleSystems) {
+        callback(particleSystem->getParticlesBuffer());
+      }
+    }
+
     /**
       * Displays ImGui settings for this particle system.
       */

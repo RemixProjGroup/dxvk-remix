@@ -30,6 +30,7 @@
 #include "../util/util_matrix.h"
 #include "rtx_intersection_test_helpers.h"
 #include "rtx_options.h"
+#include "rtx_render_origin.h"
 #include "rtx/concept/ray/ray_utilities.h"
 
 namespace dxvk {
@@ -234,6 +235,27 @@ namespace dxvk {
       rayPortalInfo.reset();
     }
     m_rayPortalInstanceIds.fill(kInvalidInstanceId);
+  }
+
+  void RayPortalManager::shiftOrigin(const Vector3d& delta) {
+    const Matrix4 fromOld { Vector3 { delta } };
+    const Matrix4 toOld { Vector3 { -delta } };
+    for (std::optional<RayPortalPairInfo>& pair : m_rayPortalPairInfos) {
+      if (!pair.has_value()) {
+        continue;
+      }
+      for (SingleRayPortalDirectionInfo& info : pair->pairInfos) {
+        RayPortalInfo& entry = info.entryPortalInfo;
+        entry.worldToModelTransform = entry.worldToModelTransform * toOld;
+        entry.centroid = render_origin::shift(entry.centroid, delta);
+        info.portalToOpposingPortalDirectionWithoutRayOffset = fromOld * info.portalToOpposingPortalDirectionWithoutRayOffset * toOld;
+        info.portalToOpposingPortalDirection = fromOld * info.portalToOpposingPortalDirection * toOld;
+        // prepareSceneData copies the hit infos to last frame's.
+        RayPortalHitInfo& hitInfo = m_sceneData.rayPortalHitInfos[entry.portalIndex];
+        hitInfo.encodedPortalToOpposingPortalDirection.set(info.portalToOpposingPortalDirection);
+        hitInfo.centroid = entry.centroid;
+      }
+    }
   }
 
   void RayPortalManager::garbageCollection() {

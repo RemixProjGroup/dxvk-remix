@@ -519,7 +519,8 @@ namespace dxvk {
     // The ML version reads this reset. The interpolation dispatch gets it through the callback as well.
     prepareDesc.reset = reset;
 
-    const Vector3 cameraPos = frame.camera.getPosition();
+    // In cache space, a move of the render origin is no camera move (rtx_render_origin.h).
+    const Vector3 cameraPos = frame.camera.getCachePosition();
     const Vector3 cameraUp = frame.camera.getUp();
     const Vector3 cameraRight = frame.camera.getRight();
     const Vector3 cameraForward = frame.camera.getDirection();

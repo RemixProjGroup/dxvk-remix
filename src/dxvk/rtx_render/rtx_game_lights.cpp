@@ -30,6 +30,7 @@
 #include "rtx_lights_data.h"
 #include "../util/util_struct_hash.h"
 #include "rtx_options.h"
+#include "rtx_render_origin.h"
 #include "rtx_retained_scene.h"
 #include "rtx_scene_manager.h"
 #include "translator/rtx_translator_lifetime.h"
@@ -65,9 +66,35 @@ namespace dxvk {
     converted.rtLight = lightData->toRtLight();
     const XXH64_hash_t assetHash = converted.rtLight->getInitialHash();
     const Vector3 position = converted.rtLight->getPosition();
+    converted.position = position;
+    converted.assetHash = assetHash;
     converted.key = XXH64(&position, sizeof(Vector3), assetHash);
+    if (m_shiftFrame == m_convertedFrame) {
+      converted.key = findShiftedKey(converted);
+    }
     converted.bucket = m_scene.getAssetReplacer()->getReplacementsForLight(assetHash);
     return converted;
+  }
+
+  XXH64_hash_t GameLights::findShiftedKey(const ConvertedLight& light) const {
+    if (m_entries.find(light.key) != m_entries.end()) {
+      return light.key;
+    }
+    // The distance LightManager::addLight allows for the same light.
+    constexpr float kDistanceThresholdMeters = 0.02f;
+    float nearest = kDistanceThresholdMeters * RtxOptions::getMeterToWorldUnitScale();
+    XXH64_hash_t key = light.key;
+    for (const auto& [entryKey, entry] : m_entries) {
+      if (entry.assetHash != light.assetHash || entry.frameLastSeen == m_shiftFrame) {
+        continue;
+      }
+      const float distance = length(entry.position - light.position);
+      if (distance <= nearest) {
+        nearest = distance;
+        key = entryKey;
+      }
+    }
+    return key;
   }
 
   void GameLights::add(const frontend::FixedFunctionLight* lights, uint32_t count) {
@@ -162,6 +189,8 @@ namespace dxvk {
         entry.lightBounds = litBounds;
       }
       entry.transform = transform;
+      entry.position = converted.position;
+      entry.assetHash = converted.assetHash;
       entry.frameLastSeen = frame;
       entry.lastLightHash = lightHash;
       m_stats.replaced++;
@@ -217,6 +246,25 @@ namespace dxvk {
       m_stats.collected++;
       it = m_entries.erase(it);
     }
+  }
+
+  void GameLights::shiftOrigin(const Vector3d& delta) {
+    m_shiftFrame = m_scene.device()->getCurrentFrameId();
+    std::unordered_map<XXH64_hash_t, Entry> entries;
+    entries.reserve(m_entries.size());
+    for (auto& [key, entry] : m_entries) {
+      XXH64_hash_t shiftedKey = key;
+      if (entry.frameLastSeen != m_shiftFrame) {
+        entry.position = render_origin::shift(entry.position, delta);
+        entry.transform = render_origin::shift(entry.transform, delta);
+        shiftedKey = XXH64(&entry.position, sizeof(Vector3), entry.assetHash);
+      }
+      while (entries.find(shiftedKey) != entries.end()) {
+        shiftedKey = XXH64(&shiftedKey, sizeof(shiftedKey), entry.assetHash);
+      }
+      entries.emplace(shiftedKey, std::move(entry));
+    }
+    m_entries = std::move(entries);
   }
 
   frontend::GameLightStats GameLights::takeStats() {

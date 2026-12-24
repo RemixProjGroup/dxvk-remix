@@ -113,7 +113,7 @@ The `[SceneRetained]` line, logged every 600 frames, counts both lanes and says 
 | `category`, `texture category` | A world matte instance while `rtx.worldSpaceUiBackgroundOffset` is not 0. | Leave the option at 0 unless you need it. |
 | `not plain after creation` | A rare instance that needs billboards it could not predict. | Nothing. |
 
-A legacy entry loses its pin when you update, move, hide or destroy it. All pins drop when the scene origin changes,
+A legacy entry loses its pin when you update, move, hide or destroy it. All pins drop when the render origin moves,
 the hidden policy changes, the texture cache is cleared, or object picking is active. Keep picking output off in
 normal play. Particle, skinned, billboard, portal and view-model instances are never pinned.
 
@@ -133,7 +133,7 @@ An unchanged instance costs almost nothing, so the guide to retained performance
 | A mesh refresh, `DestroyMaterial`, or `CreateMaterial` with changed data for a material it uses | Rebuilds every entry that uses the asset | One rebuild per user |
 | `remixapi_UpdateMaterial` with parameters or textures other than the albedo | Writes the material's GPU data | One write per material variant, none per user |
 | `remixapi_UpdateMaterial` with alpha, blend, opacity, the albedo texture or the sampler | Rebuilds every entry that uses the material | One rebuild per user |
-| `DrawRetainedInstances` with another origin | Moves every instance | Scene-wide (see [Origin shifts](#origin-shifts)) |
+| A new render origin, for example another one in `DrawRetainedInstances` | Moves every instance | Scene-wide (see [Origin shifts](#origin-shifts)) |
 | A cleared texture cache, including `RequestTextureVramFree` | Every retained entry takes its full path | Scene-wide, for one frame |
 | `SetConfigVariable` changing an option that invalidates draw translation, such as `rtx.enableAlphaTest` | Every retained entry takes its full path | Scene-wide, for one frame |
 
@@ -237,13 +237,12 @@ The automatic size is only as good as `rtx.sceneScale`, so set that correctly.
 ### Origin shifts
 
 `DrawRetainedInstances(origin)` subtracts the origin from every retained transform. A new origin moves every instance
-and dirties merged BLASes. Move it rarely, in large steps, and rebase your camera and lights to match. Do not send a
-new origin every frame. For the precision side (why far coordinates shake, and how to pick and send an origin), see
-[LargeWorldPrecision.md](LargeWorldPrecision.md).
+and dirties merged BLASes, in whichever way you tell it. Move it rarely, in large steps, and send your camera and
+lights relative to the same origin. Do not send a new origin every frame. For the precision side (why far coordinates
+shake, and how to pick and send an origin), see [LargeWorldPrecision.md](LargeWorldPrecision.md).
 
-On a test host, `rtx.scene.originShiftEvent` with `rtx.accel.originTranslation` rebuilt 1 bucket at a shift instead of
-42 plus 13 refits. Both are off by default because the translation still has an unexplained image mismatch, so test
-before relying on them.
+On a test host, `rtx.accel.originTranslation` rebuilt 1 bucket at a shift instead of 42 plus 13 refits. It is off by
+default because the translation still has an unexplained image mismatch, so test before relying on it.
 
 ## 3. Meshes
 
