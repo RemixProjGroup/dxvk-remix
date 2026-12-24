@@ -634,6 +634,11 @@ namespace dxvk {
         setting("fogDropletSizeMicrons", "Fog Droplet Size", 0.1f, 0.0f, 50.0f, "%.1f um");
         if (ImGui::TreeNode("Speed and smoothness")) {
           setting("hazeFogLightTable", "Look Up the Fog's Sky Light (Faster)");
+          setting("hazeSkyFogLut", "Look Up the Fog in Front of the Sky (Faster)");
+          ImGui::BeginDisabled(!boolValue("hazeSkyFogLut"));
+          setting("hazeSkyFogLutSize", "Sky Fog Directions", 16.0f, 16.0f, 2048.0f);
+          ImGui::EndDisabled();
+          setting("hazeCloudFogShortcut", "Clouds Share the Sky's Fog (Faster)");
           {
             static const int values[] = { 1, 2 };
             static const char* names[] = { "Every frame", "Every other frame (faster, softer in motion)" };
@@ -643,6 +648,9 @@ namespace dxvk {
           setting("hazeSunPhasePerPixel", "Smooth Sun Glow Per Pixel");
           ImGui::BeginDisabled(!boolValue("hazeFogLightTable"));
           setting("hazeFogLightTableCheck", "Log Fog Light Differences (Testing)");
+          ImGui::EndDisabled();
+          ImGui::BeginDisabled(!boolValue("hazeSkyFogLut"));
+          setting("hazeSkyFogLutCheck", "Log Sky Fog Differences (Testing)");
           ImGui::EndDisabled();
           ImGui::TreePop();
         }

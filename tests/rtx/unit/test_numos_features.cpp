@@ -5,6 +5,7 @@
 // - with the fog light table, the noise volume and the interval together, each frame's lit medium variant is covered,
 //   also while the table is not ready;
 // - switching a feature off leaves no pass of it needed and changes nothing else;
+// - the sky composite takes the variant that reads the haze lookups an option asks for, and the plain one otherwise;
 // - the Low quality level takes the fast cloud march variants.
 
 #include <cstdio>
@@ -64,6 +65,7 @@ namespace {
     case Feature::FarLutInterval:     s.aerialPerspectiveFarLutInterval = 2; break;
     case Feature::SkyFogLut:          s.hazeSkyFogLut = true; break;
     case Feature::SkyFogLutCheck:     s.hazeSkyFogLut = true; s.hazeSkyFogLutCheck = true; break;
+    case Feature::CloudFogShortcut:   s.hazeCloudFogShortcut = true; break;
     case Feature::CloudHalfMarch:     s.cloudMarchRate = 4; break;
     case Feature::Count:              break;
     }
@@ -89,7 +91,9 @@ namespace {
       check(isOn(feature, s), "the option turns its feature on");
       std::vector<PassId> passes;
       forEachPass(feature, s, [&](PassId pass) { passes.push_back(pass); });
-      check(!passes.empty(), "a feature that is on needs a pass");
+      check(!passes.empty() || compositeHaze(s) != CompositeHaze::Plain, "a feature that is on needs a pass or a composite variant");
+      check(!needsCompositeVariant(feature) || compositeHaze(s) != CompositeHaze::Plain,
+            "a feature of the composite takes one of its variants");
       for (PassId pass : passes) {
         check(isFeaturePass(pass), "a pass a feature needs is one the sky does not wait for");
         check(needsPass(pass, s), "needsPass follows the feature");
@@ -125,6 +129,7 @@ namespace {
       s.hazeSkyFogLut = (mask & 512u) != 0u;
       s.hazeSkyFogLutCheck = (mask & 1024u) != 0u;
       s.cloudMarchHalfAuto = (mask & 2048u) != 0u;
+      s.hazeCloudFogShortcut = (mask & 4096u) != 0u;
       s.cloudPerformancePreset = (mask & 1u) != 0u ? 1 : 0;
       const std::set<PassId> passes = neededPasses(s);
       covered.insert(passes.begin(), passes.end());
@@ -173,6 +178,23 @@ namespace {
     }
   }
 
+  void compositeVariants() {
+    check(compositeHaze(numos::Settings()) == CompositeHaze::Plain, "the default settings take the plain composite");
+    check(compositeHaze(hazeV3()) == CompositeHaze::Plain, "v3 haze without lookups takes the plain composite");
+    for (uint32_t mask = 0; mask < 16u; ++mask) {
+      numos::Settings s = hazeV3();
+      s.hazeFogLightTable = (mask & 1u) != 0u;
+      s.hazeRollNoiseTexture = (mask & 2u) != 0u;
+      s.hazeSkyFogLut = (mask & 4u) != 0u;
+      s.hazeCloudFogShortcut = (mask & 8u) != 0u;
+      check(compositeHaze(s) == ((mask & 8u) != 0u ? CompositeHaze::LookupsCloudFog
+                                 : mask != 0u ? CompositeHaze::Lookups : CompositeHaze::Plain),
+            "the composite variant follows the lookups");
+      s.hazeMode = 0;
+      check(compositeHaze(s) == CompositeHaze::Plain, "Legacy haze reads no lookups");
+    }
+  }
+
   void cloudVariants() {
     numos::Settings s;
     check(!usesFastCloudMarch(s), "the default clouds take the full march");
@@ -195,6 +217,7 @@ int main() {
   eachFeature();
   litMediumVariants();
   legacyHaze();
+  compositeVariants();
   cloudVariants();
   if (g_failures != 0) {
     std::printf("%d checks failed\n", g_failures);

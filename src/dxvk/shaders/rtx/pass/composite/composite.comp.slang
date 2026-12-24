@@ -25,18 +25,39 @@
 // The base variant leaves that code out, because it raises the register count of the whole pass.
 // The haze check variant adds the haze check debug views (applyHazeCheckViews), which evaluate the haze
 // several more times. Only those views use it, so the startup prewarm does not compile it.
+// The haze lookups variants read what NUMOS works out ahead for the v3 haze (the fog light table, the stored rolling fog
+// noise and the sky fog table), and the second one also takes the sky's fog for clouds far above the fog. They run only
+// while an option asks for one of these (numos_features::compositeHaze), and only then are they compiled.
 
 //!variant composite.comp
 //!>       COMPOSITE_SKY_PROVIDER=0
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
+//!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
 
 //!variant composite_sky_provider.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
+//!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
 
 //!variant composite_sky_provider_haze_check.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=1
+//!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
+
+//!variant composite_sky_provider_haze_lookups.comp
+//!>       COMPOSITE_SKY_PROVIDER=1
+//!>       COMPOSITE_HAZE_CHECK_VIEWS=0
+//!>       COMPOSITE_HAZE_LOOKUPS=1
+//!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
+
+//!variant composite_sky_provider_haze_lookups_cloud_fog.comp
+//!>       COMPOSITE_SKY_PROVIDER=1
+//!>       COMPOSITE_HAZE_CHECK_VIEWS=0
+//!>       COMPOSITE_HAZE_LOOKUPS=1
+//!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=1
 
 //!end-variants
 

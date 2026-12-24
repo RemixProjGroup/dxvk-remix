@@ -14,6 +14,7 @@
 #include "numos/renderer.h"
 #include "numos/weather.h"
 
+#include "rtx_composite.h"
 #include "rtx_context.h"
 #include "rtx_numos_gpu.h"
 #include "rtx_numos_settings.h"
@@ -137,6 +138,8 @@ namespace dxvk {
     bool cloudRenderHeldBack = false;
     bool secondaryLutHeldBack = false;
     bool featureHeldBack[numos_features::kFeatureCount] = {};
+    // Per variant, whether the composite's pipeline was found compiled.
+    bool compositeReady[uint32_t(numos_features::CompositeHaze::Count)] = {};
 
     explicit Impl(DxvkDevice* device) : gpu(device, env::getDllDirectory() + "/numos/spirv") { }
   };
@@ -187,6 +190,11 @@ namespace dxvk {
 
   bool RtxNumos::hazeReplacesVolumetrics() {
     return RtxOptions::skyMode() == SkyMode::Numos && NumosSettings::resolved().hazeMode != 0;
+  }
+
+  numos_features::CompositeHaze RtxNumos::configuredCompositeHaze() {
+    return RtxOptions::skyMode() == SkyMode::Numos ? numos_features::compositeHaze(NumosSettings::resolved())
+                                                   : numos_features::CompositeHaze::Plain;
   }
 
   void RtxNumos::prewarmShaders() {
@@ -272,6 +280,12 @@ namespace dxvk {
       }
     }
 
+    // The composite's variant is asked for before the features below, so that it compiles beside their passes.
+    const numos_features::CompositeHaze compositeHaze = numos_features::compositeHaze(settings);
+    bool& compositeReady = m_impl->compositeReady[uint32_t(compositeHaze)];
+    compositeReady = compositeReady || CompositePass::skyVariantReady(ctx, compositeHaze);
+    m_compositeHaze = compositeReady ? compositeHaze : numos_features::CompositeHaze::Plain;
+
     // The features that are off by default. Without its passes a feature stays off, and NUMOS renders at the full cost.
     for (uint32_t i = 0; i < numos_features::kFeatureCount; ++i) {
       const numos_features::Feature feature = numos_features::Feature(i);
@@ -280,7 +294,7 @@ namespace dxvk {
         continue;
       }
       // Every pass is asked, so that all of them are queued for compilation together.
-      bool ready = true;
+      bool ready = compositeReady || !numos_features::needsCompositeVariant(feature);
       numos_features::forEachPass(feature, settings, [&](numos::PassId pass) { ready = pipelineReady(ctx, pass) && ready; });
       const bool heldBack = !ready;
       if (heldBack) {
@@ -841,6 +855,9 @@ namespace dxvk {
     ctx.bindResourceView(COMPOSITE_SKY_HAZE_FAR_SUN_INPUT, view(o ? o->hazeFarSun : 0), nullptr);
     ctx.bindResourceBuffer(COMPOSITE_SKY_HAZE_VOLUMES_INPUT, buffer(o ? o->hazeVolumes : 0));
     ctx.bindResourceBuffer(COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT, buffer(o ? o->hazeVolumeMask : 0));
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_FOG_LIGHT_TABLE_INPUT, view(o ? o->hazeFogLightTable : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_ROLL_NOISE_INPUT, view(o ? o->hazeRollNoise : 0), nullptr);
+    ctx.bindResourceView(COMPOSITE_SKY_HAZE_SKY_FOG_LUT_INPUT, view(o ? o->hazeSkyFogLut : 0), nullptr);
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHTS_INPUT, buffer(o ? o->apLights : 0));
     ctx.bindResourceBuffer(COMPOSITE_SKY_AP_LIGHT_CLUSTERS_INPUT, buffer(o ? o->apLightClusters : 0));
     ctx.bindResourceSampler(COMPOSITE_SKY_AP_SAMPLER, sampler(o ? o->linearClampSampler : 0));

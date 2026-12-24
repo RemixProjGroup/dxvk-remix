@@ -64,7 +64,7 @@
 #define COMPOSITE_ACTIVE_LOCAL_PIXEL_COORDS_INPUT                   28
 #define COMPOSITE_PIXEL_SAMPLING_RATE_INPUT                         58
 // 64-69: free (59 is COMPOSITE_DLSS_NR_CONTROL_MASK_OUTPUT and 60-63 are the cloud motion vector
-// targets below). The sky provider's (NUMOS) composite inputs are at 72-100 and 104.
+// targets below). The sky provider's (NUMOS) composite inputs are at 72-104.
 #define COMPOSITE_ATMOSPHERE_FOREGROUND_INPUT                      70
 // Virtual hit distance of the secondary (PSR) surface, -1 on a miss. Aerial perspective on PSR pixels.
 #define COMPOSITE_SECONDARY_HIT_DISTANCE_INPUT                     71
@@ -108,6 +108,10 @@
 // Haze v3's fog volumes (FrameOutputs::hazeVolumes) and which of them touch each block of froxels (hazeVolumeMask), for
 // the per-pixel glow.
 #define COMPOSITE_SKY_HAZE_VOLUMES_INPUT                           100
+// Haze v3's lookups (FrameOutputs::hazeFogLightTable, hazeRollNoise and hazeSkyFogLut), for the variants that read them.
+#define COMPOSITE_SKY_HAZE_FOG_LIGHT_TABLE_INPUT                   101
+#define COMPOSITE_SKY_HAZE_ROLL_NOISE_INPUT                        102
+#define COMPOSITE_SKY_HAZE_SKY_FOG_LUT_INPUT                       103
 #define COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT                       104
 
 // Inputs/Outputs

@@ -1,8 +1,8 @@
 #pragma once
 
-// The NUMOS passes that run only while a setting asks for them, by the feature they belong to. RtxNumos compiles a
-// feature's passes only while its setting is on, and leaves the setting off in a frame until they are compiled, so a
-// host that uses none of them compiles none of them.
+// The NUMOS passes and sky composite variants that run only while a setting asks for them, by the feature they belong
+// to. RtxNumos compiles a feature's passes only while its setting is on, and leaves the setting off in a frame until
+// they are compiled, so a host that uses none of them compiles none of them.
 // Plain functions with no Remix types, so tests/rtx/unit/test_numos_features.cpp checks them offline.
 
 #include <cstdint>
@@ -26,6 +26,7 @@ namespace dxvk {
       FarLutInterval,
       SkyFogLut,
       SkyFogLutCheck,
+      CloudFogShortcut,
       CloudHalfMarch,
       Count
     };
@@ -54,6 +55,7 @@ namespace dxvk {
       case Feature::FarLutInterval:     return s.aerialPerspectiveFarLutInterval > 1;
       case Feature::SkyFogLut:          return hazeV3 && s.hazeSkyFogLut;
       case Feature::SkyFogLutCheck:     return isOn(Feature::SkyFogLut, s) && s.hazeSkyFogLutCheck;
+      case Feature::CloudFogShortcut:   return hazeV3 && s.hazeCloudFogShortcut;
       case Feature::CloudHalfMarch:     return s.cloudMarchRate == 4 || (s.cloudMarchRate == 0 && s.cloudMarchHalfAuto);
       case Feature::Count:              break;
       }
@@ -74,6 +76,7 @@ namespace dxvk {
       case Feature::FarLutInterval:     s.aerialPerspectiveFarLutInterval = 1; break;
       case Feature::SkyFogLut:          s.hazeSkyFogLut = false; break;
       case Feature::SkyFogLutCheck:     s.hazeSkyFogLutCheck = false; break;
+      case Feature::CloudFogShortcut:   s.hazeCloudFogShortcut = false; break;
       case Feature::CloudHalfMarch:     s.cloudMarchRate = 0; s.cloudMarchHalfAuto = false; break;
       case Feature::Count:              break;
       }
@@ -93,6 +96,7 @@ namespace dxvk {
       case Feature::FarLutInterval:     return "rtx.atmosphere.aerialPerspectiveFarLutInterval";
       case Feature::SkyFogLut:          return "rtx.atmosphere.hazeSkyFogLut";
       case Feature::SkyFogLutCheck:     return "rtx.atmosphere.hazeSkyFogLutCheck";
+      case Feature::CloudFogShortcut:   return "rtx.atmosphere.hazeCloudFogShortcut";
       case Feature::CloudHalfMarch:     return "rtx.atmosphere.cloudMarchRate";
       case Feature::Count:              break;
       }
@@ -155,6 +159,9 @@ namespace dxvk {
       case Feature::SkyFogLutCheck:
         visit(PassId::haze_v3_sky_fog_check);
         break;
+      case Feature::CloudFogShortcut:
+        // Only the composite holds it (compositeHaze).
+        break;
       case Feature::CloudHalfMarch:
         visit(fastMarch ? PassId::cloud_render_march_half_fast : PassId::cloud_render_march_half);
         visit(PassId::cloud_render_rebuild_half);
@@ -163,6 +170,28 @@ namespace dxvk {
       case Feature::Count:
         break;
       }
+    }
+
+    // The haze code the sky composite is compiled with (composite.comp.slang's sky provider variants).
+    enum class CompositeHaze : uint32_t {
+      Plain,            // the haze without lookups
+      Lookups,          // reads the fog light table, the stored rolling fog noise and the sky fog table while NUMOS has them
+      LookupsCloudFog,  // the same, with the cloud fog shortcut
+      Count
+    };
+
+    // The variant that draws what the settings ask for. The plain one draws them as well, without what the lookups save.
+    inline CompositeHaze compositeHaze(const numos::Settings& s) {
+      if (isOn(Feature::CloudFogShortcut, s)) {
+        return CompositeHaze::LookupsCloudFog;
+      }
+      const bool lookups = isOn(Feature::FogLightTable, s) || isOn(Feature::RollNoise, s) || isOn(Feature::SkyFogLut, s);
+      return lookups ? CompositeHaze::Lookups : CompositeHaze::Plain;
+    }
+
+    // Whether the feature does nothing until the composite runs its variant.
+    inline bool needsCompositeVariant(Feature feature) {
+      return feature == Feature::SkyFogLut || feature == Feature::CloudFogShortcut;
     }
 
     // Whether the pass belongs to a feature, on or off.

@@ -39,6 +39,9 @@ namespace dxvk {
 
   class RtxContext;
   class NumosGpu;
+  namespace numos_features {
+    enum class CompositeHaze : uint32_t;
+  }
 
   class RtxNumos : public CommonDeviceObject {
   public:
@@ -91,6 +94,12 @@ namespace dxvk {
     void bindCompositeResources(RtxContext& ctx, uint32_t& skyProviderActive, float& skyWorldUnitsPerKm,
                                 float& skyRadianceScale, uint32_t& skyHostSkyOverride, uint32_t& skyCloudsValid);
 
+    // The haze code this frame's sky composite runs with: the variant the settings ask for, or the plain one until that
+    // is compiled.
+    numos_features::CompositeHaze compositeHaze() const { return m_compositeHaze; }
+    // The variant the resolved settings ask for (CompositePass's shader prewarm).
+    static numos_features::CompositeHaze configuredCompositeHaze();
+
     // This frame's outputs, or null while NUMOS is not rendering.
     const numos::FrameOutputs* outputs() const;
     // The composite folds NUMOS's layer (clouds, aerial perspective) into the upscaler's
@@ -113,7 +122,8 @@ namespace dxvk {
     bool pipelineReady(RtxContext& ctx, numos::PassId pass);
     // Whether every pass NUMOS cannot render without has its pipeline compiled.
     bool corePipelinesReady(RtxContext& ctx);
-    // Switches off, in this frame's settings, the optional passes and features whose pipelines are still compiling.
+    // Switches off, in this frame's settings, the optional passes and features whose pipelines are still compiling, and
+    // chooses the composite's variant (compositeHaze).
     void holdBackUncompiledPasses(RtxContext& ctx, numos::Settings& settings);
     void syncLights(RtxContext& ctx, const numos::FrameOutputs& outputs);
     void dropLights();
@@ -135,6 +145,7 @@ namespace dxvk {
     uint32_t m_lastWorldChangeCount = 0;  // rtx.skyProvider.worldChangeCount last seen
     std::string m_lastGameStrike;         // the last __sky.lightningStrike value seen
     bool m_hostSkyOverride = false;
+    numos_features::CompositeHaze m_compositeHaze = {};
     bool m_postDepthDone = false;  // dispatchPostDepth ran since this frame's beginFrame
     bool m_argsCleared = false;    // the args buffer was zeroed once (it is read even while NUMOS is off)
   };
