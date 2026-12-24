@@ -152,6 +152,7 @@ namespace dxvk {
       gpu.writeSurfaceData     = isTwin ? 0u : 1u;
       gpu.cullable             = (!batch.fromHost || cullHost) ? 1u : 0u;
       gpu.windFlags            = batch.wind.has_value();
+      gpu.flipMirrored         = batch.fromHost ? 0u : 1u;
       anyWind |= batch.wind.has_value();
       m_batchScratch.push_back(gpu);
 

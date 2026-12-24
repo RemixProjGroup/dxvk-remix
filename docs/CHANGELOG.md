@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-23
+
+### Fix: mirrored copies of a PointInstancer are no longer inside out
+The front of a triangle was decided once for all copies of an instancer, from the instancer's own place in the scene. Copies that the USD stage mirrors, by a negative scale on the copies, the PointInstancer or one of its parents, showed their inside: hollow, black objects unless their mesh was double-sided. Each copy now gets its own facing, as it already did with `rtx.enableReplacementInstancerMeshRendering` off. Instance lists of the Remix API keep the facing of their base transform.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Docs: [RemixApi.md](RemixApi.md)
+
 ## 2026-12-22
 
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
