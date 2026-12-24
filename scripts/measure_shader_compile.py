@@ -575,11 +575,35 @@ def measureOne(path, runs, timeout, icd, payload):
     }
 
 
+def addRuns(measured, more):
+    """Appends the runs of a second measurement of the same shader."""
+    measured['runs'] += more['runs']
+    measured['wallRuns'] += more['wallRuns']
+    measured['median'] = statistics.median(measured['runs']) if measured['runs'] else None
+    measured['error'] = more['error']
+    measured['unsupported'] = more['unsupported']
+
+
 def measureSideBySide(base, new, runs, args):
-    """Compiles both versions at the same time, so that both see the same load."""
+    """Compiles both versions at the same time in each round, so that the runs of a pair see the same load."""
+    measured = None
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        jobs = [pool.submit(measureOne, shader['path'], runs, args.timeout, args.icd, args.payload) for shader in (base, new)]
-        return [j.result() for j in jobs]
+        for _ in range(runs):
+            jobs = [pool.submit(measureOne, shader['path'], 1, args.timeout, args.icd, args.payload) for shader in (base, new)]
+            pair = [j.result() for j in jobs]
+            if measured is None:
+                measured = pair
+            else:
+                for first, more in zip(measured, pair):
+                    addRuns(first, more)
+            if any(m['error'] or m['unsupported'] for m in pair):
+                break
+    return measured
+
+
+def hasFailure(row):
+    """Returns whether a version of the pipeline that exists did not compile in every run."""
+    return any(row.get(k) and (row[k].get('error') or row[k].get('median') is None) for k in ('base', 'new'))
 
 
 def measurePair(base, new, args):
@@ -593,10 +617,7 @@ def measurePair(base, new, args):
         return first
     more = measureSideBySide(base, new, args.runs - 1, args)
     for a, b in zip(first, more):
-        a['runs'] += b['runs']
-        a['wallRuns'] += b['wallRuns']
-        a['median'] = statistics.median(a['runs'])
-        a['error'] = b['error']
+        addRuns(a, b)
     return first
 
 
@@ -795,22 +816,24 @@ def main():
         base = row.get('base')
         if new and new.get('error'):
             breaches.append('%s: %s' % (name, new['error']))
+        if base and base.get('error') and not (new and new.get('unchanged')):
+            notes.append('%s: the base did not compile (%s), so there is nothing to compare with.' % (name, base['error']))
         if new and new.get('median') is not None and args.budget_seconds > 0 and new['median'] > args.budget_seconds:
             breaches.append('%s: %.2f s cold, over the %.0f s budget' % (name, new['median'], args.budget_seconds))
-        if new and base and new.get('median') is not None and base.get('median') is not None:
+        if new and base and not hasFailure(row):
             allowed = allowedIncrease(base['median'], args)
             if new['median'] - base['median'] > allowed:
                 breaches.append('%s: %.2f s -> %.2f s, more than +%.2f s' % (name, base['median'], new['median'], allowed))
-    baseTotal = sum(r['base']['median'] for r in results.values() if r.get('base') and r['base'].get('median') is not None)
-    newTotal = sum(r['new']['median'] for r in results.values() if r.get('new') and r['new'].get('median') is not None)
+    # A failed compile has no time, or the timeout as its time.
+    counted = [r for r in results.values() if not hasFailure(r)]
     if args.time_limit_minutes > 0:
         # Only a part of the base is measured, so the time of added pipelines has nothing to be a percentage of.
-        # A pipeline whose base or new compile failed would count on one side only.
-        pairs = [(r['base']['median'], r['new']['median']) for r in results.values()
-                 if r.get('base') and r['base'].get('median') is not None and r['new'].get('median') is not None]
-        baseTotal = sum(p[0] for p in pairs)
-        newTotal = sum(p[1] for p in pairs)
+        counted = [r for r in counted if r.get('base')]
         notes.append('The total leaves out added pipelines and those with a failed compile.')
+    elif len(counted) < len(results):
+        notes.append('The total leaves out %d pipeline(s) that did not compile.' % (len(results) - len(counted)))
+    baseTotal = sum(r['base']['median'] for r in counted if r.get('base'))
+    newTotal = sum(r['new']['median'] for r in counted if r.get('new'))
     # In seconds too: a few small shaders sum up to hundredths of a second, where 10 % is measuring noise.
     allowedTotal = max(baseTotal * args.max_total_pct / 100.0, args.max_regress_seconds)
     if baseShaders and baseTotal > 0 and newTotal - baseTotal > allowedTotal:
@@ -829,7 +852,7 @@ def main():
         base = row.get('base') or {}
         new = row.get('new') or {}
         change = '-'
-        if base.get('median') is not None and new.get('median') is not None:
+        if base and new and not hasFailure(row):
             change = '%+.2f' % (new['median'] - base['median'])
         if new.get('unchanged'):
             change = 'same'

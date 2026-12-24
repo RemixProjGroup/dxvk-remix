@@ -42,7 +42,7 @@ A shader change is not done until its compile time is measured and as low as it 
 
 A driver without shader execution reordering or opacity micromaps, such as lavapipe, cannot compile the shaders that need them. The report counts them, and one with over 5 % more instructions than its base fails the check. Measure those on an RTX GPU.
 
-Run it with no game or other GPU-heavy job running, so the times are not skewed. The processor time leaves out the wait for a busy processor, but its runs still lie a few seconds apart for a long pipeline. Compare the runs of base and new in pairs, as they are listed in the same order. On Linux the script needs the system Vulkan loader. Do not run it inside a sandbox that hides the GPU.
+Run it with no game or other GPU-heavy job running, so the times are not skewed. The processor time leaves out the wait for a busy processor, but its runs still lie a few seconds apart for a long pipeline. Compare the runs of base and new in pairs: each round compiles one of each at the same time, and both lists have the same order. On Linux the script needs the system Vulkan loader. Do not run it inside a sandbox that hides the GPU.
 
 ## Budgets
 
