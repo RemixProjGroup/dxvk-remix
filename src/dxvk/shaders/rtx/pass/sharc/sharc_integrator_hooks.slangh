@@ -514,7 +514,7 @@ bool sharcOnResolvedVertex(
     vec3 cachedRadiance = vec3(0.0f);
     // The voxel diagonal: a vertex closer than this to the previous one may share its cell.
     const float sharcTooCloseDistance = 1.732051f * voxelSize;
-    const bool farEnough = pathState.segmentHitDistance > sharcTooCloseDistance;
+    const bool farEnough = pathState.sharcSegmentDistance > sharcTooCloseDistance;
     // The footprint gate only ever refuses a specular arrival and does not replace the distance
     // guard above. Above roughly 0.7 perceptual launching roughness the lobe has spread past the
     // voxel before the segment clears the voxel diagonal, so both tests are kept.
