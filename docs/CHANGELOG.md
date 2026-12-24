@@ -30,6 +30,11 @@ Entry format:
 
 ## 2026-12-24
 
+### Fix: rolling fog jumped when the world origin moved
+The wisps and banks of the v3 haze (`rtx.atmosphere.hazeRollTurbulence`, `hazeRollPatchiness`) were placed by the position relative to the render origin. Each time a host moved that origin, the whole pattern changed to another one while the player walked. NUMOS now adds the origin (`rtx.worldOrigin.enable`), as the clouds already did, so the fog stays in its place in the world.
+- Options: none.
+- Commits: the commit that adds this entry, NUMOS d1d67b2.
+
 ### The first start compiles only the sky composite it needs
 Every host compiled `composite_sky_provider` at its first start, the slowest shader of the sky module, also with Legacy haze or without the sky module. The startup prewarm now compiles the one variant the haze options ask for, and none while `rtx.skyMode` is not NUMOS.
 - Changing the haze options in the menu compiles the new variant in the background. A variant that is already compiled draws until then. From Legacy to the v3 haze only the Legacy one exists, so the haze stays Legacy until the v3 one is ready, and the log says so. Remix's own volumetrics are already off in that time.
