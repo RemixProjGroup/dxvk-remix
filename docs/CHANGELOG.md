@@ -31,9 +31,9 @@ Entry format:
 ## 2026-12-22
 
 ### Bounce hits follow `rtx.displacement.enableIndirectHit` on every GPU
-With the option off, the default, the rays of indirect light still marched the relief of the displaced surfaces they hit wherever the SHaRC passes run as ray query kernels: always on AMD and Intel, and in the inline SHaRC update on NVIDIA. Those hits now skip the march there too, as the ray tracing pipeline's hit shaders already did. The start of a path keeps its displacement, and with the option on nothing changes.
+With the option off, the default, the rays of indirect light still marched the relief of the displaced surfaces they hit wherever the indirect light runs as ray query kernels, with or without SHaRC: the SHaRC passes always on AMD and Intel, the inline SHaRC update on NVIDIA, and any other mode with `rtx.renderPassIntegrateIndirectRaytraceMode` at Ray Query. Those hits now skip the march there too, as the ray tracing pipeline's hit shaders already did. The start of a path keeps its displacement, and with the option on nothing changes.
 - Options: none. `rtx.integrateIndirect.sharcUpdateSerWithPom` no longer changes how the update treats displaced hits.
-- Behavior change: blurry reflections of displaced surfaces lose the relief on AMD and Intel, as the option's text says, and the cached bounce light of displaced surfaces can differ slightly on every GPU. Frames without a displaced material are the same.
+- Behavior change: blurry reflections of displaced surfaces lose the relief on AMD and Intel, and on NVIDIA in Ray Query mode, as the option's text says, and the cached bounce light of displaced surfaces can differ slightly on every GPU. Frames without a displaced material are the same.
 - Commits: the commit that adds this entry.
 
 ### Smaller G-buffer kernels for displaced scenes
