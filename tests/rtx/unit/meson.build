@@ -133,6 +133,10 @@ exe = executable('test_retained_buffer_table',  files('test_retained_buffer_tabl
 test('test_retained_buffer_table', exe, env: test_env)
 tests += exe
 
+exe = executable('test_texture_slot_uses',  files('test_texture_slot_uses.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_texture_slot_uses', exe, env: test_env)
+tests += exe
+
 exe = executable('test_pending_slot_queues',  files('test_pending_slot_queues.cpp'), include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_pending_slot_queues', exe, env: test_env)
 tests += exe

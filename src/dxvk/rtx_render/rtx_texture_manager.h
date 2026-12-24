@@ -33,6 +33,7 @@
 #include "../../util/sync/sync_signal.h"
 #include "rtx_sparse_unique_cache.h"
 #include "rtx_common_object.h"
+#include "rtx_texture_slot_uses.h"
 
 namespace dxvk {
   class DxvkContext;
@@ -234,8 +235,10 @@ namespace dxvk {
     uint64_t m_lastTexturePatch = 0;
     uint32_t m_textureCacheGeneration = 0;
     std::atomic<uint32_t> m_retainedCount { 0 }; // replacement textures (ManagedTexture) with m_refCount > 0
-    // Instance material references per cache slot, for textures of every kind (retainTexture / releaseTexture).
-    std::vector<uint32_t> m_slotRefs;
+    // The instance materials that use each cache slot, for textures of every kind (retainTexture / releaseTexture).
+    TextureSlotUses<Rc<ManagedTexture>> m_slotUses;
+    void holdTexture(ManagedTexture& texture);
+    void letGoOfTexture(ManagedTexture& texture);
 
     struct AppRelease {
       Rc<DxvkImage> image;

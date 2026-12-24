@@ -28,6 +28,14 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Fix: textures that lost their detail while in use
+The runtime counts how many objects use each replacement texture, and unloads the detail of those that nothing uses. When a host destroyed a texture that objects still drew with, the texture's place in the table went to another one, and the old objects later counted themselves off the new texture. Its count could reach zero while it was on screen, which left it blurry, and the log showed `releaseTexture: ref count underflow`. The same could happen after the runtime emptied the table to free memory. Every place now remembers which texture its users took.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_texture_slot_uses.cpp`.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU
