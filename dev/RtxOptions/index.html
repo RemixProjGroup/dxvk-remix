@@ -4657,7 +4657,7 @@
 <td style="text-align: center;">0</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Diagnostic for the incremental acceleration-structure options (rtx.incrementalBucketBookkeeping, rtx.parallelDynamicBlasPass, rtx.ommHoldBoundMicromaps and others): every this many frames, rebuilds their state from scratch and compares it with the incremental state. Mismatches are logged as [AccelIncCheck], [DynamicEmitCheck] or [OmmBindingCheck]. 0 = off.</td>
+<td style="text-align: left;">Diagnostic for the incremental acceleration-structure options (rtx.incrementalBucketBookkeeping, rtx.parallelDynamicBlasPass, rtx.ommHoldBoundMicromaps and others): every this many frames, rebuilds their state from scratch and compares it with the incremental state, including the surface, material and point instancer tables on the GPU. This keeps a second copy of those tables, so it is slow with many instances. Mismatches are logged as [AccelIncCheck], [DynamicEmitCheck], [OmmBindingCheck], [SurfaceUploadCheck], [SurfaceMaterialCheck], [PointInstancerCheck] or [PointInstancerUploadCheck]. 0 = off.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.accelMemoryLogIntervalFrames</td>
@@ -11121,7 +11121,7 @@
 <td style="text-align: center;">True</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Uploads only the parts of the per-surface GPU buffer (256 bytes per surface) that changed since the last upload, instead of the whole buffer every frame. Falls back to a full upload when the buffer is reallocated or GPU point-instancer culling writes it. The data on the GPU is the same.</td>
+<td style="text-align: left;">Uploads only the parts of the per-surface GPU buffer (256 bytes per surface) that changed since the last upload, instead of the whole buffer every frame. A new buffer is always uploaded in full. The data on the GPU is the same.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.indirectRaySpreadAngleFactor</td>
@@ -13361,7 +13361,7 @@
 <td style="text-align: center;">True</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Reduces CPU cost: builds and compares the per-frame surface table on worker threads in one pass, and uploads only what changed. The uploaded data is the same.</td>
+<td style="text-align: left;">Reduces CPU cost: builds and compares the per-frame surface table on worker threads. The uploaded data is the same.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.particleSoftnessFactor</td>
@@ -13988,12 +13988,20 @@
 <td style="text-align: left;">Culls all PointInstancer batches of a frame with one compute dispatch over a shared transform buffer and batch table, instead of one dispatch per batch. The output is the same.</td>
 </tr>
 <tr>
+<td style="text-align: left;">rtx.pointInstancer.skipFarInstancers</td>
+<td style="text-align: center;">bool</td>
+<td style="text-align: center;">True</td>
+<td style="text-align: center;"></td>
+<td style="text-align: center;"></td>
+<td style="text-align: left;">Leaves a PointInstancer out of the scene while all of its instances are farther away than cullingRadius, instead of culling them one by one. It saves GPU time and memory in large scenes, and leaves more room below the limit of about two million surfaces per frame. The picture is the same.</td>
+</tr>
+<tr>
 <td style="text-align: left;">rtx.pointInstancer.skipUnchangedUploads</td>
 <td style="text-align: center;">bool</td>
 <td style="text-align: center;">True</td>
 <td style="text-align: center;"></td>
 <td style="text-align: center;"></td>
-<td style="text-align: left;">Skips uploading the PointInstancer transform buffer and batch table again when they match the previous frame's. The output is the same.</td>
+<td style="text-align: left;">Uploads only the PointInstancer transforms and batches that differ from the previous frame's. The output is the same.</td>
 </tr>
 <tr>
 <td style="text-align: left;">rtx.postFilterThreshold</td>

@@ -4465,6 +4465,39 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#point-instancers-out-of-range-cost-nothing-on-the-gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Point instancers out of range cost nothing on the GPU
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scenes-with-more-than-two-million-surfaces-are-safe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scenes with more than two million surfaces are safe
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-cpu-cost-of-point-instancers-follows-their-number-not-the-number-of-copies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The CPU cost of point instancers follows their number, not the number of copies
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fix-a-rare-crash-when-options-change-while-the-game-runs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -12000,6 +12033,39 @@
   
     <nav class="md-nav" aria-label="2026-12-23">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#point-instancers-out-of-range-cost-nothing-on-the-gpu" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Point instancers out of range cost nothing on the GPU
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#scenes-with-more-than-two-million-surfaces-are-safe" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scenes with more than two million surfaces are safe
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-cpu-cost-of-point-instancers-follows-their-number-not-the-number-of-copies" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The CPU cost of point instancers follows their number, not the number of copies
+      
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#fix-a-rare-crash-when-options-change-while-the-game-runs" class="md-nav__link">
@@ -19541,6 +19607,24 @@
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 </code></pre></div></p>
 <h2 id="2026-12-23">2026-12-23<a class="headerlink" href="#2026-12-23" title="Permanent link">&para;</a></h2>
+<h3 id="point-instancers-out-of-range-cost-nothing-on-the-gpu">Point instancers out of range cost nothing on the GPU<a class="headerlink" href="#point-instancers-out-of-range-cost-nothing-on-the-gpu" title="Permanent link">&para;</a></h3>
+<p>The culling pass hides every copy of a point instancer beyond <code>rtx.pointInstancer.cullingRadius</code>, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with <code>rtx.pointInstancer.cullHostInstancers</code>.
+- Options: added <code>rtx.pointInstancer.skipFarInstancers</code> (default on).
+- Measured: a field of 1,079,750 copies in 1,234 instancers with a culling radius that leaves about a fifth of them: 1,079,756 → 218,756 surfaces, GPU 8.2 → 6.3 ms. The two pictures match (mean difference 0.11 of 255). One run each on an RTX 5080, with other programs running.
+- Commits: the commit that adds this entry.
+- Tests: <code>tests/rtx/unit/test_slot_ranges.cpp</code>.</p>
+<h3 id="scenes-with-more-than-two-million-surfaces-are-safe">Scenes with more than two million surfaces are safe<a class="headerlink" href="#scenes-with-more-than-two-million-surfaces-are-safe" title="Permanent link">&para;</a></h3>
+<p>A frame can have 2,097,150 surfaces, and every copy of a point instancer counts as one. Past that, surface numbers used to run over: ordinary objects placed after a large instancer took the number of another surface, or the one that means "none". Now ordinary objects come first, and the point instancers share what they leave. When not all fit, the farthest instancers are left out as a whole, and only an instancer that is too large on its own loses some of its copies. The log says how many copies are missing, and again when the number changes. The triangle numbers of the NEE cache stop at their own limit of 134 million instead of running over, so triangles past it are not cached as lights.
+- Options: none.
+- Measured: 3,208,400 copies in 1,234 instancers render without a device loss. The log names 1,128,400 copies as left out, and the render thread takes 4.7 ms per frame.
+- Commits: the commit that adds this entry.
+- Tests: <code>tests/rtx/unit/test_slot_ranges.cpp</code>.</p>
+<h3 id="the-cpu-cost-of-point-instancers-follows-their-number-not-the-number-of-copies">The CPU cost of point instancers follows their number, not the number of copies<a class="headerlink" href="#the-cpu-cost-of-point-instancers-follows-their-number-not-the-number-of-copies" title="Permanent link">&para;</a></h3>
+<p>Every copy of a point instancer has a slot in the surface table, and the render thread went through all of them several times a frame: to build and compare the surface, material, core material and opacity tables, to refresh the parts the GPU writes, and to copy the transforms. A scene of a million small rocks spent most of its frame there. The tables now keep one entry per instancer, compare whole ranges and upload only what changed, so a frame in which the instancers stay as they are does no work per copy. The data on the GPU is the same. Transforms from the Remix API are still compared once per frame, because the host sends a new list with every draw.
+- Options: none added. <code>rtx.incrementalSurfaceUpload</code>, <code>rtx.incrementalSurfaceMaterialUpload</code> and <code>rtx.pointInstancer.skipUnchangedUploads</code> turned off upload everything again each frame, and <code>rtx.accelIncrementalSelfCheckFrames</code> checks the new tables against ones built slot by slot.
+- Measured: 1,079,750 copies in 1,234 instancers, moving camera: render thread 158.7 → 3.6 ms per frame, GPU 11.3 → 8.2 ms. The self-checks found no difference. One run each on an RTX 5080, with other programs running.
+- Commits: the commit that adds this entry.
+- Tests: <code>tests/rtx/unit/test_slot_ranges.cpp</code>.</p>
 <h3 id="fix-a-rare-crash-when-options-change-while-the-game-runs">Fix: a rare crash when options change while the game runs<a class="headerlink" href="#fix-a-rare-crash-when-options-change-while-the-game-runs" title="Permanent link">&para;</a></h3>
 <p>The presenting thread and the render thread both look for changed options, to prepare the shaders for them. Both took and cleared the list of changed names without a lock, while a third place filled it. A game or plugin that changes options all the time, such as those of the sky, could crash with a damaged heap. The list, its counter and the shader preparation now have a lock.
 - Options: none.
