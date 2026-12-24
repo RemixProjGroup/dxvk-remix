@@ -6,6 +6,7 @@
 //                  [--skinned N [--reorder] [--skinned-dense]] [--particles] [--usd-mod [--mod-edit-frame F]] [--light-updates N]
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
 //                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
+//                  [--far-world X Y Z [--origin-door gamevalue|retained|event|both] [--origin-grid G] [--origin-step K]] [--fly]
 //                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
 //                  [--mesh-skin [--mesh-skin-reference]] [--instance-ids [--instance-ids-reference]]
 //                  [--instance-streams [--instance-streams-reference]] [--conventions [--conventions-reference]]
@@ -72,6 +73,26 @@
 // With --instanced the field is 40 GPU-instanced retained instances (one per row of 40 cubes) instead of 1600.
 // With --distinct-meshes every cube of the field has its own mesh, so the field goes into merged BLASes (a shared
 // mesh gets one BLAS of its own); the runtime log's [AccelMem] lines then show what the shift rebuilds.
+//
+// --far-world X Y Z: the scene the host sends is moved by (X, Y, Z), as a game far from its world origin sends it. It
+// works with the default scene and --skinned, --particles, --light-updates, --clusters, --stream and --usd-mod (the
+// instance, camera and light positions move; instance streams do not). Without --origin-door every position goes out as
+// an absolute float, which is how the precision loss far from the origin shows. With --origin-door the host keeps a
+// render origin on a grid of --origin-grid G units (default 4096) near the camera, re-homed when the camera is more than
+// one step away on any axis, and sends everything relative to it through one of the runtime's origin doors:
+//   gamevalue: the __mcrtx.world_origin.x/y/z game values (%.17g) before SetupCamera (sets rtx.worldOrigin.enable).
+//   retained: DrawRetainedInstances(origin), with absolute retained transforms.
+//   event: remixapi_CameraInfoFrameEventsEXT ORIGIN_SHIFT on the frame the origin moves.
+//   both: the game values and DrawRetainedInstances(origin) with absolute retained transforms, as a host that sends
+//     the same origin through two doors does.
+// Each origin move prints "far-world: origin (x, y, z) at frame F", to compare with the runtime's [RenderOrigin] lines.
+// Run the same arguments with X Y Z = 0 0 0 for the reference: with an offset that is a multiple of G, every render
+// position matches the reference bit for bit, so screenshots must match at the replay floor.
+// --origin-step K: nothing in the default scene moves, the camera neither, and every K frames the origin goes one grid
+// step along +x or back. Every frame must look like the same frame of a run with --origin-step K and without
+// --origin-door, whose origin stays: a change of the lighting after a move is history or a cache left behind.
+// --fly: the camera of the default scene and of --clusters travels along +x through the scene instead of orbiting, so a
+// small --origin-grid (8, or 5.85143 for a grid that is not a power of two) moves the origin a few times in one run.
 //
 // --bad-values: the default scene, plus broken values through the Remix API at --event-frame F (default 400) and the
 // nine frames after it, from the bad-values case of docs/frontend-conformance.md. --clean sends the same calls with
@@ -373,6 +394,296 @@ namespace {
   LRESULT CALLBACK windowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
+
+  // --far-world: wrappers around the API calls that carry positions. They move each position from the host's scene
+  // coordinates to absolute (+ offset) or render coordinates (+ offset - origin) in place, make the call, and put the
+  // host's values back.
+  namespace far_world {
+    enum class Door { None, GameValue, Retained, Event, Both };
+
+    struct State {
+      double offset[3] = { 0.0, 0.0, 0.0 };
+      double grid = 4096.0;
+      // --origin-step: the frames between two moves, 0 to follow the camera instead.
+      int step = 0;
+      Door door = Door::None;
+      double origin[3] = { 0.0, 0.0, 0.0 };
+      // The origin the runtime was last told about through the door.
+      double published[3] = { 0.0, 0.0, 0.0 };
+      bool publishedValid = false;
+      int frame = 0;
+    };
+    State g;
+
+    PFN_remixapi_SetupCamera realSetupCamera = nullptr;
+    PFN_remixapi_DrawInstance realDrawInstance = nullptr;
+    PFN_remixapi_CreateLight realCreateLight = nullptr;
+    PFN_remixapi_CreateLightBatched realCreateLightBatched = nullptr;
+    PFN_remixapi_UpdateLightDefinition realUpdateLight = nullptr;
+    PFN_remixapi_CreateRetainedInstance realCreateRetained = nullptr;
+    PFN_remixapi_UpdateRetainedInstance realUpdateRetained = nullptr;
+    PFN_remixapi_UpdateRetainedInstances realUpdateRetainedMany = nullptr;
+    PFN_remixapi_DrawRetainedInstances realDrawRetained = nullptr;
+
+    struct ChainHeader {
+      remixapi_StructType sType;
+      void* pNext;
+    };
+
+    struct Saved {
+      float* value;
+      float original;
+    };
+    std::vector<Saved> g_saved;
+
+    void set(const float& value, float to) {
+      float& target = const_cast<float&>(value);
+      g_saved.push_back(Saved { &target, target });
+      target = to;
+    }
+
+    void restore() {
+      for (auto it = g_saved.rbegin(); it != g_saved.rend(); ++it) {
+        *it->value = it->original;
+      }
+      g_saved.clear();
+    }
+
+    float toAbsolute(float local, int axis) {
+      return float(double(local) + g.offset[axis]);
+    }
+
+    float toRender(float local, int axis) {
+      return float(double(local) + g.offset[axis] - g.origin[axis]);
+    }
+
+    // Retained transforms are absolute when the host passes its origin to DrawRetainedInstances.
+    bool retainedAbsolute() {
+      return g.door == Door::Retained || g.door == Door::Both;
+    }
+
+    void placePoint(const remixapi_Float3D& p, bool absolute) {
+      set(p.x, absolute ? toAbsolute(p.x, 0) : toRender(p.x, 0));
+      set(p.y, absolute ? toAbsolute(p.y, 1) : toRender(p.y, 1));
+      set(p.z, absolute ? toAbsolute(p.z, 2) : toRender(p.z, 2));
+    }
+
+    // A GPU-instanced draw's copies are placed by the instance transform, so moving it moves them all.
+    void placeTransform(const remixapi_Transform& transform, bool absolute) {
+      for (int axis = 0; axis < 3; ++axis) {
+        const float local = transform.matrix[axis][3];
+        set(transform.matrix[axis][3], absolute ? toAbsolute(local, axis) : toRender(local, axis));
+      }
+    }
+
+    void placeLight(const remixapi_LightInfo* info) {
+      for (auto* c = static_cast<const ChainHeader*>(info->pNext); c != nullptr; c = static_cast<const ChainHeader*>(c->pNext)) {
+        switch (c->sType) {
+        case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_SPHERE_EXT:
+          placePoint(reinterpret_cast<const remixapi_LightInfoSphereEXT*>(c)->position, false);
+          break;
+        case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_RECT_EXT:
+          placePoint(reinterpret_cast<const remixapi_LightInfoRectEXT*>(c)->position, false);
+          break;
+        case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_DISK_EXT:
+          placePoint(reinterpret_cast<const remixapi_LightInfoDiskEXT*>(c)->position, false);
+          break;
+        case REMIXAPI_STRUCT_TYPE_LIGHT_INFO_CYLINDER_EXT:
+          placePoint(reinterpret_cast<const remixapi_LightInfoCylinderEXT*>(c)->position, false);
+          break;
+        default:
+          break;
+        }
+      }
+    }
+
+    bool sameOrigin(const double a[3], const double b[3]) {
+      return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    }
+
+    // The origin moves to the grid point nearest the camera once the camera is more than one step away on any axis.
+    // It is rounded to float, so the float DrawRetainedInstances carries the same value as the double game values.
+    // It stays for the first 10 frames, since the lights and retained instances made at startup were sent relative to
+    // it and the runtime must have taken it as its first origin (rtx.worldOrigin.enable, which the host sets, applies
+    // a frame later).
+    void rehome(const double camera[3]) {
+      if (g.door == Door::None || !g.publishedValid || g.frame < 10) {
+        return;
+      }
+      if (g.step > 0) {
+        if (g.frame % g.step != 0) {
+          return;
+        }
+        const double steps = (g.frame / g.step) % 2 != 0 ? 1.0 : 0.0;
+        g.origin[0] = double(float((std::round(g.offset[0] / g.grid) + steps) * g.grid));
+      } else {
+        bool moves = false;
+        for (int axis = 0; axis < 3; ++axis) {
+          moves = moves || std::abs(camera[axis] - g.origin[axis]) > g.grid;
+        }
+        if (!moves) {
+          return;
+        }
+        for (int axis = 0; axis < 3; ++axis) {
+          g.origin[axis] = double(float(std::round(camera[axis] / g.grid) * g.grid));
+        }
+      }
+      std::printf("far-world: origin (%.17g, %.17g, %.17g) at frame %d\n", g.origin[0], g.origin[1], g.origin[2], g.frame);
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL setupCamera(const remixapi_CameraInfo* info) {
+      remixapi_CameraInfoParameterizedEXT* camera = nullptr;
+      for (auto* c = static_cast<ChainHeader*>(info->pNext); c != nullptr; c = static_cast<ChainHeader*>(c->pNext)) {
+        if (c->sType == REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT) {
+          camera = reinterpret_cast<remixapi_CameraInfoParameterizedEXT*>(c);
+        }
+      }
+      if (camera == nullptr) {
+        static bool s_warned = false;
+        if (!s_warned) {
+          s_warned = true;
+          std::printf("far-world: a camera without CameraInfoParameterizedEXT is sent unchanged\n");
+        }
+        return realSetupCamera(info);
+      }
+      const double absolute[3] = { double(camera->position.x) + g.offset[0], double(camera->position.y) + g.offset[1],
+                                   double(camera->position.z) + g.offset[2] };
+      rehome(absolute);
+      placePoint(camera->position, false);
+
+      remixapi_CameraInfo chained = *info;
+      remixapi_CameraInfoFrameEventsEXT events {};
+      if (g.door == Door::GameValue || g.door == Door::Both) {
+        static const char* const kKeys[3] = { "__mcrtx.world_origin.x", "__mcrtx.world_origin.y", "__mcrtx.world_origin.z" };
+        for (int axis = 0; axis < 3; ++axis) {
+          char value[48];
+          std::snprintf(value, sizeof(value), "%.17g", g.origin[axis]);
+          g_remix.SetGameValue(kKeys[axis], value);
+        }
+      } else if (g.door == Door::Event && g.publishedValid && !sameOrigin(g.origin, g.published)) {
+        // New render position = old render position + shift.
+        events.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT;
+        events.pNext = info->pNext;
+        events.flags = REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT;
+        events.originShift = { float(g.published[0] - g.origin[0]), float(g.published[1] - g.origin[1]),
+                               float(g.published[2] - g.origin[2]) };
+        chained.pNext = &events;
+      }
+      if (g.door != Door::Retained) {
+        std::memcpy(g.published, g.origin, sizeof(g.origin));
+        g.publishedValid = true;
+      }
+      const remixapi_ErrorCode result = realSetupCamera(&chained);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL drawInstance(const remixapi_InstanceInfo* info) {
+      placeTransform(info->transform, false);
+      const remixapi_ErrorCode result = realDrawInstance(info);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL createLight(const remixapi_LightInfo* info, remixapi_LightHandle* out) {
+      placeLight(info);
+      const remixapi_ErrorCode result = realCreateLight(info, out);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL createLightBatched(const remixapi_LightInfo* info, remixapi_LightHandle* out) {
+      placeLight(info);
+      const remixapi_ErrorCode result = realCreateLightBatched(info, out);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL updateLight(remixapi_LightHandle handle, const remixapi_LightInfo* info) {
+      placeLight(info);
+      const remixapi_ErrorCode result = realUpdateLight(handle, info);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL createRetained(const remixapi_InstanceInfo* info, uint64_t* out) {
+      placeTransform(info->transform, retainedAbsolute());
+      const remixapi_ErrorCode result = realCreateRetained(info, out);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL updateRetained(uint64_t handle, const remixapi_InstanceInfo* info) {
+      placeTransform(info->transform, retainedAbsolute());
+      const remixapi_ErrorCode result = realUpdateRetained(handle, info);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL updateRetainedMany(const remixapi_RetainedInstanceUpdate* updates, uint32_t count) {
+      for (uint32_t i = 0; i < count; ++i) {
+        if (updates[i].flags & REMIXAPI_RETAINED_UPDATE_TRANSFORM) {
+          placeTransform(updates[i].transform, retainedAbsolute());
+        }
+      }
+      const remixapi_ErrorCode result = realUpdateRetainedMany(updates, count);
+      restore();
+      return result;
+    }
+
+    remixapi_ErrorCode REMIXAPI_CALL drawRetained(const float* sceneOrigin) {
+      ++g.frame;
+      if (!retainedAbsolute()) {
+        return realDrawRetained(sceneOrigin);
+      }
+      const float origin[3] = { float(g.origin[0]), float(g.origin[1]), float(g.origin[2]) };
+      std::memcpy(g.published, g.origin, sizeof(g.origin));
+      g.publishedValid = true;
+      return realDrawRetained(origin);
+    }
+
+    // Replaces the calls in g_remix and the retained exports the host looked up.
+    template<typename CreateRetained, typename UpdateRetained, typename UpdateRetainedMany, typename DrawRetained>
+    void install(CreateRetained& createRetainedFn, UpdateRetained& updateRetainedFn, UpdateRetainedMany& updateRetainedManyFn,
+                 DrawRetained& drawRetainedFn) {
+      for (int axis = 0; axis < 3; ++axis) {
+        g.origin[axis] = g.door == Door::None ? 0.0 : double(float(std::round(g.offset[axis] / g.grid) * g.grid));
+      }
+      realSetupCamera = g_remix.SetupCamera;
+      realDrawInstance = g_remix.DrawInstance;
+      realCreateLight = g_remix.CreateLight;
+      realCreateLightBatched = g_remix.CreateLightBatched;
+      realUpdateLight = g_remix.UpdateLightDefinition;
+      realCreateRetained = createRetainedFn;
+      realUpdateRetained = updateRetainedFn;
+      realUpdateRetainedMany = updateRetainedManyFn;
+      realDrawRetained = drawRetainedFn;
+      g_remix.SetupCamera = setupCamera;
+      g_remix.DrawInstance = drawInstance;
+      g_remix.CreateLight = createLight;
+      if (realCreateLightBatched != nullptr) {
+        g_remix.CreateLightBatched = createLightBatched;
+      }
+      if (realUpdateLight != nullptr) {
+        g_remix.UpdateLightDefinition = updateLight;
+      }
+      createRetainedFn = createRetained;
+      updateRetainedFn = updateRetained;
+      updateRetainedManyFn = updateRetainedMany;
+      drawRetainedFn = drawRetained;
+      if (g.door == Door::GameValue || g.door == Door::Both) {
+        g_remix.SetConfigVariable("rtx.worldOrigin.enable", "True");
+      }
+      std::printf("far-world: offset (%.17g, %.17g, %.17g), grid %.17g, origin (%.17g, %.17g, %.17g)\n", g.offset[0],
+                  g.offset[1], g.offset[2], g.grid, g.origin[0], g.origin[1], g.origin[2]);
+    }
+  } // namespace far_world
+
+  // --fly: the camera's x along a straight path through the scene, from -span to +span over the moving frames.
+  float flyX(int t, int frames, float span) {
+    const int moving = std::max(1, frames - 30);
+    return -span + 2.f * span * float(std::min(t, moving)) / float(moving);
+  }
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -429,6 +740,8 @@ int wmain(int argc, wchar_t** argv) {
   bool bcTexturesReference = false;
   int caseFrame = 400;
   int callerThreads = 0;
+  bool farWorld = false;
+  bool fly = false;
   std::wstring d3d9Scenario;
   D3D9ScenarioArgs d3d9Args;
   bool framesGiven = false;
@@ -553,6 +866,32 @@ int wmain(int argc, wchar_t** argv) {
     } else if (a == L"--bc-textures-reference") {
       bcTextures = true;
       bcTexturesReference = true;
+    } else if (a == L"--far-world" && i + 3 < argc) {
+      farWorld = true;
+      for (int axis = 0; axis < 3; ++axis) {
+        far_world::g.offset[axis] = _wtof(argv[++i]);
+      }
+    } else if (a == L"--origin-door" && i + 1 < argc) {
+      const std::wstring door = argv[++i];
+      far_world::g.door = door == L"gamevalue" ? far_world::Door::GameValue
+                        : door == L"retained" ? far_world::Door::Retained
+                        : door == L"event" ? far_world::Door::Event
+                        : door == L"both" ? far_world::Door::Both
+                        : far_world::Door::None;
+      if (far_world::g.door == far_world::Door::None) {
+        std::printf("--origin-door takes gamevalue, retained, event or both\n");
+        return 2;
+      }
+    } else if (a == L"--origin-grid" && i + 1 < argc) {
+      far_world::g.grid = _wtof(argv[++i]);
+      if (!(far_world::g.grid > 0.0)) {
+        std::printf("--origin-grid takes a positive size\n");
+        return 2;
+      }
+    } else if (a == L"--origin-step" && i + 1 < argc) {
+      far_world::g.step = std::max(_wtoi(argv[++i]), 0);
+    } else if (a == L"--fly") {
+      fly = true;
     } else if (a == L"--caller-threads" && i + 1 < argc) {
       callerThreads = std::max(_wtoi(argv[++i]), 1);
     } else if (a == L"--event-frame" && i + 1 < argc) {
@@ -734,6 +1073,12 @@ int wmain(int argc, wchar_t** argv) {
   }
   g_remix.SetConfigVariable("rtx.fallbackLightMode", "0");
   g_remix.SetConfigVariable("rtx.hostImport.enableInPlaceTextureReplace", "True");
+  if (farWorld) {
+    far_world::install(createRetained, updateRetained, updateRetainedMany, drawRetained);
+  } else if (far_world::g.door != far_world::Door::None || far_world::g.step > 0) {
+    std::printf("--origin-door and --origin-step need --far-world (0 0 0 leaves the scene where it is)\n");
+    return 2;
+  }
 
   // --vram-budget: the budget, a short relax time so the case does not wait 600 frames per level, and a log line
   // every 60 frames.
@@ -1210,7 +1555,7 @@ int wmain(int argc, wchar_t** argv) {
       remixapi_CameraInfoParameterizedEXT cam {};
       cam.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
       const float h = 0.9f * float(side);
-      cam.position = { 0.f, h, -h };
+      cam.position = { fly ? flyX(frame, frames, h) : 0.f, h, -h };
       cam.forward = { 0.f, -0.707f, 0.707f };
       cam.right = { 1.f, 0.f, 0.f };
       cam.up = { 0.f, 0.707f, 0.707f };
@@ -4582,8 +4927,9 @@ int wmain(int argc, wchar_t** argv) {
     }
   };
 
-  // --material-update proves that an update reaches the GPU while nothing else changes.
-  const bool staticScene = materialUpdate;
+  // --material-update proves that an update reaches the GPU while nothing else changes, --origin-step the same for a
+  // move of the origin.
+  const bool staticScene = materialUpdate || far_world::g.step > 0;
   for (int frame = 0; frame < frames; ++frame) {
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -4597,6 +4943,9 @@ int wmain(int argc, wchar_t** argv) {
     remixapi_CameraInfoParameterizedEXT cam {};
     cam.sType = REMIXAPI_STRUCT_TYPE_CAMERA_INFO_PARAMETERIZED_EXT;
     cam.position = { 9.f * std::sin(angle), 3.5f, -9.f * std::cos(angle) };
+    if (fly) {
+      cam.position = { flyX(t, frames, 12.f), 3.5f, -9.f };
+    }
     const float fx = -cam.position.x, fy = -cam.position.y + 0.5f, fz = -cam.position.z;
     const float fl = std::sqrt(fx * fx + fy * fy + fz * fz);
     cam.forward = { fx / fl, fy / fl, fz / fl };
