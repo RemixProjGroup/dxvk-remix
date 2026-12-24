@@ -354,7 +354,7 @@ namespace dxvk {
       retireActiveDynamicBlas(ctx, blasEntry.dynamicBlas);
       blasEntry.dynamicBlas = nullptr;
     }
-    // rtx.rebuildParticleBlas: the spare was the geometry's BLAS a frame ago, so the previous TLAS may still use it.
+    // The spare was the geometry's BLAS a frame ago, so the previous TLAS may still use it.
     if (blasEntry.spareDynamicBlas != nullptr) {
       retireActiveDynamicBlas(ctx, blasEntry.spareDynamicBlas);
       blasEntry.spareDynamicBlas = nullptr;
@@ -2215,7 +2215,9 @@ namespace dxvk {
             (selectedBlas->isCompacted() ? selectedBlas->uncompactedSize : selectedBlas->accelStructure->info().size);
           const bool build = forceRebuild || selectedBlas == nullptr || selectedBuildSize != sizeInfo.accelerationStructureSize;
           const bool update = blasEntry->frameLastUpdated == currentFrame;
-          if (!build && !update) {
+          const bool releaseSpare = blasEntry->spareDynamicBlas != nullptr &&
+            mesh_refresh::spareIsIdle(blasEntry->spareDynamicBlas->frameLastTouched, currentFrame);
+          if (!build && !update && !releaseSpare) {
             // What the serial loop does for such a BLAS, besides the list / tracking below.
             selectedBlas->frameLastTouched = currentFrame;
             selectedBlas->opacityMicromapSourceHash = boundOpacityMicromapHash;
@@ -2319,11 +2321,16 @@ namespace dxvk {
         build = true;
       }
 
+      // Geometry that is built in full on every change builds into its spare BLAS when that is free.
+      bool rebuildIntoSpare = false;
+
       // An opacity micromap bound before or after the update requires a full build: updating a BLAS that contains
       // opacity micromaps leads to sporadic device lost errors.
       if (update && !build && (selectedBlas->hasOmm || blasEntry->buildGeometries[0].geometry.triangles.pNext != nullptr)) {
         update = false;
         build = true;
+        rebuildIntoSpare = true;
+        m_buildStats.micromapRebuilds++;
       }
 
       // rtx.compactStableBlas: a compacted BLAS has no room for a build and is not refit.
@@ -2347,9 +2354,8 @@ namespace dxvk {
       }
 
       // rtx.rebuildParticleBlas: particles respawn in new places all the time, so a refit keeps boxes sized for where
-      // they were when the tree was built. Rebuild instead, into the geometry's spare BLAS when it is free.
+      // they were when the tree was built. Rebuild instead.
       // A wind BLAS (rtx.windDeform) never takes this path: its refits stay close to the rest-pose tree (see above).
-      bool particleRebuild = false;
       if (optRebuildParticleBlas && update && !build && !blasEntry->input.getSkinningState().wind.has_value()) {
         bool particle = false;
         for (const RtInstance* instance : uniqueBlasEntry.instances) {
@@ -2361,7 +2367,7 @@ namespace dxvk {
         if (mesh_refresh::rebuildInsteadOfRefit(true, particle, update, build)) {
           update = false;
           build = true;
-          particleRebuild = true;
+          rebuildIntoSpare = true;
           m_buildStats.particleRebuilds++;
         }
       }
@@ -2369,23 +2375,23 @@ namespace dxvk {
       // There is no such BLAS - create one
       if (build) {
         Rc<PooledBlas>& spare = blasEntry->spareDynamicBlas;
-        const bool spareFree = particleRebuild && spare.ptr() != nullptr &&
+        const bool spareFree = rebuildIntoSpare && spare.ptr() != nullptr &&
           mesh_refresh::spareCanTakeBuild(true, spare->frameLastTouched, currentFrame, previousTlasFrames,
                                           spare->accelStructure->info().size, sizeInfo.accelerationStructureSize,
                                           spare->isCompacted());
         if (spareFree) {
           // The current BLAS is still in the previous frame's TLAS: it becomes the spare.
           std::swap(selectedBlas, spare);
-          m_buildStats.particleSpareReuses++;
+          m_buildStats.spareReuses++;
         } else {
           if (spare.ptr() != nullptr) {
             m_blasPool.push_back(std::move(spare));
             spare = nullptr;
           }
           if (selectedBlas.ptr()) {
-            // A particle rebuild keeps the current BLAS as the spare for the next one. Otherwise it moves to the
-            // common pool, which also keeps it tracked for the previous TLAS that still uses it.
-            if (particleRebuild && !selectedBlas->isCompacted()) {
+            // Geometry that is built on every change keeps the current BLAS as the spare for the next build. Otherwise
+            // it moves to the common pool, which also keeps it tracked for the previous TLAS that still uses it.
+            if (rebuildIntoSpare && !selectedBlas->isCompacted()) {
               spare = std::move(selectedBlas);
             } else {
               m_blasPool.push_back(std::move(selectedBlas));
@@ -2393,6 +2399,11 @@ namespace dxvk {
           }
           selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
         }
+      } else if (blasEntry->spareDynamicBlas != nullptr &&
+                 mesh_refresh::spareIsIdle(blasEntry->spareDynamicBlas->frameLastTouched, currentFrame)) {
+        // The common pool reuses or frees it.
+        m_blasPool.push_back(std::move(blasEntry->spareDynamicBlas));
+        blasEntry->spareDynamicBlas = nullptr;
       }
 
       assert(selectedBlas.ptr());

@@ -127,6 +127,11 @@ namespace {
       touched[0] = frame;
     }
     expect(creations == 1, "after the first rebuild no BLAS is created again");
+
+    // Geometry that stops being rebuilt gives its spare back, a short pause does not.
+    expect(!spareIsIdle(100, 101), "a spare in use stays");
+    expect(!spareIsIdle(100, 100 + kSpareKeepFrames), "a pause of the kept frames is no reason to release it");
+    expect(spareIsIdle(100, 101 + kSpareKeepFrames), "after that it goes back");
   }
 }
 
