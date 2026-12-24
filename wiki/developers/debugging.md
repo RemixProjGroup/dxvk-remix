@@ -24,6 +24,7 @@ The log starts with the build tag and the commit that was built. After that, loo
 | `[SceneCheck]` | When `rtx.scene.selfCheckFrames` is set | The backend's own consistency checks on the scene. |
 | `[SceneRetained]` | Every 600 frames, and after a mod hot reload or an option change | The retained scene's instance counts, and what was rebuilt. |
 | `[SceneStats]`, `[PerfFrame]`, `[PerfGpu]`, `[PerfCpu]`, `[PerfApi]`, `[Spike]` | With `rtx.profile.detailedLogging` | Per-frame scene sizes, GPU and CPU pass times, API call costs, and frame-time spikes. |
+| `[SpikeRest]` | After each `[Spike]` line | Where the time of the slow frame went that no timed part covers. See [slow frames](../../documentation/PerformanceTools.md#slow-frames). |
 | `[AccelMem]` | Every `rtx.accelMemoryLogIntervalFrames` frames (300 by default, 0 turns it off) | Acceleration structure builds and memory. |
 | `[VramBudget]` | When the VRAM budget controller acts | Trims and pressure levels. |
 | `[MaterialUpdate]`, `[TextureUpdate]` | On API updates | Results of `UpdateMaterial` and `UpdateTexture` calls. |
@@ -46,6 +47,9 @@ property. Pick a view from the list, or set `rtx.debugView.debugViewIdx`. Exampl
 
 The display type below the list shows the value as a standard image, as BGR, in EV100 or as an HDR waveform. The view
 can also accumulate over frames, to show a noisy buffer without noise.
+
+The **ray views** are separate from these. They show where rays are expensive and why, for example cutouts without a
+micromap. See [PerformanceTools.md](../../documentation/PerformanceTools.md#the-ray-views).
 
 ## GPU printing
 

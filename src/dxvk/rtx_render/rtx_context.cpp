@@ -707,6 +707,7 @@ namespace dxvk {
       this->spillRenderPass(false);
 
       {
+        const perf::TimedPart timedPart;
         const auto texUploadStart = std::chrono::steady_clock::now();
         getCommonObjects()->getTextureManager().submitTexturesToDeviceLocal(this, m_execBarriers, m_execAcquires);
         m_perfCpu.texUploadMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - texUploadStart).count();
@@ -715,6 +716,7 @@ namespace dxvk {
       m_execBarriers.recordCommands(m_cmd);
 
       ScopedGpuProfileZone(this, "InjectRTX");
+      perf::TimedPart timedInject;
       const auto frameTimingInjectStart = std::chrono::steady_clock::now();
       double frameTimingScenePrepMs = 0.0;
 
@@ -975,6 +977,10 @@ namespace dxvk {
           }
         }
 
+        if (m_common->metaRayViews().dispatch(*this, rtOutput, !performSRGBConversion)) {
+          recordGpuStageTiming("RayView");
+        }
+
         // Set up output src
         Rc<DxvkImage> srcImage = rtOutput.m_finalOutput.resource(Resources::AccessType::Read).image;
 
@@ -1003,6 +1009,7 @@ namespace dxvk {
 
       endGpuStageTiming();
       const double injectMsForTiming = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameTimingInjectStart).count();
+      timedInject.end();
       recordPerfWindow(injectMsForTiming, frameTimingScenePrepMs);
       if (m_perfLog.active()) {
         m_perfCpu.injectMs = injectMsForTiming;
@@ -1144,6 +1151,7 @@ namespace dxvk {
       }
       return;
     }
+    const perf::TimedPart timedPart;
     const auto start = std::chrono::steady_clock::now();
     SceneManager& sceneManager = getSceneManager();
     sceneManager.m_timeApiDraws = m_perfCpuActive;
@@ -1167,6 +1175,7 @@ namespace dxvk {
   }
 
   void RtxContext::drainSceneCommands(uint64_t bound) {
+    const perf::SpentScope spent { perf::Spent::Objects };
     stress::delay(stress::Site::SceneCommands);
     scene::SceneCommandQueue& queue = getSceneManager().retainedScene().queue();
     frontend::SceneInterface sceneInterface { *this };
@@ -1241,6 +1250,7 @@ namespace dxvk {
   }
 
   void RtxContext::commitRetainedExternalGeometry(const Vector3& sceneOrigin) {
+    const perf::TimedPart timedPart;
     const auto start = std::chrono::steady_clock::now();
     SceneManager& sceneManager = getSceneManager();
     SceneManager::RetainedReplayStats stats;
@@ -3444,6 +3454,7 @@ namespace dxvk {
 
   void RtxContext::flushCommandList() {
     ScopedCpuProfileZone();
+    const perf::TimedPart timedPart;
     const auto flushStart = std::chrono::steady_clock::now();
 
     m_cmd->perfInfo().injectRtx = m_cmd->perfInfo().injectRtx || m_submitContainsInjectRtx; // [GpuStall] context

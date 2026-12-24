@@ -26,6 +26,7 @@
 
 #include "dxvk_compute.h"
 #include "dxvk_device.h"
+#include "dxvk_frame_time.h"
 #include "dxvk_pipemanager.h"
 #include "dxvk_spec_const.h"
 #include "dxvk_state_cache.h"
@@ -65,7 +66,10 @@ namespace dxvk {
     const DxvkComputePipelineStateInfo& state) {
     DxvkComputePipelineInstance* instance = nullptr;
 
-    { std::lock_guard<sync::Spinlock> lock(m_mutex);
+    // Another thread holds the lock while it builds an instance.
+    perf::lockAndBook(m_mutex, perf::Spent::Shaders);
+
+    { std::lock_guard<sync::Spinlock> lock(m_mutex, std::adopt_lock);
 
       instance = this->findInstance(state);
 
@@ -115,6 +119,7 @@ namespace dxvk {
   
   DxvkComputePipelineInstance* DxvkComputePipeline::createInstance(
     const DxvkComputePipelineStateInfo& state) {
+    const perf::SpentScope spent { perf::Spent::Shaders };
     VkPipeline newPipelineHandle = this->createPipeline(state);
 
     m_pipeMgr->m_numComputePipelines += 1;

@@ -1339,6 +1339,9 @@ namespace dxvk {
 
 
   void D3D9SwapChainEx::PresentImage(UINT SyncInterval) {
+    perf::markGameThread();
+    const perf::SpentScope spent { perf::Spent::Calls };
+
     ScopedCpuProfileZone();
     m_parent->Flush();
 
@@ -1952,6 +1955,7 @@ namespace dxvk {
 
     // Wait for the sync event so that we respect the maximum frame latency
     // NV-DXVK start: [PerfCpu] frame-latency wait time, [GpuStall] on a long wait
+    const perf::SpentScope spent { perf::Spent::Present };
     const uint64_t latencyWaitStart = perf::nowNs();
     m_frameLatencySignal->wait(m_frameId - GetActualFrameLatency());
     const uint64_t latencyWaitNs = perf::nowNs() - latencyWaitStart;

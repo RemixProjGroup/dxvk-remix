@@ -3,6 +3,7 @@
 #include "d3d9_caps.h"
 #include "d3d9_device.h"
 #include "d3d9_util.h"
+#include "../dxvk/dxvk_frame_time.h"
 #include "../dxvk/dxvk_scoped_annotation.h"
 #include "../util/xxHash/xxhash.h"
 #include "d3d9_rtx.h"
@@ -241,6 +242,7 @@ namespace dxvk {
     
     // This shader has not been compiled yet, so we have to create a
     // new module. This takes a while, so we won't lock the structure.
+    const perf::SpentScope spent { perf::Spent::Shaders };
     *pShaderModule = D3D9CommonShader(
       pDevice, ShaderStage, lookupKey,
       pDxbcModuleInfo, pShaderBytecode,

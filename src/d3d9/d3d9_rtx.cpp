@@ -25,6 +25,7 @@
 #include "../dxvk/rtx_render/rtx_types.h"
 #include "../dxvk/rtx_render/rtx_geometry_utils.h"
 #include "../dxvk/rtx_render/rtx_image_utils.h"
+#include "../dxvk/dxvk_frame_time.h"
 #include "../dxvk/dxvk_perf_counters.h"
 #if REMIX_D3D9_FRONTEND
 #include "../frontends/d3d9/d3d9_camera.h"
@@ -3646,6 +3647,7 @@ namespace dxvk {
       state.transformData.worldToView = camera.worldToView;
       state.transformData.viewToProjection = camera.viewToProjection;
       state.transformData.objectToView = camera.worldToView * state.transformData.objectToWorld;
+      const perf::SpentScope spent { perf::Spent::Draws };
       m_frontend.commit(&ctx, capture.params, state, capture.mode, capture.handle);
       m_worldSpaceDeferredResolved.fetch_add(1, std::memory_order_relaxed);
     }
@@ -3736,7 +3738,10 @@ namespace dxvk {
                       camera = pendingWorldCamera(), feedCamera = !m_worldSpaceFrameCamera.committed,
                       cBound = sceneCommandsIssued(*m_parent->GetDXVKDevice()), cTarget = targetImage](DxvkContext* ctx) {
       flushWorldSpaceCaptures(*static_cast<RtxContext*>(ctx), camera, feedCamera);
-      m_frontend.flush(static_cast<RtxContext*>(ctx), batch);
+      {
+        const perf::SpentScope spent { perf::Spent::Draws };
+        m_frontend.flush(static_cast<RtxContext*>(ctx), batch);
+      }
       static_cast<RtxContext*>(ctx)->setInjectionSceneCommandBound(cBound);
       static_cast<RtxContext*>(ctx)->injectRTX(cReflexFrameId, cTarget);
     });
@@ -3787,6 +3792,7 @@ namespace dxvk {
         DrawCallState drawCallState;
         // DrawCallState has no move operations, so a plain pop would leave the draw's textures and buffers in the ring.
         if (m_drawCallStateQueue.popAndClear(drawCallState)) {
+          const perf::SpentScope spent { perf::Spent::Draws };
           m_frontend.commit(static_cast<RtxContext*>(ctx), params, drawCallState, mode, handle);
         }
       });
@@ -3832,6 +3838,7 @@ namespace dxvk {
           if (cameraReady) {
             flushWorldSpaceCaptures(rtx, frameCamera, false);
           }
+          const perf::SpentScope spent { perf::Spent::Draws };
           m_frontend.commit(&rtx, params, drawCallState, mode, handle);
         }
       }
@@ -6518,7 +6525,10 @@ namespace dxvk {
     m_parent->EmitCs([currentReflexFrameId, targetImage, callInjectRtx, this, batch = m_frontendApp.takeFrameBatch(),
                       camera = m_worldSpaceMainCamera, feedDeferredCamera](DxvkContext* ctx) {
       flushWorldSpaceCaptures(*static_cast<RtxContext*>(ctx), camera, feedDeferredCamera);
-      m_frontend.flush(static_cast<RtxContext*>(ctx), batch);
+      {
+        const perf::SpentScope spent { perf::Spent::Draws };
+        m_frontend.flush(static_cast<RtxContext*>(ctx), batch);
+      }
       static_cast<RtxContext*>(ctx)->endFrame(currentReflexFrameId, targetImage, callInjectRtx);
     });
 #else

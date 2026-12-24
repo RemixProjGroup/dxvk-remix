@@ -65,6 +65,7 @@ namespace dxvk {
     VkPhysicalDeviceOpacityMicromapFeaturesEXT                extOpacityMicromap;
     VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT          extMutableDescriptorType;
     VkPhysicalDeviceShaderIntegerDotProductFeatures           khrShaderIntegerDotProduct;
+    VkPhysicalDeviceShaderClockFeaturesKHR                    khrShaderClock;
   };
 
 }

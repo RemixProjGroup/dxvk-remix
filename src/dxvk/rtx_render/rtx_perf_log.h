@@ -23,14 +23,16 @@ namespace dxvk {
   //   [PerfD3D9]   standard D3D9 draw path: D3D9 thread CPU, draw outcomes, memoization,
   //                preserve / dynamic path and preserve-rejection reasons, tracker outcomes, option mutex
   //   [SceneStats] TLAS/BLAS/triangle/OMM/light counts and the settings that scale GPU cost
-  // and a rate-limited [Spike] line for any frame over max(spikeThresholdMs, multiplier x median).
+  // and a rate-limited [Spike] line for any frame over max(spikeThresholdMs, multiplier x median). A [SpikeRest] line
+  // after it says where the time went that no timed part covers (dxvk_frame_time.h).
   // Aggregation is in memory; nothing is logged per draw. Off by default.
   class RtxPerfLog {
   public:
     RTX_OPTION("rtx.profile", bool, detailedLogging, false,
                "Turns on detailed performance logging: every rtx.profile.detailedLogIntervalFrames ray traced frames, "
                "logs [PerfFrame], [PerfGpu], [PerfCpu], [PerfApi] and [SceneStats] lines with percentiles over the "
-               "interval, plus a limited number of [Spike] lines for slow frames. GPU stage timestamps are taken every "
+               "interval, plus a limited number of [Spike] lines for slow frames. A [SpikeRest] line after each says where the "
+               "time went that no timed part covers. GPU stage timestamps are taken every "
                "rtx.profile.detailedGpuSamplePeriod frames. Writes a few KB per interval.");
     RTX_OPTION("rtx.profile", uint32_t, detailedLogIntervalFrames, 300, "Ray traced frames per detailed performance log interval.");
     RTX_OPTION("rtx.profile", uint32_t, detailedGpuSamplePeriod, 2,
@@ -236,6 +238,7 @@ namespace dxvk {
       uint32_t frameId = UINT32_MAX;
       float frameMs = 0.f, gpuBusyMs = 0.f, latencyWaitMs = 0.f, csExecMs = 0.f, csIdleMs = 0.f, appOnCsMs = 0.f, cpuOnGpuMs = 0.f;
       float medianMs = 0.f;
+      perf::FrameTimeSplit split;
       CpuFrame cpu;
       Changes changes;
       bool gpuValid = false;
@@ -278,6 +281,7 @@ namespace dxvk {
     void logInterval(RtxContext& ctx);
     void logSceneStats(RtxContext& ctx);
     void emitSpike(const FrameRec& r, const std::vector<const char*>& labels);
+    void emitSpikeRest(const FrameRec& r);
     void readChanges(RtxContext& ctx, Changes& out);
 
     bool m_started = false;
@@ -285,6 +289,7 @@ namespace dxvk {
     uint64_t m_lastFrameNs = 0;
     uint64_t m_prevGpuIdleUs = 0, m_prevCsExecUs = 0, m_prevCsIdleUs = 0, m_prevCsSyncUs = 0, m_prevGpuSyncUs = 0;
     uint64_t m_prevLatencyNs = 0;
+    perf::FrameTimeTotals m_prevTotals;
     // Cumulative counters from the previous frame (for per-frame deltas)
     uint64_t m_prevBuild[8] = {};
     uint64_t m_prevApi[uint32_t(perf::Api::Count)][3] = {};

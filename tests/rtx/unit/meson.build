@@ -454,6 +454,16 @@ exe = executable('test_usd_detail_layers', files('test_usd_detail_layers.cpp'),
 test('test_usd_detail_layers', exe, env: test_env)
 tests += exe
 
+# The numbers, colors and boxes of the ray views (self-contained, no runtime link).
+exe = executable('test_ray_views', files('test_ray_views.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_ray_views', exe, env: test_env)
+tests += exe
+
+# How a slow frame is cut into parts for the log (self-contained, no runtime link).
+exe = executable('test_frame_time', files('test_frame_time.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_frame_time', exe, env: test_env)
+tests += exe
+
 # The surface tables kept per run of slots, against tables with one entry per slot (self-contained, no runtime link).
 exe = executable('test_slot_ranges', files('test_slot_ranges.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_slot_ranges', exe, env: test_env)

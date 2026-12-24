@@ -555,7 +555,7 @@ memory the old scene held.
 | `[VramGrowth]` | When usage moved by 128 MiB (at most every 5 s), else every minute; never held back by the repeat limit | Driver usage, allocator totals and every category, D3D9 textures the game holds, images alive after the game released them, change since the last line |
 | `[SceneRetained]` | Every 600 frames | Direct and legacy counts, why entries are legacy |
 | `[SceneInput]` | Every 300 frames, when anything was counted | Rejected and fixed input, and `liveMesh` repeats |
-| `[PerfFrame]`, `[PerfGpu]`, `[PerfCpu]`, `[PerfApi]`, `[SceneStats]`, `[Spike]` | `rtx.profile.detailedLogging` | The detail below |
+| `[PerfFrame]`, `[PerfGpu]`, `[PerfCpu]`, `[PerfApi]`, `[SceneStats]`, `[Spike]`, `[SpikeRest]` | `rtx.profile.detailedLogging` | The detail below |
 
 Logs are in the game's `rtx-remix/logs/remix-dxvk.log`.
 
@@ -571,6 +571,8 @@ compare whole-frame times with it either on in both runs or off in both.
 - **`[PerfApi]`** gives `calls/frame, µs/frame, max µs` per API call as seen on your thread, plus `totalUsPerFrame`.
   Look for calls you did not expect to be per-frame, such as `CreateMaterial`.
 - **`[Spike]`** breaks down one slow frame: CPU phases, GPU stages, BLAS and surface changes, and API calls that frame.
+- **`[SpikeRest]`** follows it and says where the rest of that frame went: shaders, waits, or your own code
+  (`outsideRuntime`). See [slow frames](../documentation/PerformanceTools.md#slow-frames).
 
 In **`[PerfCpu]`**, look at:
 

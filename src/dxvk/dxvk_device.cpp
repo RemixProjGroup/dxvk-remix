@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 #include "dxvk_device.h"
+#include "dxvk_frame_time.h"
 #include "dxvk_instance.h"
 #include "rtx_render/rtx_context.h"
 #include "dxvk_scoped_annotation.h"
@@ -520,6 +521,7 @@ namespace dxvk {
 
   void DxvkDevice::waitForResource(const Rc<DxvkResource>& resource, DxvkAccess access) {
     if (resource->isInUse(access)) {
+      const perf::SpentScope spent { perf::Spent::Gpu };
       auto t0 = dxvk::high_resolution_clock::now();
 
       m_submissionQueue.synchronizeUntil([resource, access] {
@@ -538,6 +540,7 @@ namespace dxvk {
   
   void DxvkDevice::waitForIdle() {
     ScopedCpuProfileZone();
+    const perf::SpentScope spent { perf::Spent::Gpu };
     this->lockSubmission();
     
     // NV-DXVK start: DLFG integration

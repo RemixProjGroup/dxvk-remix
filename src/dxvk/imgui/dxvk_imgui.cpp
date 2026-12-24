@@ -1224,6 +1224,7 @@ namespace dxvk {
     showShaderPrewarmScreen(ctx);
     updateGameInputHold(freeCamera);
 
+    showRayViewLegend();
     showHudMessages(ctx);
     showZoneOutlines(ctx);
 
@@ -4797,6 +4798,8 @@ namespace dxvk {
     showMemoryStats();
 
     RemixGui::Separator();
+
+    showPerformanceTools(ctx);
 
     if (RemixGui::CollapsingHeader("General", collapsingHeaderFlags)) {
       auto& dlss = common->metaDLSS();

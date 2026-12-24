@@ -348,6 +348,9 @@ namespace dxvk {
 
 
   HRESULT D3D11SwapChain::PresentImage(UINT SyncInterval) {
+    perf::markGameThread();
+    const perf::SpentScope spent { perf::Spent::Calls };
+
     Com<ID3D11DeviceContext> deviceContext = nullptr;
     m_parent->GetImmediateContext(&deviceContext);
 
@@ -962,6 +965,7 @@ namespace dxvk {
         (m_desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) ? ", waitable swapchain" : ", device value used",
         ", dxgi.maxFrameLatency cap ", m_frameLatencyCap, ", buffer count ", m_desc.BufferCount, ")"));
     }
+    const perf::SpentScope spentWaiting { perf::Spent::Present };
     const uint64_t latencyWaitStart = perf::nowNs();
     m_frameLatencySignal->wait(m_frameId - GetActualFrameLatency());
     const uint64_t latencyWaitNs = perf::nowNs() - latencyWaitStart;

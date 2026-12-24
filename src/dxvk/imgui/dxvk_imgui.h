@@ -283,8 +283,12 @@ namespace dxvk {
     void setPrewarmScreenActive(bool active);
 
     void showRenderingSettings(const Rc<DxvkContext>& ctx);
+    // Draws the overlay's settings and the ray views, first in the Rendering tab (dxvk_imgui_performance.cpp).
+    void showPerformanceTools(const Rc<DxvkContext>& ctx);
     // The SCCR block of the Displacement settings, shown in SCCR mode.
     void showSccrSettings(DxvkObjects* common);
+    // Draws the meaning of the colors while a ray view is on (rtx.rayViews.view).
+    void showRayViewLegend();
     void showDeveloperSection(const Rc<DxvkContext>& ctx);
 
     void showReflexOptions(const Rc<DxvkContext>& ctx, bool displayStatsWindowToggle);

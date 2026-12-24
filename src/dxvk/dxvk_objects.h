@@ -61,6 +61,7 @@
 #include "rtx_render/rtx_game_capturer.h"
 #include "rtx_render/rtx_dust_particles.h"
 #include "rtx_render/rtx_raster_particles.h"
+#include "rtx_render/rtx_ray_views.h"
 #include "rtx_render/rtx_particle_system.h"
 #include "rtx_render/rtx_point_instancer_system.h"
 #include "rtx_render/rtx_raster_first_hit.h"
@@ -393,6 +394,10 @@ namespace dxvk {
       return m_rasterFirstHit.get(m_device);
     }
 
+    RtxRayViews& metaRayViews() {
+      return m_rayViews.get(m_device);
+    }
+
     PomConeMapManager& metaPomConeMaps() {
       return m_pomConeMaps.get(m_device);
     }
@@ -494,6 +499,7 @@ namespace dxvk {
     Lazy<RtxParticleSystemManager>          m_particleSystem;
     Lazy<RtxPointInstancerSystem>            m_pointInstancerSystem;
     Lazy<RtxRasterFirstHit>                  m_rasterFirstHit;
+    Lazy<RtxRayViews>                        m_rayViews;
     Lazy<PomConeMapManager>                  m_pomConeMaps;
     Lazy<SccrShellManager>                   m_sccrShell;
 
