@@ -927,6 +927,10 @@ lights at once.
 not draw is gone from that frame on. That suits a few hundred objects, and anything that changes every frame:
 skinned characters, the view model, short effects.
 
+The runtime recognizes a per-frame instance that did not change and reuses what it built. An instance whose mesh a mod
+replaces is built again from all its parts every frame, unless `rtx.enableExternalPreservePath` is on. With mods that
+replace many static objects, turn that option on, or better, register those objects as retained instances.
+
 **Retained instances** are for everything static. Register each placed object once, report only what changed, and
 draw the whole set with one call per frame. They are named exports, so look them up first:
 

@@ -207,6 +207,9 @@ struct ReplacementInstance {
   XXH64_hash_t spatialMapHash = kEmptyHash;
   XXH64_hash_t materialHash = kEmptyHash;
   XXH64_hash_t legacyMaterialIdentityHash = kEmptyHash;
+  // SceneManager::computeExternalDrawInputsHash of the last full update of a Remix API draw.
+  // kEmptyHash while rtx.enableExternalPreservePath is off.
+  XXH64_hash_t externalInputsHash = kEmptyHash;
   XXH64_hash_t vertexPositionHash = kEmptyHash;
   Vector3 centroid = Vector3(0.f);
   uint32_t frameCreated = 0;

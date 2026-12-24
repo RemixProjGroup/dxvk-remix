@@ -4,6 +4,7 @@
 //
 //   remix_testhost --runtime <dir> [--frames N] [--d3d11] [--show] [--origin-shift [--camera-events] [--instanced]]
 //                  [--skinned N [--reorder] [--skinned-dense]] [--particles] [--usd-mod [--mod-edit-frame F]] [--light-updates N]
+//                  [--replaced-draws N]
 //                  [--asset-key] [--clusters N [--stream K [--create-first]]] [--bad-values [--clean]] [--lifecycle] [--config-layers] [--material-update] [--texture-update] [--event-frame F]
 //                  [--caller-threads T] [--light-resend] [--light-recreate K] [--vram-budget M]
 //                  [--mesh-buffers [--mesh-buffers-reference]] [--mesh-deform [--mesh-deform-reference]]
@@ -53,6 +54,16 @@
 // 0x8000000000000002) with a pyramid plus a sphere light prim, and removes it at exit. Retained cube 0 moves every
 // frame, so the replacement's prims and light must follow it. The GPU-instanced row of three and one more per-frame
 // DrawInstance at (0, 0.5, 3.5) draw the same mesh, so they show pyramids with lights too.
+//
+// --replaced-draws N: the scene of --usd-mod, plus N cubes of one more mesh around the ground, each drawn with
+// DrawInstance every frame and replaced by the mod with eight small pyramids. Nothing about them changes, so with
+// rtx.enableExternalPreservePath the runtime should keep them ([ExternalPreserve] lines) and spend less time on API draws
+// ([Perf] lines of rtx.profile.detailedLogging). Six more cubes in a row at y = 2.2, z = 0 change:
+//   1 and 2: replaced, both tinted red, the second one only from frame 120 on.
+//   3 and 4: the same with a mesh that the mod leaves alone.
+//   5: replaced, moves up and down until frame 200.
+//   6: replaced, drawn in bursts of 20 frames until frame 200, then every frame.
+// At the end 1, 2 must look the same, 3, 4 must look the same, and the picture must match a run without the option.
 //
 // --particles: two more retained cubes, one with remixapi_InstanceInfoParticleSystemEXT (spawning, emitter hidden),
 // one with the PARTICLE_EMITTER category (global particle settings), and one with the VIEW_MODEL category.
@@ -388,6 +399,7 @@ int wmain(int argc, wchar_t** argv) {
   bool skinnedDense = false;
   bool particles = false;
   bool usdMod = false;
+  int replacedDraws = 0;
   int lightUpdates = -1;
   bool lightResend = false;
   int lightRecreate = 0;
@@ -458,6 +470,9 @@ int wmain(int argc, wchar_t** argv) {
     } else if (a == L"--particles") {
       particles = true;
     } else if (a == L"--usd-mod") {
+      usdMod = true;
+    } else if (a == L"--replaced-draws" && i + 1 < argc) {
+      replacedDraws = std::max(_wtoi(argv[++i]), 0);
       usdMod = true;
     } else if (a == L"--light-updates" && i + 1 < argc) {
       lightUpdates = _wtoi(argv[++i]);
@@ -587,6 +602,27 @@ int wmain(int argc, wchar_t** argv) {
     fs::create_directories(usdModDir);
     FILE* f = _wfopen((usdModDir / "mod.usda").wstring().c_str(), L"wb");
     if (f) {
+      // --replaced-draws: eight pyramids in the place of the cube.
+      std::string parts;
+      if (replacedDraws > 0) {
+        parts = "\n        def Xform \"mesh_8000000000000070\"\n        {\n";
+        for (int p = 0; p < 8; ++p) {
+          const auto at = [p](int axis) { return std::string((p >> axis) & 1 ? "0.25" : "-0.25"); };
+          parts += "            def Mesh \"part" + std::to_string(p) + "\"\n            {\n"
+            "                int[] faceVertexCounts = [3, 3, 3, 3, 3, 3]\n"
+            "                int[] faceVertexIndices = [0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 1, 2, 3, 1, 3, 4]\n"
+            "                point3f[] points = [(0, 0.25, 0), (-0.22, -0.2, -0.22), (0.22, -0.2, -0.22), (0.22, -0.2, 0.22), (-0.22, -0.2, 0.22)]\n"
+            "                normal3f[] normals = [(0, 1, 0), (-0.577, -0.577, -0.577), (0.577, -0.577, -0.577), (0.577, -0.577, 0.577), (-0.577, -0.577, 0.577)] (\n"
+            "                    interpolation = \"vertex\"\n                )\n"
+            "                texCoord2f[] primvars:st = [(0.5, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (\n"
+            "                    interpolation = \"vertex\"\n                )\n"
+            "                uniform token subdivisionScheme = \"none\"\n"
+            "                double3 xformOp:translate = (" + at(0) + ", " + at(1) + ", " + at(2) + ")\n"
+            "                uniform token[] xformOpOrder = [\"xformOp:translate\"]\n"
+            "            }\n";
+        }
+        parts += "        }\n";
+      }
       const std::string text = std::string(
         "#usda 1.0\n(\n    upAxis = \"Y\"\n)\n\n"
         "def Xform \"RootNode\"\n{\n    def Xform \"meshes\"\n    {\n        def Xform \"mesh_8000000000000002\"\n        {\n"
@@ -606,7 +642,7 @@ int wmain(int argc, wchar_t** argv) {
         "                float inputs:radius = 0.1\n"
         "                double3 xformOp:translate = (0, 1.2, 0)\n"
         "                uniform token[] xformOpOrder = [\"xformOp:translate\"]\n"
-        "            }\n        }\n    }\n}\n");
+        "            }\n        }\n") + parts + "    }\n}\n";
       std::fputs(text.c_str(), f);
       std::fclose(f);
     }
@@ -3721,6 +3757,57 @@ int wmain(int argc, wchar_t** argv) {
     check(g_remix.DrawInstance(&ii), "DrawInstance tint");
   };
 
+  // --replaced-draws: see the top of this file.
+  remixapi_MeshHandle replacedMesh = nullptr;
+  remixapi_MeshHandle unreplacedMesh = nullptr;
+  std::vector<remixapi_Transform> replacedPlaces;
+  if (replacedDraws > 0) {
+    replacedMesh = createCubeMesh(0x8000000000000070ull, cubeMat, 0xFFFFFFFFu);
+    unreplacedMesh = createCubeMesh(0x8000000000000071ull, cubeMat, 0xFFFFFFFFu);
+    // Rows from the outside in, around the ground of 20 x 20 units.
+    constexpr float kSpacing = 1.2f;
+    for (int ring = 9; int(replacedPlaces.size()) < replacedDraws; ++ring) {
+      for (int k = 0; k < 8 * ring && int(replacedPlaces.size()) < replacedDraws; ++k) {
+        const int side = k / (2 * ring);
+        const int along = k % (2 * ring) - ring;
+        const int x = side == 0 ? along : side == 1 ? ring : side == 2 ? -along : -ring;
+        const int z = side == 0 ? -ring : side == 1 ? along : side == 2 ? ring : -along;
+        replacedPlaces.push_back(translate(kSpacing * float(x), 0.4f, kSpacing * float(z), 0.8f));
+      }
+    }
+  }
+  const auto replacedDrawsFrame = [&](int t) {
+    if (replacedDraws == 0) {
+      return;
+    }
+    remixapi_InstanceInfo ii {};
+    ii.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_INFO;
+    ii.mesh = replacedMesh;
+    for (const remixapi_Transform& place : replacedPlaces) {
+      ii.transform = place;
+      check(g_remix.DrawInstance(&ii), "DrawInstance replaced draws");
+    }
+    remixapi_InstanceTintEXT red {};
+    red.sType = REMIXAPI_STRUCT_TYPE_INSTANCE_TINT_EXT;
+    red.bodySize = uint32_t(sizeof(red) - offsetof(remixapi_InstanceTintEXT, bodySize));
+    red.revision = 1;
+    red.tint[0] = 1.f;
+    red.tint[1] = 0.25f;
+    red.tint[2] = 0.2f;
+    red.tint[3] = 1.f;
+    for (int k = 0; k < 6; ++k) {
+      if (k == 5 && t < 200 && (t / 20) % 2 == 1) {
+        continue;
+      }
+      const bool tinted = k == 0 || k == 2 || ((k == 1 || k == 3) && t >= 120);
+      const float height = k == 4 && t < 200 ? 0.4f * std::sin(0.1f * float(t)) : 0.f;
+      ii.pNext = tinted ? &red : nullptr;
+      ii.mesh = k == 2 || k == 3 ? unreplacedMesh : replacedMesh;
+      ii.transform = translate(-3.75f + 1.5f * float(k), 2.2f + height, 0.f, 0.8f);
+      check(g_remix.DrawInstance(&ii), "DrawInstance changing replaced draws");
+    }
+  };
+
   // --bc-textures: six cubes in a row at y = 4.8, z = 0, from block-compressed textures uploaded as they are: BC1
   // (REMIXAPI_FORMAT_BC1_RGB_UNORM), BC1 with punch-through alpha (VkFormat 133), BC2 (135), BC3
   // (REMIXAPI_FORMAT_BC3_UNORM), BC4 (139) as the albedo, and the BC4 texture as a smoothness map (roughness from R
@@ -4667,6 +4754,7 @@ int wmain(int argc, wchar_t** argv) {
     conventionsFrame(frame, t);
     instanceStreamsFrame(t);
     instanceTintFrame(t);
+    replacedDrawsFrame(t);
 
     if (!staticScene) {
       remixapi_RetainedInstanceUpdate up {};

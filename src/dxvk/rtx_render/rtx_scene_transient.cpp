@@ -76,30 +76,10 @@ namespace dxvk {
     return XXH3_64bits(&key, sizeof(key));
   }
 
-  // Everything of a draw that decides its instance, except its transform and bones.
   XXH64_hash_t TransientLane::descriptionHash(const ExternalDrawState& state) {
-    struct {
-      XXH64_hash_t legacyMaterial;
-      uint32_t drawCallId;
-      uint16_t doubleSided;
-      uint16_t sortOrder;  // 0x100 when unset
-      XXH64_hash_t instancing;
-      XXH64_hash_t instanceWind;
-    } data {};
-    data.legacyMaterial = state.drawCall.getMaterialData().getHash();
-    data.drawCallId = state.drawCall.drawCallID;
-    data.doubleSided = state.doubleSided ? 1u : 0u;
-    data.sortOrder = state.sortOrder.has_value() ? uint16_t(*state.sortOrder) : uint16_t(0x100);
-    if (!state.gpuInstancingTransforms.empty()) {
-      data.instancing = XXH3_64bits(state.gpuInstancingTransforms.data(), state.gpuInstancingTransforms.size() * sizeof(Matrix4));
-    }
-    // rtx.windDeform.instanceShear: the wind changes every frame, and only a full update carries it to the instance.
-    const std::optional<PointInstancerWind>& instanceWind = state.drawCall.getTransformData().instanceWind;
-    if (instanceWind.has_value()) {
-      data.instanceWind = XXH3_64bits(&*instanceWind, sizeof(PointInstancerWind));
-    }
-    const Matrix4& textureTransform = state.drawCall.getTransformData().textureTransform;
-    return XXH3_64bits_withSeed(&data, sizeof(data), XXH3_64bits(&textureTransform, sizeof(textureTransform)));
+    // The kept instance holds the picking value of its last build, so the value is part of the description here.
+    const uint32_t drawCallId = state.drawCall.drawCallID;
+    return XXH3_64bits_withSeed(&drawCallId, sizeof(drawCallId), state.computeDescriptionHash());
   }
 
   bool TransientLane::accepts(const ExternalDrawState& state, const std::vector<RasterGeometry>& submeshes) const {

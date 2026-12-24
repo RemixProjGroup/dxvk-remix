@@ -199,6 +199,12 @@ struct ExternalDrawState {
   // Draw-instance identity for ReplacementInstance lookup. Excludes per-frame camera matrices
   // (worldToView / viewToProjection / objectToView) filled in submitExternalDraw after hashing.
   XXH64_hash_t computeExternalDrawIdentityHash() const;
+
+  // A hash of the draw state its instances are built from, for telling whether a draw that kept its place changed.
+  // Leaves out what the callers compare themselves: the mesh, the materials, the categories, the transform and the pose.
+  // The object picking value is left out too, since it can be refreshed on a kept instance.
+  // Must be taken before prepareExternalDrawCall, which moves gpuInstancingTransforms away.
+  XXH64_hash_t computeDescriptionHash() const;
 };
 
 // Scene manager is a super manager, it's the interface between rendering and world state
@@ -710,12 +716,22 @@ private:
   void syncGlobalGraphs(Rc<DxvkContext> ctx);
 
   // Preserve path: minimal work to keep replacement meshes, lights, and graphs alive (buffer cache, textures, light touch, bbox).
+  // geometryStays: the geometry buffers of the draw live as long as its instances, as those of an API mesh do.
+  // BlasEntry::input then stays valid, and no draw state is built for the parts of the replacement.
   // Returns `input` (the draw state to keep reading from).
   const SceneDraw& preserveReplacementInstance(
       Rc<DxvkContext> ctx,
       const SceneDraw& input,
       const std::shared_ptr<const ReplacementBucket>& pReplacements,
-      ReplacementInstance* replacementInstance);
+      ReplacementInstance* replacementInstance,
+      bool geometryStays = false);
+
+  // A hash of what the instances of an API draw are built from, besides the draw's identity and its mesh replacement.
+  // descriptionHash is ExternalDrawState::computeDescriptionHash of the state as the host described it.
+  XXH64_hash_t computeExternalDrawInputsHash(
+      const ExternalDrawState& state,
+      const std::vector<RasterGeometry>& submeshes,
+      XXH64_hash_t descriptionHash) const;
 
   void trackObjectPickingMeta(const SceneDraw& drawCallState, ObjectPickingValue objectPickingValue);
   void trackObjectPickingMeta(XXH64_hash_t textureHash, ObjectPickingValue objectPickingValue);
