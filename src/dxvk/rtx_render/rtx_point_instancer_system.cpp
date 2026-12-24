@@ -27,6 +27,7 @@
 #include "dxvk_context.h"
 #include "rtx_context.h"
 #include "rtx_imgui.h"
+#include "rtx_options.h"
 
 #include <rtx_shaders/point_instancer_culling.h>
 
@@ -68,6 +69,7 @@ namespace dxvk {
 
       RemixGui::DragFloat("Culling Radius", &cullingRadiusObject(), 10.f, fadeStartRadius(), 100000.f, "%.0f");
       RemixGui::DragFloat("Fade Start Radius", &fadeStartRadiusObject(), 10.f, 0.f, cullingRadius(), "%.0f");
+      RemixGui::Checkbox("Skip Far Instancers", &skipFarInstancersObject());
 
       ImGui::EndDisabled();
 
@@ -114,12 +116,11 @@ namespace dxvk {
     const size_t batchCount = batches.size();
     m_batchScratch.clear();
     m_batchScratch.reserve(batchCount);
-    m_transformFirstScratch.resize(batchCount);
+    m_transforms.begin();
+    m_threadBatches.begin();
 
-    const bool cullHost = cullHostInstancers();
     bool anyWind = false;
     uint32_t threadCount = 0;
-    uint32_t transformCount = 0;
     for (size_t i = 0; i < batchCount; ++i) {
       const PointInstancerBatch& batch = batches[i];
       // The SSS twin of a batch (recorded right after it by addPointInstancerBlas) shares its
@@ -129,12 +130,9 @@ namespace dxvk {
         batches[i - 1].transforms == batch.transforms &&
         batches[i - 1].baseSurfaceIndex == batch.baseSurfaceIndex &&
         batches[i - 1].instanceCount == batch.instanceCount;
-      if (isTwin) {
-        m_transformFirstScratch[i] = m_transformFirstScratch[i - 1];
-      } else {
-        m_transformFirstScratch[i] = transformCount;
-        transformCount += batch.instanceCount;
-      }
+      const uint32_t firstTransform = isTwin
+        ? m_batchScratch[i - 1].firstTransform
+        : m_transforms.add(batch.transforms, batch.instanceCount);
 
       PointInstancerCullingBatch gpu {};
       gpu.objectToWorld        = batch.objectToWorld;
@@ -148,13 +146,14 @@ namespace dxvk {
       gpu.blasRefHi            = static_cast<uint32_t>(batch.blasReference >> 32);
       gpu.instanceBufferOffset = batch.instanceBufferByteOffset;
       gpu.firstThread          = threadCount;
-      gpu.firstTransform       = m_transformFirstScratch[i];
+      gpu.firstTransform       = firstTransform;
       gpu.writeSurfaceData     = isTwin ? 0u : 1u;
-      gpu.cullable             = (!batch.fromHost || cullHost) ? 1u : 0u;
+      gpu.cullable             = isCullable(batch.fromHost) ? 1u : 0u;
       gpu.windFlags            = batch.wind.has_value();
       anyWind |= batch.wind.has_value();
       m_batchScratch.push_back(gpu);
 
+      m_threadBatches.add(threadCount, batch.instanceCount, static_cast<uint32_t>(i));
       threadCount += batch.instanceCount;
     }
 
@@ -163,25 +162,14 @@ namespace dxvk {
     }
 
     // --- Upload what changed ---
-    const bool skipUnchanged = skipUnchangedUploads();
-
-    m_transformScratch.resize(transformCount);
-    for (size_t i = 0; i < batchCount; ++i) {
-      if (m_batchScratch[i].writeSurfaceData == 0) {
-        continue; // twin: shares the primary's transforms
-      }
-      memcpy(&m_transformScratch[m_transformFirstScratch[i]], batches[i].transforms->data(),
-             size_t(batches[i].instanceCount) * sizeof(Matrix4));
+    const uint32_t selfCheckFrames = RtxOptions::accelIncrementalSelfCheckFrames();
+    m_transforms.setMirror(selfCheckFrames != 0);
+    m_threadBatches.setMirror(selfCheckFrames != 0);
+    if (!skipUnchangedUploads()) {
+      m_transforms.forget();
+      m_threadBatches.forget();
+      m_uploadedBatches.clear();
     }
-
-    bool transformsUnchanged = skipUnchanged && m_transformsGpu.ptr() != nullptr &&
-      m_uploadedTransforms.size() == transformCount &&
-      memcmp(m_uploadedTransforms.data(), m_transformScratch.data(), size_t(transformCount) * sizeof(Matrix4)) == 0;
-
-    const bool batchesUnchanged = skipUnchanged && m_batchesGpu.ptr() != nullptr &&
-      m_uploadedThreadCount == threadCount &&
-      m_uploadedBatches.size() == batchCount &&
-      memcmp(m_uploadedBatches.data(), m_batchScratch.data(), batchCount * sizeof(PointInstancerCullingBatch)) == 0;
 
     const auto ensureBuffer = [&](Rc<DxvkBuffer>& buffer, size_t size, const char* name) {
       if (buffer.ptr() == nullptr || buffer->info().size < size) {
@@ -197,31 +185,31 @@ namespace dxvk {
       return false;
     };
 
-    const size_t transformsSize = size_t(transformCount) * sizeof(Matrix4);
+    const size_t transformsSize = size_t(m_transforms.size()) * sizeof(Matrix4);
     if (ensureBuffer(m_transformsGpu, transformsSize, "RTX PointInstancer - Transforms Input")) {
-      transformsUnchanged = false;
+      m_transforms.forget();
     }
-    if (!transformsUnchanged) {
-      ctx->writeToBuffer(m_transformsGpu, 0, transformsSize, m_transformScratch.data());
-      m_uploadedTransforms.swap(m_transformScratch);
+    m_transforms.upload([&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_transformsGpu, offset, size, data);
+    });
+
+    const size_t threadBatchSize = size_t(threadCount) * sizeof(uint32_t);
+    if (ensureBuffer(m_threadBatchGpu, threadBatchSize, "RTX PointInstancer - Thread Batch")) {
+      m_threadBatches.forget();
     }
+    m_threadBatches.upload(threadCount, [&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_threadBatchGpu, offset, size, data);
+    });
 
     const size_t batchesSize = batchCount * sizeof(PointInstancerCullingBatch);
-    const size_t threadBatchSize = size_t(threadCount) * sizeof(uint32_t);
-    const bool batchRealloc = ensureBuffer(m_batchesGpu, batchesSize, "RTX PointInstancer - Batches");
-    const bool threadRealloc = ensureBuffer(m_threadBatchGpu, threadBatchSize, "RTX PointInstancer - Thread Batch");
-    if (!batchesUnchanged || batchRealloc || threadRealloc) {
+    if (ensureBuffer(m_batchesGpu, batchesSize, "RTX PointInstancer - Batches") || m_uploadedBatches.size() != batchCount ||
+        memcmp(m_uploadedBatches.data(), m_batchScratch.data(), batchesSize) != 0) {
       ctx->writeToBuffer(m_batchesGpu, 0, batchesSize, m_batchScratch.data());
-
-      m_threadBatchScratch.resize(threadCount);
-      for (size_t i = 0; i < batchCount; ++i) {
-        std::fill_n(m_threadBatchScratch.begin() + m_batchScratch[i].firstThread,
-                    m_batchScratch[i].instanceCount, static_cast<uint32_t>(i));
-      }
-      ctx->writeToBuffer(m_threadBatchGpu, 0, threadBatchSize, m_threadBatchScratch.data());
-
       m_uploadedBatches = m_batchScratch;
-      m_uploadedThreadCount = threadCount;
+    }
+
+    if (selfCheckFrames != 0 && dev->getCurrentFrameId() % selfCheckFrames == 0) {
+      selfCheckUploads(threadCount);
     }
 
     // rtx.windDeform.instanceShear: the wind changes every frame, so its table is separate from the batch table, and it
@@ -277,7 +265,11 @@ namespace dxvk {
     };
 
     if (singleDispatch()) {
-      dispatchRange(0, threadCount);
+      // A dispatch may have 65535 workgroups at least. The SSS twins can take the thread count past that.
+      constexpr uint32_t kMaxThreadsPerDispatch = 65535 * 64;
+      for (uint32_t first = 0; first < threadCount; first += std::min(kMaxThreadsPerDispatch, threadCount - first)) {
+        dispatchRange(first, std::min(kMaxThreadsPerDispatch, threadCount - first));
+      }
     } else {
       // One dispatch per batch (same data, same output).
       for (const PointInstancerCullingBatch& batch : m_batchScratch) {
@@ -285,6 +277,25 @@ namespace dxvk {
           dispatchRange(batch.firstThread, batch.instanceCount);
         }
       }
+    }
+  }
+
+  // rtx.accelIncrementalSelfCheckFrames ([PointInstancerUploadCheck]): builds the thread list one entry at a time and
+  // compares it and the transforms with full copies of what was written to the buffers.
+  void RtxPointInstancerSystem::selfCheckUploads(uint32_t threadCount) {
+    std::vector<uint32_t> threadBatches(threadCount);
+    for (size_t i = 0; i < m_batchScratch.size(); ++i) {
+      std::fill_n(threadBatches.begin() + m_batchScratch[i].firstThread, m_batchScratch[i].instanceCount, static_cast<uint32_t>(i));
+    }
+    const uint32_t transformMismatches = m_transforms.countMirrorMismatches();
+    const uint32_t threadMismatches = m_threadBatches.countMirrorMismatches() + (threadBatches != m_threadBatches.uploadedEntries() ? 1 : 0);
+    if (transformMismatches + threadMismatches != 0) {
+      m_uploadCheckMismatches += transformMismatches + threadMismatches;
+      Logger::warn(str::format("[PointInstancerUploadCheck] ", transformMismatches, " transform lists and ", threadMismatches,
+        " thread list entries differ from the uploaded ones. Total so far ", m_uploadCheckMismatches, "."));
+    } else {
+      ONCE(Logger::info(str::format("[PointInstancerUploadCheck] the uploaded transforms and thread list match (", threadCount,
+        " threads). Further matches are not logged.")));
     }
   }
 }

@@ -155,6 +155,7 @@ struct InstanceRecord {
   uint64_t indexHash = kEmptyHash;
   uint32_t vectorIndex = 0;
   uint32_t orderedSurfaceIndex = 0;
+  uint32_t surfaceCount = 0; // More than one for a point instancer.
   uint32_t surfaceIndex = 0;
   uint32_t frameLastUpdated = 0;
   uint32_t categoryFlags = 0;
@@ -760,6 +761,7 @@ void RtxGpuCrashRecorder::recordScene(
   uint32_t frameId,
   uint64_t sceneGeneration,
   const std::vector<RtInstance*>& instances,
+  const std::vector<slot_ranges::SlotRun>& surfaceRuns,
   const std::vector<Rc<PooledBlas>>& pooledBlases,
   const std::vector<Rc<PooledBlas>>& activeDynamicBlases) {
   if (m_state == nullptr || m_state->dumpStarted.load()) {
@@ -788,7 +790,8 @@ void RtxGpuCrashRecorder::recordScene(
     record.instanceId = instance->getId();
     record.cacheIdentity = instance->getCacheIdentity();
     record.vectorIndex = instance->getVectorIdx();
-    record.orderedSurfaceIndex = static_cast<uint32_t>(i);
+    record.orderedSurfaceIndex = surfaceRuns[i].first;
+    record.surfaceCount = surfaceRuns[i].count;
     record.surfaceIndex = instance->getSurfaceIndex();
     record.frameLastUpdated = instance->getFrameLastUpdated();
     record.categoryFlags = instance->getCategoryFlags().raw();
@@ -1125,6 +1128,7 @@ void RtxGpuCrashRecorder::dump(const char* reason) const {
                 << " cacheIdentity=" << instance.cacheIdentity
                 << " vectorIndex=" << instance.vectorIndex
                 << " orderedSurfaceIndex=" << instance.orderedSurfaceIndex
+                << " surfaceCount=" << instance.surfaceCount
                 << " surfaceIndex=" << instance.surfaceIndex
                 << " frameLastUpdated=" << instance.frameLastUpdated
                 << " categories=0x" << std::hex << instance.categoryFlags
