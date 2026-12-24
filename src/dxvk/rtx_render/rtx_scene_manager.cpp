@@ -616,7 +616,15 @@ namespace dxvk {
 
     // If forceNormals is true, we can't use the fast "already interleaved" path since
     // we need to change the layout to include normal space.
-    const size_t vertexStride = (input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() && !forceNormals)
+    const bool keepsVertexLayout = input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() && !forceNormals;
+
+    // Vertices interleaved while their colors were ignored hold none, so they are written again when the colors come back.
+    if (result == ObjectCacheState::kUpdateInstance && !keepsVertexLayout && input.color0Buffer.defined() &&
+        !output.color0Buffer.defined() && output.interleavedColorOffset == 0) {
+      result = ObjectCacheState::kUpdateBVH;
+    }
+
+    const size_t vertexStride = keepsVertexLayout
       ? input.positionBuffer.stride()
       : RtxGeometryUtils::computeOptimalVertexStride(input, forceNormals);
 
@@ -802,8 +810,12 @@ namespace dxvk {
     } else if (!output.color0Buffer.defined() && drawCallState.getGeometryData().color0Buffer.defined()) {
       // Write the color buffer back to BVH if the color buffer is enabled again
       const DxvkBufferSlice slice = DxvkBufferSlice(output.historyBuffer[0]);
-      const auto& colorBuffer = drawCallState.getGeometryData().color0Buffer;
-      output.color0Buffer = RaytraceBuffer(slice, colorBuffer.offsetFromSlice(), colorBuffer.stride(), colorBuffer.vertexFormat());
+      if (keepsVertexLayout) {
+        const auto& colorBuffer = input.color0Buffer;
+        output.color0Buffer = RaytraceBuffer(slice, colorBuffer.offsetFromSlice(), colorBuffer.stride(), colorBuffer.vertexFormat());
+      } else if (output.interleavedColorOffset != 0) {
+        output.color0Buffer = RaytraceBuffer(slice, output.interleavedColorOffset, output.positionBuffer.stride(), VK_FORMAT_B8G8R8A8_UNORM);
+      }
     }
 
     return result;

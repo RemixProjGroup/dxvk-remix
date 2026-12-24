@@ -1170,6 +1170,8 @@ namespace dxvk {
     if (desc.hasColor0) 
       output.color0Buffer = RaytraceBuffer(targetSlice, desc.color0Offset, desc.stride, VK_FORMAT_B8G8R8A8_UNORM);
 
+    output.interleavedColorOffset = desc.hasColor0 ? uint32_t(desc.color0Offset) : 0;
+
     // The interleaved layout has no second texture coordinate set.
     output.texcoord1Buffer = RaytraceBuffer();
   }
@@ -1187,6 +1189,8 @@ namespace dxvk {
 
     if (input.color0Buffer.defined())
       output.color0Buffer = RaytraceBuffer(slice, input.color0Buffer.offsetFromSlice(), input.color0Buffer.stride(), input.color0Buffer.vertexFormat());
+
+    output.interleavedColorOffset = 0;
 
     // The vertices are copied whole, so a second texture coordinate set interleaved with them is copied too.
     const bool texcoord1Interleaved = input.texcoord1Buffer.defined() && input.texcoordBuffer.defined() &&
@@ -1318,9 +1322,9 @@ namespace dxvk {
       args.color0Format = input.color0Buffer.vertexFormat();
       const bool color0Supported = decode != nullptr
         ? interleaver::exactFormatWords(args.color0Format) != 0
-        : interleaver::formatConversionUintSupported(args.color0Format);
+        : interleaver::formatConversionColorSupported(args.color0Format);
       if (!color0Supported) {
-        ONCE(Logger::warn(str::format("[rtx-interleaver] Unsupported color0 buffer format (", args.color0Format, "), skipping color0")));
+        ONCE(Logger::warn(str::format("[rtx-interleaver] Unsupported color0 buffer format (", args.color0Format, "), using white")));
       }
     }
 
@@ -1369,6 +1373,10 @@ namespace dxvk {
 
       ctx->writeToBuffer(output.buffer, 0, input.vertexCount * output.stride, dst);
     }
+  }
+
+  uint32_t GeometryBufferData::getVertexColor(uint32_t index) const {
+    return interleaver::convertColor(uint32_t(vertexColorFormat), vertexColorData, uint32_t(index * vertexColorStride));
   }
 
   void RtxGeometryUtils::describeInterleavedLayout(const RasterGeometry& input, bool forceNormals, InterleavedGeometryDescriptor& output) {
