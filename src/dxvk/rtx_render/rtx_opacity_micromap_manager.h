@@ -30,6 +30,7 @@
 #include "rtx_common_object.h"
 #include "rtx_staging.h"
 #include "rtx_omm_request_stats_purge.h"
+#include "rtx_out_of_view_memory.h"
 #include "rtx_slot_ranges.h"
 #include <vector>
 #include <list>
@@ -297,7 +298,7 @@ namespace dxvk {
     uint16_t subdivisionLevel = UINT16_MAX;
     uint32_t numTriangles = UINT32_MAX;
     VkOpacityMicromapFormatEXT ommFormat = VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT;
-    std::list<XXH64_hash_t>::iterator leastRecentlyUsedListIter;
+    LastUseList<XXH64_hash_t>::Handle leastRecentlyUsedListIter;
 
     // Iterator to a cache state list for the current cacheState.
     // Since the iterator is moved between the lists, it is initalized only once
@@ -342,6 +343,7 @@ namespace dxvk {
     Rc<DxvkBuffer> compactTriangleArray;  // VkMicromapTriangleEXT per mixed triangle (upper bound: numTriangles)
     Rc<DxvkBuffer> compactCounter;
     uint32_t compactDispatchFrame = 0;
+    bool isCompactPending = false;        // There was no memory for the compact pass, so the build dispatches it.
 
     // rtx.alphaBake.softwareOmm. The software store: numTriangles index words (special
     // index or mixed slot) followed by wordsPerTriangle data words per mixed triangle, in one buffer with a slot in the
@@ -353,7 +355,7 @@ namespace dxvk {
 
     OpacityMicromapCacheItem();
     OpacityMicromapCacheItem(DxvkDevice& device, OpacityMicromapCacheState _cacheState, const uint32_t subdivisionLevel, const bool enableVertexAndTextureOperations,
-                             uint32_t currentFrameIndex, std::list<XXH64_hash_t>::iterator _mostRecentlyUsedListIter, std::list<XXH64_hash_t>::iterator _cacheStateListIter,
+                             uint32_t currentFrameIndex, LastUseList<XXH64_hash_t>::Handle _mostRecentlyUsedListIter, std::list<XXH64_hash_t>::iterator _cacheStateListIter,
                              const OmmRequest& ommRequest, bool software = false);
     OpacityMicromapCacheItem(const OpacityMicromapCacheItem& src) 
     : cacheState(src.cacheState)
@@ -380,6 +382,7 @@ namespace dxvk {
     , compactTriangleArray(src.compactTriangleArray)
     , compactCounter(src.compactCounter)
     , compactDispatchFrame(src.compactDispatchFrame)
+    , isCompactPending(src.isCompactPending)
     , softStore(src.softStore)
     , softNumMixed(src.softNumMixed)
     , softBindlessIndex(src.softBindlessIndex)
@@ -410,12 +413,16 @@ namespace dxvk {
     VkDeviceSize calculatePendingAvailableSize() const;
     VkDeviceSize calculatePendingReleasedSize() const;
     VkDeviceSize getNextPendingReleasedSize() const;
+    // What lies above the budget although the budget was raised to it, because rtx.memory.keepOutOfView is on.
+    // Micromaps that nothing uses have to go until it is 0.
+    VkDeviceSize getOverBudget() const { return m_overBudget; }
 
   private:
     static const VkDeviceSize kInvalidDeviceSize = -1;
     VkDeviceSize m_used = 0;
     VkDeviceSize m_budget = 0;
     VkDeviceSize m_prevBudget = 0;
+    VkDeviceSize m_overBudget = 0;
     VkDeviceSize m_vidmemFreeSize = kInvalidDeviceSize;
 
     VkPhysicalDeviceMemoryProperties  m_memoryProperties;
@@ -457,6 +464,7 @@ namespace dxvk {
 
   // OpacityMicromapManager generates and manages Opacity Micromap data
   class OpacityMicromapManager : public CommonDeviceObject {
+    friend class RtxMemoryReport; // Counts the micromaps that nothing uses.
   public:
     enum class OmmResult : uint8_t {
       Success,
@@ -827,7 +835,12 @@ namespace dxvk {
     uint32_t m_numMicroTrianglesBuilt = 0;    // Per frame
 
     // LRU management
-    std::list<XXH64_hash_t> m_leastRecentlyUsedList;  // Items stored in their usage order starting with least recently used item
+    LastUseList<XXH64_hash_t> m_leastRecentlyUsedList;  // Items stored in their usage order starting with least recently used item
+    // Ages the micromaps. It stands still while no frame is traced, as m_tracedFrameIndex does.
+    DerivedTextureClock m_useClock;
+    // rtx.memory.keepOutOfView: drops micromaps that nothing uses when memory runs short, the longest unused first.
+    void dropOutOfView();
+    ReturnCounter<XXH64_hash_t> m_returns;
 
     fast_unordered_cache<OMMBuildRequestStatistics> m_ommBuildRequestStatistics;
 
@@ -957,7 +970,9 @@ namespace dxvk {
     };
     CompactStats m_compactStats;
     uint32_t m_compactLogFrame = 0;
-    bool dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
+    // Sets isCompactPending when there is no memory for the pass.
+    // Without the pass the full micromap is built.
+    void dispatchCompact(Rc<DxvkContext> ctx, OpacityMicromapCacheItem& ommCacheItem, uint32_t numTriangles,
                          uint32_t bytesPerTriangle);
 
     // rtx.alphaBake.softwareOmm.

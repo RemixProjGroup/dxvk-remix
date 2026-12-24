@@ -273,6 +273,17 @@ namespace dxvk::env {
     return res != 0;
   }
 
+  bool getProcessMemoryUsage(uint64_t& usedSize) {
+    PROCESS_MEMORY_COUNTERS_EX counters = {};
+    counters.cb = sizeof(counters);
+    const BOOL res = GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof(counters));
+    if (res) {
+      // Wine fills only PagefileUsage, and Windows 7 only PrivateUsage. Elsewhere they are equal.
+      usedSize = std::max(counters.PrivateUsage, counters.PagefileUsage);
+    }
+    return res != 0;
+  }
+
   std::string getDllDirectory() {
     HMODULE hModule;
     GetModuleHandleEx(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR) &getDllDirectory, &hModule);

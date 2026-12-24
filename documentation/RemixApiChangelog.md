@@ -6,6 +6,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-23: every API function returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE` when it
+  runs out of memory or fails inside. Before, the C++ exception left the runtime and
+  ended the host's process. A create that failed is not registered, so the same create
+  can be sent again. Before, a material whose create failed counted as live, and a
+  repeat returned success without making it. No interface or header change. See
+  `docs/RemixApi.md`, "When a call fails".
 - 2026-12-22: through the bridge, `remixapi_InitializeLibrary` returns the error of the 64-bit
   runtime when that did not initialize its API. Before, it returned success, and the 64-bit
   process crashed when the game created its device. No interface or header change.
@@ -45,6 +51,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface or header change. See `docs/RemixApi.md`, "Object picking values".
 
 ### Changed
+- 2026-12-23: `remixapi_GetMemoryPressure` leaves out what the runtime only keeps
+  for a quick return while `rtx.memory.keepOutOfView` is on (default off), in
+  `usageBytes`, `level`, `bytesToRelease` and `requestHostRelease`. The runtime
+  frees that before it asks the host for anything. No interface change.
+- 2026-12-23: with the same option, the runtime releases the geometry of retained
+  instances that the host hid when memory runs short, those that were hidden the
+  longest first, and builds it again when the host shows them.
+  `rtx.retainedHiddenPolicy` 0 then acts like 2. The geometry of destroyed
+  instances stays in the same way until the host destroys or changes its mesh.
+  No interface change.
 - 2026-12-19: every texture list (`rtx.*Textures`, `rtx.ignoreLights`,
   `rtx.lightConverter`, ...) now applies to API draws, keyed on the albedo
   texture of opaque materials and the transmittance texture of translucent
@@ -61,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   No interface change. See `docs/RemixSkyAPI.md`.
 
 ### Added
+- 2026-12-23: version 1.20.0, the memory report. New optional named export
+  `remixapi_GetMemoryReport` with `remixapi_MemoryReport` (832 bytes, with
+  `structSize`), `remixapi_MemoryContent`, `remixapi_MemoryAmount` and the
+  indices `REMIXAPI_MEMORY_CONTENT_*`. It says how much memory each kind of
+  content takes, how much of that nothing in the scene uses, and counts what
+  still takes memory although the game or the host no longer uses it. That
+  includes game textures that were released and that an API material still names.
+  No interface slot added. The 32-bit bridge forwards it, and now also
+  `remixapi_GetMemoryPressure`. See `docs/RemixApi.md`, "Memory".
 - 2026-12-21: `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2: adds
   `occlusionTexture` (`uint64_t` hash of a linear texture created via
   `remixapi_CreateTexture`, 0 = none), whose red channel multiplies

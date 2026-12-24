@@ -66,7 +66,7 @@
 // The runtime writes only the part of remixapi_Interface that the caller's
 // version knows. See docs/RemixApi-Migration.md, "Version and compatibility".
 #define REMIXAPI_VERSION_MAJOR 1
-#define REMIXAPI_VERSION_MINOR 19
+#define REMIXAPI_VERSION_MINOR 20
 #define REMIXAPI_VERSION_PATCH 0
 
 // The oldest version of the Remix Plus 1.x line. A caller that passes it loads on every 1.x runtime
@@ -3283,7 +3283,9 @@ typedef struct remixapi_InstanceInfoDecalOrderEXT {
 // (VK_EXT_memory_budget). usageBytes is the driver's usage for the whole process,
 // so the host's own D3D11 resources on the shared device are included, minus the
 // free space inside the runtime's memory blocks: new allocations fill that space
-// first, and memory the host releases only adds to it. level is the runtime's own
+// first, and memory the host releases only adds to it. It also leaves out what the
+// runtime only keeps for a quick return (rtx.memory.keepOutOfView), which goes
+// before the host is asked for anything. level is the runtime's own
 // pressure level, computed from usageBytes. The runtime reacts first (frees idle BLAS and
 // scratch, shrinks caches, lowers the resolution of new texture copies); when
 // requestHostRelease is set it has run out of cheap levers and asks the host to
@@ -3308,5 +3310,72 @@ typedef struct remixapi_MemoryPressureInfo {
 } remixapi_MemoryPressureInfo;
 typedef remixapi_ErrorCode (REMIXAPI_CALL* PFN_remixapi_GetMemoryPressure)(
   remixapi_MemoryPressureInfo* out_info);
+
+// What fills the memory: how much each kind of content takes, how much of it
+// the runtime only keeps for later, and what still takes memory although the
+// host or the game no longer uses it. The Remix menu and remix-dxvk.log show
+// the same figures. Use it to find a leak in a host: counts of unused or
+// released objects that keep growing are objects the host never destroys.
+// The video memory figures are current. The figures about use come from a pass
+// over the runtime's caches that starts about every 5 seconds, so they are a
+// few seconds old, and 0 until the first pass is complete (frame is 0 then).
+// Set structSize = sizeof(remixapi_MemoryReport) before the call. Any thread,
+// but not every frame: once a second is enough. Added in 1.20. Optional named
+// export ("remixapi_GetMemoryReport"). The 32-bit bridge forwards it, and the
+// system memory figures are those of its 64-bit process then.
+
+// Indices into remixapi_MemoryReport::contents.
+#define REMIXAPI_MEMORY_CONTENT_GAME_TEXTURES           0u // Textures and render targets of the game's own device
+#define REMIXAPI_MEMORY_CONTENT_GAME_BUFFERS            1u
+#define REMIXAPI_MEMORY_CONTENT_MATERIAL_TEXTURES       2u // Replacement textures and textures made through this API
+#define REMIXAPI_MEMORY_CONTENT_MESHES                  3u // Replacement meshes and meshes made through this API
+#define REMIXAPI_MEMORY_CONTENT_SCENE_GEOMETRY          4u // The runtime's own copies of what is in the scene
+#define REMIXAPI_MEMORY_CONTENT_ACCELERATION_STRUCTURES 5u
+#define REMIXAPI_MEMORY_CONTENT_OPACITY_MICROMAPS       6u
+#define REMIXAPI_MEMORY_CONTENT_RENDER_TARGETS          7u // The runtime's own render targets
+#define REMIXAPI_MEMORY_CONTENT_OTHER_BUFFERS           8u
+#define REMIXAPI_MEMORY_CONTENT_SLOTS                  16u // The other entries are 0
+
+typedef struct remixapi_MemoryContent {
+  uint64_t videoMemoryBytes;
+  uint64_t keptBytes;       // part of videoMemoryBytes that nothing in the scene uses now
+  uint64_t displacedBytes;  // lies in system memory now, because video memory was full
+  uint64_t movedBytes;      // went to system memory for lack of room since the start
+  uint64_t refusedCount;    // allocations left out for lack of room since the start
+} remixapi_MemoryContent;
+
+typedef struct remixapi_MemoryAmount {
+  uint64_t bytes;
+  uint32_t count;
+  uint32_t reserved;        // 0
+} remixapi_MemoryAmount;
+
+typedef struct remixapi_MemoryReport {
+  uint32_t structSize;                 // in: sizeof(remixapi_MemoryReport)
+  uint32_t frame;                      // runtime frame of the last pass over the caches
+  uint64_t videoMemoryBudgetBytes;     // what the driver lets the whole process use
+  uint64_t videoMemoryUsedBytes;       // the driver's figure for the whole process
+  uint64_t unusedBlockBytes;           // free space inside the runtime's memory blocks, part of the used bytes
+  uint64_t processSystemMemoryBytes;   // private system memory of the process
+  uint64_t availableSystemMemoryBytes; // system memory that no process uses
+  remixapi_MemoryContent contents[REMIXAPI_MEMORY_CONTENT_SLOTS];
+  // Textures that the game released and that still take memory. The next two are parts of it.
+  remixapi_MemoryAmount releasedTextures;
+  remixapi_MemoryAmount releasedTexturesInMaterials;  // named by materials made through this API
+  remixapi_MemoryAmount releasedTexturesForTagging;   // kept by rtx.keepTexturesForTagging
+  // D3D11 textures that the game released and that only a token of PrepareD3D11Texture keeps.
+  remixapi_MemoryAmount releasedImportTextures;
+  // Scene geometry without an object in the scene, with its acceleration structures.
+  remixapi_MemoryAmount unusedGeometry;
+  // Objects made through this API that nothing has used for 5 minutes. Materials have no bytes of their own.
+  remixapi_MemoryAmount unusedMeshes;
+  remixapi_MemoryAmount unusedMaterials;
+  remixapi_MemoryAmount unusedTextures;
+  // What the runtime dropped to free memory, and how many of these objects it needed again soon after.
+  uint64_t droppedCount;
+  uint64_t returnedCount;
+} remixapi_MemoryReport;
+typedef remixapi_ErrorCode (REMIXAPI_CALL* PFN_remixapi_GetMemoryReport)(
+  remixapi_MemoryReport* out_report);
 
 #endif // REMIX_C_H_

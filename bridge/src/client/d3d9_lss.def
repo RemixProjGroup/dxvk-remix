@@ -46,3 +46,7 @@ EXPORTS
 
   ; The client's CPU copies of surfaces and buffers (resolve by name).
   BridgeClient_GetMemoryStats @ 59
+
+  ; The runtime's memory figures (resolve by name).
+  remixapi_GetMemoryPressure @ 60
+  remixapi_GetMemoryReport @ 61

@@ -605,7 +605,10 @@ namespace dxvk {
     sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
     m_device->vkd()->vkGetAccelerationStructureBuildSizesKHR(m_device->handle(), VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &maxPrimitiveCount, &sizeInfo);
 
-    m_intersectionBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Intersection");
+    m_intersectionBlas = tryCreatePooledBlas(sizeInfo.accelerationStructureSize, DxvkMemoryDemand::Required, "BLAS Intersection");
+    if (m_intersectionBlas == nullptr) {
+      throw DxvkError("AccelManager: No memory for the BLAS of the intersection primitives");
+    }
     
     buildInfo.dstAccelerationStructure = m_intersectionBlas->accelStructure->getAccelStructure();
 
@@ -681,16 +684,20 @@ namespace dxvk {
     return m_scratchBuffer;
   }
 
-  Rc<PooledBlas> AccelManager::createPooledBlas(size_t bufferSize, const char* name) const {
-    auto newBlas = new PooledBlas();
-
+  Rc<PooledBlas> AccelManager::tryCreatePooledBlas(size_t bufferSize, DxvkMemoryDemand demand, const char* name) const {
     DxvkBufferCreateInfo bufferCreateInfo {};
     bufferCreateInfo.size = bufferSize;
     bufferCreateInfo.access = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
     bufferCreateInfo.stages = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
     bufferCreateInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    newBlas->accelStructure = m_device->createAccelStructure(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, name);
+    Rc<DxvkAccelStructure> accelStructure = m_device->tryCreateAccelStructure(bufferCreateInfo,
+      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, demand, name);
+    if (accelStructure == nullptr) {
+      return nullptr;
+    }
 
+    Rc<PooledBlas> newBlas = new PooledBlas();
+    newBlas->accelStructure = std::move(accelStructure);
     newBlas->accelerationStructureReference = newBlas->accelStructure->getAccelDeviceAddress();
 
     return newBlas;
@@ -1152,7 +1159,7 @@ namespace dxvk {
         // so tryBindOpacityMicromap runs on all instances and the BLASes pick up the new OMMs.
         noteNewlyBuiltOmms(opacityMicromapManager, instanceManager);
         processBlasCompaction(ctx);
-        relocateDrainingBlases(ctx);
+        relocateBlases(ctx);
         return;
       }
 
@@ -2391,11 +2398,19 @@ namespace dxvk {
               m_blasPool.push_back(std::move(selectedBlas));
             }
           }
-          selectedBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Dynamic");
+          selectedBlas = tryCreatePooledBlas(sizeInfo.accelerationStructureSize,
+            blasEntry->mustStayVisible ? DxvkMemoryDemand::Required : DxvkMemoryDemand::MayWait, "BLAS Dynamic");
+          if (selectedBlas == nullptr) {
+            // Without instances the group emits nothing. Without a BLAS the geometry asks for a full build on the next frame.
+            m_uniqueDynamicBlas[uniqueBlasIdx].instances.clear();
+            m_lastProcessedGeneration = UINT64_MAX;
+            continue;
+          }
         }
       }
 
       assert(selectedBlas.ptr());
+      blasEntry->mustStayVisible = true;
       selectedBlas->frameLastTouched = currentFrame;
       blasEntry->dynamicBlas->opacityMicromapSourceHash = boundOpacityMicromapHash;
 
@@ -2647,6 +2662,13 @@ namespace dxvk {
       // Add newly-built dirty buckets from this frame.  The PooledBlas was
       // recorded on each bucket by createBlasBuffersAndInstances.
       for (const auto& bucket : blasBuckets) {
+        if (bucket->assignedBlas == nullptr) {
+          for (RtInstance* inst : bucket->originalInstances) {
+            inst->setAccelBucketUid(0);
+          }
+          continue;
+        }
+
         CachedBucketState cached;
 
         // Deduplicate instances list (billboard instances may repeat per build-geometry)
@@ -2673,15 +2695,11 @@ namespace dxvk {
         // Capture the assigned BLAS (stored on bucket by createBlasBuffersAndInstances). It is
         // always in m_blasPool, which holds a reference, and the reference count is intrusive, so
         // the pointer is taken directly instead of searching the pool for it.
-        if (bucket->assignedBlas) {
-          cached.assignedBlas = Rc<PooledBlas>(bucket->assignedBlas);
-        }
+        cached.assignedBlas = Rc<PooledBlas>(bucket->assignedBlas);
 
         // Build TLAS instance template (surface offset will be adjusted when restored)
         cached.tlasInstance = {};
-        if (cached.assignedBlas.ptr()) {
-          cached.tlasInstance.accelerationStructureReference = cached.assignedBlas->accelerationStructureReference;
-        }
+        cached.tlasInstance.accelerationStructureReference = cached.assignedBlas->accelerationStructureReference;
         cached.tlasInstance.flags = bucket->instanceFlags;
         cached.tlasInstance.instanceShaderBindingTableRecordOffset = bucket->instanceShaderBindingTableRecordOffset;
         cached.tlasInstance.mask = bucket->instanceMask;
@@ -2702,6 +2720,7 @@ namespace dxvk {
             m_instanceBucketIndex[inst] = newIdx;
           }
           inst->clearBlasDirty();
+          inst->getBlas()->mustStayVisible = true;
         }
         newCachedBuckets.push_back(std::move(cached));
       }
@@ -2728,7 +2747,7 @@ namespace dxvk {
     }
 
     processBlasCompaction(ctx);
-    relocateDrainingBlases(ctx);
+    relocateBlases(ctx);
   }
 
   // Every 8 frames, marks the micromaps held by the merged buckets' BLASes as in use in the OMM cache.
@@ -3387,7 +3406,12 @@ namespace dxvk {
       // There is no such BLAS - create one and put it into the pool
       const bool freshBlas = selectedBlas == nullptr;
       if (!selectedBlas) {
-        auto newBlas = createPooledBlas(sizeInfo.accelerationStructureSize, "BLAS Merged");
+        auto newBlas = tryCreatePooledBlas(sizeInfo.accelerationStructureSize, DxvkMemoryDemand::Required, "BLAS Merged");
+        if (newBlas == nullptr) {
+          // The bucket has no assigned BLAS now, so it is not cached and its instances are merged again on the next frame.
+          m_lastProcessedGeneration = UINT64_MAX;
+          continue;
+        }
 
         selectedBlas = newBlas.ptr();
 
@@ -3603,6 +3627,10 @@ namespace dxvk {
       for (const auto& billboard : instanceManager.getBillboards()) {
         if (billboard.instanceMask == 0 || !billboard.allowAsIntersectionPrimitive ||
             billboard.instance->getSurfaceIndex() == SURFACE_INDEX_INVALID) {
+          continue;
+        }
+        // An instance has no surface when there was no memory for its BLAS.
+        if (billboard.instance->getSurfaceIndex() == SURFACE_INDEX_INVALID) {
           continue;
         }
 
@@ -4983,18 +5011,23 @@ namespace dxvk {
       } else {
         const VkDeviceSize originalSize = blas->accelStructure->info().size;
         const VkDeviceSize compactedSize = result[0];
-        blas->compactionDone = true;
-        if (compactedSize == 0 || compactedSize >= originalSize - originalSize / 20) {
-          m_buildStats.compactionNotWorth++;
-        } else {
+        const bool isWorthIt = compactedSize != 0 && compactedSize < originalSize - originalSize / 20;
+        Rc<DxvkAccelStructure> compactedAs;
+        if (isWorthIt) {
           DxvkBufferCreateInfo bufferCreateInfo {};
           bufferCreateInfo.size = compactedSize;
           bufferCreateInfo.access = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
           bufferCreateInfo.stages = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
           bufferCreateInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-          Rc<DxvkAccelStructure> compactedAs = m_device->createAccelStructure(bufferCreateInfo,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, "BLAS Compacted");
+          compactedAs = m_device->tryCreateAccelStructure(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, DxvkMemoryDemand::Optional, "BLAS Compacted");
+        }
 
+        // Without memory for the copy the BLAS stays a candidate.
+        blas->compactionDone = !isWorthIt || compactedAs != nullptr;
+        if (!isWorthIt) {
+          m_buildStats.compactionNotWorth++;
+        } else if (compactedAs != nullptr) {
           if (!barrierEmitted) {
             // Builds (this frame's included) before the copies read their sources.
             ctx->emitMemoryBarrier(0,
@@ -5113,10 +5146,14 @@ namespace dxvk {
     }
   }
 
-  void AccelManager::relocateDrainingBlases(Rc<DxvkContext> ctx) {
+  void AccelManager::relocateBlases(Rc<DxvkContext> ctx) {
     static constexpr VkDeviceSize kMaxBytesPerFrame = VkDeviceSize(8) << 20;
     static constexpr uint32_t kMaxPerFrame = 4;
-    if (!vram_budget::drainingActive()) {
+    const DxvkMemoryAllocator& allocator = m_device->getCommon()->memoryManager();
+    const bool canReturn = allocator.getDisplacedBytes(DxvkMemoryStats::Category::RTXAccelerationStructure) != 0 &&
+      allocator.mayTryAlloc(DxvkMemoryStats::Category::RTXAccelerationStructure, kMaxBytesPerFrame, DxvkMemoryDemand::Optional) &&
+      vram_budget::mayReturnToVideoMemory(kMaxBytesPerFrame);
+    if (!vram_budget::drainingActive() && !canReturn) {
       return;
     }
     const uint32_t currentFrame = m_device->getCurrentFrameId();
@@ -5132,8 +5169,13 @@ namespace dxvk {
         return;
       }
       const VkDeviceSize size = blas->accelStructure->info().size;
-      if (candidateBytes + size > kMaxBytesPerFrame ||
-          !blas->accelStructure->getBufferHandle().memory.isInDrainingChunk() ||
+      const DxvkMemory& memory = blas->accelStructure->getBufferHandle().memory;
+      const bool mustMove = memory.isDisplaced()
+        ? canReturn && vram_budget::mayReturnToVideoMemory(size)
+        : memory.isInDrainingChunk();
+      // A BLAS above the limit returns to video memory on a frame of its own.
+      const bool isWithinLimit = candidateBytes + size <= kMaxBytesPerFrame || (memory.isDisplaced() && candidates.empty());
+      if (!mustMove || !isWithinLimit ||
           std::find(candidates.begin(), candidates.end(), blas) != candidates.end()) {
         return;
       }
@@ -5165,9 +5207,10 @@ namespace dxvk {
       bufferCreateInfo.access = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
       bufferCreateInfo.stages = VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
       bufferCreateInfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-      Rc<DxvkAccelStructure> copy = m_device->createAccelStructure(bufferCreateInfo,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, "BLAS Relocated");
-      if (copy == nullptr || copy->getBufferHandle().memory.isInDrainingChunk()) {
+      Rc<DxvkAccelStructure> copy = m_device->tryCreateAccelStructure(bufferCreateInfo, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, DxvkMemoryDemand::Optional, "BLAS Relocated");
+      if (copy == nullptr ||
+          (copy->getBufferHandle().memory.isInDrainingChunk() && !blas->accelStructure->getBufferHandle().memory.isDisplaced())) {
         // Only draining chunks had room. Moving would not empty anything.
         break;
       }

@@ -154,6 +154,24 @@ read. Both functions may be called from any thread. They are not recorded by
 `rtx.apiRecord`, since they change nothing. Callers that pass a version
 before 1.1 do not get these slots.
 
+### When a call fails
+
+No C++ exception leaves the runtime. A call that fails inside, mostly because
+memory ran out, returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE`, writes one
+`[RemixAPI] <function> failed` line to the log and changes nothing:
+
+- A create that failed has made no object. Its handle is not live, so the same
+  create can be sent again, and there is nothing to destroy.
+- An update that failed leaves the object as it was.
+- When memory ran out, release what the game no longer shows, and wait a second
+  or so before the next try. `remixapi_GetMemoryPressure` says how much to
+  release.
+
+A call can also succeed and run short of video memory later, when the render
+thread builds the object. The host has nothing to do then: the runtime writes a
+`[Memory]` line to the log, keeps showing what was there before, and tries again
+until there is room. A new object can appear up to a second late.
+
 ### `Startup` / `Shutdown`
 
 ```c
@@ -2543,6 +2561,55 @@ texture cache growth is in plugin uploads or fork-side streaming.
 Through the bridge the call waits for the server, and the numbers are those of
 the server's process. Do not call it every frame.
 
+### `remixapi_GetMemoryReport` (named export, 1.20)
+
+```c
+remixapi_ErrorCode remixapi_GetMemoryReport(remixapi_MemoryReport* out_report);
+```
+
+Says what fills the memory. For each kind of content (`contents`, indexed with
+`REMIXAPI_MEMORY_CONTENT_*`) it has the video memory, the part that nothing in
+the scene uses now, what lies in system memory because video memory was full,
+and how many allocations were left out for lack of room. The menu shows the same
+figures under "VRAM Budget" > "Memory Report", and `remix-dxvk.log` has them in
+its `[Memory] Report` lines: two minutes after the start, every ten minutes, and
+when video memory runs short.
+
+The other fields help to find a leak in a host. A count that rises for as long as
+the game runs names what is never released:
+
+| Field | What it counts | What frees it |
+| :-- | :-- | :-- |
+| `unusedMeshes`, `unusedMaterials`, `unusedTextures` | Objects made through this API that nothing in the scene has used for 5 minutes. A loading screen hardly counts as time. | `DestroyMesh`, `DestroyMaterial`, `DestroyTexture` |
+| `releasedTextures` | Textures that the game released and that still take memory. The next two rows are part of it. | |
+| `releasedTexturesInMaterials` | Those that an API material still names. The runtime keeps them, because it could not get them back. | `DestroyMaterial`, or `remixapi_UpdateMaterial` with other textures |
+| `releasedTexturesForTagging` | Those that `rtx.keepTexturesForTagging` keeps. | Turning that option off |
+| `releasedImportTextures` | D3D11 textures that the game released and that only a token of `remixapi_PrepareD3D11Texture` keeps. | `remixapi_ReleaseD3D11Texture` |
+| `unusedGeometry` | Scene geometry without an object in the scene, with its acceleration structures. | The runtime, after `rtx.numFramesToKeepBLAS` frames. While `rtx.memory.keepOutOfView` is on, when memory runs short or when you destroy the mesh |
+
+An unused object is not always a leak: a host that keeps meshes for a quick
+return has some all the time. `unusedTextures` knows only textures that a surface
+in the scene uses through its material, so a texture that is used for particles
+alone counts as unused. When one of these counts rises for five minutes in a row,
+the log says so, with the call that is missing, and again once the count has doubled.
+
+Set `structSize` before the call. Any thread may call it, about once a second at
+most. The figures about use are a few seconds old, and 0 with `frame` 0 until the
+first look through the caches is complete. The 32-bit bridge forwards the call
+and waits for the server's answer. The system memory figures are then those of
+the server's process.
+
+```c
+remixapi_MemoryReport report = { sizeof(report) };
+if (pfnGetMemoryReport(&report) == REMIXAPI_ERROR_CODE_SUCCESS && report.frame != 0) {
+  printf("%u meshes are not in use\n", report.unusedMeshes.count);
+}
+```
+
+`remixapi_GetMemoryPressure` answers another question, whether the host should
+release something now. See
+[`RemixApi-Migration.md`](RemixApi-Migration.md#45-textures-materials-and-vram).
+
 ### `RequestVramCompaction`
 
 ```c
@@ -2563,7 +2630,8 @@ remixapi_ErrorCode RequestTextureVramFree(void);
 Forces the texture manager to demote / clear textures not currently
 needed. Catches orphan cache entries whose owners died without a
 matching `DestroyTexture` / `DestroyMaterial`. Same firing cadence
-guidance as compaction.
+guidance as compaction. While `rtx.memory.keepOutOfView` is on, replacement
+textures that nothing uses keep their memory until it runs short.
 
 ---
 
@@ -2604,7 +2672,7 @@ The runtime exports `REMIXAPI_VERSION_MAJOR`, `REMIXAPI_VERSION_MINOR`,
 `remixapi_InitializeLibrary` and check the return for
 `REMIXAPI_ERROR_CODE_INCOMPATIBLE_VERSION`.
 
-The API version is 1.19.0. 1.6, 1.7, 1.8 1.10 to 1.16, 1.18 and 1.19 append no slot to `remixapi_Interface`; 1.9
+The API version is 1.20.0. 1.6, 1.7, 1.8, 1.10 to 1.16 and 1.18 to 1.20 append no slot to `remixapi_Interface`; 1.9
 appends `SetDistortionVolumes` and 1.17 appends `DrawParticleBatch`. The sType `0x4E561005` is
 reserved for layered materials, which are deferred to a later version; `QueryStructSupport`
 reports revision 0 for it. See "Version numbers shared with the Fallout 4 line" below for 1.14 to 1.16
@@ -2648,6 +2716,8 @@ layouts, revisions and slots mean the same thing on both lines:
   not have yet.
 - 1.19 is the bounce light factor of a light (`remixapi_LightInfoIndirectEXT`,
   `0x4E56100F`). 1.18 and 1.19 append no interface slot.
+- 1.20 is the memory report, a named export (`remixapi_GetMemoryReport`) with a
+  struct of its own that has no sType. It appends no interface slot.
 - The hex tiling bit and the D3D9 texture import flags that dev added as 1.13
   are flags, not slots; the Fallout 4 line's 1.13 was OpenPBR revision 4.
   Hosts detect each feature with `QueryStructSupport`, not by the version

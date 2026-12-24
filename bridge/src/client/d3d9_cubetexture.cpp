@@ -56,7 +56,7 @@ HRESULT Direct3DCubeTexture9_LSS::QueryInterface(REFIID riid, LPVOID* ppvObj) {
 
 ULONG Direct3DCubeTexture9_LSS::AddRef() {
   LogFunctionCall();
-  return Direct3DContainer9_LSS::AddRef();
+  return noteReferences(Direct3DContainer9_LSS::AddRef());
 }
 
 ULONG Direct3DCubeTexture9_LSS::Release() {

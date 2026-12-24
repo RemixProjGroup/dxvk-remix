@@ -36,7 +36,8 @@ namespace dxvk {
           DxvkMemoryAllocator&  memAlloc,
           VkMemoryPropertyFlags memFlags,
           DxvkMemoryStats::Category category,
-          const char* name)
+          const char* name,
+          DxvkMemoryDemand      demand)
   : m_device        (device),
     m_info          (createInfo),
     m_memAlloc      (&memAlloc),
@@ -65,7 +66,7 @@ namespace dxvk {
     }
 
     // Allocate the initial set of buffer slices
-    m_buffer = allocBuffer(m_physSliceCount, category);
+    m_buffer = allocBuffer(m_physSliceCount, category, demand);
 
     DxvkBufferSliceHandle slice;
     slice.handle = m_buffer.buffer; 
@@ -77,7 +78,7 @@ namespace dxvk {
     m_lazyAlloc = m_physSliceCount > 1;
 
     // NV-DXVK start: Implement memory profiler
-    m_tracker.finalize(m_physSliceStride, (m_buffer.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (m_buffer.memory.propertyFlags() != memFlags));
+    m_tracker.finalize(m_physSliceStride, (m_buffer.memory.propertyFlags() & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0, (memFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0);
 
     // NV-DXVK start: add debug names to buffer objects
     if (device->vkd()->vkSetDebugUtilsObjectNameEXT) {
@@ -128,7 +129,7 @@ namespace dxvk {
     return m_deviceAddress;
   }
 
-  DxvkBufferHandle DxvkBuffer::allocBuffer(VkDeviceSize sliceCount, DxvkMemoryStats::Category category) const {
+  DxvkBufferHandle DxvkBuffer::allocBuffer(VkDeviceSize sliceCount, DxvkMemoryStats::Category category, DxvkMemoryDemand demand) const {
     const auto& vkd = m_device->vkd();
 
     const bool isAccelerationStructure = m_info.usage & VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
@@ -175,7 +176,7 @@ namespace dxvk {
     }
 
     try {
-      allocBufferMemory(handle, info, category);
+      allocBufferMemory(handle, info, category, demand);
     } catch (...) {
       vkd->vkDestroyBuffer(vkd->device(), handle.buffer, nullptr);
       throw;
@@ -195,7 +196,7 @@ namespace dxvk {
   }
 
 
-  void DxvkBuffer::allocBufferMemory(DxvkBufferHandle& handle, const VkBufferCreateInfo& info, DxvkMemoryStats::Category category) const {
+  void DxvkBuffer::allocBufferMemory(DxvkBufferHandle& handle, const VkBufferCreateInfo& info, DxvkMemoryStats::Category category, DxvkMemoryDemand demand) const {
     const auto& vkd = m_device->vkd();
 
     VkMemoryDedicatedRequirements dedicatedRequirements;
@@ -270,7 +271,7 @@ namespace dxvk {
 
     // Ask driver whether we should be using a dedicated allocation
     handle.memory = m_memAlloc->alloc(&memReq.memoryRequirements,
-      dedicatedRequirements, dedMemoryAllocInfo, m_memFlags, hints, category);
+      dedicatedRequirements, dedMemoryAllocInfo, m_memFlags, hints, category, demand);
     
     if (vkd->vkBindBufferMemory(vkd->device(), handle.buffer,
         handle.memory.memory(), handle.memory.offset()) != VK_SUCCESS)
@@ -414,8 +415,9 @@ namespace dxvk {
         DxvkMemoryAllocator& memAlloc,
         VkMemoryPropertyFlags memFlags,
         VkAccelerationStructureTypeKHR accelType,
-  const char* name)
-    : DxvkBuffer(device, createInfo, memAlloc, memFlags, DxvkMemoryStats::Category::RTXAccelerationStructure, name) {
+  const char* name,
+        DxvkMemoryDemand demand)
+    : DxvkBuffer(device, createInfo, memAlloc, memFlags, DxvkMemoryStats::Category::RTXAccelerationStructure, name, demand) {
 
     VkAccelerationStructureCreateInfoKHR accelCreateInfo {};
     accelCreateInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;

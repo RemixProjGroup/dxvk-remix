@@ -21,6 +21,9 @@
 */
 #include "rtx_draw_call_cache.h"
 
+#include "dxvk_device.h"
+#include "rtx_out_of_view_memory.h"
+
 namespace dxvk 
 {
 
@@ -64,6 +67,18 @@ namespace {
         && drawCall.getGeometryData().getHashForRule<rules::FullGeometryHash>() == blas.input.getGeometryData().getHashForRule<rules::FullGeometryHash>()
         && drawCall.getSkinningState().boneHash == blas.input.getSkinningState().boneHash;
   }
+
+  // Hashes everything exactMatch compares.
+  XXH64_hash_t exactMatchKey(const SceneDraw& drawCall) {
+    const XXH64_hash_t fields[] = {
+      drawCall.cameraType == CameraType::Sky ? 1ull : 0ull,
+      drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash(),
+      drawCall.materialIndependentGeometry ? 1ull : 0ull,
+      drawCall.getGeometryData().getHashForRule<rules::FullGeometryHash>(),
+      drawCall.getSkinningState().boneHash
+    };
+    return XXH3_64bits(fields, sizeof(fields));
+  }
 }
 
 DrawCallCache::DrawCallCache(DxvkDevice* device) : CommonDeviceObject(device) {
@@ -73,16 +88,8 @@ DrawCallCache::~DrawCallCache() {}
 
 DrawCallCache::CacheState DrawCallCache::get(const SceneDraw& drawCall, BlasEntry** out) {
   // A draw that matched an entry exactly before finds it without the bucket walk.
-  // The key hashes everything exactMatch compares; a hit is still checked with exactMatch,
-  // since an entry's input can change after it was indexed.
-  const XXH64_hash_t fields[] = {
-    drawCall.cameraType == CameraType::Sky ? 1ull : 0ull,
-    drawCall.materialIndependentGeometry ? drawCall.geometryShareKey : drawCall.getMaterialData().getHash(),
-    drawCall.materialIndependentGeometry ? 1ull : 0ull,
-    drawCall.getGeometryData().getHashForRule<rules::FullGeometryHash>(),
-    drawCall.getSkinningState().boneHash
-  };
-  const XXH64_hash_t exactKey = XXH3_64bits(fields, sizeof(fields));
+  // A hit is still checked with exactMatch, since an entry's input can change after it was indexed.
+  const XXH64_hash_t exactKey = exactMatchKey(drawCall);
   const auto indexed = m_exactMatchIndex.find(exactKey);
   if (indexed != m_exactMatchIndex.end() && exactMatch(drawCall, *indexed->second)) {
     BlasEntry& entry = *indexed->second;
@@ -92,14 +99,28 @@ DrawCallCache::CacheState DrawCallCache::get(const SceneDraw& drawCall, BlasEntr
     *out = &entry;
     return CacheState::kExisted;
   }
+  if (std::optional<MultimapType::node_type> kept = m_kept.take(exactKey)) {
+    BlasEntry& entry = m_entries.insert(std::move(*kept))->second;
+    entry.input = drawCall;
+    index(&entry, exactKey);
+    *out = &entry;
+    return CacheState::kExisted;
+  }
   const CacheState state = findInBucket(drawCall, out);
+  if (state == CacheState::kNew) {
+    m_keptReturns.noteMade(exactKey, m_device->getCommon()->metaOutOfViewMemory().nowMs());
+  }
   // New entries and exact matches go to the index, similar matches do not
   if (exactMatch(drawCall, **out)) {
-    unindex(*out);
-    m_exactMatchIndex[exactKey] = *out;
-    m_exactMatchKeys[*out] = exactKey;
+    index(*out, exactKey);
   }
   return state;
+}
+
+void DrawCallCache::index(BlasEntry* entry, XXH64_hash_t exactKey) {
+  unindex(entry);
+  m_exactMatchIndex[exactKey] = entry;
+  m_exactMatchKeys[entry] = exactKey;
 }
 
 DrawCallCache::MultimapType::iterator DrawCallCache::erase(MultimapType::iterator iter) {
@@ -118,6 +139,54 @@ void DrawCallCache::unindex(const BlasEntry* entry) {
     m_exactMatchIndex.erase(slot);
   }
   m_exactMatchKeys.erase(key);
+}
+
+bool DrawCallCache::canKeep(const BlasEntry& entry) const {
+  return !m_kept.contains(exactMatchKey(entry.input));
+}
+
+DrawCallCache::MultimapType::iterator DrawCallCache::keep(MultimapType::iterator iter) {
+  BlasEntry& entry = iter->second;
+  const XXH64_hash_t exactKey = exactMatchKey(entry.input);
+  const uint64_t mesh = reinterpret_cast<uint64_t>(entry.input.getGeometryData().externalMesh);
+  unindex(&entry);
+  entry.releaseInput();
+  const MultimapType::iterator next = std::next(iter);
+  m_kept.keep(exactKey, mesh, m_entries.extract(iter), m_device->getCommon()->metaOutOfViewMemory().nowMs());
+  return next;
+}
+
+void DrawCallCache::dropKept(const ReleaseFunction& release) {
+  constexpr uint32_t kMaxDropsPerFrame = 32;
+  const auto releaseNode = [&release](MultimapType::node_type& node) { release(node.mapped()); };
+  OutOfViewMemory& outOfView = m_device->getCommon()->metaOutOfViewMemory();
+  if (!outOfView.isActive()) {
+    m_kept.dropAll(releaseNode);
+    return;
+  }
+
+  const uint64_t nowMs = outOfView.nowMs();
+  LastUseList<XXH64_hash_t>& order = m_kept.order();
+  order.update(nowMs, m_keptReturns.waitMs(nowMs, outOfView.isPressing()), [this](XXH64_hash_t exactKey) {
+    return m_kept.objects().at(exactKey).object.mapped().getMemorySize().total();
+  });
+  outOfView.note(OutOfViewBudget::DrawnGeometry, order, m_keptReturns, nowMs);
+  for (uint32_t i = 0; i < kMaxDropsPerFrame && order.hasDue(); i++) {
+    const LastUseList<XXH64_hash_t>::Item oldest = *order.begin();
+    if (!outOfView.budget().mayDrop(OutOfViewBudget::DrawnGeometry, nowMs - oldest.lastUsedMs, oldest.bytes)) {
+      break;
+    }
+    m_keptReturns.noteDropped(oldest.key, oldest.bytes, nowMs);
+    m_kept.drop(oldest.key, releaseNode);
+  }
+}
+
+void DrawCallCache::dropKeptOfMesh(uint64_t mesh, const ReleaseFunction& release) {
+  m_kept.dropGroup(mesh, [&release](MultimapType::node_type& node) { release(node.mapped()); });
+}
+
+void DrawCallCache::dropKeptOfMeshes(const ReleaseFunction& release) {
+  m_kept.dropAllGroups([&release](MultimapType::node_type& node) { release(node.mapped()); });
 }
 
 DrawCallCache::CacheState DrawCallCache::findInBucket(const SceneDraw& drawCall, BlasEntry** out) {

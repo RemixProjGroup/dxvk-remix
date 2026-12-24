@@ -152,7 +152,8 @@ namespace dxvk {
             DxvkMemoryAllocator&  memAlloc,
             VkMemoryPropertyFlags memFlags,
             DxvkMemoryStats::Category category,
-            const char* name);
+            const char* name,
+            DxvkMemoryDemand      demand = DxvkMemoryDemand::Required);
     
     ~DxvkBuffer();
     
@@ -377,6 +378,11 @@ namespace dxvk {
     }
     // NV-DXVK end
 
+    // True when the buffer was requested in video memory but lies in system memory, because video memory was full.
+    bool isDisplaced() const {
+      return m_buffer.memory.isDisplaced();
+    }
+
   protected:
     DxvkDevice*             m_device;
     DxvkBufferCreateInfo    m_info;
@@ -421,13 +427,15 @@ namespace dxvk {
     }
 
     DxvkBufferHandle allocBuffer(
-      VkDeviceSize sliceCount, DxvkMemoryStats::Category category) const;
+      VkDeviceSize sliceCount, DxvkMemoryStats::Category category,
+      DxvkMemoryDemand demand = DxvkMemoryDemand::Required) const;
 
     // Allocates and binds the memory of a buffer that was created with info. Throws on failure.
     void allocBufferMemory(
             DxvkBufferHandle&         handle,
       const VkBufferCreateInfo&       info,
-            DxvkMemoryStats::Category category) const;
+            DxvkMemoryStats::Category category,
+            DxvkMemoryDemand          demand) const;
 
     VkDeviceSize computeSliceAlignment() const;
 
@@ -787,7 +795,8 @@ namespace dxvk {
             DxvkMemoryAllocator& memAlloc,
             VkMemoryPropertyFlags memFlags,
             VkAccelerationStructureTypeKHR accelType,
-      const char* name);
+      const char* name,
+            DxvkMemoryDemand demand = DxvkMemoryDemand::Required);
 
     ~DxvkAccelStructure();
 

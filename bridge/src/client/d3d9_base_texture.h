@@ -28,7 +28,11 @@
 #include "d3d9_surface.h"
 #include "util_devicecommand.h"
 
+#include "../../../src/util/util_reference_alarm.h"
+
 #include <d3d9.h>
+
+#include <atomic>
 
 struct TEXTURE_DESC {
   UINT Width;
@@ -49,6 +53,25 @@ class Direct3DBaseTexture9_LSS: public Direct3DContainer9_LSS<Direct3DResource9_
   D3DTEXTUREFILTERTYPE m_mipFilter = D3DTEXF_LINEAR;
 
   TEXTURE_DESC m_desc;
+  dxvk::ReferenceAlarm m_referenceAlarm;
+
+protected:
+  // Takes the count after an AddRef, and returns it. Warns when it keeps growing.
+  ULONG noteReferences(ULONG references) {
+    if (m_referenceAlarm.note(references)) {
+      constexpr uint32_t kMostLines = 16;
+      static std::atomic<uint32_t> s_lines = { 0 };
+      if (s_lines.fetch_add(1) < kMostLines) {
+        Logger::warn(format_string("[Memory] The game holds %u references to one texture (%ux%u, %u levels, format %u, id %zu). "
+                                   "If this number keeps growing, the game or one of its mods takes references without releasing "
+                                   "them, and the texture can never leave memory. GetTexture, GetSurfaceLevel and similar calls "
+                                   "add a reference that the caller has to release.",
+                                   static_cast<uint32_t>(references), m_desc.Width, m_desc.Height, m_desc.Levels,
+                                   static_cast<uint32_t>(m_desc.Format), static_cast<size_t>(getId())));
+      }
+    }
+    return references;
+  }
 
 public:
   Direct3DBaseTexture9_LSS(BaseDirect3DDevice9Ex_LSS* const pDevice, const TEXTURE_DESC& desc)

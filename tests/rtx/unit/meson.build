@@ -414,6 +414,40 @@ exe = executable('test_anticulling_game_frustum', files('test_anticulling_game_f
 test('test_anticulling_game_frustum', exe, env: test_env)
 tests += exe
 
+# A scope that throws takes back what it registered (self-contained, no runtime link).
+exe = executable('test_util_rollback',  files('test_util_rollback.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_util_rollback', exe, env: test_env)
+tests += exe
+
+exe = executable('test_memory_shortage',  files('test_memory_shortage.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_memory_shortage', exe, env: test_env)
+tests += exe
+
+# The rules of the memory report and of the reference count warning (self-contained, no runtime link).
+exe = executable('test_memory_watch',  files('test_memory_watch.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_memory_watch', exe, env: test_env)
+tests += exe
+
+# What may go of the things that are only out of view, and when (self-contained, no runtime link).
+exe = executable('test_out_of_view_rules',  files('test_out_of_view_rules.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_out_of_view_rules', exe, env: test_env)
+tests += exe
+
+# Each reader of the changed API assets sees every change once (self-contained, no runtime link).
+exe = executable('test_changed_assets',  files('test_changed_assets.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_changed_assets', exe, env: test_env)
+tests += exe
+
+# When Remix lets go of the textures it makes out of game textures (self-contained, no runtime link).
+exe = executable('test_derived_texture_cache',  files('test_derived_texture_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_derived_texture_cache', exe, env: test_env)
+tests += exe
+
+# The table that gives materials, textures and samplers their index (self-contained, no runtime link).
+exe = executable('test_sparse_unique_cache',  files('test_sparse_unique_cache.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_sparse_unique_cache', exe, env: test_env)
+tests += exe
+
 # A replacement instance's lifetime: marked seen in the frame of its draw, anti-culling exemptions.
 exe = executable('test_replacement_instance_lifetime', files('test_replacement_instance_lifetime.cpp'),
   include_directories : test_include_path, dependencies : [ d3d9_dep, test_unit_deps ], link_with: [ d3d9_dll, dxvk_lib ], win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])

@@ -38,6 +38,7 @@
 #include "../../dxvk/rtx_render/rtx_fork_api_recorder.h"
 #include "../../dxvk/rtx_render/rtx_options.h"
 #include "../../dxvk/rtx_render/rtx_remix_api_device.h"
+#include "../../util/util_remix_api_guard.h"
 
 namespace {
   using namespace dxvk;
@@ -235,7 +236,7 @@ namespace {
 
 extern "C" {
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_RegisterD3D11Device(void* device) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_RegisterD3D11Device(void* device) try {
     auto* native = device ? dynamic_cast<dxvk::D3D11Device*>(static_cast<ID3D11Device*>(device)) : nullptr;
     if (!native) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
@@ -251,9 +252,9 @@ extern "C" {
       dxvk::Logger::info("[Remix.D3D11] Registered native D3D11 API host; game command stream and swapchain");
     }
     return status;
-  }
+  } REMIXAPI_CATCH("RegisterD3D11Device")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_RenderD3D11(void* destination, remixapi_Bool render) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_RenderD3D11(void* destination, remixapi_Bool render) try {
     if (dxvk::ApiRecorder::shouldRecord()) {
       return dxvk::ApiRecorder::RenderD3D11(&remixapi_RenderD3D11, destination, render, describeTarget(destination));
     }
@@ -270,46 +271,46 @@ extern "C" {
     return dxvk::remix_api::renderFrame([host, texture, render]() {
       host->context()->RenderRemix(texture->GetCommonTexture()->GetImage(), render != 0);
     });
-  }
+  } REMIXAPI_CATCH("RenderD3D11")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawScreenOverlayD3D11(
-      const remixapi_ScreenOverlayLayerD3D11* layers, uint32_t count) {
+      const remixapi_ScreenOverlayLayerD3D11* layers, uint32_t count) try {
     REMIX_FORK_RECORD(DrawScreenOverlayD3D11, layers, count);
     return drawScreenOverlayD3D11(layers, count, nullptr);
-  }
+  } REMIXAPI_CATCH("DrawScreenOverlayD3D11")
 
   // Per-layer alpha cutoff. An optional named export, whose presence is the
   // capability check (see remix_c.h).
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_DrawScreenOverlayD3D11Ex(
-      const remixapi_ScreenOverlayLayerD3D11* layers, uint32_t count, const float* alphaCutoffs) {
+      const remixapi_ScreenOverlayLayerD3D11* layers, uint32_t count, const float* alphaCutoffs) try {
     REMIX_FORK_RECORD(DrawScreenOverlayD3D11Ex, layers, count, alphaCutoffs);
     return drawScreenOverlayD3D11(layers, count, alphaCutoffs);
-  }
+  } REMIXAPI_CATCH("DrawScreenOverlayD3D11Ex")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_PrepareD3D11Texture(
-      void* texture2D, uint32_t dxgiFormat, remixapi_D3D11TextureToken* out_token) {
+      void* texture2D, uint32_t dxgiFormat, remixapi_D3D11TextureToken* out_token) try {
     REMIX_FORK_RECORD(PrepareD3D11Texture, texture2D, dxgiFormat, out_token);
     return prepareD3D11Texture(texture2D, dxgiFormat, 0, out_token);
-  }
+  } REMIXAPI_CATCH("PrepareD3D11Texture")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_PrepareD3D11TextureEx(
-      void* texture2D, uint32_t dxgiFormat, uint32_t maxDimension, remixapi_D3D11TextureToken* out_token) {
+      void* texture2D, uint32_t dxgiFormat, uint32_t maxDimension, remixapi_D3D11TextureToken* out_token) try {
     REMIX_FORK_RECORD(PrepareD3D11TextureEx, texture2D, dxgiFormat, maxDimension, out_token);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::PrepareD3D11Texture, 1 }; // rtx.profile.detailedLogging
     return prepareD3D11Texture(texture2D, dxgiFormat, maxDimension, out_token);
-  }
+  } REMIXAPI_CATCH("PrepareD3D11TextureEx")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D11TextureEx(
-      remixapi_D3D11TextureToken token, uint64_t hash, uint32_t encoding, remixapi_TextureHandle* out_handle) {
+      remixapi_D3D11TextureToken token, uint64_t hash, uint32_t encoding, remixapi_TextureHandle* out_handle) try {
     REMIX_FORK_RECORD(ImportD3D11TextureEx, token, hash, encoding, out_handle);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::ImportD3D11Texture, 1 }; // rtx.profile.detailedLogging
     return importD3D11Texture(token, hash, encoding, false, out_handle);
-  }
+  } REMIXAPI_CATCH("ImportD3D11TextureEx")
 
   // Same rules as ImportD3D11TextureEx (share / copy-on-write / copy, mip
   // cap, barriers); the result is applied to the existing entry in place.
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ReplaceD3D11TextureEx(
-      remixapi_D3D11TextureToken token, remixapi_TextureHandle handle, uint32_t encoding) {
+      remixapi_D3D11TextureToken token, remixapi_TextureHandle handle, uint32_t encoding) try {
     REMIX_FORK_RECORD(ReplaceD3D11TextureEx, token, handle, encoding);
     const dxvk::perf::ApiScope perfApiScope { dxvk::perf::Api::ReplaceD3D11Texture, 1 }; // rtx.profile.detailedLogging
     if (!dxvk::RtxOptions::HostImport::enableInPlaceTextureReplace()) {
@@ -320,13 +321,13 @@ extern "C" {
     }
     remixapi_TextureHandle out = nullptr;
     return importD3D11Texture(token, reinterpret_cast<uint64_t>(handle), encoding, true, &out);
-  }
+  } REMIXAPI_CATCH("ReplaceD3D11TextureEx")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_ImportD3D11Texture(
-      remixapi_D3D11TextureToken token, uint64_t hash, remixapi_TextureHandle* out_handle) {
+      remixapi_D3D11TextureToken token, uint64_t hash, remixapi_TextureHandle* out_handle) try {
     REMIX_FORK_RECORD(ImportD3D11Texture, token, hash, out_handle);
     return remixapi_ImportD3D11TextureEx(token, hash, REMIXAPI_TEXTURE_ENCODING_NONE, out_handle);
-  }
+  } REMIXAPI_CATCH("ImportD3D11Texture")
 
   REMIXAPI void REMIXAPI_CALL remixapi_ReleaseD3D11Texture(remixapi_D3D11TextureToken token) {
     delete static_cast<PreparedD3D11Texture*>(token);

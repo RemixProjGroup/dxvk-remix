@@ -22,7 +22,9 @@
 #pragma once
 
 #include <array>
+#include <optional>
 
+#include "rtx_out_of_view_rules.h"
 #include "rtx_utils.h"
 #include "rtx_asset_data.h"
 #include "rtx_constants.h"
@@ -94,6 +96,8 @@ namespace dxvk {
                                                     // the data structure access simple (i.e. with a linear index, it's just an offset in array)
     int32_t             m_refCount = 0;  // number of live RtInstances whose bound surface material references this texture; negative values indicate a retain/release bug
     uint32_t            m_lastRelocationFrame = 0; // rtx.vramBudget.relocateDrainingTextures
+    // Set while no instance uses the texture and it keeps its mips (RtxTextureManager::m_unusedTextures).
+    std::optional<LastUseList<ManagedTexture*>::Handle> m_unused;
 
   public:
     void setAssetData(const Rc<AssetData>& assetData);

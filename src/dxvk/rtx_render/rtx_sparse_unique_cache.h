@@ -21,9 +21,12 @@
 */
 #pragma once
 
-#include <vector>
+#include <cstdint>
+#include <functional>
 #include <queue>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace dxvk 
 {
@@ -65,6 +68,8 @@ public:
 
   void clear() {
     m_freeBuffers = {};
+    m_freePairs = {};
+    m_pairs.clear();
     m_objects.clear();
     m_bufferMap.clear();
   }
@@ -87,14 +92,22 @@ public:
   }
 
   // Tracks obj and, the first time, appends successor right after it, so the successor's index is always obj's + 1.
-  // Only obj goes into the map, so obj's hash and equality must cover the successor's content. A free slot would break
-  // the pair, so new pairs always go at the end. Use it only for a cache whose entries are never freed one by one.
+  // Only obj goes into the map, so obj's hash and equality must cover the successor's content. A pair only takes the
+  // place of a freed pair. Free it with freeAt.
   uint32_t trackWithSuccessor(const T& obj, const T& successor) {
     uint32_t idx;
     if (!find(obj, idx)) {
-      idx = uint32_t(m_objects.size());
-      m_objects.push_back(obj);
-      m_objects.push_back(successor);
+      if (!m_freePairs.empty()) {
+        idx = m_freePairs.front();
+        m_freePairs.pop();
+        m_objects.at(idx) = obj;
+        m_objects.at(idx + 1) = successor;
+      } else {
+        idx = uint32_t(m_objects.size());
+        m_objects.push_back(obj);
+        m_objects.push_back(successor);
+      }
+      m_pairs.insert(idx);
       m_bufferMap.insert({ obj, idx });
     }
     return idx;
@@ -121,6 +134,23 @@ public:
       m_freeBuffers.push(iter->second);
       m_bufferMap.erase(iter);
     }
+  }
+
+  // Frees an index, together with the successor of its object. Nothing may use either index any more.
+  // The object stays in the table until something else gets the index.
+  // Returns false when the index is free already or is a successor's.
+  bool freeAt(const uint32_t idx) {
+    const auto iter = m_bufferMap.find(m_objects.at(idx));
+    if (iter == m_bufferMap.end() || iter->second != idx) {
+      return false;
+    }
+    m_bufferMap.erase(iter);
+    if (m_pairs.erase(idx) != 0) {
+      m_freePairs.push(idx);
+    } else {
+      m_freeBuffers.push(idx);
+    }
+    return true;
   }
 
   // NV-DXVK start: swap the object stored under an existing key in place, so
@@ -155,7 +185,7 @@ public:
     return true;
   }
 
-  uint32_t getActiveCount() const { return m_objects.size() - m_freeBuffers.size(); }
+  uint32_t getActiveCount() const { return m_objects.size() - m_freeBuffers.size() - 2 * m_freePairs.size(); }
   uint32_t getTotalCount() const { return m_objects.size(); }
 
   T& at(const uint32_t i) { return m_objects[i]; }
@@ -165,6 +195,9 @@ public:
 
 private:
   std::queue<uint32_t> m_freeBuffers;
+  // The first index of each freed pair, and of each pair in use (trackWithSuccessor).
+  std::queue<uint32_t> m_freePairs;
+  std::unordered_set<uint32_t> m_pairs;
   std::vector<T> m_objects;
   std::unordered_map<T, uint32_t, HashFn, KeyEqual> m_bufferMap;
 };

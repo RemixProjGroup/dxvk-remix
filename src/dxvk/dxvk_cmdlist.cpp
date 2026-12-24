@@ -1,5 +1,6 @@
 #include "dxvk_cmdlist.h"
 #include "dxvk_device.h"
+#include "dxvk_memory_fault_injection.h"
 #include "dxvk_scoped_annotation.h"
 #include "dxvk_perf_counters.h"
 
@@ -232,12 +233,24 @@ namespace dxvk {
     uint64_t nextReportMs = 0;
     bool stalled = false;
 
+    // Waiting needs memory of its own in the driver. The wait is repeated when there was none.
+    constexpr uint32_t kMaxMemoryRetries = 20;
+    constexpr uint32_t kMemoryRetryDelayMs = 50;
+    uint32_t memoryRetries = 0;
+
     while (status == VK_TIMEOUT) {
       const uint32_t warnMs = perf::g_gpuStallWarnMs.load(std::memory_order_relaxed);
       const uint64_t sliceNs = warnMs != 0 ? std::min<uint64_t>(uint64_t(warnMs) * 1000000ull, 1'000'000'000ull) : 1'000'000'000ull;
       status = m_vkd->vkWaitForFences(
         m_vkd->device(), 1, &m_fence, VK_FALSE,
         sliceNs);
+
+      if (isOutOfMemoryResult(status) && memoryRetries < kMaxMemoryRetries) {
+        memoryRetries++;
+        Sleep(kMemoryRetryDelayMs);
+        status = VK_TIMEOUT;
+        continue;
+      }
 
       if (status != VK_TIMEOUT) {
         break;
@@ -368,7 +381,30 @@ namespace dxvk {
     submitInfo.signalSemaphoreCount = info.wakeCount;
     submitInfo.pSignalSemaphores    = info.wakeSync;
     
-    return m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+    // A submit that fails for lack of memory changes nothing, so it can be repeated.
+    // Command lists that finish meanwhile free the memory they used.
+    constexpr uint32_t kMaxRetries = 20;
+    constexpr uint32_t kRetryDelayMs = 50;
+    const auto submit = [&](uint32_t attempt) {
+      return DxvkMemoryFaultInjection::shouldFailSubmit(attempt)
+        ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+        : m_vkd->vkQueueSubmit(queue, 1, &submitInfo, fence);
+    };
+    uint32_t retries = 0;
+    VkResult status = submit(0);
+    while (isOutOfMemoryResult(status) && retries < kMaxRetries) {
+      if (retries == 0) {
+        Logger::warn(str::format("[Memory] No memory for a queue submit (", status, "). Trying again."));
+      }
+      m_device->getCommon()->memoryManager().freeUnusedChunks();
+      Sleep(kRetryDelayMs);
+      retries++;
+      status = submit(retries);
+    }
+    if (retries != 0 && status == VK_SUCCESS) {
+      Logger::warn(str::format("[Memory] The queue submit went through at retry ", retries, "."));
+    }
+    return status;
   }
   
   void DxvkCommandList::cmdBeginDebugUtilsLabel(VkDebugUtilsLabelEXT *pLabelInfo) {

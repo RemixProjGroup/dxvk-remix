@@ -7,6 +7,7 @@
 #include <remix/remix_c.h>
 
 #include "../../dxvk/rtx_render/rtx_color_grade.h"
+#include "../../util/util_remix_api_guard.h"
 
 namespace {
   using dxvk::ColorGrade;
@@ -60,15 +61,15 @@ namespace {
 
 extern "C" {
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetColorGradePreset(const char* name, float blendSeconds) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetColorGradePreset(const char* name, float blendSeconds) try {
     if (name == nullptr || !validBlendSeconds(blendSeconds)) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     return ColorGrade::setPreset(name, blendSeconds) ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-  }
+  } REMIXAPI_CATCH("SetColorGradePreset")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SetColorGrade(
-      const remixapi_ColorGradeEXT* grade, float blendSeconds) {
+      const remixapi_ColorGradeEXT* grade, float blendSeconds) try {
     const remixapi_ErrorCode check = checkStruct(grade);
     if (check != REMIXAPI_ERROR_CODE_SUCCESS) {
       return check;
@@ -78,27 +79,27 @@ extern "C" {
     }
     ColorGrade::setGrade(toParams(*grade), blendSeconds);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("SetColorGrade")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_MixColorGradePresets(
-      const char* nameA, const char* nameB, float weight) {
+      const char* nameA, const char* nameB, float weight) try {
     if (nameA == nullptr || nameB == nullptr || !std::isfinite(weight) || weight < 0.0f || weight > 1.0f) {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
     return ColorGrade::mixPresets(nameA, nameB, weight) ? REMIXAPI_ERROR_CODE_SUCCESS : REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
-  }
+  } REMIXAPI_CATCH("MixColorGradePresets")
 
-  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetColorGrade(remixapi_ColorGradeEXT* out) {
+  REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_GetColorGrade(remixapi_ColorGradeEXT* out) try {
     const remixapi_ErrorCode check = checkStruct(out);
     if (check != REMIXAPI_ERROR_CODE_SUCCESS) {
       return check;
     }
     fromParams(ColorGrade::current(), *out);
     return REMIXAPI_ERROR_CODE_SUCCESS;
-  }
+  } REMIXAPI_CATCH("GetColorGrade")
 
   REMIXAPI remixapi_ErrorCode REMIXAPI_CALL remixapi_SaveColorGradePreset(
-      const char* name, const remixapi_ColorGradeEXT* grade) {
+      const char* name, const remixapi_ColorGradeEXT* grade) try {
     const remixapi_ErrorCode check = checkStruct(grade);
     if (check != REMIXAPI_ERROR_CODE_SUCCESS) {
       return check;
@@ -112,6 +113,6 @@ extern "C" {
     case ColorGrade::SaveResult::WriteFailed: return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
     return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
-  }
+  } REMIXAPI_CATCH("SaveColorGradePreset")
 
 }

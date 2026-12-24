@@ -83,6 +83,9 @@ namespace Commands {
     RemixApi_PollHostSettings,
     // GetVramStats (waits: the result, then the stats as one item).
     RemixApi_GetVramStats,
+    // GetMemoryPressure and GetMemoryReport answer in the same way.
+    RemixApi_GetMemoryPressure,
+    RemixApi_GetMemoryReport,
     // The v-next calls, sent only for clients that initialized with version 1.5 or later
     // (docs/api-vnext-design.md, section 6.6). All are asynchronous, except an ImportD3D9TextureVNext that asks for
     // the runtime's hash, which waits for the server's answer.
@@ -563,6 +566,8 @@ namespace Commands {
     case RemixApi_ClearHostSettings: return "RemixApi_ClearHostSettings";
     case RemixApi_PollHostSettings: return "RemixApi_PollHostSettings";
     case RemixApi_GetVramStats: return "RemixApi_GetVramStats";
+    case RemixApi_GetMemoryPressure: return "RemixApi_GetMemoryPressure";
+    case RemixApi_GetMemoryReport: return "RemixApi_GetMemoryReport";
     case RemixApi_CreateBufferFromData: return "RemixApi_CreateBufferFromData";
     case RemixApi_ImportD3D9Buffer: return "RemixApi_ImportD3D9Buffer";
     case RemixApi_ReleaseBuffer: return "RemixApi_ReleaseBuffer";

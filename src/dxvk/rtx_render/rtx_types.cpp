@@ -22,6 +22,7 @@
 #include <algorithm>
 
 #include "rtx_types.h"
+#include "rtx_geometry_utils.h"
 #include "rtx_asset_replacer.h"
 #include "rtx_options.h"
 #include "rtx_instance_manager.h"
@@ -311,6 +312,13 @@ namespace dxvk {
     categories.clr(category);
   }
 
+  void SceneDraw::reduceToHashes() {
+    SceneDraw reduced;
+    reduced.geometryData.hashes = getGeometryData().hashes;
+    reduced.skinningData.boneHash = skinningData.boneHash;
+    *this = reduced;
+  }
+
   BlasEntry::BlasEntry(const SceneDraw& input_)
     : input(input_) {
     }
@@ -319,6 +327,25 @@ namespace dxvk {
     if (m_linkedInstances.erase(instance) == 0) {
       ONCE(Logger::err("Tried to unlink an instance, which was never linked!"));
     }
+  }
+
+  BlasEntry::MemorySize BlasEntry::getMemorySize() const {
+    MemorySize size;
+    const auto addBuffer = [&size](const Rc<DxvkBuffer>& buffer) {
+      if (buffer != nullptr && !isAliasableGeometryBuffer(*buffer)) {
+        size.geometry += buffer->info().size;
+      }
+    };
+    addBuffer(modifiedGeometryData.indexCacheBuffer);
+    for (const Rc<DxvkBuffer>& buffer : modifiedGeometryData.historyBuffer) {
+      addBuffer(buffer);
+    }
+    for (const PooledBlas* blas : { dynamicBlas.ptr(), spareDynamicBlas.ptr() }) {
+      if (blas != nullptr && blas->accelStructure != nullptr) {
+        size.acceleration += blas->accelStructure->info().size;
+      }
+    }
+    return size;
   }
 
 } // namespace dxvk

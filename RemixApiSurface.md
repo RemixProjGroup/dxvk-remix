@@ -25,7 +25,7 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_VERSION_GET_MINOR(version)` | `(((uint64_t)(version) >> 16) & (uint64_t)0xFFFFFFFF)` |
 | `REMIXAPI_VERSION_GET_PATCH(version)` | `(((uint64_t)(version)      ) & (uint64_t)0xFFFF)` |
 | `REMIXAPI_VERSION_MAJOR` | `1` |
-| `REMIXAPI_VERSION_MINOR` | `19` |
+| `REMIXAPI_VERSION_MINOR` | `20` |
 | `REMIXAPI_VERSION_PATCH` | `0` |
 | `REMIXAPI_VERSION_BASELINE` | `REMIXAPI_VERSION_MAKE(1, 0, 0)` |
 | `REMIX_WINAPI_LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` | `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR` |
@@ -148,6 +148,16 @@ the API, see [`docs/RemixApi.md`](docs/RemixApi.md).
 | `REMIXAPI_MEMORY_PRESSURE_ELEVATED` | `1u` |
 | `REMIXAPI_MEMORY_PRESSURE_HIGH` | `2u` |
 | `REMIXAPI_MEMORY_PRESSURE_CRITICAL` | `3u` |
+| `REMIXAPI_MEMORY_CONTENT_GAME_TEXTURES` | `0u // Textures and render targets of the game's own device` |
+| `REMIXAPI_MEMORY_CONTENT_GAME_BUFFERS` | `1u` |
+| `REMIXAPI_MEMORY_CONTENT_MATERIAL_TEXTURES` | `2u // Replacement textures and textures made through this API` |
+| `REMIXAPI_MEMORY_CONTENT_MESHES` | `3u // Replacement meshes and meshes made through this API` |
+| `REMIXAPI_MEMORY_CONTENT_SCENE_GEOMETRY` | `4u // The runtime's own copies of what is in the scene` |
+| `REMIXAPI_MEMORY_CONTENT_ACCELERATION_STRUCTURES` | `5u` |
+| `REMIXAPI_MEMORY_CONTENT_OPACITY_MICROMAPS` | `6u` |
+| `REMIXAPI_MEMORY_CONTENT_RENDER_TARGETS` | `7u // The runtime's own render targets` |
+| `REMIXAPI_MEMORY_CONTENT_OTHER_BUFFERS` | `8u` |
+| `REMIXAPI_MEMORY_CONTENT_SLOTS` | `16u // The other entries are 0` |
 
 ---
 
@@ -1982,6 +1992,47 @@ not forward it. A runtime that predates it ignores the struct.
 | `uint64_t` | `usageBytes` | device-local usage, whole process, minus free space inside runtime chunks |
 | `uint64_t` | `budgetBytes` | device-local budget |
 | `uint64_t` | `bytesToRelease` | usage above the level-1 release point |
+
+### `remixapi_MemoryContent`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint64_t` | `videoMemoryBytes` |  |
+| `uint64_t` | `keptBytes` | part of videoMemoryBytes that nothing in the scene uses now |
+| `uint64_t` | `displacedBytes` | lies in system memory now, because video memory was full |
+| `uint64_t` | `movedBytes` | went to system memory for lack of room since the start |
+| `uint64_t` | `refusedCount` | allocations left out for lack of room since the start |
+
+### `remixapi_MemoryAmount`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint64_t` | `bytes` |  |
+| `uint32_t` | `count` |  |
+| `uint32_t` | `reserved` | 0 |
+
+### `remixapi_MemoryReport`
+
+| Type | Field | Notes |
+| :-- | :-- | :-- |
+| `uint32_t` | `structSize` | in: sizeof(remixapi_MemoryReport) |
+| `uint32_t` | `frame` | runtime frame of the last pass over the caches |
+| `uint64_t` | `videoMemoryBudgetBytes` | what the driver lets the whole process use |
+| `uint64_t` | `videoMemoryUsedBytes` | the driver's figure for the whole process |
+| `uint64_t` | `unusedBlockBytes` | free space inside the runtime's memory blocks, part of the used bytes |
+| `uint64_t` | `processSystemMemoryBytes` | private system memory of the process |
+| `uint64_t` | `availableSystemMemoryBytes` | system memory that no process uses |
+| `remixapi_MemoryContent` | `contents[REMIXAPI_MEMORY_CONTENT_SLOTS]` |  |
+| `remixapi_MemoryAmount` | `releasedTextures` | Textures that the game released and that still take memory. The next two are parts of it. |
+| `remixapi_MemoryAmount` | `releasedTexturesInMaterials` | named by materials made through this API |
+| `remixapi_MemoryAmount` | `releasedTexturesForTagging` | kept by rtx.keepTexturesForTagging |
+| `remixapi_MemoryAmount` | `releasedImportTextures` | D3D11 textures that the game released and that only a token of PrepareD3D11Texture keeps. |
+| `remixapi_MemoryAmount` | `unusedGeometry` | Scene geometry without an object in the scene, with its acceleration structures. |
+| `remixapi_MemoryAmount` | `unusedMeshes` | Objects made through this API that nothing has used for 5 minutes. Materials have no bytes of their own. |
+| `remixapi_MemoryAmount` | `unusedMaterials` |  |
+| `remixapi_MemoryAmount` | `unusedTextures` |  |
+| `uint64_t` | `droppedCount` | What the runtime dropped to free memory, and how many of these objects it needed again soon after. |
+| `uint64_t` | `returnedCount` |  |
 
 ---
 

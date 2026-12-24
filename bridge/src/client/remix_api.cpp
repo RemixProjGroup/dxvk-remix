@@ -1446,6 +1446,34 @@ remixapi_ErrorCode REMIXAPI_CALL bridge_GetVramStats(remixapi_VramStats* out_sta
   return valid ? result : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
 }
 
+// Asks the server for a struct that starts with its structSize and has the same layout on x86 and x64.
+template<typename Figures>
+static remixapi_ErrorCode getMemoryFigures(Commands::D3D9Command command, Figures* pFigures) {
+  if (!pFigures || pFigures->structSize < sizeof(Figures)) {
+    return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
+  }
+  // The server starts in the game's first Direct3DCreate9. Before that there is nothing to report.
+  if (BridgeState::getServerState() != BridgeState::ProcessState::Running) {
+    return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
+  }
+  DeviceBridge::ResponseTransaction responseTransaction;
+  UID currentUID = 0;
+  {
+    ClientMessage c(command);
+    currentUID = c.get_uid();
+  }
+  WAIT_FOR_SERVER_RESPONSE("remixapi_GetMemoryPressure or remixapi_GetMemoryReport", REMIXAPI_ERROR_CODE_GENERAL_FAILURE, currentUID);
+  const auto result = static_cast<remixapi_ErrorCode>(DeviceBridge::get_data());
+  void* pData = nullptr;
+  const uint32_t dataSize = DeviceBridge::get_data(&pData);
+  const bool valid = pData != nullptr && dataSize == sizeof(Figures);
+  if (valid && result == REMIXAPI_ERROR_CODE_SUCCESS) {
+    memcpy(pFigures, pData, sizeof(Figures));
+  }
+  DeviceBridge::pop_front();
+  return valid ? result : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+}
+
 remixapi_ErrorCode REMIXAPI_CALL remixapi_dxvk_CreateD3D9(
   remixapi_Bool       editorModeEnabled,
   IDirect3D9Ex**      out_pD3D9) {
@@ -1957,6 +1985,21 @@ extern "C" {
     }
     *out_value = value;
     return REMIXAPI_ERROR_CODE_SUCCESS;
+  }
+
+  // ---- Memory (remix_c.h, "remixapi_MemoryPressureInfo" and "remixapi_MemoryReport") ----
+  // Both describe the server's process, which holds the video memory.
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_GetMemoryPressure(remixapi_MemoryPressureInfo* out_info) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_GetMemoryPressure);
+    static_assert(sizeof(remixapi_MemoryPressureInfo) == 40);
+    return getMemoryFigures(Commands::RemixApi_GetMemoryPressure, out_info);
+  }
+
+  DLLEXPORT remixapi_ErrorCode __stdcall remixapi_GetMemoryReport(remixapi_MemoryReport* out_report) {
+    ASSERT_REMIXAPI_PFN_TYPE(remixapi_GetMemoryReport);
+    static_assert(sizeof(remixapi_MemoryReport) == 832);
+    return getMemoryFigures(Commands::RemixApi_GetMemoryReport, out_report);
   }
 
   // ---- Color grading (remix_c.h, "Color grading") ----

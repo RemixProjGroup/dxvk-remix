@@ -213,6 +213,7 @@ class SceneManager : public CommonDeviceObject, public ResourceCache {
   friend class CoreMaterialBuilder;
   friend class OpacityMicromapManager; // Software micromap stores in m_bufferCache
   friend class AllocationTrace; // Reads the draw-call cache's material textures
+  friend class RtxMemoryReport; // Counts what the scene's caches keep
   RTX_OPTION("rtx.geometry", bool, optimizeAnimatedTexcoords, false,
     "Updates UV-only animation of compatible fixed-function geometry without a BLAS refit, which saves GPU time. Shader "
     "capture, skinning, smooth normals and active opacity micromaps keep the refit. Turn it off to always refit "
@@ -541,7 +542,9 @@ private:
     kUpdateInstance = 0,
     kUpdateBVH = 1,
     KBuildBVH = 2,
-    kInvalid = -1
+    kInvalid = -1,
+    // There was no memory for the geometry. The entry holds what it held before the call.
+    kOutOfMemory = -2
   };
   // Handles conversion of geometry data coming from a draw call, to the data used by the raytracing backend
   template<bool isNew>
@@ -585,6 +588,13 @@ private:
   std::unordered_set<uint64_t> m_liveMaterialsWithPatchedUsers;
   // The instances bound to each surface material slot.
   std::vector<uint32_t> m_surfaceMaterialUsers;
+  enum class SurfaceMaterialSlotState : uint8_t {
+    Used,
+    Idle,  // Nothing used it at the last sweep.
+    Free
+  };
+  std::vector<SurfaceMaterialSlotState> m_surfaceMaterialSlotStates;
+  uint64_t m_freedSurfaceMaterials = 0;
   // Set when a live slot is written in place. The material tables are then uploaded even in a frame whose scene is
   // unchanged. They are device-local buffers written on the command stream, so one upload reaches every later frame.
   bool m_liveMaterialUploadPending = false;
@@ -608,6 +618,11 @@ private:
     uint32_t slot = SURFACE_INDEX_INVALID;
     std::optional<RtSurfaceMaterial> pending;
   };
+  uint32_t trackSurfaceMaterial(const RtSurfaceMaterial& material);
+  // Frees the surface material slots that nothing has used since the sweep before, and the extension entries that no
+  // slot names any more. A material whose constants change in every frame leaves a slot behind each time.
+  // Call it at the end of a frame, when only instances and the camera medium name slots.
+  void releaseUnusedSurfaceMaterials();
   RtSurfaceMaterial buildSurfaceMaterial(const MaterialData& renderMaterialData, const SurfaceMaterialBuild& build,
                                          SurfaceExtensionPatch* extensionPatch);
   uint32_t trackSurfaceExtension(RtSurfaceMaterial extension, uint64_t liveKey, SurfaceExtensionPatch* patch);
@@ -631,6 +646,9 @@ private:
   // Called on the dynamic path (KBuildBVH / kUpdateBVH / kUpdateInstance) only.
   void updateBufferCache(BlasEntry* pBlas);
 
+  // Moves geometry buffers that lie in system memory for lack of room back to video memory, a few per call.
+  void returnGeometryToVideoMemory(const Rc<DxvkContext>& ctx);
+
   // Propagate the BLAS's current geometry buffer indices/strides/formats to all
   // currently-linked instances.
   void syncLinkedInstances(BlasEntry* pBlas);
@@ -642,6 +660,15 @@ private:
 
   // Release all buffer-cache slots held by geo. Called when a BlasEntry is GC'd.
   void unregisterGeometryBuffers(RaytraceGeometry& geo);
+
+  // Erases geometry that nothing draws any more, or keeps it out of the way for a quick return
+  // (rtx.memory.keepOutOfView). Returns the entry after it.
+  DrawCallCache::MultimapType::iterator collectDrawnGeometry(const Rc<DxvkContext>& ctx, DrawCallCache::MultimapType::iterator iter);
+  // Returns true when geometry that nothing has used since lastUseFrame may stay for a quick return.
+  bool mayKeepGeometry(const BlasEntry& entry, uint32_t lastUseFrame) const;
+  // For API meshes that the host destroyed or changed.
+  void dropKeptGeometryOfMesh(const Rc<DxvkContext>& ctx, uint64_t mesh);
+  void dropKeptGeometryOfMeshes(const Rc<DxvkContext>& ctx);
 
   // Release every BlasEntry's buffer slots and assert the active count reaches zero.
   // Called from clear() to detect registration/release imbalances before wiping the table.
@@ -1005,6 +1032,16 @@ private:
   // Removes the entry and its RT instances now (collected before this frame's TLAS), so another lane can take
   // the handle in the same frame without a duplicate or a gap.
   void dropRetainedExternalDrawNow(uint64_t handle);
+
+  // The memory that goes when a hidden object drawn through the draw call cache is dropped (RetainedScene::dropOutOfView).
+  // Returns 0 when nothing goes, because something in view uses the same geometry, and for an object that has to stay,
+  // because its lights, graphs or portals go on while it is hidden.
+  static uint64_t droppableBytes(const ReplacementInstance& object);
+  // Releases the instances of a hidden object, and their geometry once nothing links it.
+  static void dropHiddenInstances(ReplacementInstance& object);
+  uint64_t hiddenExternalDrawBytesLegacy(uint64_t handle);
+  // The entry stays, and its next replay builds it again.
+  void dropHiddenExternalDrawLegacy(uint64_t handle);
 };
 
 }  // namespace nvvk

@@ -172,6 +172,9 @@ possibly an opacity micromap bake, and it loses motion history.
 | 1 | Resident and still ray traced | Your host hides only for culling, never to remove an object. |
 | 0 | Freed, rebuilt when shown | VRAM is very tight. It can cause a VRAM spike and a hitch when objects return. |
 
+While `rtx.memory.keepOutOfView` is on, 0 acts like 2, and the runtime releases the instances that were hidden the
+longest when memory runs short. They are built again when you show them, so the host has nothing to do.
+
 The first toggle of an instance in a merged BLAS rebuilds the bucket it leaves. The geometry then keeps its own BLAS
 for `rtx.ownBlasForToggledInstancesFrames` (600), so later toggles only add or remove a TLAS instance. Toggling many
 objects for the first time in one frame is therefore a stutter source.
@@ -434,6 +437,7 @@ Keep the expensive part of your scene work off the render thread and off your ho
 | `remixapi_SetConfigLayerBlends`, `remixapi_DestroyConfigLayer` | Any | API mutex to queue |
 | `remixapi_GetConfigValue` | Any | Option lock |
 | `GetMemoryPressure`, `RequestVramCompaction`, `RequestTextureVramFree`, host settings | Any | Atomic or no lock |
+| `remixapi_GetMemoryReport` | Any | API mutex for a moment, then the allocator's locks. Not every frame. |
 | `PrepareD3D11TextureEx` | The immediate-context thread, outside deferred recording | |
 | `RegisterD3D11Device`, `RenderD3D11`, `DrawScreenOverlayD3D11` | The game's render thread | |
 
@@ -524,6 +528,16 @@ if (pfnGetMemoryPressure(&pressure) == REMIXAPI_ERROR_CODE_SUCCESS && pressure.r
 
 It is safe per frame, from any thread, with no locks. Set `structSize` first. All values are zero while `rtx.vramBudget`
 is off (it is on by default).
+
+**Look for leaks with `remixapi_GetMemoryReport`.** Its counts of unused meshes, materials and textures should level
+off while you play. A count that only rises names objects you never destroy. The menu shows the same figures under
+"VRAM Budget" > "Memory Report", and the log warns when a count rises for five minutes in a row.
+
+**Expect a full card with `rtx.memory.keepOutOfView`.** The runtime then keeps what is only out of view until memory use
+reaches `rtx.vramBudget.elevatedPercent`, so the driver's figure climbs to that line and stays there. That is no leak.
+`usageBytes` leaves out what is only kept, and the memory report in the menu shows how much it is. The geometry of an
+instance that you destroyed is part of that, and coming back to it costs no geometry copy or BLAS build. It goes at once
+when you destroy or change its mesh.
 
 **Never gate your loading on driver usage.** Allocated and usage figures include free space inside the allocator's
 chunks, which does not shrink when you free things. One host paused its resolves above 90% of allocated memory. With

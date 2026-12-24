@@ -349,7 +349,8 @@ namespace dxvk {
                    "Frame time delta in milliseconds to use for rendering.\n"
                    "Setting this to 0 will use actual frame time delta for a given frame. Non-zero value allows the actual time delta to be overridden and is primarily used for automation to ensure determinism run to run without variance due to frame time fluctuations.");
 
-    RTX_OPTION_FLAG("rtx", bool, keepTexturesForTagging, false, RtxOptionFlags::NoSave, "A flag to keep all textures in video memory, which can drastically increase VRAM consumption. Intended to assist with tagging textures that are only used for a short period of time (such as loading screens). Use only when necessary!");
+    RTX_OPTION_FLAG("rtx", bool, keepTexturesForTagging, false, RtxOptionFlags::NoSave, "Keeps the textures that the game has released in video memory, which can drastically increase VRAM consumption. Intended to assist with tagging textures that are only used for a short period of time (such as loading screens). Use only when necessary!\n"
+                    "The kept textures are released when this is turned off. While video memory is nearly full, the ones released longest ago go first.");
     RTX_OPTION_ARGS("rtx.gui", float, textureGridThumbnailScale, 1.f, 
                     "A float to set the scale of thumbnails while selecting textures.\n"
                     "This will be scaled by the default value of 120 pixels.\n"
@@ -863,7 +864,10 @@ namespace dxvk {
     RTX_OPTION("rtx", bool, adaptiveResolutionDenoising, true, "");
     RTX_OPTION_ENV("rtx", bool, adaptiveAccumulation, true, "DXVK_USE_ADAPTIVE_ACCUMULATION", "");
     RTX_OPTION("rtx", uint32_t, numFramesToKeepInstances, 1, "");
-    RTX_OPTION("rtx", uint32_t, numFramesToKeepBLAS, 1, "");
+    RTX_OPTION("rtx", uint32_t, numFramesToKeepBLAS, 1,
+               "Geometry and its ray tracing structures stay for this many frames after the last object that used them is "
+               "gone. A high value uses more video memory and avoids building them again when the object returns. While "
+               "rtx.memory.keepOutOfView is on, geometry that stood still stays longer than that, until memory runs short.");
     RTX_OPTION("rtx", uint32_t, numFramesToKeepLights, 100, ""); // NOTE: This was the default we've had for a while, can probably be reduced...
     RTX_OPTION("rtx", bool, clearSceneOnLastExternalMeshDestroyed, true,
                "When the last mesh created through the Remix API is destroyed, immediately clear the scene and"
@@ -1465,7 +1469,9 @@ namespace dxvk {
                "keeps casting shadows and appearing in reflections. Only correct if the host never hides objects it "
                "means to remove.\n"
                "2 = Keep resident, not ray traced: the instance, its BLAS and its geometry stay resident but are left "
-               "out of the scene until shown again, so showing it again costs no geometry copies or BLAS builds.");
+               "out of the scene until shown again, so showing it again costs no geometry copies or BLAS builds.\n"
+               "While rtx.memory.keepOutOfView is on, 0 acts like 2, and the instances that were hidden the longest are "
+               "released when memory runs short.");
 
     RTX_OPTION("rtx", bool, enableRetainedPreservePath, true,
                "Lets a Remix API retained instance that has not changed since the last frame (same description, "

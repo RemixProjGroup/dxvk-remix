@@ -157,6 +157,7 @@ struct ReplacementInstance {
     // These bits indicate that something in the previous frame's update required the next frame to be dynamic.
     ParticleSystem,
     NewMeshRoot,
+    OutOfMemory,     // A mesh was left out, or kept its last vertices, for lack of memory.
   };
   using DirtyFlags = Flags<DirtyFlag>;
   inline static const DirtyFlags kLookupDriftMask{
@@ -168,6 +169,7 @@ struct ReplacementInstance {
   inline static const DirtyFlags kDynamicFeatureMask{
     DirtyFlag::ParticleSystem,
     DirtyFlag::NewMeshRoot,
+    DirtyFlag::OutOfMemory,
   };
   inline static const DirtyFlags kAllDirtyFlags = kLookupDriftMask | kDynamicFeatureMask;
 
@@ -661,6 +663,10 @@ struct SceneDraw {
     overrides.cullMode = overriddenCullMode;
   }
 
+  // Lets go of every buffer, texture and mesh.
+  // Only the hashes stay that tell the geometry and its pose from others.
+  void reduceToHashes();
+
 protected:
   friend struct FrontendSceneSeam;
 
@@ -823,6 +829,10 @@ struct BlasEntry {
   // this geometry was pinned. A dynamic draw of pinned geometry wakes the pinned entries.
   uint64_t retainedPinGeneration = 0;
 
+  // Something would vanish from the picture without this geometry, so its memory cannot wait for room.
+  // Set once the geometry is in a BLAS, and for geometry that replaces that of an object on screen.
+  bool mustStayVisible = false;
+
   Rc<PooledBlas> dynamicBlas = nullptr;
   // rtx.rebuildParticleBlas: the per-geometry BLAS the previous build left, which takes the next full build once no
   // TLAS still in use can reference it. Particle geometry rebuilt every frame alternates between the two.
@@ -859,6 +869,13 @@ struct BlasEntry {
     m_materials.clear();
   }
 
+  // For geometry that stays although nothing draws it, so that nothing the game released stays with it.
+  // A draw that uses the entry again sets the input first.
+  void releaseInput() {
+    clearMaterialCache();
+    input.reduceToHashes();
+  }
+
   // The materials of other draws of this geometry in the frame it was last touched, keyed by material hash.
   const std::unordered_map<XXH64_hash_t, LegacyMaterialData>& getCachedMaterials() const {
     return m_materials;
@@ -871,6 +888,14 @@ struct BlasEntry {
   void unlinkInstance(RtInstance* instance);
 
   const std::unordered_set<RtInstance*>& getLinkedInstances() const { return m_linkedInstances; }
+
+  // The memory that goes with this entry. The buffers of an API mesh stay with the mesh.
+  struct MemorySize {
+    uint64_t geometry = 0;
+    uint64_t acceleration = 0;
+    uint64_t total() const { return geometry + acceleration; }
+  };
+  MemorySize getMemorySize() const;
 
   void printDebugInfo(const char* name = "") const {
 #ifdef REMIX_DEVELOPMENT

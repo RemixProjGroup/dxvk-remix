@@ -4404,6 +4404,30 @@ void ProcessDeviceCommandQueue() {
         break;
       }
 
+      case RemixApi_GetMemoryPressure:
+      {
+        remixapi_MemoryPressureInfo info = {};
+        info.structSize = sizeof(info);
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_GetMemoryPressure>("remixapi_GetMemoryPressure");
+        const remixapi_ErrorCode result = fn ? fn(&info) : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(result));
+        c.send_data(static_cast<uint32_t>(sizeof(info)), &info);
+        break;
+      }
+
+      case RemixApi_GetMemoryReport:
+      {
+        remixapi_MemoryReport report = {};
+        report.structSize = sizeof(report);
+        const auto fn = remixapi::runtimeExport<PFN_remixapi_GetMemoryReport>("remixapi_GetMemoryReport");
+        const remixapi_ErrorCode result = fn ? fn(&report) : REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
+        ServerMessage c(Commands::Bridge_Response, currentUID);
+        c.send_data(static_cast<uint32_t>(result));
+        c.send_data(static_cast<uint32_t>(sizeof(report)), &report);
+        break;
+      }
+
       case RemixApi_ImportD3D9TextureVNext:
       {
         GET_HND(pHandle);

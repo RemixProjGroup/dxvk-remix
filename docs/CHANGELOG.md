@@ -30,6 +30,78 @@ Entry format:
 
 ## 2026-12-23
 
+### Fix: a retained API instance notices every change of its mesh and material
+With `rtx.retainedPreciseInvalidation`, an instance on the replay path was told about the first change of its mesh, material or override material, but not about the next one. It then kept showing what it had before, for example after a mesh was refreshed in place a second time.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Fix: a hidden retained instance with a mesh replacement stays hidden when it is rebuilt
+An API instance that its host hid (`rtx.retainedHiddenPolicy` 2) became visible again at the next rebuild when a mod replaces its mesh, for example at a shift of the scene origin or after the texture cache was cleared. Instances without a mesh replacement were not affected.
+- Options: none.
+- Commits: the commit that adds this entry.
+
+### Option to keep what is only out of view
+Turning away from a place threw its replacement textures, its geometry and its acceleration structures away at once and its micromaps after some seconds, even with gigabytes free, and turning back read and made them again. API instances that the host hid were the other extreme: they stayed forever, or went at once, by `rtx.retainedHiddenPolicy`. With `rtx.memory.keepOutOfView` they stay while there is room. When memory use reaches `rtx.vramBudget.elevatedPercent`, what was out of view the longest goes first, until it is `rtx.vramBudget.hysteresisPercent` below that. What was in view in the last 10 seconds never goes. What is only kept counts as free memory in every budget, so it takes nothing from what is on screen. An object that is needed again within a minute after it went makes everything of its kind stay twice as long, up to 8 times, so nothing is thrown away and made again over and over. After three minutes without that the time halves again.
+Kinds that follow the rule: replacement textures, opacity micromaps, geometry that stood still for about a second before it went out of view, with the acceleration structure it has of its own, and hidden API instances. Merged acceleration structures go as before. A hidden instance with a light, particles, a graph or a portal always stays, because that would show in the picture. The geometry of an API mesh goes at once when the host destroys or changes the mesh.
+- Options: added `rtx.memory.keepOutOfView` (default off, needs `rtx.vramBudget.enable`), in the menu under "VRAM Budget" as "Keep What Is Only Out of View". The graphics presets do not set it, because it costs no image quality. While it is on, `rtx.vramBudget.idleMicromapFrames` has no effect, `rtx.vramBudget.idleMipFrames` takes effect only when memory runs short, `rtx.retainedHiddenPolicy` 0 acts like 2, and `rtx.numFramesToKeepBLAS` is the shortest time that geometry stays.
+- The memory report shows how much is only kept, how much of it went, and how much of that was needed again within a minute. The `[VramBudget]` log line has the same figures.
+- API: `remixapi_GetMemoryPressure` leaves out what is only kept, since the runtime frees it before it asks the host for anything.
+- Measured: not yet.
+- Commits: the commits that extend this entry.
+- Tests: `tests/rtx/unit/test_out_of_view_rules.cpp`, and the testhost case `--rooms 6` (with `--rooms-retained` for retained instances), which walks through rooms that do not all fit into the memory budget. `tests/rtx/unit/test_changed_assets.cpp` checks the list of changed API meshes that tells the runtime which kept geometry has to go.
+- Docs: [RemixApi-Performance.md](RemixApi-Performance.md#9-vram)
+
+### A memory report, and warnings about what only ever grows
+Nobody could tell what filled the memory in a long session, or whether the game, a plugin or Remix kept it. The report lists each kind of content with its video memory, the part that nothing uses now and the part in system memory. It counts textures that the game released and that still take memory, among them those that an API material still names, and API meshes, materials and textures that nothing has used for 5 minutes. The menu shows it under "VRAM Budget" > "Memory Report", the log has it after two minutes, every ten minutes and when video memory runs short, and a plugin reads it with `remixapi_GetMemoryReport` (API 1.20). The report never frees anything.
+The log also warns when one of these counts grows for five minutes in a row, and once about settings that hold a lot of memory: `rtx.keepTexturesForTagging`, a high `rtx.numFramesToKeepBLAS` and a fixed texture budget above what the game may use. The D3D9 part and the 32-bit bridge client warn when the game holds 1000 references to one texture, and again each time that number doubles, which usually means that a mod or the game does not release what it asked for.
+- Options: none.
+- API: 1.20.0, `remixapi_GetMemoryReport`. The bridge forwards it and `remixapi_GetMemoryPressure`.
+- Cost: at most 128 cache entries are looked at per frame. Not measured yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_memory_watch.cpp`.
+- Docs: [RemixApi.md](RemixApi.md#remixapi_getmemoryreport-named-export-120)
+
+### Full video memory no longer ends or freezes the game where there is another way
+Every allocation that did not fit went to system memory without a word, which is slow, and threw when that was full too. Three kinds are told apart now. What is on screen still goes to system memory rather than disappear. What was never visible, such as a new mesh or texture, waits up to one second for room and then goes there too. What is only an improvement never goes there: sharper mips, opacity micromaps, compacted and moved acceleration structures are left out and tried again after a pause of 0.1 to 2 seconds. An object without memory for its new vertices keeps its last ones. A failed allocation also counts as critical memory pressure, so the caches make room at once (a texture that the driver cannot make at all, for example one larger than its limit, does not count), and material textures, scene geometry and acceleration structures move back to video memory when there is space again.
+A lack of system memory on the render thread used to freeze the game and now ends it with a message. A queue submit or fence wait that fails for lack of memory is repeated for a second, and is no longer reported as a graphics card crash when it still fails.
+- Options: added `rtx.memory.faultInjection.failSubmitCount` (default 0, which is off, never saved), which makes queue submits fail to test this, and `rtx.memory.faultInjection.systemMemoryHasRoom` (default off, never saved), with which the refused allocations may go to system memory. Both are in the menu under Developer Options, "Video Memory Failure Test". `[Memory]` log lines report refused and moved allocations, at most every 5 seconds each, and repeated submits. The `[VramBudget]` line shows how much lies in system memory for lack of room. "Was Demoted?" in the memory profiler now marks what asked for video memory and got system memory.
+- Not covered: the scratch and instance buffers of acceleration structures, render targets, API mesh uploads and the game's own resources still end the game when video and system memory are both full. Render targets, API mesh buffers and the game's own resources do not move back from system memory.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_memory_shortage.cpp`.
+- Docs: [RemixApi.md](RemixApi.md#when-a-call-fails)
+
+### Fix: a Remix API call that runs out of memory returns an error instead of ending the game
+Allocations in the runtime throw when they fail, and only a few API functions caught that, so a failed mesh, texture or material create ended the host's process. Every exported API function now catches it, logs it and returns `REMIXAPI_ERROR_CODE_GENERAL_FAILURE`. A create that failed leaves nothing registered: a material, mesh, texture, buffer, config layer or instance is live only after its command is queued, so the host can send the same create again.
+- Options: none.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_util_rollback.cpp`.
+- Docs: [RemixApi.md](RemixApi.md#when-a-call-fails)
+
+### Fix: maps made from game textures no longer stay in video memory for the whole session
+The D3D9 path makes its own maps from some game textures: repacked gloss maps, glow maps and second views of normal maps. They stayed after the game had released the texture, and two of the three tables were emptied all at once when they were full. Now the game's texture goes as soon as the game releases it, and the map made from it stays for another 30 seconds in case the game loads the same texture again. Maps of textures that are only out of view stay, and go only when video memory is low or the table is full: the longest unused first, at most 8 every half second, and never one used in the last 10 seconds. When maps are needed again within a minute after they went, these times grow up to 8 times, and halve again after every three minutes without that. Game textures that were released right after their first draw, or brought back by a kept material, now leave the texture cache as well.
+
+Displacement maps follow the same rules, at most 2 every half second because each one is large. One that comes back is read from the disk cache instead of being made again. A map is also made again when another texture gets the address of an old one or the same texture gets new content, where a surface could show the wrong relief before. Loading pauses do not count as time without use.
+- Options: none. A `[DerivedTextures]` and an `[SCCR] Unused cone maps` log line count the maps that went and those that were made again within a minute.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_derived_texture_cache.cpp`.
+
+### Fix: the material tables no longer grow for the whole session
+Every surface material that was ever built kept its place in the material table, and a material whose constants change in every frame took a new place each time. The table of extra material data grew with it and was uploaded whole in nearly every frame. Places that nothing has used for 256 to 512 frames are now freed and used again.
+- Options: none. A `[MaterialTables]` log line counts the freed materials and the places in use.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_sparse_unique_cache.cpp`.
+
+### Fix: the texture list in the menu no longer keeps textures that the game released
+Every texture that the list had shown once stayed in video memory until the game was closed, also after the game had released it. Textures kept by "Preserve discarded textures" (`rtx.keepTexturesForTagging`) stayed as well after that was turned off. Now both go. While video memory is nearly full, the kept textures that were released longest ago go first, and the menu shows how many are kept and their size.
+- Options: none added. The description of `rtx.keepTexturesForTagging` says when the kept textures go.
+- Measured: not yet.
+- Commits: the commit that adds this entry.
+
+## 2026-12-23
+
 ### Point instancers out of range cost nothing on the GPU
 The culling pass hides every copy of a point instancer beyond `rtx.pointInstancer.cullingRadius`, but each hidden copy still had a surface record, a material record and an acceleration structure entry, written again every frame. An instancer whose copies are all out of range is now left out as a whole. It leaves at 1.10 times the radius and returns at 1.05 times, decided with the camera position of the same frame, so the picture is the same also after a camera jump. Instancers from the Remix API are only left out with `rtx.pointInstancer.cullHostInstancers`.
 - Options: added `rtx.pointInstancer.skipFarInstancers` (default on).
@@ -116,6 +188,10 @@ The threads that load replacement textures, with and without RTX IO, ended at th
 - Options: none.
 - Commits: the commit that adds this entry, the first part ported from NVIDIA dxvk-remix f044dbafcd4.
 
+### A way to make video memory run out on purpose
+Settings that make allocations of chosen kinds fail, or limit how much video memory Remix uses, to test how the runtime handles a full graphics card. They are in the menu under Developer Options, "Video Memory Failure Test", and are never saved.
+- Options: added `rtx.memory.faultInjection.failCategoryMask`, `failAfterCount` and `deviceLocalHeapLimitMB` (default 0, which is off), and `failProbability` (default 1, only used with a mask).
+- Commits: the commit that adds this entry.
 ### Specular occlusion texture map
 Opaque materials can now supply a per-pixel linear micro-occlusion map via USD `inputs:specular_occlusion_texture` (declared in `AperturePBR_Opacity.mdl`) or `remixapi_MaterialInfoSpecularOcclusionEXT` revision 2 (`occlusionTexture`). Its red channel multiplies `specular_occlusion_constant` per pixel in the shader (carried in BSDF entry word 29, `SURFACE_MATERIAL_BSDF_ENTRY_FLAG_SPECULAR_OCCLUSION_TEXTURE`), letting mixed-surface materials such as soil with rocks vary specular occlusion per texel while keeping existing material keys unchanged when unset.
 - Options: none (gated by `rtx.specularOcclusion.enable`).

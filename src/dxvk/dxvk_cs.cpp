@@ -106,6 +106,26 @@ namespace dxvk {
   }
   
   
+  namespace {
+    // Ends the game with a message. The frame would otherwise wait forever for commands that never run.
+    // The message holds the reason, or the text in message when there is one. The log always holds the reason.
+    [[noreturn]] void exitAfterException(const char* reason, const char* message = nullptr) {
+      try {
+        Logger::err("Exception on CS thread!");
+        Logger::err(reason);
+      } catch (...) {
+        // Without memory for the log line there is still the message below.
+      }
+
+      char buf[2048];
+      snprintf(buf, sizeof(buf), "%s%s. The game will exit now.", message != nullptr ? "" : "Exception on CS thread: ",
+               message != nullptr ? message : reason);
+      messageBox(buf, "RTX Remix", MB_OK);
+      exit(1);
+    }
+  }
+
+
   DxvkCsThread::DxvkCsThread(
     const Rc<DxvkDevice>&   device,
     const Rc<DxvkContext>&  context)
@@ -209,16 +229,18 @@ namespace dxvk {
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
         }
       }
+    } catch (const DxvkMemoryExhausted& e) {
+      exitAfterException(e.message().c_str(), describeOutOfMemory(e.isVideoMemory()));
     } catch (const DxvkError& e) {
-      Logger::err("Exception on CS thread!");
-      Logger::err(e.message());
-
       // NV-DXVK start: notify user and kill process on exception in CS thread to avoid silent hangs
-      char buf[2048];
-      snprintf(buf, sizeof(buf), "Exception on CS thread: %s. The game will exit now.", e.message().c_str());
-      messageBox(buf, "RTX Remix", MB_OK);
-      exit(1);
+      exitAfterException(e.message().c_str());
       // NV-DXVK end
+    } catch (const std::bad_alloc&) {
+      exitAfterException("std::bad_alloc", describeOutOfMemory(false));
+    } catch (const std::exception& e) {
+      exitAfterException(e.what());
+    } catch (...) {
+      exitAfterException("Unknown exception");
     }
   }
   

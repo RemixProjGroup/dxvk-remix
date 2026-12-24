@@ -49,11 +49,18 @@ struct IUnknown;
 // The host sees the same level and demand (remixapi_GetMemoryPressure). From level
 // rtx.vramBudget.hostSignalLevel the host is asked to release far content.
 //
+// An allocation that video memory could not hold counts as Critical demand, whatever the
+// driver reports. What went to system memory for lack of room moves back at level 0
+// (mayReturnToVideoMemory).
+//
 // Free space inside chunks goes back to the driver only when a chunk empties. Sparse chunks
 // drain at any level (rtx.vramBudget.drainSparseChunks). While driver usage alone is above
 // the Elevated threshold, idle pooled BLASes, oversized scratch and spare empty chunks are
 // freed as well, which costs no quality. Material textures in draining chunks are loaded again into other
 // chunks, a few per second (rtx.vramBudget.relocateDrainingTextures).
+//
+// While rtx.memory.keepOutOfView is on, what is only out of view is no demand: it goes first, above the Elevated threshold
+// (OutOfViewMemory). Micromaps are then not evicted for their age, and idle mips are dropped only above that threshold.
 //
 // Two caches follow the scene at every level, so they do not stay at their high-water mark:
 // replacement-texture mips nothing sampled for rtx.vramBudget.idleMipFrames are dropped, and micromaps unused for
@@ -132,12 +139,14 @@ namespace dxvk {
                "Replacement textures drop the mips the frame has not sampled for this many frames, down to the largest "
                "mip it did sample in that time, and never below 256 pixels. Without this they keep the sharpest mips ever "
                "sampled until memory runs short. A dropped mip loads again from disk when it is sampled, so a surface seen "
-               "from up close after a long time can be blurry for a moment. Set by the graphics preset. 0 = never drop.");
+               "from up close after a long time can be blurry for a moment. Set by the graphics preset. While "
+               "rtx.memory.keepOutOfView is on, it takes effect only when memory runs short. 0 = never drop.");
     RTX_OPTION("rtx.vramBudget", uint32_t, idleMicromapFrames, 1800,
                "Evicts opacity micromaps no BLAS has used for this many traced frames, at any pressure level, so the "
                "cache follows the scene instead of filling to its limit. An evicted micromap bakes again when its geometry "
                "comes back, and that geometry alpha-tests every ray until then: the image does not change, but foliage "
-               "can cost more for a moment. Set by the graphics preset. 0 = only evict at the cache limit.");
+               "can cost more for a moment. Set by the graphics preset. No effect while rtx.memory.keepOutOfView is on. "
+               "0 = only evict at the cache limit.");
     RTX_OPTION("rtx.vramBudget", int, releasedImportMaxSize, 256,
                "When the game destroys a texture that Remix samples in place (a host D3D11 import) while the host "
                "still uses the import, Remix copies the import's mips up to this many pixels and releases the game's "
@@ -218,16 +227,22 @@ namespace dxvk {
     // CS thread, once per frame.
     void processReleasedImports(DxvkContext* ctx);
 
+    // True when a resource of this size that lies in system memory may move back to video memory.
+    // Demand then stays below the point where pressure level 1 ends, so the move does not cause the next shortage.
+    bool mayReturnToVideoMemory(uint64_t bytes);
+
     // BLASes copied out of draining chunks (CS thread, for the log).
     void noteBlasRelocated(uint32_t count, uint64_t bytes);
     // Replacement textures that dropped idle mips, and material textures moved out of draining chunks (CS thread, for the log).
     void noteIdleMipDrops(uint32_t count);
     void noteTextureRelocated();
+    // Scene geometry that moved back from system memory (CS thread, for the log).
+    void noteGeometryReturned(uint64_t bytes);
 
     struct HostInfo {
       uint32_t level;
       uint32_t requestHostRelease;
-      uint64_t usageBytes;         // demand: driver usage minus the free space inside allocator chunks
+      uint64_t usageBytes;         // demand: driver usage minus the free space inside allocator chunks and what is only kept
       uint64_t budgetBytes;
       uint64_t bytesToRelease;
       uint32_t frame;

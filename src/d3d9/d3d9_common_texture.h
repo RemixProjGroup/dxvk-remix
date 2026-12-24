@@ -411,6 +411,9 @@ namespace dxvk {
     void SetupForRtx();
     void SetupForRtxFrom(const D3D9CommonTexture* source);
     void ClearHash();
+
+    // Logs that the application holds RefCount references to this texture, which usually means a leak.
+    void WarnManyReferences(ULONG RefCount) const;
     
     void AddDirtyBox(CONST D3DBOX* pDirtyBox, uint32_t layer) {
       if (pDirtyBox) {

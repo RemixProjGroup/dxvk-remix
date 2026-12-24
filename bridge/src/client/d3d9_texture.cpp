@@ -57,7 +57,7 @@ HRESULT Direct3DTexture9_LSS::QueryInterface(REFIID riid, LPVOID* ppvObj) {
 ULONG Direct3DTexture9_LSS::AddRef() {
   LogFunctionCall();
   // No push since we only care about the last Release call
-  return Direct3DContainer9_LSS::AddRef();
+  return noteReferences(Direct3DContainer9_LSS::AddRef());
 }
 
 ULONG Direct3DTexture9_LSS::Release() {

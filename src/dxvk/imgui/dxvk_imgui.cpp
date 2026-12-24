@@ -24,6 +24,8 @@
 #include <cassert>
 #include <cstdio>
 #include <ctime>
+#include <map>
+#include <mutex>
 #include <tuple>
 #include <string>
 #include <sstream>
@@ -45,6 +47,7 @@
 #include "rtx_fault_notice.h"
 #include "rtx_render/rtx_imgui.h"
 #include "dxvk_device.h"
+#include "dxvk_memory_fault_injection.h"
 #include "rtx_render/graph/rtx_graph_gui.h"
 #include "rtx_render/rtx_utils.h"
 #include "../../util/util_env.h"
@@ -192,11 +195,69 @@ namespace dxvk {
     Rc<DxvkImageView> imageView = VK_NULL_HANDLE;
     ImTextureID texID = VK_NULL_HANDLE;
     uint32_t textureFeatureFlags = 0;
+    // The texture's key in g_imguiKeptTextures, or 0 while the application has the texture.
+    uint64_t keptKey = 0;
   };
   std::unordered_map<XXH64_hash_t, ImGuiTexture> g_imguiTextureMap;
+  // The textures that the application released and rtx.keepTexturesForTagging keeps, oldest first.
+  std::map<uint64_t, XXH64_hash_t> g_imguiKeptTextures;
+  uint64_t g_imguiLastKeptKey = 0;
+  // The texture IDs of textures that left the list. Only the render thread may remove them, since it may be drawing one.
+  std::vector<ImTextureID> g_imguiRemovedTextureIds;
   // Textures are added and released on the game's thread (and on the thread of a Remix API texture import), while the
   // menu reads the list on the render thread. Recursive, because a menu loop may release a texture while it reads.
+  // Protects the lists above.
   std::recursive_mutex g_imguiTextureMapMutex;
+
+  namespace {
+    void removeListedTexture(const XXH64_hash_t hash) {
+      const auto it = g_imguiTextureMap.find(hash);
+      if (it == g_imguiTextureMap.end()) {
+        return;
+      }
+      if (it->second.texID != VK_NULL_HANDLE) {
+        g_imguiRemovedTextureIds.push_back(it->second.texID);
+      }
+      if (it->second.keptKey) {
+        g_imguiKeptTextures.erase(it->second.keptKey);
+      }
+      g_imguiTextureMap.erase(it);
+    }
+
+    // Lets go of the textures that nothing lists any more. Runs on the render thread, between two frames of the menu.
+    void releaseUnlistedTextures(const uint32_t frame) {
+      const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+
+      // Kept textures go once the option is off, and the oldest go a few at a time while video memory is nearly full.
+      constexpr uint32_t kHighPressure = 2;
+      constexpr uint32_t kIntervalFrames = 30;
+      constexpr size_t kMostPerInterval = 8;
+      const bool keep = RtxOptions::keepTexturesForTagging();
+      if (!keep || (vram_budget::level() >= kHighPressure && frame % kIntervalFrames == 0)) {
+        for (size_t left = keep ? kMostPerInterval : g_imguiKeptTextures.size(); left > 0 && !g_imguiKeptTextures.empty(); --left) {
+          removeListedTexture(g_imguiKeptTextures.begin()->second);
+        }
+      }
+
+      for (const ImTextureID id : g_imguiRemovedTextureIds) {
+        ImGui_ImplDxvk::RemoveTexture(id);
+      }
+      g_imguiRemovedTextureIds.clear();
+    }
+
+    void showKeptTextures() {
+      size_t count = 0;
+      VkDeviceSize bytes = 0;
+      ImGUI::visitKeptTextures([&](const DxvkImage& image) {
+        count++;
+        bytes += image.memSize();
+      });
+      if (count) {
+        ImGui::TextWrapped("Released textures kept: %zu (%llu MB)", count, static_cast<unsigned long long>(bytes >> 20));
+      }
+    }
+  }
+
   fast_unordered_cache<FogState> g_imguiFogMap;
   XXH64_hash_t g_usedFogStateHash;
   std::mutex g_imguiFogMapMutex; // protects g_imguiFogMap
@@ -731,6 +792,8 @@ namespace dxvk {
     {
       const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
       g_imguiTextureMap.clear();
+      g_imguiKeptTextures.clear();
+      g_imguiRemovedTextureIds.clear();
     }
 
     ImGui::SetCurrentContext(m_context);
@@ -762,6 +825,11 @@ namespace dxvk {
   
   void ImGUI::AddTexture(const XXH64_hash_t hash, const Rc<DxvkImageView>& imageView, uint32_t textureFeatureFlags) {
     const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+    const auto listed = g_imguiTextureMap.find(hash);
+    if (listed != g_imguiTextureMap.end() && listed->second.keptKey) {
+      // The application has the texture again, so its image takes the place of the kept one.
+      removeListedTexture(hash);
+    }
     if (g_imguiTextureMap.find(hash) == g_imguiTextureMap.end()) {
       ImGuiTexture texture;
       texture.imageView = imageView; // Hold a refcount
@@ -772,13 +840,23 @@ namespace dxvk {
   }
 
   void ImGUI::ReleaseTexture(const XXH64_hash_t hash) {
-    if (RtxOptions::keepTexturesForTagging()) {
+    const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
+    if (!RtxOptions::keepTexturesForTagging()) {
+      removeListedTexture(hash);
       return;
     }
-    
-    // Note: Erase will do nothing if the hash does not exist in the map, and erase it if it is.
+    const auto listed = g_imguiTextureMap.find(hash);
+    if (listed != g_imguiTextureMap.end() && !listed->second.keptKey) {
+      listed->second.keptKey = ++g_imguiLastKeptKey;
+      g_imguiKeptTextures[listed->second.keptKey] = hash;
+    }
+  }
+
+  void ImGUI::visitKeptTextures(const std::function<void(const DxvkImage&)>& visit) {
     const std::lock_guard<std::recursive_mutex> lock(g_imguiTextureMapMutex);
-    g_imguiTextureMap.erase(hash);
+    for (const auto& [key, hash] : g_imguiKeptTextures) {
+      visit(*g_imguiTextureMap.at(hash).imageView->image());
+    }
   }
 
   void ImGUI::SetFogStates(const fast_unordered_cache<FogState>& fogStates, XXH64_hash_t usedFogHash) {
@@ -858,6 +936,64 @@ namespace dxvk {
     ImGui::TextWrapped("%s dynamically uses available VRAM to maximize texture quality.", productName().c_str());
 
     ImGui::Dummy(ImVec2 { 4, 0 });
+  }
+
+  void ImGUI::showMemoryReport() const {
+    RtxMemoryReport& report = m_device->getCommon()->metaMemoryReport();
+    const RtxMemoryReport::Figures figures = report.figures();
+    const auto mb = [] (uint64_t bytes) { return (unsigned long long) ((bytes + (1u << 19)) >> 20); };
+
+    ImGui::Text("Video memory: %llu of %llu MB in use, %llu MB of that is free inside Remix's memory blocks",
+                mb(figures.videoMemoryUsedBytes), mb(figures.videoMemoryBudgetBytes), mb(figures.unusedBlockBytes));
+    ImGui::Text("System memory: this process uses %llu MB, %llu MB are free",
+                mb(figures.processSystemMemoryBytes), mb(figures.availableSystemMemoryBytes));
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit;
+    if (ImGui::BeginTable("##memoryContents", 5, flags)) {
+      const char* kHeaders[] = { "Content", "Video Memory", "Unused, Kept for Later", "In System Memory for Lack of Room", "Left Out for Lack of Room" };
+      for (const char* header : kHeaders) {
+        ImGui::TableSetupColumn(header);
+      }
+      ImGui::TableHeadersRow();
+      for (uint32_t c = DxvkMemoryStats::Category::First; c <= DxvkMemoryStats::Category::Last; c++) {
+        const RtxMemoryReport::Content& content = figures.contents[c];
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(RtxMemoryReport::contentName(DxvkMemoryStats::Category(c)));
+        ImGui::TableNextColumn(); ImGui::Text("%llu MB", mb(content.videoMemoryBytes));
+        ImGui::TableNextColumn(); ImGui::Text("%llu MB", mb(content.keptBytes));
+        ImGui::TableNextColumn(); ImGui::Text("%llu MB", mb(content.displacedBytes));
+        ImGui::TableNextColumn(); ImGui::Text("%llu times", (unsigned long long) content.refusedCount);
+      }
+      ImGui::EndTable();
+    }
+
+    if (!figures.isComplete) {
+      ImGui::TextUnformatted("Counting what is still in use...");
+    }
+    const auto showAmount = [&] (const char* what, const RtxMemoryReport::Amount& amount) {
+      ImGui::BulletText("%s: %u (%llu MB)", what, amount.count, mb(amount.bytes));
+    };
+    ImGui::TextUnformatted("Released by the game, but still taking memory:");
+    showAmount("Textures", figures.releasedImages);
+    ImGui::Indent();
+    showAmount("Named by API materials", figures.releasedImagesInMaterials);
+    showAmount("Kept for tagging (Preserve discarded textures)", figures.releasedImagesForTagging);
+    ImGui::Unindent();
+    showAmount("D3D11 textures that only an import token keeps", figures.releasedImportTextures);
+    ImGui::TextUnformatted("Made through the Remix API and unused for 5 minutes:");
+    showAmount("Meshes", figures.unusedMeshes);
+    ImGui::BulletText("Materials: %u", figures.unusedMaterials.count);
+    showAmount("Textures", figures.unusedTextures);
+    if (figures.keepsOutOfView) {
+      ImGui::Text("Kept for a quick return because it is only out of view: %llu MB. It goes first when memory runs short.", mb(figures.outOfViewBytes));
+      ImGui::BulletText("Went so far: %llu objects, of which %llu (%llu MB) were needed again within a minute", (unsigned long long) figures.outOfView.drops,
+                        (unsigned long long) figures.outOfView.returns, mb(figures.outOfView.returnedBytes));
+    }
+    ImGui::Text("Derived textures dropped: %llu, of which made again soon after: %llu",
+                (unsigned long long) figures.droppedCount, (unsigned long long) figures.returnedCount);
+    if (ImGui::Button("Write to Log##memoryReport")) {
+      report.requestLog();
+    }
   }
 
   void ImGUI::showAllocatorChunks() const {
@@ -2391,6 +2527,25 @@ namespace dxvk {
         "starts a fresh one. Applies at the next save: when shader compiles that changed the cache settle, or at\n"
         "shutdown if the cache changed since the last save.");
 
+      if (RemixGui::CollapsingHeader("Video Memory Failure Test", collapsingHeaderClosedFlags)) {
+        ImGui::Indent();
+        ImGui::TextWrapped("Allocations of the checked kinds fail while they are checked. The game can crash. These settings are not saved.");
+        uint32_t mask = DxvkMemoryFaultInjection::failCategoryMask();
+        bool maskChanged = false;
+        for (uint32_t i = DxvkMemoryStats::First; i <= DxvkMemoryStats::Last; i++) {
+          maskChanged |= ImGui::CheckboxFlags(DxvkMemoryStats::categoryToString(DxvkMemoryStats::Category(i)), &mask, 1u << i);
+        }
+        if (maskChanged) {
+          DxvkMemoryFaultInjection::failCategoryMaskObject().setDeferred(mask);
+        }
+        RemixGui::DragInt("Allocations Before the First Failure", &DxvkMemoryFaultInjection::failAfterCountObject(), 1.f, 0, 1000000);
+        RemixGui::DragFloat("Share That Fails", &DxvkMemoryFaultInjection::failProbabilityObject(), 0.01f, 0.f, 1.f, "%.2f", sliderFlags);
+        RemixGui::Checkbox("Only Video Memory Is Full", &DxvkMemoryFaultInjection::systemMemoryHasRoomObject());
+        RemixGui::DragInt("Use at Most This Much Video Memory (MB, 0 = no limit)", &DxvkMemoryFaultInjection::deviceLocalHeapLimitMBObject(), 64.f, 0, 65536);
+        RemixGui::DragInt("Failed Attempts at Every 1000th Queue Submit (more than 20 ends the game)", &DxvkMemoryFaultInjection::failSubmitCountObject(), 1.f, 0, 100);
+        ImGui::Unindent();
+      }
+
       ImGui::Indent();
       showDeveloperSection(ctx);
       ImGui::Unindent();
@@ -3497,6 +3652,7 @@ namespace dxvk {
     if (IMGUI_ADD_TOOLTIP(ImGui::BeginTabItem("Step 1: Categorize Textures", nullptr, tab_item_flags), "Select texture definitions for Remix")) {
       spacing();
       RemixGui::Checkbox("Preserve discarded textures", &RtxOptions::keepTexturesForTaggingObject());
+      showKeptTextures();
       separator();
 
       // set thumbnail size
@@ -5560,11 +5716,18 @@ namespace dxvk {
                     (unsigned long long) (freed.pooledBlas >> 20), (unsigned long long) (freed.scratch >> 20),
                     (unsigned long long) (freed.emptyChunks >> 20), (unsigned long long) (freed.importCapSkipped >> 20), freed.levelChanges);
       }
+      if (ImGui::TreeNode("Memory Report##vrambudget")) {
+        showMemoryReport();
+        ImGui::TreePop();
+      }
       if (ImGui::TreeNode("Allocator Chunks##vrambudget")) {
         showAllocatorChunks();
         ImGui::TreePop();
       }
       RemixGui::Checkbox("Enable VRAM Budget", &VramBudget::enableObject());
+      ImGui::BeginDisabled(!VramBudget::enable());
+      RemixGui::Checkbox("Keep What Is Only Out of View", &OutOfViewMemory::keepOutOfViewObject());
+      ImGui::EndDisabled();
       if (ImGui::TreeNode("Advanced##vrambudget")) {
         ImGui::BeginDisabled(!VramBudget::enable());
         RemixGui::DragFloat("Elevated at % of Budget", &VramBudget::elevatedPercentObject(), 0.1f, 50.f, 120.f, "%.1f");
@@ -5903,6 +6066,8 @@ namespace dxvk {
 
       m_init = true;
     }
+
+    releaseUnlistedTextures(m_device->getCurrentFrameId());
 
     ImGui_ImplDxvk::NewFrame();
     ImGui_ImplWin32_NewFrame(); 

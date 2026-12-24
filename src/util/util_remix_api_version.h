@@ -62,7 +62,7 @@ constexpr size_t kInterfaceSize1_0 = offsetof(remixapi_Interface, GetGameValue) 
 // Returns the size in bytes of the remixapi_Interface prefix that a client of the given version allocates.
 // Every minor version that appends a function pointer adds a branch here. A version that appends none gets the
 // interface of the version before it.
-// 1.10 to 1.16 append no slot, 1.17 appends DrawParticleBatch, and 1.18 and 1.19 append none. 1.14 to 1.16 are versions
+// 1.10 to 1.16 append no slot, 1.17 appends DrawParticleBatch, and 1.18 to 1.20 append none. 1.14 to 1.16 are versions
 // of the Fallout 4 alpha line; dev goes from 1.13 to 1.17 so both lines put DrawParticleBatch in the same slot.
 constexpr size_t clientInterfaceSize(uint64_t clientVersion) {
   if (clientVersion < REMIXAPI_VERSION_MAKE(1, 1, 0)) {

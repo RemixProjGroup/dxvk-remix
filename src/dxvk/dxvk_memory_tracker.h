@@ -25,7 +25,8 @@ namespace dxvk {
     static void renderGui();
 
     // Sometimes we dont know these things until the memory is allocated, so allow users to finalize this tracker.
-    void finalize(size_t size, bool isDeviceResident, bool wasDemoted);
+    // An allocation that asked for video memory and got system memory counts as demoted.
+    void finalize(size_t size, bool isDeviceResident, bool wantsDeviceMemory);
 
     // Sometimes a buffer can increase its size we need to allow that in tracking too.
     void updateSize(size_t size);

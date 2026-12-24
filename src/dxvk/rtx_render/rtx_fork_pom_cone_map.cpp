@@ -33,6 +33,7 @@
 #include "rtx_options.h"
 #include "rtx_shader_manager.h"
 #include "rtx_texture_manager.h"
+#include "rtx_vram_budget.h"
 #include "../dxvk_buffer.h"
 #include "../dxvk_device.h"
 #include "../dxvk_format.h"
@@ -281,10 +282,10 @@ namespace dxvk {
       Done
     };
 
-    // Identity only, not owned: a different image under the same key (a host replacing a texture in place) is copied
-    // again.
-    const DxvkImage* sourceImage = nullptr;
-    // Held only while work on the entry is pending.
+    // The source, until the application lets go of it (releaseUnusedMaps). Another image or other content under the same
+    // key is copied again. Holding it keeps another image from getting its address.
+    Rc<DxvkImageView> source;
+    // The source that the passes read, held only while work on the entry is pending.
     Rc<DxvkImageView> sourceView;
     XXH64_hash_t sourceHash = 0;
     // The source view's format: an sRGB and a UNORM view of one image read different heights.
@@ -303,6 +304,8 @@ namespace dxvk {
     Rc<DxvkImageView> view;                  // sampled, every mip: what the texture table holds
     std::vector<Rc<DxvkImageView>> mipViews; // storage, one per mip
     size_t bytes = 0;
+    // When a material last asked for the map or an instance last used it, by m_clock.
+    uint64_t lastUsedMs = 0;
     bool pending = false;
     State state = State::Copy;
     // G holds finished cones (generated, read from the cache or copied from a twin), not zeros or a partial result.
@@ -318,8 +321,9 @@ namespace dxvk {
     bool relaxedInG = false;
     // The walk the pending cache read is keyed with (startCacheLoad): what the cached cones hold.
     uint32_t cacheRaySteps = 0;
-    // Back in the queue after it was done (coarse-only quality), without its source: the height comes from the derived
-    // texture's own R, which holds the source height in the precision every pass works in (heightSource).
+    // Pending without a source, because it is back in the queue after it was done (coarse-only quality) or because the
+    // application let go of the source: the height comes from the derived texture's own R, which holds the source height
+    // in the precision every pass works in (heightSource).
     bool heightFromDerived = false;
 
     // Cone generation scratch, alive from beginGeneration to finish. pyramid: max heights, mip 0 = the height map in
@@ -338,8 +342,18 @@ namespace dxvk {
     std::future<gli::texture> cacheLoad;
   };
 
+  namespace {
+    DerivedTexturePolicy coneMapPolicy() {
+      DerivedTexturePolicy policy;
+      // Each map has 11 to 89 MB, and one that comes back is read from the disk cache.
+      policy.maxDropsPerSweep = 2;
+      return policy;
+    }
+  }
+
   PomConeMapManager::PomConeMapManager(DxvkDevice* device)
-    : CommonDeviceObject(device) {
+    : CommonDeviceObject(device)
+    , m_rules(coneMapPolicy()) {
   }
 
   PomConeMapManager::~PomConeMapManager() = default;
@@ -368,6 +382,7 @@ namespace dxvk {
       return height;
     }
     const size_t sourceKey = height.getUniqueKey();
+    const size_t derivedKey = XXH64(&sourceKey, sizeof(sourceKey), kDerivedKeySeed);
     // Replacement (managed) textures with replacementTextures on: the map is made from the whole texture only, and
     // kept while the source streams lower again. Until the texture has loaded the material marches its source height
     // texture.
@@ -381,6 +396,10 @@ namespace dxvk {
       const bool fullyResident = managed->m_state == ManagedTexture::State::kVidMem && managed->m_currentMipView != nullptr &&
                                  managed->m_assetData != nullptr &&
                                  managed->m_currentMipView->mipLevelExtent(0).width >= managed->m_assetData->info().extent.width;
+      if (managed->m_canDemote) {
+        std::lock_guard<dxvk::mutex> lock(m_mutex);
+        m_pinnedSources[derivedKey] = managed;
+      }
       if (managed->m_canDemote || !fullyResident) {
         uint32_t pinnedIndex = 0;
         constexpr uint16_t kNoFeedback = 0xFFFF; // SAMPLER_FEEDBACK_INVALID
@@ -394,10 +413,10 @@ namespace dxvk {
       const uint32_t fullWidth = managed->m_assetData != nullptr ? managed->m_assetData->info().extent.width : 0u;
       const bool complete = resident && residentExtent.width >= fullWidth;
       std::unique_lock<dxvk::mutex> lock(m_mutex);
-      const size_t derivedKey = XXH64(&sourceKey, sizeof(sourceKey), kDerivedKeySeed);
       const auto found = m_entries.find(derivedKey);
       const bool kept = found != m_entries.end() && found->second != nullptr && found->second->softenKey == softenKey();
       if (kept && (!complete || residentExtent.width < found->second->extent.width)) {
+        found->second->lastUsedMs = m_clock.now();
         coneAvailable = true;
         return TextureRef(found->second->view, derivedKey);
       }
@@ -437,12 +456,12 @@ namespace dxvk {
 
     std::lock_guard<dxvk::mutex> lock(m_mutex);
 
-    const size_t derivedKey = XXH64(&sourceKey, sizeof(sourceKey), kDerivedKeySeed);
     std::unique_ptr<Entry>& entry = m_entries[derivedKey];
     // A map made with other soften settings is made again from its source, like a changed image.
     const uint64_t soften = softenKey();
-    if (entry == nullptr || entry->sourceImage != sourceView->image().ptr() || entry->softenKey != soften) {
-      const XXH64_hash_t sourceHash = height.getImageHash();
+    const XXH64_hash_t sourceHash = height.getImageHash();
+    if (entry == nullptr || entry->source == nullptr || entry->source->image() != sourceView->image() ||
+        entry->sourceHash != sourceHash || entry->softenKey != soften) {
       const bool sameShape = entry != nullptr && entry->format == format && entry->mipLevels == viewInfo.numLevels &&
                              entry->extent.width == extent.width && entry->extent.height == extent.height;
       // The same contents under another image (a copy-on-write import, a texture created again with the same data):
@@ -450,10 +469,11 @@ namespace dxvk {
       // the cache read or the generation every time the key's image changes. The disk cache trusts the same hash.
       if (sameShape && entry->sourceHash == sourceHash && entry->sourceFormat == viewInfo.format &&
           entry->softenKey == soften) {
-        entry->sourceImage = sourceView->image().ptr();
+        entry->source = sourceView;
         if (entry->pending) {
-          entry->sourceView = Rc<DxvkImageView>(sourceView);
+          entry->sourceView = entry->source;
         }
+        entry->lastUsedMs = m_clock.now();
         coneAvailable = true;
         return TextureRef(entry->view, derivedKey);
       }
@@ -468,7 +488,9 @@ namespace dxvk {
           }
           return height;
         }
-        if (entry != nullptr) {
+        if (entry == nullptr) {
+          m_rules.noteMade(derivedKey, m_clock.now());
+        } else {
           // The texture table may still hold the old image under the derived key.
           m_totalBytes -= entry->bytes;
           m_device->getCommon()->getTextureManager().replaceTexture(TextureRef(fresh->view, derivedKey));
@@ -477,8 +499,8 @@ namespace dxvk {
         m_totalBytes += fresh->bytes;
         entry = std::move(fresh);
       }
-      entry->sourceImage = sourceView->image().ptr();
-      entry->sourceView = Rc<DxvkImageView>(sourceView);
+      entry->source = sourceView;
+      entry->sourceView = entry->source;
       entry->sourceHash = sourceHash;
       entry->sourceFormat = viewInfo.format;
       entry->softenKey = soften;
@@ -499,6 +521,7 @@ namespace dxvk {
       }
     }
 
+    entry->lastUsedMs = m_clock.now();
     coneAvailable = true;
     return TextureRef(entry->view, derivedKey);
   }
@@ -989,16 +1012,18 @@ namespace dxvk {
     return used;
   }
 
+  bool PomConeMapManager::isTwin(const Entry& a, const Entry& b) {
+    return &a != &b && a.sourceHash == b.sourceHash && a.softenKey == b.softenKey && a.sourceFormat == b.sourceFormat &&
+           a.format == b.format && a.mipLevels == b.mipLevels &&
+           a.extent.width == b.extent.width && a.extent.height == b.extent.height;
+  }
+
   const PomConeMapManager::Entry* PomConeMapManager::findTwin(const Entry& entry, bool generating) const {
     // Two keys can reach one height map: two views or two textures of the same data. Their derived textures are
     // identical, and so are their cache files, so only one of them is generated.
     for (const auto& item : m_entries) {
       const Entry* other = item.second.get();
-      if (other == nullptr || other == &entry || other->sourceHash != entry.sourceHash ||
-          other->softenKey != entry.softenKey ||
-          other->sourceFormat != entry.sourceFormat ||
-          other->format != entry.format || other->mipLevels != entry.mipLevels ||
-          other->extent.width != entry.extent.width || other->extent.height != entry.extent.height) {
+      if (other == nullptr || !isTwin(*other, entry)) {
         continue;
       }
       if (generating ? other->state == Entry::State::Generate : (other->state == Entry::State::Done && other->hasCones)) {
@@ -1036,6 +1061,105 @@ namespace dxvk {
     entry.heightFromDerived = false;
     entry.pending = false;
     entry.state = Entry::State::Done;
+  }
+
+  bool PomConeMapManager::hasWaitingTwin(const Entry& entry) const {
+    for (const size_t derivedKey : m_pending) {
+      const auto it = m_entries.find(derivedKey);
+      if (it != m_entries.end() && it->second->state == Entry::State::Pyramid && isTwin(*it->second, entry)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool PomConeMapManager::allConesConservative() const {
+    return std::none_of(m_entries.begin(), m_entries.end(), [](const auto& item) { return item.second->relaxedInG; });
+  }
+
+  void PomConeMapManager::dropMap(RtxContext& ctx, size_t derivedKey) {
+    const auto found = m_entries.find(derivedKey);
+    m_device->getCommon()->getTextureManager().releaseUnusedTexture(ctx, derivedKey);
+    m_totalBytes -= found->second->bytes;
+    if (found->second->pending) {
+      m_pending.erase(std::remove(m_pending.begin(), m_pending.end(), derivedKey), m_pending.end());
+    }
+    m_entries.erase(found);
+
+    // The replacement texture streams like any other again.
+    const auto pinned = m_pinnedSources.find(derivedKey);
+    if (pinned != m_pinnedSources.end()) {
+      pinned->second->m_canDemote = !RtxOptions::TextureManager::neverDowngradeTextures();
+      m_pinnedSources.erase(pinned);
+    }
+  }
+
+  void PomConeMapManager::releaseUnusedMaps(RtxContext& ctx) {
+    constexpr uint64_t kSweepIntervalMs = 500;
+    constexpr uint64_t kLogIntervalMs = 60000;
+    const uint64_t nowMs = m_clock.advance(std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (nowMs - m_lastSweepMs < kSweepIntervalMs || m_entries.empty()) {
+      return;
+    }
+    m_lastSweepMs = nowMs;
+
+    // A mod reload can leave a pinned texture that only this list still holds.
+    for (auto it = m_pinnedSources.begin(); it != m_pinnedSources.end(); ) {
+      it = it->second->refCount() == 1 ? m_pinnedSources.erase(it) : std::next(it);
+    }
+
+    // The references to each source that are held here. A source with no others is gone for everyone else.
+    std::unordered_map<const DxvkImageView*, uint32_t> ownRefs;
+    for (const auto& item : m_entries) {
+      ++ownRefs[item.second->source.ptr()];
+      ++ownRefs[item.second->sourceView.ptr()];
+    }
+
+    RtxTextureManager& textureManager = m_device->getCommon()->getTextureManager();
+    std::vector<Rc<DxvkImageView>> goneSources;
+    m_candidates.clear();
+    for (const auto& item : m_entries) {
+      Entry& entry = *item.second;
+      if (entry.source != nullptr && (entry.source->image()->isHeldAfterAppRelease() ||
+                                      entry.source->refCount() <= ownRefs[entry.source.ptr()])) {
+        // Kept until the loop is done, so the counts stay right for the other maps of this source.
+        goneSources.push_back(std::move(entry.source));
+        entry.source = nullptr;
+      }
+      if (entry.source == nullptr && entry.sourceView != nullptr && entry.state != Entry::State::Copy) {
+        goneSources.push_back(std::move(entry.sourceView));
+        entry.sourceView = nullptr;
+        entry.heightFromDerived = true;
+      }
+
+      if (textureManager.isTextureInUse(item.first)) {
+        entry.lastUsedMs = nowMs;
+        continue;
+      }
+      // Dropping an unfinished read would wait for the disk. A generated map that a twin waits for is about to be copied.
+      const bool reading = entry.state == Entry::State::CacheLoad &&
+                           entry.cacheLoad.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+      if (reading || (entry.state == Entry::State::Generate && hasWaitingTwin(entry))) {
+        continue;
+      }
+      m_candidates.push_back({ item.first, entry.lastUsedMs, entry.source != nullptr });
+    }
+
+    const uint64_t dropsBefore = m_rules.drops();
+    m_rules.sweep(nowMs, vram_budget::level() > 0, m_candidates, m_entries.size(), [&](size_t derivedKey) {
+      dropMap(ctx, derivedKey);
+    });
+    if (m_rules.drops() != dropsBefore) {
+      m_conesConservative = allConesConservative();
+    }
+    if (m_rules.drops() != m_loggedDrops && nowMs - m_lastDropLogMs >= kLogIntervalMs) {
+      m_loggedDrops = m_rules.drops();
+      m_lastDropLogMs = nowMs;
+      Logger::info(str::format("[SCCR] Unused cone maps: ", m_rules.drops(), " dropped, ", m_rules.returns(),
+                               " made again within a minute, ", m_entries.size(), " kept with ",
+                               (m_totalBytes + (1u << 19)) >> 20, " MB."));
+    }
   }
 
   void PomConeMapManager::onQualityChange() {
@@ -1241,6 +1365,8 @@ namespace dxvk {
       m_baking = false;
     }
 
+    releaseUnusedMaps(ctx);
+
     if (m_pending.empty()) {
       // Nothing to bake: the request does not wait for maps that come into view later.
       m_baking = false;
@@ -1443,14 +1569,7 @@ namespace dxvk {
 
     // Whether every cone in G is conservative now (conesConservative): G changes only here, and in resolveHeight in a
     // way this frame's copies complete.
-    bool conservative = true;
-    for (const auto& item : m_entries) {
-      if (item.second->relaxedInG) {
-        conservative = false;
-        break;
-      }
-    }
-    m_conesConservative = conservative;
+    m_conesConservative = allConesConservative();
 
     if (m_pending.empty() && m_generatedSinceReport + m_loadedSinceReport + m_copiedSinceReport > 0) {
       Logger::info(str::format("[SCCR] Cone maps up to date: ", m_generatedSinceReport, " generated (",

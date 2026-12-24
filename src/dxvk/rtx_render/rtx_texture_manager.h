@@ -33,6 +33,8 @@
 #include "../../util/sync/sync_signal.h"
 #include "rtx_sparse_unique_cache.h"
 #include "rtx_common_object.h"
+#include "rtx_derived_texture_cache.h"
+#include "rtx_out_of_view_rules.h"
 
 namespace dxvk {
   class DxvkContext;
@@ -61,6 +63,7 @@ namespace dxvk {
   };
 
   class RtxTextureManager : public CommonDeviceObject {
+    friend class RtxMemoryReport; // Counts the streamed textures that nothing uses.
   public:
     explicit RtxTextureManager(DxvkDevice* device);
     ~RtxTextureManager();
@@ -126,6 +129,7 @@ namespace dxvk {
       * \brief Clears texture cache when scene is absent.
       * Textures are only demoted if VRAM usage exceeds budget, preventing
       * blur pop when returning from full-screen menus.
+      * With rtx.memory.keepOutOfView none is demoted here, since garbageCollection drops those that nothing uses.
       */
     void clear();
 
@@ -174,7 +178,8 @@ namespace dxvk {
     }
 
     // Ref counting for texture lifetime: increment when a surface material is bound to an instance,
-    // decrement when the instance is destroyed or its material changes. GC evicts textures at zero.
+    // decrement when the instance is destroyed or its material changes. GC evicts textures at zero,
+    // or with rtx.memory.keepOutOfView only when memory runs short.
     void retainTexture(uint32_t textureIndex);
     void releaseTexture(uint32_t textureIndex);
 
@@ -190,8 +195,8 @@ namespace dxvk {
     }
     // NV-DXVK end
 
-    // Any thread. The application released the texture that owns image. Its game texture entries leave
-    // the cache in releaseAppTextures, once no instance's material uses them.
+    // Any thread. The application released the texture that owns image, or Remix no longer needs an image it made from
+    // one. The image's entries leave the cache in releaseAppTextures, once no instance's material uses them.
     void noteAppTextureReleased(const Rc<DxvkImage>& image);
 
     // CS thread, once per frame. Frees the game texture entries of the images noteAppTextureReleased
@@ -201,6 +206,12 @@ namespace dxvk {
 
     // CS thread. Adds the images queued by noteAppTextureReleased that releaseAppTextures has not let go yet.
     void countPendingAppReleases(std::unordered_map<const DxvkImage*, uint32_t>& counts) const;
+
+    // CS thread. Whether the surface material of a live instance uses the entry of uniqueKey.
+    bool isTextureInUse(size_t uniqueKey) const;
+
+    // CS thread. Frees the entry of uniqueKey, which no live instance may use, and unbinds its view from ctx's resource slots.
+    void releaseUnusedTexture(DxvkContext& ctx, size_t uniqueKey);
 
     static constexpr uint32_t kAppReleaseDelayFrames = 4;
     // Entries a live instance still used are checked again after this many frames.
@@ -236,6 +247,14 @@ namespace dxvk {
     std::atomic<uint32_t> m_retainedCount { 0 }; // replacement textures (ManagedTexture) with m_refCount > 0
     // Instance material references per cache slot, for textures of every kind (retainTexture / releaseTexture).
     std::vector<uint32_t> m_slotRefs;
+
+    // rtx.memory.keepOutOfView: the replacement textures that keep their mips although no instance uses them.
+    LastUseList<ManagedTexture*> m_unusedTextures;
+    ReturnCounter<const ManagedTexture*> m_unusedReturns;
+    DerivedTextureClock m_useClock;  // advanced once per garbageCollection
+    void noteTextureUsed(ManagedTexture& texture);
+    void noteTextureUnused(ManagedTexture& texture);
+    void dropUnusedTextures();
 
     struct AppRelease {
       Rc<DxvkImage> image;
