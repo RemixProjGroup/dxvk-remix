@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Objects that stand still follow a changed tint, fade or alpha test
+A draw submitted every frame with `DrawInstance` keeps its instance while nothing about it changed. That comparison left out the draw's blend state, so an object that did not move kept its first tint (`remixapi_InstanceTintEXT`), texture factor and alpha test (`remixapi_InstanceInfoBlendEXT`), its first ray visibility and its first clip plane. The comparison now covers them. Draws of the D3D9 frontend that are submitted one by one get the same fix.
+- Commits: the commit that adds this entry.
+- Tests: `tests/rtx/unit/test_external_draw_description.cpp`.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

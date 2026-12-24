@@ -199,6 +199,12 @@ struct ExternalDrawState {
   // Draw-instance identity for ReplacementInstance lookup. Excludes per-frame camera matrices
   // (worldToView / viewToProjection / objectToView) filled in submitExternalDraw after hashing.
   XXH64_hash_t computeExternalDrawIdentityHash() const;
+
+  // A hash of the draw state its instances are built from, for telling whether a draw that kept its place changed.
+  // Leaves out what the callers compare themselves: the mesh, the materials, the categories, the transform and the pose.
+  // The object picking value is left out too, since it can be refreshed on a kept instance.
+  // Must be taken before prepareExternalDrawCall, which moves gpuInstancingTransforms away.
+  XXH64_hash_t computeDescriptionHash() const;
 };
 
 // Scene manager is a super manager, it's the interface between rendering and world state
