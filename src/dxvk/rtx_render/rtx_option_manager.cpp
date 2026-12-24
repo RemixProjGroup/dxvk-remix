@@ -31,7 +31,7 @@ namespace dxvk {
   // Indicates that an option with the InvalidatesDrawcallTranslation flag has been changed since the last frame.
   // This should only ever be modified or read on the dxvk-cs thread.
   bool RtxOptionManager::s_drawcallTranslationInvalid = false;
-  uint32_t RtxOptionManager::s_valueChangeGeneration = 0;
+  std::atomic<uint32_t> RtxOptionManager::s_valueChangeGeneration = 0;
   std::vector<std::string> RtxOptionManager::s_changedOptionNames;
   uint32_t RtxOptionManager::s_changedOptionsUnnamed = 0;
   std::vector<std::pair<RtxOptionImpl*, std::string>> RtxOptionManager::s_earlyUserValues;
@@ -206,7 +206,7 @@ namespace dxvk {
         }
       }
       if (anyValueChanged) {
-        ++s_valueChangeGeneration;
+        s_valueChangeGeneration.fetch_add(1, std::memory_order_release);
       }
       dirtyOptions.clear();
       lock.unlock();
@@ -247,6 +247,7 @@ namespace dxvk {
   }
 
   std::string RtxOptionManager::takeChangedOptionNames() {
+    std::lock_guard<std::mutex> lock(RtxOptionImpl::getUpdateMutex());
     std::string names;
     for (const std::string& name : s_changedOptionNames) {
       names += names.empty() ? name : ", " + name;

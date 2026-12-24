@@ -801,13 +801,10 @@ private:
 
   // TODO: Move the following resources and getters to RtResources class
   Rc<DxvkBuffer> m_surfaceMaterialBuffer;
-  // rtx.incrementalSurfaceMaterialUpload: the table being built, what the buffer holds (shadow), and
-  // per-record dirty / GPU-owned flags.
-  std::vector<unsigned char> m_surfaceMaterialsGPUData;
-  std::vector<unsigned char> m_uploadedSurfaceMaterialData;
-  std::vector<uint8_t> m_surfaceMaterialSlotFlags;
+  // The per-surface material table and the buffer its records were last uploaded to.
+  slot_ranges::SlotRecordTable m_surfaceMaterialRecords { kSurfaceMaterialGPUSize, slot_ranges::CopySlots::WrittenByGpu };
   Rc<DxvkBuffer> m_uploadedSurfaceMaterialBuffer;
-  void uploadSurfaceMaterialsIncremental(const Rc<RtxContext>& ctx, size_t surfaceMaterialsGPUSize);
+  void uploadSurfaceMaterials(const Rc<RtxContext>& ctx);
   Rc<DxvkBuffer> m_surfaceMaterialExtensionBuffer;
   Rc<DxvkBuffer> m_volumeMaterialBuffer;
 
