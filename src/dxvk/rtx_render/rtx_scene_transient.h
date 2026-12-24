@@ -38,7 +38,8 @@ namespace dxvk {
   // A draw is matched by key (mesh, material override, categories, camera type, submesh count) to the nearest
   // entry of that key not yet drawn this frame. Then: same description and pose, same transform -> kept (the preserve
   // pair, which re-registers view- and player-model lists); transform only (main camera, plain instance) -> moved in
-  // place; new pose -> geometry updated in place (skinning) and the instance updated; anything else -> rebuilt.
+  // place; only the wind changed (rtx.wind.retainedUpdate, same transform) -> vertices moved and the BLAS refit, the
+  // entry kept as is; new pose -> geometry updated in place (skinning) and the instance updated; anything else -> rebuilt.
   // Entries not drawn in a frame age out by translator::LifetimePolicy (the replacement-instance rule, anti-culling
   // included); kept unseen entries get the same per-frame stamp the anti-cull pass gives replacement instances.
   //
@@ -50,6 +51,8 @@ namespace dxvk {
 
     struct Stats {
       uint32_t kept = 0, moved = 0, posed = 0, built = 0, unseenKept = 0, collected = 0, declined = 0;
+      // rtx.wind.retainedUpdate: only the wind changed; the vertices were moved and the BLAS refit, the entry kept.
+      uint32_t wind = 0;
       // built, by reason: new entry, moved but not a plain main-camera instance (full update), description changed
       // (material / picking / instancing list / texture transform), assets changed (mesh refreshed or material),
       // blocked frame (texture cache, translation, mods).
@@ -112,6 +115,7 @@ namespace dxvk {
     bool build(const Rc<DxvkContext>& ctx, Entry& entry, ExternalDrawState& state,
                const std::shared_ptr<const std::vector<RasterGeometry>>& submeshesRef);
     void keep(Entry& entry, bool frontendResolved);
+    bool updateWind(Entry& entry, const ExternalDrawState& state, uint32_t frame);
     void release(Entry& entry);
     void erase(uint64_t id);
     bool assetsCurrent(const Entry& entry, const ExternalDrawState& state,

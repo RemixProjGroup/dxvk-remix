@@ -5510,6 +5510,15 @@ namespace dxvk {
       RemixGui::Checkbox("Device-Local Static Meshes, No Second Copy (new meshes)", &RtxOptions::HostImport::deviceLocalStaticMeshesObject());
       RemixGui::Checkbox("Refresh Meshes in Their Own Buffers", &RtxOptions::HostImport::refreshGeometryInPlaceObject());
       RemixGui::Checkbox("Trees Sway in the Wind (when the game sends wind)", &RtxOptions::WindDeform::enableObject());
+      ImGui::BeginDisabled(!RtxOptions::WindDeform::enable());
+      ImGui::Indent();
+      RemixGui::Checkbox("Move All Trees in One Pass", &RtxOptions::Wind::batchedDeformObject());
+      ImGui::BeginDisabled(!RtxOptions::Wind::batchedDeform());
+      RemixGui::Checkbox("Update Only the Wind of Unchanged Trees", &RtxOptions::Wind::retainedUpdateObject());
+      ImGui::EndDisabled();
+      RemixGui::Checkbox("Build Swaying Trees for Fast Tracing (new trees)", &RtxOptions::Wind::fastTraceBlasObject());
+      ImGui::Unindent();
+      ImGui::EndDisabled();
       RemixGui::Checkbox("Grass Sways in the Wind (when the game sends wind)", &RtxOptions::WindDeform::instanceShearObject());
       if (SpecularOcclusionOptions::enable()) {
         // Specular occlusion forces the grazing rule on (OpaqueMaterialOptions::fillShaderParams): show it so.

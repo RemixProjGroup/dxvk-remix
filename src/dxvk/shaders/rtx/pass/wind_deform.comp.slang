@@ -22,6 +22,7 @@
 #pragma once
 #include "wind_deform_binding_indices.h"
 #include "rtx/utility/cpu_gpu_compat.h"
+#include "rtx/pass/wind_deform_common.slangh"
 
 // rtx.windDeform: one instance's vertices, in place. The buffer holds the rest pose (cacheVertexDataOnGPU copied it
 // from the mesh just before); positions are replaced, normals and colors are only read. The formula is
@@ -38,8 +39,6 @@ StructuredBuffer<float> color;
 
 layout(push_constant)
 ConstantBuffer<WindDeformArgs> cb;
-
-static const float kPi = 3.14159265f;
 
 [shader("compute")]
 [numthreads(128, 1, 1)]
@@ -64,7 +63,7 @@ void main(uint idx : SV_DispatchThreadID)
   }
 
   const uint pi = (cb.positionOffset + idx * cb.positionStride) / 4;
-  float3 p = float3(position[pi + 0], position[pi + 1], position[pi + 2]);
+  const float3 p = float3(position[pi + 0], position[pi + 1], position[pi + 2]);
 
   const uint ni = (cb.normalOffset + idx * cb.normalStride) / 4;
   float3 n;
@@ -74,40 +73,7 @@ void main(uint idx : SV_DispatchThreadID)
     n = float3(normal[ni + 0], normal[ni + 1], normal[ni + 2]);
   }
 
-  const float ampMin = cb.direction.w;
-  const float ampHalf = cb.ampHalf;
-
-  // 1. Leaf flutter along the normal.
-  const float nl = length(n);
-  if (nl > 1e-12f) {
-    n /= nl;
-    const float L = (sin(cb.row1.w + (n.x + n.y + n.z) * 3.f) * ampHalf + ampMin) * cb.leafScale * w;
-    p += n * L;
-  }
-
-  // 2. Bend of the whole shape away from its origin, in world orientation, length-preserving.
-  const float3x3 M = float3x3(cb.row0.xyz, cb.row1.xyz, cb.row2.xyz);
-  const float3 d = mul(M, p);
-  const float h = (d.x + d.y + d.z) * cb.invHeight;
-  const float s = sin(h * -1.5f + cb.row2.w);
-  const float g = sin(s * kPi) * 0.3f + sin(s * 2.f * kPi) + 2.f;
-  const float B = h * (g * ampHalf + ampMin) * (1.f / 3.f) * w;
-  float3 dd = d + cb.direction.xyz * B;
-  const float dl = length(dd);
-  if (dl > 1e-12f) {
-    dd *= length(d) / dl;
-  }
-
-  // Back to object space: M^-1 by cofactors.
-  const float3 r0 = cb.row0.xyz, r1 = cb.row1.xyz, r2 = cb.row2.xyz;
-  const float3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
-  const float det = dot(r0, c0);
-  if (abs(det) < 1e-20f) {
-    return;
-  }
-  // The columns of M^-1 are c0, c1, c2 over det.
-  const float3 o = (c0 * dd.x + c1 * dd.y + c2 * dd.z) / det;
-
+  const float3 o = windDeformVertex(cb.row0, cb.row1, cb.row2, cb.direction, cb.ampHalf, cb.invHeight, cb.leafScale, w, p, n);
   position[pi + 0] = o.x;
   position[pi + 1] = o.y;
   position[pi + 2] = o.z;

@@ -354,6 +354,7 @@ namespace dxvk {
     // onInstanceDestroyed -> removeInstanceFromBucketCache hook only patches the index
     // map, not the vectors, so a bulk reset must drop the cache wholesale.
     m_accelManager.clear(ctx.ptr());
+    m_device->getCommon()->metaGeometryUtils().dropQueuedWindDeform();
 
     // Instance destruction fires onInstanceDestroyed -> releaseSurfaceMaterial for every
     // game-submitted instance, decrementing texture ref counts and feature counts.
@@ -783,13 +784,24 @@ namespace dxvk {
     // buffer (rtx.hostImport.deviceLocalStaticMeshes), which must never be written.
     if (result == ObjectCacheState::kUpdateBVH && drawCallState.getSkinningState().wind.has_value() &&
         output.historyBuffer[0] != nullptr && !isAliasableGeometryBuffer(*output.historyBuffer[0])) {
-      m_device->getCommon()->metaGeometryUtils().dispatchWindDeform(ctx, drawCallState, output);
+      RtxGeometryUtils& geometryUtils = m_device->getCommon()->metaGeometryUtils();
       // An instance that was not drawn last frame holds a pose from some older frame in its previous buffer: no
       // motion is better than motion from that pose, so the previous positions become the current ones.
       const uint32_t frame = m_device->getCurrentFrameId();
-      if (pBlas->frameLastTouched != frame && pBlas->frameLastTouched + 1 != frame && output.historyBuffer[1] != nullptr &&
-          output.historyBuffer[1]->info().size == output.historyBuffer[0]->info().size) {
-        ctx->copyBuffer(output.historyBuffer[1], 0, output.historyBuffer[0], 0, output.historyBuffer[0]->info().size);
+      const bool resetHistory = pBlas->frameLastTouched != frame && pBlas->frameLastTouched + 1 != frame;
+      ++m_windFullUpdates;
+      // rtx.wind.batchedDeform: moved with every other wind instance before the BLAS builds (flushWindDeform).
+      // The previous buffer is reset there, and never written when it is the mesh's own (deviceLocalStaticMeshes).
+      // Buffers the batch cannot address take the per-instance dispatch, and so does geometry with smooth normals:
+      // they are generated from the moved vertices, before the batch would run.
+      if (!geometryUtils.windBatchSupported() || needsSmoothNormals ||
+          !geometryUtils.queueWindDeform(drawCallState, output, &input,
+                                         resetHistory ? WIND_DEFORM_PREVIOUS_RESET : WIND_DEFORM_PREVIOUS_KEEP)) {
+        geometryUtils.dispatchWindDeform(ctx, drawCallState, output);
+        if (resetHistory && output.historyBuffer[1] != nullptr && !isAliasableGeometryBuffer(*output.historyBuffer[1]) &&
+            output.historyBuffer[1]->info().size == output.historyBuffer[0]->info().size) {
+          ctx->copyBuffer(output.historyBuffer[1], 0, output.historyBuffer[0], 0, output.historyBuffer[0]->info().size);
+        }
       }
     }
 
@@ -843,6 +855,42 @@ namespace dxvk {
     m_worldOriginValid = true;
   }
 
+  void SceneManager::logWindDeform() {
+    // [WindDeform]: the instances and vertices moved per frame, the compute dispatches that moved them (1 per frame with
+    // rtx.wind.batchedDeform), the instances updated by the wind-only path (rtx.wind.retainedUpdate) against the full
+    // geometry update, the per-geometry BLAS refits, and how often the unchanged-scene path still ran on a frame whose
+    // only change was the wind.
+    uint64_t instances = 0, vertices = 0, dispatches = 0;
+    m_device->getCommon()->metaGeometryUtils().takeWindDeformStats(instances, vertices, dispatches);
+    m_windLog.frames++;
+    m_windLog.instances += instances;
+    m_windLog.vertices += vertices;
+    m_windLog.dispatches += dispatches;
+    m_windLog.retainedUpdates += m_windRetainedUpdates;
+    m_windLog.fullUpdates += m_windFullUpdates;
+    m_windRetainedUpdates = 0;
+    m_windFullUpdates = 0;
+    if (m_windLog.frames < 600) {
+      return;
+    }
+    const AccelManager::WindStats accel = m_accelManager.takeWindStats();
+    if (m_windLog.instances > 0) {
+      const double f = double(m_windLog.frames);
+      Logger::info(str::format("[WindDeform] per frame over the last ", m_windLog.frames, " frames: ",
+                               m_windLog.instances / m_windLog.frames, " instances, ", m_windLog.vertices / m_windLog.frames,
+                               " vertices moved and refit; ", m_windLog.dispatches / f, " dispatches",
+                               " | wind-only updates ", m_windLog.retainedUpdates / f, ", full geometry updates ",
+                               m_windLog.fullUpdates / f,
+                               " | BLAS: ", accel.frames, " builds, ", accel.unchangedFrames, " on the unchanged-scene path (",
+                               accel.unchangedWithWind, " of them refit ", accel.unchangedWindRefits, " wind BLASes in place), ",
+                               accel.fallbacks, " left it for a wind BLAS that could not be refit there"
+                               " | rtx.wind: fastTraceBlas ", RtxOptions::Wind::fastTraceBlas() ? "on" : "off",
+                               ", batchedDeform ", m_device->getCommon()->metaGeometryUtils().windBatchSupported() ? "on" : "off",
+                               ", retainedUpdate ", RtxOptions::Wind::retainedUpdate() ? "on" : "off"));
+    }
+    m_windLog = {};
+  }
+
   void SceneManager::onFrameEnd(Rc<DxvkContext> ctx, bool raytracedThisFrame) {
     ScopedCpuProfileZone();
 
@@ -857,22 +905,18 @@ namespace dxvk {
 
     manageTextureVram();
 
-    // rtx.windDeform: one line every 600 frames while it moves anything.
+    // rtx.wind.batchedDeform: wind queued on a frame without ray tracing (no prepareSceneData) still moves the
+    // vertices, so the next refit starts from them; the refits queued for the unchanged-scene path are dropped.
     {
-      static uint64_t s_windFrames = 0, s_windInstances = 0, s_windVertices = 0;
-      uint64_t instances = 0, vertices = 0;
-      m_device->getCommon()->metaGeometryUtils().takeWindDeformStats(instances, vertices);
-      s_windInstances += instances;
-      s_windVertices += vertices;
-      if (++s_windFrames >= 600) {
-        if (s_windInstances > 0) {
-          Logger::info(str::format("[WindDeform] per frame over the last ", s_windFrames, " frames: ",
-                                   s_windInstances / s_windFrames, " instances, ", s_windVertices / s_windFrames,
-                                   " vertices moved and refit"));
-        }
-        s_windFrames = s_windInstances = s_windVertices = 0;
+      RtxGeometryUtils& geometryUtils = m_device->getCommon()->metaGeometryUtils();
+      if (geometryUtils.hasQueuedWindDeform()) {
+        geometryUtils.flushWindDeform(ctx);
       }
+      m_accelManager.dropWindRefits();
     }
+
+    // rtx.windDeform: one line every 600 frames while it moves anything.
+    logWindDeform();
 
     m_sceneInput.log(m_device->getCurrentFrameId());
 
@@ -4066,6 +4110,15 @@ namespace dxvk {
     ctx->recordGpuStageTiming("SceneSetup");
     // Uploads queued while the scene was prepared, before the BLAS builds read them.
     m_device->getCommon()->metaGeometryUtils().flushVertexDataUploads(ctx);
+    // rtx.wind.batchedDeform: the wind queued this frame moves its vertices in one dispatch, before the BLAS refits
+    // read them. Its own [PerfGpu] stage while rtx.windDeform is on.
+    {
+      RtxGeometryUtils& geometryUtils = m_device->getCommon()->metaGeometryUtils();
+      if (RtxOptions::WindDeform::enable() || geometryUtils.hasQueuedWindDeform()) {
+        geometryUtils.flushWindDeform(ctx);
+        ctx->recordGpuStageTiming("WindDeform");
+      }
+    }
     m_accelManager.mergeInstancesIntoBlas(ctx, execBarriers, textureManager.getTextureTable(), m_cameraManager, m_instanceManager, m_opacityMicromapManager.get());
     // The OmmBakeAndBuild marker inside mergeInstancesIntoBlas splits OMM work from the BLAS builds.
     ctx->recordGpuStageTiming("BlasBuild");

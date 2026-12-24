@@ -57,3 +57,39 @@ struct WindDeformArgs {
   uint flags;
   uint pad0;
 };
+
+// rtx.wind.batchedDeform (wind_deform_batched.comp.slang): every wind instance of a frame in one dispatch. Each job
+// is one instance; its vertices take workgroups firstGroup onward. The positions are read and written through buffer
+// device addresses, so no buffer is bound per instance and no copy of the rest pose is made per frame.
+#define WIND_DEFORM_BATCH_BINDING_JOBS 0
+#define WIND_DEFORM_BATCH_GROUP_SIZE   64
+
+// WindDeformJob::previousMode: what happens to the instance's previous positions.
+#define WIND_DEFORM_PREVIOUS_KEEP  0u  // not written (they already hold the last pose, or there are none)
+#define WIND_DEFORM_PREVIOUS_COPY  1u  // the current positions become the previous ones, then the new pose is written
+#define WIND_DEFORM_PREVIOUS_RESET 2u  // the new pose is written to both: no motion (the instance was not drawn last frame)
+
+// One instance, 176 bytes (scalar layout). The addresses point at vertex 0; args' offsets are not used.
+struct WindDeformJob {
+  WindDeformArgs args;
+  uint64_t restAddress;      // the rest pose: the mesh's own positions, or positionAddress (in place)
+  uint64_t positionAddress;  // the current positions, written
+  uint64_t previousAddress;  // the previous positions (stride args.positionStride), or 0
+  uint64_t normalAddress;
+  uint64_t colorAddress;
+  uint restStride;
+  uint firstGroup;
+  uint previousMode;
+  uint pad0;
+  uint pad1;
+  uint pad2;
+};
+
+// Push constants.
+// Push constants. The workgroups go in rows of groupsPerRow (a dispatch's x count is limited): group = y * groupsPerRow + x.
+struct WindDeformBatchArgs {
+  uint jobCount;
+  uint totalGroups;
+  uint groupsPerRow;
+  uint pad0;
+};

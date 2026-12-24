@@ -549,6 +549,13 @@ struct SceneDraw {
     return skinningData;
   }
 
+  // rtx.wind.retainedUpdate: a geometry's draw takes a new wind without a geometry update (RetainedScene::
+  // updateWindInPlace). The pose hash follows, as SkinningData::computeHash makes it.
+  void replaceWind(const WindDeformState& wind) {
+    skinningData.wind = wind;
+    skinningData.computeHash();
+  }
+
   const CategoryFlags getCategoryFlags() const {
     return categories;
   }

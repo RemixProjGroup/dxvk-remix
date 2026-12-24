@@ -22,12 +22,15 @@
 #pragma once
 
 #include "dxvk_include.h"
+#include <unordered_map>
+
 #include "dxvk_context.h"
 #include "dxvk_pipemanager.h"
 
 #include "../util/util_matrix.h"
 #include "rtx/pass/gen_tri_list_index_buffer_indices.h"
 #include "rtx/pass/terrain_baking/decode_and_add_opacity_binding_indices.h"
+#include "rtx/pass/wind_deform_binding_indices.h"
 #include "rtx_types.h"
 #include "rtx_common_object.h"
 #include "rtx_option.h"
@@ -69,6 +72,14 @@ namespace dxvk {
     // rtx.windDeform statistics, taken by takeWindDeformStats.
     uint64_t m_windInstances = 0;
     uint64_t m_windVertices = 0;
+    uint64_t m_windDispatches = 0;
+    // rtx.wind.batchedDeform: the jobs queued since the last flush, and the buffers they write and read (kept alive
+    // and tracked by the command list of the dispatch).
+    std::vector<WindDeformJob> m_windJobs;
+    std::unordered_map<uint64_t, uint32_t> m_windJobIndex;  // a job's current-position address -> its index
+    std::vector<Rc<DxvkBuffer>> m_windJobBuffers;
+    std::vector<Rc<DxvkBuffer>> m_windJobReadBuffers;
+    Rc<DxvkBuffer> m_windJobsGpu;
     // The skinning constants of the last dispatch. Only the bones it used are current.
     std::unique_ptr<SkinningArgs> m_skinningArgs;
 
@@ -348,12 +359,37 @@ namespace dxvk {
       const SceneDraw& drawCallState,
       const RaytraceGeometry& geo);
 
-    // rtx.windDeform statistics since the last call: instances and vertices moved.
-    void takeWindDeformStats(uint64_t& instances, uint64_t& vertices) {
+    // The push constants of both wind passes for geo, or false when its formats are not supported.
+    static bool windDeformArgs(const SceneDraw& drawCallState, const RaytraceGeometry& geo, WindDeformArgs& args);
+
+    /**
+      * \brief rtx.wind.batchedDeform: queues the geometry's wind (SkinningData::wind) for flushWindDeform, which moves
+      * every queued geometry in one dispatch. rest: the mesh's own vertices, read for the rest pose when they are
+      * addressable 32-bit float positions; otherwise (or null) the current buffer is moved in place and must hold the
+      * rest pose (cacheVertexDataOnGPU just filled it). previousMode: WIND_DEFORM_PREVIOUS_*; COPY needs the rest
+      * pose from the mesh. False: nothing was queued (unsupported formats, no addresses); the geometry keeps its pose.
+      */
+    bool queueWindDeform(const SceneDraw& drawCallState, const RaytraceGeometry& geo, const RasterGeometry* rest,
+                         uint32_t previousMode);
+    // Whether the mesh's vertices can be read for the rest pose of geo (queueWindDeform's rest).
+    static bool canReadRestPose(const RasterGeometry& rest, const RaytraceGeometry& geo);
+    // Records the queued wind as one dispatch, with the barriers around it. SceneManager::prepareSceneData, before
+    // the BLAS builds (the GPU stage "WindDeform").
+    void flushWindDeform(const Rc<DxvkContext>& ctx);
+    bool hasQueuedWindDeform() const { return !m_windJobs.empty(); }
+    // Scene clear: the queued jobs are dropped.
+    void dropQueuedWindDeform();
+    // The device runs the batched pass: rtx.wind.batchedDeform, buffer device addresses and 64-bit shader integers.
+    bool windBatchSupported() const;
+
+    // rtx.windDeform statistics since the last call: instances and vertices moved, and compute dispatches for them.
+    void takeWindDeformStats(uint64_t& instances, uint64_t& vertices, uint64_t& dispatches) {
       instances = m_windInstances;
       vertices = m_windVertices;
+      dispatches = m_windDispatches;
       m_windInstances = 0;
       m_windVertices = 0;
+      m_windDispatches = 0;
     }
 
     inline void flushCommandList() {

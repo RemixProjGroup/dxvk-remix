@@ -996,6 +996,16 @@ private:
 
   // The scene's legacy lane.
   std::unique_ptr<RetainedScene> m_retainedScene;
+  // rtx.windDeform statistics for the [WindDeform] line (logWindDeform): geometry updates of this frame by the
+  // wind-only path (RetainedScene::updateWindInPlace) and by the full path (processGeometryInfo), and the sums since
+  // the last line.
+  uint64_t m_windRetainedUpdates = 0;
+  uint64_t m_windFullUpdates = 0;
+  struct WindLog {
+    uint64_t frames = 0, instances = 0, vertices = 0, dispatches = 0, retainedUpdates = 0, fullUpdates = 0;
+  } m_windLog;
+  void logWindDeform();
+
   std::unique_ptr<GameLights> m_gameLights;
   SceneInputStats m_sceneInput;
   void setRetainedExternalDrawLegacy(uint64_t handle, ExternalDrawState&& state);

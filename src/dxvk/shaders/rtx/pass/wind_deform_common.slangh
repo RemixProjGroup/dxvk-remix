@@ -1,0 +1,70 @@
+/*
+* Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+*
+* Permission is hereby granted, free of charge, to any person obtaining a
+* copy of this software and associated documentation files (the "Software"),
+* to deal in the Software without restriction, including without limitation
+* the rights to use, copy, modify, merge, publish, distribute, sublicense,
+* and/or sell copies of the Software, and to permit persons to whom the
+* Software is furnished to do so, subject to the following conditions:
+*
+* The above copyright notice and this permission notice shall be included in
+* all copies or substantial portions of the Software.
+*
+* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+* IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+* FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+* THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+* LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+* FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+* DEALINGS IN THE SOFTWARE.
+*/
+#pragma once
+
+// rtx.windDeform: the wind of one vertex, shared by wind_deform.comp.slang (one instance per dispatch) and
+// wind_deform_batched.comp.slang (rtx.wind.batchedDeform), so both give the same pose bit for bit. The formula is
+// remixapi_InstanceInfoWindEXT's (REMIXAPI_WIND_MODEL_FO4_TREE), the game's tree vertex shader in object space.
+// row0..row2: the linear part of the object-to-world transform, by rows. w: the weight (vertex alpha times the
+// amplitude). p: the rest position, n: the normal, both in object space. Returns the moved position, or p unchanged.
+float3 windDeformVertex(float4 row0, float4 row1, float4 row2, float4 direction, float ampHalf, float invHeight,
+                        float leafScale, float w, float3 p, float3 n)
+{
+  if (w <= 0.f) {
+    return p;
+  }
+
+  const float kPi = 3.14159265f;
+  const float ampMin = direction.w;
+  const float3 rest = p;
+
+  // 1. Leaf flutter along the normal.
+  const float nl = length(n);
+  if (nl > 1e-12f) {
+    n /= nl;
+    const float L = (sin(row1.w + (n.x + n.y + n.z) * 3.f) * ampHalf + ampMin) * leafScale * w;
+    p += n * L;
+  }
+
+  // 2. Bend of the whole shape away from its origin, in world orientation, length-preserving.
+  const float3x3 M = float3x3(row0.xyz, row1.xyz, row2.xyz);
+  const float3 d = mul(M, p);
+  const float h = (d.x + d.y + d.z) * invHeight;
+  const float s = sin(h * -1.5f + row2.w);
+  const float g = sin(s * kPi) * 0.3f + sin(s * 2.f * kPi) + 2.f;
+  const float B = h * (g * ampHalf + ampMin) * (1.f / 3.f) * w;
+  float3 dd = d + direction.xyz * B;
+  const float dl = length(dd);
+  if (dl > 1e-12f) {
+    dd *= length(d) / dl;
+  }
+
+  // Back to object space: M^-1 by cofactors.
+  const float3 r0 = row0.xyz, r1 = row1.xyz, r2 = row2.xyz;
+  const float3 c0 = cross(r1, r2), c1 = cross(r2, r0), c2 = cross(r0, r1);
+  const float det = dot(r0, c0);
+  if (abs(det) < 1e-20f) {
+    return rest;
+  }
+  // The columns of M^-1 are c0, c1, c2 over det.
+  return (c0 * dd.x + c1 * dd.y + c2 * dd.z) / det;
+}

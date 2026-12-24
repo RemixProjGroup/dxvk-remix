@@ -354,6 +354,17 @@ namespace dxvk {
     // drops the instance's previous transform as well.
     Geometry* acquireGeometry(const Rc<DxvkContext>& ctx, const GeomKey& key, const SceneDraw& drawCall, bool* jumped = nullptr);
     void releaseGeometry(Geometry* geometry);
+    // rtx.wind.retainedUpdate: whether the wind-only path can move this geometry (updateWindInPlace): geometry an
+    // entry owns, with wind and no bones, updated before (two buffers of its own, so it keeps both and no copy of the
+    // rest pose is needed), whose mesh holds addressable 32-bit float positions and supported attribute formats.
+    bool windInPlaceReady(const Geometry& geometry, uint32_t frame) const;
+    // Moves the geometry to this wind without a geometry update: the batched deform reads the rest pose from the mesh
+    // and moves the current positions to the previous buffer first (no buffer swap, so the instance's buffers and
+    // bindless slots stay), and the BLAS is refit on the unchanged-scene path (AccelManager::queueWindRefit).
+    // False: nothing was queued (windInPlaceReady was not checked first).
+    bool updateWindInPlace(Geometry& geometry, const WindDeformState& wind);
+    // An in-place update changed what an instance uploads (its surface): the frame takes the full path, which uploads it.
+    void notifySceneChanged();
     // Smooth normals and skinning after the geometry was built or its vertices / pose updated (result: build/update).
     void finishGeometry(const Rc<DxvkContext>& ctx, const SceneDraw& drawCall, BlasEntry& blas, bool rebuilt);
     void settleLinked(const BlasEntry& blas);

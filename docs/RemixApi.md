@@ -1248,9 +1248,15 @@ scale.
   REMIXAPI_STRUCT_TYPE_INSTANCE_INFO_WIND_EXT)` answers 1 or later on a
   runtime that reads it. A flat struct; a runtime that does not know it
   ignores it.
-- Cost: one compute dispatch and one BLAS refit per wind instance and frame,
-  and one copy of the mesh's vertices per instance in VRAM. The `[WindDeform]`
-  log line counts instances and vertices.
+- Cost: one compute dispatch for all wind instances of a frame, one BLAS refit
+  per wind instance and frame, and one copy of the mesh's vertices per
+  instance in VRAM. A draw that repeats with only its wind changed does not
+  count as a scene change, so the rest of the scene's acceleration structures
+  stay as they are. Three options turn these parts off for a comparison:
+  `rtx.wind.batchedDeform`, `rtx.wind.retainedUpdate` and
+  `rtx.wind.fastTraceBlas` (the wind BLAS is built for fast tracing at its
+  rest pose). The pass has its own `[PerfGpu]` stage, `WindDeform`, and the
+  `[WindDeform]` log line counts instances, vertices, dispatches and refits.
 
 `REMIXAPI_WIND_MODEL_FO4_GRASS` (revision 2) is Fallout 4's grass wind as a
 shear of each placement. Chain it on a `DrawInstance` that carries
