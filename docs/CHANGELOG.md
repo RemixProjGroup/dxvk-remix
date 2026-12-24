@@ -31,9 +31,10 @@ Entry format:
 ## 2026-12-24
 
 ### The first rain no longer waits for its shaders
-The two compute shaders that move and spawn raster particles compiled in the frame of the first raindrop, which stopped the game for seconds when the shader cache was empty. With `rtx.rasterParticles.enable` on, they are now part of the shader preparation at start, or of the one that follows when the option is turned on later.
+The compute shaders that move, spawn and light raster particles compiled in the frame of the first raindrop or the first effect of a host, which stopped the game for seconds when the shader cache was empty. With `rtx.rasterParticles.enable` on, they are now part of the shader preparation at start, or of the one that follows when the option is turned on later.
 - Options: none.
 - Measured before the change, in a Fallout 4 session: `raster_particles_simulate` 1.4 s and `raster_particles_spawn` 1.8 s, one stop of 3.3 s. The stop after the change is not measured.
+- Measured, compile time cold on an RTX 5080, median of five: `raster_particles_spawn` 3.2 s, `raster_particles_simulate` 1.6 s, `raster_particles_host_light` 1.6 s. The first start with the option on compiles that much more, on the worker threads.
 - Commits: the commit that adds this entry.
 
 ### Shader compile times can be measured on a busy PC

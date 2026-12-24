@@ -801,6 +801,7 @@ namespace dxvk {
 
     RasterParticlesSimulateShader::getShader();
     RasterParticlesSpawnShader::getShader();
+    RasterParticlesHostLightShader::getShader();
   }
 
   void RtxRasterParticles::dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
