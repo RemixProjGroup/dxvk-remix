@@ -173,9 +173,13 @@ namespace interleaver {
     }
   }
 
-  bool formatConversionUintSupported(uint32_t format) {
+  bool formatConversionColorSupported(uint32_t format) {
     switch (format) {
     case SupportedVkFormats::VK_FORMAT_B8G8R8A8_UNORM:
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UNORM:
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32G32B32_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32G32B32A32_SFLOAT:
       return true;
     default:
       return false;
@@ -217,13 +221,49 @@ namespace interleaver {
     return float3(1, 1, 1);
   }
 
-  uint3 convert(uint32_t format, ReadBuffer(uint32_t) input, uint32_t index) {
+  uint32_t packColorChannel(float value) {
+    // A NaN fails the first comparison and becomes 0.
+    const float clamped = value > 0.0f ? (value < 1.0f ? value : 1.0f) : 0.0f;
+    return uint32_t(clamped * 255.0f + 0.5f);
+  }
+
+  // Packs a color into the B8G8R8A8_UNORM layout of the interleaved vertex.
+  uint32_t packColor(float r, float g, float b, float a) {
+    return packColorChannel(b) | (packColorChannel(g) << 8u) | (packColorChannel(r) << 16u) | (packColorChannel(a) << 24u);
+  }
+
+  // Returns the vertex color in the B8G8R8A8_UNORM layout of the interleaved vertex.
+  // Returns opaque white for a format that formatConversionColorSupported does not name.
+  uint32_t convertColor(uint32_t format, ReadBuffer(uint32_t) input, uint32_t index) {
     switch (format) {
     case SupportedVkFormats::VK_FORMAT_B8G8R8A8_UNORM:
-      // Passthrough format we support in other places
-      return uint3(input[index], 0, 0);
+      return input[index];
+    case SupportedVkFormats::VK_FORMAT_R8G8B8A8_UNORM:
+    {
+      const uint32_t data = input[index];
+      return (data & 0xFF00FF00u) | ((data >> 16u) & 0xFFu) | ((data & 0xFFu) << 16u);
     }
-    return uint3(1,1,1);
+    case SupportedVkFormats::VK_FORMAT_R16G16B16A16_SFLOAT:
+    {
+      const uint32_t rg = input[index];
+      const uint32_t ba = input[index + 1u];
+      return packColor(f16tof32(rg & 0xFFFFu), f16tof32(rg >> 16u), f16tof32(ba & 0xFFFFu), f16tof32(ba >> 16u));
+    }
+    case SupportedVkFormats::VK_FORMAT_R32G32B32_SFLOAT:
+    case SupportedVkFormats::VK_FORMAT_R32G32B32A32_SFLOAT:
+    {
+      const uint32_t r = input[index];
+      const uint32_t g = input[index + 1u];
+      const uint32_t b = input[index + 2u];
+      float alpha = 1.0f;
+      if (format == SupportedVkFormats::VK_FORMAT_R32G32B32A32_SFLOAT) {
+        const uint32_t a = input[index + 3u];
+        alpha = asfloat(a);
+      }
+      return packColor(asfloat(r), asfloat(g), asfloat(b), alpha);
+    }
+    }
+    return 0xFFFFFFFFu;
   }
 
 #ifndef __cplusplus
@@ -319,16 +359,6 @@ namespace interleaver {
       return value.zyxw;
     }
     return value;
-  }
-
-  // Packs a color into the B8G8R8A8_UNORM layout of the interleaved vertex.
-  uint32_t packExactColor(float4 color) {
-    const float4 c = saturate(color);
-    const uint32_t r = uint32_t(c.x * 255.0f + 0.5f);
-    const uint32_t g = uint32_t(c.y * 255.0f + 0.5f);
-    const uint32_t b = uint32_t(c.z * 255.0f + 0.5f);
-    const uint32_t a = uint32_t(c.w * 255.0f + 0.5f);
-    return b | (g << 8u) | (r << 16u) | (a << 24u);
   }
 
   // Returns the blend indices of one vertex packed into bytes, the first in the lowest byte, as gpu_skinning reads them.
@@ -427,7 +457,7 @@ namespace interleaver {
     if (cb.hasColor0) {
       float4 color0 = loadExactColor(cb.color0Format, srcColor0, srcVertexIndex * cb.color0Stride + cb.color0Offset);
       color0 = swizzleExact(color0, cb.decodeFlags, INTERLEAVE_DECODE_SWIZZLE_COLOR0);
-      dst[base + writeOffset++] = asfloat(packExactColor(color0));
+      dst[base + writeOffset++] = asfloat(packColor(color0.x, color0.y, color0.z, color0.w));
     }
   }
 #endif
@@ -472,8 +502,8 @@ namespace interleaver {
     }
 
     if (cb.hasColor0) {
-      uint3 color0 = convert(cb.color0Format, srcColor0, srcVertexIndex * cb.color0Stride + cb.color0Offset);
-      dst[idx * cb.outputStride + writeOffset++] = asfloat(color0.x);
+      const uint32_t color0 = convertColor(cb.color0Format, srcColor0, srcVertexIndex * cb.color0Stride + cb.color0Offset);
+      dst[idx * cb.outputStride + writeOffset++] = asfloat(color0);
     }
   }
 }

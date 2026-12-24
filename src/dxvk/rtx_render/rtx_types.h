@@ -416,6 +416,7 @@ struct GeometryBufferData {
 
   uint32_t* vertexColorData;
   size_t vertexColorStride;
+  VkFormat vertexColorFormat;
 
   GeometryBufferData(const RasterGeometry& geometryData) {
     if (geometryData.indexBuffer.defined()) {
@@ -463,9 +464,11 @@ struct GeometryBufferData {
       constexpr size_t colorSubElementSize = sizeof(std::uint32_t);
       vertexColorStride = geometryData.color0Buffer.stride() / colorSubElementSize;
       vertexColorData = (uint32_t*) geometryData.color0Buffer.mapPtr((size_t) geometryData.color0Buffer.offsetFromSlice());
+      vertexColorFormat = geometryData.color0Buffer.vertexFormat();
     } else {
       vertexColorStride = 0;
       vertexColorData = nullptr;
+      vertexColorFormat = VK_FORMAT_UNDEFINED;
     }
   }
 
@@ -488,9 +491,8 @@ struct GeometryBufferData {
     return *(Vector2*) (texcoordData + index * texcoordStride);
   }
 
-  uint32_t& getVertexColor(uint32_t index) const {
-    return vertexColorData[index * vertexColorStride];
-  }
+  // The color in the B8G8R8A8_UNORM layout, whatever the format of the buffer.
+  uint32_t getVertexColor(uint32_t index) const;
 };
 
 

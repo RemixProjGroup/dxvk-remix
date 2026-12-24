@@ -282,6 +282,10 @@ exe = executable('test_f16tof32',  files('test_f16tof32.cpp'),  include_director
 test('test_f16tof32', exe, env: test_env)
 tests += exe
 
+exe = executable('test_vertex_color_formats',  files('test_vertex_color_formats.cpp'),  include_directories : test_include_path, dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_vertex_color_formats', exe, env: test_env)
+tests += exe
+
 # SCCR: cone generator soundness against a brute-force reference (self-contained, no runtime link).
 exe = executable('test_pom_cone_map',  files('test_pom_cone_map.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_pom_cone_map', exe, env: test_env, timeout: 120)

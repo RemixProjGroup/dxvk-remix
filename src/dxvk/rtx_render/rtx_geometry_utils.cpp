@@ -1318,9 +1318,9 @@ namespace dxvk {
       args.color0Format = input.color0Buffer.vertexFormat();
       const bool color0Supported = decode != nullptr
         ? interleaver::exactFormatWords(args.color0Format) != 0
-        : interleaver::formatConversionUintSupported(args.color0Format);
+        : interleaver::formatConversionColorSupported(args.color0Format);
       if (!color0Supported) {
-        ONCE(Logger::warn(str::format("[rtx-interleaver] Unsupported color0 buffer format (", args.color0Format, "), skipping color0")));
+        ONCE(Logger::warn(str::format("[rtx-interleaver] Unsupported color0 buffer format (", args.color0Format, "), using white")));
       }
     }
 
@@ -1369,6 +1369,10 @@ namespace dxvk {
 
       ctx->writeToBuffer(output.buffer, 0, input.vertexCount * output.stride, dst);
     }
+  }
+
+  uint32_t GeometryBufferData::getVertexColor(uint32_t index) const {
+    return interleaver::convertColor(uint32_t(vertexColorFormat), vertexColorData, uint32_t(index * vertexColorStride));
   }
 
   void RtxGeometryUtils::describeInterleavedLayout(const RasterGeometry& input, bool forceNormals, InterleavedGeometryDescriptor& output) {

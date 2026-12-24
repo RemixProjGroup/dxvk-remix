@@ -802,8 +802,18 @@ namespace dxvk {
     } else if (!output.color0Buffer.defined() && drawCallState.getGeometryData().color0Buffer.defined()) {
       // Write the color buffer back to BVH if the color buffer is enabled again
       const DxvkBufferSlice slice = DxvkBufferSlice(output.historyBuffer[0]);
-      const auto& colorBuffer = drawCallState.getGeometryData().color0Buffer;
-      output.color0Buffer = RaytraceBuffer(slice, colorBuffer.offsetFromSlice(), colorBuffer.stride(), colorBuffer.vertexFormat());
+      if (input.isVertexDataInterleaved() && input.areFormatsGpuFriendly() && !forceNormals) {
+        const auto& colorBuffer = input.color0Buffer;
+        output.color0Buffer = RaytraceBuffer(slice, colorBuffer.offsetFromSlice(), colorBuffer.stride(), colorBuffer.vertexFormat());
+      } else {
+        // The vertices have the interleaver's own layout. They hold no colors when they were interleaved without them,
+        // and the stride tells the two apart.
+        RtxGeometryUtils::InterleavedGeometryDescriptor layout;
+        RtxGeometryUtils::describeInterleavedLayout(input, forceNormals, layout);
+        if (layout.stride == output.positionBuffer.stride()) {
+          output.color0Buffer = RaytraceBuffer(slice, layout.color0Offset, layout.stride, VK_FORMAT_B8G8R8A8_UNORM);
+        }
+      }
     }
 
     return result;
