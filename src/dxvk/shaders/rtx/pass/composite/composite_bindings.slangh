@@ -26,6 +26,7 @@
 #include "rtx/utility/shader_types.h"
 #include "numos/lib/atmosphere_args.h"
 #include "numos/lib/aerial_perspective_light.h"
+#include "numos/lib/haze_v3_volume.h"
 
 // Constants
 
@@ -67,7 +68,7 @@ layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
 Texture3D<float4> SkyApFroxelAux;
 
 layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
-Texture2D<float> SkyApTileDepth;
+Texture2D<float2> SkyApTileDepth;
 
 layout(binding = COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
 Texture2D<float4> SkyHazeReference;
@@ -80,6 +81,12 @@ SamplerState SkyHazeShapingSampler;
 
 layout(binding = COMPOSITE_SKY_HAZE_FAR_SUN_INPUT)
 Texture3D<float4> SkyHazeFarSun;
+
+layout(binding = COMPOSITE_SKY_HAZE_VOLUMES_INPUT)
+ConstantBuffer<HazeFogVolumeList> SkyHazeVolumes;
+
+layout(binding = COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT)
+StructuredBuffer<uint2> SkyHazeVolumeMask;
 
 layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
 StructuredBuffer<AerialPerspectiveLight> SkyApLights;

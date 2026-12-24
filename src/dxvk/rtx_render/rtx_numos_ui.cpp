@@ -794,6 +794,7 @@ namespace dxvk {
         setting("aerialPerspectiveFroxelDepthSlices", "Depth Slices", 1.0f, 16.0f, 256.0f);
         setting("aerialPerspectiveFroxelLinearDepthMeters", "Evenly Thin Slices Up To", 0.5f, 0.0f, 1000.0f, "%.1f m");
         setting("aerialPerspectiveFroxelMaxColumns", "Most Grid Columns Across the Screen", 1.0f, 0.0f, 4096.0f);
+        setting("aerialPerspectiveUpsampleDepthTolerance", "Outline Depth Tolerance (0 = Off)", 0.005f, 0.0f, 1.0f, "%.3f");
         setting("aerialPerspectiveHistoryFrames", "History Frames", 1.0f, 1.0f, 255.0f);
         setting("aerialPerspectiveMieAnisotropyMax", "Forward Scatter Cap", 0.01f, -1.0f, 1.0f, "%.2f");
         {

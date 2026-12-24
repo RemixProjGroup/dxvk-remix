@@ -7,6 +7,7 @@
 #include "rtx/pass/particles/raster_particles_common.h"
 #include "rtx/pass/composite/composite_binding_indices.h"
 #include "numos/lib/aerial_perspective_light.h"
+#include "numos/lib/haze_v3_volume.h"
 
 layout(binding = RASTER_PARTICLES_BINDING_ARGS)
 ConstantBuffer<RasterParticleArgs> particleArgs;
@@ -74,7 +75,8 @@ layout(binding = COMPOSITE_SKY_AP_SAMPLER)
 SamplerState SkyApSampler;
 
 // The rest of the composite's air inputs, so a particle takes the same air and haze in front of it as a surface at its
-// distance (rasterParticleAir): the near field, its tile depth and aux volume, the haze v3 inputs and the lamp lists.
+// distance (rasterParticleAir): the near field, its tile depth and aux volume, the haze v3 inputs with the
+// fog volumes, and the lamp lists.
 layout(binding = COMPOSITE_SKY_AP_NEAR_SCATTER_INPUT)
 Texture3D<float4> SkyApNearScatter;
 
@@ -82,7 +84,7 @@ layout(binding = COMPOSITE_SKY_AP_FROXEL_AUX_INPUT)
 Texture3D<float4> SkyApFroxelAux;
 
 layout(binding = COMPOSITE_SKY_AP_TILE_DEPTH_INPUT)
-Texture2D<float> SkyApTileDepth;
+Texture2D<float2> SkyApTileDepth;
 
 layout(binding = COMPOSITE_SKY_HAZE_REFERENCE_INPUT)
 Texture2D<float4> SkyHazeReference;
@@ -95,6 +97,12 @@ SamplerState SkyHazeShapingSampler;
 
 layout(binding = COMPOSITE_SKY_HAZE_FAR_SUN_INPUT)
 Texture3D<float4> SkyHazeFarSun;
+
+layout(binding = COMPOSITE_SKY_HAZE_VOLUMES_INPUT)
+ConstantBuffer<HazeFogVolumeList> SkyHazeVolumes;
+
+layout(binding = COMPOSITE_SKY_HAZE_VOLUME_MASK_INPUT)
+StructuredBuffer<uint2> SkyHazeVolumeMask;
 
 layout(binding = COMPOSITE_SKY_AP_LIGHTS_INPUT)
 StructuredBuffer<AerialPerspectiveLight> SkyApLights;

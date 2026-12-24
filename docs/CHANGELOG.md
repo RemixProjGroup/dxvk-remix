@@ -30,6 +30,16 @@ Entry format:
 
 ## 2026-12-24
 
+### v3 haze: clean outlines, and lamp halos that follow the fog volumes
+The sky composite and the raster particles now give NUMOS's v3 haze the surfaces of each haze grid column and the list of fog volumes. The haze in front of posts, roofs and the horizon no longer runs about one grid cell onto the sky or the scenery beside it, and a lamp's halo is as thick as the fog around the lamp: a lamp in a dense fog volume glows, and one in a volume that clears the fog has no halo.
+- Only `rtx.atmosphere.hazeMode` v3 changes. Legacy already kept its outlines apart, and it has no fog volumes.
+- Cost: up to four small texture reads per pixel, and a pixel beside an outline reads the haze grid four times instead of once. Lamp halos check at most eight volumes per point, and none where no volume touches the grid block.
+- Raster particles take the halo in the volumes too. They keep reading all grid columns around them, because they float in front of the surfaces.
+- Options: none added. The existing `rtx.atmosphere.aerialPerspectiveUpsampleDepthTolerance` (0.1) now applies to v3 as well, 0 turns the outline part off, and it has a control in the developer menu under Atmosphere > Haze > Quality & scattering limits.
+- Presets: they do not set it. It is a small fixed cost, and without it the picture is wrong and not only coarser.
+- Commits: the commit that adds this entry.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md)
+
 ### NUMOS: ways to make the v3 haze and the clouds cheaper, all off
 NUMOS 0ff98fd → 249f70f brings the haze and cloud speed work of the Fallout 4 line onto this trunk, with this trunk's fog volumes, clear zone and Ground Level: Auto kept. Every new option is off, and the shaders of an option are compiled only once it is on, so a host that uses none of them compiles, stores and draws nothing for them.
 - Fog light: `hazeFogLightTable` works the fog's sky light out once a frame per height and looks it up.

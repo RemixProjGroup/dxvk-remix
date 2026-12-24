@@ -234,8 +234,11 @@ centre. The point is projected into the render-resolution pixel it is seen in (c
 composite's own functions run for that pixel's ray at the point's distance, from the composite's inputs
 (`RtxNumos::bindCompositeResources`):
 
-- under `rtx.atmosphere.hazeMode` v3 or reference, NUMOS's haze composite (`numosApplyHaze`): the near-field haze
-  froxels, the glow of local lights in the air, and the fog and far field beyond the froxel range;
+- under `rtx.atmosphere.hazeMode` v3 or reference, NUMOS's haze composite (`numosApplyHazeWith`): the near-field haze
+  froxels, the glow of local lights in the air with the fog volumes around them, and the fog and far field beyond the
+  froxel range. The composite leaves out grid columns whose surfaces are far from its pixel
+  (`rtx.atmosphere.aerialPerspectiveUpsampleDepthTolerance`), a particle takes all columns around it, because it floats
+  in front of the surfaces;
 - under the legacy aerial perspective, `numosEvaluateAir` and `numosApplyAir`: the near-field froxels, the local
   light glow, the height fog and the far field.
 

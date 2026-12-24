@@ -126,9 +126,9 @@ vec3 rasterHostHazeGlow(vec3 position)
   const vec3 dirYUp = normalize(worldToAtmosphereYUp(dirWorld, skyArgs.isZUp != 0u, skyArgs.flipUpAxis != 0u));
   const float forwardPerDistance = max(abs(view.z) / distance, 1e-6f);
   const float rangeDistance = skyArgs.apFroxelRange / forwardPerDistance;
-  return hazeGlow(SkyApLights, SkyApLightClusters, SkyHazeShapingAtlas, SkyHazeShapingSampler, SkyApNearScatter,
-                  SkyApFroxelAux, skyArgs.hazeLocalShadow != 0u, SkyApSampler, skyArgs, screenUv, dirWorld, dirYUp,
-                  forwardPerDistance, min(distance, rangeDistance));
+  return hazeGlow(SkyHazeVolumes, SkyHazeVolumeMask, SkyApLights, SkyApLightClusters, SkyHazeShapingAtlas,
+                  SkyHazeShapingSampler, SkyApNearScatter, SkyApFroxelAux, skyArgs.hazeLocalShadow != 0u, SkyApSampler,
+                  skyArgs, screenUv, dirWorld, dirYUp, forwardPerDistance, min(distance, rangeDistance));
 }
 
 // The haze v3 air past the froxel range in front of a corner (NUMOS radiance scale): the fog beyond the range and the

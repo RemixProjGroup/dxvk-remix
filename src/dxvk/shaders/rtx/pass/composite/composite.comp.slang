@@ -766,9 +766,9 @@ void applyAerialPerspective(
     vec3 v3NearInScatter;
     numosApplyHaze(cb.camera, skyArgs, cb.skyHostSkyOverride != 0, SkyApNearScatter, SkyHazeReference,
       gHazePrimaryLayer, SkyApFarScatter, SkyApFarTransmittance, SkyHazeFarSun, SkyApFroxelAux, SkyApSampler, SkyApLights,
-      SkyApLightClusters, SkyHazeShapingAtlas, SkyHazeShapingSampler, pixelCoordinate, primaryMiss,
-      viewDistance, volumeAttenuation, radianceThroughput, cloudOverPixel, radianceOutput, inScatter, transmittance,
-      v3NearInScatter);
+      SkyApLightClusters, SkyHazeShapingAtlas, SkyHazeShapingSampler, SkyHazeVolumes, SkyHazeVolumeMask,
+      SkyApTileDepth, pixelCoordinate, primaryMiss, viewDistance, volumeAttenuation, radianceThroughput, cloudOverPixel,
+      radianceOutput, inScatter, transmittance, v3NearInScatter);
     if (gHazePrimaryLayer)
     {
       storeHazeDebugView(pixelCoordinate, inScatter, transmittance, v3NearInScatter);
