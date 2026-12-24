@@ -65,7 +65,14 @@ namespace dxvk {
     const DxvkComputePipelineStateInfo& state) {
     DxvkComputePipelineInstance* instance = nullptr;
 
-    { std::lock_guard<sync::Spinlock> lock(m_mutex);
+    { std::unique_lock<sync::Spinlock> lock(m_mutex, std::try_to_lock);
+      if (!lock.owns_lock()) {
+        // A worker is creating this pipeline.
+        const auto waitStart = std::chrono::steady_clock::now();
+        lock.lock();
+        m_pipeMgr->m_cache->noteBackgroundWait(
+          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count());
+      }
 
       instance = this->findInstance(state);
 

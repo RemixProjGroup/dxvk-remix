@@ -356,7 +356,13 @@ namespace dxvk {
     counts.onDemandMicroseconds = m_onDemandMicroseconds.load();
     counts.backgroundCompiled = m_backgroundCompiled.load();
     counts.backgroundMicroseconds = m_backgroundMicroseconds.load();
+    counts.backgroundWaitMicroseconds = m_backgroundWaitMicroseconds.load();
     return counts;
+  }
+
+
+  void DxvkPipelineCache::noteBackgroundWait(double milliseconds) {
+    m_backgroundWaitMicroseconds.fetch_add(uint64_t(milliseconds * 1000.0));
   }
 
 

@@ -28,6 +28,16 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Fix: the first start no longer compiles the shaders for coats and OpenPBR materials one by one
+Materials with BSDF layers (a clear coat, OpenPBR inputs, and thin film or thin leaves outside the Legacy BSDF) use a second set of shaders, which the startup prewarm did not know about. The first 3D frame asked for them one after another and waited for each, after the wait screen had closed. All of them are now queued as soon as the first such material is in the scene, so they compile in parallel. Before the first 3D frame the wait screen covers them. If the material appears later in the game, frames go on and show it without its layers until its shaders are ready.
+- The prewarm of the passes registered with `PREWARM_SHADER_PIPELINE` also runs for a second device now. It used to run once per process.
+- Log: `[ShaderPrewarm] first material with BSDF layers` when they are queued. The report on the first 10 s of 3D frames says how long frames waited for shaders a worker was compiling, and the log names these shaders correctly.
+- Measured before the fix: 13 such pipelines on a cold cache kept the first 3D frame of one game waiting for 111 s, on a busy PC. Not measured yet with the fix.
+- Commits: the commit that adds this entry.
+- Docs: [ShaderVariants.md](ShaderVariants.md)
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

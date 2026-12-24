@@ -26,6 +26,7 @@
 #include "rtx_asset_replacer.h"
 #include "rtx_context.h"
 #include "rtx_options.h"
+#include "rtx_fork_frame_features.h"
 #include "rtx_fork_light_bvh.h"
 #include "../../util/thread.h"
 #include "dxvk_context.h"
@@ -323,15 +324,82 @@ namespace dxvk {
     registerPrewarmShaders();
     const uint32_t queued = pipelineManager.remixShaderQueuedCount() - queuedBefore;
     const std::string changed = RtxOptionManager::takeChangedOptionNames();
+    m_bsdfLayersOutdated = true;
     if (queued == 0) {
       return;
     }
+    m_otherShadersQueued = true;
     Logger::info(str::format("[ShaderPrewarm] options changed (", changed, "): ", queued, " pipelines queued for the new settings",
                              m_raytracedFrameSeen ? "" : ", before the first 3D frame"));
 
     // Before the first 3D frame, the wait screen covers these like the startup prewarm.
     if (!m_raytracedFrameSeen && !m_startupPrewarmRunning) {
       beginPrewarmTracking("prewarm for the changed settings", queuedBefore);
+    }
+  }
+
+  uint32_t RtxInitializer::registerBsdfLayersShaders() {
+    DxvkPipelineManager& pipelineManager = m_device->getCommon()->pipelineManager();
+    const uint32_t queuedBefore = pipelineManager.remixShaderQueuedCount();
+    m_bsdfLayersOutdated = false;
+    ShaderManager::getInstance()->setTwinSuffix("layers");
+    registerPrewarmShaders();
+    AutoShaderPipelinePrewarmer::prewarmComputePipelines(pipelineManager);
+    return pipelineManager.remixShaderQueuedCount() - queuedBefore;
+  }
+
+  void RtxInitializer::setBsdfLayersPrewarm(BsdfLayersPrewarm state) {
+    m_bsdfLayersPrewarm = state;
+    // Later option changes register the kernels that frames use. A ray traced frame sets the suffix again before its
+    // first pass (RtxContext::injectRTX).
+    ShaderManager::getInstance()->setTwinSuffix(state == BsdfLayersPrewarm::Ready ? "layers" : nullptr);
+  }
+
+  void RtxInitializer::updateBsdfLayersPrewarm() {
+    if (m_bsdfLayersPrewarm == BsdfLayersPrewarm::Ready) {
+      return;
+    }
+    DxvkPipelineManager& pipelineManager = m_device->getCommon()->pipelineManager();
+
+    if (m_bsdfLayersPrewarm == BsdfLayersPrewarm::Compiling) {
+      if (pipelineManager.remixShaderCompilationCount() > 0) {
+        return;
+      }
+      std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
+      m_otherShadersQueued = false;
+      if (m_bsdfLayersOutdated && registerBsdfLayersShaders() > 0) {
+        setBsdfLayersPrewarm(BsdfLayersPrewarm::Compiling);
+        return;
+      }
+      setBsdfLayersPrewarm(BsdfLayersPrewarm::Ready);
+      Logger::info("[ShaderPrewarm] the shaders for materials with BSDF layers are ready");
+      return;
+    }
+
+    if (!selectsBsdfLayersKernels(m_device->getCommon()->getSceneManager())) {
+      return;
+    }
+    if (!prewarmEnabled()) {
+      m_bsdfLayersPrewarm = BsdfLayersPrewarm::Ready;
+      return;
+    }
+
+    std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
+    const uint32_t queuedBefore = pipelineManager.remixShaderQueuedCount();
+    // Shaders of the startup prewarm or of an option change that are still compiling, which the frame needs.
+    m_otherShadersQueued = pipelineManager.remixShaderCompilationCount() > 0;
+    const uint32_t queued = registerBsdfLayersShaders();
+    // Without async compilation or its worker threads, frames compile what they bind.
+    const bool compilesAside = m_raytracedFrameSeen && queued > 0 && RtxOptions::Shader::enableAsyncCompilation() &&
+                               pipelineManager.hasStateCache();
+    setBsdfLayersPrewarm(compilesAside ? BsdfLayersPrewarm::Compiling : BsdfLayersPrewarm::Ready);
+    Logger::info(str::format("[ShaderPrewarm] first material with BSDF layers: ", queued, " pipelines queued",
+                             compilesAside ? ", and frames show it without its layers until they are ready" :
+                             m_raytracedFrameSeen ? "" : ", before the first 3D frame"));
+
+    // Before the first 3D frame, the wait screen covers these like the startup prewarm.
+    if (queued > 0 && !m_raytracedFrameSeen && !m_startupPrewarmRunning) {
+      beginPrewarmTracking("prewarm for materials with BSDF layers", queuedBefore);
     }
   }
 
@@ -364,9 +432,10 @@ namespace dxvk {
     const uint64_t onDemandMs = (counts.onDemandMicroseconds - m_firstFramesCountsBase.onDemandMicroseconds) / 1000;
     const uint32_t background = counts.backgroundCompiled - m_firstFramesCountsBase.backgroundCompiled;
     const uint64_t backgroundMs = (counts.backgroundMicroseconds - m_firstFramesCountsBase.backgroundMicroseconds) / 1000;
+    const uint64_t waitedMs = (counts.backgroundWaitMicroseconds - m_firstFramesCountsBase.backgroundWaitMicroseconds) / 1000;
     Logger::info(str::format("[ShaderPrewarm] first ", uint32_t(kFirstFramesReportSeconds), " s of 3D frames: ", onDemand,
                              " pipelines compiled on demand (", onDemandMs, " ms the frames waited), ", background,
-                             " compiled in the background (", backgroundMs, " ms)"));
+                             " compiled in the background (", backgroundMs, " ms, of which the frames waited ", waitedMs, " ms)"));
     // Every pipeline compiled since the startup prewarm finished, the wait screen and the first 3D frames included.
     Logger::info(str::format("[ShaderPrewarm] missed by the prewarm: ", cache->lateCompileList()));
   }

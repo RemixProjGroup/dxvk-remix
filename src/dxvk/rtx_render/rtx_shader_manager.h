@@ -43,9 +43,7 @@ public: \
   static const char* getName() { return #code; } \
   static const VkShaderStageFlagBits getStage() { return stage; } \
   static Rc<DxvkShader> getShader() { \
-    Rc<DxvkShader> shader = ShaderManager::getInstance()->getShader<className>(); \
-    shader->setDebugName(getName()); \
-    return shader; \
+    return ShaderManager::getInstance()->getShader<className>(); \
    } \
   struct Ctor { Ctor() { if (getStage() == VK_SHADER_STAGE_COMPUTE_BIT) AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([]{ return className::getShader(); }); }}; \
   static Ctor ctor;
@@ -175,20 +173,16 @@ namespace dxvk {
   class AutoShaderPipelinePrewarmer {
     inline static dxvk::mutex s_listMutex;
     inline static std::vector<std::function<Rc<DxvkShader>()>> s_shaderGetters;
-    inline static bool s_prewarmed = false;
 
   public:
     static void registerComputeShaderForPrewarm(std::function<Rc<DxvkShader>()> getShader) {
       std::lock_guard lock(s_listMutex);
 
-      if (s_prewarmed) {
-        Logger::debug("Attempted to prewarm shader after prewarming was complete.");
-        return;
-      }
-
       s_shaderGetters.push_back(getShader);
     }
 
+    // Can run again: a shader that exists is looked up, so only what the ShaderManager does not have yet compiles. That is
+    // every shader for a new device, and the twins after ShaderManager::setTwinSuffix.
     static void prewarmComputePipelines(DxvkPipelineManager& pipelineManager) {
       std::lock_guard lock(s_listMutex);
 
@@ -202,9 +196,6 @@ namespace dxvk {
           Logger::warn(str::format("Attempted to prewarm shader (name=", shader->debugName(), ", stage=", shader->stage(), ") when currently only automatic prewarming for compute shaders is supported."));
         }
       }
-
-      s_shaderGetters.clear();
-      s_prewarmed = true;
     }
   };
 

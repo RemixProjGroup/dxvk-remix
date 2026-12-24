@@ -587,8 +587,10 @@ namespace dxvk {
     // Shaders an option change made reachable are queued before this frame decides whether to ray trace,
     // so a frame that would need them skips ray tracing while they compile instead of waiting for them.
     common->getRtxInitializer().refreshPrewarm();
+    common->getRtxInitializer().updateBsdfLayersPrewarm();
     const auto isRaytracingEnabled = RtxOptions::enableRaytracing();
-    const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0;
+    const auto asyncShaderCompilationActive = RtxOptions::Shader::enableAsyncCompilation() && common->pipelineManager().remixShaderCompilationCount() > 0 &&
+      !common->getRtxInitializer().compilesOnlyBsdfLayers();
 
     // Whether a ray-traced scene is actually being rendered this frame.
     const bool isCameraValid = getSceneManager().getCamera().isValid(m_device->getCurrentFrameId());
