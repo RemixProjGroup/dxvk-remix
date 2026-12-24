@@ -93,16 +93,23 @@ namespace {
     check(a.holds == 0 && b.holds == 0, "both textures are free");
   }
 
-  void testClearedCacheWithLiveInstances() {
+  // The cache is emptied while two instances live, and gives out its slots again in another order.
+  void testSlotsGivenOutAgain() {
     Uses uses;
     Texture a;
     Texture b;
     uses.retain(5, &a, hold, letGo);
-    uses.letGoOfTextures(letGo);
-    check(a.holds == 0 && uses.uses(5) == 1, "the texture goes, the use stays counted");
+    uses.retain(6, &b, hold, letGo);
+    // The first instance finds its texture at slot 6 now, and the second one at slot 5.
+    uses.release(5, letGo);
+    uses.retain(6, &a, hold, letGo);
+    check(a.holds == 1 && b.holds == 0, "slot 6 holds the texture it was given now");
+    uses.release(6, letGo);
     uses.retain(5, &b, hold, letGo);
-    check(uses.release(5, letGo) && b.holds == 1, "the old instance's release leaves the new texture in use");
-    check(uses.release(5, letGo) && b.holds == 0, "the new instance's release frees it");
+    check(a.holds == 1 && b.holds == 1, "both textures are in use again");
+    uses.release(6, letGo);
+    uses.release(5, letGo);
+    check(a.holds == 0 && b.holds == 0, "both textures are free");
   }
 
   void testReleaseWithoutRetain() {
@@ -129,7 +136,7 @@ int main() {
     testTwoSlotsOfOneTexture();
     testSlotGivenToAnotherTexture();
     testTrackedTextureReplaced();
-    testClearedCacheWithLiveInstances();
+    testSlotsGivenOutAgain();
     testReleaseWithoutRetain();
     testReset();
   } catch (const dxvk::DxvkError& error) {

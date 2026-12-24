@@ -1222,8 +1222,9 @@ namespace dxvk {
     static_assert(SAMPLER_FEEDBACK_INVALID == UINT16_MAX, "SAMPLER_FEEDBACK_INVALID must be 0xFFFF for memset fill to be correct");
     memset(m_sf.m_related, 0xFF, SAMPLER_FEEDBACK_MAX_TEXTURE_COUNT * SAMPLER_FEEDBACK_RELATED_PER_TEX * sizeof(m_sf.m_related[0]));
 
+    // The slots in m_slotUses keep their textures. An instance retains again only when its material index changes,
+    // and a material whose textures come back at the same indices keeps its index.
     m_textureCache.clear();
-    m_slotUses.letGoOfTextures([this](const Rc<ManagedTexture>& tex) { letGoOfTexture(*tex); });
     ++m_textureCacheGeneration;
   }
 

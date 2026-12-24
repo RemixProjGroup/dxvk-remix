@@ -30,6 +30,7 @@ namespace dxvk {
   // A used slot holds the texture that its last retain found there, so that texture counts as used until the slot is free.
   // The cache can give a slot to another texture while instances still use it, for example when a host destroys a texture
   // it draws with. The releases of those instances then never count against the new texture.
+  // An emptied cache changes nothing here. Its slots hold their textures until the next retain finds another one there.
   // TextureHandle is a pointer or smart pointer. A null handle is a slot whose texture needs no tracking.
   template<typename TextureHandle>
   class TextureSlotUses {
@@ -72,18 +73,12 @@ namespace dxvk {
       return slot < m_slots.size() ? m_slots[slot].uses : 0;
     }
 
-    // For an emptied cache whose instances still exist. Their uses stay counted until they release them.
-    template<typename LetGo>
-    void letGoOfTextures(LetGo&& letGo) {
-      for (Slot& entry : m_slots) {
-        letGoOf(entry, letGo);
-      }
-    }
-
     // For when no instance exists any more.
     template<typename LetGo>
     void reset(LetGo&& letGo) {
-      letGoOfTextures(letGo);
+      for (Slot& entry : m_slots) {
+        letGoOf(entry, letGo);
+      }
       m_slots.clear();
     }
 
