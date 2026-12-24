@@ -25,6 +25,8 @@
 // The base variant leaves that code out, because it raises the register count of the whole pass.
 // The haze check variant adds the haze check debug views (applyHazeCheckViews), which evaluate the haze
 // several more times. Only those views use it, so the startup prewarm does not compile it.
+// The Legacy variant leaves the v3 haze out, whose code and registers Legacy would pay for without using them. The plain
+// variant holds both and draws until the Legacy one is compiled.
 // The haze lookups variants read what NUMOS works out ahead for the v3 haze (the fog light table, the stored rolling fog
 // noise and the sky fog table), and the second one also takes the sky's fog for clouds far above the fog. They run only
 // while an option asks for one of these (numos_features::compositeHaze), and only then are they compiled.
@@ -33,30 +35,42 @@
 //!>       COMPOSITE_SKY_PROVIDER=0
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
 //!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_LEGACY=0
 //!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
 
 //!variant composite_sky_provider.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
 //!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_LEGACY=0
+//!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
+
+//!variant composite_sky_provider_legacy.comp
+//!>       COMPOSITE_SKY_PROVIDER=1
+//!>       COMPOSITE_HAZE_CHECK_VIEWS=0
+//!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_LEGACY=1
 //!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
 
 //!variant composite_sky_provider_haze_check.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=1
 //!>       COMPOSITE_HAZE_LOOKUPS=0
+//!>       COMPOSITE_HAZE_LEGACY=0
 //!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
 
 //!variant composite_sky_provider_haze_lookups.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
 //!>       COMPOSITE_HAZE_LOOKUPS=1
+//!>       COMPOSITE_HAZE_LEGACY=0
 //!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=0
 
 //!variant composite_sky_provider_haze_lookups_cloud_fog.comp
 //!>       COMPOSITE_SKY_PROVIDER=1
 //!>       COMPOSITE_HAZE_CHECK_VIEWS=0
 //!>       COMPOSITE_HAZE_LOOKUPS=1
+//!>       COMPOSITE_HAZE_LEGACY=0
 //!>       COMPOSITE_HAZE_CLOUD_FOG_SHORTCUT=1
 
 //!end-variants
@@ -82,9 +96,14 @@
 #include "rtx/algorithm/accumulate.slangh"
 #include "rtx/pass/sparse_rendering/sparse_rendering.slangh"
 #include "rtx/pass/sparse_rendering/compact_active_pixels.slangh"
+#if COMPOSITE_HAZE_LEGACY
+#define NUMOS_HAZE_V3 0  // leaves the v3 haze out of NUMOS's helpers (haze_v3.slangh)
+#endif
 #include "numos/host/numos_host.slangh"
 
 static const bool kSkyProvider = COMPOSITE_SKY_PROVIDER != 0;
+// Whether the variant holds the v3 haze.
+#define COMPOSITE_HAZE_V3 (COMPOSITE_SKY_PROVIDER && !COMPOSITE_HAZE_LEGACY)
 
 float3 sampleDomeLightTexture(Sampler2D<float3> DomeLight, float3 worldDirection, float4x4 worldToDomeLightTransform)
 {
@@ -779,6 +798,7 @@ void applyAerialPerspective(
   }
   const float scale = cb.skyRadianceScale;
   radianceOutput *= scale;
+#if COMPOSITE_HAZE_V3
   if (skyArgs.apHazeMode != kHazeModeLegacy)
   {
     const vec3 skyInput = radianceOutput;
@@ -807,6 +827,7 @@ void applyAerialPerspective(
     radianceOutput /= scale;
     return;
   }
+#endif
   numosApplyAerialPerspective(cb.camera, skyArgs, cb.skyHostSkyOverride != 0,
     SkyApNearScatter, SkyApTileDepth, SkyApFarScatter, SkyApFarTransmittance, SkyApFroxelAux, SkyApLights, SkyApLightClusters,
     SkyApSampler, pixelCoordinate, primaryMiss, viewDistance, volumeAttenuation, radianceThroughput,
@@ -910,7 +931,7 @@ PsrReflectedHaze psrReflectedHaze(vec3 surfacePosition, vec3 reflectedDirection,
                                   vec2 surfaceVisibility)
 {
   PsrReflectedHaze r = psrReflectedHazeNone();
-#if COMPOSITE_SKY_PROVIDER
+#if COMPOSITE_HAZE_V3
   r.inScatter = numosHazeSegment(skyArgs, surfacePosition, reflectedDirection, max(segmentLength, 0.0f), 2u,
                                  /*includeAir=*/ true, surfaceVisibility, r.transmittance)
               * weight / cb.skyRadianceScale;
@@ -1330,15 +1351,16 @@ vec4 compositeResult(
       secondaryWeight = secondaryHit ? saturate(secondaryAttenuation) : vec3(0.0f);
 
       // With both reflection and transmission the transmission is the primary path and the reflection the secondary.
-      const bool v3Reflection = skyArgs.apHazeMode != kHazeModeLegacy && cb.skyCameraInMedium == 0 &&
-                                geometryFlags.performPSRR && dot(foreground.rgb, foreground.rgb) > 0.25f;
+      const bool v3Reflection = COMPOSITE_HAZE_V3 != 0 && skyArgs.apHazeMode != kHazeModeLegacy &&
+                                cb.skyCameraInMedium == 0 && geometryFlags.performPSRR &&
+                                dot(foreground.rgb, foreground.rgb) > 0.25f;
       const bool primaryReflected = v3Reflection && primaryHit && !geometryFlags.performPSTR;
       const bool secondaryReflected = v3Reflection && secondaryHit && geometryFlags.performPSTR;
       if (primaryReflected || secondaryReflected) {
         const vec3 reflectedDirection = normalize(foreground.rgb);
         const vec3 surfacePosition = cameraGetWorldPosition(cb.camera) + primaryRayDirections.worldDirection * psrSurfaceDistance;
 
-#if COMPOSITE_SKY_PROVIDER
+#if COMPOSITE_HAZE_V3
         const vec2 surfaceVisibility = numosHazeSurfaceVisibility(cb.camera, skyArgs, SkyApFroxelAux, SkyApSampler,
                                                                   pixelCoordinate, psrSurfaceDistance);
 #else

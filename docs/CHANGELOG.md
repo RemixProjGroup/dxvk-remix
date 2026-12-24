@@ -30,6 +30,13 @@ Entry format:
 
 ## 2026-12-24
 
+### Legacy haze has a sky composite of its own
+The sky composite held the code of both hazes, so `rtx.atmosphere.hazeMode` Legacy paid for the v3 haze's registers without using them. `composite_sky_provider_legacy` leaves the v3 haze out. The picture is the same.
+- The plain variant draws until the Legacy one is compiled in the background, so a Legacy host compiles one more pipeline at its first start and no frame waits for it. A host without the sky module compiles nothing more than before.
+- Options: none.
+- Presets: nothing to set, because the picture does not change.
+- Commits: the commit that adds this entry.
+
 ### v3 haze: the sky composite reads the haze lookups
 The sky composite takes its fog from `rtx.atmosphere.hazeFogLightTable` and its wisps from `rtx.atmosphere.hazeRollNoiseTexture` while they are on, and two more options now take effect: `hazeSkyFogLut` looks the fog in front of the sky up in a table made once a frame, and `hazeCloudFogShortcut` gives a cloud far above the fog the sky's fog, so a pixel does not work it out twice.
 - The code sits in two composite variants, `composite_sky_provider_haze_lookups` and `composite_sky_provider_haze_lookups_cloud_fog`. A host that uses none of the four options compiles neither, and its composite is the same as before. The variant the configured options need is compiled in the background, from the start or from when an option is turned on. The plain one draws until it is ready, so no frame waits for it.

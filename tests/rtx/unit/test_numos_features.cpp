@@ -179,7 +179,10 @@ namespace {
   }
 
   void compositeVariants() {
-    check(compositeHaze(numos::Settings()) == CompositeHaze::Plain, "the default settings take the plain composite");
+    check(compositeHaze(numos::Settings()) == CompositeHaze::Legacy, "the default settings take the Legacy composite");
+    numos::Settings reference;
+    reference.hazeMode = 2;
+    check(compositeHaze(reference) == CompositeHaze::Plain, "the haze reference takes the plain composite");
     check(compositeHaze(hazeV3()) == CompositeHaze::Plain, "v3 haze without lookups takes the plain composite");
     for (uint32_t mask = 0; mask < 16u; ++mask) {
       numos::Settings s = hazeV3();
@@ -191,7 +194,7 @@ namespace {
                                  : mask != 0u ? CompositeHaze::Lookups : CompositeHaze::Plain),
             "the composite variant follows the lookups");
       s.hazeMode = 0;
-      check(compositeHaze(s) == CompositeHaze::Plain, "Legacy haze reads no lookups");
+      check(compositeHaze(s) == CompositeHaze::Legacy, "Legacy haze reads no lookups");
     }
   }
 

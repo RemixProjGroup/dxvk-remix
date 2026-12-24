@@ -174,14 +174,18 @@ namespace dxvk {
 
     // The haze code the sky composite is compiled with (composite.comp.slang's sky provider variants).
     enum class CompositeHaze : uint32_t {
-      Plain,            // the haze without lookups
+      Plain,            // Legacy and v3 without lookups
+      Legacy,           // Legacy alone
       Lookups,          // reads the fog light table, the stored rolling fog noise and the sky fog table while NUMOS has them
       LookupsCloudFog,  // the same, with the cloud fog shortcut
       Count
     };
 
-    // The variant that draws what the settings ask for. The plain one draws them as well, without what the lookups save.
+    // The variant that draws what the settings ask for. The plain one draws the same haze at a higher cost.
     inline CompositeHaze compositeHaze(const numos::Settings& s) {
+      if (s.hazeMode == 0) {
+        return CompositeHaze::Legacy;
+      }
       if (isOn(Feature::CloudFogShortcut, s)) {
         return CompositeHaze::LookupsCloudFog;
       }

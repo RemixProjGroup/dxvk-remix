@@ -42,6 +42,7 @@
 
 #include <rtx_shaders/composite.h>
 #include <rtx_shaders/composite_sky_provider.h>
+#include <rtx_shaders/composite_sky_provider_legacy.h>
 #include <rtx_shaders/composite_sky_provider_haze_check.h>
 #include <rtx_shaders/composite_sky_provider_haze_lookups.h>
 #include <rtx_shaders/composite_sky_provider_haze_lookups_cloud_fog.h>
@@ -195,9 +196,9 @@ namespace dxvk {
       BACKGROUND_COMPILE()
     };
 
-    // The sky provider variants are used only while a sky provider renders, the haze check variant only while a haze
-    // check debug view is shown, and the haze lookups variants only while an option asks for them, see
-    // composite.comp.slang.
+    // The sky provider variants are used only while a sky provider renders, the Legacy variant only with the Legacy
+    // haze, the haze check variant only while a haze check debug view is shown, and the haze lookups variants only while
+    // an option asks for them, see composite.comp.slang.
     Rc<DxvkShader> getCompositeShader(bool skyProviderActive, uint32_t debugView, CompositeHaze haze) {
       if (!skyProviderActive) {
         return CompositeShader::getShader();
@@ -206,6 +207,8 @@ namespace dxvk {
         return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, CompositeShader, composite_sky_provider_haze_check);
       }
       switch (haze) {
+      case CompositeHaze::Legacy:
+        return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, BackgroundCompositeShader, composite_sky_provider_legacy);
       case CompositeHaze::Lookups:
         return GET_SHADER_VARIANT(VK_SHADER_STAGE_COMPUTE_BIT, BackgroundCompositeShader, composite_sky_provider_haze_lookups);
       case CompositeHaze::LookupsCloudFog:
@@ -221,7 +224,8 @@ namespace dxvk {
         AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] {
           return getCompositeShader(true, DEBUG_VIEW_DISABLED, CompositeHaze::Plain);
         });
-        // The variant the configured options run with, which is the plain one while they are off.
+        // The variant the configured options run with. It is the plain one while the sky module does not run, or draws
+        // its v3 haze without lookups.
         AutoShaderPipelinePrewarmer::registerComputeShaderForPrewarm([] {
           return getCompositeShader(true, DEBUG_VIEW_DISABLED, RtxNumos::configuredCompositeHaze());
         });
