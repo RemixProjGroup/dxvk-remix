@@ -909,6 +909,9 @@ namespace dxvk {
     m_instanceManager.notifySceneChanged();
     m_drawCallTracker.shiftOrigin(delta);
     m_retainedScene->shiftOrigin(delta);
+    m_lightManager.shiftOrigin(delta);
+    m_gameLights->shiftOrigin(delta);
+    m_rayPortalManager.shiftOrigin(delta);
     for (RetainedExternalDraw& draw : m_retainedExternalDraws) {
       draw.base.onShift(m_retainedScene->origin(), frame);
     }

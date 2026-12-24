@@ -234,6 +234,8 @@ struct RtSphereLight {
     const XXH64_hash_t forceHash = kForceHashDefaultValue);
 
   void applyTransform(const Matrix4& lightToWorld);
+  // The hash follows the position, unless the light was created with a forced hash.
+  void shiftOrigin(const Vector3d& delta);
 
   void writeGPUData(unsigned char* data, std::size_t& offset, bool ignoreViewModel = false, const RtLightGoboGPUData* pGobo = nullptr) const;
 
@@ -298,6 +300,7 @@ struct RtRectLight {
     float volumetricRadianceScale = kVolumetricRadianceScaleDefaultValue);
 
   void applyTransform(const Matrix4& lightToWorld);
+  void shiftOrigin(const Vector3d& delta);
 
   void writeGPUData(unsigned char* data, std::size_t& offset, bool ignoreViewModel = false) const;
 
@@ -381,6 +384,7 @@ struct RtDiskLight {
     float volumetricRadianceScale = kVolumetricRadianceScaleDefaultValue);
 
   void applyTransform(const Matrix4& lightToWorld);
+  void shiftOrigin(const Vector3d& delta);
 
   void writeGPUData(unsigned char* data, std::size_t& offset, bool ignoreViewModel = false) const;
 
@@ -461,6 +465,7 @@ struct RtCylinderLight {
     const Vector3& radiance, float volumetricRadianceScale = kVolumetricRadianceScaleDefaultValue);
 
   void applyTransform(const Matrix4& lightToWorld);
+  void shiftOrigin(const Vector3d& delta);
 
   void writeGPUData(unsigned char* data, std::size_t& offset, bool ignoreViewModel = false) const;
 
@@ -596,7 +601,9 @@ struct RtLight {
   ~RtLight();
 
   void applyTransform(const Matrix4& lightToWorld);
-
+  // The render origin moved (rtx_render_origin.h): every light but a distant one moves by delta, with its anti-culling
+  // state. The hash follows the position. The buffer slot, the identity and the gobo stay.
+  void shiftOrigin(const Vector3d& delta);
   // Turns the gobo of a light placed relative to a parent light, after applyTransform with the parent's transform.
   // A parent that only has a direction gets a roll around it that depends on the direction, which this removes.
   // A light without a roll against the parent's Y axis gets an upright image, and other lights keep their roll.

@@ -117,6 +117,8 @@ public:
   const SingleRayPortalDirectionInfo* getCameraTeleportationRayPortalDirectionInfo() const { return m_cameraTeleportationRayPortalDirectionInfo; }
   
   void clear();
+  // The render origin moved (rtx_render_origin.h): last frame's portals move by delta.
+  void shiftOrigin(const Vector3d& delta);
   void garbageCollection();
   void prepareSceneData(Rc<DxvkContext> ctx);
   void createVirtualCameras(CameraManager& cameraManager) const;
