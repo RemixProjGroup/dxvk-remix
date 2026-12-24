@@ -569,7 +569,7 @@ private:
   std::vector<uint8_t> m_gcMarkedScratch; // rtx.parallelScenePrepScans
 
   // Handles the case of when two (or more) identical geometries+textures draw calls have been submitted in a single frame (typically used for two-pass rendering in FF)
-  void mergeInstanceHeuristics(RtInstance& instanceToModify, const SceneDraw& drawCall, const RtSurface::AlphaState& alphaState) const;
+  void mergeInstanceHeuristics(RtInstance& instanceToModify, const SceneDraw& drawCall, const MaterialData& materialData, const RtSurface::AlphaState& alphaState) const;
 
   void registerViewModelCandidate(RtInstance& instance);
 
