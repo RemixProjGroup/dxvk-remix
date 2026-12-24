@@ -3935,6 +3935,28 @@ namespace dxvk {
     }
   }
 
+  // The primitives of a surface that get an ID. Only the NEE cache uses the IDs, to sample emissive triangles. The copies
+  // of a point instancer can add up to far more triangles than there are IDs, so they get none when their material emits
+  // no light.
+  static uint32_t countNumberedPrimitives(const SceneManager& sceneManager, const RtInstance& instance) {
+    const RtSurface& surface = instance.surface;
+    if (surface.instancesToObject != nullptr && !surface.isEmissive && !surface.alphaState.emissiveBlend) {
+      const RtSurfaceMaterial* material = sceneManager.getSurfaceMaterialOrNull(surface.surfaceMaterialIndex);
+      if (material != nullptr && material->getType() == RtSurfaceMaterialType::Opaque) {
+        const RtOpaqueSurfaceMaterial& opaque = material->getOpaqueSurfaceMaterial();
+        if (!opaque.getEnableEmission() || opaque.getEmissiveIntensity() == 0.f) {
+          return 0;
+        }
+      }
+    }
+
+    uint32_t primitiveCount = 0;
+    for (const auto& buildRange : instance.getBlas()->buildRanges) {
+      primitiveCount += buildRange.primitiveCount;
+    }
+    return primitiveCount;
+  }
+
   // Uploads this frame's primitive-ID prefix sum. The buffer of the last call keeps the previous frame's.
   void AccelManager::uploadPrimitiveIdPrefixSum(const Rc<DxvkContext>& ctx) {
     m_currentPrefixSum ^= 1;
@@ -3952,8 +3974,8 @@ namespace dxvk {
     slot_ranges::addPrefixSumRun(current.table, { m_surfaceTable.slotCount(), 1 }, 0, primitiveOffset, PRIMITIVE_INDEX_MAX_VALUE);
 
     if (primitiveOffset > PRIMITIVE_INDEX_MAX_VALUE) {
-      ONCE(Logger::warn(str::format("The scene has ", primitiveOffset, " triangles counting every point instancer copy, and the NEE cache can "
-        "address ", PRIMITIVE_INDEX_MAX_VALUE, ". It does not sample the emissive triangles of the surfaces past that.")));
+      ONCE(Logger::warn(str::format("The scene has ", primitiveOffset, " triangles, counting every copy of the point instancers with an emissive "
+        "material, and the NEE cache can address ", PRIMITIVE_INDEX_MAX_VALUE, ". It does not sample the emissive triangles of the surfaces past that.")));
     }
 
     DxvkBufferCreateInfo info;
@@ -3980,6 +4002,7 @@ namespace dxvk {
   // bookkeeping. An instance's runs are contiguous (buckets append a split instance's geometries back to back, everything
   // else has one run), so each instance is written by exactly one worker.
   uint32_t AccelManager::writeSurfaceRecords(uint64_t textureScrollTimeUs) {
+    const SceneManager& sceneManager = m_device->getCommon()->getSceneManager();
     const std::vector<slot_ranges::SlotRun>& runs = m_surfaceTable.runs();
     RtInstance* const* instances = m_surfaceTable.instances.data();
     const uint32_t* firstIndexOffsets = m_surfaceTable.firstIndexOffsets.data();
@@ -4015,12 +4038,9 @@ namespace dxvk {
         sccrShell.patchSurfaceRecord(m_surfaceRecords.record(r), instance);
         m_surfaceRecords.noteRecord(r);
 
-        if (gatherPrimitiveCounts) {
-          uint32_t primitiveCount = 0;
-          for (const auto& buildRange : instance.getBlas()->buildRanges) {
-            primitiveCount += buildRange.primitiveCount;
-          }
-          m_primitiveCounts[r] = primitiveCount;
+        // A point instancer's count follows its material, which can change while the table stays.
+        if (gatherPrimitiveCounts || isPointInstancer) {
+          m_primitiveCounts[r] = countNumberedPrimitives(sceneManager, instance);
         }
 
         if (gatherParticles) {
@@ -4137,6 +4157,7 @@ namespace dxvk {
     const std::vector<const RtInstance*> previousInstances = expandInstances(m_previousSurfaceTable);
 
     uint32_t recordMismatches = 0, prefixSumMismatches = 0, mappingMismatches = 0, splitInstances = 0;
+    const SceneManager& sceneManager = m_device->getCommon()->getSceneManager();
     const SccrShellManager& sccrShell = m_device->getCommon()->metaSccrShell();
     const std::vector<uint32_t> prefixSum = m_primitiveIdPrefixSums[m_currentPrefixSum].table.uploadedEntries();
     std::vector<unsigned char> record(kSurfaceGPUSize);
@@ -4169,9 +4190,7 @@ namespace dxvk {
       }
 
       prefixSumMismatches += prefixSum[i] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
-      for (const auto& buildRange : instance.getBlas()->buildRanges) {
-        running += buildRange.primitiveCount;
-      }
+      running += countNumberedPrimitives(sceneManager, instance);
     }
     prefixSumMismatches += prefixSum.size() != size_t(surfaceCount) + 1 ||
       prefixSum[surfaceCount] != std::min<uint64_t>(running, PRIMITIVE_INDEX_MAX_VALUE) ? 1 : 0;
