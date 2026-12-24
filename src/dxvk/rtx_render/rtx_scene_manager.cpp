@@ -3729,55 +3729,38 @@ namespace dxvk {
       RtxOptions::useAnisotropicFiltering());
   }
 
-  // rtx.incrementalSurfaceMaterialUpload: the per-surface material table, kept across frames, filled
-  // on worker threads, compared with what the buffer holds, and uploaded in changed runs. Point-
-  // instancer duplicate slots are written by the GPU culling pass from their template, so they are
-  // never written or compared here (their shadow bytes are poisoned so a CPU record landing there
-  // later is always uploaded). The camera-medium record, if any, goes last.
-  void SceneManager::uploadSurfaceMaterialsIncremental(const Rc<RtxContext>& ctx, size_t surfaceMaterialsGPUSize) {
-    const std::vector<RtInstance*>& surfaces = m_accelManager.getOrderedInstances();
-    const uint32_t surfaceCount = uint32_t(surfaces.size());
-    const uint32_t recordCount = surfaceCount + (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex ? 1u : 0u);
-    assert(size_t(recordCount) * kSurfaceMaterialGPUSize == surfaceMaterialsGPUSize);
-
-    std::vector<unsigned char>& data = m_surfaceMaterialsGPUData;
-    data.resize(surfaceMaterialsGPUSize);
-    m_surfaceMaterialSlotFlags.resize(recordCount);
-
-    const bool canDiff = m_uploadedSurfaceMaterialBuffer == m_surfaceMaterialBuffer &&
-      m_uploadedSurfaceMaterialData.size() >= kSurfaceMaterialGPUSize;
-    const size_t comparable = canDiff ? std::min(m_uploadedSurfaceMaterialData.size(), data.size()) / kSurfaceMaterialGPUSize : 0;
+  // Fills the per-surface material table on worker threads and uploads the records that differ from what the buffer holds
+  // (all of them without rtx.incrementalSurfaceMaterialUpload). The slots of a point instancer after its first are written by
+  // the GPU culling pass from their template. The camera-medium record, if any, goes last.
+  void SceneManager::uploadSurfaceMaterials(const Rc<RtxContext>& ctx) {
+    const SurfaceTable& surfaceTable = m_accelManager.getSurfaceTable();
+    const uint32_t runCount = uint32_t(surfaceTable.runCount());
     const auto& materialTable = m_surfaceMaterialCache.getObjectTable();
-    unsigned char* out = data.data();
-    const unsigned char* uploaded = m_uploadedSurfaceMaterialData.data();
-    uint8_t* flags = m_surfaceMaterialSlotFlags.data();
-    constexpr uint8_t kDirty = 1, kGpuOwned = 2;
+    const bool hasMediumMaterial = m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex;
 
-    const auto writeRecord = [&](uint32_t slot, const RtSurfaceMaterial& material) {
-      size_t offset = size_t(slot) * kSurfaceMaterialGPUSize;
-      material.writeGPUData(out, offset, slot);
-      const bool dirty = !canDiff || slot >= comparable ||
-        std::memcmp(out + size_t(slot) * kSurfaceMaterialGPUSize, uploaded + size_t(slot) * kSurfaceMaterialGPUSize, kSurfaceMaterialGPUSize) != 0;
-      flags[slot] = dirty ? kDirty : 0;
+    m_surfaceMaterialRecords.setMirror(RtxOptions::accelIncrementalSelfCheckFrames() != 0);
+    if (m_uploadedSurfaceMaterialBuffer != m_surfaceMaterialBuffer || !RtxOptions::incrementalSurfaceMaterialUpload()) {
+      m_surfaceMaterialRecords.forget();
+      m_uploadedSurfaceMaterialBuffer = m_surfaceMaterialBuffer;
+    }
+    m_surfaceMaterialRecords.begin(surfaceTable.runs());
+    if (hasMediumMaterial) {
+      m_surfaceMaterialRecords.appendSlot();
+    }
+
+    const auto writeRecord = [&](uint32_t run, uint32_t slot, uint32_t materialIndex) {
+      assert(materialIndex < materialTable.size());
+      size_t offset = size_t(run) * kSurfaceMaterialGPUSize;
+      materialTable[materialIndex].writeGPUData(m_surfaceMaterialRecords.records(), offset, slot);
+      m_surfaceMaterialRecords.noteRecord(run);
     };
-
     constexpr uint32_t kChunk = 1024;
-    const uint32_t chunkCount = (surfaceCount + kChunk - 1) / kChunk;
+    const uint32_t chunkCount = (runCount + kChunk - 1) / kChunk;
     const auto processChunk = [&](uint32_t chunk) {
       const uint32_t begin = chunk * kChunk;
-      const uint32_t end = std::min(surfaceCount, begin + kChunk);
-      for (uint32_t i = begin; i < end; ++i) {
-        const RtSurface& surf = surfaces[i]->surface;
-        // For PointInstancer duplicates (entries beyond the template), skip
-        // writeGPUData - the GPU culling shader copies the template material.
-        if (surf.instancesToObject != nullptr &&
-            surf.surfaceIndexOfFirstInstance != SIZE_MAX &&
-            i > surf.surfaceIndexOfFirstInstance) {
-          flags[i] = kGpuOwned;
-          continue;
-        }
-        assert(surf.surfaceMaterialIndex < materialTable.size());
-        writeRecord(i, materialTable[surf.surfaceMaterialIndex]);
+      const uint32_t end = std::min(runCount, begin + kChunk);
+      for (uint32_t r = begin; r < end; ++r) {
+        writeRecord(r, surfaceTable.runs()[r].first, surfaceTable.instances[r]->surface.surfaceMaterialIndex);
       }
     };
     if (chunkCount <= 2) {
@@ -3788,54 +3771,17 @@ namespace dxvk {
       concurrency::parallel_for<uint32_t>(0, chunkCount, processChunk);
     }
 
-    if (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex) {
-      writeRecord(surfaceCount, materialTable[m_startInMediumMaterialIndex_inCache]);
-      m_startInMediumMaterialIndex = surfaceCount;
+    if (hasMediumMaterial) {
+      m_startInMediumMaterialIndex = surfaceTable.slotCount();
+      writeRecord(runCount, m_startInMediumMaterialIndex, m_startInMediumMaterialIndex_inCache);
     } else {
       m_startInMediumMaterialIndex = SURFACE_INDEX_INVALID;
     }
     m_lastUploadedStartInMediumMaterialIndexInCache = m_startInMediumMaterialIndex_inCache;
 
-    if (!canDiff) {
-      // The sequential path uploaded a zero-filled table; keep the GPU-owned slots identical.
-      for (uint32_t i = 0; i < recordCount; ++i) {
-        if (flags[i] == kGpuOwned) {
-          std::memset(out + size_t(i) * kSurfaceMaterialGPUSize, 0, kSurfaceMaterialGPUSize);
-        }
-      }
-      ctx->writeToBuffer(m_surfaceMaterialBuffer, 0, data.size(), data.data());
-    } else {
-      constexpr uint32_t kMergeGap = 8;
-      uint32_t runStart = UINT32_MAX, runEnd = 0;
-      const auto flushRun = [&]() {
-        if (runStart != UINT32_MAX) {
-          const size_t offset = size_t(runStart) * kSurfaceMaterialGPUSize;
-          ctx->writeToBuffer(m_surfaceMaterialBuffer, offset, size_t(runEnd - runStart) * kSurfaceMaterialGPUSize, out + offset);
-          runStart = UINT32_MAX;
-        }
-      };
-      for (uint32_t i = 0; i < recordCount; ++i) {
-        if (flags[i] != kDirty) {
-          continue;
-        }
-        if (runStart != UINT32_MAX && i > runEnd + kMergeGap) {
-          flushRun();
-        }
-        if (runStart == UINT32_MAX) {
-          runStart = i;
-        }
-        runEnd = i + 1;
-      }
-      flushRun();
-    }
-
-    m_uploadedSurfaceMaterialBuffer = m_surfaceMaterialBuffer;
-    m_uploadedSurfaceMaterialData.swap(data);
-    for (uint32_t i = 0; i < recordCount; ++i) {
-      if (flags[i] == kGpuOwned) {
-        std::memset(m_uploadedSurfaceMaterialData.data() + size_t(i) * kSurfaceMaterialGPUSize, 0xA5, kSurfaceMaterialGPUSize);
-      }
-    }
+    m_surfaceMaterialRecords.upload([&](size_t offset, size_t size, const void* data) {
+      ctx->writeToBuffer(m_surfaceMaterialBuffer, offset, size, data);
+    });
   }
 
   void SceneManager::prepareSceneData(Rc<RtxContext> ctx, DxvkBarrierSet& execBarriers) {
@@ -4181,7 +4127,7 @@ namespace dxvk {
       }
     }
     const bool startInMediumStateChanged = m_startInMediumMaterialIndex_inCache != m_lastUploadedStartInMediumMaterialIndexInCache;
-    bool materialSlotFlagsThisFrame = false; // [PointInstancerCheck]
+    bool surfaceMaterialsUploaded = false; // [PointInstancerCheck]
     // A live material written in place changes the tables without a scene change (patchLiveMaterialSlots).
     // So does a displacement scale option, which every displaced record bakes in.
     const float displacementFactors[3] = {
@@ -4217,8 +4163,6 @@ namespace dxvk {
         ScopedGpuProfileZone(ctx, "updateSurfaceMaterials");
         // Note: We duplicate the materials in the buffer so we don't have to do pointer chasing on the GPU
         size_t surfaceMaterialsGPUSize = m_accelManager.getSurfaceCount() * kSurfaceMaterialGPUSize;
-        const uint32_t expectedSurfaceMaterialEntries = m_accelManager.getSurfaceCount()
-          + (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex ? 1u : 0u);
         if (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex) {
           surfaceMaterialsGPUSize += kSurfaceMaterialGPUSize;
         }
@@ -4230,47 +4174,8 @@ namespace dxvk {
 
         // Material records read a few option values; capture them once (see beginMaterialGpuWriteBatch).
         beginMaterialGpuWriteBatch();
-        if (RtxOptions::incrementalSurfaceMaterialUpload()) {
-          uploadSurfaceMaterialsIncremental(ctx, surfaceMaterialsGPUSize);
-          materialSlotFlagsThisFrame = true;
-        } else {
-        m_uploadedSurfaceMaterialBuffer = nullptr;
-        m_uploadedSurfaceMaterialData.clear();
-        std::size_t dataOffset = 0;
-        uint32_t surfaceIndex = 0;
-        std::vector<unsigned char> surfaceMaterialsGPUData(surfaceMaterialsGPUSize);
-        for (auto&& pInstance : m_accelManager.getOrderedInstances()) {
-          // For PointInstancer duplicates (entries beyond the template), skip
-          // writeGPUData - the GPU culling shader copies the template material.
-          const auto& surf = pInstance->surface;
-          if (surf.instancesToObject != nullptr &&
-              surf.surfaceIndexOfFirstInstance != SIZE_MAX &&
-              surfaceIndex > surf.surfaceIndexOfFirstInstance) {
-            dataOffset += kSurfaceMaterialGPUSize;
-          } else {
-            assert(surf.surfaceMaterialIndex < m_surfaceMaterialCache.getObjectTable().size());
-            auto&& surfaceMaterial = m_surfaceMaterialCache.getObjectTable()[surf.surfaceMaterialIndex];
-            surfaceMaterial.writeGPUData(surfaceMaterialsGPUData.data(), dataOffset, surfaceIndex);
-          }
-          surfaceIndex++;
-        }
-
-        if (m_startInMediumMaterialIndex_inCache != kInvalidMaterialCacheIndex) {
-          auto&& surfaceMaterial = m_surfaceMaterialCache.getObjectTable()[m_startInMediumMaterialIndex_inCache];
-          surfaceMaterial.writeGPUData(surfaceMaterialsGPUData.data(), dataOffset, surfaceIndex);
-          m_startInMediumMaterialIndex = surfaceIndex;
-          surfaceIndex++;
-        } else {
-          m_startInMediumMaterialIndex = SURFACE_INDEX_INVALID;
-        }
-
-        assert(surfaceIndex == expectedSurfaceMaterialEntries);
-        assert(dataOffset == surfaceMaterialsGPUSize);
-        assert(surfaceMaterialsGPUData.size() == surfaceMaterialsGPUSize);
-        m_lastUploadedStartInMediumMaterialIndexInCache = m_startInMediumMaterialIndex_inCache;
-
-        ctx->writeToBuffer(m_surfaceMaterialBuffer, 0, surfaceMaterialsGPUData.size(), surfaceMaterialsGPUData.data());
-        } // !rtx.incrementalSurfaceMaterialUpload
+        uploadSurfaceMaterials(ctx);
+        surfaceMaterialsUploaded = true;
         // The core material records are written in the same option-capture batch.
         if (m_coreMaterials) {
           m_coreMaterials->writeAndUpload(ctx, *this);
@@ -4294,7 +4199,7 @@ namespace dxvk {
     }
     // rtx.coreMaterial.census, logging only, every 300 frames over the surface list just uploaded.
     if (RtxOptions::CoreMaterial::census()) {
-      runMaterialCensus(m_accelManager.getOrderedInstances(), m_surfaceMaterialCache.getObjectTable(),
+      runMaterialCensus(m_accelManager.getSurfaceTable(), m_surfaceMaterialCache.getObjectTable(),
                         m_surfaceMaterialExtensionCache.getObjectTable(), m_device->getCurrentFrameId());
     }
     ctx->recordGpuStageTiming("SceneSurfaceMaterialUpload");
@@ -4302,8 +4207,12 @@ namespace dxvk {
     {
       const uint32_t checkFrames = RtxOptions::accelIncrementalSelfCheckFrames();
       if (checkFrames != 0 && m_device->getCurrentFrameId() % checkFrames == 0) {
-        // kGpuOwned in uploadSurfaceMaterialsIncremental.
-        m_accelManager.selfCheckPointInstancers(materialSlotFlagsThisFrame ? &m_surfaceMaterialSlotFlags : nullptr, 2);
+        m_accelManager.selfCheckPointInstancers(surfaceMaterialsUploaded ? &m_surfaceMaterialRecords.uploadedRuns() : nullptr);
+        const uint32_t materialMismatches = m_surfaceMaterialRecords.countMirrorMismatches();
+        if (materialMismatches != 0) {
+          Logger::warn(str::format("[SurfaceMaterialCheck] frame ", m_device->getCurrentFrameId(), ": ", materialMismatches,
+            " surface material slots differ from the uploaded records."));
+        }
       }
     }
     m_accelManager.dispatchPointInstancerCulling(ctx, m_cameraManager, m_surfaceMaterialBuffer);
