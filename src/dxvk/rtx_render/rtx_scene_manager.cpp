@@ -810,7 +810,7 @@ namespace dxvk {
   }
 
 
-  void SceneManager::declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source) {
+  RenderOrigin::Result SceneManager::declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source) {
     const uint32_t frame = m_device->getCurrentFrameId();
     const bool mainCameraUpdated = getCamera().getLastUpdateFrame() == frame;
     const bool wasKnown = m_renderOrigin.known();
@@ -828,6 +828,7 @@ namespace dxvk {
       }
     }
     noteRenderOriginResult(result, source);
+    return result;
   }
 
   void SceneManager::declareRenderOriginShift(const Vector3d& renderDelta) {
@@ -854,8 +855,10 @@ namespace dxvk {
       m_renderOrigin.adopt(Vector3d(0.0));
     }
     m_drewRetainedWithoutOrigin = false;
-    declareRenderOrigin(origin, RenderOrigin::Source::RetainedDraw);
-    m_retainedScene->setAbsoluteOrigin(origin);
+    // A retained frame that waited for the next device frame (RtxContext::drainSceneCommands) may still name the last
+    // origin. Absolute transforms are right around any origin, so they take the one the frame has.
+    const bool isConflict = declareRenderOrigin(origin, RenderOrigin::Source::RetainedDraw) == RenderOrigin::Result::Conflict;
+    m_retainedScene->setAbsoluteOrigin(isConflict ? m_renderOrigin.origin() : origin);
   }
 
   std::optional<Vector3d> SceneManager::worldOrigin() const {

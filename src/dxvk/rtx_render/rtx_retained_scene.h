@@ -148,10 +148,10 @@ namespace dxvk {
     // The render origin (rtx_render_origin.h) that the entries are placed around.
     const Vector3d& origin() const { return m_origin; }
     // A host that tells an origin with DrawRetainedInstances sends absolute transforms. Otherwise each transform is
-    // relative to the render origin of the frame it was sent in.
+    // relative to the render origin of the frame it was sent in. The transforms of a draw frontend always are.
     bool hasAbsoluteTransforms() const { return m_absoluteTransforms; }
-    // Tells the origin of absolute transforms. An origin equal to the last one told changes nothing, even when the
-    // render origin moved since.
+    // Tells the origin of absolute transforms, which is the render origin apart from rounding. Does nothing while
+    // neither has changed.
     void setAbsoluteOrigin(const Vector3d& origin);
     // Follows a shift of the render origin. The caller moved every instance by it already.
     void shiftOrigin(const Vector3d& delta);
@@ -244,7 +244,7 @@ namespace dxvk {
       bool queued = false;         // in m_pending
       bool frontend = false;       // described with ExternalDrawState::frontendResolved (frontendEntryCount)
       ExternalDrawState desc;      // host description; desc.drawCall's objectToWorld is the host's transform
-      render_origin::Base base;    // what the host's transform is relative to, unless the transforms are absolute
+      render_origin::Base base;    // what the host's transform is relative to, unless isAbsolute(entry)
       std::vector<Submesh> subs;
       const char* legacyReason = nullptr;  // why it is on the legacy lane ([SceneRetained] breakdown)
       bool stamped = false;                // stamped per frame; moves rebuild
@@ -345,6 +345,7 @@ namespace dxvk {
     uint32_t m_checkMismatches = 0;
     std::unordered_multimap<uint64_t, uint64_t> m_assetUsers;   // API mesh / material handle -> direct entry handle
 
+    bool isAbsolute(const Entry& entry) const;
     Matrix4 rebase(const Entry& entry) const;
     Entry& entryFor(uint64_t handle);
     void queueBuild(Entry& entry);

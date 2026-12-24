@@ -191,6 +191,11 @@ namespace {
     origin.forget();
     expect(origin.declare(Vector3d(9000.0, 0.0, 0.0), Source::GameValue, 9, false) == Result::None &&
            origin.renderToCacheOffset() == offset, "an origin after a forgotten one moves nothing");
+    // An origin that is told, instead of adopted, is the one of its frame.
+    RenderOrigin told;
+    told.declare(Vector3d(0.0), Source::RetainedDraw, 5, true);
+    expect(told.declare(Vector3d(4096.0, 0.0, 0.0), Source::RetainedDraw, 5, true) == Result::Conflict,
+           "an origin after the first one of the same frame is a conflict");
     // The frame's origin after its shift event only names it.
     RenderOrigin afterEvent;
     afterEvent.declareShift(Vector3d(4096.0, 0.0, 0.0), 5);

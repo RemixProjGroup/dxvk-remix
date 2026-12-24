@@ -274,7 +274,7 @@ public:
   // The host's render origin (rtx_render_origin.h), zero until the host tells or moves one. Each of the three functions
   // below is one way a host tells it. When it moved, they move everything the runtime keeps (applyRenderOriginShift).
   const RenderOrigin& renderOrigin() const { return m_renderOrigin; }
-  void declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source);
+  RenderOrigin::Result declareRenderOrigin(const Vector3d& origin, RenderOrigin::Source source);
   // The ORIGIN_SHIFT frame event: new render position = old render position + renderDelta.
   void declareRenderOriginShift(const Vector3d& renderDelta);
   // rtx.worldOrigin.enable is off, so moves told by the game values are not seen.

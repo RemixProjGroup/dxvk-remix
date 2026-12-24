@@ -190,8 +190,13 @@ namespace dxvk {
     return render_origin::rebase(transform, m_absoluteTransforms ? Vector3d(0.0) : base.origin, m_origin);
   }
 
+  bool RetainedScene::isAbsolute(const Entry& entry) const {
+    return m_absoluteTransforms && !entry.frontend;
+  }
+
   Matrix4 RetainedScene::rebase(const Entry& entry) const {
-    return rebase(entry.desc.drawCall.getTransformData().objectToWorld, entry.base);
+    return render_origin::rebase(entry.desc.drawCall.getTransformData().objectToWorld,
+                                 isAbsolute(entry) ? Vector3d(0.0) : entry.base.origin, m_origin);
   }
 
   RetainedScene::Entry& RetainedScene::entryFor(uint64_t handle) {
@@ -230,7 +235,7 @@ namespace dxvk {
     const render_origin::Base base = sendBase();
     if (entry.hasDesc) {
       // An identical transform changes nothing, so the instances stay on the preserve path.
-      const bool sameBase = m_absoluteTransforms || sameBits(entry.base.origin, base.origin);
+      const bool sameBase = isAbsolute(entry) || sameBits(entry.base.origin, base.origin);
       entry.base = base;
       if (sameBase && sameBits(entry.desc.drawCall.getTransformData().objectToWorld, transform)) {
         return;
@@ -1773,10 +1778,10 @@ namespace dxvk {
     }
     m_absoluteOrigin = origin;
     // An entry whose place changes is built again, as after a change by the host. Its transform had another meaning
-    // before, or this origin is not the render origin that the other doors tell.
+    // before, or this origin is not the render origin so far (adoptOrigin).
     const bool sameOrigin = render_origin::isSameWithinRounding(origin, m_origin, origin);
     for (auto& [handle, entry] : m_entries) {
-      const bool sameMeaning = m_absoluteTransforms || entry.base.origin == Vector3d(0.0);
+      const bool sameMeaning = m_absoluteTransforms || entry.frontend || entry.base.origin == Vector3d(0.0);
       if (entry.lane == Lane::Direct && entry.built && !(sameOrigin && sameMeaning)) {
         queueBuild(entry);
       }
@@ -1802,14 +1807,14 @@ namespace dxvk {
   }
 
   void RetainedScene::adoptOrigin(const Vector3d& correction) {
-    if (m_absoluteTransforms) {
-      return;
-    }
-    m_origin += correction;
-    ++m_placementEpoch;
     for (auto& [handle, entry] : m_entries) {
       entry.base.origin += correction;
     }
+    if (m_absoluteTransforms) {
+      return;  // setAbsoluteOrigin places them.
+    }
+    m_origin += correction;
+    ++m_placementEpoch;
   }
 
   // Sets the exact transforms of the built entries, so that repeated shifts of the origin add no rounding. The instances

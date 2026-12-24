@@ -94,8 +94,8 @@ the origin moved, not where it is. See section 4.10 of the same guide.
 
 **Retained instances.** `DrawRetainedInstances(sceneOrigin)` subtracts the origin from every retained transform at
 replay, so retained transforms can stay absolute while everything else is sent relative to the origin. Send the camera
-and lights relative to the same origin. A null origin says nothing about it. See "Origin shifts" in
-[RemixApi-Performance.md](RemixApi-Performance.md).
+and lights relative to the same origin. A null origin says nothing about it. Objects from D3D9 draws are not subtracted,
+they are relative to the origin already. See "Origin shifts" in [RemixApi-Performance.md](RemixApi-Performance.md).
 
 What Remix does with it:
 
