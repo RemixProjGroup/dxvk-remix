@@ -169,6 +169,28 @@ struct u16vec4 {
 
 // Matrices
 
+// Tightly packed columns, as the scalar layout of shader constants has them.
+struct mat3 {
+  vec3 m[3];
+
+  mat3() = default;
+
+  mat3(const dxvk::Matrix3& v)
+  {
+    std::memcpy(m, v.data, sizeof(m));
+  }
+
+  mat3& operator=(const dxvk::Matrix3& v)
+  {
+    std::memcpy(m, v.data, sizeof(m));
+    return *this;
+  }
+
+  vec3& operator[](size_t index) {
+    return m[index];
+  }
+};
+
 struct alignas(16) mat4 {
   vec4 m[4];
 

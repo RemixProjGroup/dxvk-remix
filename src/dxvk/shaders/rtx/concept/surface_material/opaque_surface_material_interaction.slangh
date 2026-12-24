@@ -1600,6 +1600,7 @@ void opaqueSurfaceMaterialApplySecondaryTexcoordLayers(
   SurfaceInteraction surfaceInteraction,
   vec4 vertexColor,
   f16mat3 worldToTangent,
+  f16mat3 tangentToWorld,
   float lodBias,
   inout vec3 normal,
   inout vec3 albedo,
@@ -1647,7 +1648,7 @@ void opaqueSurfaceMaterialApplySecondaryTexcoordLayers(
 
       const vec3 baseTangentNormal = safeNormalize(mul(worldToTangent, normal), vec3(0.0f, 0.0f, 1.0f));
       const vec3 blendedTangentNormal = normalBlendRNM(baseTangentNormal, detailTangentNormal);
-      normal = safeNormalize(mul(transpose(worldToTangent), blendedTangentNormal), normal);
+      normal = safeNormalize(mul(tangentToWorld, blendedTangentNormal), normal);
     }
   }
 
@@ -2024,6 +2025,30 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
 
   // Load Normal
 
+  // The frame normal maps are applied in. View-model surfaces apply them in the view-model camera's world (see
+  // ViewModelArgs), where the tangents are not stretched. The result returns to the main camera's world as a normal does,
+  // by the inverse transpose, so the two matrices are not each other's transpose there.
+  f16mat3 normalWorldToTangent = worldToTangent;
+  f16mat3 normalTangentToWorld = transpose(worldToTangent);
+  if (surface.isViewModel)
+  {
+    const mat3 viewModelToWorld = cb.viewModelArgs.viewModelToWorld;
+    const mat3 worldToViewModel = cb.viewModelArgs.worldToViewModel;
+
+    // The tangent keeps its direction, and the bitangent is rebuilt perpendicular to it.
+    const vec3 viewModelNormal = normalize(mul(vec3(surfaceInteraction.geometryNormal), viewModelToWorld));
+    const vec3 viewModelTangent = normalize(mul(worldToViewModel, vec3(surfaceInteraction.geometryTangent)));
+    const vec3 rawBitangent = mul(worldToViewModel, vec3(surfaceInteraction.geometryBitangent));
+    const vec3 viewModelBitangent = cross(viewModelNormal, viewModelTangent);
+    const mat3 viewModelToTangent = mat3(
+      viewModelTangent,
+      viewModelBitangent * signNotZero(dot(viewModelBitangent, rawBitangent)),
+      viewModelNormal);
+
+    normalWorldToTangent = f16mat3(mul(viewModelToTangent, transpose(viewModelToWorld)));
+    normalTangentToWorld = f16mat3(mul(transpose(worldToViewModel), transpose(viewModelToTangent)));
+  }
+
   vec3 normal = surfaceInteraction.geometryNormal;
   // Note: Defaults to 0 as this indicates no normal detail (which should be the case when a normal map is not present).
   float normalDetail = 0.0f;
@@ -2057,9 +2082,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       }
     }
     
-    const f16mat3 tangentToWorld = transpose(worldToTangent);
-
-    normal = normalize(mul(tangentToWorld, tangentNormal));
+    normal = normalize(mul(normalTangentToWorld, tangentNormal));
 
     // REMIX-2224: Normals blended during terrain baking using programmable shaders can sometimes end up being invalid
     // after being transformed to world space so we sanitize them here
@@ -2082,7 +2105,7 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
       // Keep the blend of two steep samples in the upper hemisphere.
       tangentNormal2 = normalBlendRNM(tangentNormal2, tangentNormal);
       tangentNormal2 = normalize(vec3(tangentNormal2.xy, max(tangentNormal2.z, 1e-3f)));
-      normal = normalize(mul(tangentToWorld, tangentNormal2));
+      normal = normalize(mul(normalTangentToWorld, tangentNormal2));
 
     }
   }
@@ -2188,8 +2211,8 @@ OpaqueSurfaceMaterialInteraction opaqueSurfaceMaterialInteractionCreate(
     if (extensionMaterial.flags & SURFACE_MATERIAL_EXTENSION_FLAGS_SECONDARY_TEXCOORD_LAYERS)
     {
       opaqueSurfaceMaterialApplySecondaryTexcoordLayers(
-        extensionMaterial, opaqueSurfaceMaterial.samplerIndex, surface, surfaceInteraction, layerVertexColor, worldToTangent,
-        materialLodBias, normal, albedo, roughness, metallic);
+        extensionMaterial, opaqueSurfaceMaterial.samplerIndex, surface, surfaceInteraction, layerVertexColor,
+        normalWorldToTangent, normalTangentToWorld, materialLodBias, normal, albedo, roughness, metallic);
     }
   }
 
