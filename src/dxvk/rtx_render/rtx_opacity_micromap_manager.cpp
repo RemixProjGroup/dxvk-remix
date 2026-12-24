@@ -2536,6 +2536,11 @@ namespace dxvk {
     }
   }
 
+  // The index type of a micromap's triangle index buffer. The four highest values of a type are special indices.
+  static VkIndexType getMicromapIndexType(uint32_t numTriangles) {
+    return numTriangles <= UINT16_MAX - 3u ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+  }
+
   template <typename IndexType>
   void calculateMicromapTriangleArrayBufferSizes(uint32_t numAllocatedTriangles,
                                                  VkDeviceSize& triangleArrayBufferSize,
@@ -2699,7 +2704,7 @@ namespace dxvk {
     }
 
     const VkDeviceSize maxItemSize = VkDeviceSize(maxItemSizeMB) << 20;
-    const VkIndexType indexType = numTriangles <= UINT16_MAX ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+    const VkIndexType indexType = getMicromapIndexType(numTriangles);
     uint32_t level = subdivisionLevel;
     while (level > kMinLevel) {
       VkDeviceSize arraySize, blasSize;
@@ -2829,7 +2834,7 @@ namespace dxvk {
       VkDeviceSize arrayBufferDeviceSize;
       VkDeviceSize blasOmmBuffersDeviceSize;
 
-      const VkIndexType triangleIndexType = numTriangles <= UINT16_MAX ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
+      const VkIndexType triangleIndexType = getMicromapIndexType(numTriangles);
       calculateRequiredVRamSize(numTriangles, ommCacheItem.subdivisionLevel, ommCacheItem.ommFormat, triangleIndexType,
                                 arrayBufferDeviceSize, blasOmmBuffersDeviceSize);
 
@@ -3010,7 +3015,7 @@ namespace dxvk {
     const uint8_t numOpacityMicromapBitsPerMicroTriangle = ommCacheItem.ommFormat == VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT ? 1 : 2;
     const uint32_t opacityMicromapPerTriangleBufferSize = dxvk::util::ceilDivide(numMicroTrianglesPerTriangle * numOpacityMicromapBitsPerMicroTriangle, 8);
     const uint32_t opacityMicromapBufferSize = numTriangles * opacityMicromapPerTriangleBufferSize;
-    const VkIndexType triangleIndexType = (compact || numTriangles > UINT16_MAX) ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
+    const VkIndexType triangleIndexType = compact ? VK_INDEX_TYPE_UINT32 : getMicromapIndexType(numTriangles);
     const uint32_t numBytesPerIndexElement = triangleIndexType == VK_INDEX_TYPE_UINT16 ? 2 : 4;
     ommCacheItem.blasOmmBuffers = new DxvkOpacityMicromap(*m_device);
 
@@ -3337,7 +3342,21 @@ namespace dxvk {
           return false;
         }
         const auto texels = m_numTexelsPerMicroTriangle.find(hash);
-        return texels != m_numTexelsPerMicroTriangle.end() && texels->second.status == OmmResult::Success;
+        if (texels == m_numTexelsPerMicroTriangle.end() || texels->second.status != OmmResult::Success ||
+            !areInstanceTexturesResident(*source->second.getInstance(), textures)) {
+          return false;
+        }
+        // An item that no free memory can hold would take the share every frame and bake nothing with it.
+        const OpacityMicromapCacheItem& item = found->second;
+        if (item.getDeviceSize() != 0) {
+          return true;
+        }
+        const uint32_t numTriangles = source->second.numTriangles;
+        VkDeviceSize arraySize;
+        VkDeviceSize blasSize;
+        calculateRequiredVRamSize(numTriangles, std::min(item.subdivisionLevel, texels->second.subdivisionLevel), item.ommFormat,
+                                  getMicromapIndexType(numTriangles), arraySize, blasSize);
+        return arraySize + blasSize <= m_memoryManager.getAvailable();
       };
       const uint32_t count = uint32_t(m_bakeQueueScratch.size());
       const uint32_t oldest = OmmCoverageRules::pickOldest(count, currentFrame, queuedFrameAt, eligible);
