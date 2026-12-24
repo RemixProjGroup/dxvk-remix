@@ -31,7 +31,7 @@ Entry format:
 ## 2026-12-22
 
 ### Fix: "Ignore Alpha Channel" makes cutouts solid
-The category on an instance or on a replacement mesh (`remix_category:ignore_alpha_channel`) only switched the object's opacity micromap off: the texture still cut holes, and rays read it on every hit. Textures in `rtx.ignoreAlphaOnTextures` looked solid but were traced as cutouts too. Both are fully opaque geometry now, for alpha-tested and for standard alpha-blended surfaces. Decals, particles and materials with an alpha state of their own are unchanged.
+The category on an instance or on a replacement mesh (`remix_category:ignore_alpha_channel`) only switched the object's opacity micromap off: the texture still cut holes, and rays read it on every hit. Textures in `rtx.ignoreAlphaOnTextures` looked solid but were traced as cutouts too. Both are fully opaque geometry now, for alpha-tested and for standard alpha-blended surfaces. Decals, particles and materials with an alpha state of their own are unchanged. A replacement material that uses the game's alpha state (`use_legacy_alpha_state`, the default) on such a texture kept its cutout before and is solid now. A mod that wants the cutout turns that setting off in the material and gives it an alpha test of its own.
 - Options: none.
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_alpha_state.cpp`.
