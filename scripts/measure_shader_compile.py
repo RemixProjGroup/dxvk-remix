@@ -575,24 +575,23 @@ def measureOne(path, runs, timeout, icd, payload):
     }
 
 
-def measurePair(base, new, args):
-    """Compiles both versions at the same time, so that both see the same load, and repeats when it is close."""
-    def one(shader, runs):
-        return measureOne(shader['path'], runs, args.timeout, args.icd, args.payload)
-
-    if base is None:
-        return None, one(new, 1)
+def measureSideBySide(base, new, runs, args):
+    """Compiles both versions at the same time, so that both see the same load."""
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        def both(runs):
-            jobs = [pool.submit(one, base, runs), pool.submit(one, new, runs)]
-            return [j.result() for j in jobs]
+        jobs = [pool.submit(measureOne, shader['path'], runs, args.timeout, args.icd, args.payload) for shader in (base, new)]
+        return [j.result() for j in jobs]
 
-        first = both(1)
-        if args.runs == 1 or any(m['error'] or m['median'] is None for m in first):
-            return first
-        if first[1]['median'] - first[0]['median'] <= 0.5 * allowedIncrease(first[0]['median'], args):
-            return first
-        more = both(args.runs - 1)
+
+def measurePair(base, new, args):
+    """Measures both versions once, and args.runs times when it is close to a limit."""
+    if base is None:
+        return None, measureOne(new['path'], 1, args.timeout, args.icd, args.payload)
+    first = measureSideBySide(base, new, 1, args)
+    if args.runs == 1 or any(m['error'] or m['median'] is None for m in first):
+        return first
+    if first[1]['median'] - first[0]['median'] <= 0.5 * allowedIncrease(first[0]['median'], args):
+        return first
+    more = measureSideBySide(base, new, args.runs - 1, args)
     for a, b in zip(first, more):
         a['runs'] += b['runs']
         a['wallRuns'] += b['wallRuns']
@@ -768,12 +767,19 @@ def main():
         names = []
     for index, name in enumerate(names):
         row = {'pipeline': name}
+        same = name in baseShaders and name in newShaders and baseShaders[name]['hash'] == newShaders[name]['hash']
+        if name in baseShaders and name in newShaders and (not same or args.all):
+            print('[%d/%d] base and new %s' % (index + 1, len(names), name), file=sys.stderr, flush=True)
+            measured = measureSideBySide(baseShaders[name], newShaders[name], args.runs, args)
+            row['base'] = describe(baseShaders, name, measured[0])
+            row['new'] = describe(newShaders, name, measured[1])
+            results[name] = row
+            continue
         if name in baseShaders:
             print('[%d/%d] base %s' % (index + 1, len(names), name), file=sys.stderr, flush=True)
             row['base'] = describe(baseShaders, name, measureOne(baseShaders[name]['path'], args.runs, args.timeout, args.icd, args.payload))
         if name in newShaders:
-            same = name in baseShaders and baseShaders[name]['hash'] == newShaders[name]['hash']
-            if same and not args.all:
+            if same:
                 row['new'] = dict(row['base'])
                 row['new']['unchanged'] = True
             else:
