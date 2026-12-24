@@ -290,4 +290,5 @@ Not built yet:
 - Motion vectors and depth for dense particles (frame generation, depth of field and motion blur see only the
   scene behind them).
 - The typed emitter API, per-particle palette rows and textured emitter particles.
-- Positions relative to a render-origin anchor. A render-origin shift is treated like a camera cut.
+- Positions relative to a render-origin anchor. When the host moves its render origin, the particles are moved with
+  it and stay where they are in the world.

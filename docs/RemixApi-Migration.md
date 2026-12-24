@@ -547,8 +547,9 @@ another device from the same `IDirect3D9Ex` replaces the registered one (unverif
 
 `SetGameValue` and `GetGameValue` are unchanged: a thread-safe string map that survives `Shutdown`. The runtime
 reads one convention from it: with `rtx.worldOrigin.enable` on, a host that renders relative to a moving origin
-publishes that origin in `__mcrtx.world_origin.x`, `.y` and `.z` before each `SetupCamera`, and the runtime moves the
-camera and instance history with it. The `__weather.*` keys are gone (section 5).
+publishes that origin in `__mcrtx.world_origin.x`, `.y` and `.z` before each `SetupCamera`, and the runtime moves
+everything it keeps from earlier frames with it. The values are read in double precision, so print them with `%.17g`.
+The `__weather.*` keys are gone (section 5).
 
 ```c
 remix.SetGameValue("__mcrtx.world_origin.x", "4096.0");
@@ -562,7 +563,8 @@ remix.SetupCamera(&camera);
 Chain `remixapi_CameraInfoFrameEventsEXT` on the main camera's `remixapi_CameraInfo` to state what the runtime would
 otherwise guess. `CAMERA_CUT` and `HISTORY_INVALID` restart temporal history this frame without clearing the scene.
 `ORIGIN_SHIFT` says every render-space position moved by `originShift` (new = old + `originShift`), so the move is
-neither camera motion nor a cut. Retained instances follow the origin given to `DrawRetainedInstances`.
+neither camera motion nor a cut. Everything the runtime keeps from earlier frames moves with it
+([LargeWorldPrecision.md](LargeWorldPrecision.md), section 4).
 
 ```c
 remixapi_CameraInfoFrameEventsEXT events = { REMIXAPI_STRUCT_TYPE_CAMERA_INFO_FRAME_EVENTS_EXT };

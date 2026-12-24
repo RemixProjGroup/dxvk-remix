@@ -1024,8 +1024,8 @@ Keep identities stable and motion vectors and the denoiser's history follow. The
   `REMIXAPI_CAMERA_FRAME_EVENT_CAMERA_CUT` when the view jumps (a teleport, a cutscene cut, the end of a loading
   screen), so history restarts instead of smearing the old view into the new one. The scene is kept.
 - **State origin shifts.** If your engine moves its render origin, set `REMIXAPI_CAMERA_FRAME_EVENT_ORIGIN_SHIFT`
-  with the shift, so the move is neither camera motion nor a cut. Retained instances follow the origin you pass to
-  `DrawRetainedInstances`.
+  with the shift, so the move is neither camera motion nor a cut. Everything Remix keeps from earlier frames moves with
+  it. An origin that you pass to `DrawRetainedInstances` does the same.
 - **Send transforms only when they change.** A matrix rebuilt every frame with tiny float differences looks like
   motion.
 

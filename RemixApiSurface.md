@@ -1695,8 +1695,8 @@ p' = M^-1 * (normalize(d + direction * B) * length(d))
 
 REMIXAPI_WIND_MODEL_FO4_GRASS (revision 2, body 104 bytes), per placement of the draw's GPU instancing, with F the
 placement's object-to-world transform (instance transform times the draw's), t its translation (the placement's
-render position), o the render origin (__mcrtx.world_origin while rtx.worldOrigin.enable is on, else the origin
-of the last DrawRetainedInstances, else 0; t + o is the absolute position), and (c, g) = weight:
+render position), o the render origin (told by __mcrtx.world_origin while rtx.worldOrigin.enable is on, by
+DrawRetainedInstances or by ORIGIN_SHIFT, else 0; t + o is the absolute position), and (c, g) = weight:
 ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
 f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
 amp = f * ampHalf + ampMin

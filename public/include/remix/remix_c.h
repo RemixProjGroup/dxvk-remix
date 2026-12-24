@@ -832,8 +832,9 @@ extern "C" {
   //   CAMERA_CUT / HISTORY_INVALID: temporal history (denoiser, upscaler, ReSTIR) restarts this frame. The scene
   //     is never cleared for it.
   //   ORIGIN_SHIFT: every render-space position moved by originShift this frame (new = old + originShift), because
-  //     the host moved its render origin. The camera history is shifted with it, so the move is neither camera
-  //     motion nor a camera cut. (Retained instances follow the origin given to DrawRetainedInstances.)
+  //     the host moved its render origin. Everything the runtime keeps from earlier frames is shifted with it, so the
+  //     move is neither camera motion nor a camera cut. What the host sends in this frame is relative to the new
+  //     origin. (Retained instances follow the origin given to DrawRetainedInstances, or this shift without one.)
   // A runtime that predates the struct ignores it.
   #define REMIXAPI_CAMERA_FRAME_EVENT_CAMERA_CUT      0x1u
   #define REMIXAPI_CAMERA_FRAME_EVENT_HISTORY_INVALID 0x2u
@@ -2361,8 +2362,8 @@ extern "C" {
   //
   // REMIXAPI_WIND_MODEL_FO4_GRASS (revision 2, body 104 bytes), per placement of the draw's GPU instancing, with F the
   // placement's object-to-world transform (instance transform times the draw's), t its translation (the placement's
-  // render position), o the render origin (__mcrtx.world_origin while rtx.worldOrigin.enable is on, else the origin
-  // of the last DrawRetainedInstances, else 0; t + o is the absolute position), and (c, g) = weight:
+  // render position), o the render origin (told by __mcrtx.world_origin while rtx.worldOrigin.enable is on, by
+  // DrawRetainedInstances or by ORIGIN_SHIFT, else 0; t + o is the absolute position), and (c, g) = weight:
   //   ph  = (time - ((t.x + t.y + o.x + o.y) * gameScale / 128 - phaseOffset)) * speed
   //   f   = (sin(pi sin ph) + sin(2 pi sin ph)) * 0.3 + cos(pi cos ph) * 0.2 + 1
   //   amp = f * ampHalf + ampMin
@@ -3187,7 +3188,8 @@ typedef remixapi_ErrorCode (REMIXAPI_CALL* PFN_remixapi_UpdateRetainedInstances)
 typedef remixapi_ErrorCode (REMIXAPI_CALL* PFN_remixapi_DestroyRetainedInstances)(
   const uint64_t* handles, uint32_t count);
 // sceneOrigin: 3 floats subtracted from every retained transform at replay.
-// Null = no rebase. The host must rebase camera and lights to match.
+// Null = no rebase. The host sends camera and lights relative to the same
+// origin. When it moves, everything kept from earlier frames moves with it.
 typedef remixapi_ErrorCode (REMIXAPI_CALL* PFN_remixapi_DrawRetainedInstances)(
   const float* sceneOrigin);
 
