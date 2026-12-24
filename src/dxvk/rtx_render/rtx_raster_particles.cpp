@@ -16,6 +16,7 @@
 #include "rtx_numos.h"
 #include "rtx_numos_weather.h"
 #include "rtx_pre_exposure.h"
+#include "rtx_render_origin.h"
 #include "rtx_render/rtx_shader_manager.h"
 #include "rtx_texture_manager.h"
 #include "../util/util_global_time.h"
@@ -545,6 +546,11 @@ namespace dxvk {
       m_statisticsHost = device->createBuffer(info, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, DxvkMemoryStats::Category::RTXBuffer, "Raster Particles Statistics");
       std::memset(m_statisticsHost->mapPtr(0), 0, info.size);
     }
+  }
+
+  const Rc<DxvkBuffer>& RtxRasterParticles::shiftOrigin(const Vector3d& delta) {
+    m_lastCamera = render_origin::shift(m_lastCamera, delta);
+    return m_particles[m_current];
   }
 
   void RtxRasterParticles::queueHostBatch(RtxContext& ctx, HostBatch&& batch) {

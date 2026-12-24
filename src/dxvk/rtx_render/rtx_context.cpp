@@ -752,6 +752,8 @@ namespace dxvk {
       // Update all the GPU buffers needed to describe the scene
       {
         const auto scenePrepStart = std::chrono::steady_clock::now();
+        // Before the scene data, because that uploads the lights and simulates the particles.
+        dispatchOriginShiftHistory();
         getSceneManager().prepareSceneData(this, m_execBarriers);
         frameTimingScenePrepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - scenePrepStart).count();
       }

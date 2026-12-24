@@ -121,6 +121,9 @@ namespace dxvk {
                      frontend::RasterResult& result);
     void commitExternalGeometryToRT(std::unique_ptr<ExternalDrawState> state);
     void commitRetainedExternalGeometry();
+    // Moves what the GPU keeps in render positions from the last frame after a shift of the render origin
+    // (rtx_origin_shift_history.cpp). Does nothing in other frames.
+    void dispatchOriginShiftHistory();
     // Applies every retained command queued by the API threads, in order; a frame marker
     // among them runs commitRetainedExternalGeometry. CS thread.
     // Applies the retained commands queued up to `bound`, a SceneCommandQueue::issued() value taken on the API thread
