@@ -1244,6 +1244,13 @@ namespace dxvk {
     RTX_OPTION("rtx", float, wboitEnergyLossCompensation, 4.f, "Multiplier for the coverage term in the weighted blended OIT imlementation - allows for some configuration to recover energy loss from the technique.  This is non physical, be careful overtuning ");
     RTX_OPTION("rtx", float, wboitDepthWeightTuning, 2.f, "Allows for tuning the weighted blended OIT depth weight - which can be used to fine tune blending for various circumstances.  This control has a side effect, larger numbers here can adversely affect brightness of emissive blended materials.");
     RTX_OPTION("rtx", bool, wboitEnabled, true, "Enables the new rendering mode for handling alpha blended objects.  Changing this will trigger a shader recompile.  The new mode improves rendering accuracy, especially in cases where there are many layers of transparent things being rendered.");
+    RTX_OPTION("rtx", bool, wboitAdditiveBlending, false,
+      "Blends additive effects, such as fire, sparks, light shafts and rain streaks, by adding their light and leaving what "
+      "is behind them as it is. Without it such an effect also covers what is behind it by its brightness times its "
+      "opacity, so a faint effect in front of a bright background darkens it. Turn it on when rain, dust or glows look "
+      "dark against the sky. Effects that overlap add up, so dense fire can get brighter. A single bright effect, such as a "
+      "muzzle flash or the glow of a lamp, gets dimmer, because rtx.wboitEnergyLossCompensation no longer brightens additive "
+      "effects. Only applies while rtx.wboitEnabled and rtx.enableEmissiveBlendModeTranslation are on.");
     RTX_OPTION("rtx.unorderedResolve", bool, skipTransparentHits, false,
                "Makes particles and other alpha-blended effects cheaper to ray trace. Each place a ray crosses a particle first checks how see-through the particle is there, "
                "and skips the lighting and fog work for spots that add nothing to the image, such as the empty corners and soft edges of smoke sprites.\n"

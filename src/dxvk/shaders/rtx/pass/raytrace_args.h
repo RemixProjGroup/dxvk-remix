@@ -498,6 +498,7 @@ struct RaytraceArgs {
   float wboitEnergyLossCompensation;
   float wboitDepthWeightTuning;
   uint wboitEnabled;
+  uint wboitAdditiveBlending;
 
   // True only when NRD will actually consume these this frame; the GBuffer skips the writes otherwise.
   uint writePrimaryDenoisingNormal;

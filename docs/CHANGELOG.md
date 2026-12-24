@@ -28,6 +28,13 @@ Entry format:
 - Docs: [RemixApi.md](RemixApi.md)   (only if a public doc covers it)
 ```
 
+## 2026-12-24
+
+### Additive effects no longer darken what is behind them
+With `rtx.wboitEnabled`, an effect that a game blends additively (rain streaks, sparks, light shafts, glows) also covered what was behind it by its brightness times its opacity, so a faint streak in front of a bright sky came out darker than the sky. `rtx.wboitAdditiveBlending` adds the effect's light and leaves the background as it is, as the game's own blend does. Premultiplied alpha blending still covers. With the option on, `rtx.wboitEnergyLossCompensation` (default 4) no longer applies to additive effects. A single layer whose brightness times opacity is above one divided by that value gets dimmer, up to four times by default, and a fainter one gets brighter.
+- Options: added `rtx.wboitAdditiveBlending` (default off, since effects are tuned for the old result). The graphics presets do not set it, because it is a choice of look and not of speed.
+- Commits: the commit that adds this entry.
+
 ## 2026-12-23
 
 ### Point instancers out of range cost nothing on the GPU

@@ -65,6 +65,18 @@ static bool isBlendTypeEmissive(const BlendType type) {
   }
 }
 
+// The emissive blend types whose definition adds the source to an unchanged destination.
+static bool isBlendTypeAdditive(const BlendType type) {
+  switch (type) {
+  default:
+    return false;
+  case BlendType::kAlphaEmissive:
+  case BlendType::kColorEmissive:
+  case BlendType::kEmissive:
+    return true;
+  }
+}
+
 static BlendType tryConvertToEmissive(const BlendType type) {
   switch (type) {
   case BlendType::kAlpha:
@@ -281,6 +293,7 @@ struct RtSurface {
     flags1 |= isMotionBlurMaskOut ?           (1 << 28) : 0;
     flags1 |= skipSurfaceInteractionSpritesheetAdjustment ? (1 << 29) : 0;
     flags1 |= isPreservePath ?                (1u << 30) : 0;
+    flags1 |= isAdditiveBlend && alphaState.emissiveBlend ? (1u << 31) : 0;
 
     writeGPUHelper(data, offset, flags1);
 
@@ -554,6 +567,7 @@ struct RtSurface {
       "  blendType: ", static_cast<int>(alphaState.blendType), "\n",
       "  invertedBlend: ", alphaState.invertedBlend, "\n",
       "  emissiveBlend: ", alphaState.emissiveBlend, "\n",
+      "  isAdditiveBlend: ", isAdditiveBlend, "\n",
       "  isParticle: ", alphaState.isParticle, "\n",
       "  isDecal: ", alphaState.isDecal));
     
@@ -621,6 +635,9 @@ struct RtSurface {
   uint8_t spriteSheetRows = 1;
   uint8_t spriteSheetCols = 1;
   uint8_t spriteSheetFPS = 0;
+
+  // The blend leaves the destination as it is and only adds to it. Not a part of AlphaState, which is hashed.
+  bool isAdditiveBlend = false;
 
   // The material's texture controls. Identity values leave the captured transform untouched.
   float textureRotation = 0.f;

@@ -853,13 +853,14 @@ namespace dxvk {
     return deriveAlphaState(FixedFunctionAlphaInput::fromLegacyMaterial(drawCall.getMaterialData()), materialData, drawCall.getCategoryFlags());
   }
 
-  void InstanceManager::mergeInstanceHeuristics(RtInstance& instanceToModify, const SceneDraw& drawCall, const RtSurface::AlphaState& alphaState) const {
+  void InstanceManager::mergeInstanceHeuristics(RtInstance& instanceToModify, const SceneDraw& drawCall, const MaterialData& materialData, const RtSurface::AlphaState& alphaState) const {
     // "Opaqueness" takes priority!
     if (
       (alphaState.isFullyOpaque || alphaState.alphaTestType == AlphaTestType::kAlways) &&
       !(instanceToModify.surface.alphaState.isFullyOpaque || instanceToModify.surface.alphaState.alphaTestType == AlphaTestType::kAlways)
     ) {
       instanceToModify.surface.alphaState = alphaState;
+      instanceToModify.surface.isAdditiveBlend = deriveAdditiveBlend(alphaState, drawCall.getMaterialData().blendMode, materialData);
     }
 
     // NOTE: In the future we could extend this with heuristics as needed...
@@ -1027,7 +1028,7 @@ namespace dxvk {
 
     if (!isFirstUpdateThisFrame) {
       // This is probably the same instance, being drawn twice!  Merge it
-      mergeInstanceHeuristics(currentInstance, drawCall, alphaState);
+      mergeInstanceHeuristics(currentInstance, drawCall, *materialData, alphaState);
     }
     
     // A material override below points materialData here, and preserveInstance() reads it at the end of this function.
@@ -1092,6 +1093,7 @@ namespace dxvk {
           currentInstance.m_materialType == MaterialDataType::RayPortal || currentInstance.surface.spriteSheetEmissiveOnly;
 
         currentInstance.surface.blendModeState = drawCall.getMaterialData().blendMode;
+        currentInstance.surface.isAdditiveBlend = deriveAdditiveBlend(alphaState, currentInstance.surface.blendModeState, *materialData);
 
         materialData->getSpriteSheetData(currentInstance.surface.spriteSheetRows, currentInstance.surface.spriteSheetCols, currentInstance.surface.spriteSheetFPS);
         currentInstance.m_isAnimated = currentInstance.surface.spriteSheetFPS != 0 || currentInstance.surface.isTextureScrolling();

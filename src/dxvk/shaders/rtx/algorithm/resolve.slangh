@@ -134,6 +134,13 @@ void updateStateOnPortalCrossing<T:IBasePayloadState>(inout T resolveVertexState
   updateStateOnPortalCrossing(resolveVertexState.portalSpace, resolveVertexState.rayMask, rayPortalIndex, hasRayOriginatedFromViewModel);
 }
 
+// Returns whether the surface is an effect that only adds light and never covers what is behind it
+// (rtx.wboitAdditiveBlending).
+bool surfaceOnlyAddsLight(Surface surface)
+{
+  return cb.wboitAdditiveBlending && surface.isAdditiveBlend;
+}
+
 bool evaluateOpaqueApproximations(
   uint8_t resolveMode,
   Surface surface, SurfaceInteraction surfaceInteraction,
@@ -226,7 +233,10 @@ bool evaluateOpaqueApproximations(
     // Note: Accumulate opacity into the radiance approximation, actually a perfect representation of the effects of
     // opacity on visibility rays. This is done for both approximation modes as this resolve hit is being skipped in either
     // case and this attenuation should give a more proper approximation for more complex emissive blending modes.
-    outgoingRadianceAttenuation *= 1.0f - opacity;
+    if (!surfaceOnlyAddsLight(surface))
+    {
+      outgoingRadianceAttenuation *= 1.0f - opacity;
+    }
     // Todo: Potentially evaluate ambient here too like we do for emission? Doesn't depend on light direction or anything
     // either, but ideally we want to get rid of the ambient term some day so we'll skip it for now.
 
@@ -593,7 +603,7 @@ void resolveVertex<T: IBasePayloadState>(
     // Handle nearly-opaque early out case
 
     // Note: Early out if opacity is set to completely opaque to stop the resolving early.
-    if (opacity >= cb.resolveOpaquenessThreshold)
+    if (opacity >= cb.resolveOpaquenessThreshold && !surfaceOnlyAddsLight(surface))
     {
       // Cache if this surface is a POM material for later use
       pomOpaqueSurfaceEncountered = opaqueSurfaceMaterial.hasValidDisplacement();
@@ -920,6 +930,16 @@ float oitDepthWeight(float hitT, float tMax)
   return exp(-cb.wboitDepthWeightTuning * z);
 }
 
+// Returns the share of an effect's light that reaches the camera when its depth among the blended hits is not known.
+// It is the mean over all depths in an even medium that lets transmittance of the light through. The lower bound keeps
+// a flash inside dense smoke visible.
+float oitMeanTransmittance(float transmittance)
+{
+  const float opticalDepth = -log(max(transmittance, 1.0f / 256.0f));
+
+  return opticalDepth > 0.001f ? (1.0f - transmittance) / opticalDepth : 1.0f;
+}
+
 // rtx.unorderedResolve.skipTransparentHits: true when an unordered hit on an opaque-type material adds nothing to the
 // unordered blend, so the caller can skip it before the full material evaluation (all texture reads, the froxel
 // lighting and the volumetric attenuation). The hit's weight in the blend is its opacity times the soft-particle fade
@@ -1023,6 +1043,7 @@ void resolveVertexUnorderedParticles<
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;
   float alphaTransProd = 1.0f;
+  float3 additiveRadiance = 0..xxx;
 #else
   mat4 binnedRadiancesAndAttenuation = mat4(
     vec4(0.0f, 0.0f, 0.0f, 1.0f),
@@ -1250,6 +1271,11 @@ void resolveVertexUnorderedParticles<
     alphaColorSum  += Ci * w;
     alphaWeightSum += alphaVal * w;
     alphaTransProd *= (1.f - alphaVal);
+
+    if (surfaceOnlyAddsLight(surface))
+    {
+      additiveRadiance += src;
+    }
 #else
     uint lowestIndex;
     float lowestDistance;
@@ -1298,6 +1324,7 @@ void resolveVertexUnorderedParticles<
     emissiveRadiance += alphaAvg * coverage;
   }
 
+  emissiveRadiance += additiveRadiance * oitMeanTransmittance(alphaTransProd);
   radianceAttenuation *= alphaTransProd;
 #else
   for (uint i = 0; i < 4 ; ++i)
@@ -1385,6 +1412,7 @@ void resolveVertexUnordered<
   float3 alphaColorSum = 0..xxx;
   float alphaWeightSum = 0.0f;
   float alphaTransProd = 1.0f;
+  float3 additiveRadiance = 0..xxx;
 #else
   // Note: Initialize bins to completely transparent with no radiance to be added in at an impossibly low distance. This
   // ensures these filler items are pulled out first in sorted order, giving the incoming elements a few iterations to populate
@@ -1703,6 +1731,11 @@ void resolveVertexUnordered<
       alphaColorSum  += Ci * w;
       alphaWeightSum += alphaVal * w;
       alphaTransProd *= (1.f - alphaVal);
+
+      if (surfaceOnlyAddsLight(surface))
+      {
+        additiveRadiance += src;
+      }
 #else
      // Find the lowest item in the bins
       uint lowestIndex;
@@ -1777,6 +1810,7 @@ void resolveVertexUnordered<
     emissiveRadiance += alphaAvg * coverage;
   }
 
+  emissiveRadiance += additiveRadiance * oitMeanTransmittance(alphaTransProd);
   radianceAttenuation *= alphaTransProd;
 #else
   // Flush the bins by iterating through them and finding the lowest for each

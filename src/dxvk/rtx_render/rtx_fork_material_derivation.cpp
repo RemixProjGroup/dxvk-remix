@@ -221,6 +221,18 @@ namespace dxvk {
     return out;
   }
 
+  bool deriveAdditiveBlend(const AlphaStateDesc& alphaState, const DxvkBlendMode& blendMode, const MaterialData& material) {
+    if (alphaState.isBlendingDisabled || !alphaState.emissiveBlend || material.getType() != MaterialDataType::Opaque) {
+      return false;
+    }
+
+    if (!material.getOpaqueMaterialData().getUseLegacyAlphaState()) {
+      return isBlendTypeAdditive(alphaState.blendType);
+    }
+
+    return blendMode.colorBlendOp == VK_BLEND_OP_ADD && blendMode.colorDstFactor == VK_BLEND_FACTOR_ONE;
+  }
+
   LegacySurfaceDesc deriveLegacySurface(const LegacyMaterialData& legacy, const DrawCallTransforms& transforms) {
     LegacySurfaceDesc desc;
     desc.textureColorArg1Source = legacy.textureColorArg1Source;
