@@ -879,7 +879,8 @@ bits:
 | `THIRD_PERSON_PLAYER_MODEL`, `THIRD_PERSON_PLAYER_BODY` | The player's own body, kept out of the primary view but in shadows and reflections. |
 | `HIDDEN` | Kept in the scene for captures but not rendered. |
 | `IGNORE` | Skipped entirely. |
-| `IGNORE_LIGHTS`, `IGNORE_ANTI_CULLING`, `IGNORE_MOTION_BLUR`, `IGNORE_OPACITY_MICROMAP`, `IGNORE_BAKED_LIGHTING`, `IGNORE_ALPHA_CHANNEL` | Turn one treatment off for this instance. |
+| `IGNORE_LIGHTS`, `IGNORE_ANTI_CULLING`, `IGNORE_MOTION_BLUR`, `IGNORE_OPACITY_MICROMAP`, `IGNORE_BAKED_LIGHTING` | Turn one treatment off for this instance. |
+| `IGNORE_ALPHA_CHANNEL` | The alpha channel counts as 1: a cutout or an alpha-blended surface is solid, and rays do not read its texture. Decals and particles keep their blending, and a material that sets its own alpha state keeps that. |
 
 The meanings are those of the texture categories in [RtxOptions.md](../RtxOptions.md) (`rtx.skyBoxTextures`,
 `rtx.decalTextures` and so on). You can also put a texture into such a category: `AddTextureHash("rtx.skyBoxTextures",

@@ -45,7 +45,7 @@ namespace dxvk {
   };
 
   // Alpha test / blend state of a surface from its fixed-function inputs, its render material and its instance
-  // categories (AlphaBlendToCutout, HairCards, Particle, decal categories).
+  // categories (AlphaBlendToCutout, HairCards, IgnoreAlphaChannel, Particle, decal categories).
   AlphaStateDesc deriveAlphaState(const FixedFunctionAlphaInput& input, const MaterialData& material, const CategoryFlags& categories);
 
   // The legacy (fixed-function) surface state InstanceManager::updateInstance copies into RtSurface: texture-stage
