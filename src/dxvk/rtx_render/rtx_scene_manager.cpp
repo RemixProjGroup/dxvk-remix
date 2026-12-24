@@ -5501,8 +5501,8 @@ namespace dxvk {
 
     reportExternalPreserveOutcome(false);
 
-    // Any RtxOption read inside the full update should force another one when changed.
-    RTX_OPTION_INVALIDATION_SCOPE(RtxOptionFlags::InvalidatesDrawcallTranslation);
+    // Any RtxOption read inside the full update should force another one when changed, as soon as draws are kept.
+    RTX_OPTION_INVALIDATION_SCOPE(externalPreserveEnabled ? uint32_t(RtxOptionFlags::InvalidatesDrawcallTranslation) : 0u);
 
     if (pReplacements) {
       // Copy the SceneDraw so we don't mutate the caller's state. Point geometryData
