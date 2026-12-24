@@ -2795,7 +2795,11 @@ namespace dxvk {
     std::vector<VkAccelerationStructureBuildRangeInfoKHR*> ranges;
     infos.reserve(m_windRefits.size());
     ranges.reserve(m_windRefits.size());
-    size_t totalScratch = 0;
+    // As in buildBlases, refits past the scratch budget are split into batches that reuse one region.
+    const size_t scratchBudget = size_t(RtxOptions::maxBlasBuildScratchMB()) * 1024 * 1024;
+    std::vector<size_t> batchEnds;
+    size_t batchScratch = 0;
+    size_t requiredScratch = 0;
     for (BlasEntry* blasEntry : m_windRefits) {
       // Checked before the unchanged-scene path was taken (canRefitWindInPlace).
       PooledBlas* blas = blasEntry->dynamicBlas.ptr();
@@ -2813,8 +2817,14 @@ namespace dxvk {
       info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR;
       info.srcAccelerationStructure = blas->accelStructure->getAccelStructure();
       info.dstAccelerationStructure = blas->accelStructure->getAccelStructure();
-      info.scratchData.deviceAddress = totalScratch;
-      totalScratch += align(sizeInfo.updateScratchSize + m_scratchAlignment, m_scratchAlignment);
+      const size_t scratchSize = align(sizeInfo.updateScratchSize + m_scratchAlignment, m_scratchAlignment);
+      if (scratchBudget != 0 && batchScratch != 0 && batchScratch + scratchSize > scratchBudget) {
+        batchEnds.push_back(infos.size());
+        batchScratch = 0;
+      }
+      info.scratchData.deviceAddress = batchScratch;
+      batchScratch += scratchSize;
+      requiredScratch = std::max(requiredScratch, batchScratch);
 
       blas->refitCount++;
       blas->noteBuilt(currentFrame);
@@ -2827,8 +2837,10 @@ namespace dxvk {
       ranges.push_back(&blasEntry->buildRanges[0]);
     }
 
-    m_scratchBuffer = getScratchMemory(align(totalScratch, m_scratchAlignment));
-    m_scratchRequiredThisFrame = std::max(m_scratchRequiredThisFrame, VkDeviceSize(totalScratch));
+    batchEnds.push_back(infos.size());
+
+    m_scratchBuffer = getScratchMemory(align(requiredScratch, m_scratchAlignment));
+    m_scratchRequiredThisFrame = std::max(m_scratchRequiredThisFrame, VkDeviceSize(requiredScratch));
     // Read and write: last frame's builds used the same buffer (as buildBlases).
     execBarriers.accessBuffer(
       m_scratchBuffer->getSliceHandle(),
@@ -2842,7 +2854,19 @@ namespace dxvk {
     for (VkAccelerationStructureBuildGeometryInfoKHR& info : infos) {
       info.scratchData.deviceAddress += m_scratchBuffer->getDeviceAddress();
     }
-    ctx->vkCmdBuildAccelerationStructuresKHR(uint32_t(infos.size()), infos.data(), ranges.data());
+    size_t batchStart = 0;
+    for (const size_t batchEnd : batchEnds) {
+      if (batchStart != 0) {
+        // The previous batch's refits used the same scratch region.
+        ctx->emitMemoryBarrier(0,
+          VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+          VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+          VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+          VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+      }
+      ctx->vkCmdBuildAccelerationStructuresKHR(uint32_t(batchEnd - batchStart), infos.data() + batchStart, ranges.data() + batchStart);
+      batchStart = batchEnd;
+    }
 
     execBarriers.accessBuffer(
       m_scratchBuffer->getSliceHandle(),

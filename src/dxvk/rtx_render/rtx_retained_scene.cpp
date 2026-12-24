@@ -1361,7 +1361,7 @@ namespace dxvk {
     const SkinningData& skinning = blas.input.getSkinningState();
     if (geometry.retired || geometry.key.owner == 0 || geometry.frameUpdated == frame || !skinning.wind.has_value() ||
         skinning.numBones != 0 || blas.frameLastUpdated == kInvalidFrameIndex || blas.frameTopologyChanged == frame ||
-        blas.dynamicBlas.ptr() == nullptr) {
+        blas.dynamicBlas.ptr() == nullptr || blas.input.getCategoryFlags().test(InstanceCategories::SmoothNormals)) {
       return false;
     }
     const Rc<DxvkBuffer>& current = geo.historyBuffer[0];

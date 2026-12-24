@@ -792,8 +792,9 @@ namespace dxvk {
       ++m_windFullUpdates;
       // rtx.wind.batchedDeform: moved with every other wind instance before the BLAS builds (flushWindDeform).
       // The previous buffer is reset there, and never written when it is the mesh's own (deviceLocalStaticMeshes).
-      // Buffers the batch cannot address take the per-instance dispatch.
-      if (!geometryUtils.windBatchSupported() ||
+      // Buffers the batch cannot address take the per-instance dispatch, and so does geometry with smooth normals:
+      // they are generated from the moved vertices, before the batch would run.
+      if (!geometryUtils.windBatchSupported() || needsSmoothNormals ||
           !geometryUtils.queueWindDeform(drawCallState, output, &input,
                                          resetHistory ? WIND_DEFORM_PREVIOUS_RESET : WIND_DEFORM_PREVIOUS_KEEP)) {
         geometryUtils.dispatchWindDeform(ctx, drawCallState, output);
