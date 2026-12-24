@@ -80,6 +80,8 @@ namespace dxvk {
 
     OriginShiftHistoryArgs args = {};
     args.delta = Vector3 { delta };
+    // Nothing has selected this bank yet in the frame, and the other one holds the values of the game's own draws.
+    setPushConstantBank(DxvkPushConstantBank::RTX);
 
     const Resources::AliasedResource& positions =
       getResourceManager().getRaytracingOutput().getPreviousPrimaryWorldPositionWorldTriangleNormal();
