@@ -75,6 +75,14 @@ namespace dxvk {
 
     static const char* raytraceModeToString(RaytraceMode raytraceMode);
 
+    RTX_OPTION_ARGS("rtx.psr", float, transmissionGuidePerceptualRoughnessThreshold, 0.1f,
+                    "Decides where DLSS Ray Reconstruction is guided by the glass or water surface itself instead of by what is seen through it. "
+                    "Where the surface's normals change a lot between neighboring pixels, what lies behind is too distorted to be a guide and the picture smears. "
+                    "The threshold is compared with the perceptual roughness those normal changes add up to, from 0 to 1.\n"
+                    "Lower it when wavy water or textured glass smears, raise it when the view through nearly flat glass smears in motion. 1 turns the check off, so the guides always come from what is behind.\n"
+                    "Only affects transmission PSR with Ray Reconstruction. Has no effect with the neural radiance cache or with raytraced render targets.",
+                    args.minValue = 0.0f, args.maxValue = 1.0f);
+
     // The gbuffer_rayquery features axis index dispatch() binds for this frame's args. The frame feature mask
     // records it.
     static uint32_t frameRayQueryFeatureVariant(const RaytraceArgs& args, const bool nrcEnabled);

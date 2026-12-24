@@ -495,6 +495,7 @@ private:
                    size_t& currentScratchOffset);
   
   void addBlas(RtInstance* instance, BlasEntry* blasEntry, const Matrix4* instanceToObject, bool separateUnordered);
+  static VkGeometryInstanceFlagsKHR getDynamicBlasInstanceFlags(const RtInstance& instance, const PooledBlas& blas);
   void addPointInstancerBlas(RtInstance* rtInstance, BlasEntry* blasEntry);
 
   // The surface slots of a point instancer, decided every frame by planPointInstancers.

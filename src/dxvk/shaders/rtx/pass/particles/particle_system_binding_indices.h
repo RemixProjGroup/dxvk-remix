@@ -25,6 +25,26 @@
 #include "rtx/utility/shader_types.h"
 #include "particle_system_common.h"
 
+#ifndef __cplusplus
+// The properties of a particle that are random. Each gets its own sample, so they do not depend on each other.
+enum class ParticleRandomSample : uint {
+  SpawnTime,
+  Lifetime,
+  InitialRotation,
+  Color,
+  RotationSpeed,
+  Size,
+  SpriteFrame,
+  TextureFlip,
+};
+
+// Returns the sample in [0, 1) of one property. It stays the same for the particle's whole life,
+// because it only depends on the seed stored in the particle.
+float sampleParticleRandom(float seed, ParticleRandomSample sample) {
+  return randomFloat(uint2(floatBitsToUint(seed), uint(sample)));
+}
+#endif
+
 const static float kMinimumParticleLife = 1.f / 30; // assume this so we dont have spawned particles that live shorter than a frame
 
 struct GpuParticle {
@@ -52,7 +72,8 @@ struct GpuParticle {
   [mutating]
   void reset(GpuParticleSystem system, float3 worldPosition, float3 worldVelocity, f16vec4 _uvMinMax, vec4 color, float seed) {
     randSeed = seed;
-    rotation = half((seed * 2.0f - 1.0f) * radians(system.desc.initialRotationDeviationDegrees));
+    const float rotationSample = sampleParticleRandom(seed, ParticleRandomSample::InitialRotation);
+    rotation = half((rotationSample * 2.0f - 1.0f) * radians(system.desc.initialRotationDeviationDegrees));
     timeToLive = initialTimeToLive(system);
     enBaseColor = float4x32ToUnorm4x8(color);
     position = worldPosition;
@@ -75,27 +96,31 @@ struct GpuParticle {
   }
 
   float16_t initialTimeToLive(GpuParticleSystem system) {
-    return max(kMinimumParticleLife, system.varyTimeToLive(randSeed));
+    return max(kMinimumParticleLife, system.varyTimeToLive(sampleParticleRandom(randSeed, ParticleRandomSample::Lifetime)));
   }
 
-  float computeDataRow(ParticleAnimationDataRows initial, const bool randomizeAcrossTwoRows) {
-    return (float(initial) + select(randomizeAcrossTwoRows, randSeed, 0.f) + 0.5f) / float(ParticleAnimationDataRows::Count);
+  // A rowFraction above 0 blends towards the row after initial.
+  float computeDataRow(ParticleAnimationDataRows initial, float rowFraction) {
+    return (float(initial) + rowFraction + 0.5f) / float(ParticleAnimationDataRows::Count);
   }
 
   float4 color(GpuParticleSystem system, Sampler2D<float4> data) {
-    return unorm4x8ToFloat4x32(enBaseColor) * data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MinColor, true)), 0);
+    const float colorSample = sampleParticleRandom(randSeed, ParticleRandomSample::Color);
+    return unorm4x8ToFloat4x32(enBaseColor) * data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MinColor, colorSample)), 0);
   }
 
   float16_t rotationSpeed(GpuParticleSystem system, Sampler2D<float4> data) {
-    return data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MinRotationSpeed, true)), 0).x;
+    const float speedSample = sampleParticleRandom(randSeed, ParticleRandomSample::RotationSpeed);
+    return data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MinRotationSpeed, speedSample)), 0).x;
   }
 
   float2 size(GpuParticleSystem system, Sampler2D<float4> data) {
-    return data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MinSize, true)), 0).xy;
+    const float sizeSample = sampleParticleRandom(randSeed, ParticleRandomSample::Size);
+    return data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MinSize, sizeSample)), 0).xy;
   }
 
   float16_t3 maxVelocity(GpuParticleSystem system, Sampler2D<float4> data) {
-    return data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MaxVelocity, false)), 0).xyz;
+    return data.SampleLevel(float2(normalizedLife(system), computeDataRow(ParticleAnimationDataRows::MaxVelocity, 0.f)), 0).xyz;
   }
 
   // Gradually moves from 1 when born to 0 when dead over lifetime

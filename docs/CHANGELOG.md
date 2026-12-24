@@ -59,6 +59,38 @@ The presenting thread and the render thread both look for changed options, to pr
 
 ## 2026-12-22
 
+### Wavy water and textured glass: steadier guides for Ray Reconstruction
+Behind glass and water, Ray Reconstruction is told the depth, motion and normal of whatever is seen through the surface. Where the surface is wavy, neighbouring pixels look at quite different things behind it, so that information is noise and the picture smears. A small new pass measures how much the surface's normals change from pixel to pixel, and where that is too much the surface keeps its own depth, motion and normal. Flat glass is unchanged. Small, strongly curved glass such as bottles keeps its own guides as well. It only runs with Ray Reconstruction and transmission PSR, and not with the neural radiance cache or raytraced render targets, which keep the old behaviour. The new debug view "PSR Transmission Guide Perceptual Roughness" shows the measured value.
+- Options: new `rtx.psr.transmissionGuidePerceptualRoughnessThreshold` (default 0.1, 1 turns it off), in the menu under PSR. All graphics presets use the same value.
+- Commits: ported from NVIDIA dxvk-remix 17d81d12533.
+
+### Decals: the decal pass no longer builds the materials of smoke and other particles
+With decal blending on, a pass after the primary rays walks everything see-through between the camera and the surface to find the decals. It built the full material of every particle it met on the way, all texture reads included, and then used none of it. It now skips anything that is not a decal before building it. The particle walks also test for decals first, instead of building a decal's surface and then dropping it. The image is the same. The GPU time saved depends on how much smoke, fire and dust is on screen and has not been measured yet.
+- Options: none.
+- Measured: shader code size changes by at most 0.2%.
+- Commits: ported from NVIDIA dxvk-remix 4a121594d35.
+
+### Eyes: the eyeball's normal no longer points into the head
+With `rtx.eye.enable` the shader builds the normal of a sphere for the eye. Its depth part had the wrong sign, so the lit side and the shadowed side were swapped around the iris, and the iris moved the wrong way behind the cornea when the view changed. The normal now also keeps tilting past the edge of the sphere set by the two radius options instead of turning fully sideways, which made grazing reflections and dark whites towards the corners of the eye. Nothing changes with the option off, which is the default.
+- Options: none new. `rtx.eye.eyeballSphereOffset` and `rtx.eye.corneaSphereOffset` keep their meaning.
+- Commits: ported from NVIDIA dxvk-remix b1f1618b0.
+
+### Particles: every random property is random on its own
+One random number per particle set its lifetime, rotation, rotation speed, colour, size, sprite frame, texture flip and spawn time, so all of them moved together: big particles always lived long and had the same colour. Each now has its own number, derived from the seed the particle already stores. A continuous emitter's particles also start as far along their path as their spawn time within the frame says, so fast streams no longer come out in one clump per frame at low frame rates. That start respects locked axes and the speed limit. Bursts still spawn at one moment. Existing effects keep their ranges and rates but look slightly different.
+- Options: none.
+- Commits: ported from NVIDIA dxvk-remix 6a14cd21bb1.
+
+### A mesh drawn both solid and alpha tested no longer mixes the two up
+When a game draws the same mesh and texture once with and once without alpha testing, the draws share their ray tracing geometry, and it was built as solid or as cutout depending on which draw came first. The cutouts could then turn solid, or the solid ones paid for alpha tests they do not need. Every instance now has its own setting: in merged geometry through its own copy of the flags, and on a mesh's own acceleration structure through the instance flags of the scene structure, without rebuilding or duplicating it.
+- Options: none.
+- Commits: own fix, prompted by NVIDIA dxvk-remix bb049623461 and 30ba63b461f.
+
+### Sparse rendering no longer brightens the image
+With the blue noise source, the default, one noise value too many counted as active, so the inactive pixels were made up for with slightly too much light: 0.7 % at the High preset's base rate (0.357), 1.3 % at Medium's (0.228), 2.7 % at Low's (0.125) and 5.8 % at the lowest rate. The share of active pixels and the brightness correction now use the same number, exactly, for every rate. The noise is also read at a new position every 64 frames, because a pixel is not active for exactly the requested share of one 64 frame cycle, and that error used to stay at the same pixels for good.
+- Options: none.
+- Measured: counted offline over all 256 stored rates and the shipped noise texture (`tests/rtx/unit/test_sparse_activity.cpp`). No image measurement yet.
+- Commits: ported in parts from NVIDIA dxvk-remix 65c7ce3ed14, 9a4ee406b58 and 1689afa9c95.
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

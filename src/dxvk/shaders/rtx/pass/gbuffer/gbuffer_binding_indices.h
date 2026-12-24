@@ -157,4 +157,6 @@ struct GbufferPushConstants
   // When nonzero, the primary loop skips its unordered particle walk,
   // and the deferred decal kernel (gbuffer_decal_prepare_particles_* variants) resolves the particles once per pixel instead.
   uint deferUnorderedParticles;
+  // gbuffer_transmission_guide.comp.slang
+  float transmissionGuidePerceptualRoughnessThreshold;
 };

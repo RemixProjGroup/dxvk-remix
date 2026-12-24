@@ -35,6 +35,7 @@
 #include "rtx_opacity_micromap_manager.h"
 #include "rtx_scene_manager.h"
 #include "rtx_accel_manager.h"
+#include "rtx_blas_geometry_flags.h"
 #include "rtx_mesh_refresh.h"
 #include "rtx_point_instancer_system.h"
 #include "rtx_scene_interface.h"
@@ -472,6 +473,8 @@ namespace dxvk {
     // whole routing loop, when the entry holds the address of its last-routed instance.
     for (size_t g = firstGeometry; g < geometries.size(); ++g) {
       geometries[g].geometry.triangles.transformData.deviceAddress = transformAddress;
+      // The entry has the flags of whichever instance filled it, and the same mesh can be drawn solid and alpha tested.
+      geometries[g].flags = instance->getGeometryFlags();
     }
     ranges.insert(ranges.end(), blasEntry->buildRanges.begin(), blasEntry->buildRanges.end());
 
@@ -2270,6 +2273,19 @@ namespace dxvk {
       const XXH64_hash_t boundOpacityMicromapHash = m_dynamicOmmScratch[uniqueBlasIdx].boundHash;
       const bool forceRebuild = m_dynamicOmmScratch[uniqueBlasIdx].forceRebuild;
 
+      // The entry has the geometry flags of whichever instance filled it last, but all of the group's instances share the BLAS.
+      // A BLAS that needs no GPU work keeps the flags it was built with, since getDynamicBlasInstanceFlags covers the difference.
+      const bool keepsBuiltGeometry = blasEntry->dynamicBlas.ptr() != nullptr && !forceRebuild && blasEntry->frameLastUpdated != currentFrame;
+      if (keepsBuiltGeometry) {
+        blasEntry->buildGeometries[0].flags = blasEntry->dynamicBlas->geometryFlags;
+      } else {
+        VkGeometryFlagsKHR sharedGeometryFlags = blas_geometry_flags::kCombineIdentity;
+        for (const RtInstance* instance : uniqueBlasEntry.instances) {
+          sharedGeometryFlags = blas_geometry_flags::combine(sharedGeometryFlags, instance->getGeometryFlags());
+        }
+        blasEntry->buildGeometries[0].flags = sharedGeometryFlags;
+      }
+
       // A per-geometry BLAS is built in object space; the instance transform goes in the TLAS.
       // The cached build geometry may still carry the transform-buffer address from a frame on
       // which this geometry sat in a merged bucket (buildGeometries are only refilled when the
@@ -2411,6 +2427,7 @@ namespace dxvk {
         }
         selectedBlas->noteBuilt(currentFrame);
         selectedBlas->builtPose = blasEntry->skinnedPose;
+        selectedBlas->geometryFlags = blasEntry->buildGeometries[0].flags;
         selectedBlas->uncompactedSize = 0; // never compacted here: compacted ones are replaced above
         selectedBlas->hasOmm = boundOpacityMicromapHash != kEmptyHash;
         retireBoundOmms(ctx, *selectedBlas);
@@ -2897,6 +2914,13 @@ namespace dxvk {
     }
   }
 
+  // Returns the flags of an instance's TLAS entry on a BLAS of its own geometry.
+  VkGeometryInstanceFlagsKHR AccelManager::getDynamicBlasInstanceFlags(const RtInstance& instance, const PooledBlas& blas) {
+    const VkGeometryInstanceFlagsKHR flags =
+      blas_geometry_flags::resolveInstanceFlags(instance.getVkInstance().flags, instance.getGeometryFlags(), blas.geometryFlags);
+    return instance.isObjectToWorldMirrored() ? flags ^ VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR : flags;
+  }
+
   uint32_t AccelManager::getPointInstancerSlots(const RtInstance* instance) const {
     const auto placement = m_pointInstancerPlacements.find(instance);
     return placement != m_pointInstancerPlacements.end() ? placement->second.slotCount : 0;
@@ -3115,9 +3139,7 @@ namespace dxvk {
             blasInstance.instanceCustomIndex =
               (blasInstance.instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK)) |
               uint32_t(cursor.surfaces) & uint32_t(CUSTOM_INDEX_SURFACE_MASK);
-            if (inst->isObjectToWorldMirrored()) {
-              blasInstance.flags ^= VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR;
-            }
+            blasInstance.flags = getDynamicBlasInstanceFlags(*inst, *blasEntry->dynamicBlas);
             if (unordered) {
               m_mergedInstances[Tlas::Unordered][cursor.tlas[Tlas::Unordered]++] = blasInstance;
             } else {
@@ -3147,10 +3169,7 @@ namespace dxvk {
             const uint32_t firstIndexInType = cursor.piSlots[primaryType];
             cursor.piSlots[primaryType] += instanceCount;
             const uint32_t upperBits = inst->getVkInstance().instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK);
-            VkGeometryInstanceFlagsKHR flags = inst->getVkInstance().flags;
-            if (inst->isObjectToWorldMirrored()) {
-              flags ^= VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR;
-            }
+            const VkGeometryInstanceFlagsKHR flags = getDynamicBlasInstanceFlags(*inst, *blasEntry->dynamicBlas);
             PointInstancerBatch batch {};
             batch.transforms = transforms;
             batch.objectToWorld = inst->surface.objectToWorld;
@@ -3259,10 +3278,7 @@ namespace dxvk {
       memcpy(&blasInstance.transform, &transform, sizeof(VkTransformMatrixKHR));
     }
 
-    // Get the instance's flags and apply the objectToWorldMirrored flag.
-    if (instance->isObjectToWorldMirrored()) {
-      blasInstance.flags ^= VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR;
-    }
+    blasInstance.flags = getDynamicBlasInstanceFlags(*instance, *blasEntry->dynamicBlas);
 
     if (instance->usesUnorderedApproximations() && separateUnordered) {
       m_mergedInstances[Tlas::Unordered].push_back(blasInstance);
@@ -4860,10 +4876,7 @@ namespace dxvk {
 
     // Build upper bits for instanceCustomIndex
     const uint32_t upperBits = rtInstance->getVkInstance().instanceCustomIndex & ~uint32_t(CUSTOM_INDEX_SURFACE_MASK);
-    VkGeometryInstanceFlagsKHR flags = rtInstance->getVkInstance().flags;
-    if (rtInstance->isObjectToWorldMirrored()) {
-      flags ^= VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR;
-    }
+    const VkGeometryInstanceFlagsKHR flags = getDynamicBlasInstanceFlags(*rtInstance, *blasEntry->dynamicBlas);
 
     // Record batch for GPU dispatch
     PointInstancerBatch batch {};

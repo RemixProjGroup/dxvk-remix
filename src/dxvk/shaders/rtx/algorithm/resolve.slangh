@@ -1164,12 +1164,12 @@ void resolveVertexUnorderedParticles<
 
     if (isTriangle)
     {
-      surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
-    }
+      if (surfaceIsDecal(surface))
+      {
+        continue;
+      }
 
-    if (isTriangle && surfaceIsDecal(surface))
-    {
-      continue;
+      surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
     }
 
     if (!evalViewDistance(cb.viewDistanceArgs, cb.isZUp, cb.camera, surfaceInteraction.position) || isSurfaceClipped(surface, surfaceInteraction))
@@ -1548,6 +1548,14 @@ void resolveVertexUnordered<
     }
 
     const Surface surface = surfaces[uint(rayInteraction.surfaceIndex)]; 
+    const bool isDecal = isTriangle && surfaceIsDecal(surface);
+
+    // Without particles only decals are used, so other hits are skipped before their surface and material are built.
+    // Debug views show materials from inside the material creation, so while one is on every hit is still built.
+    if (!ENABLE_PARTICLES && !isDecal && cb.debugView == DEBUG_VIEW_DISABLED)
+    {
+      continue;
+    }
 
     if (isTriangle)
       surfaceInteraction = surfaceInteractionCreate<SurfaceGenerateTangents>(surface, rayInteraction, ray);
@@ -1574,7 +1582,6 @@ void resolveVertexUnordered<
     float currentRadianceAttenuation = 1.0f;
     vec3 currentEmissiveRadiance = vec3(0.0f);
 
-    const bool isDecal = isTriangle && surfaceIsDecal(surface);
     bool handledInteraction = false;
 
     if (polymorphicType == surfaceMaterialTypeOpaque)

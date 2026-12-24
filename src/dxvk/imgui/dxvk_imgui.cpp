@@ -5061,6 +5061,7 @@ namespace dxvk {
         RemixGui::Checkbox("Incident Transmission Approx Enabled", &RtxOptions::enablePSTRSecondaryIncidentSplitApproximationObject());
         RemixGui::DragFloat("Reflection PSR Normal Detail Threshold", &RtxOptions::psrrNormalDetailThresholdObject(), 0.001f, 0.f, 1.f);
         RemixGui::DragFloat("Transmission PSR Normal Detail Threshold", &RtxOptions::pstrNormalDetailThresholdObject(), 0.001f, 0.f, 1.f);
+        RemixGui::DragFloat("Transmission Guide Roughness Threshold", &DxvkPathtracerGbuffer::transmissionGuidePerceptualRoughnessThresholdObject(), 0.001f, 0.f, 1.f);
 
         ImGui::Unindent();
       }

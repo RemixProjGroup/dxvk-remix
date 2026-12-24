@@ -98,7 +98,7 @@ void preCompositeDebugView(uint2 pixelCoordinate)
   case DEBUG_VIEW_SPARSE_RENDERING_ACTIVE_PIXELS_OUTPUT_SCALE:
   {
     const float rate = SparseRenderingPixelSamplingRate[pixelCoordinate];
-    storeInDebugView(pixelCoordinate, rate > 0.f ? 1.0 / rate : 0.f);
+    storeInDebugView(pixelCoordinate, rate > 0.f ? calculateRadianceScaleFromSamplingRate(rate, cb.sparseRenderingArgs) : 0.f);
     break;
   }
 
@@ -1148,7 +1148,7 @@ vec4 compositeResult(
   if (sparseScalingActive)
   {
     // Sky, fog, and volumetrics compensate for inactive samples at the current sampling rate.
-    radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+    radianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate], cb.sparseRenderingArgs);
   }
   const bool sparseVolumetricsForThisPixel = primaryMiss
     ? bool(cb.sparseRenderingArgs.enableSparseVolumetricsPrimaryMiss)
@@ -1157,7 +1157,7 @@ vec4 compositeResult(
       cb.sparseRenderingArgs.mode != SparseRenderingMode::Off &&
       sparseVolumetricsForThisPixel)
   {
-    volumetricRadianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate]);
+    volumetricRadianceScale = calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[pixelCoordinate], cb.sparseRenderingArgs);
   }
 
   // Load Input Radiance

@@ -293,6 +293,7 @@ namespace dxvk {
 
         {DEBUG_VIEW_PSR_PRIMARY_SECONDARY_SURFACE_MASK, "PSR Primary Secondary Surface Mask"},
         {DEBUG_VIEW_PSR_SELECTED_INTEGRATION_SURFACE_PDF, "PSR Selected Integration Surface PDF"},
+        {DEBUG_VIEW_PSR_TRANSMISSION_GUIDE_PERCEPTUAL_ROUGHNESS, "PSR Transmission Guide Perceptual Roughness"},
 
         {DEBUG_VIEW_PRIMARY_ALTERNATE_DISOCCLUSION_THRESHOLD, "Primary Alternate Disocclusion Threshold"},
 

@@ -76,7 +76,7 @@ vec3 calculateNeighborLight(int2 neighborPixel, AlphaBlendSurface surface)
   // Demodulate scales active radiance by the inverse sampling rate, but the particle is lit at every pixel.
   if (cb.sparseRenderingArgs.mode != SparseRenderingMode::Off)
   {
-    neighborLight /= calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[neighborPixel]);
+    neighborLight /= calculateRadianceScaleFromSamplingRate(SparseRenderingPixelSamplingRate[neighborPixel], cb.sparseRenderingArgs);
   }
 
   return neighborLight;
@@ -130,7 +130,7 @@ void main(uint2 thread_id : SV_DispatchThreadID, uint2 localIndex : SV_GroupThre
       if (isSparseAwareSearchActive)
       {
         searchIterationCount = min(
-          int(ceil(searchIterationCount * calculateRadianceScaleFromSamplingRate(cb.sparseRenderingArgs.pixelSamplingRate))),
+          int(ceil(searchIterationCount * calculateRadianceScaleFromSamplingRate(cb.sparseRenderingArgs.pixelSamplingRate, cb.sparseRenderingArgs))),
           kMaxSparseSearchIterationCount);
       }
 
