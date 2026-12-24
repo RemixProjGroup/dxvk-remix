@@ -1191,8 +1191,10 @@ namespace {
     if (!attribute.IsValid() || !attribute.Get(&value)) {
       return -1.f;
     }
-    if (value.CanCast<float>()) {
-      const float distance = pxr::VtValue::Cast<float>(value).UncheckedGet<float>();
+    // The cast returns an empty value when the number does not fit into a float.
+    const pxr::VtValue asFloat = pxr::VtValue::Cast<float>(value);
+    if (asFloat.IsHolding<float>()) {
+      const float distance = asFloat.UncheckedGet<float>();
       if (std::isfinite(distance) && distance >= 0.f) {
         return distance;
       }
