@@ -627,6 +627,8 @@ namespace dxvk {
 
     sectionHeader("Upscaling Settings");
 
+    fork_hooks::showUpscalerFailure(ctx);
+
     {
       ImGui::BeginDisabled(disableNonPresetSettings);
 

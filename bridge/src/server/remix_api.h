@@ -33,7 +33,8 @@
 
 namespace remixapi {
   extern remixapi_Interface g_remix;
-  extern bool g_remix_initialized;
+  // The result of the runtime API's initialization when the server started.
+  extern remixapi_ErrorCode g_initStatus;
   extern HMODULE g_remix_dll;
 
   // Returns the runtime's export of that name, looked up once per name.
@@ -69,6 +70,9 @@ namespace remixapi {
     grade.shoulder = f[15];
     return grade;
   }
+  // Fills the functions that the server calls without a null check, for a runtime that did not initialize its API.
+  void setUnavailableInterface();
+
   extern IDirect3DDevice9Ex* g_device;
   extern std::mutex g_device_mutex;
   extern IDirect3DDevice9Ex* getDevice();

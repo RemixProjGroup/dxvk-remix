@@ -1,8 +1,10 @@
 #pragma once
 
+#include "dxso_alpha_output.h"
 #include "dxso_decoder.h"
 #include "dxso_output_constants.h"
 #include "dxso_shader_math.h"
+#include <array>
 #include <memory>
 
 namespace dxvk {
@@ -26,7 +28,16 @@ namespace dxvk {
     uint32_t texcoordSwizzle = 4;
   };
 
-  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting = false);
+  // The texture coordinate input a sampler reads, when every read of the sampler uses the same input components.
+  struct DxsoSamplerTexcoord {
+    int texcoord = -1;
+    uint32_t swizzle = 4;
+  };
+  using DxsoSamplerTexcoords = std::array<DxsoSamplerTexcoord, 16>;
+
+  // Also fills pSamplerTexcoords, when given, for every sampler of a shader without flow control.
+  DxsoBaseColor analyzeBaseColor(const DxsoProgramInfo& info, DxsoCodeIter iter, bool separateLighting = false,
+                                 DxsoSamplerTexcoords* pSamplerTexcoords = nullptr);
 
   struct DxsoAnalysisInfo {
     uint32_t bytecodeByteLength;
@@ -51,9 +62,13 @@ namespace dxvk {
     DxsoSamplerRoles samplerRoles;
     DxsoBaseColor baseColor;
     DxsoBaseColor litBaseColor;
+    // Only filled for pixel shaders.
+    DxsoSamplerTexcoords samplerTexcoords;
     DxsoShaderMath math;
     // Only filled for vertex shaders.
     DxsoOutputConstants outputConstants;
+    // Only filled for pixel shaders, without a draw's constants.
+    DxsoAlphaOutput alphaOutput;
   };
 
   class DxsoAnalyzer {

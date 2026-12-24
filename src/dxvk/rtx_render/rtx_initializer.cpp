@@ -265,6 +265,7 @@ namespace dxvk {
 
   RtxInitializer::PrewarmProgress RtxInitializer::updateStartupPrewarm() {
     PrewarmProgress progress;
+    std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
     if (!m_startupPrewarmRunning) {
       return progress;
     }
@@ -302,6 +303,7 @@ namespace dxvk {
   void RtxInitializer::refreshPrewarm() {
     // An option change can make other shader variants reachable. Registering is idempotent: a shader that exists is
     // looked up, and only new ones are compiled.
+    std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
     const uint32_t generation = RtxOptionManager::valueChangeGeneration();
     if (generation == m_prewarmOptionGeneration || !prewarmEnabled()) {
       return;
@@ -334,6 +336,7 @@ namespace dxvk {
   }
 
   void RtxInitializer::onRaytracedFrame() {
+    std::lock_guard<dxvk::mutex> lock(m_prewarmMutex);
     if (m_firstFramesReported) {
       return;
     }

@@ -4844,6 +4844,8 @@ namespace dxvk {
 
       RtxOptions::replaceUnsupportedUpscaler(ctx->getDevice().ptr());
 
+      fork_hooks::showUpscalerFailure(ctx);
+
       if (RtxOptions::isRayReconstructionEnabled()) {
         dlssProfileCombo.getKey(&RtxOptions::qualityDLSSObject());
         rayReconstruction.showRayReconstructionImguiSettings(false);

@@ -88,7 +88,14 @@ namespace dxvk {
       return separateLighting && analysis.litBaseColor.valid ? analysis.litBaseColor : analysis.baseColor;
     }
 
+    const DxsoSamplerTexcoord& GetSamplerTexcoord(uint32_t sampler) const {
+      return GetCaptureInfo().analysis.samplerTexcoords[sampler];
+    }
+
     uint32_t GetTextureModulationScale() const { return GetCaptureInfo().analysis.textureModulationScale; }
+
+    // A pixel shader's oC0.a with constantCount float registers of the draw. Reads the bytecode again on every call.
+    DxsoAlphaOutput AnalyzeAlphaOutput(const float* pConstants, uint32_t constantCount) const;
 
     const DxsoShaderMetaInfo& GetMeta() const { return m_meta; }
     const DxsoDefinedConstants& GetConstants() const { return m_constants; }

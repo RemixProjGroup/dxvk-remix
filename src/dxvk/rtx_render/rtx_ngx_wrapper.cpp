@@ -728,7 +728,7 @@ namespace dxvk
     releaseNGXFeature();
   }
 
-  void NGXDLSSContext::initialize(Rc<DxvkContext> renderContext,
+  bool NGXDLSSContext::initialize(Rc<DxvkContext> renderContext,
                                   uint32_t maxRenderSize[2],
                                   uint32_t displayOutSize[2],
                                   bool isContentHDR,
@@ -775,10 +775,14 @@ namespace dxvk
 
     NVSDK_NGX_Result result = NGX_CALL(NGX_VULKAN_CREATE_DLSS_EXT1(m_device->handle(), vkCommandBuffer, CreationNodeMask, VisibilityNodeMask, &m_featureDLSS, m_parameters, &createParams));
 
-    if (NVSDK_NGX_FAILED(result)) {
-      Logger::warn(str::format("Failed to create DLSS feature: ", resultToString(result)));
-      return;
+    if (NVSDK_NGX_FAILED(result) || m_featureDLSS == nullptr) {
+      Logger::err(str::format("Failed to create DLSS feature: ", resultToString(result)));
+      m_outOfVideoMemory = result == NVSDK_NGX_Result_FAIL_OutOfGPUMemory;
+      releaseNGXFeature();
+      return false;
     }
+
+    return true;
   }
 
   void NGXDLSSContext::releaseNGXFeature() {
@@ -814,7 +818,7 @@ namespace dxvk
   bool NGXDLSSContext::evaluateDLSS(
     Rc<DxvkContext> renderContext,
     const NGXBuffers& buffers,
-    const NGXSettings& settings) const
+    const NGXSettings& settings)
   {
     if (!m_featureDLSS)
       return false;
@@ -861,6 +865,8 @@ namespace dxvk
     result = NGX_CALL(NGX_VULKAN_EVALUATE_DLSS_EXT(vkCommandbuffer, m_featureDLSS, m_parameters, &evalParams));
 
     if (NVSDK_NGX_FAILED(result)) {
+      Logger::err(str::format("DLSS evaluation failed: ", resultToString(result)));
+      m_outOfVideoMemory = result == NVSDK_NGX_Result_FAIL_OutOfGPUMemory;
       success = false;
     }
 
@@ -874,7 +880,7 @@ namespace dxvk
     releaseNGXFeature();
   }
 
-  void NGXRayReconstructionContext::initialize(Rc<DxvkContext> renderContext,
+  bool NGXRayReconstructionContext::initialize(Rc<DxvkContext> renderContext,
                                   uint32_t maxRenderSize[2],
                                   uint32_t displayOutSize[2],
                                   bool isContentHDR,
@@ -943,10 +949,14 @@ namespace dxvk
                                                            m_parameters,
                                                            &dlssdCreateParams));
 
-    if (NVSDK_NGX_FAILED(result)) {
+    if (NVSDK_NGX_FAILED(result) || m_featureRayReconstruction == nullptr) {
       Logger::err(str::format("Failed to create DLSS-RR feature: ", resultToString(result)));
-      return;
+      m_outOfVideoMemory = result == NVSDK_NGX_Result_FAIL_OutOfGPUMemory;
+      releaseNGXFeature();
+      return false;
     }
+
+    return true;
   }
 
   void NGXRayReconstructionContext::releaseNGXFeature() {
@@ -982,7 +992,7 @@ namespace dxvk
   bool NGXRayReconstructionContext::evaluateRayReconstruction(
     Rc<DxvkContext> renderContext,
     const NGXBuffers& buffers,
-    const NGXSettings& settings) const {
+    const NGXSettings& settings) {
     if (!m_featureRayReconstruction) {
       return false;
     }
@@ -1062,6 +1072,8 @@ namespace dxvk
     result = NGX_CALL(NGX_VULKAN_EVALUATE_DLSSD_EXT(vkCommandbuffer, m_featureRayReconstruction, m_parameters, &evalParams_DLDN));
 
     if (NVSDK_NGX_FAILED(result)) {
+      Logger::err(str::format("DLSS-RR evaluation failed: ", resultToString(result)));
+      m_outOfVideoMemory = result == NVSDK_NGX_Result_FAIL_OutOfGPUMemory;
       success = false;
     }
 
