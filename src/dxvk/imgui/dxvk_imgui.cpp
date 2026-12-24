@@ -602,6 +602,20 @@ namespace dxvk {
       {ImGUI::Theme::RemixPlus, "Remix Plus Theme"},
   });
 
+  static auto firstUseGuideAnchorCombo = RemixGui::ComboWithKey<RemixGui::WindowAnchorMode>(
+    "Welcome Window Position",
+    {
+      { RemixGui::WindowAnchorMode::Center,      "Center" },
+      { RemixGui::WindowAnchorMode::Top,         "Top" },
+      { RemixGui::WindowAnchorMode::TopRight,    "Top Right" },
+      { RemixGui::WindowAnchorMode::Right,       "Right" },
+      { RemixGui::WindowAnchorMode::BottomRight, "Bottom Right" },
+      { RemixGui::WindowAnchorMode::Bottom,      "Bottom" },
+      { RemixGui::WindowAnchorMode::BottomLeft,  "Bottom Left" },
+      { RemixGui::WindowAnchorMode::Left,        "Left" },
+      { RemixGui::WindowAnchorMode::TopLeft,     "Top Left" },
+  });
+
   // Styles 
   constexpr ImGuiSliderFlags sliderFlags = ImGuiSliderFlags_AlwaysClamp;
   constexpr ImGuiTreeNodeFlags collapsingHeaderClosedFlags = ImGuiTreeNodeFlags_CollapsingHeader;
@@ -2667,6 +2681,7 @@ namespace dxvk {
 
       RemixGui::InputText("Product Name", &productNameObject());
       RemixGui::InputText("Donate Link", &donateUrlObject());
+      firstUseGuideAnchorCombo.getKey(&ImGuiFirstUseGuide::firstUseGuideAnchorObject());
 
       if (RemixGui::SliderFloat("Background Alpha", &backgroundAlphaObject(), 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
         adjustStyleBackgroundAlpha(backgroundAlpha());

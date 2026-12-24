@@ -19,9 +19,12 @@
 * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 * DEALINGS IN THE SOFTWARE.
 */
+#include <algorithm>
+
 #include "dxvk_imgui_first_use_guide.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "dxvk_imgui.h"
 #include "../rtx_render/rtx_options.h"
 #include "../rtx_render/rtx_utils.h"
@@ -48,11 +51,12 @@ namespace dxvk {
     bool wantClose = false;
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const ImVec2 windowSize(520.0f, 0.0f);
+    const ImVec2 anchor = RemixGui::GetWindowAnchor(firstUseGuideAnchor());
+    const ImVec2 windowSize(std::min(520.0f, viewport->Size.x), 0.0f);
     ImGui::SetNextWindowPos(
-      ImVec2(viewport->Size.x * 0.5f, viewport->Size.y * 0.5f),
+      ImVec2(viewport->Pos.x + viewport->Size.x * anchor.x, viewport->Pos.y + viewport->Size.y * anchor.y),
       ImGuiCond_Always,
-      ImVec2(0.5f, 0.5f));
+      anchor);
     ImGui::SetNextWindowSize(windowSize, ImGuiCond_Always);
 
     constexpr ImGuiWindowFlags kWindowFlags =
@@ -70,6 +74,9 @@ namespace dxvk {
       ImGui::End();
       return false;
     }
+
+    // Keeps the guide above the start-up messages without taking the keyboard focus.
+    ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 
     ImGui::Spacing();
 
