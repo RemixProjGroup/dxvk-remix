@@ -42,6 +42,7 @@
 #include "rtx_tone_mapping.h"
 #include "rtx_neural_radiance_cache.h"
 #include "rtx_ray_reconstruction.h"
+#include "rtx_raster_particles.h"
 #include "rtx_auto_exposure.h"
 #include "rtx_numos.h"
 #include "rtx_numos_settings.h"
@@ -259,6 +260,7 @@ namespace dxvk {
     pCommon->metaNeuralRadianceCache().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaRayReconstruction().prewarmShaders(pCommon->pipelineManager());
     pCommon->metaNumos().prewarmShaders();
+    RtxRasterParticles::prewarmShaders();
 
     prewarmLightBvhSelectSlim();
   }

@@ -30,6 +30,12 @@ Entry format:
 
 ## 2026-12-24
 
+### The first rain no longer waits for its shaders
+The two compute shaders that move and spawn raster particles compiled in the frame of the first raindrop, which stopped the game for seconds when the shader cache was empty. With `rtx.rasterParticles.enable` on, they are now part of the shader preparation at start, or of the one that follows when the option is turned on later.
+- Options: none.
+- Measured before the change, in a Fallout 4 session: `raster_particles_simulate` 1.4 s and `raster_particles_spawn` 1.8 s, one stop of 3.3 s. The stop after the change is not measured.
+- Commits: the commit that adds this entry.
+
 ### Shader compile times can be measured on a busy PC
 `scripts/measure_shader_compile.py` counted only the wall time, so other programs made a compile look several times slower and two runs of one shader differ by tens of seconds. A run now counts the wall time or the processor time of the compile, whichever is shorter, and a changed shader is compiled side by side with its base in every run, so both see the same load. A base shader that does not compile is named in the report, and its pipeline is left out of the comparison and the total.
 - Options: none.

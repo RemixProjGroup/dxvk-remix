@@ -86,6 +86,9 @@ namespace dxvk {
 
     void showImguiSettings();
 
+    // Registers the compute shaders of rain, snow and emitters, so the first of them does not wait for a compile.
+    static void prewarmShaders();
+
     // Simulates and draws every live emitter into the final output. Returns at once when nothing is live.
     void dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput);
 

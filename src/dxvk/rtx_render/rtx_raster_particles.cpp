@@ -794,6 +794,15 @@ namespace dxvk {
     }
   }
 
+  void RtxRasterParticles::prewarmShaders() {
+    if (!enable()) {
+      return;
+    }
+
+    RasterParticlesSimulateShader::getShader();
+    RasterParticlesSpawnShader::getShader();
+  }
+
   void RtxRasterParticles::dispatch(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput) {
     m_hostDispatchedThisFrame = true;
     // Host batches are drawn whenever a host submits them: the API call is their opt-in.
