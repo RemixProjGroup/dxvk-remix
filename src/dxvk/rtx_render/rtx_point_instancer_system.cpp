@@ -148,7 +148,10 @@ namespace dxvk {
       gpu.firstThread          = threadCount;
       gpu.firstTransform       = firstTransform;
       gpu.writeSurfaceData     = isTwin ? 0u : 1u;
-      gpu.cullable             = isCullable(batch.fromHost) ? 1u : 0u;
+      const PointInstancerCulling culling = getCulling(batch.distances, batch.fromHost);
+      gpu.cullable             = culling.isCullable;
+      gpu.cullingRadius        = culling.cullingRadius;
+      gpu.fadeStartRadius      = culling.fadeStartRadius;
       gpu.windFlags            = batch.wind.has_value();
       anyWind |= batch.wind.has_value();
       m_batchScratch.push_back(gpu);
@@ -231,12 +234,8 @@ namespace dxvk {
     static_assert(sizeof(PointInstancerCullingBatch) >= sizeof(PointInstancerWind));
 
     // --- Dispatch ---
-    // When culling is disabled, use FLT_MAX so every instance passes the distance test.
-    const bool cullingEnabled = enable();
     PointInstancerCullingConstants constants {};
     constants.cameraPosition  = { cameraPosition.x, cameraPosition.y, cameraPosition.z };
-    constants.cullingRadius   = cullingEnabled ? cullingRadius() : FLT_MAX;
-    constants.fadeStartRadius = cullingEnabled ? fadeStartRadius() : 0.f;
 
     ctx->bindResourceBuffer(POINT_INSTANCER_CULLING_BINDING_TRANSFORMS_INPUT,
                             DxvkBufferSlice(m_transformsGpu, 0, std::max<size_t>(transformsSize, sizeof(Matrix4))));

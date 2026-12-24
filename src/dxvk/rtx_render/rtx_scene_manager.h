@@ -172,6 +172,7 @@ struct ExternalDrawState {
     // A USD point instancer prim's placements in object space (AssetReplacement::instancesToObject), or null.
     // The submesh is drawn once per placement, at objectToWorld * submeshToObject * instancesToObject[n].
     std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
+    PointInstancerDistances instancerDistances;
   };
   std::shared_ptr<const std::vector<SubmeshPart>> inlineSubmeshParts {};
   // The geometry changes from description to description (CPU skinning, rewritten or dynamic buffers).

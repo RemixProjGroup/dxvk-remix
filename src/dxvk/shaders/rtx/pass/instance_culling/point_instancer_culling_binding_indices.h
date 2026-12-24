@@ -28,11 +28,11 @@
 // A dispatch covers threads [firstThread, firstThread + threadCount) of the frame's thread list.
 struct PointInstancerCullingConstants {
   vec3 cameraPosition;
-  float cullingRadius;        // Maximum distance from camera before culling
   uint threadCount;           // Threads covered by this dispatch
   uint firstThread;           // First thread (global) of this dispatch
-  float fadeStartRadius;      // Distance at which density starts reducing (0 = no fade)
   uint pad0;
+  uint pad1;
+  uint pad2;
 };
 
 // One PointInstancer batch (one RtInstance in one TLAS type).
@@ -50,11 +50,11 @@ struct PointInstancerCullingBatch {
   uint firstThread;           // Global thread index of this batch's instance 0
   uint firstTransform;        // Index of this batch's instance 0 in the transform buffer
   uint writeSurfaceData;      // 0 for the SSS twin of a batch: the primary writes the shared surface/material slots
-  uint cullable;              // 0: never distance-culled (host instancing with rtx.pointInstancer.cullHostInstancers off)
+  uint cullable;              // 0: never distance-culled (see calcPointInstancerCulling)
   uint windFlags;             // 1: the batch's entry in the wind table shears its placements (rtx.windDeform.instanceShear)
+  float cullingRadius;        // Maximum distance from the camera before culling
+  float fadeStartRadius;      // Distance at which density starts reducing (0 = no fade)
   uint pad0;
-  uint pad1;
-  uint pad2;
 };
 
 // rtx.windDeform.instanceShear: the wind of one batch (remixapi_InstanceInfoWindEXT, REMIXAPI_WIND_MODEL_FO4_GRASS).

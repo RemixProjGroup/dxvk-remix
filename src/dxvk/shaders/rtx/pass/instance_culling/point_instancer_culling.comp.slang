@@ -94,17 +94,16 @@ void main(uint3 threadId : SV_DispatchThreadID) {
   // Squared-distance cull (avoid sqrt in the common rejection case)
   float3 delta    = worldPos - cb.cameraPosition;
   float  distSq   = dot(delta, delta);
-  float  radiusSq = cb.cullingRadius * cb.cullingRadius;
+  float  radiusSq = batch.cullingRadius * batch.cullingRadius;
 
-  // Host (Remix API) instancing is not culled unless rtx.pointInstancer.cullHostInstancers is on.
   const bool cullable = batch.cullable != 0;
   bool visible = !cullable || (distSq <= radiusSq);
 
   // Optional density fade: stochastically reject instances in the fade region.
-  if (cullable && visible && cb.fadeStartRadius > 0.0 && distSq > cb.fadeStartRadius * cb.fadeStartRadius && cb.cullingRadius > cb.fadeStartRadius) {
+  if (cullable && visible && batch.fadeStartRadius > 0.0 && distSq > batch.fadeStartRadius * batch.fadeStartRadius && batch.cullingRadius > batch.fadeStartRadius) {
     float dist       = sqrt(distSq);
-    float fadeRange  = cb.cullingRadius - cb.fadeStartRadius;
-    float fadeFactor = (dist - cb.fadeStartRadius) / fadeRange; // 0..1
+    float fadeRange  = batch.cullingRadius - batch.fadeStartRadius;
+    float fadeFactor = (dist - batch.fadeStartRadius) / fadeRange; // 0..1
 
     // Deterministic hash-based rejection (stable per instance, no flickering)
     uint  hash   = instanceIdx * 2654435761u; // Knuth multiplicative hash

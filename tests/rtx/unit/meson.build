@@ -459,4 +459,9 @@ exe = executable('test_slot_ranges', files('test_slot_ranges.cpp'), win_subsyste
 test('test_slot_ranges', exe, env: test_env)
 tests += exe
 
+# The culling distances of a point instancer (self-contained, no runtime link).
+exe = executable('test_point_instancer_distances', files('test_point_instancer_distances.cpp'), win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_point_instancer_distances', exe, env: test_env)
+tests += exe
+
 alias_target('unit_tests', tests)

@@ -29,6 +29,7 @@
 
 #include "rtx_frontend_interface.h"
 #include "rtx_hashing.h"
+#include "rtx_point_instancer_distances.h"
 #include "rtx_utils.h"
 #include "rtx/concept/surface/surface_shared.h"
 #include "../../util/log/log.h"
@@ -233,6 +234,7 @@ struct DrawCallTransforms {
   // instancesToObject came from the host through the Remix API (GPU-instanced draw), not from a
   // USD PointInstancer replacement. See rtx.pointInstancer.cullHostInstancers.
   bool instancesFromHost = false;
+  PointInstancerDistances instancerDistances;
   // rtx.windDeform.instanceShear: the wind that leans each host placement (instancesFromHost only).
   std::optional<PointInstancerWind> instanceWind;
 

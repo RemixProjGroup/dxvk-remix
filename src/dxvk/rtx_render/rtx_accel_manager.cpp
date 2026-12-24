@@ -2927,7 +2927,6 @@ namespace dxvk {
     };
 
     const bool skipFar = RtxPointInstancerSystem::skipsFarInstancers();
-    const float cullingRadius = RtxPointInstancerSystem::getCullingRadius();
     m_slotRequestScratch.clear();
     for (const RtInstance* instance : m_pointInstancers) {
       PointInstancerPlacement& placement = m_pointInstancerPlacements[instance];
@@ -2935,8 +2934,10 @@ namespace dxvk {
       request.count = uint32_t(instance->surface.instancesToObject->size());
       request.hadSlots = placement.slotCount != 0;
       // The culling pass tests the origin of a placement, so the size of the mesh does not matter.
-      placement.outOfRange = skipFar && request.count != 0 && RtxPointInstancerSystem::isCullable(instance->surface.instancesFromHost) &&
-        slot_ranges::isOutOfRange(distanceTo(instance, placement), cullingRadius, placement.outOfRange);
+      const PointInstancerCulling culling =
+        RtxPointInstancerSystem::getCulling(instance->surface.instancerDistances, instance->surface.instancesFromHost);
+      placement.outOfRange = skipFar && request.count != 0 && culling.isCullable &&
+        slot_ranges::isOutOfRange(distanceTo(instance, placement), culling.cullingRadius, placement.outOfRange);
       if (placement.outOfRange) {
         request.count = 0;
       }
@@ -3166,6 +3167,7 @@ namespace dxvk {
             batch.tlasType = primaryType;
             batch.instanceBufferByteOffset = 0; // resolved before dispatch
             batch.fromHost = inst->surface.instancesFromHost;
+            batch.distances = inst->surface.instancerDistances;
             batch.wind = inst->surface.instanceWind != nullptr ? std::make_optional(*inst->surface.instanceWind) : std::nullopt;
             m_pointInstancerBatches[cursor.batches++] = batch;
             if (!unordered && inst->isSubsurface()) {
@@ -4881,6 +4883,7 @@ namespace dxvk {
     batch.tlasType = primaryType;
     batch.instanceBufferByteOffset = 0; // resolved before dispatch
     batch.fromHost = rtInstance->surface.instancesFromHost;
+    batch.distances = rtInstance->surface.instancerDistances;
     batch.wind = rtInstance->surface.instanceWind != nullptr ? std::make_optional(*rtInstance->surface.instanceWind) : std::nullopt;
     m_pointInstancerBatches.push_back(batch);
 

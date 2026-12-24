@@ -28,6 +28,7 @@
 
 #include "rtx_texture.h"
 #include "rtx_option.h"
+#include "rtx_point_instancer_distances.h"
 #include "../../util/util_color.h"
 #include "../../util/util_macro.h"
 #include "../../util/util_pack.h"
@@ -638,6 +639,7 @@ struct RtSurface {
   std::shared_ptr<const std::vector<Matrix4>> instancesToObject;
   // instancesToObject came from the host (Remix API instancing), not a USD PointInstancer.
   bool instancesFromHost = false;
+  PointInstancerDistances instancerDistances;
   // rtx.windDeform.instanceShear: the wind that leans each host placement. Null: none. A pointer, since most
   // instances have none.
   std::shared_ptr<const PointInstancerWind> instanceWind;
