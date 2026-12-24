@@ -59,6 +59,12 @@ The presenting thread and the render thread both look for changed options, to pr
 
 ## 2026-12-22
 
+### A D3D9 game's own particles drawn without ray tracing
+Particles a Direct3D 9 game draws itself can go to the raster particle pass instead of the path tracer, by mode for every particle-tagged texture and by list for single textures. The pass draws the game's own geometry with its texture stage, sampler, alpha test and blending, lit and hidden like host particle batches, and the draw costs no acceleration structure or ray work. Such particles light nothing, cast no shadows and are missing from reflections, scene captures and picking. A draw the pass cannot reproduce stays path traced, and the log says why once per texture.
+- Options: added `rtx.rasterParticles.taggedParticles` (default 0: path traced, 1: automatic, 2: all), `rtx.rasterParticles.taggedParticlesInReflections` (default off), `rtx.rasterParticleTextures` and `rtx.pathTracedParticleTextures` (default empty). With the defaults nothing changes. No graphics preset sets them, because whether a particle has to light the scene depends on the game and its effects, not on the GPU.
+- Commits: this PR.
+- Docs: [RasterParticles.md](../documentation/RasterParticles.md)
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

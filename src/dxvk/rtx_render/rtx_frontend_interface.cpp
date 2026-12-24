@@ -36,6 +36,7 @@
 #include "rtx_frontend_interface.h"
 #include "rtx_game_lights.h"
 #include "rtx_options.h"
+#include "rtx_raster_particles.h"
 #include "rtx_retained_scene.h"
 #include "rtx_scene_manager.h"
 #include "rtx_terrain_baker.h"
@@ -642,6 +643,18 @@ namespace dxvk {
       geometry.externalMaterial = nullptr;
       geometry.externalMesh = nullptr;
       return true;
+    }
+
+    tagged_particles::Reason SceneInterface::drawRasterParticles(RasterParticleDraw&& draw) {
+      return m_ctx.getCommonObjects()->metaRasterParticles().queueTaggedDraw(std::move(draw));
+    }
+
+    bool rasterParticlesNeedSceneCopy() {
+      return RtxRasterParticles::taggedParticlesInReflections();
+    }
+
+    void reportPathTracedParticles(uint64_t texture, tagged_particles::Reason reason) {
+      RtxRasterParticles::reportPathTraced(texture, reason);
     }
 
     void SceneInterface::checkMesh(RasterGeometry& geometry, uint8_t* positions, uint8_t* indices) {

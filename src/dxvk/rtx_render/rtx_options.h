@@ -239,6 +239,13 @@ namespace dxvk {
                   "Textures on draw calls that should be treated as particles.\n"
                   "When objects are marked as particles more approximate rendering methods are leveraged allowing for more effecient and typically better looking particle rendering.\n"
                   "Generally any billboard-like blended particle objects in the original application should be classified this way.");
+    RTX_OPTION("rtx", fast_unordered_set, rasterParticleTextures, {},
+                  "Textures whose particles are always drawn by the raster particle pass, over the path traced frame, whatever rtx.rasterParticles.taggedParticles says.\n"
+                  "They cost much less than path traced particles, but light nothing and cast no shadows. The texture needs no particle tag.\n"
+                  "Draws the pass cannot reproduce, such as decals, skinned meshes and unusual blend modes, stay path traced, and the log says why.");
+    RTX_OPTION("rtx", fast_unordered_set, pathTracedParticleTextures, {},
+                  "Textures whose particles always stay path traced, whatever rtx.rasterParticles.taggedParticles says.\n"
+                  "For particles that should light the scene, cast shadows or be seen in reflections. It wins over rtx.rasterParticleTextures.");
     RTX_OPTION("rtx", fast_unordered_set, hairCardTextures, {},
                   "Textures on draw calls that should be treated as alpha-tested hair cards.\n"
                   "Tagged materials preserve fine texture detail, render as cutouts instead of alpha blends, and disable backface culling.");

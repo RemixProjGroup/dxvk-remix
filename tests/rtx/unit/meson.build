@@ -307,6 +307,11 @@ exe = executable('test_host_particles',  files('test_host_particles.cpp'),  depe
 test('test_host_particles', exe, env: test_env)
 tests += exe
 
+# Which of a game's own particle draws the raster particle pass takes, and their order (self-contained, no runtime link).
+exe = executable('test_tagged_particles', files('test_tagged_particles.cpp'), dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
+test('test_tagged_particles', exe, env: test_env)
+tests += exe
+
 # The raster particles' scene test helpers: the jittered render-pixel mapping and the silhouette sharpening (self-contained).
 exe = executable('test_raster_particle_edge',  files('test_raster_particle_edge.cpp'),  dependencies : test_unit_deps, win_subsystem : 'console', override_options: ['cpp_std='+dxvk_cpp_std])
 test('test_raster_particle_edge', exe, env: test_env)

@@ -1,5 +1,14 @@
 // A host particle quad: six vertices per quad from its four corners, drawn at output resolution with the unjittered
 // camera (documentation/RasterParticles.md, Host particle batches). One draw per batch.
+// The tagged variant draws the triangles raster_particles_tagged_gather.comp.slang made of a game's own particle draw.
+
+//!variant raster_particles_host_vertex.vert
+//!>       RASTER_PARTICLES_TAGGED=0
+
+//!variant raster_particles_tagged_vertex.vert
+//!>       RASTER_PARTICLES_TAGGED=1
+
+//!end-variants
 
 #define RASTER_PARTICLES_DRAW
 #define RASTER_PARTICLES_HOST
@@ -10,9 +19,13 @@
 [shader("vertex")]
 RasterHostParticleVertexOutput main(uint vertexIndex : SV_VertexID)
 {
+#if RASTER_PARTICLES_TAGGED
+  const uint index = hostDraw.firstVertex + vertexIndex;
+#else
   // The two triangles (0, 1, 2) and (0, 2, 3) of remixapi_ParticleBatchInfo.
   const uint corners[6] = { 0, 1, 2, 0, 2, 3 };
   const uint index = hostDraw.firstVertex + (vertexIndex / 6) * 4 + corners[vertexIndex % 6];
+#endif
 
   const RasterHostParticleVertex v = HostVertices[index];
   const uvec4 light = HostLight[index * 2];

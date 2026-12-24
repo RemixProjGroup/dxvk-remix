@@ -121,7 +121,11 @@ layout(binding = RASTER_PARTICLES_BINDING_HOST_TEXTURE)
 Sampler2D<float4> HostTexture;
 
 layout(push_constant)
+#if RASTER_PARTICLES_TAGGED
+ConstantBuffer<RasterTaggedParticleDrawArgs> hostDraw;
+#else
 ConstantBuffer<RasterHostParticleDrawArgs> hostDraw;
+#endif
 
 #else
 

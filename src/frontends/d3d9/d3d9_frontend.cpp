@@ -563,6 +563,9 @@ namespace dxvk {
           uint64_t terrainRematerials = 0;  // ... that re-described the material after a cascade change
           uint64_t terrainChannelPasses = 0;  // bake passes of a material channel other than albedo
           uint64_t perDraws = 0;         // per-draw draws described on the transient lane
+          uint64_t rasterParticles = 0;            // draws handed to the raster particle pass
+          uint64_t rasterParticlesPathTraced = 0;  // draws selected for it and path traced on the transient lane instead
+          uint64_t rasterParticleDrops = 0;        // draws selected for it with nothing to draw, or that turned out to be sky
           uint64_t perDrawDrops = 0;     // per-draw draws with nothing to describe (no geometry, failed futures or copy)
           uint64_t perDrawViewModel = 0; // ... with the view-model camera
           uint64_t perDrawFrames = 0;    // flushes after per-draw draws
@@ -991,6 +994,19 @@ namespace dxvk {
           return state.cameraType == translator::CameraClass::Unknown ? translator::CameraClass::Main : state.cameraType;
         }
 
+        // The keys the asset resolver looks a draw's mesh replacement up with.
+        static frontend::AssetKeys assetKeysOf(const DrawCallState& state) {
+          frontend::AssetKeys keys;
+          keys.mesh = state.getHash(RtxOptions::geometryAssetHashRule());
+          if ((RtxOptions::geometryHashGenerationRule() & rules::LegacyAssetHash0) == rules::LegacyAssetHash0) {
+            keys.legacyMesh[0] = state.getHashLegacy(rules::LegacyAssetHash0);
+          }
+          if ((RtxOptions::geometryHashGenerationRule() & rules::LegacyAssetHash1) == rules::LegacyAssetHash1) {
+            keys.legacyMesh[1] = state.getHashLegacy(rules::LegacyAssetHash1);
+          }
+          return keys;
+        }
+
         // A handover (CommitMode::HandoverFirstDraw): the scene builds the object at once. A rejection drops the draw
         // (rejectHandover).
         // update (CommitMode::Update): the same for an object the scene already owns under `handle`. The entry is
@@ -1046,14 +1062,7 @@ namespace dxvk {
           MaterialData material = bakedTerrain ? *overrideMaterial : translation->material;
           // The asset resolver's mesh replacement for the draw. The scene expands it, so the frontend only reads what
           // it has to send: the original geometry or not, and which keys count as used.
-          frontend::AssetKeys keys;
-          keys.mesh = state.getHash(RtxOptions::geometryAssetHashRule());
-          if ((RtxOptions::geometryHashGenerationRule() & rules::LegacyAssetHash0) == rules::LegacyAssetHash0) {
-            keys.legacyMesh[0] = state.getHashLegacy(rules::LegacyAssetHash0);
-          }
-          if ((RtxOptions::geometryHashGenerationRule() & rules::LegacyAssetHash1) == rules::LegacyAssetHash1) {
-            keys.legacyMesh[1] = state.getHashLegacy(rules::LegacyAssetHash1);
-          }
+          const frontend::AssetKeys keys = assetKeysOf(state);
           const frontend::ReplacementQuery replacement = scene.findReplacement(keys);
           const char* reason = eligibility(state, overrideMaterial);
           if (reason != nullptr) {
@@ -1365,6 +1374,47 @@ namespace dxvk {
             state.cameraType = translator::CameraClass::Main;
           }
           totals.perDrawViewModel += state.cameraType == translator::CameraClass::ViewModel ? 1 : 0;
+          if (!drawTransient(scene, state, transientMesh(scene, state), false)) {
+            totals.perDrawDrops++;
+            return;
+          }
+          totals.perDraws++;
+          perDraws.drawn = true;
+        }
+
+        // The geometry copy of a draw on the transient lane, or null when a buffer could not be made. Geometry whose data
+        // changes from frame to frame is owned by the transient entry and updated in place. Other geometry is copied once
+        // per content and shared by its draws.
+        std::shared_ptr<const std::vector<RasterGeometry>> transientMesh(frontend::SceneInterface& scene, const DrawCallState& state) {
+          RasterGeometry geometry = state.getGeometryData();
+          const XXH64_hash_t fullHash = geometry.getHashForRule<rules::FullGeometryHash>();
+          const XXH64_hash_t contentKey = XXH3_64bits_withSeed(&fullHash, sizeof(fullHash), layoutKey(geometry));
+          const uint32_t frame = scene.frameIndex();
+          const auto cached = state.vertexCaptured ? perDraws.meshes.end() : perDraws.meshes.find(contentKey);
+          if (cached != perDraws.meshes.end()) {
+            cached->second.frameLastUsed = frame;
+            return cached->second.submeshes;
+          }
+          // A vertex-captured draw's positions are a new buffer per draw, written once, so it is adopted. Its content is
+          // not in its hash, so it is never shared.
+          if (!scene.createMesh(geometry, captureBufferOf(state))) {
+            return nullptr;
+          }
+          auto submeshes = std::make_shared<const std::vector<RasterGeometry>>(1, std::move(geometry));
+          if (!state.vertexCaptured) {
+            perDraws.meshes[contentKey] = PerDrawMesh { submeshes, frame };
+          }
+          return submeshes;
+        }
+
+        // Describes a prepared draw on the scene's transient lane, for this frame only.
+        // submeshes: its geometry (transientMesh). secondaryRaysOnly: camera rays do not see it.
+        // Returns false when there is no geometry.
+        bool drawTransient(frontend::SceneInterface& scene, const DrawCallState& state,
+                           std::shared_ptr<const std::vector<RasterGeometry>> submeshes, bool secondaryRaysOnly) {
+          if (submeshes == nullptr) {
+            return false;
+          }
           scene.reportAssetUse(frontend::AssetUse::Mesh, state.getHash(RtxOptions::geometryAssetHashRule()));
 
           translator::MaterialTranslation translation =
@@ -1373,45 +1423,106 @@ namespace dxvk {
             checkParity(translation, state);
           }
 
-          // Geometry whose data changes from frame to frame is owned by the transient entry and updated in place, so
-          // its key is the vertex layout. Other geometry is copied once per content and shared by its draws.
-          RasterGeometry geometry = state.getGeometryData();
+          // Geometry that changes from frame to frame is updated in place, so its key is the vertex layout.
+          const RasterGeometry& geometry = state.getGeometryData();
           const bool deforming = state.getSkinningState().numBones > 0 || state.dynamicSource || state.vertexCaptured;
-          const XXH64_hash_t fullHash = geometry.getHashForRule<rules::FullGeometryHash>();
-          const XXH64_hash_t layoutHash = layoutKey(geometry);
-          const XXH64_hash_t contentKey = XXH3_64bits_withSeed(&fullHash, sizeof(fullHash), layoutHash);
-          const uint32_t frame = scene.frameIndex();
-          std::shared_ptr<const std::vector<RasterGeometry>> submeshes;
-          const auto cached = state.vertexCaptured ? perDraws.meshes.end() : perDraws.meshes.find(contentKey);
-          if (cached != perDraws.meshes.end()) {
-            cached->second.frameLastUsed = frame;
-            submeshes = cached->second.submeshes;
-          } else {
-            // A vertex-captured draw's positions are a new buffer per draw, written once, so it is adopted. Its content
-            // is not in its hash, so it is never shared.
-            if (!scene.createMesh(geometry, captureBufferOf(state))) {
-              totals.perDrawDrops++;
-              return;
-            }
-            submeshes = std::make_shared<const std::vector<RasterGeometry>>(1, std::move(geometry));
-            if (!state.vertexCaptured) {
-              perDraws.meshes[contentKey] = PerDrawMesh { submeshes, frame };
-            }
-          }
-
-          const XXH64_hash_t meshKey = deforming ? layoutHash : fullHash;
+          const XXH64_hash_t meshKey = deforming ? layoutKey(geometry) : geometry.getHashForRule<rules::FullGeometryHash>();
           frontend::SceneInstanceDesc desc = describe(state);
           desc.mesh = kPerDrawMeshNamespace | (meshKey & (kPerDrawMeshNamespace - 1));
           desc.inlineSubmeshes = std::move(submeshes);
           desc.surface = surfaceDescs(translation);
           desc.resolvedMaterial = std::make_shared<const MaterialData>(std::move(translation.material));
           desc.deforming = deforming;
+          desc.secondaryRaysOnly = secondaryRaysOnly;
           // The same value every frame, so the transient lane keeps an unchanged draw's instance.
           desc.objectPickingValue = pickingValue(desc.mesh);
           frontend::PreparedInstance prepared = frontend::prepareInstance(std::move(desc));
           scene.drawInstance(std::move(prepared));
-          totals.perDraws++;
-          perDraws.drawn = true;
+          return true;
+        }
+
+        // A particle draw the app thread selected for the raster particle pass (CommitMode::RasterParticle). A draw the
+        // pass cannot take after all is path traced on the transient lane in the same frame, so none goes missing. When a
+        // mod replaces its material or mesh, the app thread hears of it and hands the texture's draws to the scene.
+        void rasterParticle(RtxContext* ctx, const DrawParameters& params, DrawCallState& state) {
+          using tagged_particles::Reason;
+          frontend::SceneInterface scene { *ctx };
+          const XXH64_hash_t texture = state.getMaterialData().getColorTexture().getImageHash();
+          const MaterialData* overrideMaterial = nullptr;
+          const bool prepared = state.getGeometryData().positionBuffer.defined() &&
+                                prepareDraw(ctx, params, state, overrideMaterial, skinningCamera(state));
+          if (!prepared) {
+            // A draw the app thread did not see as sky has been replayed as one or dropped, as a handover would.
+            totals.rasterParticleDrops++;
+            return;
+          }
+
+          Reason reason = Reason::None;
+          if (state.cameraType != translator::CameraClass::Main) {
+            reason = Reason::Camera;
+          } else if (!scene.resolveMaterial(state.getMaterialData()).usesLegacyDefaults() ||
+                     scene.findReplacement(assetKeysOf(state)).found) {
+            reason = Reason::Replaced;
+            channel->push(texture, translator::Channel::Kind::RasterBlocked);
+          }
+
+          std::shared_ptr<const std::vector<RasterGeometry>> submeshes;
+          const bool copyInScene = reason == Reason::None && frontend::rasterParticlesNeedSceneCopy();
+          if (reason == Reason::None) {
+            frontend::RasterParticleDraw draw;
+            if (copyInScene) {
+              // The scene's copy and the pass share the geometry.
+              submeshes = transientMesh(scene, state);
+              if (submeshes != nullptr) {
+                draw.geometry = std::shared_ptr<const RasterGeometry>(submeshes, &submeshes->front());
+              }
+            } else {
+              RasterGeometry geometry = state.getGeometryData();
+              geometry.normalBuffer = RasterBuffer();
+              geometry.texcoord1Buffer = RasterBuffer();
+              geometry.blendWeightBuffer = RasterBuffer();
+              geometry.blendIndicesBuffer = RasterBuffer();
+              if (scene.createMesh(geometry, captureBufferOf(state))) {
+                draw.geometry = std::make_shared<const RasterGeometry>(std::move(geometry));
+              }
+            }
+            if (draw.geometry == nullptr) {
+              totals.rasterParticleDrops++;
+              return;
+            }
+            const DrawCallTransforms& transforms = state.getTransformData();
+            draw.material = std::make_shared<const LegacyMaterialData>(state.getMaterialData());
+            draw.objectToWorld = transforms.objectToWorld;
+            draw.textureTransform = transforms.textureTransform;
+            if (transforms.enableClipPlane) {
+              draw.clipPlane = transforms.clipPlane;
+            }
+            const AxisAlignedBoundingBox& bounds = state.getGeometryData().boundingBox;
+            if (!state.vertexCaptured && bounds.isValid()) {
+              const Vector3 centre = (bounds.minPos + bounds.maxPos) * 0.5f;
+              draw.centre = (transforms.objectToWorld * Vector4(centre.x, centre.y, centre.z, 1.f)).xyz();
+            }
+            draw.order = state.drawCallID;
+            draw.copyInScene = copyInScene;
+            reason = scene.drawRasterParticles(std::move(draw));
+          }
+          if (reason != Reason::None) {
+            frontend::reportPathTracedParticles(texture, reason);
+          }
+          if (reason == Reason::None && !copyInScene) {
+            scene.reportAssetUse(frontend::AssetUse::Mesh, state.getHash(RtxOptions::geometryAssetHashRule()));
+            totals.rasterParticles++;
+            return;
+          }
+          // The copy is lit and sorted as a particle also when only the texture's raster tag selected it.
+          if (reason == Reason::None) {
+            state.modifyCategoryFlags().set(InstanceCategories::Particle);
+          }
+          if (submeshes == nullptr) {
+            submeshes = transientMesh(scene, state);
+          }
+          const bool drawn = drawTransient(scene, state, std::move(submeshes), reason == Reason::None);
+          (reason == Reason::None ? totals.rasterParticles : drawn ? totals.rasterParticlesPathTraced : totals.rasterParticleDrops)++;
         }
 
         void flush(RtxContext* ctx, const translator::FrameBatch& batch) {
@@ -1442,6 +1553,9 @@ namespace dxvk {
           const bool clearChanged = (events & frontend::kSceneEventCleared) != 0;
           const bool modsChanged = (events & frontend::kSceneEventModsChanged) != 0;
           const bool resetRequested = clearChanged || modsChanged;
+          if (events != 0) {
+            channel->push(0, translator::Channel::Kind::RasterUnblockAll);
+          }
           if (resetRequested && !objects.empty()) {
             // Everything is handed over again; the entries stay until the app thread's destroys arrive.
             for (auto& [handle, object] : objects) {
@@ -1637,6 +1751,8 @@ namespace dxvk {
               " rasterMisses=", totals.rasterMisses, " skyboxMoves=", totals.skyboxMoves, " skyboxRetries=", totals.skyboxRetries,
               " terrain: bakes=", totals.terrainBakes, " misses=", totals.terrainMisses, " rejectedBakes=", totals.rejectedBakes,
               " rematerials=", totals.terrainRematerials, " channelPasses=", totals.terrainChannelPasses, " fogStates=", fogStates,
+              " | rasterParticles: draws=", totals.rasterParticles, " pathTraced=", totals.rasterParticlesPathTraced,
+              " drops=", totals.rasterParticleDrops,
               " | perDraw: draws=", totals.perDraws, " drops=", totals.perDrawDrops, " viewModel=", totals.perDrawViewModel,
               " frames=", totals.perDrawFrames, " lastFrame=", perDraws.lastFlush ? 1 : 0, " fovMainWith=", totals.fovMainWith,
               " fovMainWithout=", totals.fovMainWithout, " fovViewModelWith=", totals.fovViewModelWith,
@@ -1681,6 +1797,9 @@ namespace dxvk {
           return;
         case CommitMode::PerDraw:
           m_impl->perDraw(ctx, drawCallState);
+          return;
+        case CommitMode::RasterParticle:
+          m_impl->rasterParticle(ctx, params, drawCallState);
           return;
         case CommitMode::RasterOnly:
           // The scene owns the object, and only its raster services run: a terrain object's bake, else the sky matte
@@ -1864,6 +1983,7 @@ namespace dxvk {
           // The last full preparation's record and derived state.
           translator::DrawInputs last;
           PreparedState prepared;
+          XXH64_hash_t colorTexture = 0;  // PreparedState::colorTextureHash of the last prepared draw, kept for every draw
         };
         std::unordered_map<XXH64_hash_t, Object> objects;       // by object key + slot (InstanceMatcher)
         SkyMode lastSkyMode = SkyMode::SkyboxRasterization;
@@ -1904,6 +2024,51 @@ namespace dxvk {
         uint64_t nextHandle = 1;
         translator::DecalRank decalRank;  // The ranks of this frame's Direct decals
         translator::FogOrder fogOrder;
+
+        // Particle textures the raster particle pass drew, by the frame it last drew them, and those whose draws a mod
+        // replaces, which are path traced.
+        std::unordered_map<XXH64_hash_t, uint32_t> rasterTextures;
+        std::unordered_set<XXH64_hash_t> rasterBlocked;
+
+        // Sends a particle draw to the raster particle pass. The scene owns no object for it.
+        // Returns false when it is path traced like any other draw.
+        bool rasterParticle(Decision& decision, const PreparedState& prepared) {
+          const XXH64_hash_t texture = prepared.colorTextureHash;
+          if (rasterBlocked.count(texture) != 0) {
+            frontend::reportPathTracedParticles(texture, tagged_particles::Reason::Replaced);
+            return false;
+          }
+          const bool mainCamera = decision.cameraType == uint32_t(translator::CameraClass::Main) ||
+                                  (decision.cameraType == uint32_t(translator::CameraClass::Unknown) && acceptedCamera(decision.cameraType));
+          if (!mainCamera) {
+            frontend::reportPathTracedParticles(texture, tagged_particles::Reason::Camera);
+            return false;
+          }
+          // The scene's copies of particles that were path traced until now would stay beside the drawn ones until they
+          // age out, so they go with this frame's batch.
+          const auto [entry, isNew] = rasterTextures.try_emplace(texture, frame);
+          if (isNew || entry->second + 1 < frame) {
+            std::vector<XXH64_hash_t> old;
+            for (const auto& [handle, key] : byHandle) {
+              const auto object = objects.find(key);
+              if (object != objects.end() && object->second.lastFrame != frame &&
+                  object->second.colorTexture == texture) {
+                old.push_back(key);
+              }
+            }
+            for (const XXH64_hash_t key : old) {
+              Object& object = objects.find(key)->second;
+              batch->destroys.push_back(object.handle);
+              dropHandle(object);
+            }
+          }
+          entry->second = frame;
+          noteFog(prepared.fog);
+          decision.skip = false;
+          decision.mode = CommitMode::RasterParticle;
+          decision.handle = 0;
+          return true;
+        }
 
         // The draw's fog, once per frame, in draw order.
         void noteFog(const translator::FogRecord& fog) {
@@ -2643,10 +2808,11 @@ namespace dxvk {
           // identity holds the legacy material hash, not that state (mergedPass).
           XXH64_hash_t drawKey = 0;
           XXH64_hash_t passKey = 0;
+          XXH64_hash_t rangeKey = 0;
           if (in.versioned()) {
             // The content key holds no material, so a pass with other blend state, which has another coarse key, is found.
             const XXH64_hash_t content = in.usesCoarseKey() ? in.contentKey() : 0;
-            const XXH64_hash_t rangeKey = !in.usesCoarseKey() ? objectKey
+            rangeKey = !in.usesCoarseKey() ? objectKey
                                         : content != 0 ? XXH3_64bits_withSeed(&in.vsBytecode, sizeof(in.vsBytecode), content)
                                         : in.objectKey();
             drawKey = frameDrawKey(rangeKey, inputs, camera);
@@ -2655,6 +2821,15 @@ namespace dxvk {
               pending = Pending();
               return duplicate(first->second, decision);
             }
+          }
+          if (prepared != nullptr && prepared->rasterParticle && !skinned && !noReference && rasterParticle(decision, *prepared)) {
+            if (drawKey != 0) {
+              frameDraws.emplace(drawKey, 0);  // a repeat finds no object and is dropped
+            }
+            pending = Pending();
+            return decision;
+          }
+          if (in.versioned()) {
             if (prepared != nullptr) {
               passKey = frameDrawKey(rangeKey, passInputs, camera);
               const auto firstPass = framePasses.find(passKey);
@@ -2747,6 +2922,9 @@ namespace dxvk {
             totals.otherPlaces += decision.otherPlaces ? 1 : 0;
           }
           object.lastFrame = frame;
+          if (prepared != nullptr) {
+            object.colorTexture = prepared->colorTextureHash;
+          }
           if (early && prepared != nullptr) {
             if (pending.wouldHit) {
               checkEarly(object, repeat, moved, object.change.preKey, *prepared);
@@ -2927,6 +3105,14 @@ namespace dxvk {
             }
           }
           for (const translator::Channel::Result& result : results) {
+            if (result.kind == translator::Channel::Kind::RasterBlocked) {
+              rasterBlocked.insert(result.handle);
+              continue;
+            }
+            if (result.kind == translator::Channel::Kind::RasterUnblockAll) {
+              rasterBlocked.clear();
+              continue;
+            }
             const auto found = byHandle.find(result.handle);
             if (found == byHandle.end()) {
               continue;  // dropped here already (changed)
@@ -2964,6 +3150,8 @@ namespace dxvk {
               dropHandle(o);
               break;
             case translator::Channel::Kind::DecalParts:
+            case translator::Channel::Kind::RasterBlocked:
+            case translator::Channel::Kind::RasterUnblockAll:
               break;  // handled above
             }
           }
@@ -2999,6 +3187,9 @@ namespace dxvk {
           ++frame;
           // Objects the game no longer draws are forgotten after a while (scene-owned ones only once released).
           if ((frame & 63) == 0) {
+            for (auto it = rasterTextures.begin(); it != rasterTextures.end();) {
+              it = it->second + 120 < frame ? rasterTextures.erase(it) : std::next(it);
+            }
             for (auto it = objects.begin(); it != objects.end();) {
               if (it->second.state == State::Legacy && it->second.lastFrame + 120 < frame) {
                 if (it->second.skinClass != 0) {

@@ -5,9 +5,11 @@
 
 #include "../dxvk_include.h"
 #include "rtx_common_object.h"
+#include "rtx_frontend_interface.h"
 #include "rtx_host_particles.h"
 #include "rtx_option.h"
 #include "rtx_resources.h"
+#include "rtx_tagged_particles.h"
 #include "rtx_texture.h"
 
 namespace dxvk {
@@ -81,6 +83,21 @@ namespace dxvk {
                     "Raster particle debug view. 0: Off, 1: Overdraw (each fragment adds a constant orange).",
                     args.minValue = 0, args.maxValue = 1);
 
+    RTX_OPTION_ARGS("rtx.rasterParticles", int, taggedParticles, 0,
+                    "How the particles a game draws itself (rtx.particleTextures) are drawn. Works for Direct3D 9 games.\n"
+                    "0: Path traced. 1: Automatic, which rasterizes ordinary blended particles such as smoke, dust and steam, "
+                    "and path traces those that add light, such as fire and sparks. 2: All rasterized.\n"
+                    "Rasterized particles cost much less, but light nothing and cast no shadows. They are missing from USD "
+                    "scene captures and cannot be picked in the menu, so use 0 for both. "
+                    "rtx.rasterParticleTextures and rtx.pathTracedParticleTextures choose for single textures. "
+                    "Does not need rtx.rasterParticles.enable.",
+                    args.minValue = 0, args.maxValue = 2);
+    RTX_OPTION("rtx.rasterParticles", bool, taggedParticlesInReflections, false,
+               "Keeps the game's rasterized particles visible in mirrors, water and glass, by also path tracing a copy "
+               "that only reflected, refracted and indirect rays see. The copy brings back the cost of building its "
+               "geometry for ray tracing every frame, and the rays that cross it. Without it, rasterized particles are "
+               "missing from reflections.");
+
     explicit RtxRasterParticles(DxvkDevice* device);
     ~RtxRasterParticles() = default;
 
@@ -106,8 +123,17 @@ namespace dxvk {
     // Runs on the render thread, in order with the frame's instances.
     void queueHostBatch(RtxContext& ctx, HostBatch&& batch);
 
-    // Drops the queued host batches of a frame that dispatched nothing (ray tracing off, shaders still compiling), so
-    // they neither pile up nor draw at old positions once frames are ray traced again.
+    // Queues a draw of the game's own particles for this frame's draw, as queueHostBatch does.
+    // Returns Reason::None when it is queued, and else why it has to be path traced.
+    // Runs on the render thread, in order with the frame's instances.
+    tagged_particles::Reason queueTaggedDraw(frontend::RasterParticleDraw&& draw);
+
+    // Any thread. A draw selected for the pass stays path traced. The log names each texture once, and the menu lists the
+    // reasons.
+    static void reportPathTraced(uint64_t texture, tagged_particles::Reason reason);
+
+    // Drops the queued host batches and game draws of a frame that dispatched nothing (ray tracing off, shaders still
+    // compiling), so they neither pile up nor draw at old positions once frames are ray traced again.
     // Runs on the render thread at the end of every frame.
     void onFrameEnd();
 
@@ -214,7 +240,13 @@ namespace dxvk {
       uint32_t dropped = 0;
     };
 
-    void drawHostBatches(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput);
+    struct TaggedStatistics {
+      uint32_t draws = 0;
+      uint32_t triangles = 0;
+    };
+
+    // Draws the frame's host batches and the game's own particle draws.
+    void drawBatches(RtxContext& ctx, DxvkContextState& contextState, const Resources::RaytracingOutput& rtOutput);
     // Returns world units per unit of the PSR surface distance in AtmosphereForeground.w, or 0 when it is not known.
     static float psrDistanceScale(const Resources::RaytracingOutput& rtOutput, bool skyActive, float skyUnitsPerKm);
 
@@ -241,7 +273,7 @@ namespace dxvk {
     std::vector<QueuedHostBatch> m_hostBatches;
     uint32_t m_hostQueuedQuads = 0;
     uint32_t m_hostDroppedQuads = 0;
-    bool m_hostDispatchedThisFrame = false;
+    bool m_dispatchedThisFrame = false;
     std::vector<uint32_t> m_hostOrder;
     std::vector<float> m_hostDepths;
     Rc<DxvkBuffer> m_hostArgs;
@@ -249,6 +281,12 @@ namespace dxvk {
     Rc<DxvkBuffer> m_hostBatchTable;
     Rc<DxvkBuffer> m_hostLight;
     HostStatistics m_hostStatistics;
+
+    std::vector<frontend::RasterParticleDraw> m_taggedDraws;
+    uint32_t m_taggedQueuedTriangles = 0;
+    Rc<DxvkBuffer> m_taggedVertices;
+    Rc<DxvkBuffer> m_taggedLight;
+    TaggedStatistics m_taggedStatistics;
   };
 
 }
