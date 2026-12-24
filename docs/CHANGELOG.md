@@ -31,7 +31,7 @@ Entry format:
 ## 2026-12-24
 
 ### Fix: rolling fog jumped when the world origin moved
-The wisps and banks of the v3 haze (`rtx.atmosphere.hazeRollTurbulence`, `hazeRollPatchiness`) were placed by the position relative to the render origin. Each time a host moved that origin, the whole pattern changed to another one while the player walked. NUMOS now adds the origin (`rtx.worldOrigin.enable`), as the clouds already did, so the fog stays in its place in the world.
+The wisps and banks of the v3 haze (`rtx.atmosphere.hazeRollTurbulence`, `hazeRollPatchiness`) were placed by the position relative to the render origin. Each time a host moved that origin, the whole pattern changed to another one while the player walked. NUMOS now adds the origin (`rtx.worldOrigin.enable`), as the clouds already did, so the fog stays in its place in the world. With `hazeRollFeatureMeters` at 0 the wisps are sized from the fog's visibility, so during a weather change they grow or shrink. They now do that around the camera, not around the world's zero point, so the fog does not race past a player who is far from it.
 - Options: none.
 - Commits: the commit that adds this entry, NUMOS d1d67b2.
 
