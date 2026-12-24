@@ -108,13 +108,12 @@ namespace dxvk {
   }
 
   bool RtxPerfOverlay::onFrame() {
+    // The render thread raises the frame ID at a time of its own, so the ID only shows a longer pause.
+    // Neighbouring frames can see the same ID or skip one, and a present that failed skips another.
+    constexpr uint32_t kMaxFrameIdStep = 3;
     const uint32_t frameId = m_device->getCurrentFrameId();
-    if (frameId == m_lastFrameId) {
-      return false;
-    }
     const auto now = std::chrono::steady_clock::now();
-    // One skipped frame can come from a present that failed.
-    const bool wasOff = m_lastFrameId == UINT32_MAX || frameId - m_lastFrameId > 2;
+    const bool wasOff = m_lastFrameId == UINT32_MAX || frameId - m_lastFrameId > kMaxFrameIdStep;
     m_lastFrameId = frameId;
     if (wasOff) {
       m_lastFrame = now;
