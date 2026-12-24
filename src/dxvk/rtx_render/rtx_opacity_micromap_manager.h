@@ -32,6 +32,7 @@
 #include "rtx_omm_coverage_rules.h"
 #include "rtx_omm_request_lifetime.h"
 #include "rtx_omm_request_stats_purge.h"
+#include "rtx_slot_ranges.h"
 #include <vector>
 #include <list>
 #include <unordered_map>
@@ -1039,8 +1040,7 @@ namespace dxvk {
     };
     std::unordered_map<const RtInstance*, SoftInstanceHash> m_softInstanceHashes;
     // Per-surface table: uint2 per surface slot (x: bindless + 1 | level << 16 | 2-state << 20, y: first data word).
-    std::vector<uint32_t> m_softTable;
-    std::vector<uint32_t> m_softUploadedTable;
+    slot_ranges::SlotRecordTable m_softTable { 2 * sizeof(uint32_t), slot_ranges::CopySlots::RepeatTemplate };
     Rc<DxvkBuffer> m_softTableBuffer;
     uint32_t m_softTableBindlessIndex = UINT32_MAX;
     uint32_t m_softTableAcquireFrame = 0;

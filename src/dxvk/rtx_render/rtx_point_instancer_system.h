@@ -29,6 +29,7 @@
 #include "../dxvk_include.h"
 
 #include "rtx_resources.h"
+#include "rtx_slot_ranges.h"
 #include "rtx/pass/instance_culling/point_instancer_culling_binding_indices.h"
 
 namespace dxvk {
@@ -69,6 +70,7 @@ namespace dxvk {
     Matrix4 prevObjectToWorld;                     // Previous-frame object-to-world (for motion vectors in surface data)
     uint32_t instanceCount;                        // Number of input transforms
     uint32_t baseSurfaceIndex;                     // surfaceIndexOfFirstInstance
+    uint32_t surfaceRun;                           // The instancer's run in AccelManager's surface table
     uint32_t customIndexFlags;                     // Upper bits of instanceCustomIndex (no surface mask)
     uint32_t instanceMask;                         // 8-bit visibility mask
     uint32_t sbtOffsetAndFlags;                    // Packed SBT offset (24) | flags (8)
@@ -114,8 +116,13 @@ namespace dxvk {
     static bool isEnabled()   { return enable(); }
     static float getCullingRadius()    { return cullingRadius(); }
     static float getFadeStartRadius()  { return fadeStartRadius(); }
+    // Whether the distance culling applies to an instancer of this origin.
+    static bool isCullable(bool fromHost) { return !fromHost || cullHostInstancers(); }
+    static bool skipsFarInstancers()   { return enable() && skipFarInstancers(); }
 
   private:
+    void selfCheckUploads(uint32_t threadCount);
+
     // -- RTX Options --------------------------------------------------------
 
     RTX_OPTION("rtx.pointInstancer", bool, enable, true,
@@ -152,12 +159,17 @@ namespace dxvk {
       "not only to USD PointInstancer replacements. Culled instances disappear from the primary view, reflections and "
       "shadows alike, and the TLAS time saved is small.");
 
+    RTX_OPTION("rtx.pointInstancer", bool, skipFarInstancers, true,
+      "Leaves a PointInstancer out of the scene while all of its instances are farther away than cullingRadius, instead of "
+      "culling them one by one. It saves GPU time and memory in large scenes, and leaves more room below the limit of about "
+      "two million surfaces per frame. The picture is the same.");
+
     RTX_OPTION("rtx.pointInstancer", bool, singleDispatch, true,
       "Culls all PointInstancer batches of a frame with one compute dispatch over a shared transform buffer and batch "
       "table, instead of one dispatch per batch. The output is the same.");
 
     RTX_OPTION("rtx.pointInstancer", bool, skipUnchangedUploads, true,
-      "Skips uploading the PointInstancer transform buffer and batch table again when they match the previous frame's. "
+      "Uploads only the PointInstancer transforms and batches that differ from the previous frame's. "
       "The output is the same.");
 
     // -- GPU resources ------------------------------------------------------
@@ -170,17 +182,16 @@ namespace dxvk {
 
     // -- Upload cache (rtx.pointInstancer.skipUnchangedUploads) ---------------
 
-    // Contents uploaded last. Compared by value: the host hands the runtime a new
-    // transform array (new shared_ptr) per draw per frame even when nothing moved.
-    std::vector<Matrix4> m_uploadedTransforms;
+    // The placements: transforms of every batch, one after another. The host hands the runtime a new
+    // transform array (new shared_ptr) per draw per frame even when nothing moved, so those are compared by value.
+    slot_ranges::SharedListTable<Matrix4> m_transforms;
+    // Global thread index -> batch index.
+    slot_ranges::SlotValueTable m_threadBatches { 0 };
     std::vector<PointInstancerCullingBatch> m_uploadedBatches;
-    uint32_t m_uploadedThreadCount = 0;
 
     // Scratch, reused per frame
     std::vector<PointInstancerCullingBatch> m_batchScratch;
-    std::vector<uint32_t> m_transformFirstScratch;
-    std::vector<Matrix4> m_transformScratch;
-    std::vector<uint32_t> m_threadBatchScratch;
     std::vector<PointInstancerWind> m_windScratch;
+    uint32_t m_uploadCheckMismatches = 0;
   };
 }
