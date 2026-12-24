@@ -52,7 +52,7 @@ struct PointInstancerCullingBatch {
   uint writeSurfaceData;      // 0 for the SSS twin of a batch: the primary writes the shared surface/material slots
   uint cullable;              // 0: never distance-culled (host instancing with rtx.pointInstancer.cullHostInstancers off)
   uint windFlags;             // 1: the batch's entry in the wind table shears its placements (rtx.windDeform.instanceShear)
-  uint pad0;
+  uint flipMirrored;          // 1: a placement that mirrors the mesh flips its facing (USD PointInstancers)
   uint pad1;
   uint pad2;
 };

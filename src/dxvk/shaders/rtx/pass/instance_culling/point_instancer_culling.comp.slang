@@ -40,6 +40,9 @@
 // Size of VkAccelerationStructureInstanceKHR in bytes
 static const uint kVkAccelInstanceSize = 64;
 
+// VK_GEOMETRY_INSTANCE_TRIANGLE_FLIP_FACING_BIT_KHR where sbtOffsetAndFlags holds the instance flags
+static const uint kFlipFacingFlag = 0x2u << 24;
+
 // rtx.windDeform.instanceShear: the grass wind's amplitude at one placement, Fallout 4's grass formula
 // (docs/RemixApi.md, "Instance wind (1.15)"). placementSum is x + y of the placement's render position.
 float grassWindAmplitude(PointInstancerWind wind, float time, float placementSum) {
@@ -173,7 +176,10 @@ void main(uint3 threadId : SV_DispatchThreadID) {
   instanceBuffer.Store(byteOffset + 48, customIndexAndMask);
 
   // instanceShaderBindingTableRecordOffset:24 | flags:8
-  instanceBuffer.Store(byteOffset + 52, batch.sbtOffsetAndFlags);
+  // Facing is determined in object space, so a mirroring transform has to flip it. The batch's flags already do that for
+  // objectToWorld, which leaves the placement's own mirror.
+  const bool flipFacing = batch.flipMirrored != 0 && determinant((float3x3)instanceToObject) < 0.0;
+  instanceBuffer.Store(byteOffset + 52, batch.sbtOffsetAndFlags ^ (flipFacing ? kFlipFacingFlag : 0u));
 
   // accelerationStructureReference (uint64LE)
   instanceBuffer.Store(byteOffset + 56, batch.blasRefLo);

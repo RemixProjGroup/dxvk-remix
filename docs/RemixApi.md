@@ -1103,7 +1103,7 @@ for additional behavior:
 | `remixapi_InstanceInfoBlendEXT` | D3D9-style alpha test/blend state, used when the material has `useDrawCallAlphaState=true`. |
 | `remixapi_InstanceInfoObjectPickingEXT` | Tags the instance with a 32-bit ID readable via the picking API. |
 | `remixapi_InstanceInfoParticleSystemEXT` | Spawns a GPU particle system bound to this instance. |
-| `remixapi_InstanceInfoGpuInstancingEXT` | Submits N GPU-instanced copies in one call. |
+| `remixapi_InstanceInfoGpuInstancingEXT` | Submits N GPU-instanced copies in one call. The instance's own transform decides for all copies which side of a triangle is the front, so a mirror belongs there and not in the copies' transforms. |
 | `remixapi_InstanceInfoRayVisibilityEXT` (1.17) | Camera rays skip the instance, reflection, refraction and indirect rays see it, for particles the host also draws with `DrawParticleBatch` ("Instance ray visibility (1.17)"). |
 | `remixapi_InstanceInfoDecalOrderEXT` | Sets the draw order of a decal instance (see below). |
 | `remixapi_InstanceInfoWindEXT` (1.15) | Moves the mesh's vertices with a wind model each frame and refits the instance's own BLAS, or leans each placement of a GPU-instanced draw ("Instance wind (1.15)"). |
