@@ -374,6 +374,10 @@ struct RaytraceGeometry {
   RaytraceBuffer color0Buffer;
   RaytraceBuffer indexBuffer;
 
+  // Where the interleaver wrote the colors within a vertex, also while color0Buffer is cleared by ignored baked lighting.
+  // 0 when it wrote none, or when the vertices are a plain copy in the game's own layout.
+  uint32_t interleavedColorOffset = 0;
+
   uint32_t positionBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t previousPositionBufferIndex = kSurfaceInvalidBufferIndex;
   uint32_t normalBufferIndex = kSurfaceInvalidBufferIndex;

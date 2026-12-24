@@ -31,7 +31,7 @@ Entry format:
 ## 2026-12-24
 
 ### Fix: vertex colors stored as floats are used instead of turning black
-A game may store its vertex colors in four floats instead of in one packed color. The step that copies such a mesh for ray tracing could not read them. It logged that it skipped them, but gave every vertex a black color with an alpha of zero, so a surface that multiplies its texture with that color came out black, and one that takes its opacity from it could vanish. Float, half float and R8G8B8A8 colors are now converted, for particles and billboards too, and a format that still cannot be read counts as white. Vertex colors that come back when a texture leaves the list for ignored baked lighting are also read from the right place now.
+A game may store its vertex colors in four floats instead of in one packed color. The step that copies such a mesh for ray tracing could not read them. It logged that it skipped them, but gave every vertex a black color with an alpha of zero, so a surface that multiplies its texture with that color came out black, and one that takes its opacity from it could vanish. Float, half float and R8G8B8A8 colors are now converted, for particles and billboards too, and a format that still cannot be read counts as white. When a texture leaves the list for ignored baked lighting, the colors of its meshes come back from the right place, also for a mesh that was first drawn while they were ignored.
 - Options: none.
 - Commits: the commit that adds this entry.
 - Tests: `tests/rtx/unit/test_vertex_color_formats.cpp`.

@@ -1170,6 +1170,8 @@ namespace dxvk {
     if (desc.hasColor0) 
       output.color0Buffer = RaytraceBuffer(targetSlice, desc.color0Offset, desc.stride, VK_FORMAT_B8G8R8A8_UNORM);
 
+    output.interleavedColorOffset = desc.hasColor0 ? uint32_t(desc.color0Offset) : 0;
+
     // The interleaved layout has no second texture coordinate set.
     output.texcoord1Buffer = RaytraceBuffer();
   }
@@ -1187,6 +1189,8 @@ namespace dxvk {
 
     if (input.color0Buffer.defined())
       output.color0Buffer = RaytraceBuffer(slice, input.color0Buffer.offsetFromSlice(), input.color0Buffer.stride(), input.color0Buffer.vertexFormat());
+
+    output.interleavedColorOffset = 0;
 
     // The vertices are copied whole, so a second texture coordinate set interleaved with them is copied too.
     const bool texcoord1Interleaved = input.texcoord1Buffer.defined() && input.texcoordBuffer.defined() &&

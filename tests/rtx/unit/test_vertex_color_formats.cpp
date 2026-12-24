@@ -105,7 +105,8 @@ namespace {
     args.outputStride = 4;
     args.vertexCount = 2;
 
-    float output[8] = {};
+    // Two vertices take 8 floats. MSVC also checks the paths with normals and texture coordinates, which write further.
+    float output[16] = {};
     for (uint32_t i = 0; i < args.vertexCount; ++i) {
       interleaver::interleave(i, output, positions, nullptr, nullptr, colors, args);
     }
