@@ -53,12 +53,7 @@ namespace dxvk {
     }
   }
 
-  DxvkDLSS::DxvkDLSS(DxvkDevice* device) : CommonDeviceObject(device), RtxPass(device) {
-    // Trigger DLSS context creation
-    if (!m_dlssContext) {
-      m_dlssContext = device->getCommon()->metaNGXContext().createDLSSContext();
-    };
-  }
+  DxvkDLSS::DxvkDLSS(DxvkDevice* device) : CommonDeviceObject(device), RtxPass(device) { }
 
   DxvkDLSS::~DxvkDLSS() { }
 

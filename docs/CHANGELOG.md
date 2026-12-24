@@ -59,6 +59,12 @@ The presenting thread and the render thread both look for changed options, to pr
 
 ## 2026-12-22
 
+### Start-up: DLSS loads in the background
+Creating the graphics device waited until NVIDIA's NGX library had loaded every DLSS feature. NGX now starts on a thread of its own while the game goes on loading, and the first 3D frame waits for whatever is left. Until then the runtime prepares shaders and presets for what the GPU and the installed DLLs should support. If NGX then refuses, for example because of an old driver, the user's saved upscaler comes back. DLSS Frame Generation starts once NGX is ready, and its status shows "starting" until then. The log says how long NGX took and whether a frame had to wait for it.
+- Options: none. Always on, because the picture does not change.
+- Measured: in logs of earlier builds, device creation spent 2.3 to 3.9 s in NGX on testers' PCs (RTX 5060 to 5070 Ti) and 1.9 to 4.5 s on an RTX 5080 Laptop. How much of that a game saves depends on how long it loads after creating the device, and has not been measured yet.
+- Commits: the commit that adds this entry, after the NGX part of NVIDIA dxvk-remix 54b144a0b.
+
 ### Fix: a shader compile or a capture no longer waits forever for a sleeping worker thread
 The thread pool that finishes ray tracing pipelines and writes a capture's buffers and textures woke a worker before it counted the new task. A worker that looked in between saw no work and slept again, so the task stayed in the queue until another one was scheduled. When none followed, the last compile of a start, a frame that needed the pipeline, a quit or a capture waited forever. The task is now counted first.
 - Options: none.

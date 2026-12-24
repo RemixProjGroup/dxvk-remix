@@ -485,6 +485,7 @@ namespace dxvk {
         sceneManager.sceneInput().add(SceneInput::Camera);
         return;
       }
+      m_ctx.finishScreenResolutionReset();
       CameraManager& cameras = sceneManager.getCameraManager();
       const CameraType::Enum type = toCameraType(camera.view);
       const Vector3* worldOrigin = camera.worldOrigin.has_value() ? &*camera.worldOrigin : nullptr;
@@ -549,6 +550,7 @@ namespace dxvk {
         m_ctx.getSceneManager().sceneInput().add(SceneInput::Camera);
         return;
       }
+      m_ctx.finishScreenResolutionReset();
       m_ctx.getSceneManager().getCameraManager().applyFrameCamera(toCameraType(view), worldToView, viewToProjection);
     }
 

@@ -63,6 +63,8 @@
 #include <dxvk_device.h>
 
 #include <atomic>
+#include <chrono>
+#include <exception>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -189,36 +191,9 @@ namespace dxvk
     Logger::info(str::format("DLSS Message: ", message));
   }
 
-  bool NGXContext::initialize() {
-    ScopedCpuProfileZone();
-
-    // Early out if the NGX Context has already been initialized
-
-    if (m_initialized) {
-      return true;
-    }
-
-    s_dlssNeuralRenderingStatus.store(-1, std::memory_order_release);
-
-    // Reset DLSS feature support flags.
-    // Note: This is done here so that if initialization fails before feature checking the support will be false as expected.
-
-    m_supportsDLSS = false;
-    m_supportsRayReconstruction = false;
-    m_supportsDlssNeuralRendering = false;
-    m_dlssNeuralRenderingSupportChecked = false;
-
+  void NGXContext::findFeatureDirectories() {
     const std::string exePath = env::getExePath();
-    const std::string exeFolder = exePath.substr(0, exePath.find_last_of("\\/"));
-    const auto logFolder = str::tows(exeFolder.c_str());
-    
-    NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
-
-    VkDevice vkDevice = m_device->handle();
-    auto adapter = m_device->adapter();
-    VkPhysicalDevice vkPhysicalDevice = adapter->handle();
-    auto instance = m_device->instance();
-    VkInstance vkInstance = instance->handle();
+    const std::wstring exeDirectory = str::tows(exePath.substr(0, exePath.find_last_of("\\/")).c_str());
 
     // Kit may load HdRemix through a symbolic link and report its module path in extended-length form. The current
     // NGX loader does not discover feature DLLs from that path form, so convert drive and UNC paths before passing it on.
@@ -272,7 +247,7 @@ namespace dxvk
     const std::wstring workingDirectoryWide = (workingDirectoryLength > 0 && workingDirectoryLength < MAX_PATH)
       ? trimSeparators(workingDirectory)
       : std::wstring();
-    const std::wstring exeDirectoryWide = trimSeparators(logFolder);
+    const std::wstring exeDirectoryWide = trimSeparators(exeDirectory);
     const std::wstring runtimeDirectoryWide = trimSeparators(featureDirectoryWide);
 
     addFeatureSearchPath(runtimeDirectoryWide);
@@ -280,6 +255,30 @@ namespace dxvk
       addFeatureSearchPath(exeDirectoryWide);
     }
     addFeatureSearchPath(workingDirectoryWide);
+  }
+
+  bool NGXContext::initialize() {
+    ScopedCpuProfileZone();
+
+    // Reset DLSS feature support flags.
+    // Note: This is done here so that if initialization fails before feature checking the support will be false as expected.
+
+    m_supportsDLSS = false;
+    m_supportsRayReconstruction = false;
+    m_supportsDlssNeuralRendering = false;
+    m_dlssNeuralRenderingSupportChecked = false;
+
+    const std::string exePath = env::getExePath();
+    const std::string exeFolder = exePath.substr(0, exePath.find_last_of("\\/"));
+    const auto logFolder = str::tows(exeFolder.c_str());
+    
+    NVSDK_NGX_Result result = NVSDK_NGX_Result_Fail;
+
+    VkDevice vkDevice = m_device->handle();
+    auto adapter = m_device->adapter();
+    VkPhysicalDevice vkPhysicalDevice = adapter->handle();
+    auto instance = m_device->instance();
+    VkInstance vkInstance = instance->handle();
 
     std::vector<const wchar_t*> featureSearchPaths;
     for (const std::wstring& path : m_featureSearchPaths) {
@@ -301,7 +300,7 @@ namespace dxvk
 #endif
 
     result = NGX_CALL(NVSDK_NGX_VULKAN_Init(
-      RtxOptions::applicationId(), logFolder.c_str(),
+      m_applicationId, logFolder.c_str(),
       vkInstance, vkPhysicalDevice, vkDevice,
       nullptr, nullptr,
       &featureCommonInfo
@@ -387,7 +386,7 @@ namespace dxvk
     di.SDKVersion = NVSDK_NGX_Version_API;
     di.FeatureID = NVSDK_NGX_Feature_RayReconstruction;
     di.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Application_Id;
-    di.Identifier.v.ApplicationId = (unsigned long long)RtxOptions::applicationId();
+    di.Identifier.v.ApplicationId = m_applicationId;
     di.ApplicationDataPath = L".";
     di.FeatureInfo = &ci;
     NVSDK_NGX_FeatureRequirement fr = {};
@@ -409,10 +408,72 @@ namespace dxvk
   }
 
   NGXContext::NGXContext(DxvkDevice* device)
-    : m_device(device) {
+    : m_device(device)
+    , m_applicationId(RtxOptions::applicationId()) {
+    // The game can change its working directory while NGX starts.
+    findFeatureDirectories();
+
+    const DxvkDeviceExtensions& extensions = device->extensions();
+    const bool isNvidiaGpu = device->adapter()->deviceProperties().vendorID == static_cast<uint32_t>(DxvkGpuVendor::Nvidia);
+    const bool hasExtensions = extensions.nvxBinaryImport && extensions.nvxImageViewHandle && extensions.khrPushDescriptor;
+    m_expectsDLSS = isNvidiaGpu && hasExtensions
+      && !findFeatureLibrary(L"nvngx_dlss.dll", m_featureSearchPaths).path.empty();
+    m_expectsRayReconstruction = m_expectsDLSS
+      && !findFeatureLibrary(L"nvngx_dlssd.dll", m_featureSearchPaths).path.empty();
+
+    m_startThread = dxvk::thread([this] {
+      env::setThreadName("rtx-start-ngx");
+      start();
+    });
+  }
+
+  void NGXContext::start() {
+    const auto startTime = std::chrono::steady_clock::now();
+
+    try {
+      initialize();
+    } catch (const DxvkError& error) {
+      Logger::err(str::format("Failed to initialize NGX: ", error.message()));
+      s_dlssNeuralRenderingStatus.store(0, std::memory_order_release);
+    } catch (const std::exception& error) {
+      Logger::err(str::format("Failed to initialize NGX: ", error.what()));
+      s_dlssNeuralRenderingStatus.store(0, std::memory_order_release);
+    }
+
+    Logger::info(str::format("[DLSS] NGX ", m_initialized ? "started" : "did not start", ", ",
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - startTime).count(),
+      " ms on its own thread."));
+
+    {
+      std::lock_guard<dxvk::mutex> lock(m_startMutex);
+      m_startFinished.store(true, std::memory_order_release);
+    }
+    m_startCondition.notify_all();
+  }
+
+  void NGXContext::waitForStart() const {
+    if (isStartFinished()) {
+      return;
+    }
+
+    ScopedCpuProfileZone();
+    const auto waitTime = std::chrono::steady_clock::now();
+    {
+      std::unique_lock<dxvk::mutex> lock(m_startMutex);
+      m_startCondition.wait(lock, [this] { return isStartFinished(); });
+    }
+    Logger::info(str::format("[DLSS] Waited ",
+      std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - waitTime).count(),
+      " ms for NGX to start."));
   }
 
   void NGXContext::shutdown() {
+    // The start thread uses the Vulkan device. Joining it also works when the process has already ended the thread,
+    // where waitForStart() would never return.
+    if (m_startThread.joinable()) {
+      m_startThread.join();
+    }
+
     s_dlssNeuralRenderingStatus.store(-1, std::memory_order_release);
     if (m_initialized) {
       NGX_CALL(NVSDK_NGX_VULKAN_Shutdown1(m_device->handle()));
@@ -421,10 +482,9 @@ namespace dxvk
   }
 
   std::unique_ptr<NGXDLSSContext> NGXContext::createDLSSContext() {
+    waitForStart();
     if (!m_initialized) {
-      if (!initialize()) {
-        return nullptr;
-      }
+      return nullptr;
     }
 
     if (!supportsDLSS()) {
@@ -436,10 +496,9 @@ namespace dxvk
   }
 
   std::unique_ptr<NGXRayReconstructionContext> NGXContext::createRayReconstructionContext() {
+    waitForStart();
     if (!m_initialized) {
-      if (!initialize()) {
-        return nullptr;
-      }
+      return nullptr;
     }
 
     if (!supportsRayReconstruction()) {
@@ -451,10 +510,9 @@ namespace dxvk
   }
 
   std::unique_ptr<NGXDLFGContext> NGXContext::createDLFGContext() {
+    waitForStart();
     if (!m_initialized) {
-      if (!initialize()) {
-        return nullptr;
-      }
+      return nullptr;
     }
 
     if (!supportsDLFG()) {
@@ -466,10 +524,9 @@ namespace dxvk
   }
 
   std::unique_ptr<NGXNeuralRenderingContext> NGXContext::createDlssNeuralRenderingContext() {
+    waitForStart();
     if (!m_initialized) {
-      if (!initialize()) {
-        return nullptr;
-      }
+      return nullptr;
     }
 
     if (!supportsDlssNeuralRendering()) {

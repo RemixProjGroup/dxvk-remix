@@ -97,6 +97,10 @@ namespace dxvk {
       */
     void resetScreenResolution(const VkExtent3D& upscaleExtent);
 
+    // Runs a resetScreenResolution() call that was put off until NGX has started, which picks the DLSS render resolution.
+    // Everything that reads the resolution or the camera jitter while recording a scene calls it first.
+    void finishScreenResolutionReset();
+
     /**
       * \brief Triggers the RTX renderer.  Writes to targetImage (if specified) 
       *        and the currently bound render target if not.
@@ -392,6 +396,7 @@ namespace dxvk {
 
     bool m_rayTracingSupported;
     bool m_dlssSupported;
+    std::optional<VkExtent3D> m_pendingScreenResolution;
     bool m_submitContainsInjectRtx = false;
     // rtx.present.presentWaitPreGateFlush point resolved for the frame being recorded (0 = no split).
     uint32_t m_preGatePoint = 0;

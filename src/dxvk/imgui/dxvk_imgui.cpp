@@ -4801,6 +4801,8 @@ namespace dxvk {
     if (RemixGui::CollapsingHeader("General", collapsingHeaderFlags)) {
       auto& dlss = common->metaDLSS();
       auto& rayReconstruction = common->metaRayReconstruction();
+      // The rows below reset a selected feature that is not supported.
+      common->metaNGXContext().waitForStart();
       ImGui::Indent();
 
       if (RtxOptions::showRaytracingOption()) {
