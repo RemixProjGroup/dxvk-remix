@@ -1151,6 +1151,7 @@ namespace dxvk {
         tex->m_refCount = 0;
       }
     }
+    m_slotUses.reset([](const Rc<ManagedTexture>&) { });
 
     const uint32_t remaining = m_retainedCount.load(std::memory_order_relaxed);
     if (remaining != 0) {
@@ -1174,50 +1175,35 @@ namespace dxvk {
       }
       return;
     }
-    if (m_slotRefs.size() <= textureIndex) {
-      m_slotRefs.resize(m_textureCache.getTotalCount(), 0);
-    }
-    m_slotRefs[textureIndex]++;
-    const Rc<ManagedTexture>& tex = m_textureCache.at(textureIndex).getManagedTexture();
-    if (tex == nullptr) {
+    m_slotUses.retain(textureIndex, m_textureCache.at(textureIndex).getManagedTexture(),
+                      [this](const Rc<ManagedTexture>& tex) { holdTexture(*tex); },
+                      [this](const Rc<ManagedTexture>& tex) { letGoOfTexture(*tex); });
+  }
+
+  void RtxTextureManager::releaseTexture(uint32_t textureIndex) {
+    if (textureIndex == kSurfaceMaterialInvalidTextureIndex) {
       return;
     }
-    if (tex->m_refCount < 0) {
-      Logger::err(str::format("[RTX] retainTexture: index ", textureIndex,
-        " has negative ref count ", tex->m_refCount,
-        "; resetting to 0 so subsequent retains are counted correctly"));
-      assert(false && "retainTexture: negative ref count from prior underflow");
-      tex->m_refCount = 0;
+    // The index can lie past the end of a cache that was cleared after the retain. The use is counted off all the same.
+    if (!m_slotUses.release(textureIndex, [this](const Rc<ManagedTexture>& tex) { letGoOfTexture(*tex); })) {
+      Logger::err(str::format("[RTX] releaseTexture: index ", textureIndex,
+        " is not in use (mismatched retainTexture/releaseTexture calls)"));
+      assert(false && "releaseTexture: release without a retain");
     }
-    if (tex->m_refCount++ == 0) {
+  }
+
+  void RtxTextureManager::holdTexture(ManagedTexture& texture) {
+    if (texture.m_refCount++ == 0) {
       m_retainedCount.fetch_add(1, std::memory_order_relaxed);
     }
   }
 
-  void RtxTextureManager::releaseTexture(uint32_t textureIndex) {
-    // Out-of-bounds is silently expected after SceneManager::clear() clears the texture
-    // cache before all instance destroy events fire; in that case the release is a no-op.
-    if (textureIndex >= m_textureCache.getTotalCount()) {
-      return;
-    }
-    if (textureIndex < m_slotRefs.size() && m_slotRefs[textureIndex] > 0) {
-      m_slotRefs[textureIndex]--;
-    }
-    const Rc<ManagedTexture>& tex = m_textureCache.at(textureIndex).getManagedTexture();
-    if (tex == nullptr) {
-      return;
-    }
-    if (tex->m_refCount <= 0) {
-      Logger::err(str::format("[RTX] releaseTexture: ref count underflow at index ", textureIndex,
-        " (count is ", tex->m_refCount, "; mismatched retainTexture/releaseTexture calls)"));
-      assert(false && "releaseTexture: ref count underflow");
-      return;
-    }
-    if (--tex->m_refCount == 0) {
+  void RtxTextureManager::letGoOfTexture(ManagedTexture& texture) {
+    assert(texture.m_refCount > 0);
+    if (--texture.m_refCount == 0) {
       m_retainedCount.fetch_sub(1, std::memory_order_relaxed);
     }
   }
-
 
   void RtxTextureManager::clear() {
     ScopedCpuProfileZone();
@@ -1236,8 +1222,9 @@ namespace dxvk {
     static_assert(SAMPLER_FEEDBACK_INVALID == UINT16_MAX, "SAMPLER_FEEDBACK_INVALID must be 0xFFFF for memset fill to be correct");
     memset(m_sf.m_related, 0xFF, SAMPLER_FEEDBACK_MAX_TEXTURE_COUNT * SAMPLER_FEEDBACK_RELATED_PER_TEX * sizeof(m_sf.m_related[0]));
 
+    // The slots in m_slotUses keep their textures. An instance retains again only when its material index changes,
+    // and a material whose textures come back at the same indices keeps its index.
     m_textureCache.clear();
-    m_slotRefs.clear();
     ++m_textureCacheGeneration;
   }
 
@@ -1296,7 +1283,7 @@ namespace dxvk {
       if (ref.getUniqueKey() != handleOrUniqueKey(kInvalidTextureKey, view->handle())) {
         continue;
       }
-      if (index < m_slotRefs.size() && m_slotRefs[index] > 0) {
+      if (m_slotUses.uses(index) > 0) {
         found->second = true;
         continue;
       }
