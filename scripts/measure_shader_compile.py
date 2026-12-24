@@ -2,7 +2,8 @@
 """Measures the cold driver compile time of every compute and ray tracing shader of a build, and compares two builds.
 
 For each .spv in the shader output directory it creates the pipeline with an empty VkPipelineCache and the
-driver's disk cache turned off, in a fresh process per run, and keeps the median of --runs runs. It also
+driver's disk cache turned off, in a fresh process per run, and keeps the median of --runs runs. A run counts
+the wall time or the processor time of the compile, whichever is shorter, so a busy PC skews it less. It also
 records the SPIR-V size and instruction count after spirv-opt (the .spv) and before it (the build's
 <name>.slangc.bin, when the build kept one). Vertex and fragment shaders are skipped: their pipelines
 need render state, and the runtime compiles them per draw state anyway.
@@ -339,8 +340,16 @@ def rawStruct(sType, nextPointer, size=2048):
     return buffer
 
 
+def timed(create):
+    """Returns the result of create() with its wall time and its processor time in seconds."""
+    wall = time.perf_counter()
+    processor = time.process_time()
+    result = create()
+    return result, time.perf_counter() - wall, time.process_time() - processor
+
+
 def probe(spvPath, timeoutPayload):
-    """Creates the pipeline once and prints a JSON line with the time in seconds and the device."""
+    """Creates the pipeline once and prints a JSON line with the times in seconds and the device."""
     words = readWords(spvPath)
     stage, sets, push = reflect(words)
     vk = loadVulkan()
@@ -449,9 +458,8 @@ def probe(spvPath, timeoutPayload):
     pipeline = Handle()
     if stage == 'comp':
         pipelineInfo = ComputePipelineCreateInfo(sType=29, stage=stageInfo, layout=pipelineLayout, basePipelineIndex=-1)
-        start = time.perf_counter()
-        result = vk.vkCreateComputePipelines(device, None, 1, ctypes.byref(pipelineInfo), None, ctypes.byref(pipeline))
-        elapsed = time.perf_counter() - start
+        result, wall, processor = timed(lambda: vk.vkCreateComputePipelines(
+            device, None, 1, ctypes.byref(pipelineInfo), None, ctypes.byref(pipeline)))
     else:
         unused = 0xffffffff
         if stage in ('rgen', 'rmiss', 'rcall'):
@@ -470,12 +478,13 @@ def probe(spvPath, timeoutPayload):
             maxPipelineRayRecursionDepth=1, pLibraryInterface=ctypes.pointer(interface) if library else None,
             layout=pipelineLayout, basePipelineIndex=-1)
         createRayTracingPipelines = deviceFunction('vkCreateRayTracingPipelinesKHR')
-        start = time.perf_counter()
-        result = createRayTracingPipelines(device, None, None, 1, ctypes.addressof(pipelineInfo), None,
-                                           ctypes.addressof(pipeline), None)
-        elapsed = time.perf_counter() - start
+        result, wall, processor = timed(lambda: createRayTracingPipelines(
+            device, None, None, 1, ctypes.addressof(pipelineInfo), None, ctypes.addressof(pipeline), None))
     check(result, 'pipeline creation')
-    print(json.dumps({'seconds': elapsed, 'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}), flush=True)
+    # On a busy PC the driver waits for its turn, which only the wall time counts.
+    # On a quiet one, threads of the driver that run side by side can make the processor time the longer one.
+    print(json.dumps({'seconds': min(wall, processor), 'wallSeconds': wall, 'processorSeconds': processor,
+                      'device': deviceName, 'vendorId': vendorId, 'driverVersion': driverVersion}), flush=True)
     # The NVIDIA driver keeps threads busy after it returns a ray generation pipeline, and its cleanup at a normal
     # exit crashes while they run.
     os._exit(0)
@@ -532,6 +541,7 @@ def probeEnvironment(icd, cacheDir):
 
 def measureOne(path, runs, timeout, icd, payload):
     times = []
+    wallTimes = []
     info = {}
     error = None
     unsupported = None
@@ -553,8 +563,10 @@ def measureOne(path, runs, timeout, icd, payload):
             break
         info = json.loads(out.stdout.strip().splitlines()[-1])
         times.append(info['seconds'])
+        wallTimes.append(info['wallSeconds'])
     return {
         'runs': times,
+        'wallRuns': wallTimes,
         'median': statistics.median(times) if times else None,
         'error': error,
         'unsupported': unsupported,
@@ -563,28 +575,49 @@ def measureOne(path, runs, timeout, icd, payload):
     }
 
 
-def measurePair(base, new, args):
-    """Compiles both versions at the same time, so that both see the same load, and repeats when it is close."""
-    def one(shader, runs):
-        return measureOne(shader['path'], runs, args.timeout, args.icd, args.payload)
+def addRuns(measured, more):
+    """Appends the runs of a second measurement of the same shader."""
+    measured['runs'] += more['runs']
+    measured['wallRuns'] += more['wallRuns']
+    measured['median'] = statistics.median(measured['runs']) if measured['runs'] else None
+    measured['error'] = more['error']
+    measured['unsupported'] = more['unsupported']
 
-    if base is None:
-        return None, one(new, 1)
+
+def measureSideBySide(base, new, runs, args):
+    """Compiles both versions at the same time in each round, so that the runs of a pair see the same load."""
+    measured = None
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        def both(runs):
-            jobs = [pool.submit(one, base, runs), pool.submit(one, new, runs)]
-            return [j.result() for j in jobs]
+        for _ in range(runs):
+            jobs = [pool.submit(measureOne, shader['path'], 1, args.timeout, args.icd, args.payload) for shader in (base, new)]
+            pair = [j.result() for j in jobs]
+            if measured is None:
+                measured = pair
+            else:
+                for first, more in zip(measured, pair):
+                    addRuns(first, more)
+            if any(m['error'] or m['unsupported'] for m in pair):
+                break
+    return measured
 
-        first = both(1)
-        if args.runs == 1 or any(m['error'] or m['median'] is None for m in first):
-            return first
-        if first[1]['median'] - first[0]['median'] <= 0.5 * allowedIncrease(first[0]['median'], args):
-            return first
-        more = both(args.runs - 1)
+
+def hasFailure(row):
+    """Returns whether a version of the pipeline that exists did not compile in every run."""
+    return any(row.get(k) and (row[k].get('error') or row[k].get('median') is None) for k in ('base', 'new'))
+
+
+def measurePair(base, new, args):
+    """Measures both versions once, and args.runs times when it is close to a limit."""
+    if base is None:
+        return None, measureOne(new['path'], 1, args.timeout, args.icd, args.payload)
+    first = measureSideBySide(base, new, 1, args)
+    if args.runs == 1 or any(m['error'] or m['median'] is None for m in first):
+        return first
+    if first[1]['median'] - first[0]['median'] <= 0.5 * allowedIncrease(first[0]['median'], args):
+        return first
+    more = measureSideBySide(base, new, args.runs - 1, args)
     for a, b in zip(first, more):
-        a['runs'] += b['runs']
-        a['median'] = statistics.median(a['runs'])
-        a['error'] = b['error']
+        addRuns(a, b)
     return first
 
 
@@ -755,12 +788,19 @@ def main():
         names = []
     for index, name in enumerate(names):
         row = {'pipeline': name}
+        same = name in baseShaders and name in newShaders and baseShaders[name]['hash'] == newShaders[name]['hash']
+        if name in baseShaders and name in newShaders and (not same or args.all):
+            print('[%d/%d] base and new %s' % (index + 1, len(names), name), file=sys.stderr, flush=True)
+            measured = measureSideBySide(baseShaders[name], newShaders[name], args.runs, args)
+            row['base'] = describe(baseShaders, name, measured[0])
+            row['new'] = describe(newShaders, name, measured[1])
+            results[name] = row
+            continue
         if name in baseShaders:
             print('[%d/%d] base %s' % (index + 1, len(names), name), file=sys.stderr, flush=True)
             row['base'] = describe(baseShaders, name, measureOne(baseShaders[name]['path'], args.runs, args.timeout, args.icd, args.payload))
         if name in newShaders:
-            same = name in baseShaders and baseShaders[name]['hash'] == newShaders[name]['hash']
-            if same and not args.all:
+            if same:
                 row['new'] = dict(row['base'])
                 row['new']['unchanged'] = True
             else:
@@ -776,22 +816,24 @@ def main():
         base = row.get('base')
         if new and new.get('error'):
             breaches.append('%s: %s' % (name, new['error']))
+        if base and base.get('error') and not (new and new.get('unchanged')):
+            notes.append('%s: the base did not compile (%s), so there is nothing to compare with.' % (name, base['error']))
         if new and new.get('median') is not None and args.budget_seconds > 0 and new['median'] > args.budget_seconds:
             breaches.append('%s: %.2f s cold, over the %.0f s budget' % (name, new['median'], args.budget_seconds))
-        if new and base and new.get('median') is not None and base.get('median') is not None:
+        if new and base and not hasFailure(row):
             allowed = allowedIncrease(base['median'], args)
             if new['median'] - base['median'] > allowed:
                 breaches.append('%s: %.2f s -> %.2f s, more than +%.2f s' % (name, base['median'], new['median'], allowed))
-    baseTotal = sum(r['base']['median'] for r in results.values() if r.get('base') and r['base'].get('median') is not None)
-    newTotal = sum(r['new']['median'] for r in results.values() if r.get('new') and r['new'].get('median') is not None)
+    # A failed compile has no time, or the timeout as its time.
+    counted = [r for r in results.values() if not hasFailure(r)]
     if args.time_limit_minutes > 0:
         # Only a part of the base is measured, so the time of added pipelines has nothing to be a percentage of.
-        # A pipeline whose base or new compile failed would count on one side only.
-        pairs = [(r['base']['median'], r['new']['median']) for r in results.values()
-                 if r.get('base') and r['base'].get('median') is not None and r['new'].get('median') is not None]
-        baseTotal = sum(p[0] for p in pairs)
-        newTotal = sum(p[1] for p in pairs)
+        counted = [r for r in counted if r.get('base')]
         notes.append('The total leaves out added pipelines and those with a failed compile.')
+    elif len(counted) < len(results):
+        notes.append('The total leaves out %d pipeline(s) that did not compile.' % (len(results) - len(counted)))
+    baseTotal = sum(r['base']['median'] for r in counted if r.get('base'))
+    newTotal = sum(r['new']['median'] for r in counted if r.get('new'))
     # In seconds too: a few small shaders sum up to hundredths of a second, where 10 % is measuring noise.
     allowedTotal = max(baseTotal * args.max_total_pct / 100.0, args.max_regress_seconds)
     if baseShaders and baseTotal > 0 and newTotal - baseTotal > allowedTotal:
@@ -810,7 +852,7 @@ def main():
         base = row.get('base') or {}
         new = row.get('new') or {}
         change = '-'
-        if base.get('median') is not None and new.get('median') is not None:
+        if base and new and not hasFailure(row):
             change = '%+.2f' % (new['median'] - base['median'])
         if new.get('unchanged'):
             change = 'same'
