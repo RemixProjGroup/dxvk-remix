@@ -228,7 +228,13 @@ namespace dxvk {
     std::string getResolvedValueAsString() const;
 
     // Returns true when this option can read value, as text in .conf form.
+    // The parsers accept a number or a hash that is followed by other text.
+    bool canReadConfigValue(const std::string& value) const;
+    // Returns true when this option can read value and nothing in it is ignored.
     bool isValidConfigValue(const std::string& value) const;
+    // Returns true when config holds currentValue, which is a value in the form of genericValueToString.
+    // The text in config may be written differently, such as 1.0 for 1.
+    bool isSavedAs(const Config& config, const std::string& currentValue) const;
     const GenericValue& getResolvedValue() const { tagInvalidationScope(); return m_resolvedValue; }
     
     // Min/max values - public for documentation generation
@@ -336,7 +342,8 @@ namespace dxvk {
     bool resolveValue(GenericValue& value, const RtxOptionLayer* excludeLayer = nullptr);
     void addWeightedValue(const GenericValue& source, const float weight, GenericValue& target);
 
-    void readValue(const Config& options, const std::string& fullName, GenericValue& value);
+    // Returns false if entries of a hash list were skipped because they are not hashes.
+    bool readValue(const Config& options, const std::string& fullName, GenericValue& value) const;
     void writeOption(Config& options, const RtxOptionLayer* layer, bool changedOptionOnly);
 
     void insertOptionLayerValue(const GenericValue& value, const RtxOptionLayer* layer);

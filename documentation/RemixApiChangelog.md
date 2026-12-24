@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- 2026-12-22: through the bridge, `remixapi_InitializeLibrary` returns the error of the 64-bit
+  runtime when that did not initialize its API. Before, it returned success, and the 64-bit
+  process crashed when the game created its device. No interface or header change.
+- 2026-12-22: light creates and updates return `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a
+  NaN in the radiance, size, shaping or volumetric scale, and for a position that is not
+  finite. Before, such a light was accepted. No interface or header change.
+- 2026-12-22: `DestroyLight` followed by `CreateLight` or `CreateLightBatched` with the same
+  hash in one frame replaces the light. Before, the light disappeared. A light that was
+  created and destroyed in one frame stayed when the game presents through its own D3D9
+  device, and is now removed there too. No interface or header change.
+- 2026-12-22: `SetConfigVariable` returns `REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS` for a
+  value that the option cannot read, and changes nothing. Before, a malformed texture hash
+  list ended the process with an uncaught exception, and other bad values set the option to
+  0 or to an empty value while the call returned success. A number followed by other text
+  (`1.5f`) is still read. Values set before `Startup` are kept and applied when the runtime
+  loads its config files. Before, they were dropped while the call returned success. A value
+  set while the render thread was applying options could be dropped, which is fixed as well.
+  No interface or header change.
 - 2026-12-21: the 32-bit bridge client no longer lowers its version when a
   second module initialises the API with an older version. It forwards
   extension structs and answers `QueryStructSupport` / `QueryFormatSupport`

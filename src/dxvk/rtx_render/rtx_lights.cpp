@@ -20,6 +20,7 @@
 * DEALINGS IN THE SOFTWARE.
 */
 
+#include <cmath>
 #include <cstring>
 
 #include "rtx_pre_exposure.h"
@@ -47,6 +48,19 @@ namespace {
 
 constexpr float kNormalizationThreshold = 0.01f;
 constexpr float kOrthogonalityThreshold = 0.01f;
+
+  // Returns false for NaN, unlike a test for a value that is out of range.
+  bool isInFloat16Range(float value) {
+    return value >= 0.0f && value < FLOAT16_MAX;
+  }
+
+  bool isRadianceValid(const Vector3& radiance) {
+    return radiance.x >= 0.0f && radiance.y >= 0.0f && radiance.z >= 0.0f;
+  }
+
+  bool isPositionValid(const Vector3& position) {
+    return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z);
+  }
 
   Vector4 safeColorAndIntensity(const Vector3& radiance) {
     const float intensity = std::max(std::max(radiance[0], radiance[1]), radiance[2]);
@@ -368,16 +382,16 @@ bool RtLightShaping::validateParameters(
   // Ensure shaping parameters are within the valid ranges
 
   // Note: Cosine angle should be within [-1, 1] always (otherwise it is not a valid cosine value).
-  if (cosConeAngle < -1.0f || cosConeAngle > 1.0f) {
+  if (!(cosConeAngle >= -1.0f && cosConeAngle <= 1.0f)) {
     return false;
   }
 
   // Todo: In the future potentially check that coneSoftness is within [0, pi] as it doesn't need to be outside of this range.
-  if (coneSoftness < 0.0f) {
+  if (!(coneSoftness >= 0.0f)) {
     return false;
   }
 
-  if (focusExponent < 0.0f) {
+  if (!(focusExponent >= 0.0f)) {
     return false;
   }
 
@@ -512,21 +526,21 @@ bool RtSphereLight::validateParameters(
   const Vector3& position, const Vector3& radiance, float radius,
   const RtLightShaping& shaping, float volumetricRadianceScale,
   const XXH64_hash_t forceHash) {
-  // Ensure the radius is positive and within the float16 range
+  // Ensure the position is finite, and the radius is positive and within the float16 range
 
-  if (radius < 0.0f || radius >= FLOAT16_MAX) {
+  if (!isPositionValid(position) || !isInFloat16Range(radius)) {
     return false;
   }
 
   // Ensure the radiance is positive
 
-  if (radiance.x < 0.0f || radiance.y < 0.0f || radiance.z < 0.0f) {
+  if (!isRadianceValid(radiance)) {
     return false;
   }
 
   // Ensure the volumetric radiance scale is positive and within the float16 range
 
-  if (volumetricRadianceScale < 0.0f || volumetricRadianceScale >= FLOAT16_MAX) {
+  if (!isInFloat16Range(volumetricRadianceScale)) {
     return false;
   }
 
@@ -667,12 +681,9 @@ bool RtRectLight::validateParameters(
   const Vector3& xAxis, const Vector3& yAxis, const Vector3& direction,
   const Vector3& radiance, const RtLightShaping& shaping,
   float volumetricRadianceScale) {
-  // Ensure dimensions are positive and within the float16 range
+  // Ensure the position is finite, and dimensions are positive and within the float16 range
 
-  if (
-    dimensions.x < 0.0f || dimensions.x >= FLOAT16_MAX ||
-    dimensions.y < 0.0f || dimensions.y >= FLOAT16_MAX
-  ) {
+  if (!isPositionValid(position) || !isInFloat16Range(dimensions.x) || !isInFloat16Range(dimensions.y)) {
     return false;
   }
 
@@ -698,13 +709,13 @@ bool RtRectLight::validateParameters(
 
   // Ensure the radiance is positive
 
-  if (radiance.x < 0.0f || radiance.y < 0.0f || radiance.z < 0.0f) {
+  if (!isRadianceValid(radiance)) {
     return false;
   }
 
   // Ensure the volumetric radiance scale is positive and within the float16 range
 
-  if (volumetricRadianceScale < 0.0f || volumetricRadianceScale >= FLOAT16_MAX) {
+  if (!isInFloat16Range(volumetricRadianceScale)) {
     return false;
   }
 
@@ -849,12 +860,9 @@ bool RtDiskLight::validateParameters(
   const Vector3& position, const Vector2& halfDimensions,
   const Vector3& xAxis, const Vector3& yAxis, const Vector3& direction,
   const Vector3& radiance, const RtLightShaping& shaping, float volumetricRadianceScale) {
-  // Ensure half dimensions are positive and within the float16 range
+  // Ensure the position is finite, and half dimensions are positive and within the float16 range
 
-  if (
-    halfDimensions.x < 0.0f || halfDimensions.x >= FLOAT16_MAX ||
-    halfDimensions.y < 0.0f || halfDimensions.y >= FLOAT16_MAX
-  ) {
+  if (!isPositionValid(position) || !isInFloat16Range(halfDimensions.x) || !isInFloat16Range(halfDimensions.y)) {
     return false;
   }
 
@@ -880,7 +888,7 @@ bool RtDiskLight::validateParameters(
 
   // Ensure the radiance is positive
 
-  if (radiance.x < 0.0f || radiance.y < 0.0f || radiance.z < 0.0f) {
+  if (!isRadianceValid(radiance)) {
     return false;
   }
 
@@ -999,12 +1007,9 @@ Vector4 RtCylinderLight::getColorAndIntensity() const {
 bool RtCylinderLight::validateParameters(
   const Vector3& position, float radius, const Vector3& axis, float axisLength,
   const Vector3& radiance, float volumetricRadianceScale) {
-  // Ensure the radius and axis length are positive and within the float16 range
+  // Ensure the position is finite, and the radius and axis length are positive and within the float16 range
 
-  if (
-    radius < 0.0f || radius >= FLOAT16_MAX ||
-    axisLength < 0.0f || axisLength >= FLOAT16_MAX
-  ) {
+  if (!isPositionValid(position) || !isInFloat16Range(radius) || !isInFloat16Range(axisLength)) {
     return false;
   }
 
@@ -1016,13 +1021,13 @@ bool RtCylinderLight::validateParameters(
 
   // Ensure the radiance is positive
 
-  if (radiance.x < 0.0f || radiance.y < 0.0f || radiance.z < 0.0f) {
+  if (!isRadianceValid(radiance)) {
     return false;
   }
 
   // Ensure the volumetric radiance scale is positive and within the float16 range
 
-  if (volumetricRadianceScale < 0.0f || volumetricRadianceScale >= FLOAT16_MAX) {
+  if (!isInFloat16Range(volumetricRadianceScale)) {
     return false;
   }
 
@@ -1144,19 +1149,19 @@ bool RtDistantLight::validateParameters(
 
   // Ensure half angle is positive
 
-  if (halfAngle < 0.0f) {
+  if (!(halfAngle >= 0.0f)) {
     return false;
   }
 
   // Ensure the radiance is positive
 
-  if (radiance.x < 0.0f || radiance.y < 0.0f || radiance.z < 0.0f) {
+  if (!isRadianceValid(radiance)) {
     return false;
   }
 
   // Ensure the volumetric radiance scale is positive and within the float16 range
 
-  if (volumetricRadianceScale < 0.0f || volumetricRadianceScale >= FLOAT16_MAX) {
+  if (!isInFloat16Range(volumetricRadianceScale)) {
     return false;
   }
 

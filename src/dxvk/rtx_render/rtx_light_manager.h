@@ -282,8 +282,7 @@ private:
   DomeLightArgs m_gpuDomeLightArgs;
 
   // Pending external light mutations to be applied at the start of the frame
-  std::vector<remixapi_LightHandle> m_pendingExternalLightErases{};
-  std::vector<std::pair<remixapi_LightHandle, RtLight>> m_pendingExternalLightUpdates{};
+  std::unordered_set<remixapi_LightHandle> m_pendingExternalLightErases{};
   std::unordered_set<remixapi_LightHandle> m_pendingExternalActiveLights{};
   std::unordered_set<remixapi_LightHandle> m_persistentExternalLights{};
 

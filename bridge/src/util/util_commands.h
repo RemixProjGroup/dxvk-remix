@@ -98,6 +98,8 @@ namespace Commands {
     RemixApi_UpdateInstances,
     RemixApi_DestroyInstances,
     RemixApi_ImportD3D9TextureVNext,
+    // Waits: whether the runtime's API initialized when the server started, as a remixapi_ErrorCode.
+    RemixApi_GetInitializationStatus,
 
     Bridge_SharedHeap_AddSeg,
     Bridge_SharedHeap_Alloc,
@@ -573,6 +575,7 @@ namespace Commands {
     case RemixApi_UpdateInstances: return "RemixApi_UpdateInstances";
     case RemixApi_DestroyInstances: return "RemixApi_DestroyInstances";
     case RemixApi_ImportD3D9TextureVNext: return "RemixApi_ImportD3D9TextureVNext";
+    case RemixApi_GetInitializationStatus: return "RemixApi_GetInitializationStatus";
 
     case Bridge_SharedHeap_AddSeg: return "SharedHeap_AddSeg";
     case Bridge_SharedHeap_Alloc: return "SharedHeap_Alloc";

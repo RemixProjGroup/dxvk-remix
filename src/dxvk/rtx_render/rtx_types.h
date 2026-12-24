@@ -576,6 +576,10 @@ struct SceneDraw {
 
   bool isUsingRaytracedRenderTarget = false;
 
+  // Where the vertex shader places the mesh, and whether the vertices belong to other objects than the last
+  // description's (frontend::SceneInstanceDesc).
+  Matrix4 vertexPlacement;
+  bool otherVertices = false;
   // Camera rays skip the instance, PSR and indirect rays see it (remixapi_InstanceInfoRayVisibilityEXT,
   // secondary_rays in rtx_host_particles.h).
   bool secondaryRaysOnly = false;

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <string>
 
+#include "rtx_accel_manager.h"
 #include "rtx_options.h"
 #include "rtx_materials.h"
 #include "rtx_instance_manager.h"
@@ -102,7 +103,7 @@ namespace dxvk {
     }
   }
 
-  void runMaterialCensus(const std::vector<RtInstance*>& orderedSurfaces,
+  void runMaterialCensus(const SurfaceTable& surfaceTable,
                          const std::vector<RtSurfaceMaterial>& materials,
                          const std::vector<RtSurfaceMaterial>& extensions,
                          uint32_t frameId) {
@@ -117,14 +118,17 @@ namespace dxvk {
     uint32_t maxSampler = 0, maxTexture = 0, maxExtension = 0, maxDecalSortOrder = 0;
     bool anySampler = false, anyTexture = false, anyExtension = false;
 
-    for (const RtInstance* instance : orderedSurfaces) {
+    for (size_t r = 0; r < surfaceTable.runCount(); ++r) {
+      const RtInstance* instance = surfaceTable.instances[r];
       if (instance == nullptr) {
         continue;
       }
+      // Every slot counts, so a point instancer counts once per placement.
+      const uint32_t slots = surfaceTable.runs()[r].count;
       const RtSurface& surf = instance->surface;
       const uint32_t matIdx = surf.surfaceMaterialIndex;
       if (matIdx >= materials.size()) {
-        ++invalidMaterialSurfaces;
+        invalidMaterialSurfaces += slots;
         continue;
       }
       const RtSurfaceMaterial& mat = materials[matIdx];
@@ -274,8 +278,8 @@ namespace dxvk {
 
       for (uint32_t cat = 0; cat < kCatCount; cat++) {
         if ((cats >> cat) & 1ull) {
-          tally.surfaces[cat]++;
-          tally.tris[cat] += tris;
+          tally.surfaces[cat] += slots;
+          tally.tris[cat] += tris * slots;
         }
       }
       materialCategories[matIdx] |= cats;

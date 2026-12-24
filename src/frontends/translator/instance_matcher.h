@@ -48,6 +48,11 @@ namespace dxvk {
         // A slot whose last material differs is taken only when it was drawn in the previous frame and is this close:
         // the same object, whose material the game changed.
         float otherMaterialDistanceSqr = 0.f;
+        // rtx.uniqueObjectDistance, squared: no slot farther than this is taken.
+        float uniqueDistanceSqr = std::numeric_limits<float>::infinity();
+        // A slot whose object stood still between its last two draws is not taken farther than this from its place, so
+        // another copy of the object that comes into view does not take it before the object is drawn.
+        float reach = std::numeric_limits<float>::infinity();
         // A slot farther than this is another object that left its place, and is not taken.
         float maxDistanceSqr = std::numeric_limits<float>::infinity();
         // The draw is identified by what it draws (DrawInputs::coarseKey), so look-alike objects share its key. A slot
@@ -108,6 +113,7 @@ namespace dxvk {
         Vector3 velocity;           // the move between its last two draws in consecutive frames (zero otherwise)
         XXH64_hash_t signature = 0;
         XXH64_hash_t material = 0;  // the material identity of its last prepared draw (0 = not known)
+        bool still = false;         // its object did not move between its last two draws in consecutive frames
         uint32_t lastFrame = 0;     // the slot is taken in this frame when lastFrame equals it
         // The content lists the slot is in (0 = none): by key, content and signature, and by those and the position.
         XXH64_hash_t contentGroup = 0;

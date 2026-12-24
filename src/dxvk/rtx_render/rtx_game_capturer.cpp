@@ -130,6 +130,10 @@ namespace dxvk {
     env::createDirectory(BASE_DIR);
     env::createDirectory(BASE_DIR + lss::commonDirName::texDir);
     env::createDirectory(BASE_DIR + lss::commonDirName::matDir);
+    m_captureDirWritable = util::isDirWritable(BASE_DIR);
+    if (!m_captureDirWritable) {
+      Logger::err(str::format("[GameCapturer] The capture folder is not writable, so captures will not be saved: ", BASE_DIR));
+    }
     lss::GameExporter::setMultiThreadSafety(true);
   }
 

@@ -209,7 +209,8 @@ namespace {
   std::vector<PendingLightCreate> s_pendingLightCreates;
   std::vector<PendingLightUpdate> s_pendingLightUpdates;
   std::vector<PendingDomeUpdate>  s_pendingDomeUpdates;
-  std::vector<remixapi_LightHandle> s_pendingLightDestroys;
+  // Holds a light until the frame ends or until it is created again.
+  std::unordered_set<remixapi_LightHandle> s_pendingLightDestroys;
   std::vector<PendingMeshCreate>    s_pendingMeshCreates;
   // True while s_pendingMeshCreates may be non-empty. Written under s_mutex, read without it
   // by DrawInstance so an idle frame does not take s_mutex twice per draw.
@@ -313,8 +314,6 @@ namespace {
   std::unordered_map<remixapi_MeshHandle, uint32_t> s_meshBones;
   // The description summary of each material created through the API and not destroyed yet, guarded by s_mutex.
   std::unordered_map<remixapi_MaterialHandle, dxvk::ApiMaterialSummary> s_liveMaterials;
-  // Track handles that were updated or created this frame to prevent re-adding after deletion in the same frame
-  std::unordered_set<remixapi_LightHandle> s_handlesDeletedThisFrame;
   // Sticky: set once any external (C-API) light is registered. Used to gate the
   // per-frame persistent-light re-instancing on the native-D3D9 present path so
   // native-only consumers (no C-API lights) skip it entirely. See
@@ -1873,6 +1872,98 @@ namespace {
     });
   }
 
+  // Drops a queued destroy of a light that is created again, so the create replaces the light and keeps its temporal data.
+  // The new light does not inherit the old one's asset key. Called with s_mutex held and before emitLightAssetKey.
+  void cancelPendingLightDestroy(dxvk::RemixApiDevice* remixDevice, remixapi_LightHandle handle) {
+    if (s_pendingLightDestroys.erase(handle) != 0 && remixDevice != nullptr) {
+      remixDevice->EmitCs([handle](dxvk::DxvkContext* ctx) {
+        ctx->getCommonObjects()->getSceneManager().getLightManager().setExternalLightKey(handle, {});
+      });
+    }
+  }
+
+  // Runs on the render thread, which owns the texture and scene managers.
+  dxvk::DomeLight createDomeLight(dxvk::DxvkContext* ctx, const dxvk::Vector3& radiance, const dxvk::Matrix4& transform,
+                                  const std::filesystem::path& texturePath) {
+    dxvk::DomeLight domeLight;
+    domeLight.radiance = radiance;
+    domeLight.worldToLight = inverse(transform);
+    if (!texturePath.empty()) {
+      auto assetData = dxvk::AssetDataManager::get().findAsset(texturePath.string().c_str());
+      if (assetData != nullptr) {
+        domeLight.texture = dxvk::TextureRef {
+          ctx->getCommonObjects()->getTextureManager().preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true) };
+      }
+    }
+
+    // Ensures a texture stays in VidMem
+    uint32_t unused;
+    ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
+    return domeLight;
+  }
+
+  // The light calls that wait for the end of the frame.
+  struct PendingLightChanges {
+    std::vector<PendingLightCreate> creates;
+    std::vector<PendingLightUpdate> updates;
+    std::vector<PendingDomeUpdate> domeUpdates;
+    std::unordered_set<remixapi_LightHandle> destroys;
+
+    bool empty() const {
+      return creates.empty() && updates.empty() && domeUpdates.empty() && destroys.empty();
+    }
+  };
+
+  // Called with s_mutex held.
+  PendingLightChanges takePendingLightChanges() {
+    PendingLightChanges changes;
+    changes.creates.swap(s_pendingLightCreates);
+    changes.updates.swap(s_pendingLightUpdates);
+    changes.domeUpdates.swap(s_pendingDomeUpdates);
+    changes.destroys.swap(s_pendingLightDestroys);
+    return changes;
+  }
+
+  // Runs on the render thread. A create takes its light out of the destroys,
+  // so a light that is still in there was destroyed after its creates and updates.
+  void applyPendingLightChangesOnCs(dxvk::DxvkContext* ctx, const PendingLightChanges& changes) {
+    auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
+    const auto isDestroyed = [&changes](remixapi_LightHandle handle) { return changes.destroys.count(handle) != 0; };
+
+    for (const remixapi_LightHandle handle : changes.destroys) {
+      lightMgr.unregisterPersistentExternalLight(handle);
+      lightMgr.removeExternalLight(handle);
+    }
+    for (const PendingLightCreate& create : changes.creates) {
+      if (isDestroyed(create.handle)) {
+        continue;
+      }
+      if (create.isDome) {
+        lightMgr.addExternalDomeLight(create.handle, createDomeLight(ctx, create.radiance, create.transform, create.texturePath));
+      } else if (create.rtLight.has_value()) {
+        lightMgr.addExternalLight(create.handle, *create.rtLight);
+      }
+      lightMgr.registerPersistentExternalLight(create.handle);
+      lightMgr.addExternalLightInstance(create.handle);
+    }
+    for (const PendingLightUpdate& update : changes.updates) {
+      if (isDestroyed(update.handle) || !update.rtLight.has_value()) {
+        continue;
+      }
+      lightMgr.registerPersistentExternalLight(update.handle);
+      lightMgr.addExternalLight(update.handle, *update.rtLight);
+      lightMgr.addExternalLightInstance(update.handle);
+    }
+    for (const PendingDomeUpdate& update : changes.domeUpdates) {
+      if (isDestroyed(update.handle)) {
+        continue;
+      }
+      lightMgr.registerPersistentExternalLight(update.handle);
+      lightMgr.addExternalDomeLight(update.handle, createDomeLight(ctx, update.radiance, update.transform, update.texturePath));
+      lightMgr.addExternalLightInstance(update.handle);
+    }
+  }
+
   // Returns a hash of everything a material's conversion and asset key read from its description.
   // A field that the conversion reads must be added here, or a change of only that field is dropped as a repeat.
   uint64_t materialDigest(const remixapi_MaterialInfo& info) {
@@ -2978,35 +3069,14 @@ namespace {
     if (auto src = pnext::find<remixapi_LightInfoDomeEXT>(info)) {
       // Special case for dome lights
       auto devLock = remixDevice->LockDevice();
+      cancelPendingLightDestroy(remixDevice, handle);
       remixDevice->EmitCs([cHandle = handle,
                           cRadiance = convert::tovec3(info->radiance),
                           cTransform = convert::tomat4(src->transform),
                           cTexturePath = convert::topath(src->colorTexture)]
                           (dxvk::DxvkContext* ctx) {
-        auto preloadTexture = [&ctx](const std::filesystem::path& path)->dxvk::TextureRef {
-          if (path.empty()) {
-            return {};
-          }
-          auto assetData = dxvk::AssetDataManager::get().findAsset(path.string().c_str());
-          if (assetData == nullptr) {
-            return {};
-          }
-          auto uploadedTexture = ctx->getCommonObjects()->getTextureManager()
-            .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true);
-          return dxvk::TextureRef { uploadedTexture };
-        };
-
-        dxvk::DomeLight domeLight;
-        domeLight.radiance = cRadiance;
-        domeLight.worldToLight = inverse(cTransform);
-        domeLight.texture = preloadTexture(cTexturePath);
-
-        // Ensures a texture stays in VidMem
-        uint32_t unused;
-        ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
-
         auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
-        lightMgr.addExternalDomeLight(cHandle, domeLight);
+        lightMgr.addExternalDomeLight(cHandle, createDomeLight(ctx, cRadiance, cTransform, cTexturePath));
       });
     } else {
       // Regular analytical light handling
@@ -3025,6 +3095,7 @@ namespace {
       rtLight->ignoreViewModel = info->ignoreViewModel;
 
       auto devLock = remixDevice->LockDevice();
+      cancelPendingLightDestroy(remixDevice, handle);
       emitLightAssetKey(remixDevice, info->pNext, handle);
       remixDevice->EmitCs([cHandle = handle, cRtLight = *rtLight](dxvk::DxvkContext* ctx) {
         auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
@@ -3068,6 +3139,7 @@ namespace {
 
     if (auto src = pnext::find<remixapi_LightInfoDomeEXT>(info)) {
       // Dome light
+      cancelPendingLightDestroy(tryAsDxvk(), handle);
       pending.isDome = true;
       pending.radiance = convert::tovec3(info->radiance);
       pending.transform = convert::tomat4(src->transform);
@@ -3089,7 +3161,9 @@ namespace {
 
       pending.rtLight = std::move(rtLight);
 
-      if (dxvk::RemixApiDevice* remixDevice = tryAsDxvk()) {
+      dxvk::RemixApiDevice* remixDevice = tryAsDxvk();
+      cancelPendingLightDestroy(remixDevice, handle);
+      if (remixDevice) {
         emitLightAssetKey(remixDevice, info->pNext, handle);
       }
     }
@@ -3109,9 +3183,9 @@ namespace {
     if (!remixDevice) {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
     }
-    {
+    if (handle) {
       std::lock_guard lock { s_mutex };
-      s_pendingLightDestroys.push_back(handle);
+      s_pendingLightDestroys.insert(handle);
     }
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
@@ -3153,23 +3227,26 @@ namespace {
       return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
-    std::string strKey = std::string{ key };
-
-    dxvk::RtxOptionImpl* option = dxvk::RtxOptionImpl::getOptionByFullName(strKey);
+    dxvk::RtxOptionImpl* option = dxvk::RtxOptionImpl::getOptionByFullName(key);
     if (!option) {
       return REMIXAPI_ERROR_CODE_GENERAL_FAILURE;
     }
 
-    dxvk::Config newSetting;
-    newSetting.setOptionMove(std::move(strKey), std::string{ value });
-    {
-      // readOption() writes the option's layer values and the global dirty-option map, which the CS thread
-      // reads and clears under this mutex in RtxOptionManager::applyPendingValues(). Lock order: s_mutex first.
-      std::lock_guard<std::mutex> optionLock(dxvk::RtxOptionImpl::getUpdateMutex());
-      // A NoSave option goes to the Derived layer, so the runtime's own menus, which write there too, can still change it.
-      option->readOption(newSetting, option->getTargetLayer(dxvk::RtxOptionLayer::getUserLayer()));
+    // An empty value leaves the option as it is.
+    if (value[0] == '\0') {
+      return REMIXAPI_ERROR_CODE_SUCCESS;
+    }
+    if (!option->canReadConfigValue(value)) {
+      // A host may send the same value every frame.
+      static std::atomic<uint32_t> s_warningCount { 0 };
+      if (s_warningCount.fetch_add(1) < 16) {
+        dxvk::Logger::warn(dxvk::str::format("[RemixAPI] SetConfigVariable: ", key, " cannot be set to \"", std::string(value).substr(0, 160), "\"."));
+      }
+      return REMIXAPI_ERROR_CODE_INVALID_ARGUMENTS;
     }
 
+    // Takes the option update mutex. Lock order: s_mutex first.
+    dxvk::RtxOptionManager::writeUserValue(*option, value);
     return REMIXAPI_ERROR_CODE_SUCCESS;
   }
 
@@ -3438,11 +3515,6 @@ namespace {
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
     }
     // Apply pending creates, updates and auto-instance persistent lights once per frame
-    std::vector<PendingLightCreate> creates;
-    std::vector<PendingLightUpdate> updates;
-    std::vector<PendingDomeUpdate> domeUpdates;
-    std::vector<remixapi_LightHandle> destroys;
-    std::vector<PendingMeshCreate> meshCreates;
     // s_mutex and the device lock are scoped so they are released before host->present below.
     // Holding the device lock across the present inverts the process-wide order: the swapchain calls
     // remixapi_AutoInstancePersistentLights, which takes s_mutex, while any other API
@@ -3452,107 +3524,19 @@ namespace {
     // stream after its create.
     {
       std::lock_guard lock { s_mutex };
-      creates.swap(s_pendingLightCreates);
-      updates.swap(s_pendingLightUpdates);
-      domeUpdates.swap(s_pendingDomeUpdates);
-      destroys.swap(s_pendingLightDestroys);
+      PendingLightChanges lightChanges = takePendingLightChanges();
+      std::vector<PendingMeshCreate> meshCreates;
       meshCreates.swap(s_pendingMeshCreates);
       s_hasPendingMeshCreates.store(false);
-      // Build tombstone set for this frame to avoid re-adding deleted lights
-      std::unordered_set<remixapi_LightHandle> tombstones;
-      tombstones.insert(destroys.begin(), destroys.end());
 
       auto devLock = host->LockDevice();
-      host->EmitCs([creates = std::move(creates), updates = std::move(updates), domeUpdates = std::move(domeUpdates), destroys = std::move(destroys), tombstones = std::move(tombstones), meshCreates = std::move(meshCreates)](dxvk::DxvkContext* ctx) mutable {
-        auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
-        // Apply destroys first
-        for (auto h : destroys) {
-          if (h) {
-            lightMgr.unregisterPersistentExternalLight(h);
-            lightMgr.removeExternalLight(h);
-          }
-        }
-        // Apply creates (skip if in tombstone set - deleted in same frame)
-        for (auto& create : creates) {
-          if (tombstones.find(create.handle) != tombstones.end()) {
-            continue; // Skip if deleted in same frame
-          }
-
-          if (create.isDome) {
-            // Build dome light on the render thread
-            auto preloadTexture = [ctx](const std::filesystem::path& path) {
-              if (path.empty()) {
-                return dxvk::TextureRef{};
-              }
-              auto assetData = dxvk::AssetDataManager::get().findAsset(path.string().c_str());
-              if (assetData == nullptr) {
-                return dxvk::TextureRef{};
-              }
-              auto uploadedTexture = ctx->getCommonObjects()->getTextureManager()
-                .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true);
-              return dxvk::TextureRef{ uploadedTexture };
-            };
-
-            dxvk::DomeLight domeLight;
-            domeLight.radiance = create.radiance;
-            domeLight.worldToLight = inverse(create.transform);
-            domeLight.texture = preloadTexture(create.texturePath);
-
-            uint32_t unused;
-            ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
-
-            lightMgr.addExternalDomeLight(create.handle, domeLight);
-          } else if (create.rtLight.has_value()) {
-            // Analytical light
-            lightMgr.addExternalLight(create.handle, *create.rtLight);
-          }
-          // Register all created lights as persistent
-          lightMgr.registerPersistentExternalLight(create.handle);
-          lightMgr.addExternalLightInstance(create.handle);
-        }
-        // Apply updates (skip if in tombstone set)
-        for (auto& upd : updates) {
-          if (upd.rtLight.has_value() && tombstones.find(upd.handle) == tombstones.end()) {
-            lightMgr.registerPersistentExternalLight(upd.handle);
-            lightMgr.addExternalLight(upd.handle, *upd.rtLight);
-            lightMgr.addExternalLightInstance(upd.handle);
-          }
-        }
-        for (auto& du : domeUpdates) {
-          if (tombstones.find(du.handle) != tombstones.end()) {
-            continue;
-          }
-          // Build dome light on the render thread to safely access managers
-          auto preloadTexture = [ctx](const std::filesystem::path& path) {
-            if (path.empty()) {
-              return dxvk::TextureRef{};
-            }
-            auto assetData = dxvk::AssetDataManager::get().findAsset(path.string().c_str());
-            if (assetData == nullptr) {
-              return dxvk::TextureRef{};
-            }
-            auto uploadedTexture = ctx->getCommonObjects()->getTextureManager()
-              .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true);
-            return dxvk::TextureRef{ uploadedTexture };
-          };
-
-          dxvk::DomeLight domeLight;
-          domeLight.radiance = du.radiance;
-          domeLight.worldToLight = inverse(du.transform);
-          domeLight.texture = preloadTexture(du.texturePath);
-
-          uint32_t unused;
-          ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
-
-          lightMgr.registerPersistentExternalLight(du.handle);
-          lightMgr.addExternalDomeLight(du.handle, domeLight);
-          lightMgr.addExternalLightInstance(du.handle);
-        }
+      host->EmitCs([lightChanges = std::move(lightChanges), meshCreates = std::move(meshCreates)](dxvk::DxvkContext* ctx) mutable {
+        applyPendingLightChangesOnCs(ctx, lightChanges);
 
         // Apply any mesh creates not already flushed by remixapi_DrawInstance
         applyPendingMeshCreatesOnCs(ctx, meshCreates);
 
-        lightMgr.queueAutoInstancePersistent();
+        ctx->getCommonObjects()->getSceneManager().getLightManager().queueAutoInstancePersistent();
       });
 
       // Forward any pending screen overlay to the render thread for this frame.
@@ -5001,118 +4985,32 @@ extern "C"
       return REMIXAPI_ERROR_CODE_REMIX_DEVICE_WAS_NOT_REGISTERED;
     }
     // Drain pending work and apply on render thread at a safe point
-    std::vector<PendingLightCreate> creates;
-    std::vector<PendingLightUpdate> updates;
-    std::vector<PendingDomeUpdate> domeUpdates;
-    std::vector<remixapi_LightHandle> destroys;
-    std::vector<PendingMeshCreate> meshCreates;
     // The drained work is emitted under s_mutex, so another thread's draw of a drained mesh reaches the command stream
     // after its create.
     std::unique_lock lock { s_mutex };
-    s_handlesDeletedThisFrame.clear();
-    creates.swap(s_pendingLightCreates);
-    updates.swap(s_pendingLightUpdates);
-    domeUpdates.swap(s_pendingDomeUpdates);
-    destroys.swap(s_pendingLightDestroys);
+    PendingLightChanges lightChanges = takePendingLightChanges();
+    std::vector<PendingMeshCreate> meshCreates;
     meshCreates.swap(s_pendingMeshCreates);
     s_hasPendingMeshCreates.store(false);
     // Native-present fast path. With no C-API scene work queued this frame and no external light ever
     // registered, there is nothing to apply or re-instance. An empty CS chunk (and an extra LockDevice)
     // on every native D3D9 Present disturbs the light pipeline, so this skips to the self-gating overlay
     // flush. C-API light users set s_externalLightApiUsed and keep the per-frame path.
-    const bool hasPendingApiWork =
-        !creates.empty() || !updates.empty() || !domeUpdates.empty() ||
-        !destroys.empty() || !meshCreates.empty();
+    const bool hasPendingApiWork = !lightChanges.empty() || !meshCreates.empty();
     if (!hasPendingApiWork && !s_externalLightApiUsed.load(std::memory_order_relaxed)) {
       lock.unlock();
       dxvk::fork_hooks::presentScreenOverlayFlush(remixDevice);
       return REMIXAPI_ERROR_CODE_SUCCESS;
     }
     auto devLock = remixDevice->LockDevice();
-    remixDevice->EmitCs([creates = std::move(creates), updates = std::move(updates), domeUpdates = std::move(domeUpdates), destroys = std::move(destroys), meshCreates = std::move(meshCreates)](dxvk::DxvkContext* ctx) mutable {
-      auto& lightMgr = ctx->getCommonObjects()->getSceneManager().getLightManager();
-      // Apply destroys first
-      for (auto h : destroys) {
-        if (h) {
-          lightMgr.unregisterPersistentExternalLight(h);
-          lightMgr.removeExternalLight(h);
-        }
-      }
-      // Apply creates
-      for (auto& create : creates) {
-        if (create.isDome) {
-          // Build dome light on the render thread
-          auto preloadTexture = [ctx](const std::filesystem::path& path) {
-            if (path.empty()) {
-              return dxvk::TextureRef{};
-            }
-            auto assetData = dxvk::AssetDataManager::get().findAsset(path.string().c_str());
-            if (assetData == nullptr) {
-              return dxvk::TextureRef{};
-            }
-            auto uploadedTexture = ctx->getCommonObjects()->getTextureManager()
-              .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true);
-            return dxvk::TextureRef{ uploadedTexture };
-          };
-
-          dxvk::DomeLight domeLight;
-          domeLight.radiance = create.radiance;
-          domeLight.worldToLight = inverse(create.transform);
-          domeLight.texture = preloadTexture(create.texturePath);
-
-          uint32_t unused;
-          ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
-
-          lightMgr.addExternalDomeLight(create.handle, domeLight);
-        } else if (create.rtLight.has_value()) {
-          // Analytical light
-          lightMgr.addExternalLight(create.handle, *create.rtLight);
-        }
-        // Register all created lights as persistent
-        lightMgr.registerPersistentExternalLight(create.handle);
-        lightMgr.addExternalLightInstance(create.handle);
-      }
-      // Apply analytical updates
-      for (auto& upd : updates) {
-        if (upd.rtLight.has_value()) {
-          lightMgr.registerPersistentExternalLight(upd.handle);
-          lightMgr.addExternalLight(upd.handle, *upd.rtLight);
-          lightMgr.addExternalLightInstance(upd.handle);
-        }
-      }
-      // Apply dome updates
-      for (auto& du : domeUpdates) {
-        auto preloadTexture = [ctx](const std::filesystem::path& path) {
-          if (path.empty()) {
-            return dxvk::TextureRef{};
-          }
-          auto assetData = dxvk::AssetDataManager::get().findAsset(path.string().c_str());
-          if (assetData == nullptr) {
-            return dxvk::TextureRef{};
-          }
-          auto uploadedTexture = ctx->getCommonObjects()->getTextureManager()
-            .preloadTextureAsset(assetData, dxvk::ColorSpace::AUTO, true);
-          return dxvk::TextureRef{ uploadedTexture };
-        };
-
-        dxvk::DomeLight domeLight;
-        domeLight.radiance = du.radiance;
-        domeLight.worldToLight = inverse(du.transform);
-        domeLight.texture = preloadTexture(du.texturePath);
-
-        uint32_t unused;
-        ctx->getCommonObjects()->getSceneManager().trackTexture(domeLight.texture, unused, true, true);
-
-        lightMgr.registerPersistentExternalLight(du.handle);
-        lightMgr.addExternalDomeLight(du.handle, domeLight);
-        lightMgr.addExternalLightInstance(du.handle);
-      }
+    remixDevice->EmitCs([lightChanges = std::move(lightChanges), meshCreates = std::move(meshCreates)](dxvk::DxvkContext* ctx) mutable {
+      applyPendingLightChangesOnCs(ctx, lightChanges);
 
       // Apply any mesh creates not already flushed by remixapi_DrawInstance
       applyPendingMeshCreatesOnCs(ctx, meshCreates);
 
       // Ensure persistent auto-instancing happens every frame
-      lightMgr.queueAutoInstancePersistent();
+      ctx->getCommonObjects()->getSceneManager().getLightManager().queueAutoInstancePersistent();
     });
 
     // Forward any pending screen overlay to the render thread for this frame.

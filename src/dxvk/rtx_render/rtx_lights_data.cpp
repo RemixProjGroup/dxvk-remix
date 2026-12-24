@@ -73,7 +73,7 @@
       }
 
 #define WRITE_CONSTANT_SANITIZATION(name, usd_attr, type, minVal, maxVal, defaultVal) \
-      m_##name = clamp(m_##name, minVal, maxVal);
+      m_##name = hasNan(m_##name) ? type(defaultVal) : clamp(m_##name, minVal, maxVal);
 
 #define WRITE_GOBO_MERGE(name, usd_attr, member) \
       if (!m_dirty.test(DirtyFlags::k_Gobo##name)) { \

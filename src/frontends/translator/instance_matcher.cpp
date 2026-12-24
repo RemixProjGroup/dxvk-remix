@@ -25,8 +25,6 @@
 #include <iterator>
 #include <limits>
 
-#include "../../dxvk/rtx_render/rtx_options.h"
-
 namespace dxvk {
   namespace translator {
 
@@ -75,7 +73,7 @@ namespace dxvk {
           bool bestRecent = false;
           const auto sameContent = m_contentSlots.find(contentGroup);
           if (sameContent != m_contentSlots.end() && sameContent->second.size() <= kContentNearLimit) {
-            const float maxDistanceSqr = std::min(RtxOptions::getUniqueObjectDistanceSqr(), query.maxDistanceSqr);
+            const float maxDistanceSqr = std::min(query.uniqueDistanceSqr, query.maxDistanceSqr);
             float best = std::numeric_limits<float>::infinity();
             for (const uint32_t slot : sameContent->second) {
               if (!claimable(slot) || !sameMaterialAs(slot)) {
@@ -116,7 +114,7 @@ namespace dxvk {
           sameMaterialAs(index)) {
         chosen = index;
       } else if (count != 0) {
-        const float maxDistanceSqr = std::min(RtxOptions::getUniqueObjectDistanceSqr(), query.maxDistanceSqr);
+        const float maxDistanceSqr = std::min(query.uniqueDistanceSqr, query.maxDistanceSqr);
         float best = std::numeric_limits<float>::infinity();
         bool bestSameMaterial = false;
         bool bestSameSignature = false;
@@ -142,6 +140,9 @@ namespace dxvk {
           const bool sameSignature = known[slot].signature == signature;
           if (query.shapeFirst && !sameSignature && !recent) {
             query.shapeRejects++;
+            continue;
+          }
+          if (known[slot].still && distance > query.reach * query.reach) {
             continue;
           }
           const uint32_t offset = slot > index ? slot - index : index - slot;
@@ -176,7 +177,13 @@ namespace dxvk {
       }
       PositionSlot& taken = known[chosen];
       if (!query.positionUnknown || !query.reused) {
-        taken.velocity = query.reused && taken.lastFrame + 1 == frame ? position - taken.position : Vector3(0.f);
+        if (query.reused && taken.lastFrame + 1 == frame) {
+          taken.velocity = position - taken.position;
+          taken.still = lengthSqr(taken.velocity) == 0.f;
+        } else {
+          taken.velocity = Vector3(0.f);
+          taken.still = taken.still && query.reused;
+        }
         taken.position = position;
       }
       taken.signature = signature;

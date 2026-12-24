@@ -227,24 +227,11 @@ namespace dxvk {
       
       // Check if this option exists in saved config
       if (m_config.findOption(fullName.c_str())) {
-        const std::string savedValue = m_config.getOption<std::string>(fullName.c_str(), "");
-        
-        // For hash sets, use order-independent comparison
-        bool valuesEqual;
-        if (optionPtr->getType() == OptionType::HashSet && layerValue->hashSet) {
-          std::vector<std::string> savedHashStrings = m_config.getOption<std::vector<std::string>>(fullName.c_str());
-          HashSetLayer savedHashes;
-          savedHashes.parseFromStrings(savedHashStrings);
-          valuesEqual = (*layerValue->hashSet == savedHashes);
-        } else {
-          valuesEqual = (currentValue == savedValue);
-        }
-        
-        if (!valuesEqual) {
+        if (!optionPtr->isSavedAs(m_config, currentValue)) {
           m_hasUnsavedChanges = true;
           return;  // Found a modified value
         }
-      } else {
+      } else if ((optionPtr->getFlags() & RtxOptionFlags::NoSave) == 0) {
         m_hasUnsavedChanges = true;
         return;  // Found a new value not in saved config
       }
@@ -263,21 +250,19 @@ namespace dxvk {
     
     // Check each option in the saved config to see if it still exists in runtime
     for (const auto& [savedOptionName, savedOptionValue] : m_config.getOptions()) {
-      // Skip non-rtx options - they're preserved but not managed by RtxOptionLayer
-      if (savedOptionName.find("rtx.") == std::string::npos) {
+      // Saving keeps the lines of options that no RtxOption stands for.
+      RtxOptionImpl* optionPtr = RtxOptionImpl::getOptionByFullName(savedOptionName);
+      if (optionPtr == nullptr || savedOptionValue.empty()) {
         continue;
       }
       
       bool existsInRuntime = false;
       
-      RtxOptionImpl* optionPtr = RtxOptionImpl::getOptionByFullName(savedOptionName);
-      if (optionPtr) {
-        const GenericValue* layerValue = optionPtr->getGenericValue(this);
-        if (layerValue) {
-          const std::string liveValueStr = optionPtr->genericValueToString(*layerValue);
-          if (!liveValueStr.empty()) {
-            existsInRuntime = true;
-          }
+      const GenericValue* layerValue = optionPtr->getGenericValue(this);
+      if (layerValue) {
+        const std::string liveValueStr = optionPtr->genericValueToString(*layerValue);
+        if (!liveValueStr.empty()) {
+          existsInRuntime = true;
         }
       }
       
@@ -380,10 +365,48 @@ namespace dxvk {
     // Write all options from this layer into a Config (save all values, not just changed)
     Config layerConfig;
     RtxOptionManager::writeOptions(layerConfig, this, false);
-    setConfig(layerConfig);
     
-    // Save the config to disk using the layer's stored file path
-    Config::serializeCustomConfig(getConfig(), getFilePath(), "rtx.");
+    // A value that did not change keeps the text from the file.
+    for (const auto& [name, savedValue] : m_config.getOptions()) {
+      const RtxOptionImpl* option = RtxOptionImpl::getOptionByFullName(name);
+      const auto layerValue = layerConfig.getOptions().find(name);
+      if (option != nullptr && layerValue != layerConfig.getOptions().end() && option->isSavedAs(m_config, layerValue->second)) {
+        layerConfig.setOption(name, savedValue);
+      }
+    }
+    
+    const auto isManaged = [this, &layerConfig](const std::string& name) {
+      if (layerConfig.getOptions().count(name) != 0) {
+        return true;
+      }
+      // Not a setting of the runtime, such as a DXVK option in rtx.conf.
+      const RtxOptionImpl* option = RtxOptionImpl::getOptionByFullName(name);
+      if (option == nullptr) {
+        return false;
+      }
+      // Typed into the file since the layer was loaded.
+      if (m_config.getOptions().count(name) == 0) {
+        return false;
+      }
+      // NoSave options are never written, so a value typed into the file stays until it is removed from the layer.
+      return (option->getFlags() & RtxOptionFlags::NoSave) == 0 || !option->hasValueInLayer(this);
+    };
+    
+    // Update the file at the layer's stored file path
+    const std::optional<Config> savedConfig = Config::updateConfigFile(getFilePath(), layerConfig, isManaged);
+    if (!savedConfig) {
+      return false;
+    }
+
+    // A line typed into the file since the layer was loaded belongs to the layer only after a reload.
+    // Until then, the layer must not treat it as a value that was removed.
+    Config config;
+    for (const auto& [name, value] : savedConfig->getOptions()) {
+      if (RtxOptionImpl::getOptionByFullName(name) == nullptr || layerConfig.getOptions().count(name) != 0 || m_config.getOptions().count(name) != 0) {
+        config.setOption(name, value);
+      }
+    }
+    setConfig(config);
     
     // Clear the unsaved changes cache since we just saved
     m_hasUnsavedChanges = false;
@@ -480,8 +503,13 @@ namespace dxvk {
       nullptr         // Don't need unchanged options for export
     );
     
-    // Serialize the config to the export path
-    Config::serializeCustomConfig(exportConfig, exportPath, "rtx.");
+    // Merge the config into the file at the export path
+    const auto isExported = [&exportConfig](const std::string& name) {
+      return exportConfig.getOptions().count(name) != 0;
+    };
+    if (!Config::updateConfigFile(exportPath, exportConfig, isExported)) {
+      return false;
+    }
     
     if (isNewFile) {
       Logger::info(str::format("[RTX Option]: Created new config file with unsaved changes: ", exportPath));
@@ -519,20 +547,7 @@ namespace dxvk {
           
           if (m_config.findOption(fullName.c_str())) {
             // Option exists in saved config - check if it's modified or unchanged
-            const std::string savedValue = m_config.getOption<std::string>(fullName.c_str(), "");
-            
-            bool valuesEqual;
-            if (optionPtr->getType() == OptionType::HashSet && layerValue->hashSet) {
-              // For hash sets, use order-independent comparison
-              std::vector<std::string> savedHashStrings = m_config.getOption<std::vector<std::string>>(fullName.c_str());
-              HashSetLayer savedHashes;
-              savedHashes.parseFromStrings(savedHashStrings);
-              valuesEqual = (*layerValue->hashSet == savedHashes);
-            } else {
-              valuesEqual = (currentValue == savedValue);
-            }
-            
-            if (!valuesEqual) {
+            if (!optionPtr->isSavedAs(m_config, currentValue)) {
               if (modifiedCallback) {
                 modifiedCallback(optionPtr, layerValue);
               }
@@ -541,7 +556,7 @@ namespace dxvk {
                 unchangedCallback(optionPtr, layerValue);
               }
             }
-          } else {
+          } else if ((optionPtr->getFlags() & RtxOptionFlags::NoSave) == 0) {
             // Option doesn't exist in saved config - it's new
             if (addedCallback) {
               addedCallback(optionPtr, layerValue);
@@ -694,6 +709,8 @@ namespace dxvk {
     
     // Load environment variable overrides into the environment layer
     RtxOptionManager::loadAllEnvironmentVariables();
+
+    RtxOptionManager::applyEarlyUserValues();
 
     Logger::info("RtxOption system layer initialization complete.");
 
